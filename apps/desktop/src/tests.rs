@@ -4,6 +4,7 @@ use super::{Workspace, spec};
 
 mod approval_rules;
 mod attention;
+mod auto_resume;
 mod composer;
 mod context;
 mod conversation_controls;

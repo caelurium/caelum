@@ -99,6 +99,7 @@ pub struct Live {
     last_completion: Option<(String, String)>,
     review_refresh: Option<((String, String), std::time::Instant)>,
     shell_refresh: Option<std::time::Instant>,
+    pub(crate) auto_resume_tick: Option<u64>,
     pub(crate) clock: f64,
     wake: Option<Waker>,
 }
@@ -161,6 +162,7 @@ impl Live {
             last_completion: None,
             review_refresh: None,
             shell_refresh: None,
+            auto_resume_tick: None,
             clock: 0.0,
             wake: None,
         }
@@ -474,7 +476,9 @@ impl Live {
         if let Some(panel) = &mut self.shell_panel {
             panel.sync(&self.app);
         }
-        changed |= self.tick_archive(caelum_core::application::presentation::now());
+        let now = caelum_core::application::presentation::now();
+        changed |= self.tick_archive(now);
+        changed |= crate::panels::poll_auto_resume(self, now, tx);
         if self.app.last_archived().is_some() {
             tx.wake_after(std::time::Duration::from_millis(100));
         }

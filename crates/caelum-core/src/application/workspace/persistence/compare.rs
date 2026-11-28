@@ -173,6 +173,7 @@ impl Session {
             failed_prompt,
             pending_submission,
             queue,
+            auto_resume,
             inbox,
             archived,
             reading,
@@ -200,6 +201,7 @@ impl Session {
             && self.failed_prompt == *failed_prompt
             && self.pending_prompt() == pending_submission.as_ref()
             && self.queue == *queue
+            && self.auto_resume == *auto_resume
             && self.inbox.matches_saved(inbox)
             && self.archived() == *archived
             && self.reading == *reading

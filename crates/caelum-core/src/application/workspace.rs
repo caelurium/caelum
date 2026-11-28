@@ -1,5 +1,8 @@
 mod approval_policy;
 mod archive;
+mod auto_resume;
+#[cfg(test)]
+mod auto_resume_tests;
 mod completion;
 mod composer;
 mod controls;
@@ -25,6 +28,10 @@ mod tasks;
 mod templates;
 mod titles;
 
+pub use auto_resume::AutoResume;
+pub use auto_resume::AutoResumePoll;
+pub use auto_resume::AutoResumeReason;
+pub use auto_resume::WaitingResume;
 pub use fork::FilePreview;
 pub use fork::ForkBoundary;
 pub use fork::ForkPicker;
@@ -80,6 +87,8 @@ pub struct Session {
     pub queue: Vec<QueuedPrompt>,
     pub inbox: super::Inbox,
     pub queue_paused: bool,
+    pub auto_resume: AutoResume,
+    pub(super) pending_auto_retry: u8,
     archive_status: archive::Status,
     pub reading: f32,
     pub unread: bool,
@@ -159,6 +168,8 @@ impl Session {
             queue: Vec::new(),
             inbox: Default::default(),
             queue_paused: false,
+            auto_resume: AutoResume::Idle,
+            pending_auto_retry: 0,
             archive_status: Default::default(),
             reading: -1.0,
             unread: false,
