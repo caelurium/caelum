@@ -334,7 +334,7 @@ pub(super) fn timeline_row(
                                 .py(5.0)
                                 .radius(6.0)
                                 .fill(k.c.layer_01)
-                                .child(icon(&ui::FILE, 13.0).color(k.c.icon_muted))
+                                .child(crate::composer::attachment_symbol(&file, 13.0, k))
                                 .child(
                                     text(format!(
                                         "{}{}",

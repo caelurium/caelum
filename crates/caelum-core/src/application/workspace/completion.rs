@@ -48,6 +48,10 @@ impl Workspace {
             self.finish_title_update(index, request);
             return;
         }
+        if let Pending::HydratePaste(index) = pending {
+            self.finish_paste(index, request, result);
+            return;
+        }
         if let Pending::Attachment(index, name) = pending {
             self.sessions[index].attaching = self.sessions[index].attaching.saturating_sub(1);
             let attachment = match result {
@@ -188,6 +192,7 @@ impl Workspace {
                     | Pending::Open(..)
                     | Pending::Generate(_)
                     | Pending::Mention { .. }
+                    | Pending::HydratePaste(_)
                     | Pending::Attachment(..)
                     | Pending::RegenerateTitle(..) => {
                         unreachable!()

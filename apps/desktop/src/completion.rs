@@ -207,9 +207,7 @@ pub fn changed(s: &mut Workspace, _: &mut Tx) {
             if !l.drafts[index].text.starts_with('/') {
                 l.commands.previous_drafts[index].clone_from(&l.drafts[index].text);
             }
-            l.app.sessions[index]
-                .draft
-                .clone_from(&l.drafts[index].text);
+            l.app.sessions[index].sync_draft_text(&l.drafts[index].text);
         }
     }
 }
