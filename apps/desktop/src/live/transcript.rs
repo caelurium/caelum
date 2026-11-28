@@ -47,6 +47,7 @@ pub fn transcript(s: &Workspace, k: &Kit, reduced: bool, padding: f32, layers: &
             )
             .grow(1.0);
     };
+    crate::panels::turn_latency_popover(s, k, layers);
     transcript_for(s, k, index, reduced, padding, false)
 }
 
@@ -489,12 +490,15 @@ pub(super) fn timeline_row(
                         (None, None) => None,
                     };
                     if let Some(details) = details {
-                        item = item.child(
-                            text(details)
-                                .key(format!("output-details-{index}-{row_id}"))
-                                .font(k.ty.small)
-                                .color(k.c.text_muted),
-                        );
+                        item = item.child(crate::panels::turn_latency_trigger(
+                            s,
+                            k,
+                            index,
+                            &entry.id,
+                            &row_id,
+                            &details,
+                            duration.is_some(),
+                        ));
                     }
                 }
             }

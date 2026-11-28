@@ -11,6 +11,7 @@ pub(crate) use overlays::Removal;
 
 mod queue;
 mod review;
+mod turn_latency;
 
 pub(crate) use appearance::appearance_settings;
 use changes::changes;
@@ -26,6 +27,8 @@ pub use queue::queue_summary;
 pub(crate) use queue::queued_preview;
 pub use review::open_review;
 use review::review;
+pub use turn_latency::popover as turn_latency_popover;
+pub use turn_latency::trigger as turn_latency_trigger;
 
 use crate::ui::Button;
 use crate::{
