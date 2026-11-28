@@ -213,7 +213,8 @@ failed reads have a per-file error that can be dismissed. Attach again through t
 same entry point to retry.
 
 Pasting a GitHub issue, pull request, Actions run/job URL, or stack trace into a
-session draft automatically creates a chip with an icon for that type. Click the
+session draft automatically creates a labelled chip. GitHub links share the
+GitHub mark; stack traces use a stack icon. Click the
 chip to preview the discussion, failed CI steps and log excerpt, or matching source
 lines from the session’s checkout. Each snapshot is capped at 16 KiB. The curved
 arrow puts the original paste back as text; **×** removes the chip. If a lookup

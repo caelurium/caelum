@@ -59,7 +59,7 @@ fn paste_replaces_only_the_selected_span_and_previews_the_snapshot() {
     );
     let id = request(&mut rt, URL);
     assert!(rt.find(&format!("paste-loading-{id}")).is_some());
-    assert!(rt.find("issue").is_some());
+    assert!(rt.find("github-mark").is_some());
     assert!(element(&rt, "send").focusable);
     rt.update(|s, _| {
         let draft = &mut s.live.as_mut().unwrap().drafts[0];
@@ -72,7 +72,7 @@ fn paste_replaces_only_the_selected_span_and_previews_the_snapshot() {
     assert_eq!(l.drafts[0].text, format!("{before} later today"));
     assert_eq!(l.drafts[0].focus, l.drafts[0].text.len());
     assert!(rt.find(&format!("paste-loading-{id}")).is_none());
-    assert!(rt.find("issue").is_some());
+    assert!(rt.find("github-mark").is_some());
     click(&mut rt, "composer-attachment-issue-chip");
     assert_eq!(
         element(&rt, "attachment-preview-text").text.as_deref(),
