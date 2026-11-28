@@ -19,6 +19,7 @@ pub(crate) mod cache;
 mod checks;
 mod host;
 mod identity;
+pub(crate) mod paste;
 mod review;
 mod vm_branch;
 pub use auto_merge::set_pull_request_auto_merge;
@@ -251,8 +252,12 @@ fn github_command(executable: &(impl Gh + ?Sized), project_path: &Path) -> Comma
     command
 }
 
-fn checked_output(command: Command, timeout: Duration) -> Result<Output, GitHubError> {
-    let output = bounded_output(command, timeout)?;
+fn checked_output(
+    command: Command,
+    timeout: Duration,
+    tail: Option<usize>,
+) -> Result<Output, GitHubError> {
+    let output = bounded_output(command, timeout, tail)?;
     if !output.status.success() {
         return Err(GitHubError::Command(
             String::from_utf8_lossy(&output.stderr).trim().to_owned(),
@@ -309,7 +314,11 @@ fn gh_executable() -> PathBuf {
         .clone()
 }
 
-fn bounded_output(mut command: Command, timeout: Duration) -> io::Result<Output> {
+fn bounded_output(
+    mut command: Command,
+    timeout: Duration,
+    tail: Option<usize>,
+) -> io::Result<Output> {
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -325,9 +334,23 @@ fn bounded_output(mut command: Command, timeout: Duration) -> io::Result<Output>
         }
         Ok(bytes)
     }
-    let stdout = child.stdout.take().expect("piped stdout");
+    let mut stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
-    let stdout = thread::spawn(move || read(stdout));
+    let stdout = thread::spawn(move || {
+        let Some(limit) = tail else {
+            return read(stdout);
+        };
+        let mut kept = Vec::new();
+        let mut buffer = [0; 8192];
+        loop {
+            let n = stdout.read(&mut buffer)?;
+            if n == 0 {
+                return Ok(kept);
+            }
+            kept.extend_from_slice(&buffer[..n]);
+            kept.drain(..kept.len().saturating_sub(limit));
+        }
+    });
     let stderr = thread::spawn(move || read(stderr));
     let start = Instant::now();
     let status = loop {

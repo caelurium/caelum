@@ -1,4 +1,9 @@
 //! Session-owned editor position and previews of the exact context attached to a draft.
+mod paste;
+
+pub(crate) use paste::attachment_symbol;
+pub(crate) use paste::edit_span;
+
 use std::{cell::Cell, rc::Rc};
 
 use caelum_core::application::{Attachment, AttachmentKind};
@@ -91,7 +96,9 @@ pub fn open(s: &mut Workspace, index: usize, id: &str) {
             project: l.app.sessions[index].scope.project.clone(),
             viewport: Default::default(),
         },
-        AttachmentKind::File | AttachmentKind::PullRequest => PreviewView::Snapshot,
+        AttachmentKind::File | AttachmentKind::PullRequest | AttachmentKind::Paste => {
+            PreviewView::Snapshot
+        }
     };
     l.panels.open_attachment(Preview {
         restore: Restore {
@@ -139,6 +146,7 @@ pub fn sync(l: &mut crate::live::Live, tx: &mut Tx) -> bool {
 
 pub fn attachments(s: &Workspace, k: &Kit, index: usize) -> El {
     let session = &live(s).app.sessions[index];
+    let mut loading = session.loading_pastes().peekable();
     let maximum =
         rune::memo::window_layout("message-composer").map_or(220.0, |r| (r[2] - 24.0).max(80.0));
     let mut chips = row().w_full().flex_wrap().gap(6.0);
@@ -156,6 +164,11 @@ pub fn attachments(s: &Workspace, k: &Kit, index: usize) -> El {
             + 6.0
             + 16.0
             + 24.0
+            + if attachment.can_restore_paste() {
+                24.0
+            } else {
+                0.0
+            }
             + 2.0
             + if attachment.truncated {
                 rune::text::measure("Partial", &[], k.ty.small, None).0 + 6.0
@@ -179,7 +192,7 @@ pub fn attachments(s: &Workspace, k: &Kit, index: usize) -> El {
                     .child(if attachment.kind == AttachmentKind::Image {
                         crate::media::attachment_thumbnail(s, k, attachment)
                     } else {
-                        rune::icon(&ui::FILE, 14.0).color(k.c.icon_muted)
+                        attachment_symbol(attachment, 14.0, k)
                     })
                     .child(ui::caption(&title, k).truncate().grow(1.0).min_w(0.0))
                     .children(
@@ -204,6 +217,11 @@ pub fn attachments(s: &Workspace, k: &Kit, index: usize) -> El {
                 .fill(k.alpha(k.c.text_base, 0.035))
                 .border(1.0, k.alpha(k.c.text_base, 0.06))
                 .child(preview)
+                .children(
+                    attachment
+                        .can_restore_paste()
+                        .then(|| paste::restore_button(k, index, attachment)),
+                )
                 .child(
                     quiet_button(&glyphs::CLOSE, &format!("Remove {title}"))
                         .on_press(move |s: &mut Workspace| {
@@ -218,8 +236,10 @@ pub fn attachments(s: &Workspace, k: &Kit, index: usize) -> El {
         );
     }
     let mut body = col().w_full().gap(6.0);
-    if !session.attachments.is_empty() {
-        body = body.child(chips);
+    if !session.attachments.is_empty() || loading.peek().is_some() {
+        body = body.child(chips.children(loading.map(|(request, kind, label)| {
+            paste::loading_chip(k, index, request, kind, label, maximum.min(320.0))
+        })));
     }
     for (request, name) in live(s).app.attachment_reads(index) {
         body = body.child(
@@ -296,6 +316,8 @@ pub(crate) fn preview_view(preview: &Preview, s: &Workspace, k: &Kit) -> El {
             &content,
             if attachment.kind == AttachmentKind::PullRequest {
                 "pull-request.json"
+            } else if attachment.kind == AttachmentKind::Paste {
+                "context.md"
             } else {
                 &attachment.path
             },
@@ -335,6 +357,7 @@ pub(crate) fn preview_header(preview: &Preview) -> (&str, &str) {
     match preview.attachment.kind {
         AttachmentKind::Image => ("Image preview", ""),
         AttachmentKind::PullRequest => ("Pull request snapshot", &preview.attachment.path),
+        AttachmentKind::Paste => ("Pasted context", &preview.attachment.path),
         AttachmentKind::File => {
             let (parent, name) = preview
                 .attachment

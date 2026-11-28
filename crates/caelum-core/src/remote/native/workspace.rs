@@ -41,6 +41,16 @@ impl Access {
                     .map(TaskReply::Templates)
             }
             Task::File { path, .. } => self.io.block_on(self.file(path)).map(TaskReply::File),
+            Task::HydratePaste { text, .. } => {
+                let root = std::path::Path::new(&self.root);
+                crate::application::paste::hydrate(
+                    root,
+                    text,
+                    |path| self.io.block_on(self.file(path)).ok(),
+                    |link| link.fetch(root, Some(self)),
+                )
+                .map(TaskReply::Hydrated)
+            }
             Task::Directory { path, offset, .. } => self
                 .io
                 .block_on(self.directory(path, *offset))

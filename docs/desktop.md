@@ -208,9 +208,18 @@ and line numbers matching the captured range. Short snapshots fit their content;
 longer ones scroll. Text stays selectable, and **Copy** copies the exact snapshot.
 A **Partial** label identifies truncated captures. Previews show the attached content
 even if the source changes. Closing a preview returns to the draft and its editor
-position. Pending reads name each file and disable Send/Queue until they settle;
+position. Pending file reads name each file and disable Send/Queue until they settle;
 failed reads have a per-file error that can be dismissed. Attach again through the
 same entry point to retry.
+
+Pasting a GitHub issue, pull request, Actions run/job URL, or stack trace into a
+session draft automatically creates a labelled chip. GitHub links share the
+GitHub mark; stack traces use a stack icon. Click the
+chip to preview the discussion, failed CI steps and log excerpt, or matching source
+lines from the session’s checkout. Each snapshot is capped at 16 KiB. The curved
+arrow puts the original paste back as text; **×** removes the chip. If a lookup
+fails or you send while it’s loading, the pasted text stays intact.
+[See the compact composer preview](design/previews/rune-light-composer-paste-small.png).
 
 Paste or drop images for a thumbnail; open it to zoom and drag-pan the preview.
 Images remain image payloads when sent or queued. User messages use right-aligned
