@@ -11,6 +11,7 @@ pub(crate) use overlays::Removal;
 
 mod queue;
 mod review;
+mod task_rail;
 mod turn_latency;
 
 pub(crate) use appearance::appearance_settings;
@@ -27,6 +28,9 @@ pub use queue::queue_summary;
 pub(crate) use queue::queued_preview;
 pub use review::open_review;
 use review::review;
+pub use task_rail::State as TaskRailState;
+pub use task_rail::poll as poll_task_rail;
+pub use task_rail::task_rail;
 pub use turn_latency::popover as turn_latency_popover;
 pub use turn_latency::trigger as turn_latency_trigger;
 
