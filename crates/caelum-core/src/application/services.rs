@@ -54,6 +54,10 @@ pub enum Task {
         project: String,
         url: String,
     },
+    HydratePaste {
+        project: String,
+        text: String,
+    },
     Completions {
         project: String,
         query: String,
@@ -196,6 +200,7 @@ pub enum TaskReply {
     Stats(OpenCodeStats, Vec<OpenCodeStatsProject>),
     Directory(ProjectDirectoryListing),
     File(ProjectFileContent),
+    Hydrated(super::Attachment),
     Search(ProjectSearchResults),
     Git(GitRepositoryStatus, Vec<SessionBranchUpdate>),
     Diff(GitFileDiff),
@@ -229,6 +234,7 @@ macro_rules! project_field {
             | Task::Usage { project, .. }
             | Task::Stats { project, .. }
             | Task::AttachPullRequest { project, .. }
+            | Task::HydratePaste { project, .. }
             | Task::Directory { project, .. }
             | Task::File { project, .. }
             | Task::Search { project, .. }
@@ -303,6 +309,7 @@ impl Task {
             Self::Usage { provider, .. } => format!("usage:{}", provider.as_str()),
             Self::Stats { .. } => "stats".into(),
             Self::AttachPullRequest { url, .. } => format!("attach-pr:{url}"),
+            Self::HydratePaste { .. } => "hydrate-paste".into(),
             Self::Completions { .. } => "completions".into(),
             Self::Templates { .. } => "templates".into(),
             Self::ProjectConfig { .. } => "project-config".into(),
@@ -453,6 +460,9 @@ impl Task {
                     github::pull_request_details(project, url).map(Box::new),
                     Details
                 )
+            }
+            Self::HydratePaste { project, text } => {
+                super::paste::local(project, text).map(TaskReply::Hydrated)
             }
             Self::Completions { project, query } => reply!(
                 files::search_project(project, query, ProjectSearchMode::Files, false),

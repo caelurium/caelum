@@ -15,6 +15,7 @@ mod layout;
 mod lifecycle;
 mod models;
 mod navigation;
+mod paste_hydration;
 mod provider_errors;
 mod questions;
 mod redraw;

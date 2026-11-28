@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 use super::Options;
@@ -37,6 +39,10 @@ pub(super) fn command_files(prompt: &str) -> Vec<caelum_protocol::OpenCodeComman
 pub struct Attachment {
     #[serde(default)]
     pub kind: AttachmentKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paste_kind: Option<super::PasteKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) original_paste: Option<super::paste::Original>,
     pub id: String,
     pub path: String,
     pub content: String,
@@ -60,17 +66,11 @@ impl Attachment {
         }
         let truncated = truncated || end < content.len();
         content.truncate(end);
-        let id = format!(
-            "{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        );
         Self {
             kind: AttachmentKind::File,
-            id,
+            paste_kind: None,
+            original_paste: None,
+            id: uuid::Uuid::new_v4().to_string(),
             path,
             content,
             start_line: range.map(|v| v.0),
@@ -86,10 +86,26 @@ pub enum AttachmentKind {
     #[default]
     File,
     PullRequest,
+    Paste,
     Image,
 }
 
 impl Attachment {
+    pub fn can_restore_paste(&self) -> bool {
+        self.original_paste.is_some()
+    }
+
+    fn for_prompt(&self) -> Cow<'_, Self> {
+        if self.original_paste.is_none() {
+            Cow::Borrowed(self)
+        } else {
+            Cow::Owned(Self {
+                original_paste: None,
+                ..self.clone()
+            })
+        }
+    }
+
     pub fn image(path: String, bytes: &[u8]) -> Result<Self, String> {
         let content = crate::images::data_url(bytes)?;
         let mut attachment = Self::new(path, String::new(), None, false);
@@ -208,9 +224,14 @@ pub(super) fn with_context(text: &str, files: &[Attachment]) -> String {
             "caelum-pull-request-context",
             "pullRequests",
         ),
+        (AttachmentKind::Paste, "caelum-paste-context", "items"),
         (AttachmentKind::Image, "caelum-image-context", "images"),
     ] {
-        let values: Vec<_> = files.iter().filter(|f| f.kind == kind).collect();
+        let values: Vec<_> = files
+            .iter()
+            .filter(|f| f.kind == kind)
+            .map(Attachment::for_prompt)
+            .collect();
         if !values.is_empty() {
             prompt.push_str(&format!(
                 "\n\n<{tag}>\n{}\n</{tag}>",
@@ -246,27 +267,41 @@ pub fn split_context(prompt: &str) -> (&str, Vec<Attachment>) {
             }
         }
     }
-    if let Some((text, suffix)) = prompt.rsplit_once("\n\n<caelum-pull-request-context>\n") {
-        if let Some(json) = suffix.strip_suffix("\n</caelum-pull-request-context>") {
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(json) {
-                if value["version"] == 1 {
-                    if let Ok(prs) =
-                        serde_json::from_value::<Vec<Attachment>>(value["pullRequests"].clone())
-                    {
-                        if !prs.is_empty()
-                            && prs.len() <= 16
-                            && prs.iter().all(|p| {
-                                p.kind == AttachmentKind::PullRequest
-                                    && p.content.len() <= 64 * 1024
-                            })
-                        {
-                            let (text, mut files) = split_context(text);
-                            files.extend(prs);
-                            return (text, files);
-                        }
-                    }
-                }
-            }
+    for (kind, open, close, key) in [
+        (
+            AttachmentKind::Paste,
+            "\n\n<caelum-paste-context>\n",
+            "\n</caelum-paste-context>",
+            "items",
+        ),
+        (
+            AttachmentKind::PullRequest,
+            "\n\n<caelum-pull-request-context>\n",
+            "\n</caelum-pull-request-context>",
+            "pullRequests",
+        ),
+    ] {
+        let Some((text, json)) = prompt.strip_suffix(close).and_then(|s| s.rsplit_once(open))
+        else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+            continue;
+        };
+        if value["version"] != 1 {
+            continue;
+        }
+        let Ok(items) = serde_json::from_value::<Vec<Attachment>>(value[key].clone()) else {
+            continue;
+        };
+        if (1..=16).contains(&items.len())
+            && items
+                .iter()
+                .all(|a| a.kind == kind && a.content.len() <= 64 * 1024)
+        {
+            let (text, mut files) = split_context(text);
+            files.extend(items);
+            return (text, files);
         }
     }
     let Some((text, suffix)) = prompt.rsplit_once("\n\n<caelum-file-context>\n") else {
@@ -318,7 +353,7 @@ pub(super) fn command_text(prompt: &str) -> String {
         text,
         &attachments
             .into_iter()
-            .filter(|a| a.kind == AttachmentKind::PullRequest)
+            .filter(|a| matches!(a.kind, AttachmentKind::Paste | AttachmentKind::PullRequest))
             .collect::<Vec<_>>(),
     )
 }
