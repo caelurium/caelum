@@ -25,6 +25,7 @@ mod sessions;
 mod settings;
 mod smoke;
 mod subagents;
+mod task_rail;
 mod tools;
 mod transcript;
 #[cfg(target_os = "macos")]
