@@ -334,37 +334,7 @@ impl Conversation {
 
     fn codex(&mut self, method: &str, data: &Value) {
         match method {
-            "thread/tokenUsage/updated" => {
-                let last = &data["tokenUsage"]["last"];
-                if let Some(used) = last["totalTokens"].as_u64() {
-                    let cached_input = last["cachedInputTokens"]
-                        .as_u64()
-                        .or(last["cachedReadTokens"].as_u64());
-                    let cache_write = last["cachedWriteTokens"].as_u64();
-                    let input = last["inputTokens"].as_u64().map(|n| {
-                        n.saturating_sub(cached_input.unwrap_or(0))
-                            .saturating_sub(cache_write.unwrap_or(0))
-                    });
-                    let reasoning = last["reasoningOutputTokens"]
-                        .as_u64()
-                        .or(last["thoughtTokens"].as_u64());
-                    let output = last["outputTokens"]
-                        .as_u64()
-                        .map(|n| n.saturating_sub(reasoning.unwrap_or(0)));
-                    self.used_tokens = Some(used);
-                    self.token_usage = Some(TokenUsage {
-                        total: used,
-                        input,
-                        cached_input,
-                        cache_write,
-                        output,
-                        reasoning,
-                    });
-                    self.context_window = data["tokenUsage"]["modelContextWindow"]
-                        .as_u64()
-                        .filter(|n| *n > 0);
-                }
-            }
+            "thread/tokenUsage/updated" => self.apply_codex_usage(&data["tokenUsage"]),
             "turn/plan/updated" => {
                 let at = data["_created"]
                     .as_u64()

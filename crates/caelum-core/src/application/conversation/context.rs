@@ -1,3 +1,5 @@
+use serde_json::Value;
+
 use super::{Conversation, Entry, EntryKind};
 
 const MAX_LARGEST_ITEMS: usize = 5;
@@ -138,6 +140,36 @@ pub struct ContextBreakdown {
 }
 
 impl Conversation {
+    pub(super) fn apply_codex_usage(&mut self, usage: &Value) {
+        let last = &usage["last"];
+        if let Some(used) = last["totalTokens"].as_u64() {
+            let cached_input = last["cachedInputTokens"]
+                .as_u64()
+                .or(last["cachedReadTokens"].as_u64());
+            let cache_write = last["cachedWriteTokens"].as_u64();
+            let input = last["inputTokens"].as_u64().map(|n| {
+                n.saturating_sub(cached_input.unwrap_or(0))
+                    .saturating_sub(cache_write.unwrap_or(0))
+            });
+            let reasoning = last["reasoningOutputTokens"]
+                .as_u64()
+                .or(last["thoughtTokens"].as_u64());
+            let output = last["outputTokens"]
+                .as_u64()
+                .map(|n| n.saturating_sub(reasoning.unwrap_or(0)));
+            self.used_tokens = Some(used);
+            self.token_usage = Some(TokenUsage {
+                total: used,
+                input,
+                cached_input,
+                cache_write,
+                output,
+                reasoning,
+            });
+            self.context_window = usage["modelContextWindow"].as_u64().filter(|n| *n > 0);
+        }
+    }
+
     /// Computes exact provider totals alongside estimated per-category shares and largest items.
     pub fn context_breakdown(
         &self,
