@@ -9,6 +9,7 @@ mod feed;
 pub mod forms;
 mod inbox;
 mod notifications;
+pub(crate) mod paste;
 mod persistence;
 pub mod presentation;
 mod runtime;

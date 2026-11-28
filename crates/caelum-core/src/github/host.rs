@@ -11,7 +11,16 @@ pub(super) trait Gh {
         Project::open(path)
     }
     fn output(&self, cmd: Command, timeout: Duration) -> Result<Vec<u8>, GitHubError> {
-        checked_output(cmd, timeout).map(|o| o.stdout)
+        checked_output(cmd, timeout, None).map(|o| o.stdout)
+    }
+    fn output_tail(
+        &self,
+        cmd: Command,
+        timeout: Duration,
+        limit: usize,
+    ) -> Result<(Vec<u8>, bool), GitHubError> {
+        let out = checked_output(cmd, timeout, Some(limit + 1))?;
+        Ok(log_tail(out.stdout, limit))
     }
     fn json_input(
         &self,
@@ -48,6 +57,15 @@ impl Gh for Access {
         self.gh(cmd.get_args(), timeout, None)
             .map_err(GitHubError::Command)
     }
+    fn output_tail(
+        &self,
+        cmd: Command,
+        timeout: Duration,
+        limit: usize,
+    ) -> Result<(Vec<u8>, bool), GitHubError> {
+        self.output(cmd, timeout)
+            .map(|bytes| log_tail(bytes, limit))
+    }
     fn json_input(
         &self,
         cmd: Command,
@@ -57,6 +75,18 @@ impl Gh for Access {
         self.gh(cmd.get_args(), timeout, Some(&serde_json::to_vec(input)?))
             .map_err(GitHubError::Command)
     }
+}
+
+fn log_tail(mut bytes: Vec<u8>, limit: usize) -> (Vec<u8>, bool) {
+    let mut start = bytes.len().saturating_sub(limit);
+    if start == 0 {
+        return (bytes, false);
+    }
+    while bytes.get(start).is_some_and(|b| b & 0xc0 == 0x80) {
+        start += 1;
+    }
+    bytes.drain(..start);
+    (bytes, true)
 }
 
 impl Access {

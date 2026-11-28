@@ -339,6 +339,10 @@ impl Live {
             self.forms.sync(&self.app.questions);
         }
         for (index, session) in self.app.sessions.iter_mut().enumerate() {
+            if let Some(range) = session.take_replaced_paste() {
+                crate::composer::replace_paste(&mut self.drafts[index], range);
+                self.commands.previous_drafts[index].clone_from(&session.draft);
+            }
             if let Some(caret) = session.completion_caret.take() {
                 self.drafts[index].replace_text(&session.draft);
                 self.drafts[index].set_caret(caret);

@@ -43,18 +43,26 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         .edit_menu_changed(
             format!("live-draft-{index}"),
             move |s| live_mut(s).drafts.get_mut(index),
-            crate::completion::changed,
+            move |s, tx| {
+                crate::completion::changed(s, tx);
+                let l = live_mut(s);
+                l.app.sessions[index].paste_edited(&l.drafts[index].text);
+            },
         )
         .on_input_key(on_key)
         .on_submit(Workspace::send)
         .on_input_paste(move |s: &mut Workspace, content, _| {
-            let Some(image) = content.image() else {
-                return false;
-            };
-            live_mut(s)
-                .app
-                .attach_image(index, "Pasted image.png".into(), image.png().to_vec());
-            true
+            if let Some(image) = content.image() {
+                live_mut(s).app.attach_image(
+                    index,
+                    "Pasted image.png".into(),
+                    image.png().to_vec(),
+                );
+                return true;
+            }
+            let l = live_mut(s);
+            l.app.sessions[index].offer_paste(l.drafts[index].range().0, content.text());
+            false
         })
         .on_drop_files(move |s: &mut Workspace, paths, _| {
             let project = live_mut(s).app.sessions[index].scope.project.clone();
@@ -169,6 +177,7 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         .children(crate::worktree::setup_banner(s, k, &session.scope.project))
         .children((activity.is_some() || has_queue).then_some(status))
         .children((!session.shells.is_empty()).then(|| crate::activity::shells(s, k, index)))
+        .children(crate::composer::paste_banner(s, k, index))
         .child(crate::panels::composer_context(s, k, index));
     crate::panels::queue_popover(s, k, index, layers);
     ui::composer(

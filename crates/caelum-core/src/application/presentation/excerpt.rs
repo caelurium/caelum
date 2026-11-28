@@ -17,6 +17,7 @@ pub(super) fn message_excerpt(value: &str) -> Option<String> {
     let head = [
         "\n\n<caelum-file-context>",
         "\n\n<caelum-image-context>",
+        "\n\n<caelum-paste-context>",
         "\n\n<caelum-pull-request-context>",
     ]
     .into_iter()

@@ -29,7 +29,11 @@ impl Workspace {
     pub fn attach(&mut self, index: usize, attachment: Attachment) -> bool {
         self.sessions[index].attachments.retain(|f| {
             !(f.kind == attachment.kind
-                && if f.kind == crate::application::AttachmentKind::Image {
+                && if matches!(
+                    f.kind,
+                    crate::application::AttachmentKind::Image
+                        | crate::application::AttachmentKind::Paste
+                ) {
                     f.content == attachment.content
                 } else {
                     f.path == attachment.path

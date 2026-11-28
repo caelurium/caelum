@@ -58,6 +58,70 @@ pub struct State {
     selected: Option<usize>,
 }
 
+pub(crate) fn paste_banner(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
+    let l = live(s);
+    let (label, loading) = l.app.sessions[index].paste_offer(&l.drafts[index].text)?;
+    Some(
+        row()
+            .key("paste-hydration-banner")
+            .w_full()
+            .center_y()
+            .gap(8.0)
+            .px(8.0)
+            .py(5.0)
+            .radius(6.0)
+            .fill(k.c.layer_01)
+            .border(1.0, k.c.border_base)
+            .child(
+                ui::caption(label, k)
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .help(label),
+            )
+            .child(if loading {
+                ui::busy_text("Loading…", k.ty.small, k)
+            } else {
+                ui::Button::new("Attach context")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut Workspace| {
+                        let l = live_mut(s);
+                        l.app.sessions[index]
+                            .draft
+                            .clone_from(&l.drafts[index].text);
+                        l.app.hydrate_paste(index);
+                        l.schedule();
+                        l.focus();
+                    })
+                    .build(k)
+                    .h(22.0)
+                    .px(8.0)
+                    .key("hydrate-paste-attach")
+            })
+            .child(
+                ui::Button::new("Keep as text")
+                    .variant(ButtonVariant::GhostMuted)
+                    .on_press(move |s: &mut Workspace| {
+                        let l = live_mut(s);
+                        l.app.sessions[index].keep_paste_as_text();
+                        l.focus();
+                    })
+                    .build(k)
+                    .h(22.0)
+                    .px(6.0)
+                    .key("hydrate-paste-dismiss"),
+            ),
+    )
+}
+
+pub(crate) fn replace_paste(editor: &mut rune::TextEdit, range: std::ops::Range<usize>) {
+    let adjust = |i: usize| i - i.saturating_sub(range.start).min(range.len());
+    let selection = (adjust(editor.anchor), adjust(editor.focus));
+    editor.set_selection(range.start, range.end);
+    editor.insert("");
+    editor.set_selection(selection.0, selection.1);
+}
+
 pub fn editor(s: &Workspace, index: usize, input: El) -> El {
     let state = &live(s).composer.editors[index];
     let position = state.position.clone();
@@ -91,7 +155,9 @@ pub fn open(s: &mut Workspace, index: usize, id: &str) {
             project: l.app.sessions[index].scope.project.clone(),
             viewport: Default::default(),
         },
-        AttachmentKind::File | AttachmentKind::PullRequest => PreviewView::Snapshot,
+        AttachmentKind::File | AttachmentKind::PullRequest | AttachmentKind::Paste => {
+            PreviewView::Snapshot
+        }
     };
     l.panels.open_attachment(Preview {
         restore: Restore {
@@ -296,6 +362,8 @@ pub(crate) fn preview_view(preview: &Preview, s: &Workspace, k: &Kit) -> El {
             &content,
             if attachment.kind == AttachmentKind::PullRequest {
                 "pull-request.json"
+            } else if attachment.kind == AttachmentKind::Paste {
+                "context.md"
             } else {
                 &attachment.path
             },
@@ -335,6 +403,7 @@ pub(crate) fn preview_header(preview: &Preview) -> (&str, &str) {
     match preview.attachment.kind {
         AttachmentKind::Image => ("Image preview", ""),
         AttachmentKind::PullRequest => ("Pull request snapshot", &preview.attachment.path),
+        AttachmentKind::Paste => ("Pasted context", &preview.attachment.path),
         AttachmentKind::File => {
             let (parent, name) = preview
                 .attachment
