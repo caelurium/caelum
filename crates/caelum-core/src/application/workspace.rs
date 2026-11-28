@@ -8,6 +8,7 @@ mod fork;
 mod history;
 mod home;
 mod notifications;
+mod paste;
 mod persistence;
 mod project_config;
 mod projects;
@@ -72,6 +73,7 @@ pub struct Session {
     /// newer editor draft. The UI can explicitly restore/copy it.
     pub failed_prompt: Option<String>,
     pub draft: String,
+    paste: paste::State,
     pub attachments: Vec<Attachment>,
     pub attaching: usize,
     pub attachment_errors: Vec<(String, String)>,
@@ -151,6 +153,7 @@ impl Session {
             error: None,
             failed_prompt: None,
             draft: String::new(),
+            paste: Default::default(),
             attachments: Vec::new(),
             attaching: 0,
             attachment_errors: Vec::new(),
@@ -279,6 +282,7 @@ enum Pending {
     Archive(usize),
     DeleteSession(usize),
     Attachment(usize, String),
+    HydratePaste(usize),
     Mention {
         index: usize,
         side: bool,

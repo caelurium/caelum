@@ -53,6 +53,7 @@ pub(super) fn admitted(command: &Command, root: &str) -> bool {
             | Task::ReviewFiles { .. }
             | Task::Feedback { .. }
             | Task::AttachPullRequest { .. }
+            | Task::HydratePaste { .. }
             | Task::Merge { .. }
             | Task::SetAutoMerge { .. }
             | Task::UpdateBranch { .. }

@@ -48,13 +48,25 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         .on_input_key(on_key)
         .on_submit(Workspace::send)
         .on_input_paste(move |s: &mut Workspace, content, _| {
-            let Some(image) = content.image() else {
-                return false;
-            };
-            live_mut(s)
-                .app
-                .attach_image(index, "Pasted image.png".into(), image.png().to_vec());
-            true
+            if let Some(image) = content.image() {
+                live_mut(s).app.attach_image(
+                    index,
+                    "Pasted image.png".into(),
+                    image.png().to_vec(),
+                );
+                return true;
+            }
+            let l = live_mut(s);
+            let draft = &l.drafts[index];
+            let (start, end) = draft.range();
+            l.app.sessions[index].sync_draft_text(&draft.text);
+            if l.app
+                .paste_text(index, start..end, content.text())
+                .is_some()
+            {
+                l.schedule();
+            }
+            false
         })
         .on_drop_files(move |s: &mut Workspace, paths, _| {
             let project = live_mut(s).app.sessions[index].scope.project.clone();
