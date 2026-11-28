@@ -1,102 +1,139 @@
-use std::{mem, ops::Range};
+use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
 use super::{Pending, Session, Workspace};
-use crate::application::{paste, Command, Reply, Scope, Task, TaskReply};
+use crate::application::{
+    paste, AttachmentKind, Command, PasteKind, Reply, Scope, Task, TaskReply,
+};
 
-pub(super) struct Span {
+struct Loading {
     scope: Scope,
     range: Range<usize>,
     original: String,
+    kind: PasteKind,
     label: String,
 }
 
-impl Span {
-    fn matches(&self, scope: &Scope, draft: &str) -> bool {
-        &self.scope == scope && draft.get(self.range.clone()) == Some(&self.original)
-    }
-}
-
 #[derive(Default)]
-pub(super) enum State {
-    #[default]
-    Idle,
-    Offered(Span),
-    Loading(Span, u64),
-    Replaced(Range<usize>),
+pub(super) struct State {
+    loading: BTreeMap<u64, Loading>,
+    replaced: Option<Range<usize>>,
 }
 
 impl Session {
-    /// Recognize the native paste before insertion; the clipboard text stays in the draft.
-    pub fn offer_paste(&mut self, start: usize, text: &str) {
-        if let Some(label) = paste::label(text) {
-            let original = text.replace("\r\n", "\n");
-            self.paste = State::Offered(Span {
-                scope: self.scope.clone(),
-                range: start..start.saturating_add(original.len()),
-                original,
-                label,
-            });
+    pub fn loading_pastes(&self) -> impl Iterator<Item = (u64, PasteKind, &str)> {
+        self.paste
+            .loading
+            .iter()
+            .filter(|(_, p)| p.scope == self.scope)
+            .map(|(&id, p)| (id, p.kind, p.label.as_str()))
+    }
+
+    pub fn keep_paste_as_text(&mut self, request: u64) {
+        self.paste.loading.remove(&request);
+    }
+
+    /// Mirror a native edit, retaining pending lookups only for untouched text.
+    pub fn sync_draft_text(&mut self, text: &str) {
+        if self.draft == text {
+            return;
         }
-    }
-
-    /// The suggestion for this exact span, and whether its snapshot is being fetched.
-    pub fn paste_offer(&self, draft: &str) -> Option<(&str, bool)> {
-        let (span, loading) = match &self.paste {
-            State::Offered(span) => (span, false),
-            State::Loading(span, _) => (span, true),
-            _ => return None,
-        };
-        span.matches(&self.scope, draft)
-            .then_some((span.label.as_str(), loading))
-    }
-
-    pub fn paste_edited(&mut self, draft: &str) {
-        if matches!(&self.paste, State::Offered(span) | State::Loading(span, _) if !span.matches(&self.scope, draft))
+        if !self.paste.loading.is_empty() || self.attachments.iter().any(|a| a.can_restore_paste())
         {
-            self.keep_paste_as_text();
+            let old = self.draft.as_bytes();
+            let new = text.as_bytes();
+            let start = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+            let suffix = old[start..]
+                .iter()
+                .rev()
+                .zip(new[start..].iter().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            self.rebase_pastes(start..old.len() - suffix, new.len() - start - suffix);
+        }
+        text.clone_into(&mut self.draft);
+    }
+
+    fn rebase_pastes(&mut self, old: Range<usize>, inserted: usize) {
+        self.paste.loading.retain(|_, p| {
+            if old.end <= p.range.start {
+                p.range = p.range.start - old.len() + inserted..p.range.end - old.len() + inserted;
+                true
+            } else {
+                old.start >= p.range.end
+            }
+        });
+        for original in self
+            .attachments
+            .iter_mut()
+            .filter_map(|a| a.original_paste.as_mut())
+        {
+            if original.at > old.start {
+                original.at = original.at.saturating_sub(old.end) + old.start + inserted;
+            }
         }
     }
 
-    pub fn keep_paste_as_text(&mut self) {
-        self.paste = State::Idle;
+    pub(super) fn reserved_attachments(&self) -> usize {
+        self.attaching + self.attachments.len() + self.paste.loading.len()
     }
 
-    /// The editor can replay this deletion without resetting its selection or undo history.
+    /// The editor replays this deletion in its own undo history.
     pub fn take_replaced_paste(&mut self) -> Option<Range<usize>> {
-        let State::Replaced(range) = &self.paste else {
-            return None;
-        };
-        let range = range.clone();
-        self.paste = State::Idle;
-        Some(range)
+        self.paste.replaced.take()
+    }
+
+    /// Convert a captured chip back to its exact pasted text, including URL fragments.
+    pub fn restore_paste(&mut self, id: &str) -> Option<(usize, Arc<str>)> {
+        let i = self
+            .attachments
+            .iter()
+            .position(|a| a.id == id && a.can_restore_paste())?;
+        let original = self.attachments.remove(i).original_paste?;
+        let at = self.draft.floor_char_boundary(original.at);
+        self.rebase_pastes(at..at, original.text.len());
+        self.draft.insert_str(at, &original.text);
+        Some((at, original.text))
     }
 }
 
 impl Workspace {
-    pub fn hydrate_paste(&mut self, index: usize) {
+    /// Observe a paste into the given selection. Until the snapshot arrives its text
+    /// stays in the draft and can be edited, sent, or saved normally.
+    pub fn paste_text(&mut self, index: usize, selection: Range<usize>, text: &str) -> Option<u64> {
+        let (kind, label) = paste::describe(text)?;
         let session = &mut self.sessions[index];
-        if !matches!(session.paste, State::Offered(_)) {
-            return;
+        if session.archived()
+            || session.forgotten()
+            || session.draft.get(selection.clone()).is_none()
+        {
+            return None;
         }
-        let State::Offered(span) = mem::take(&mut session.paste) else {
-            unreachable!()
-        };
-        if !span.matches(&session.scope, &session.draft) || session.archived() {
-            return;
+        let original = text.replace("\r\n", "\n");
+        let range = selection.start..selection.start + original.len();
+        session.rebase_pastes(selection.clone(), original.len());
+        session.draft.replace_range(selection, &original);
+        if session.reserved_attachments() >= 16 {
+            session.attachment_error(label, "Attach at most 16 items per message".into());
+            return None;
         }
-        if session.attaching + session.attachments.len() >= 16 {
-            session.attachment_error(span.label, "Attach at most 16 items per message".into());
-            return;
-        }
-        session
-            .attachment_errors
-            .retain(|(name, _)| *name != span.label);
+        session.attachment_errors.retain(|(name, _)| *name != label);
+        let scope = session.scope.clone();
         let task = Task::HydratePaste {
-            project: session.scope.project.clone(),
-            text: span.original.clone(),
+            project: scope.project.clone(),
+            text: original.clone(),
         };
         let request = self.request(Command::Task(task), Pending::HydratePaste(index));
-        self.sessions[index].paste = State::Loading(span, request);
+        self.sessions[index].paste.loading.insert(
+            request,
+            Loading {
+                scope,
+                range,
+                original,
+                kind,
+                label,
+            },
+        );
+        Some(request)
     }
 
     pub(super) fn finish_paste(
@@ -106,28 +143,34 @@ impl Workspace {
         result: Result<Reply, String>,
     ) {
         let session = &mut self.sessions[index];
-        if !matches!(session.paste, State::Loading(_, id) if id == request) {
+        let Some(paste) = session.paste.loading.remove(&request) else {
             return;
-        }
-        let State::Loading(span, _) = mem::take(&mut session.paste) else {
-            unreachable!()
         };
-        if !span.matches(&session.scope, &session.draft)
+        if session.scope != paste.scope
+            || session.draft.get(paste.range.clone()) != Some(&paste.original)
             || session.archived()
             || session.forgotten()
         {
             return;
         }
         match result {
-            Ok(Reply::Task(TaskReply::Hydrated(attachment))) => {
+            Ok(Reply::Task(TaskReply::Hydrated(mut attachment)))
+                if attachment.kind == AttachmentKind::Paste =>
+            {
+                attachment.paste_kind = Some(paste.kind);
+                attachment.original_paste = Some(paste::Original {
+                    at: paste.range.start,
+                    text: paste.original.into(),
+                });
                 if self.attach(index, attachment) {
                     let session = &mut self.sessions[index];
-                    session.draft.replace_range(span.range.clone(), "");
-                    session.paste = State::Replaced(span.range);
+                    session.rebase_pastes(paste.range.clone(), 0);
+                    session.draft.replace_range(paste.range.clone(), "");
+                    session.paste.replaced = Some(paste.range);
                 }
             }
             other => session.attachment_error(
-                span.label,
+                paste.label,
                 other
                     .err()
                     .unwrap_or_else(|| "Unexpected paste response".into()),

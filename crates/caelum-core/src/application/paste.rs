@@ -3,15 +3,32 @@
 mod tests;
 mod trace;
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use caelum_protocol::ProjectFileContent;
+use serde::{Deserialize, Serialize};
 
 use super::{Attachment, AttachmentKind};
 use crate::github::paste::Link;
 
 const MAX_PASTE_BYTES: usize = 64 * 1024;
 const MAX_SNAPSHOT_BYTES: usize = 16 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PasteKind {
+    Issue,
+    PullRequest,
+    Actions,
+    StackTrace,
+}
+
+/// Draft-only undo data; the provider receives only the bounded snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Original {
+    pub(super) at: usize,
+    pub(super) text: Arc<str>,
+}
 
 enum Candidate {
     GitHub(Link),
@@ -30,10 +47,10 @@ fn classify(text: &str) -> Option<Candidate> {
     }
 }
 
-pub(super) fn label(text: &str) -> Option<String> {
+pub(super) fn describe(text: &str) -> Option<(PasteKind, String)> {
     Some(match classify(text)? {
-        Candidate::GitHub(link) => link.label(),
-        Candidate::Trace(trace) => trace.label(),
+        Candidate::GitHub(link) => (link.kind(), link.label()),
+        Candidate::Trace(trace) => (PasteKind::StackTrace, trace.label()),
     })
 }
 
@@ -59,11 +76,17 @@ pub(crate) fn hydrate(
     }
 }
 
-pub(crate) fn snapshot(label: String, mut content: String, partial: bool) -> Attachment {
+pub(crate) fn snapshot(
+    kind: PasteKind,
+    label: String,
+    mut content: String,
+    partial: bool,
+) -> Attachment {
     let end = content.floor_char_boundary(MAX_SNAPSHOT_BYTES);
     let partial = partial || end < content.len();
     content.truncate(end);
     let mut attachment = Attachment::new(label, content, None, partial);
     attachment.kind = AttachmentKind::Paste;
+    attachment.paste_kind = Some(kind);
     attachment
 }

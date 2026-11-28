@@ -1,6 +1,6 @@
 use super::{gh_executable, github_command, Gh, GitHubError};
 use crate::{
-    application::{paste::snapshot, Attachment},
+    application::{paste::snapshot, Attachment, PasteKind},
     remote::native::Access,
 };
 use serde_json::Value;
@@ -65,6 +65,14 @@ impl Link {
             repo: format!("{owner}/{repo}"),
             target,
         })
+    }
+
+    pub(crate) fn kind(&self) -> PasteKind {
+        match self.target {
+            Target::Pull(_) => PasteKind::PullRequest,
+            Target::Issue(_) => PasteKind::Issue,
+            Target::Run(..) => PasteKind::Actions,
+        }
     }
 
     pub(crate) fn label(&self) -> String {
@@ -138,6 +146,7 @@ impl Link {
             Target::Run(run, job) => workflow(gh, root, &repo, run, job, &data)?,
         };
         Ok(snapshot(
+            self.kind(),
             format!("{label} · {short_title}"),
             format!(
                 "# {label}: {title}\nhttps://github.com/{}/{path}\n\n{body}",

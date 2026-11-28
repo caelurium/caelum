@@ -340,7 +340,7 @@ impl Live {
         }
         for (index, session) in self.app.sessions.iter_mut().enumerate() {
             if let Some(range) = session.take_replaced_paste() {
-                crate::composer::replace_paste(&mut self.drafts[index], range);
+                crate::composer::edit_span(&mut self.drafts[index], range, "");
                 self.commands.previous_drafts[index].clone_from(&session.draft);
             }
             if let Some(caret) = session.completion_caret.take() {
@@ -491,7 +491,7 @@ impl Live {
             tx.wake_after(std::time::Duration::from_millis(16));
         }
         for (i, editor) in self.drafts.iter().enumerate() {
-            sync_text(&mut self.app.sessions[i].draft, &editor.text);
+            self.app.sessions[i].sync_draft_text(&editor.text);
             let position = self.reading_position(i);
             self.app.sessions[i].reading = if position.offset[1] >= position.max[1] - 1.0 {
                 -1.0

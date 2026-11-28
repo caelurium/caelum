@@ -2,7 +2,7 @@ use std::{fmt::Write, path::Path};
 
 use caelum_protocol::ProjectFileContent;
 
-use super::{snapshot, Attachment};
+use super::{snapshot, Attachment, PasteKind};
 
 const TRACE_BYTES: usize = 6 * 1024;
 const MAX_FRAMES: usize = 8;
@@ -108,7 +108,7 @@ impl Trace {
             content.push_str("```\n");
         }
         let label = first.ok_or("No stack frames matched source lines in this checkout")?;
-        Ok(snapshot(label, content, partial))
+        Ok(snapshot(PasteKind::StackTrace, label, content, partial))
     }
 }
 

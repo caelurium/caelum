@@ -1,5 +1,5 @@
 use super::{is_image, Pending, Workspace};
-use crate::application::{Attachment, CodexPermissions, Command, Provider, Task};
+use crate::application::{Attachment, AttachmentKind, CodexPermissions, Command, Provider, Task};
 
 impl Workspace {
     pub fn options_changed(&mut self, index: usize) {
@@ -29,16 +29,14 @@ impl Workspace {
     pub fn attach(&mut self, index: usize, attachment: Attachment) -> bool {
         self.sessions[index].attachments.retain(|f| {
             !(f.kind == attachment.kind
-                && if matches!(
-                    f.kind,
-                    crate::application::AttachmentKind::Image
-                        | crate::application::AttachmentKind::Paste
-                ) {
-                    f.content == attachment.content
-                } else {
-                    f.path == attachment.path
-                        && f.start_line == attachment.start_line
-                        && f.end_line == attachment.end_line
+                && match f.kind {
+                    AttachmentKind::Image => f.content == attachment.content,
+                    AttachmentKind::Paste => f.id == attachment.id,
+                    _ => {
+                        f.path == attachment.path
+                            && f.start_line == attachment.start_line
+                            && f.end_line == attachment.end_line
+                    }
                 })
         });
         if self.sessions[index].attachments.len() >= 16 {
@@ -77,7 +75,7 @@ impl Workspace {
     }
 
     pub fn attach_file(&mut self, index: usize, path: String) {
-        if self.sessions[index].attaching + self.sessions[index].attachments.len() >= 16 {
+        if self.sessions[index].reserved_attachments() >= 16 {
             self.sessions[index]
                 .attachment_error(path, "Attach at most 16 items per message".into());
             return;
@@ -100,7 +98,7 @@ impl Workspace {
     }
 
     pub fn attach_image(&mut self, index: usize, name: String, bytes: Vec<u8>) {
-        if self.sessions[index].attaching + self.sessions[index].attachments.len() >= 16 {
+        if self.sessions[index].reserved_attachments() >= 16 {
             self.sessions[index]
                 .attachment_error(name, "Attach at most 16 items per message".into());
             return;

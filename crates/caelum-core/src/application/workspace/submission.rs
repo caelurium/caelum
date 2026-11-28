@@ -125,7 +125,7 @@ impl Workspace {
     pub fn send(&mut self, index: usize, prompt: String) -> bool {
         let accepted = self.send_draft(index, prompt);
         if accepted {
-            self.sessions[index].keep_paste_as_text();
+            self.sessions[index].paste = Default::default();
         }
         accepted
     }

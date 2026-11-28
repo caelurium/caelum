@@ -43,11 +43,7 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         .edit_menu_changed(
             format!("live-draft-{index}"),
             move |s| live_mut(s).drafts.get_mut(index),
-            move |s, tx| {
-                crate::completion::changed(s, tx);
-                let l = live_mut(s);
-                l.app.sessions[index].paste_edited(&l.drafts[index].text);
-            },
+            crate::completion::changed,
         )
         .on_input_key(on_key)
         .on_submit(Workspace::send)
@@ -61,7 +57,15 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
                 return true;
             }
             let l = live_mut(s);
-            l.app.sessions[index].offer_paste(l.drafts[index].range().0, content.text());
+            let draft = &l.drafts[index];
+            let (start, end) = draft.range();
+            l.app.sessions[index].sync_draft_text(&draft.text);
+            if l.app
+                .paste_text(index, start..end, content.text())
+                .is_some()
+            {
+                l.schedule();
+            }
             false
         })
         .on_drop_files(move |s: &mut Workspace, paths, _| {
@@ -177,7 +181,6 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         .children(crate::worktree::setup_banner(s, k, &session.scope.project))
         .children((activity.is_some() || has_queue).then_some(status))
         .children((!session.shells.is_empty()).then(|| crate::activity::shells(s, k, index)))
-        .children(crate::composer::paste_banner(s, k, index))
         .child(crate::panels::composer_context(s, k, index));
     crate::panels::queue_popover(s, k, index, layers);
     ui::composer(

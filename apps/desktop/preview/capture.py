@@ -50,7 +50,7 @@ interactions = {
     "composer-queue-expanded": ("composer-queued", [{"t": 0.25, "key": "toggle-queued-messages"}]),
     "composer-grow": ("composer-empty", [{"t": 0.15, "key": "live-draft-0"}, {"t": 0.25, "paste": "Keep the conversation visible above the editor.\nLet the draft grow naturally as I write.\nPreserve selection and undo history.\n\nReview the captured file snapshots before sending.\nUse the same syntax colours as the file viewer.\nKeep the toolbar quiet and compact.\n"}]),
     "composer-preview": ("composer-attachment-status", [{"t": 0.25, "key": "composer-attachment-source"}]),
-    "composer-paste": ("composer-empty", [
+    "composer-paste-loading": ("composer-empty", [
         {"t": 0.15, "key": "live-draft-0"}, {"t": 0.3, "paste": "https://github.com/example/project/issues/42"},
         {"t": 0.4, "type": "move", "x": 0, "y": 0},
     ]),
@@ -101,6 +101,7 @@ scenes += ("tool-running", "tool-failure", "compaction", "compaction-running", "
 scenes += ("tool-output-long", "vercel-tool-output-long", "tool-search", "vercel-tools")
 scenes += ("composer-empty", "composer-multiline", "composer-queued", "composer-queue-error", "composer-attachments")
 scenes += ("composer-long", "composer-attachment-status", "composer-attachment-preview", "composer-image-preview")
+scenes += ("composer-paste",)
 scenes += ("models-settings",)
 scenes += ("fork",)
 scenes += ("remote-working", "remote-creating", "remote-setup-failed", "remote-stopped")
