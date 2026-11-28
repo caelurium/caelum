@@ -22,6 +22,7 @@ pub fn trigger(
             .color(k.c.text_muted);
     }
     let open = live(s)
+        .panels
         .latency_entry
         .as_ref()
         .is_some_and(|(i, id, _)| *i == index && id == entry_id);
@@ -47,13 +48,17 @@ pub fn trigger(
     .on_press(move |s: &mut Workspace| {
         let l = live_mut(s);
         let next = Some((index, entry_id.clone(), anchor.clone()));
-        l.latency_entry = if l.latency_entry == next { None } else { next };
+        l.panels.latency_entry = if l.panels.latency_entry == next {
+            None
+        } else {
+            next
+        };
     })
 }
 
 pub fn popover(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     let l = live(s);
-    let Some((index, entry_id, anchor)) = l.latency_entry.as_ref() else {
+    let Some((index, entry_id, anchor)) = l.panels.latency_entry.as_ref() else {
         return;
     };
     let Some(session) = l.app.sessions.get(*index) else {
@@ -69,7 +74,7 @@ pub fn popover(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         popover_body(&breakdown, k).w(320.0),
         Placement::TopStart,
         |s: &mut Workspace| {
-            live_mut(s).latency_entry = None;
+            live_mut(s).panels.latency_entry = None;
         },
         k,
         layers,
