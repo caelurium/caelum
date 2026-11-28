@@ -489,7 +489,9 @@ impl Workspace {
                 session.conversation.settle();
                 session.conversation.remove_optimistic();
                 let now = crate::application::presentation::now();
-                if super::auto_resume::classify_retryable_error(&error, now).is_some() {
+                if matches!(attempt.intent, Intent::Continue)
+                    && super::auto_resume::classify_retryable_error(&error, now).is_some()
+                {
                     session.queue.insert(0, attempt.prompt);
                     self.schedule_auto_resume(index, &error, now);
                 } else {
@@ -539,6 +541,7 @@ impl Workspace {
                     .any(|entry| entry.optimistic());
                 let now = crate::application::presentation::now();
                 if had_optimistic
+                    && matches!(attempt.intent, Intent::Continue)
                     && super::auto_resume::classify_retryable_error(&error, now).is_some()
                 {
                     session.conversation.remove_optimistic();

@@ -99,7 +99,6 @@ pub struct Live {
     last_completion: Option<(String, String)>,
     review_refresh: Option<((String, String), std::time::Instant)>,
     shell_refresh: Option<std::time::Instant>,
-    pub(crate) auto_resume_tick: Option<u64>,
     pub(crate) clock: f64,
     wake: Option<Waker>,
 }
@@ -162,7 +161,6 @@ impl Live {
             last_completion: None,
             review_refresh: None,
             shell_refresh: None,
-            auto_resume_tick: None,
             clock: 0.0,
             wake: None,
         }
@@ -442,17 +440,6 @@ impl Live {
             };
             tx.scroll_to_bottom(key);
         }
-    }
-
-    pub(crate) fn tick_archive(&mut self, now: u64) -> bool {
-        self.app.tick_archive_notice(
-            now,
-            self.archive_hovered
-                || self
-                    .focus_key
-                    .as_ref()
-                    .is_some_and(|key| key == "undo-archive" || key == "dismiss-archive"),
-        )
     }
 
     pub fn poll(&mut self, tx: &mut Tx) -> bool {

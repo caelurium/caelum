@@ -68,7 +68,10 @@ fn templates_are_ordinary_messages_across_providers_including_leading_slashes() 
         assert_eq!(text, "/new $1: '$1'");
         assert_eq!(options.model.as_deref(), Some("example/model"));
         assert_eq!(app.sessions[i].conversation.entries[0].text, text);
-        app.apply(Event::Completed(send, Err("offline".into())));
+        app.apply(Event::Completed(
+            send,
+            Err("Provider rejected the turn".into()),
+        ));
         assert_eq!(
             app.sessions[i].failed_prompt.as_deref(),
             Some("/explain '$1'")

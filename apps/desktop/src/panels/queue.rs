@@ -31,12 +31,12 @@ pub fn poll_auto_resume(live: &mut crate::live::Live, now: u64, tx: &mut rune::T
         };
         tx.wake_after(std::time::Duration::from_millis(wake_ms));
         let now_sec = now / 1_000;
-        if visible_waiting && live.auto_resume_tick != Some(now_sec) {
-            live.auto_resume_tick = Some(now_sec);
+        if visible_waiting && live.panels.auto_resume_tick != Some(now_sec) {
+            live.panels.auto_resume_tick = Some(now_sec);
             changed = true;
         }
     } else {
-        live.auto_resume_tick = None;
+        live.panels.auto_resume_tick = None;
     }
     changed
 }
