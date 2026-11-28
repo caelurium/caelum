@@ -33,6 +33,8 @@ pub struct Preferences {
     pub sound_volume: u8,
     pub background_shells: bool,
     pub input_needed: bool,
+    pub context_warning_percent: u8,
+    pub context_critical_percent: u8,
 }
 
 impl Default for Preferences {
@@ -56,6 +58,8 @@ impl Default for Preferences {
             sound_volume: 50,
             background_shells: true,
             input_needed: true,
+            context_warning_percent: 75,
+            context_critical_percent: 90,
         }
     }
 }
@@ -71,6 +75,14 @@ pub struct FileWorkspace {
 }
 
 impl Preferences {
+    pub fn context_thresholds(&self) -> super::ContextThresholds {
+        super::ContextThresholds {
+            warning_percent: self.context_warning_percent,
+            critical_percent: self.context_critical_percent,
+        }
+        .normalized()
+    }
+
     pub fn should_notify(&self, visible: bool) -> bool {
         self.notifications
             && self.notification_mode != "off"

@@ -124,7 +124,7 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         .center_y()
         .gap(4.0)
         .child(crate::remote::handoff_button(s, k, Some(index)))
-        .child(crate::activity::context(s, k, index, usage_label));
+        .child(crate::panels::context_meter(s, k, index, usage_label, true));
     let controls = if wide {
         row().center_y().gap(8.0).child(pickers.grow(1.0)).child(
             row()
@@ -171,6 +171,7 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         .children((!session.shells.is_empty()).then(|| crate::activity::shells(s, k, index)))
         .child(crate::panels::composer_context(s, k, index));
     crate::panels::queue_popover(s, k, index, layers);
+    crate::panels::context_popover(s, k, index, layers);
     ui::composer(
         crate::composer::editor(s, index, input),
         controls,

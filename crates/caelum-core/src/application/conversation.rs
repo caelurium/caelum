@@ -3,6 +3,9 @@ use serde_json::Value;
 use super::Provider;
 
 mod antigravity;
+mod context;
+#[cfg(test)]
+mod context_tests;
 mod entry;
 mod failure;
 mod handoff;
@@ -15,6 +18,13 @@ mod timing;
 mod timing_tests;
 mod turn;
 
+pub use context::ContextBreakdown;
+pub use context::ContextCategory;
+pub use context::ContextCategoryShare;
+pub use context::ContextItem;
+pub use context::ContextLevel;
+pub use context::ContextThresholds;
+pub use context::TokenUsage;
 pub use entry::Entry;
 pub use entry::EntryKind;
 
@@ -24,6 +34,7 @@ pub struct Conversation {
     pub entries: Vec<Entry>,
     activity_state: Activity,
     pub used_tokens: Option<u64>,
+    pub token_usage: Option<TokenUsage>,
     pub context_window: Option<u64>,
     pub usage_model: Option<String>,
     handoff_prefix: Option<String>,
@@ -87,6 +98,7 @@ impl Conversation {
                 }
                 if message["type"] == "compaction" && message["status"] == "completed" {
                     self.used_tokens = None;
+                    self.token_usage = None;
                     self.usage_at = at;
                     break;
                 }
@@ -290,8 +302,31 @@ impl Conversation {
     fn codex(&mut self, method: &str, data: &Value) {
         match method {
             "thread/tokenUsage/updated" => {
-                if let Some(used) = data["tokenUsage"]["last"]["totalTokens"].as_u64() {
+                let last = &data["tokenUsage"]["last"];
+                if let Some(used) = last["totalTokens"].as_u64() {
+                    let cached_input = last["cachedInputTokens"]
+                        .as_u64()
+                        .or(last["cachedReadTokens"].as_u64());
+                    let cache_write = last["cachedWriteTokens"].as_u64();
+                    let input = last["inputTokens"].as_u64().map(|n| {
+                        n.saturating_sub(cached_input.unwrap_or(0))
+                            .saturating_sub(cache_write.unwrap_or(0))
+                    });
+                    let reasoning = last["reasoningOutputTokens"]
+                        .as_u64()
+                        .or(last["thoughtTokens"].as_u64());
+                    let output = last["outputTokens"]
+                        .as_u64()
+                        .map(|n| n.saturating_sub(reasoning.unwrap_or(0)));
                     self.used_tokens = Some(used);
+                    self.token_usage = Some(TokenUsage {
+                        total: used,
+                        input,
+                        cached_input,
+                        cache_write,
+                        output,
+                        reasoning,
+                    });
                     self.context_window = data["tokenUsage"]["modelContextWindow"]
                         .as_u64()
                         .filter(|n| *n > 0);

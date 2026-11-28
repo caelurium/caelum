@@ -96,6 +96,8 @@ impl Workspace {
             sound_volume,
             background_shells,
             input_needed,
+            context_warning_percent,
+            context_critical_percent,
         } = &self.preferences;
         if *theme != saved.theme
             || *theme_family != saved.theme_family
@@ -114,6 +116,8 @@ impl Workspace {
             || *sound_volume != saved.sound_volume
             || *background_shells != saved.background_shells
             || *input_needed != saved.input_needed
+            || *context_warning_percent != saved.context_warning_percent
+            || *context_critical_percent != saved.context_critical_percent
         {
             return false;
         }

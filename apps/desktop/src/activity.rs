@@ -9,7 +9,7 @@ use caelum_core::application::{
     presentation::{Outcome, Tool, now},
 };
 use rune::{El, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, Markdown, ProgressCircle, ScrollBar, glyphs, syntax};
+use rune_kit::{ButtonVariant, Kit, Markdown, ScrollBar, glyphs, syntax};
 
 pub fn session_activity(
     s: &Workspace,
@@ -742,56 +742,5 @@ pub fn compaction(s: &Workspace, k: &Kit, reduced: bool, index: usize, entry: &E
 }
 
 pub fn context(s: &Workspace, k: &Kit, index: usize, wide: bool) -> El {
-    let session = &live(s).app.sessions[index];
-    let usage = &session.conversation;
-    let model = live(s).app.choices.get(&session.scope).and_then(|c| {
-        c.models
-            .iter()
-            .find(|m| Some(&m.id) == usage.usage_model.as_ref())
-    });
-    let limit = usage
-        .context_window
-        .or_else(|| {
-            if session.scope.provider == caelum_core::application::Provider::OpenCode {
-                model.and_then(|m| m.context_window)
-            } else {
-                None
-            }
-        })
-        .filter(|n| *n > 0);
-    let percent = usage
-        .used_tokens
-        .zip(limit)
-        .map(|(used, max)| (used as f64 / max as f64) * 100.0);
-    let summary = match (percent, usage.used_tokens) {
-        (Some(p), _) => format!("Context {p:.0}%"),
-        (_, Some(n)) => format!("Context {n}"),
-        _ => "Context —".into(),
-    };
-    let details = match usage.used_tokens {
-        Some(n) => format!(
-            "Context window\n{n}{} tokens\n{}\nLatest reported model request, including cached input and output.",
-            limit.map(|l| format!(" / {l}")).unwrap_or_default(),
-            model
-                .map(|m| m.name.as_str())
-                .unwrap_or("Model capacity unavailable")
-        ),
-        None => "Context usage has not been reported by this provider yet.".into(),
-    };
-    let reported = usage.used_tokens.is_some();
-    let mut meter = row().gap(5.0).center_y().child(
-        ProgressCircle::new(percent.unwrap_or(0.0).min(100.0) as f32 / 100.0)
-            .label("Context usage")
-            .build(k)
-            .opacity(if reported { 1.0 } else { 0.55 }),
-    );
-    if wide && reported {
-        meter = meter.child(ui::caption(summary.clone(), k));
-    }
-    meter
-        .key("context-usage")
-        .label(summary)
-        .description(&details)
-        .help(details)
-        .focusable(true)
+    panels::context_meter(s, k, index, wide, false)
 }

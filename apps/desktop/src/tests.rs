@@ -6,6 +6,7 @@ mod approval_rules;
 mod attention;
 mod composer;
 mod context;
+mod context_breakdown;
 mod conversation_controls;
 mod conversations;
 mod files;

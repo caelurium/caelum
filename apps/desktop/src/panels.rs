@@ -1,6 +1,7 @@
 //! Native workspace views; all reads, mutations and response ownership are in core.
 mod appearance;
 mod changes;
+mod context_breakdown;
 mod feedback;
 mod files;
 mod launcher;
@@ -15,6 +16,8 @@ mod review;
 pub(crate) use appearance::appearance_settings;
 use changes::changes;
 pub use changes::select_change;
+pub use context_breakdown::context_meter;
+pub use context_breakdown::context_popover;
 use files::files;
 use files::find_next;
 pub use launcher::open_launcher;

@@ -20,7 +20,10 @@ pub(crate) use composer::provider_prompt;
 pub use composer::{
     split_context, Attachment, AttachmentKind, Completion, CompletionKind, QueuedPrompt,
 };
-pub use conversation::{Conversation, Entry, EntryKind};
+pub use conversation::{
+    ContextBreakdown, ContextCategory, ContextCategoryShare, ContextItem, ContextLevel,
+    ContextThresholds, Conversation, Entry, EntryKind, TokenUsage,
+};
 pub use export::ExportFormat;
 pub use feed::ActivityHistogram;
 pub use feed::FeedSession;

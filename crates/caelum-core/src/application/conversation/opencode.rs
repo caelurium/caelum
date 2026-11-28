@@ -92,6 +92,7 @@ impl Conversation {
             }
             if method.ends_with("ended") && at >= self.usage_at {
                 self.used_tokens = None;
+                self.token_usage = None;
                 self.usage_at = at;
             }
             return;
@@ -336,17 +337,32 @@ impl Conversation {
         if at < self.usage_at {
             return false;
         }
-        let counts = [
-            tokens["input"].as_u64(),
-            tokens["output"].as_u64(),
-            tokens["cache"]["read"].as_u64(),
-            tokens["cache"]["write"].as_u64(),
-        ];
-        let total = counts
+        let Some(input) = tokens["input"].as_u64() else {
+            return false;
+        };
+        let Some(output) = tokens["output"].as_u64() else {
+            return false;
+        };
+        let Some(cached_input) = tokens["cache"]["read"].as_u64() else {
+            return false;
+        };
+        let Some(cache_write) = tokens["cache"]["write"].as_u64() else {
+            return false;
+        };
+        let reasoning = tokens["reasoning"].as_u64();
+        let total = [input, output, cached_input, cache_write]
             .into_iter()
-            .try_fold(0u64, |sum, count| sum.checked_add(count?));
+            .try_fold(0u64, u64::checked_add);
         if let Some(total) = total {
             self.used_tokens = Some(total);
+            self.token_usage = Some(super::TokenUsage {
+                total,
+                input: Some(input),
+                cached_input: Some(cached_input),
+                cache_write: Some(cache_write),
+                output: Some(output),
+                reasoning,
+            });
             self.usage_at = at;
             true
         } else {
