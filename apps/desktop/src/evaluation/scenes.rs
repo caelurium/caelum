@@ -89,6 +89,7 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     ("composer-options", |s| scene(s, "composer-options")),
     ("composer-empty", |s| scene(s, "composer-empty")),
+    ("composer-paste", pasted_context),
     ("composer-multiline", |s| scene(s, "composer-multiline")),
     ("composer-queued", |s| scene(s, "composer-queued")),
     ("composer-queue-error", |s| scene(s, "composer-queue-error")),
@@ -321,6 +322,53 @@ fn history(state: &mut Workspace, action: caelum_core::application::HistoryActio
                 "src/sidebar.rs".into(),
                 "src/worktrees.rs".into(),
             ])),
+        ));
+    }
+}
+
+fn pasted_context(state: &mut Workspace) {
+    use caelum_core::application::{Attachment, AttachmentKind, Event, Reply, TaskReply};
+    scene(state, "composer-empty");
+    let live = state.live.as_mut().unwrap();
+    let prompt = "Can you trace the failure back to this change?";
+    live.drafts[0].replace_text(prompt);
+    live.app.sessions[0].sync_draft_text(prompt);
+    for (id, source, label, detail) in [
+        (
+            "issue",
+            "https://github.com/example/ui/issues/42",
+            "Issue · example/ui#42 · Focus loss",
+            "Focus is lost after selecting a file.",
+        ),
+        (
+            "pr",
+            "https://github.com/example/ui/pull/47",
+            "PR · example/ui#47 · Keep focus",
+            "Keep the active editor focused.",
+        ),
+        (
+            "run",
+            "https://github.com/example/ui/actions/runs/86",
+            "Actions · example/ui run #86 · CI",
+            "Step 3: Test editor focus (failure)",
+        ),
+        (
+            "trace",
+            "thread 'main' panicked at src/focus.rs:28:9:\n  at src/main.rs:12",
+            "Stack trace · src/focus.rs:28",
+            "28 | editor.focus()",
+        ),
+    ] {
+        let at = live.drafts[0].text.len();
+        let request = live.app.paste_text(0, at..at, source).unwrap();
+        live.drafts[0].set_caret(at);
+        live.drafts[0].paste(source);
+        let mut chip = Attachment::new(label.into(), detail.into(), None, false);
+        chip.kind = AttachmentKind::Paste;
+        chip.id = id.into();
+        live.apply(Event::Completed(
+            request,
+            Ok(Reply::Task(TaskReply::Hydrated(chip))),
         ));
     }
 }

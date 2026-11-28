@@ -123,6 +123,14 @@ impl Workspace {
     }
 
     pub fn send(&mut self, index: usize, prompt: String) -> bool {
+        let accepted = self.send_draft(index, prompt);
+        if accepted {
+            self.sessions[index].paste = Default::default();
+        }
+        accepted
+    }
+
+    fn send_draft(&mut self, index: usize, prompt: String) -> bool {
         let target = crate::templates::Target::Checkout(self.sessions[index].scope.project.clone());
         let expanded = match self.templates.expand(&target, &prompt) {
             Ok(value) => value,

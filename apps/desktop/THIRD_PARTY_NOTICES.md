@@ -26,7 +26,8 @@ Copyright (c) 2025 models.dev
 
 # GitHub Octicons
 
-The `git-pull-request-16` icon in `src/ui.rs` is from
+The `git-pull-request-16` icon in `src/ui.rs` and the `mark-github-16` icon in
+`src/composer/paste.rs` are from
 [Octicons](https://github.com/primer/octicons) (MIT license).
 
 Copyright (c) 2026 GitHub Inc.
