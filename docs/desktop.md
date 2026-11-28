@@ -213,11 +213,11 @@ failed reads have a per-file error that can be dismissed. Attach again through t
 same entry point to retry.
 
 Paste a GitHub issue, pull request or Actions run/job URL into a session draft and
-choose **Attach context** to capture the discussion or the failed steps and log
+choose **Attach** to capture the discussion or the failed steps and log
 excerpt. For a stack trace, Caelum includes source lines from matching files in
 that session’s checkout. Each snapshot is capped at 16 KiB. **Keep as text** keeps
 the original paste; sending while the snapshot is loading does the same. A failed
-lookup leaves the text in place.
+lookup leaves the text in place. [See the compact composer preview](design/previews/rune-light-composer-paste-small.png).
 
 Paste or drop images for a thumbnail; open it to zoom and drag-pan the preview.
 Images remain image payloads when sent or queued. User messages use right-aligned

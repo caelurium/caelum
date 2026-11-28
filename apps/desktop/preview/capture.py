@@ -50,7 +50,10 @@ interactions = {
     "composer-queue-expanded": ("composer-queued", [{"t": 0.25, "key": "toggle-queued-messages"}]),
     "composer-grow": ("composer-empty", [{"t": 0.15, "key": "live-draft-0"}, {"t": 0.25, "paste": "Keep the conversation visible above the editor.\nLet the draft grow naturally as I write.\nPreserve selection and undo history.\n\nReview the captured file snapshots before sending.\nUse the same syntax colours as the file viewer.\nKeep the toolbar quiet and compact.\n"}]),
     "composer-preview": ("composer-attachment-status", [{"t": 0.25, "key": "composer-attachment-source"}]),
-    "composer-paste": ("composer-empty", [{"t": 0.15, "key": "live-draft-0"}, {"t": 0.3, "paste": "https://github.com/example/project/issues/42"}]),
+    "composer-paste": ("composer-empty", [
+        {"t": 0.15, "key": "live-draft-0"}, {"t": 0.3, "paste": "https://github.com/example/project/issues/42"},
+        {"t": 0.4, "type": "move", "x": 0, "y": 0},
+    ]),
     "composer-remove": ("composer-attachments", [{"t": 0.25, "key": "remove-attachment-source"}]),
     "context-session": ("", [{"t": 0.25, "type": "secondary-click", "key": "live-session-1"}]),
     "context-editor": ("", [{"t": 0.15, "key": "live-draft-0"}, {"t": 0.3, "type": "key", "name": "a", "cmd": True}, {"t": 0.45, "type": "secondary-click", "key": "live-draft-0"}]),

@@ -66,12 +66,11 @@ pub(crate) fn paste_banner(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
             .key("paste-hydration-banner")
             .w_full()
             .center_y()
-            .gap(8.0)
+            .gap(4.0)
             .px(8.0)
-            .py(5.0)
-            .radius(6.0)
-            .fill(k.c.layer_01)
-            .border(1.0, k.c.border_base)
+            .py(3.0)
+            .radius(8.0)
+            .fill(k.alpha(k.c.text_base, 0.035))
             .child(
                 ui::caption(label, k)
                     .truncate()
@@ -82,8 +81,9 @@ pub(crate) fn paste_banner(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
             .child(if loading {
                 ui::busy_text("Loading…", k.ty.small, k)
             } else {
-                ui::Button::new("Attach context")
-                    .variant(ButtonVariant::Outline)
+                ui::Button::new("Attach")
+                    .variant(ButtonVariant::Ghost)
+                    .icon(&crate::PLUS)
                     .on_press(move |s: &mut Workspace| {
                         let l = live_mut(s);
                         l.app.sessions[index]
@@ -94,8 +94,12 @@ pub(crate) fn paste_banner(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
                         l.focus();
                     })
                     .build(k)
-                    .h(22.0)
+                    .h(26.0)
                     .px(8.0)
+                    .gap(4.0)
+                    .fill(k.alpha(k.c.text_accent, 0.12))
+                    .label("Attach context")
+                    .help(format!("Attach {label} to this message"))
                     .key("hydrate-paste-attach")
             })
             .child(
@@ -107,7 +111,7 @@ pub(crate) fn paste_banner(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
                         l.focus();
                     })
                     .build(k)
-                    .h(22.0)
+                    .h(26.0)
                     .px(6.0)
                     .key("hydrate-paste-dismiss"),
             ),
