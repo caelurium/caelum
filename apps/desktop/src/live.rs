@@ -16,10 +16,10 @@ mod sidebar;
 mod transcript;
 
 pub use composer::composer;
-pub use composer::open_effort;
 pub(crate) use heading::heading;
 pub(crate) use heading::session_heading;
 pub(crate) use menus::archive_disabled;
+pub(crate) use menus::attach_folder;
 pub use menus::close_session_menu;
 pub use menus::delete_confirmation;
 pub use menus::new_general_session;
@@ -325,8 +325,12 @@ impl Live {
         ) {
             self.app.remote.picker = None;
         }
+        let secondary = crate::worktree::NewSecondary::capture(self, &event);
         self.app.apply(event);
         self.sync_editors();
+        if let Some(pane) = secondary {
+            pane.reveal(self);
+        }
         if self.panels.overlay() == Some(crate::panels::Screen::Fork)
             && self.app.fork_picker().is_none()
         {
@@ -639,6 +643,7 @@ impl Live {
             changed = true;
         }
         changed |= crate::composer::sync(self, tx);
+        changed |= crate::models::sync(self);
         self.panels.remember(&mut self.app);
         changed |= self.panels.sync(&self.app);
         if let Some((key, review)) = self

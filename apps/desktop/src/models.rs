@@ -1,35 +1,28 @@
-//! Searchable, branded model catalogue. The picker owns its target until it closes.
+//! A picker owns its draft; browsing another catalogue does not switch the draft's provider.
 mod brand;
 mod catalog;
+mod effort;
+mod owner;
+mod pill;
+mod source;
 #[cfg(test)]
 mod tests;
 mod view;
 
 pub(crate) use brand::glyph_for as brand_glyph;
-pub use view::overlay;
+pub(crate) use effort::open as open_effort;
+pub(crate) use pill::pill;
 
 use crate::{
     Workspace,
-    live::{live, live_mut},
+    live::{Live, live, live_mut},
 };
 use caelum_core::application::{Provider, Scope};
 use catalog::{Model, matches};
-use rune::{Key, KeyEvent, TextEdit, Tx};
-
-#[derive(Clone)]
-enum Owner {
-    Home(Scope),
-    Session(usize, Scope),
-    Defaults(Scope),
-}
-
-impl Owner {
-    fn scope(&self) -> &Scope {
-        match self {
-            Self::Home(scope) | Self::Session(_, scope) | Self::Defaults(scope) => scope,
-        }
-    }
-}
+use owner::Owner;
+use rune::{El, Key, KeyEvent, TextEdit, Tx};
+use rune_kit::Kit;
+use source::Source;
 
 #[derive(Clone, Default, PartialEq, Eq)]
 enum Filter {
@@ -39,29 +32,45 @@ enum Filter {
     Connection(String),
 }
 
+enum Menu {
+    Models(Owner, Source),
+    Effort(Owner, String),
+}
+
+#[derive(Default)]
 pub struct Picker {
     pub query: TextEdit,
-    owner: Option<Owner>,
+    menu: Option<Menu>,
     selected: Option<String>,
     filter: Filter,
     pub reveal: Option<usize>,
 }
 
-impl Default for Picker {
-    fn default() -> Self {
-        Self {
-            query: TextEdit::new(""),
-            owner: None,
-            selected: None,
-            filter: Filter::All,
-            reveal: None,
+impl Picker {
+    pub fn is_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    fn browsing(&self) -> Option<(&Owner, &Source)> {
+        match &self.menu {
+            Some(Menu::Models(owner, source)) => Some((owner, source)),
+            _ => None,
         }
     }
 }
 
-impl Picker {
-    pub fn is_open(&self) -> bool {
-        self.owner.is_some()
+fn blur(l: &mut Live, owner: &Owner) {
+    l.menu = None;
+    l.panels.settings_menu = None;
+    for draft in &mut l.drafts {
+        draft.focused = false;
+    }
+    l.commands.side_editor.focused = false;
+    l.home.editor.focused = false;
+    if let Owner::Boat { thread, .. } = owner
+        && let Some(editor) = crate::remote::draft_editor_mut(l, thread)
+    {
+        editor.focused = false;
     }
 }
 
@@ -72,45 +81,29 @@ pub fn open(s: &mut Workspace, settings: Option<Provider>) {
     }
     let l = live_mut(s);
     let owner = if let Some(provider) = settings {
-        let Some(project) = l.app.active_project.clone() else {
+        let Some(project) = crate::settings::provider_project(l) else {
             return;
         };
         Owner::Defaults(Scope { project, provider })
-    } else if l.panels.screen == crate::panels::Screen::Home {
-        let Some(scope) = l.app.home_scope() else {
-            return;
-        };
-        Owner::Home(scope)
     } else {
-        let Some(index) = crate::split::composer_target(l) else {
+        let Some(owner) = Owner::composer(l).filter(|o| o.editable(l)) else {
             return;
         };
-        Owner::Session(index, l.app.sessions[index].scope.clone())
+        owner
     };
-    let choices_scope = owner.scope().clone();
-    let needs_choices = l
-        .app
-        .choices
-        .get(&choices_scope)
-        .is_none_or(|choices| choices.models.is_empty());
-    l.models.selected = match &owner {
-        Owner::Home(_) => l.app.home_options().model,
-        Owner::Session(i, _) => l.app.sessions[*i].options.model.clone(),
-        Owner::Defaults(scope) => l.app.provider_options(scope).and_then(|o| o.model.clone()),
-    };
-    l.models.owner = Some(owner);
+    blur(l, &owner);
+    let source = owner.source();
+    if matches!(&source, Source::Native(scope) if caelum_core::remote::native::checkout_id(&scope.project).is_none())
+        && settings.is_none()
+    {
+        l.refresh_installed_providers();
+    }
+    source.refresh(&mut l.app);
+    l.models.selected = owner.options(l).model;
+    l.models.menu = Some(Menu::Models(owner, source));
     l.models.filter = Filter::All;
     l.models.query.clear();
     l.models.query.focused = true;
-    if needs_choices {
-        l.app.refresh_choices_for(choices_scope);
-    }
-    l.panels.settings_menu = None;
-    for draft in &mut l.drafts {
-        draft.focused = false;
-    }
-    l.commands.side_editor.focused = false;
-    l.home.editor.focused = false;
     let at = selected_index(s, &matches(s));
     live_mut(s).models.reveal = Some(at);
 }
@@ -118,12 +111,23 @@ pub fn open(s: &mut Workspace, settings: Option<Provider>) {
 pub fn close(s: &mut Workspace) {
     let l = live_mut(s);
     l.models.query.focused = false;
-    if matches!(
-        l.models.owner.take(),
-        Some(Owner::Home(_) | Owner::Session(..))
-    ) {
-        l.focus();
+    l.models.reveal = None;
+    match l.models.menu.take() {
+        Some(Menu::Models(Owner::Defaults(_), _)) | None => {}
+        _ => l.focus(),
     }
+}
+
+pub(super) fn sync(l: &mut Live) -> bool {
+    let stale = match &l.models.menu {
+        Some(Menu::Models(o, source)) => !o.active(l) || !o.can_browse(l, source),
+        Some(Menu::Effort(o, id)) => !o.active(l) || !effort::available(l, o, id),
+        None => false,
+    };
+    if stale {
+        l.models = Default::default();
+    }
+    stale
 }
 
 fn selected_index(s: &Workspace, items: &[Model]) -> usize {
@@ -142,106 +146,122 @@ fn filter(s: &mut Workspace, filter: Filter, tx: &mut Tx) {
     tx.scroll_to_y("model-scroll", 0.0);
 }
 
-fn favorite(s: &mut Workspace, provider: Provider, id: &str) {
+fn browse(s: &mut Workspace, source: Source, tx: &mut Tx) {
     let l = live_mut(s);
-    let Some(scope) = l
-        .models
-        .owner
-        .as_ref()
-        .map(Owner::scope)
-        .filter(|s| s.provider == provider)
-    else {
+    let Some((owner, _)) = l.models.browsing() else {
         return;
     };
-    l.app.toggle_favorite_model(scope, id);
+    if !owner.active(l) || !owner.can_browse(l, &source) {
+        return;
+    }
+    l.models.menu = Some(Menu::Models(owner.clone(), source.clone()));
+    source.refresh(&mut l.app);
+    filter(s, Filter::All, tx);
+}
+
+fn favorite(s: &mut Workspace, source: &Source, id: &str) {
+    let l = live_mut(s);
+    if !l
+        .models
+        .browsing()
+        .is_some_and(|(owner, tab)| tab == source && owner.active(l))
+    {
+        return;
+    }
+    source.star(l, id);
     l.models.selected = Some(id.to_owned());
     l.models.query.focused = true;
     let at = selected_index(s, &matches(s));
     live_mut(s).models.reveal = Some(at);
 }
 
-fn choose(s: &mut Workspace, id: &str) {
+fn choose(s: &mut Workspace, source: &Source, id: &str) {
     let l = live_mut(s);
-    let Some(owner) = l.models.owner.clone() else {
-        return;
-    };
-    let model = if id.is_empty() && matches!(owner, Owner::Session(..)) {
-        l.app
-            .choices
-            .get(owner.scope())
-            .and_then(|c| c.default_model.clone())
-    } else {
-        (!id.is_empty()).then(|| id.to_owned())
-    };
-    let effort = l
-        .app
-        .choices
-        .get(owner.scope())
-        .and_then(|c| c.models.iter().find(|m| Some(&m.id) == model.as_ref()))
-        .and_then(|m| m.default_effort.clone());
-    match owner {
-        Owner::Home(scope) => {
-            if l.app.home_scope().as_ref() != Some(&scope) {
-                close(s);
-                return;
-            }
-            let mut options = l.app.home_options();
-            options.model = model;
-            options.effort = effort;
-            l.app.home.draft.provider = Some(scope.provider);
-            l.app.home.draft.options = options;
-        }
-        Owner::Defaults(scope) => {
-            l.app.edit_provider_options(&scope, |defaults| {
-                defaults.model = model;
-                defaults.effort = effort;
-            });
-        }
-        Owner::Session(index, scope) => {
-            let session = &mut l.app.sessions[index];
-            if session.scope != scope
-                || session.archived()
-                || session.forgotten()
-                || session.archiving()
-            {
-                close(s);
-                return;
-            }
-            session.options.model = model;
-            session.options.effort = effort;
-            l.app.options_changed(index);
-        }
+    if let Some((owner, tab)) = l.models.browsing()
+        && tab == source
+    {
+        owner.clone().choose(l, source, id);
+        close(s);
     }
-    close(s);
 }
 
 pub fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let items = matches(s);
-    let current = selected_index(s, &items);
-    match ev.key {
-        Key::Down | Key::Up => {
-            let next = if ev.key == Key::Down {
-                (current + 1).min(items.len().saturating_sub(1))
+    if ev.key == Key::Escape {
+        close(s);
+        return true;
+    }
+    if let Some(Menu::Effort(..)) = live(s).models.menu {
+        if ev.key == Key::Enter && tx.focused() == Some("effort-reset") {
+            return false;
+        }
+        return effort::key(s, ev);
+    }
+    let Some((owner, source)) = live(s).models.browsing() else {
+        return false;
+    };
+    if matches!(ev.key, Key::Left | Key::Right)
+        && (ev.mods.alt || tx.focused().is_some_and(|k| k.starts_with("model-tab-")))
+    {
+        let l = live(s);
+        let tabs: Vec<_> = owner
+            .tabs(l)
+            .into_iter()
+            .filter(|p| owner.can_browse(l, p))
+            .collect();
+        if let Some(i) = tabs.iter().position(|p| p == source) {
+            let next = if ev.key == Key::Right {
+                i + 1
             } else {
-                current.saturating_sub(1)
+                i + tabs.len() - 1
             };
-            live_mut(s).models.selected = items.get(next).map(|m| m.id.clone());
-            live_mut(s).models.query.focused = true;
-            tx.scroll_center_in_instant("model-scroll", format!("option{next}"));
-            true
+            browse(s, tabs[next % tabs.len()].clone(), tx);
         }
-        Key::Enter => {
-            if let Some(m) = items.get(current).filter(|m| m.available) {
-                choose(s, &m.id);
+        return true;
+    }
+    match ev.key {
+        Key::Enter
+            if tx.focused().is_some_and(|key| {
+                key.starts_with("model-tab-")
+                    || key.starts_with("model-filter-")
+                    || key.starts_with("model-favorite-")
+                    || matches!(key, "save-provider-defaults" | "vm-model-refresh")
+            }) =>
+        {
+            false
+        }
+        Key::Down | Key::Up | Key::Enter => {
+            let items = matches(s);
+            let current = selected_index(s, &items);
+            if ev.key == Key::Enter {
+                if let Some(m) = items.get(current).filter(|m| m.available) {
+                    choose(s, &source.clone(), &m.id);
+                }
+            } else {
+                let next = if ev.key == Key::Down {
+                    (current + 1).min(items.len().saturating_sub(1))
+                } else {
+                    current.saturating_sub(1)
+                };
+                live_mut(s).models.selected = items.get(next).map(|m| m.id.clone());
+                live_mut(s).models.query.focused = true;
+                tx.scroll_center_in_instant("model-scroll", format!("option{next}"));
             }
-            true
-        }
-        Key::Escape => {
-            close(s);
             true
         }
         _ => ['n', 'p', 'o', 'l', 'k', ',', 'i']
             .iter()
             .any(|c| ev.is_command(*c)),
+    }
+}
+
+pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
+    match &live(s).models.menu {
+        Some(Menu::Models(owner, source)) if owner.active(live(s)) => {
+            view::overlay(s, k, layers, owner, source)
+        }
+        Some(Menu::Effort(owner, id)) if owner.active(live(s)) => {
+            effort::overlay(s, k, layers, owner, id)
+        }
+        _ => {}
     }
 }

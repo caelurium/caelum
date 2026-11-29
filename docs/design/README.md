@@ -18,12 +18,12 @@ The sidebar omits the branding row to give projects and sessions more space, wit
 the collapse button beside Open project in the Projects header. Native views use
 browser-equivalent unsmoothed system text.
 The inspector sits below the shared toolbar; pane widths adapt to compact windows
-while retaining the user's preferred sizes. The bounded multiline editor and
-composer controls occupy separate rows; borderless, text-only model, effort and
-agent choices wrap in narrow panes. Their popouts show titles, readable
-choices and default options; the provider is chosen in Settings. The controls sit
-beside a labelled Send/Queue action and a separate Stop control; narrow panes put
-actions on their own row. Settings lives in the toolbar’s **…** workspace menu, archive
+while retaining the user's preferred sizes. Project and execution target sit above
+the composer on the right; branch and checkout sit below it on the left. These
+rows count toward transcript clearance. Inside the card, **+** opens attachments,
+prompt templates and workspace actions. The combined model and effort control
+sits beside Send/Queue and Stop, which become icon buttons in narrow panes.
+Settings lives in the toolbar’s **…** workspace menu, archive
 filtering sits beside Sessions, and session actions belong to the clicked row.
 Archive Undo is a temporary bottom-centred notice above the composer, pausing on
 hover or keyboard focus. Files attach through mentions, the inspector or drops;
@@ -51,12 +51,12 @@ heading. Errors lead the logs with a labelled danger-coloured rule. Long output
 has an independent 260-point scroll viewport and line-count footer; previews stop
 at a complete line within 12,000 characters where possible. Copy retains the full
 result, and full-output expansion preserves reading position.
-Model selection is a compact, search-first popover with company groups and bundled
-logos. All, Favourites and connection filters narrow the catalogue; search matches
-model names, IDs, companies, connections and context sizes. Single-line rows show
-connection labels when browsing across connections, with context sizes in tooltips.
-Favourites stay at the top, and star actions appear on hover or keyboard focus.
-Short result sets shrink the popover, and unavailable saved models remain removable.
+The model popover has tabs for the providers available on the current target.
+Browsing a tab leaves the draft alone until you choose a model. Search matches names,
+IDs, companies, connections and context sizes; stars pin favourites at the top.
+Use ↑/↓ and Enter to choose, or Escape to return to the editor. The effort half
+of the pill opens a slider with the model’s advertised levels. Click a stop,
+drag the thumb or use the arrow keys to change the next message’s effort.
 Inline patch previews open by
 default and size to their visible file headers, code and unchanged-line gaps. Short
 patches have no expansion footer; longer patches start at a 204-point viewport and
@@ -232,13 +232,17 @@ explains which conversations will appear.
 | --- | --- |
 | ![Native worktree bases](previews/rune-light-worktree-base-small.png) | ![Native merge methods](previews/rune-dark-merge-method-small.png) |
 
-| Wrapping composer settings | Filename tabs and attachment actions |
+| Compact composer with detached selectors | Filename tabs and attachment actions |
 | --- | --- |
 | ![Native narrow composer](previews/rune-dark-composer-options-small.png) | ![Native file tabs](previews/rune-light-files-tabs.png) |
 
-| Reasoning effort menu | Agent menu |
+| Reasoning effort slider | Agent choices from the + menu |
 | --- | --- |
 | ![Native effort choices](previews/rune-dark-composer-effort.png) | ![Native agent choices](previews/rune-light-composer-agent-small.png) |
+
+| Home draft | Shared dock below stacked conversations |
+| --- | --- |
+| ![Model and checkout controls on Home](previews/rune-light-home-draft-small.png) | ![Both split panes above the composer](previews/rune-dark-composer-split-small.png) |
 
 | Session context menu | Composer editing menu |
 | --- | --- |
@@ -341,8 +345,8 @@ cargo run --locked -p caelum-desktop -- \
 Pinned Rune's `--native` mode does not dispatch `--script` events. Use the
 headless commands above for scripted input and the running app for OS interaction.
 
-The capture script writes **752 states**: 139 scenes and 49 headless
-pointer/keyboard replays, each in light/dark and normal/compact layouts. Coverage
+The capture script writes each scene and headless pointer/keyboard replay in
+light/dark and normal/compact layouts. Coverage
 includes all five Settings pages, models, launcher, session popovers/worktree forms, commands, shells,
 Files/Changes, populated PR discussion/diffs, statistics/timeline, activity states,
 loading/error/empty views, questions, images, hover and keyboard focus. The latest

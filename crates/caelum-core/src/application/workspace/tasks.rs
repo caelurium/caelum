@@ -1,6 +1,12 @@
 use super::{Pending, Workspace};
 use crate::application::{Command, Provider, Reply, Scope, Task, TaskReply};
 
+pub enum WorktreeDestination {
+    Session(Provider),
+    Background(Provider),
+    Home(u64),
+}
+
 impl Workspace {
     pub fn task(&mut self, task: Task) {
         if matches!(task, Task::Updates) && !self.services.updater.can_check() {
@@ -101,7 +107,10 @@ impl Workspace {
                 .selected
                 .map(|i| self.sessions[i].scope.provider)
                 .unwrap_or(self.preferences.default_provider);
-            self.launches.insert(id, (provider, self.navigation));
+            self.launches.insert(
+                id,
+                (WorktreeDestination::Session(provider), self.navigation),
+            );
         }
         self.services.start(&task, id);
     }
@@ -157,12 +166,23 @@ impl Workspace {
     }
 
     pub fn launch_worktree(&mut self, task: Task, provider: Provider) {
+        self.create_worktree(task, WorktreeDestination::Session(provider));
+    }
+
+    pub fn create_worktree(&mut self, task: Task, destination: WorktreeDestination) -> Option<u64> {
+        if !matches!(task, Task::CreateWorktree { .. })
+            || matches!(destination, WorktreeDestination::Home(g) if self.home.generation() != g)
+        {
+            return None;
+        }
         let previous = self.next_request;
         self.task(task);
-        if self.next_request != previous && self.launches.contains_key(&self.next_request) {
-            self.launches
-                .insert(self.next_request, (provider, self.navigation));
+        if self.next_request == previous {
+            return None;
         }
+        self.launches
+            .insert(self.next_request, (destination, self.navigation));
+        Some(self.next_request)
     }
 
     pub fn open_file(&mut self, project: String, path: String) {
@@ -274,10 +294,32 @@ impl Workspace {
                 self.refresh_project_config(&worktree.project.path);
                 self.handle_created_worktree_setup(&root, &worktree.project.path);
                 if !self.complete_ci_fix_worktree(request, worktree) {
-                    if let Some((provider, _)) = launch.filter(|(_, navigation)| {
+                    if let Some((destination, _)) = launch.filter(|(_, navigation)| {
                         *navigation == self.navigation && !self.closed_since(project, request)
                     }) {
-                        self.launch_project(worktree.project.path.clone(), provider);
+                        let path = &worktree.project.path;
+                        if !matches!(destination, WorktreeDestination::Session(_))
+                            && !self.projects.iter().any(|p| &p.path == path)
+                        {
+                            self.projects.push(worktree.project.clone());
+                        }
+                        match destination {
+                            WorktreeDestination::Session(provider) => {
+                                self.launch_project(path.clone(), provider);
+                            }
+                            WorktreeDestination::Background(provider) => {
+                                self.new_background_session(Scope {
+                                    project: path.clone(),
+                                    provider,
+                                });
+                            }
+                            WorktreeDestination::Home(generation)
+                                if self.home.generation() == generation =>
+                            {
+                                self.home_select_project(path.clone());
+                            }
+                            WorktreeDestination::Home(_) => {}
+                        }
                     }
                 }
             }

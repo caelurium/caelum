@@ -184,6 +184,9 @@ fn split_pane_supports_vertical_horizontal_and_offscreen_deck_rotation() {
     assert!(rt.find("split-top-pane").is_some());
     assert!(rt.find("split-bottom-pane").is_some());
     assert!(rt.find("split-bottom-header").is_some());
+    let bottom = element(&rt, "split-bottom-pane").rect;
+    let composer = element(&rt, "composer-top-rail").rect;
+    assert!(bottom[3] >= 80. && bottom[1] + bottom[3] <= composer[1] + 1.);
     key(
         &mut rt,
         Key::Up,

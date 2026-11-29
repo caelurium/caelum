@@ -3,10 +3,9 @@ use caelum_core::remote::{Page, Run, RunStatus, TurnEnd};
 
 fn reasoning_model() -> Runtime<Workspace> {
     let mut rt = fresh();
-    click(&mut rt, "vm-provider-trigger");
-    click(&mut rt, "option0");
     assert!(rt.find("vm-effort-trigger").is_none()); // the account's model is unknown
     click(&mut rt, "vm-model-trigger");
+    click(&mut rt, "model-tab-codex");
     let req = requested(&mut rt);
     complete(&mut rt, req, Ok(Outcome::Models(catalogue())));
     click(&mut rt, "vm-model-item-codex-only");
@@ -15,14 +14,15 @@ fn reasoning_model() -> Runtime<Workspace> {
 
 fn choose_level(rt: &mut Runtime<Workspace>, label: &str) {
     click(rt, "vm-effort-trigger");
-    let key = rt
+    let stop = rt
         .elements()
         .into_iter()
-        .find(|e| !e.exiting && e.role == "option" && e.label.as_deref() == Some(label))
+        .find(|e| !e.exiting && e.role == "radio" && e.label.as_deref() == Some(label))
         .unwrap()
         .key
         .unwrap();
-    click(rt, &key);
+    click(rt, &stop);
+    key(rt, Key::Escape, Mods::default());
 }
 
 fn send(
@@ -138,7 +138,7 @@ fn incompatible_choices_reset_and_a_saved_effort_can_be_cleared_offline() {
         Some("high")
     );
     assert!(rt.find("option1").is_none());
-    click(&mut rt, "option0"); // Boat default still works
+    click(&mut rt, "effort-reset");
     send(&mut rt, DRAFT, None, None);
 }
 

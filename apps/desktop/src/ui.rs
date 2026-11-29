@@ -1,7 +1,15 @@
 //! Caelum's shared visual vocabulary, used by live views and deterministic previews.
+mod composer;
 pub(crate) mod project_group;
+pub(crate) mod slider;
+
+pub(crate) use composer::composer;
+pub(crate) use composer::composer_card;
+pub(crate) use composer::composer_dock;
+pub(crate) use composer::composer_editor;
+pub(crate) use composer::composer_surface;
 use rune::{El, Icon, TextStyle, col, icon, row, text};
-use rune_kit::{Kit, ScrollBar, shell::SidebarRow};
+use rune_kit::{Kit, shell::SidebarRow};
 
 pub fn shortcut(label: &str) -> std::borrow::Cow<'_, str> {
     if cfg!(target_os = "macos") || !label.contains('⌘') {
@@ -707,68 +715,6 @@ pub fn user_bubble_in(
         .py(10.0)
         .radius(14.0)
         .fill(k.c.layer_02.mix(k.c.bg_base, 0.25))
-}
-
-pub fn composer_editor(input: El, minimum: f32, maximum: f32) -> El {
-    rune::auto_grow(input, 2, 24)
-        .key("composer-editor")
-        .px(4.0)
-        .py(4.0)
-        .min_h(minimum)
-        .max_h(maximum)
-}
-
-pub fn composer(input: El, controls: El, context: El, padding: f32, k: &Kit) -> El {
-    composer_dock(
-        col()
-            .key("message-composer")
-            .role("form")
-            .label("Message composer")
-            .focus_return("question-composer")
-            .child(
-                context
-                    .scroll(rune::ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .scroll_bar(k),
-            )
-            .child(input)
-            .child(divider(k).opacity(0.5).mt(8.0).mb(8.0))
-            .child(controls.min_h(32.0)),
-        padding,
-        k,
-    )
-}
-
-pub fn composer_dock(content: El, padding: f32, k: &Kit) -> El {
-    let rim =
-        k.c.border_strong
-            .mix(rune::Color::WHITE, if k.dark { 0.12 } else { 0.35 });
-
-    col().w_full().max_w(840.0).px(padding).pb(24.0).child(
-        content
-            .w_full()
-            .padding(12.0)
-            .radius(16.0)
-            .fill(k.alpha(k.c.layer_02, 0.94))
-            .gradient(
-                k.alpha(rune::Color::WHITE, if k.dark { 0.035 } else { 0.4 }),
-                k.alpha(k.c.bg_deep, if k.dark { 0.04 } else { 0.12 }),
-            )
-            .border_gradient(1.0, rim, k.c.border_base)
-            .box_shadow(rune::Shadow {
-                y: 1.0,
-                color: k.alpha(rune::Color::WHITE, if k.dark { 0.045 } else { 0.8 }),
-                inset: true,
-                ..Default::default()
-            })
-            .shadow(
-                6.0,
-                24.0,
-                k.alpha(rune::Color::BLACK, if k.dark { 0.2 } else { 0.07 }),
-            )
-            .on_press(|_: &mut crate::Workspace| {}),
-    )
 }
 
 pub fn activity_color(

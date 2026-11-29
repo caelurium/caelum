@@ -142,7 +142,7 @@ impl Workspace {
             .map(|(index, _)| index)
     }
 
-    fn new_background_session(&mut self, scope: Scope) -> usize {
+    pub(super) fn new_background_session(&mut self, scope: Scope) -> usize {
         let previous_selected = self.selected;
         let previous_project = self.active_project.clone();
         let index = self.new_session(scope);

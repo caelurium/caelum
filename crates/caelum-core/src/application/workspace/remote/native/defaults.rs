@@ -1,7 +1,7 @@
 use super::Workspace;
 use crate::{
     application::{Options, Provider, Scope},
-    remote::{native::checkout_id, ProviderDefaults},
+    remote::{native::checkout_id, ProviderDefaults, VmProvider},
 };
 
 impl Workspace {
@@ -72,7 +72,16 @@ impl Workspace {
     }
 
     pub fn favorite_models(&self, scope: &Scope) -> Option<&[String]> {
-        let favorites = match checkout_id(&scope.project) {
+        self.catalogue_favorites(checkout_id(&scope.project), scope.provider.as_str())
+    }
+
+    /// Boat's public model IDs are distinct from the native catalogue on the same VM.
+    pub fn vm_favorite_models(&self, id: &str, provider: VmProvider) -> Option<&[String]> {
+        self.catalogue_favorites(Some(id), &format!("boat:{}", provider.as_str()))
+    }
+
+    fn catalogue_favorites(&self, checkout: Option<&str>, provider: &str) -> Option<&[String]> {
+        let favorites = match checkout {
             Some(id) => {
                 &self
                     .remote
@@ -85,11 +94,19 @@ impl Workspace {
             }
             None => &self.preferences.favorite_models,
         };
-        favorites.get(scope.provider.as_str()).map(Vec::as_slice)
+        favorites.get(provider).map(Vec::as_slice)
     }
 
     pub fn toggle_favorite_model(&mut self, scope: &Scope, model: &str) {
-        let favorites = match checkout_id(&scope.project) {
+        self.toggle_catalogue_favorite(checkout_id(&scope.project), scope.provider.as_str(), model);
+    }
+
+    pub fn toggle_vm_favorite_model(&mut self, id: &str, provider: VmProvider, model: &str) {
+        self.toggle_catalogue_favorite(Some(id), &format!("boat:{}", provider.as_str()), model)
+    }
+
+    fn toggle_catalogue_favorite(&mut self, checkout: Option<&str>, provider: &str, model: &str) {
+        let favorites = match checkout {
             Some(id) => {
                 let Some(d) = self.vm_defaults_mut(id) else {
                     return;
@@ -98,7 +115,7 @@ impl Workspace {
             }
             None => &mut self.preferences.favorite_models,
         };
-        let list = favorites.entry(scope.provider.as_str().into()).or_default();
+        let list = favorites.entry(provider.into()).or_default();
         if list.iter().any(|s| s == model) {
             list.retain(|s| s != model);
         } else {

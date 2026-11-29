@@ -102,6 +102,11 @@ fn confirm(rt: &mut Runtime<Workspace>) {
     advance(rt, 0.2);
 }
 
+fn handoff(rt: &mut Runtime<Workspace>) {
+    click(rt, "composer-target");
+    click(rt, "continue-on-vm");
+}
+
 #[test]
 fn composer_handoff_can_be_cancelled_then_continued_on_a_vm_without_sending() {
     let mut rt = live_runtime_size((800., 620.));
@@ -111,13 +116,10 @@ fn composer_handoff_can_be_cancelled_then_continued_on_a_vm_without_sending() {
         l.app.remote.inventory = Some(inventory());
     });
     fill(&mut rt, "live-draft-0", "Edit this on the VM");
-    let button = element(&rt, "continue-on-vm");
-    assert_eq!(button.label.as_deref(), Some("Continue on VM…"));
-    assert!(button.visible[3] >= 28. && button.path.contains("composer"));
-    let context = element(&rt, "context-usage").rect;
-    assert!(button.text.is_none() && button.rect[2] <= 32.);
-    assert!((context[0] - (button.rect[0] + button.rect[2])).abs() <= 6.);
-    click(&mut rt, "continue-on-vm");
+    let button = element(&rt, "composer-target");
+    assert_eq!(button.label.as_deref(), Some("Execution target"));
+    assert!(button.visible[3] >= 28. && button.path.contains("composer-top-rail"));
+    handoff(&mut rt);
     assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::VmHandoff));
     let popup = element(&rt, "vm-popover");
     assert!(popup.rect[1] + popup.rect[3] <= button.rect[1] && popup.rect[2] <= 420.);
@@ -131,7 +133,7 @@ fn composer_handoff_can_be_cancelled_then_continued_on_a_vm_without_sending() {
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.2);
     assert!(live(&rt.state).app.vm_handoff().is_none());
-    click(&mut rt, "continue-on-vm");
+    handoff(&mut rt);
     rt.update(|s, _| live_mut(s).apply(Event::Completed(old, Err("Old read failed".into()))));
     prepare(&mut rt, "/project", true);
     let attach = element(&rt, "attach-vm-vm-fixture");
@@ -179,7 +181,7 @@ fn composer_handoff_can_be_cancelled_then_continued_on_a_vm_without_sending() {
     );
     reveal(&mut rt, "live-session-0");
     click(&mut rt, "live-session-0");
-    click(&mut rt, "continue-on-vm");
+    handoff(&mut rt);
     assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::VmStats));
     assert_eq!(
         element(&rt, "vm-popover").label.as_deref(),
@@ -233,7 +235,7 @@ fn composer_handoff_can_be_cancelled_then_continued_on_a_vm_without_sending() {
     assert_eq!(l.app.selected, Some(0));
     assert_eq!(l.drafts[0].text, "Edit this on the VM");
     assert!(l.app.linked_vm(0).is_none());
-    assert!(rt.find("continue-on-vm").is_some());
+    assert!(rt.find("composer-target").is_some());
 }
 
 #[test]
@@ -247,15 +249,12 @@ fn vm_setup_occupies_the_composer_until_the_prepared_checkout_restores_the_draft
     fill(&mut rt, "live-draft-0", "Keep this draft");
     let dock = element(&rt, "message-composer").rect;
     let same_dock = |rect: [f32; 4]| {
-        for (a, b) in [
-            (rect[0], dock[0]),
-            (rect[2], dock[2]),
-            (rect[1] + rect[3], dock[1] + dock[3]),
-        ] {
+        for (a, b) in [(rect[0], dock[0]), (rect[2], dock[2])] {
             assert!((a - b).abs() < 1., "dock {rect:?} vs {dock:?}");
         }
+        assert!(rect[1] + rect[3] <= 620. && rect[1] + rect[3] >= dock[1] + dock[3] - 5.);
     };
-    click(&mut rt, "continue-on-vm");
+    handoff(&mut rt);
     prepare(&mut rt, "/project", true);
     click(&mut rt, "handoff-new-vm");
     reveal(&mut rt, "create-remote");
@@ -341,7 +340,7 @@ fn home_handoff_uses_the_selected_drafts_project_after_connecting_and_creates_on
         assert_eq!(l.app.active_project.as_deref(), Some("/project"));
     });
     fill(&mut rt, "home-draft", "My Home idea");
-    click(&mut rt, "continue-on-vm");
+    handoff(&mut rt);
     click(&mut rt, "vm-home-draft");
     rt.update(|s, _| {
         let l = live_mut(s);
@@ -416,7 +415,7 @@ fn choosing_a_recent_session_on_home_loads_its_chat_and_its_own_editor() {
     click(&mut rt, "nav-home");
     rt.update(|s, _| live_mut(s).app.select(1));
     fill(&mut rt, "home-draft", "Home draft");
-    click(&mut rt, "continue-on-vm");
+    handoff(&mut rt);
     click(&mut rt, "vm-session-0");
     prepare(&mut rt, "/project", true);
     assert_eq!(live(&rt.state).app.selected, Some(1));

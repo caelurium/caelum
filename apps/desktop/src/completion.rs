@@ -77,7 +77,8 @@ pub(crate) fn sync_templates(l: &mut crate::live::Live) {
             })
         })
         .and_then(|owner| owner.target(l));
-    l.app.show_templates(target);
+    l.app
+        .show_templates(crate::composer::chrome::template_target(l).or(target));
 }
 
 pub fn cancel(l: &mut crate::live::Live) {

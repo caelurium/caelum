@@ -1,5 +1,5 @@
 use super::{
-    Filter, Owner, brand,
+    Filter, Owner, Source, brand, browse,
     catalog::{self, Group, Model},
     choose, close, favorite, filter, key, selected_index,
 };
@@ -96,20 +96,74 @@ fn filters(s: &Workspace, items: &[Model], k: &Kit) -> El {
         .child(rail.self_start())
 }
 
+fn tabs(s: &Workspace, owner: &Owner, source: &Source, k: &Kit) -> El {
+    let l = live(s);
+    let mut rail = row()
+        .w_full()
+        .center_y()
+        .gap(4.0)
+        .role("tablist")
+        .label("Provider");
+    for tab in owner.tabs(l) {
+        let selected = &tab == source;
+        let enabled = owner.can_browse(l, &tab);
+        rail = rail.child(
+            chip(tab.name(), selected, Some(super::pill::glyph(&tab)), k)
+                .role("tab")
+                .key(format!("model-tab-{}", tab.id()))
+                .disabled(!enabled)
+                .focusable(enabled)
+                .opacity(if enabled { 1.0 } else { 0.5 })
+                .help(format!(
+                    "Browse {} models · ⌥← / ⌥→ to switch tabs",
+                    tab.name()
+                ))
+                .on_press_tx(move |s: &mut Workspace, tx| browse(s, tab.clone(), tx)),
+        );
+    }
+    if matches!(source, Source::Boat(..)) {
+        rail = rail.child(rune::el().grow(1.)).child(
+            crate::quiet_button(&ui::REFRESH, "Refresh Boat models")
+                .disabled(matches!(
+                    l.app.remote.models,
+                    caelum_core::remote::ModelCatalogue::Loading(_)
+                ))
+                .on_press(|s: &mut Workspace| live_mut(s).app.refresh_vm_models())
+                .build(k)
+                .key("vm-model-refresh"),
+        );
+    }
+    rail
+}
+
 fn model_row(
     s: &Workspace,
     m: &Model,
     i: usize,
-    current: &str,
+    current: Option<&str>,
     selected: usize,
-    provider: caelum_core::application::Provider,
+    source: &Source,
     k: &Kit,
 ) -> El {
     let id = m.id.clone();
     let mark = if m.id.is_empty() {
         icon(&ui::CHOICE, 20.0).color(k.c.text_muted).a11y_hidden()
+    } else if m.brand.is_none() && m.connection_id == source.id() {
+        icon(super::pill::glyph(source), 20.)
+            .color(k.c.text_base)
+            .a11y_hidden()
     } else {
         brand::logo(m.brand, &m.connection, 20.0, k)
+    };
+    let tab = source.clone();
+    let hint = if m.reasoning {
+        "Thinking"
+    } else if !m.context.is_empty() {
+        &m.context
+    } else if m.available && !m.id.is_empty() {
+        "Standard"
+    } else {
+        ""
     };
     let choice = k
         .interactive(
@@ -135,6 +189,15 @@ fn model_row(
                         .min_w(0.0)
                         .grow(1.0),
                 )
+                .children((!hint.is_empty()).then(|| {
+                    text(hint)
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .px(4.)
+                        .radius(4.)
+                        .fill(k.c.layer_02)
+                        .truncate()
+                }))
                 .children(
                     (!m.id.is_empty() && !matches!(live(s).models.filter, Filter::Connection(_)))
                         .then(|| {
@@ -149,7 +212,11 @@ fn model_row(
                 .child(
                     icon(k.glyph.check_small, 13.0)
                         .color(k.c.text_accent)
-                        .opacity(if m.id == current { 1.0 } else { 0.0 }),
+                        .opacity(if Some(m.id.as_str()) == current {
+                            1.0
+                        } else {
+                            0.0
+                        }),
                 ),
         )
         .role("button")
@@ -173,7 +240,16 @@ fn model_row(
         .focusable(m.available)
         .focus_ring(1.5, 0.0, k.c.border_focus)
         .opacity(if m.available { 1.0 } else { 0.55 })
-        .on_press(move |s: &mut Workspace| choose(s, &id));
+        .on_press(move |s: &mut Workspace| choose(s, &tab, &id));
+    let choice = if matches!(source, Source::Boat(..)) {
+        choice.key(if m.id.is_empty() {
+            "vm-model-default".into()
+        } else {
+            format!("vm-model-item-{}", m.id)
+        })
+    } else {
+        choice
+    };
     let mut entry = row()
         .w_full()
         .h(ROW_HEIGHT)
@@ -183,6 +259,7 @@ fn model_row(
         .child(choice);
     if !m.id.is_empty() {
         let id = m.id.clone();
+        let tab = source.clone();
         let favorite_key = format!("model-favorite-{i}");
         let visible =
             m.favorite || i == selected || live(s).focus_key.as_deref() == Some(&favorite_key);
@@ -195,10 +272,10 @@ fn model_row(
                     "Favourite model"
                 },
             )
-            .on_press(move |s: &mut Workspace| favorite(s, provider, &id))
+            .on_press(move |s: &mut Workspace| favorite(s, &tab, &id))
             .build(k)
             .key(favorite_key)
-            .group_opacity(if visible { 1.0 } else { 0.0 }, 1.0)
+            .group_opacity(if visible { 1.0 } else { 0.45 }, 1.0)
             .help(if m.favorite {
                 "Remove favourite"
             } else {
@@ -209,24 +286,12 @@ fn model_row(
     entry
 }
 
-fn view(s: &Workspace, k: &Kit) -> (El, f32) {
+fn view(s: &Workspace, k: &Kit, owner: &Owner, source: &Source) -> (El, f32) {
     let l = live(s);
-    let owner = l.models.owner.as_ref().unwrap();
-    let scope = owner.scope();
-    let provider = scope.provider;
-    let home_options = l.app.home_options();
-    let current = match owner {
-        Owner::Home(_) => home_options.model.as_deref(),
-        Owner::Session(i, _) => l.app.sessions[*i].options.model.as_deref(),
-        Owner::Defaults(scope) => l
-            .app
-            .provider_options(scope)
-            .and_then(|o| o.model.as_deref()),
-    }
-    .unwrap_or_default()
-    .to_owned();
+    let current = (owner.source() == *source).then(|| owner.options(l).model.unwrap_or_default());
     let all = catalog::all(s);
-    let items = Rc::new(catalog::matches(s));
+    let filters = filters(s, &all, k);
+    let items = Rc::new(catalog::filtered(s, all));
     let selected = selected_index(s, &items);
     let count = items.len();
     let model_count = items.iter().filter(|m| !m.id.is_empty()).count();
@@ -236,13 +301,14 @@ fn view(s: &Workspace, k: &Kit) -> (El, f32) {
         .filter(|(i, m)| m.group != Group::Default && (*i == 0 || items[*i - 1].group != m.group))
         .count();
 
-    let height = if l.app.notices.contains_key(scope) {
+    let height = if source.notice(&l.app).is_some() {
         MAX_HEIGHT
     } else {
-        (125.0 + (count as f32 * ROW_HEIGHT + groups as f32 * GROUP_HEIGHT).max(80.0))
+        (160.0 + (count as f32 * ROW_HEIGHT + groups as f32 * GROUP_HEIGHT).max(80.0))
             .min(MAX_HEIGHT)
     };
     let kit = k.clone();
+    let tab = source.clone();
     let rows = col()
         .key("model-list")
         .w_full()
@@ -253,7 +319,7 @@ fn view(s: &Workspace, k: &Kit) -> (El, f32) {
             |_: &Workspace, i| format!("option{i}").into(),
             move |s: &Workspace, i| {
                 let m = &items[i];
-                let entry = model_row(s, m, i, &current, selected, provider, &kit);
+                let entry = model_row(s, m, i, current.as_deref(), selected, &tab, &kit);
                 if m.group != Group::Default && (i == 0 || items[i - 1].group != m.group) {
                     col()
                         .w_full()
@@ -280,10 +346,15 @@ fn view(s: &Workspace, k: &Kit) -> (El, f32) {
         .grow(1.0)
         .min_h(0.0)
         .gap(6.0)
+        .children((!matches!(owner, Owner::Defaults(_))).then(|| tabs(s, owner, source, k)))
         .child(
             ui::field(&l.models.query, "Search models", "Search models…", k)
                 .edit_menu_changed(
-                    "model-search",
+                    if matches!(owner, Owner::Boat { .. }) {
+                        "vm-model-search"
+                    } else {
+                        "model-search"
+                    },
                     |s| Some(&mut live_mut(s).models.query),
                     |s, tx| {
                         live_mut(s).models.selected = None;
@@ -296,10 +367,10 @@ fn view(s: &Workspace, k: &Kit) -> (El, f32) {
                     "Search models, companies or connections · ↑↓ Navigate · ↵ Choose · Esc Close",
                 ),
         )
-        .child(filters(s, &all, k));
-    if let Some(error) = l.app.notices.get(scope) {
+        .child(filters);
+    if let Some(error) = source.notice(&l.app) {
         body = body.child(ui::notice(
-            &format!("{} unavailable", ui::provider_name(provider)),
+            &format!("{} catalogue", source.name()),
             error,
             k,
         ));
@@ -359,7 +430,9 @@ fn view(s: &Workspace, k: &Kit) -> (El, f32) {
             )
             .key("model-result-count"),
         );
-    if let Owner::Session(index, scope) = owner {
+    if let Owner::Session(index, scope) = owner
+        && owner.source() == *source
+    {
         let index = *index;
         let scope = scope.clone();
         footer = footer.child(
@@ -385,18 +458,17 @@ fn view(s: &Workspace, k: &Kit) -> (El, f32) {
     (body.child(footer), height)
 }
 
-pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
-    let Some(owner) = live(s).models.owner.as_ref() else {
-        return;
-    };
+pub(super) fn overlay(
+    s: &Workspace,
+    k: &Kit,
+    layers: &mut Vec<El>,
+    owner: &Owner,
+    source: &Source,
+) {
     let defaults = matches!(owner, Owner::Defaults(_));
-    let anchor = match owner {
-        Owner::Home(_) => "home-model-trigger",
-        Owner::Defaults(_) => "settings-model-trigger",
-        Owner::Session(..) => "model-trigger",
-    };
+    let anchor = owner.model_trigger();
     let window = rune::memo::window_layout("shell");
-    let (body, preferred_height) = view(s, k);
+    let (body, preferred_height) = view(s, k, owner, source);
     let mut width = window.map_or(MAX_WIDTH, |r| (r[2] - 32.0).min(MAX_WIDTH));
     let height = window.map_or(preferred_height, |r| (r[3] - 16.0).min(preferred_height));
     let mut placement = if defaults {
@@ -420,7 +492,7 @@ pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         .role("dialog")
         .label("Choose model")
         .modal(true, close)
-        .focus_return(anchor)
+        .focus_return(owner.editor_key())
         .w(width)
         .h(height)
         .min_h(0.0)
