@@ -64,6 +64,7 @@ impl Workspace {
                 std::path::Path::new(&s.scope.project).starts_with(path)
                     && !s.forgotten()
                     && (s.working()
+                        || s.swarm_active()
                         || s.attaching > 0
                         || s.generating_side_answer()
                         || s.archiving()
@@ -110,6 +111,7 @@ impl Workspace {
     /// an external edit must not be lost behind an older snapshot.
     pub fn checkout_changed(&mut self, project: &str) {
         if !self.projects.iter().any(|p| p.path == project)
+            && self.active_project.as_deref() != Some(project)
             && self.native_checkout(project).is_none()
         {
             return;

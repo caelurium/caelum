@@ -67,6 +67,13 @@ Build the signed macOS Dev bundle with:
 nix develop -c python3 scripts/dev/macos_app.py --build-only
 ```
 
+With OpenCode V2 installed, exercise a 50-worker swarm against a loopback model
+fixture in an isolated profile:
+
+```sh
+nix develop -c python3 scripts/dev/smoke_opencode_swarm.py
+```
+
 For visual changes, run `make previews` and inspect light/dark, inspector,
 compact and settings scenes. Native frame measurements are described in
 [performance](performance/README.md).

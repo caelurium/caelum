@@ -192,6 +192,8 @@ impl Workspace {
             _ => false,
         });
         self.selected == Some(index)
+            && s.swarm.run.is_none()
+            && !s.swarm_worker()
             && self
                 .available_providers(Some(&s.scope.project))
                 .iter()

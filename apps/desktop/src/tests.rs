@@ -28,6 +28,7 @@ mod sessions;
 mod settings;
 mod smoke;
 mod subagents;
+mod swarm;
 mod task_rail;
 mod tools;
 mod transcript;

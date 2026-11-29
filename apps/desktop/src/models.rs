@@ -20,13 +20,17 @@ use rune::{Key, KeyEvent, TextEdit, Tx};
 enum Owner {
     Home(Scope),
     Session(usize, Scope),
+    Swarm(usize, Scope, crate::swarm::ModelTarget),
     Defaults(Scope),
 }
 
 impl Owner {
     fn scope(&self) -> &Scope {
         match self {
-            Self::Home(scope) | Self::Session(_, scope) | Self::Defaults(scope) => scope,
+            Self::Home(scope)
+            | Self::Session(_, scope)
+            | Self::Defaults(scope)
+            | Self::Swarm(_, scope, _) => scope,
         }
     }
 }
@@ -87,6 +91,16 @@ pub fn open(s: &mut Workspace, settings: Option<Provider>) {
         };
         Owner::Session(index, l.app.sessions[index].scope.clone())
     };
+    open_owner(s, owner);
+}
+
+pub(crate) fn open_swarm(s: &mut Workspace, index: usize, target: crate::swarm::ModelTarget) {
+    let scope = live(s).app.sessions[index].scope.clone();
+    open_owner(s, Owner::Swarm(index, scope, target));
+}
+
+fn open_owner(s: &mut Workspace, owner: Owner) {
+    let l = live_mut(s);
     let choices_scope = owner.scope().clone();
     let needs_choices = l
         .app
@@ -97,6 +111,7 @@ pub fn open(s: &mut Workspace, settings: Option<Provider>) {
         Owner::Home(_) => l.app.home_options().model,
         Owner::Session(i, _) => l.app.sessions[*i].options.model.clone(),
         Owner::Defaults(scope) => l.app.provider_options(scope).and_then(|o| o.model.clone()),
+        Owner::Swarm(_, _, target) => l.swarm.model(*target).cloned(),
     };
     l.models.owner = Some(owner);
     l.models.filter = Filter::All;
@@ -180,6 +195,15 @@ fn choose(s: &mut Workspace, id: &str) {
         .and_then(|c| c.models.iter().find(|m| Some(&m.id) == model.as_ref()))
         .and_then(|m| m.default_effort.clone());
     match owner {
+        Owner::Swarm(i, scope, target) => {
+            crate::swarm::set_model(
+                s,
+                i,
+                &scope,
+                target,
+                caelum_core::application::swarm::Model { id: model, effort },
+            );
+        }
         Owner::Home(scope) => {
             if l.app.home_scope().as_ref() != Some(&scope) {
                 close(s);

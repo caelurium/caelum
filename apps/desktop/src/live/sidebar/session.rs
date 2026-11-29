@@ -90,7 +90,9 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
         || l.focus_key
             .as_ref()
             .is_some_and(|key| key.ends_with(&format!("session-actions-{index}")));
-    let detail = if pending || waiting {
+    let detail = if let Some(summary) = crate::swarm::summary(app, index) {
+        text(summary).color(k.c.text_accent)
+    } else if pending || waiting {
         text(if pending || subagents {
             status
         } else {
@@ -194,7 +196,13 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
         error.unwrap_or("")
     ))
     .key(format!("live-session-{index}"))
-    .on_press(move |s: &mut Workspace| super::select(s, index));
+    .on_press(move |s: &mut Workspace| {
+        if live(s).app.sessions[index].swarm.run.is_some() {
+            crate::swarm::open_from_feed(s, index);
+        } else {
+            super::select(s, index);
+        }
+    });
     crate::context::session(ui::selected_row(item, selected, k).mb(4.0), index)
 }
 

@@ -84,6 +84,7 @@ pub(super) fn all(s: &Workspace) -> Vec<Model> {
     let home_options = l.app.home_options();
     let current = match owner {
         Owner::Home(_) => home_options.model.as_ref(),
+        Owner::Swarm(_, _, target) => l.swarm.model(*target),
         Owner::Session(index, _) => l.app.sessions[*index].options.model.as_ref(),
         Owner::Defaults(scope) => l.app.provider_options(scope).and_then(|o| o.model.as_ref()),
     };
@@ -125,8 +126,20 @@ pub(super) fn all(s: &Workspace) -> Vec<Model> {
         0,
         Model {
             id: String::new(),
-            name: "Provider default".into(),
-            connection: "Use the provider’s recommended model".into(),
+            name: match owner {
+                Owner::Swarm(_, _, crate::swarm::ModelTarget::Selected) => "Keep current models",
+                Owner::Swarm(..) => "Automatic",
+                _ => "Provider default",
+            }
+            .into(),
+            connection: match owner {
+                Owner::Swarm(_, _, crate::swarm::ModelTarget::Selected) => {
+                    "Clear next-turn model changes"
+                }
+                Owner::Swarm(..) => "Use the inherited worker model",
+                _ => "Use the provider’s recommended model",
+            }
+            .into(),
             connection_id: String::new(),
             brand: None,
             company: String::new(),

@@ -611,7 +611,7 @@ fn history_on(
     })
 }
 
-fn session_info(value: &Value) -> Option<OpenCodeSession> {
+pub(super) fn session_info(value: &Value) -> Option<OpenCodeSession> {
     Some(OpenCodeSession {
         agent: value
             .get("agent")

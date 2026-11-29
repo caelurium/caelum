@@ -5,6 +5,8 @@ use crate::{Workspace, panels};
 type Scene = (&'static str, fn(&mut Workspace));
 
 pub(crate) const SCENES: &[Scene] = &[
+    ("swarm-board", |s| crate::swarm::scene(s, true)),
+    ("swarm-launch", |s| crate::swarm::scene(s, false)),
     ("native-connected", |s| {
         crate::remote::scene(s, "native-connected")
     }),
