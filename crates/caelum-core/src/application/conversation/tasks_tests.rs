@@ -108,6 +108,52 @@ fn normalizes_antigravity_live_plan_and_history_replay() {
     assert_eq!(restored.tasks.steps[0].status, TaskStepStatus::Done);
     assert_eq!(restored.tasks.steps[1].status, TaskStepStatus::InProgress);
     assert_eq!(restored.tasks.steps[2].status, TaskStepStatus::Pending);
+    assert_eq!(
+        restored.tasks.steps[1].elapsed_ms(1_700_000_000_000, true),
+        None
+    );
+    restored.settle_at(1_700_000_001_000);
+    assert_eq!(
+        restored.tasks.steps[1].elapsed_ms(1_700_000_002_000, false),
+        None
+    );
+}
+
+#[test]
+fn undated_refresh_preserves_live_step_timing() {
+    let mut conv = Conversation::default();
+    let todos = json!([{ "content": "Run tests", "status": "in_progress" }]);
+    let history = [json!({
+        "id": "message-1", "type": "assistant", "time": { "created": 0 },
+        "content": [{ "id": "tool-1", "type": "tool", "name": "todowrite",
+            "state": { "status": "completed", "input": { "todos": todos } } }]
+    })];
+    let at = 1_700_000_000_000_u64;
+    conv.history(Provider::OpenCode, &history, false);
+    assert_eq!(conv.tasks.active_step().unwrap().elapsed_ms(at, true), None);
+
+    conv.apply(
+        Provider::OpenCode,
+        "todo.updated",
+        &json!({ "_created": at, "todos": todos }),
+    );
+    conv.history(Provider::OpenCode, &history, false);
+    assert_eq!(
+        conv.tasks
+            .active_step()
+            .unwrap()
+            .elapsed_ms(at + 2_000, true),
+        Some(2_000)
+    );
+    conv.settle_at(at + 3_000);
+    conv.history(Provider::OpenCode, &history, false);
+    assert_eq!(
+        conv.tasks
+            .active_step()
+            .unwrap()
+            .elapsed_ms(at + 9_000, true),
+        Some(3_000)
+    );
 }
 
 #[test]
