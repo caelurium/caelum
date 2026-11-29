@@ -3,7 +3,6 @@ use crate::{
     Workspace,
     live::{live, live_mut},
     panels::Screen,
-    select::choice_label,
 };
 use caelum_core::application::{CodexPermissions, Provider};
 use rune::{FileDialogOptions, Tx};
@@ -86,16 +85,6 @@ fn template(s: &mut Workspace, draft: &Draft, name: &str) {
 
 pub(super) fn items(s: &Workspace, draft: &Draft, kind: Kind) -> Vec<Item> {
     let l = live(s);
-    let scope = match draft {
-        Draft::Home(_) => l.app.home_scope(),
-        Draft::Session(i) => Some(l.app.sessions[*i].scope.clone()),
-        Draft::Boat(..) => None,
-    };
-    let agents = scope
-        .as_ref()
-        .and_then(|scope| l.app.choices.get(scope))
-        .map(|c| c.agents.as_slice())
-        .unwrap_or_default();
     match kind {
         Kind::Templates => {
             let Some(target) = super::template_target(l) else {
@@ -114,43 +103,6 @@ pub(super) fn items(s: &Workspace, draft: &Draft, kind: Kind) -> Vec<Item> {
                         &t.description,
                         move |s, _| template(s, &owner, &name),
                     )
-                })
-                .collect()
-        }
-        Kind::Agent => {
-            let current = match draft {
-                Draft::Session(i) => l.app.sessions[*i].options.agent.clone(),
-                _ => l.app.home_options().agent,
-            };
-            std::iter::once(("", "Default agent"))
-                .chain(agents.iter().map(|a| (a.id.as_str(), choice_label(a))))
-                .enumerate()
-                .map(|(i, (id, label))| {
-                    let value = (!id.is_empty()).then(|| id.to_owned());
-                    let selected = current == value;
-                    let owner = draft.clone();
-                    Item::new(
-                        format!("option{i}"),
-                        label,
-                        "Agent for the next message",
-                        move |s, _| {
-                            let l = live_mut(s);
-                            match owner {
-                                Draft::Session(i) => {
-                                    l.app.sessions[i].options.agent = value.clone();
-                                    l.app.options_changed(i);
-                                }
-                                Draft::Home(_) => {
-                                    let mut options = l.app.home_options();
-                                    options.agent = value.clone();
-                                    l.app.home.draft.provider = Some(l.app.home_provider());
-                                    l.app.home.draft.options = options;
-                                }
-                                _ => {}
-                            }
-                        },
-                    )
-                    .current(selected)
                 })
                 .collect()
         }
@@ -202,17 +154,6 @@ pub(super) fn items(s: &Workspace, draft: &Draft, kind: Kind) -> Vec<Item> {
                 )
                 .enabled(editable && draft.project(l).is_some()),
             );
-            if !agents.is_empty() {
-                items.push(
-                    Item::new(
-                        "agent-trigger",
-                        "Agent",
-                        "Choose the agent for the next message",
-                        |s, _| open(s, Kind::Agent),
-                    )
-                    .enabled(editable),
-                );
-            }
             if matches!(draft, Draft::Session(_))
                 && draft.checkout(l).is_some()
                 && draft.provider(l) == Provider::Codex

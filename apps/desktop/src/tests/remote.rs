@@ -292,9 +292,10 @@ fn remote_composer_and_workspace_menu_target_the_vm_when_the_local_checkout_was_
         "remote-draft-checkout-example",
         "Review the remote branch",
     );
-    click(&mut rt, "vm-model-trigger");
-    click(&mut rt, "model-tab-codex");
-    click(&mut rt, "vm-model-default");
+    click(&mut rt, "agent-trigger");
+    assert!(element(&rt, "agent-provider-pi").focusable);
+    assert!(rt.find("agent-provider-opencode").is_none());
+    click(&mut rt, "agent-provider-codex");
     let thread =
         &rt.state.live.as_ref().unwrap().app.remote.saved.checkouts["checkout-example"].thread;
     assert_eq!(thread.provider, VmProvider::Codex);
@@ -303,12 +304,13 @@ fn remote_composer_and_workspace_menu_target_the_vm_when_the_local_checkout_was_
         thread.lines[1].speaker,
         caelum_core::remote::Speaker::OpenCode
     );
-    click(&mut rt, "remote-draft-checkout-example");
+    assert!(element(&rt, "remote-draft-checkout-example").focused);
     key(&mut rt, Key::Enter, Mods::default());
     let app = &mut rt.state.live.as_mut().unwrap().app;
     assert!(app.commands().iter().any(|(_,op)|matches!(op,Command::Remote(Operation::Prompt(target,p)) if target.machine.id=="vm-example" && p.provider==VmProvider::Codex && p.conversation.as_deref()==Some("thread-example") && p.text=="Review the remote branch")));
     assert!(app.active_project.is_none());
     assert!(!element(&rt, "vm-model-trigger").focusable);
+    assert!(!element(&rt, "agent-trigger").focusable);
     choose_workspace_action(&mut rt, "View remote changes");
     assert!(rt.state.live.as_mut().unwrap().app.commands().iter().any(|(_,op)|matches!(op,Command::Remote(Operation::Git(target,_)) if target.machine.id=="vm-example")));
 }

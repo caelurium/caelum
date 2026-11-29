@@ -211,10 +211,10 @@ fn a_late_catalogue_does_not_change_a_draft_and_parked_models_stay_with_their_th
         ("", Some("codex-only"))
     );
     assert_eq!(t.effort.as_deref(), Some("high"));
-    click(&mut rt, "vm-model-trigger");
-    click(&mut rt, "model-tab-pi");
-    click(&mut rt, "vm-model-default");
+    click(&mut rt, "agent-trigger");
+    click(&mut rt, "agent-provider-pi");
     let thread = &live(&rt.state).app.remote.saved.checkouts[VM].thread;
+    assert_eq!(thread.provider, VmProvider::Pi);
     assert!(thread.model.is_none() && thread.effort.is_none());
     assert!(live_mut(&mut rt.state).app.commands().is_empty());
 }

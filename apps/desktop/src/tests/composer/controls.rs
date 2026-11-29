@@ -19,12 +19,11 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
             advance(&mut rt, 0.3);
             for name in [
                 "composer-add",
+                "agent-trigger",
                 "model-trigger",
                 "effort-trigger",
-                "composer-project",
                 "composer-target",
                 "composer-branch",
-                "composer-checkout",
                 "send",
             ] {
                 let e = element(&rt, name);
@@ -41,10 +40,19 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
             assert!(element(&rt, "composer-editor").visible[3] >= 46.0);
             let composer = element(&rt, "message-composer").rect;
             let send = element(&rt, "send").rect;
-            let top = element(&rt, "composer-top-rail").rect;
             let bottom = element(&rt, "composer-bottom-rail").rect;
-            assert!(top[1] + top[3] <= composer[1]);
+            assert!(
+                rt.find("composer-project").is_none() && rt.find("composer-checkout").is_none()
+            );
             assert!(bottom[1] >= composer[1] + composer[3]);
+            let add = element(&rt, "composer-add").rect;
+            let agent = element(&rt, "agent-trigger").rect;
+            assert!((add[0] + add[2] - agent[0]).abs() <= 5. && (add[1] - agent[1]).abs() <= 3.);
+            let branch = element(&rt, "composer-branch").rect;
+            let target = element(&rt, "composer-target").rect;
+            let usage = element(&rt, "context-usage").rect;
+            assert!((branch[0] + branch[2] - target[0]).abs() <= 6.);
+            assert!((target[0] + target[2] - usage[0]).abs() <= 6.);
             let model = element(&rt, "model-trigger").rect;
             let effort = element(&rt, "effort-trigger").rect;
             assert!(
@@ -67,11 +75,16 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
             for (trigger, popup) in [
                 ("model-trigger", "model-popover"),
                 ("effort-trigger", "effort-content"),
+                ("agent-trigger", "agent-popover"),
                 ("composer-add", "composer-context-menu"),
             ] {
                 click(&mut rt, trigger);
                 if trigger == "model-trigger" && working {
                     assert!(!element(&rt, "model-tab-codex").focusable);
+                }
+                if trigger == "agent-trigger" && working {
+                    assert!(!element(&rt, "agent-provider-codex").focusable);
+                    assert!(element(&rt, "agent-choice-plan").focusable);
                 }
                 let menu = element(&rt, popup);
                 assert!(
@@ -176,16 +189,16 @@ fn provider_tabs_offer_installed_providers_and_allow_leaving_an_uninstalled_prov
             .set_installed_providers(vec![Provider::OpenCode]);
     });
     advance(&mut rt, 0.2);
-    click(&mut rt, "model-trigger");
-    click(&mut rt, "model-tab-opencode");
-    click(&mut rt, "option0");
+    click(&mut rt, "agent-trigger");
+    assert!(rt.find("agent-provider-antigravity").is_none());
+    click(&mut rt, "agent-provider-opencode");
     assert_eq!(
         rt.state.live.as_ref().unwrap().app.sessions[0]
             .scope
             .provider,
         Provider::OpenCode
     );
-    assert!(rt.find("model-popover").is_none());
+    assert!(rt.find("agent-popover").is_none());
 }
 
 #[test]
@@ -439,13 +452,13 @@ fn composer_menus_use_provider_ids_restore_defaults_and_dismiss_on_session_chang
     });
     advance(&mut rt, 0.2);
     let draft = rt.state.live.as_ref().unwrap().drafts[0].text.clone();
-    click(&mut rt, "composer-add");
     click(&mut rt, "agent-trigger");
     assert_eq!(
-        element(&rt, "option3").label.as_deref(),
+        element(&rt, "agent-choice-custom-review").label.as_deref(),
         Some("Review assistant")
     );
-    click(&mut rt, "option3");
+    click(&mut rt, "agent-choice-custom-review");
+    assert!(element(&rt, "live-draft-0").focused);
     assert_eq!(
         rt.state.live.as_ref().unwrap().app.sessions[0]
             .options
@@ -465,9 +478,8 @@ fn composer_menus_use_provider_ids_restore_defaults_and_dismiss_on_session_chang
     );
     click(&mut rt, "effort-trigger");
     click(&mut rt, "effort-reset");
-    click(&mut rt, "composer-add");
     click(&mut rt, "agent-trigger");
-    click(&mut rt, "option0");
+    click(&mut rt, "agent-default");
     let options = &rt.state.live.as_ref().unwrap().app.sessions[0].options;
     assert_eq!(options.effort.as_deref(), Some(""));
     assert!(options.agent.is_none());
@@ -475,11 +487,10 @@ fn composer_menus_use_provider_ids_restore_defaults_and_dismiss_on_session_chang
     let other = rt.state.live.as_ref().unwrap().app.sessions[1]
         .options
         .clone();
-    click(&mut rt, "composer-add");
     click(&mut rt, "agent-trigger");
     rt.update(|s, _| s.live.as_mut().unwrap().app.select(1));
     advance(&mut rt, 0.3);
-    assert!(rt.find("composer-context-menu").is_none());
+    assert!(rt.find("agent-popover").is_none());
     assert_eq!(
         rt.state.live.as_ref().unwrap().app.sessions[1].options,
         other

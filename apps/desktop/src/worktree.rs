@@ -2,7 +2,7 @@
 use crate::context::EditMenu;
 use crate::{
     Workspace,
-    live::{live, live_mut},
+    live::{Live, live, live_mut},
     panels::Screen,
     select::Select,
     ui,
@@ -28,6 +28,16 @@ enum Destination {
     Session,
     Secondary(usize),
     Home(u64),
+}
+
+impl Destination {
+    fn navigation(l: &Live) -> Self {
+        if l.panels.screen == Screen::Home {
+            Self::Home(l.app.home.generation())
+        } else {
+            Self::Session
+        }
+    }
 }
 
 enum Phase {
@@ -123,7 +133,7 @@ impl Form {
 }
 
 pub fn open(s: &mut Workspace, project: String, provider: Provider) {
-    start(s, project, provider, None, Destination::Session)
+    start(s, project, provider, None, Destination::navigation(live(s)))
 }
 
 pub(crate) fn open_from(
@@ -133,13 +143,12 @@ pub(crate) fn open_from(
     base: Option<&str>,
 ) {
     let l = live(s);
-    let destination = if crate::home::is_home(s) {
-        Destination::Home(l.app.home.generation())
-    } else if let Some(i) = crate::split::composer_target(l).filter(|i| Some(*i) != l.app.selected)
+    let destination = if l.panels.screen == Screen::Conversation
+        && let Some(i) = crate::split::composer_target(l).filter(|i| Some(*i) != l.app.selected)
     {
         Destination::Secondary(i)
     } else {
-        Destination::Session
+        Destination::navigation(l)
     };
     start(s, project, provider, base, destination);
 }

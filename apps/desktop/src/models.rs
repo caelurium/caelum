@@ -1,4 +1,5 @@
-//! A picker owns its draft; browsing another catalogue does not switch the draft's provider.
+//! Draft-owned pickers for the provider, agent, model and reasoning effort.
+mod agent;
 mod brand;
 mod catalog;
 mod effort;
@@ -9,6 +10,8 @@ mod source;
 mod tests;
 mod view;
 
+pub(crate) use agent::cycle as cycle_agent;
+pub(crate) use agent::trigger as agent_trigger;
 pub(crate) use brand::glyph_for as brand_glyph;
 pub(crate) use effort::open as open_effort;
 pub(crate) use pill::pill;
@@ -33,6 +36,7 @@ enum Filter {
 }
 
 enum Menu {
+    Agent(Owner),
     Models(Owner, Source),
     Effort(Owner, String),
 }
@@ -93,10 +97,8 @@ pub fn open(s: &mut Workspace, settings: Option<Provider>) {
     };
     blur(l, &owner);
     let source = owner.source();
-    if matches!(&source, Source::Native(scope) if caelum_core::remote::native::checkout_id(&scope.project).is_none())
-        && settings.is_none()
-    {
-        l.refresh_installed_providers();
+    if settings.is_none() {
+        source.refresh_providers(l);
     }
     source.refresh(&mut l.app);
     l.models.selected = owner.options(l).model;
@@ -120,6 +122,7 @@ pub fn close(s: &mut Workspace) {
 
 pub(super) fn sync(l: &mut Live) -> bool {
     let stale = match &l.models.menu {
+        Some(Menu::Agent(o)) => !o.active(l),
         Some(Menu::Models(o, source)) => !o.active(l) || !o.can_browse(l, source),
         Some(Menu::Effort(o, id)) => !o.active(l) || !effort::available(l, o, id),
         None => false,
@@ -256,6 +259,7 @@ pub fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     match &live(s).models.menu {
+        Some(Menu::Agent(owner)) if owner.active(live(s)) => agent::overlay(s, k, layers, owner),
         Some(Menu::Models(owner, source)) if owner.active(live(s)) => {
             view::overlay(s, k, layers, owner, source)
         }

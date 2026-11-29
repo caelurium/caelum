@@ -1,4 +1,4 @@
-//! The two context rails are measured with the card by the floating overlay.
+//! The floating dock measures the editor card and its branch and execution controls together.
 mod actions;
 mod targets;
 
@@ -70,36 +70,27 @@ impl Draft {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    Project,
     Target,
     Branch,
-    Checkout,
     Add,
     Templates,
-    Agent,
     Permissions,
 }
 
 impl Kind {
-    fn anchor(self, draft: &Draft) -> &'static str {
+    fn anchor(self) -> &'static str {
         match self {
-            Self::Project if matches!(draft, Draft::Home(_)) => "home-project",
-            Self::Project => "composer-project",
             Self::Target => "composer-target",
             Self::Branch => "composer-branch",
-            Self::Checkout => "composer-checkout",
             _ => "composer-add",
         }
     }
     fn label(self) -> &'static str {
         match self {
-            Self::Project => "Project",
             Self::Target => "Execution target",
             Self::Branch => "Git branch",
-            Self::Checkout => "Checkout mode",
             Self::Add => "Add to prompt",
             Self::Templates => "Prompt templates",
-            Self::Agent => "Agent",
             Self::Permissions => "Permissions",
         }
     }
@@ -111,10 +102,6 @@ fn open(s: &mut Workspace, kind: Kind) {
     let l = live_mut(s);
     l.composer.menu = Draft::current(l).map(|o| Menu(o, kind));
     l.menu = None;
-}
-
-pub(crate) fn projects(s: &mut Workspace) {
-    open(s, Kind::Project);
 }
 
 fn close(s: &mut Workspace) {
@@ -189,10 +176,9 @@ fn popup(s: &Workspace, k: &Kit, draft: &Draft, layers: &mut Vec<El>) {
     }
     let kind = *kind;
     let list = match kind {
-        Kind::Add | Kind::Templates | Kind::Agent | Kind::Permissions => {
-            actions::items(s, draft, kind)
-        }
-        _ => targets::items(s, draft, kind),
+        Kind::Target => targets::target(s, draft),
+        Kind::Branch => targets::branches(s, draft),
+        Kind::Add | Kind::Templates | Kind::Permissions => actions::items(s, draft, kind),
     };
     let count = list.len();
     let list = Rc::new(list);
@@ -226,7 +212,7 @@ fn popup(s: &Workspace, k: &Kit, draft: &Draft, layers: &mut Vec<El>) {
                     })
             },
         );
-    let anchor = kind.anchor(draft);
+    let anchor = kind.anchor();
     let window = rune::memo::window_layout("shell").unwrap_or([0., 0., 800., 620.]);
     let room = rune::memo::window_layout(anchor).map_or(300., |r| {
         (r[1] - window[1]).max(window[1] + window[3] - r[1] - r[3])
@@ -268,7 +254,7 @@ fn popup(s: &Workspace, k: &Kit, draft: &Draft, layers: &mut Vec<El>) {
     );
 }
 
-fn chip(kind: Kind, draft: &Draft, glyph: &'static Icon, value: &str, k: &Kit) -> El {
+fn chip(kind: Kind, glyph: &'static Icon, value: &str, k: &Kit) -> El {
     let w = (rune::text::measure(value, &[], k.ty.small_medium, None).0 + 36.).clamp(42., 158.);
     k.interactive(
         row()
@@ -297,7 +283,7 @@ fn chip(kind: Kind, draft: &Draft, glyph: &'static Icon, value: &str, k: &Kit) -
     .help(format!("{}: {value}", kind.label()))
     .focusable(true)
     .focus_ring(1.5, 0., k.c.border_focus)
-    .key(kind.anchor(draft))
+    .key(kind.anchor())
     .on_press(move |s| open(s, kind))
 }
 
@@ -307,7 +293,7 @@ pub(crate) fn toolbar(s: &Workspace, k: &Kit, actions: El) -> El {
     let tools = row()
         .min_w(0.)
         .center_y()
-        .gap(6.)
+        .gap(4.)
         .child(
             crate::quiet_button(&crate::PLUS, "Add to prompt")
                 .on_press(|s| open(s, Kind::Add))
@@ -316,16 +302,29 @@ pub(crate) fn toolbar(s: &Workspace, k: &Kit, actions: El) -> El {
                 .radius(16.)
                 .key("composer-add"),
         )
-        .child(el().grow(1.).min_w(0.))
-        .child(crate::models::pill(s, k));
+        .child(crate::models::agent_trigger(s, k));
     let submit = row()
-        .key("composer-submit-actions")
+        .min_w(0.)
+        .shrink()
         .center_y()
-        .child(actions);
-    if width < actions_width + 140. {
-        col().gap(4.).child(tools.w_full()).child(submit.self_end())
+        .justify_end()
+        .gap(6.)
+        .child(crate::models::pill(s, k))
+        .child(
+            row()
+                .key("composer-submit-actions")
+                .center_y()
+                .child(actions),
+        );
+    if width < actions_width + 250. {
+        col().gap(4.).child(tools).child(submit.w_full())
     } else {
-        row().center_y().gap(6.).child(tools.grow(1.)).child(submit)
+        row()
+            .center_y()
+            .gap(6.)
+            .child(tools)
+            .child(el().grow(1.).min_w(0.))
+            .child(submit)
     }
     .key("composer-controls")
     .w_full()
@@ -344,49 +343,35 @@ pub(crate) fn dock(
     let Some(draft) = Draft::current(l) else {
         return card;
     };
-    let project = draft.project(l);
     let vm = draft.checkout(l);
-    let project_name = vm
-        .map(|v| v.source.repository.as_str())
-        .or_else(|| project.map(|p| crate::checkouts::project_name(&l.app, l.app.group_path(p))))
-        .unwrap_or("General");
-    let branch = targets::branch(l, &draft).unwrap_or("No branch");
-    let rail = || row().w_full().min_w(0.).center_y().gap(5.);
-    let top = rail()
-        .key("composer-top-rail")
+    let bottom = row()
+        .key("composer-bottom-rail")
+        .w_full()
+        .min_w(0.)
+        .center_y()
         .justify_end()
-        .child(chip(Kind::Project, &draft, &ui::FOLDER, project_name, k))
+        .gap(5.)
+        .children(draft.project(l).map(|_| {
+            chip(
+                Kind::Branch,
+                &ui::BRANCH,
+                targets::branch(l, &draft).unwrap_or("No branch"),
+                k,
+            )
+        }))
         .child(chip(
             Kind::Target,
-            &draft,
             if vm.is_some() {
                 &ui::SERVER
             } else {
                 &ui::TERMINAL
             },
-            vm.map_or("Local machine", Checkout::title),
-            k,
-        ));
-    let bottom = rail()
-        .key("composer-bottom-rail")
-        .child(chip(Kind::Branch, &draft, &ui::BRANCH, branch, k))
-        .child(chip(
-            Kind::Checkout,
-            &draft,
-            &ui::FOLDER,
-            "Current checkout",
+            vm.map_or("Local", Checkout::title),
             k,
         ))
-        .child(el().grow(1.).min_w(0.))
         .children(status);
     popup(s, k, &draft, layers);
-    let stack = col()
-        .w_full()
-        .min_w(0.)
-        .gap(5.)
-        .child(top)
-        .child(card)
-        .child(bottom);
+    let stack = col().w_full().min_w(0.).gap(5.).child(card).child(bottom);
     if let Some(p) = padding {
         stack.max_w(840.).px(p).pb(12.)
     } else {

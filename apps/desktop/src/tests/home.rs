@@ -16,8 +16,16 @@ fn home_keeps_native_selection_undo_and_both_drafts_across_navigation() {
         live(&rt.state).home.editor.anchor,
         live(&rt.state).home.editor.focus,
     );
-    rt.update(|s, _| live_mut(s).app.home_select_project("/project".into()));
-    advance(&mut rt, 0.1);
+    click(
+        &mut rt,
+        &crate::code_view::source_key("/project", "project"),
+    );
+    assert_eq!(live(&rt.state).panels.screen, Screen::Home);
+    assert_eq!(
+        live(&rt.state).app.home.draft.project.as_deref(),
+        Some("/project")
+    );
+    assert!(element(&rt, "home-draft").focused);
     click(&mut rt, "live-session-0");
     assert_eq!(live(&rt.state).drafts[0].text, "Session draft");
     click(&mut rt, "nav-home");
@@ -79,12 +87,11 @@ fn home_send_moves_context_into_a_fresh_session_and_focuses_its_editor() {
 }
 
 #[test]
-fn cancelling_the_inline_project_chooser_preserves_input_and_creates_no_session() {
+fn choosing_a_folder_from_home_preserves_input_and_creates_no_session() {
     let mut rt = design_runtime("home-empty", (800.0, 620.0));
     let count = live(&rt.state).app.sessions.len();
     fill(&mut rt, "home-draft", "An idea before choosing a project");
-    click(&mut rt, "home-project");
-    click(&mut rt, "home-open-project");
+    click(&mut rt, "open-project");
     assert!(rt.file_dialog().is_some());
     rt.resolve_file_dialog(None).unwrap();
     advance(&mut rt, 0.2);
@@ -94,7 +101,9 @@ fn cancelling_the_inline_project_chooser_preserves_input_and_creates_no_session(
     );
     assert_eq!(live(&rt.state).app.sessions.len(), count);
     assert_eq!(live(&rt.state).panels.screen, Screen::Home);
-    click(&mut rt, "home-open-project");
+    rt.update(|s, _| crate::panels::open_launcher(s));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "launch-open-folder");
     rt.resolve_file_dialog(Some("/chosen".into())).unwrap();
     advance(&mut rt, 0.2);
     rt.update(|s, _| {
@@ -129,9 +138,9 @@ fn cancelling_the_inline_project_chooser_preserves_input_and_creates_no_session(
 #[test]
 fn general_chat_starts_from_home_and_attaches_to_a_project_from_heading() {
     let mut rt = design_runtime("home", (1280.0, 900.0));
-    // Switch Home to General (unbound) and start a chat.
-    rt.update(|s, _| live_mut(s).app.home_select_general());
+    rt.update(|s, _| crate::panels::open_launcher(s));
     advance(&mut rt, 0.2);
+    click(&mut rt, "launch-general");
     fill(&mut rt, "home-draft", "Quick general question");
     key(&mut rt, Key::Enter, Mods::default());
     advance(&mut rt, 0.2);
@@ -201,6 +210,41 @@ fn general_chat_starts_from_home_and_attaches_to_a_project_from_heading() {
     advance(&mut rt, 0.2);
     assert_eq!(live(&rt.state).panels.screen, Screen::Conversation);
     assert_eq!(live(&rt.state).app.selected, Some(index));
+}
+
+#[test]
+fn the_sidebar_and_launcher_can_target_a_home_draft_to_an_exact_worktree() {
+    let mut rt = design_runtime("sidebar-worktrees-projects", (1280., 1000.));
+    click(&mut rt, "nav-home");
+    fill(&mut rt, "home-draft", "A draft for the worktree");
+    let count = live(&rt.state).app.sessions.len();
+    for (path, from_launcher) in [
+        ("/projects/caelum-native", false),
+        ("/worktrees/rune/key-navigation", true),
+    ] {
+        if from_launcher {
+            rt.update(|s, _| crate::panels::open_launcher(s));
+            advance(&mut rt, 0.2);
+            fill(&mut rt, "launch-search", "key-navigation");
+        }
+        let key =
+            crate::code_view::source_key(path, if from_launcher { "launch" } else { "checkout" });
+        if !from_launcher && rt.find(&key).is_none() {
+            click(
+                &mut rt,
+                &crate::code_view::source_key("/projects/caelum", "worktrees-toggle"),
+            );
+        }
+        reveal(&mut rt, &key);
+        click(&mut rt, &key);
+        let l = live(&rt.state);
+        assert_eq!(l.app.home.draft.project.as_deref(), Some(path));
+        assert_eq!(l.panels.screen, Screen::Home);
+        assert!(l.panels.overlay().is_none() && l.app.selected.is_none());
+        assert_eq!(l.app.sessions.len(), count);
+        assert_eq!(l.home.editor.text, "A draft for the worktree");
+        assert!(element(&rt, "home-draft").focused);
+    }
 }
 
 #[test]
@@ -275,7 +319,8 @@ fn home_layout_fits_compact_and_large_windows_and_settles_when_idle() {
                 "home-composer",
                 "home-editor",
                 "home-send",
-                "home-project",
+                "agent-trigger",
+                "composer-target",
             ] {
                 let e = element(&rt, key);
                 assert!(

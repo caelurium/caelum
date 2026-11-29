@@ -18,11 +18,19 @@ The sidebar omits the branding row to give projects and sessions more space, wit
 the collapse button beside Open project in the Projects header. Native views use
 browser-equivalent unsmoothed system text.
 The inspector sits below the shared toolbar; pane widths adapt to compact windows
-while retaining the user's preferred sizes. Project and execution target sit above
-the composer on the right; branch and checkout sit below it on the left. These
-rows count toward transcript clearance. Inside the card, **+** opens attachments,
-prompt templates and workspace actions. The combined model and effort control
-sits beside Send/Queue and Stop, which become icon buttons in narrow panes.
+while retaining the user's preferred sizes. Branch and **Local** (or the VM name)
+sit immediately left of the context meter below the composer. The transcript
+leaves room for that row and the editor. On Home, choosing a project or worktree
+in the sidebar or [launcher](previews/rune-light-home-projects-small.png) (⇧⌘N)
+targets the unsent draft. The Home heading shows the destination; choosing
+**General** in the launcher clears it.
+
+Inside the card, **+** opens attachments, prompt templates and workspace actions.
+The agent selector beside it shows the current provider and, when available,
+its agent. Click it to switch providers or choose Build, Plan or a custom agent;
+⇧Tab cycles through the current provider’s agents. The combined model and effort
+control sits beside Send/Queue and Stop. In narrow panes those actions use icons
+and the two groups can sit on separate lines.
 Settings lives in the toolbar’s **…** workspace menu, archive
 filtering sits beside Sessions, and session actions belong to the clicked row.
 Archive Undo is a temporary bottom-centred notice above the composer, pausing on
@@ -232,17 +240,17 @@ explains which conversations will appear.
 | --- | --- |
 | ![Native worktree bases](previews/rune-light-worktree-base-small.png) | ![Native merge methods](previews/rune-dark-merge-method-small.png) |
 
-| Compact composer with detached selectors | Filename tabs and attachment actions |
+| Compact composer with branch and execution target | Filename tabs and attachment actions |
 | --- | --- |
 | ![Native narrow composer](previews/rune-dark-composer-options-small.png) | ![Native file tabs](previews/rune-light-files-tabs.png) |
 
-| Reasoning effort slider | Agent choices from the + menu |
+| Reasoning effort slider | Provider and agent choices |
 | --- | --- |
 | ![Native effort choices](previews/rune-dark-composer-effort.png) | ![Native agent choices](previews/rune-light-composer-agent-small.png) |
 
 | Home draft | Shared dock below stacked conversations |
 | --- | --- |
-| ![Model and checkout controls on Home](previews/rune-light-home-draft-small.png) | ![Both split panes above the composer](previews/rune-dark-composer-split-small.png) |
+| ![Agent and model controls on Home](previews/rune-light-home-draft-small.png) | ![Both split panes above the composer](previews/rune-dark-composer-split-small.png) |
 
 | Session context menu | Composer editing menu |
 | --- | --- |

@@ -415,7 +415,7 @@ fn attach_project_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     );
 }
 
-pub(crate) fn attach_folder(index: usize, tx: &mut rune::Tx) {
+fn attach_folder(index: usize, tx: &mut rune::Tx) {
     tx.open_folder(
         rune::FileDialogOptions {
             title: "Choose a project to attach".into(),

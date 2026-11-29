@@ -141,19 +141,11 @@ impl Workspace {
     }
 
     pub fn home_project_available(&self) -> bool {
-        let Some(path) = self.home.draft.project.as_deref() else {
-            return true;
-        };
-        self.projects.iter().any(|p| p.path == path)
-            && self
-                .services
-                .worktrees(self.group_path(path))
-                .is_none_or(|listing| {
-                    listing
-                        .worktrees
-                        .iter()
-                        .any(|t| t.project.path == path && t.available)
-                })
+        self.home
+            .draft
+            .project
+            .as_deref()
+            .is_none_or(|p| self.checkout_available(p))
     }
 
     pub fn home_select_general(&mut self) {

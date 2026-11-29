@@ -271,7 +271,6 @@ fn selecting_a_session_loads_its_model_effort_and_agent_controls() {
     click(&mut rt, "effort-trigger");
     key(&mut rt, Key::End, Mods::default());
     key(&mut rt, Key::Enter, Mods::default());
-    click(&mut rt, "composer-add");
     click(&mut rt, "agent-trigger");
     key(&mut rt, Key::End, Mods::default());
     key(&mut rt, Key::Enter, Mods::default());
@@ -678,7 +677,6 @@ fn settings_provider_and_composer_choices_apply_to_first_send() {
     click(&mut rt, "model-trigger");
     fill(&mut rt, "model-search", "second");
     click(&mut rt, "option0");
-    click(&mut rt, "composer-add");
     click(&mut rt, "agent-trigger");
     key(&mut rt, Key::End, Mods::default());
     key(&mut rt, Key::Enter, Mods::default());

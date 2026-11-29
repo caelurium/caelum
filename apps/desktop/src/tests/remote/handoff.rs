@@ -118,7 +118,7 @@ fn composer_handoff_can_be_cancelled_then_continued_on_a_vm_without_sending() {
     fill(&mut rt, "live-draft-0", "Edit this on the VM");
     let button = element(&rt, "composer-target");
     assert_eq!(button.label.as_deref(), Some("Execution target"));
-    assert!(button.visible[3] >= 28. && button.path.contains("composer-top-rail"));
+    assert!(button.visible[3] >= 28. && button.path.contains("composer-bottom-rail"));
     handoff(&mut rt);
     assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::VmHandoff));
     let popup = element(&rt, "vm-popover");

@@ -6,7 +6,7 @@ fn reasoning_catalogue(l: &mut crate::live::Live, project: &str, provider: Provi
     l.app.choices.insert(Scope { project: project.into(), provider }, serde_json::from_value(serde_json::json!({
         "models":[{"id":"sample/reasoner","name":"Sample reasoner","efforts":[
             {"id":"quick","name":"Quick"},{"id":"deep","name":"Deep"}],"defaultEffort":"quick"}],
-        "agents":[], "defaultModel":"sample/reasoner"
+        "agents":[{"id":"review","name":"Review changes"}], "defaultModel":"sample/reasoner"
     })).unwrap());
 }
 
@@ -37,6 +37,16 @@ fn home_tabs_and_effort_keep_native_selection_and_undo() {
     );
     key(&mut rt, Key::Escape, Mods::default());
     assert!(element(&rt, "home-draft").focused);
+    click(&mut rt, "agent-trigger");
+    click(&mut rt, "agent-provider-opencode");
+    assert_eq!(live(&rt.state).app.home_provider(), Provider::OpenCode);
+    click(&mut rt, "agent-trigger");
+    click(&mut rt, "agent-choice-review");
+    assert_eq!(
+        live(&rt.state).app.home_options().agent.as_deref(),
+        Some("review")
+    );
+    assert!(live(&rt.state).app.sessions[0].options.agent.is_none());
     click(&mut rt, "home-model-trigger");
     click(&mut rt, "model-tab-opencode");
     fill(&mut rt, "model-search", "reasoner");
@@ -98,9 +108,19 @@ fn a_secondary_pane_can_change_provider_and_effort_without_selecting_the_primary
     assert_eq!(l.app.sessions[1].scope.provider, Provider::Antigravity);
     assert_eq!(l.app.sessions[1].options.effort.as_deref(), Some("deep"));
     assert_eq!(l.drafts[1].text, "Secondary draft");
+    key(&mut rt, Key::Escape, Mods::default());
+    click(&mut rt, "agent-trigger");
+    click(&mut rt, "agent-choice-review");
+    assert!(element(&rt, "live-draft-1").focused);
+    assert_eq!(
+        live(&rt.state).app.sessions[1].options.agent.as_deref(),
+        Some("review")
+    );
+    assert_eq!(live(&rt.state).app.sessions[0].options, primary);
+    click(&mut rt, "agent-trigger");
     rt.update(|s, _| crate::split::focus_pane(s, crate::split::ActivePane::Primary));
     advance(&mut rt, 0.2);
-    assert!(rt.find("effort-content").is_none());
+    assert!(rt.find("agent-popover").is_none());
 }
 
 #[test]

@@ -74,6 +74,20 @@ pub fn open(s: &mut Workspace) {
     s.inspector.set_open(false);
 }
 
+pub(crate) fn select_destination(l: &mut Live, path: Option<&str>) {
+    if path.is_some_and(|p| !l.app.checkout_available(p)) {
+        return;
+    }
+    if l.app.home.draft.project.as_deref() != path || l.app.home.opening() {
+        match path {
+            Some(path) => l.app.home_select_project(path.into()),
+            None => l.app.home_select_general(),
+        }
+    }
+    l.panels.set_overlay(None);
+    l.focus();
+}
+
 pub fn changed(s: &mut Workspace, _: &mut Tx) {
     crate::latency::edit(live(s));
     let l = live_mut(s);
@@ -91,7 +105,7 @@ pub fn send(s: &mut Workspace, tx: &mut Tx) {
     let trace = l.latency.begin("send_home");
     l.app.home.draft.text.clone_from(&l.home.editor.text);
     if !l.app.home_project_available() {
-        crate::composer::chrome::projects(s);
+        crate::panels::open_launcher(s);
         return;
     }
     if let Some(index) = l.app.send_home() {
@@ -167,8 +181,12 @@ pub(crate) fn open_project(s: &mut Workspace, tx: &mut Tx) {
                 return;
             }
             match result {
-                Ok(Some(path)) => l.app.home_open_project(path.to_string_lossy().into_owned()),
-                Ok(None) => crate::composer::chrome::projects(s),
+                Ok(Some(path)) => {
+                    l.app.home_open_project(path.to_string_lossy().into_owned());
+                    l.panels.set_overlay(None);
+                    l.focus();
+                }
+                Ok(None) => {}
                 Err(error) => l.app.home.error = Some(error.to_string()),
             }
         },

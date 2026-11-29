@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 use crate::{
     Workspace,
-    live::{live, live_mut},
+    live::{Live, live, live_mut},
     panels::Screen,
     quiet_button, ui,
 };
@@ -117,8 +117,20 @@ fn is_renaming_task(app: &Application, project: &str, path: &str) -> bool {
     })
 }
 
+pub(crate) fn navigation_path(l: &Live) -> Option<&str> {
+    if l.panels.screen == Screen::Home {
+        l.app.home.draft.project.as_deref()
+    } else {
+        l.app.active_project.as_deref()
+    }
+}
+
 pub fn select_project(s: &mut Workspace, path: &str) {
     let l = live_mut(s);
+    if l.panels.screen == Screen::Home {
+        crate::home::select_destination(l, Some(path));
+        return;
+    }
     let trace = l.latency.begin("project");
     if l.app.select_project(path) {
         l.latency.track(trace, l.app.selected, true);
@@ -128,6 +140,10 @@ pub fn select_project(s: &mut Workspace, path: &str) {
 
 pub fn select(s: &mut Workspace, path: &str) {
     let l = live_mut(s);
+    if l.panels.screen == Screen::Home {
+        crate::home::select_destination(l, Some(path));
+        return;
+    }
     let trace = l.latency.begin("checkout");
     if l.app.select_checkout(path) {
         l.latency.track(trace, l.app.selected, true);
@@ -321,7 +337,7 @@ pub fn manager(s: &Workspace, k: &Kit) -> El {
         if index > 0 {
             rows = rows.child(ui::divider(k));
         }
-        let current = app.active_project.as_ref() == Some(&tree.project.path);
+        let current = navigation_path(live(s)) == Some(&tree.project.path);
         let path = tree.project.path.clone();
         let tree_name = name(tree);
         let editing = crate::worktree::is_renaming(s, &tree.path);
@@ -498,10 +514,8 @@ pub fn sidebar(s: &Workspace, k: &Kit, project: &str) -> Option<(El, f32)> {
     let busy = app.services.busy(&task);
     let error = error(app, project);
     let parent = project_name(app, project);
-    let active = app
-        .active_project
-        .as_ref()
-        .is_some_and(|p| app.group_path(p) == project);
+    let selected_path = navigation_path(live(s));
+    let active = selected_path.is_some_and(|p| app.group_path(p) == project);
     let expanded = app
         .preferences
         .worktree_expanded
@@ -556,7 +570,7 @@ pub fn sidebar(s: &Workspace, k: &Kit, project: &str) -> Option<(El, f32)> {
     if expanded {
         for tree in app.managed_worktrees(project) {
             let path = tree.project.path.clone();
-            let selected = app.active_project.as_ref() == Some(&path);
+            let selected = selected_path == Some(&path);
             let branch = tree.branch.as_deref().unwrap_or("Detached HEAD");
             let removing = is_removing(app, project, &tree.path);
             let status = if removing {

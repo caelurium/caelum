@@ -19,7 +19,6 @@ pub use composer::composer;
 pub(crate) use heading::heading;
 pub(crate) use heading::session_heading;
 pub(crate) use menus::archive_disabled;
-pub(crate) use menus::attach_folder;
 pub use menus::close_session_menu;
 pub use menus::delete_confirmation;
 pub use menus::new_general_session;
@@ -181,7 +180,7 @@ impl Live {
     pub fn new_session(&mut self) {
         self.schedule();
         self.reveal_new_session();
-        let Some(project) = self.app.active_project.clone() else {
+        let Some(project) = crate::checkouts::navigation_path(self).map(str::to_owned) else {
             self.panels
                 .set_overlay(Some(crate::panels::Screen::Launcher));
             return;
@@ -738,7 +737,11 @@ pub(crate) fn live_mut(s: &mut Workspace) -> &mut Live {
     live
 }
 
-pub fn open_project(_: &mut Workspace, tx: &mut Tx) {
+pub fn open_project(s: &mut Workspace, tx: &mut Tx) {
+    if crate::home::is_home(s) {
+        crate::home::open_project(s, tx);
+        return;
+    }
     tx.open_folder(
         FileDialogOptions {
             title: "Open a project".into(),

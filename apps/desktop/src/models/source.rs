@@ -56,6 +56,13 @@ impl Source {
         }
     }
 
+    pub(super) fn refresh_providers(&self, l: &mut Live) {
+        if matches!(self, Self::Native(scope) if caelum_core::remote::native::checkout_id(&scope.project).is_none())
+        {
+            l.refresh_installed_providers();
+        }
+    }
+
     pub(super) fn notice<'a>(&self, app: &'a Workspace) -> Option<&'a str> {
         match self {
             Self::Native(scope) => app.notices.get(scope).map(String::as_str),

@@ -75,12 +75,9 @@ pub fn editor(s: &Workspace, index: usize, input: El) -> El {
     let support = rune::memo::window_layout(&format!("composer-context-{index}"))
         .map_or(0.0, |r| r[3].min(180.0));
 
-    let rails: f32 = ["composer-top-rail", "composer-bottom-rail"]
-        .iter()
-        .map(|key| rune::memo::window_layout(key).map_or(28., |r| r[3]))
-        .sum();
+    let footer = rune::memo::window_layout("composer-bottom-rail").map_or(28., |r| r[3]);
     let height =
-        (pane - controls - support - rails - 60.0 - (pane * 0.3).max(140.0)).clamp(56.0, 420.0);
+        (pane - controls - support - footer - 60.0 - (pane * 0.3).max(140.0)).clamp(56.0, 420.0);
     ui::composer_editor(input, 56.0, height).on_scroll_offset(move |at| {
         if restored {
             position.set(at);

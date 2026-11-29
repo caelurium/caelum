@@ -114,7 +114,7 @@ environments, or follow the size restriction in the error. See [Boat key scopes]
 
 ## Continue a local session on a VM
 
-Click **Local machine → Remote VM…** above the composer. On Home, choose the draft
+Click **Local → Remote VM…** beneath the composer. On Home, choose the draft
 or a recent session; in a conversation, the handoff uses that composer’s session.
 Finish any active local turn and queued prompts first.
 
@@ -181,8 +181,8 @@ Only **Send** starts the new Boat conversation.
 
 ![A new session and an existing Boat conversation on the same machine in Sessions](design/previews/rune-light-vm-session-sidebar-small.png)
 
-To switch providers in an existing chat, finish the current turn, then choose a
-model in the **Codex** or **Pi** tab. The next **Send** uses that provider
+To switch providers in an existing chat, finish the current turn, then click the
+agent selector beside **+** and choose **Codex** or **Pi**. The next **Send** uses that provider
 in the same [Boat conversation](https://docs.boat.dev/integrated-agents/conversations.md#switch-harness-or-model-in-a-conversation).
 Your draft stays in the editor, and earlier replies keep their original provider labels.
 

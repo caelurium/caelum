@@ -32,10 +32,14 @@ impl Owner {
                     model: thread.model.clone(),
                 })
             }
-            _ => {
+            Screen::Conversation => {
                 let i = crate::split::composer_target(l)?;
+                if l.commands.side_owner == Some(i) || crate::questions::active(l, i).is_some() {
+                    return None;
+                }
                 Some(Self::Session(i, l.app.sessions[i].scope.clone()))
             }
+            _ => None,
         }
     }
 
@@ -75,8 +79,8 @@ impl Owner {
         }
     }
 
-    pub(super) fn tabs(&self, l: &Live) -> Vec<Source> {
-        let mut tabs: Vec<_> = match self {
+    pub(super) fn providers(&self, l: &Live) -> Vec<Source> {
+        match self {
             Self::Session(_, s) | Self::Home(s, _) => l
                 .app
                 .available_providers(Some(&s.project))
@@ -93,7 +97,11 @@ impl Owner {
                 .map(|&p| Source::Boat(checkout.clone(), p))
                 .collect(),
             Self::Defaults(_) => vec![],
-        };
+        }
+    }
+
+    pub(super) fn tabs(&self, l: &Live) -> Vec<Source> {
+        let mut tabs = self.providers(l);
         let current = self.source();
         if !tabs.contains(&current) {
             tabs.push(current);
@@ -153,10 +161,34 @@ impl Owner {
         }
     }
 
+    pub(super) fn select_source(&self, l: &mut Live, source: &Source) -> bool {
+        if !self.active(l) || !self.can_browse(l, source) {
+            return false;
+        }
+        if self.source() == *source {
+            return true;
+        }
+        match (self, source) {
+            (Self::Home(..), Source::Native(scope)) => {
+                l.app.home_set_provider(scope.provider);
+                l.app.home_provider() == scope.provider
+            }
+            (Self::Session(i, _), Source::Native(scope)) => {
+                l.app.switch_provider(*i, scope.provider)
+            }
+            (
+                Self::Boat {
+                    checkout, thread, ..
+                },
+                Source::Boat(_, p),
+            ) => l.app.set_vm_provider(checkout, thread, *p),
+            _ => false,
+        }
+    }
+
     pub(super) fn choose(&self, l: &mut Live, source: &Source, id: &str) {
-        if !self.active(l)
-            || !self.can_browse(l, source)
-            || (!id.is_empty() && !source.models(&l.app).iter().any(|m| m.id == id))
+        if (!id.is_empty() && !source.models(&l.app).iter().any(|m| m.id == id))
+            || !self.select_source(l, source)
         {
             return;
         }
@@ -164,13 +196,10 @@ impl Owner {
         match (self, source) {
             (
                 Self::Boat {
-                    checkout,
-                    thread,
-                    provider,
-                    ..
+                    checkout, thread, ..
                 },
                 Source::Boat(_, p),
-            ) if p == provider || l.app.set_vm_provider(checkout, thread, *p) => {
+            ) => {
                 l.app.set_vm_model(checkout, thread, *p, model.as_deref());
             }
             (_, Source::Native(scope)) if scope.provider_available() => {
@@ -189,21 +218,13 @@ impl Owner {
                     o.effort = effort;
                 };
                 match self {
-                    Self::Home(original, _) => {
-                        if original.provider != scope.provider {
-                            l.app.home_set_provider(scope.provider);
-                        }
+                    Self::Home(..) => {
                         let mut options = l.app.home_options();
                         update(&mut options);
                         l.app.home.draft.provider = Some(scope.provider);
                         l.app.home.draft.options = options;
                     }
-                    Self::Session(i, original) => {
-                        if original.provider != scope.provider
-                            && !l.app.switch_provider(*i, scope.provider)
-                        {
-                            return;
-                        }
+                    Self::Session(i, _) => {
                         update(&mut l.app.sessions[*i].options);
                         l.app.options_changed(*i);
                         l.schedule();

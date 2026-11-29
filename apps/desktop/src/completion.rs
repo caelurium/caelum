@@ -312,7 +312,8 @@ pub fn on_key(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
         && !event.mods.cmd
         && !event.mods.ctrl
         && !event.mods.alt
-        && cycle_agent(s)
+        && editor(s).is_none_or(|e| e.preedit().is_none())
+        && crate::models::cycle_agent(s)
     {
         return true;
     }
@@ -386,74 +387,6 @@ pub fn on_key(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let _ = live_mut(s);
     false
-}
-
-fn cycle_agent(s: &mut Workspace) -> bool {
-    let l = live(s);
-    if l.panels.overlay().is_some()
-        || l.models.is_open()
-        || editor(s).is_some_and(|e| e.preedit().is_some())
-    {
-        return false;
-    }
-    match l.panels.screen {
-        crate::panels::Screen::Home => {
-            let Some(scope) = l.app.home_scope() else {
-                return false;
-            };
-            let Some(choices) = l.app.choices.get(&scope) else {
-                return false;
-            };
-            if choices.agents.is_empty() {
-                return false;
-            }
-            let current = l.app.home_options().agent;
-            let next = choices
-                .agents
-                .iter()
-                .position(|a| Some(&a.id) == current.as_ref())
-                .map_or(0, |i| (i + 1) % choices.agents.len());
-            let next_id = choices.agents[next].id.clone();
-            let l = live_mut(s);
-            let mut options = l.app.home_options();
-            options.agent = Some(next_id);
-            l.app.home.draft.provider = Some(l.app.home_provider());
-            l.app.home.draft.options = options;
-            l.focus();
-            true
-        }
-        crate::panels::Screen::Conversation => {
-            let Some(index) = crate::split::composer_target(l) else {
-                return false;
-            };
-            if crate::questions::active(l, index).is_some() || l.commands.side_owner == Some(index)
-            {
-                return false;
-            }
-            let session = &l.app.sessions[index];
-            if session.archived() || session.forgotten() || session.archiving() {
-                return false;
-            }
-            let Some(choices) = l.app.choices.get(&session.scope) else {
-                return false;
-            };
-            if choices.agents.is_empty() {
-                return false;
-            }
-            let next = choices
-                .agents
-                .iter()
-                .position(|a| Some(&a.id) == session.options.agent.as_ref())
-                .map_or(0, |i| (i + 1) % choices.agents.len());
-            let next_id = choices.agents[next].id.clone();
-            let l = live_mut(s);
-            l.app.sessions[index].options.agent = Some(next_id);
-            l.app.options_changed(index);
-            l.focus();
-            true
-        }
-        _ => false,
-    }
 }
 
 pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
