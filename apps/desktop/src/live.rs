@@ -70,6 +70,7 @@ pub struct Live {
     pub app: Application,
     pub drafts: Vec<TextEdit>,
     pub panels: crate::panels::Panels,
+    pub task_rail: crate::panels::TaskRailState,
     pub forms: crate::questions::Forms,
     pub evaluation: bool,
     pub fixture: bool,
@@ -132,6 +133,7 @@ impl Live {
             app,
             drafts: Vec::new(),
             panels: Default::default(),
+            task_rail: Default::default(),
             forms: Default::default(),
             evaluation: false,
             fixture: false,
@@ -475,6 +477,7 @@ impl Live {
             !self.fixture,
         );
         changed |= crate::overview::sync(self, tx);
+        changed |= crate::panels::poll_task_rail(self, tx);
         if let Some(panel) = &mut self.shell_panel {
             panel.sync(&self.app);
         }
