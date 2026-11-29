@@ -9,10 +9,16 @@ mod context_tests;
 mod entry;
 mod failure;
 mod handoff;
+mod latency;
+#[cfg(test)]
+mod latency_tests;
 mod opencode;
 mod reconciliation;
 pub(super) mod shells;
 mod subagents;
+mod tasks;
+#[cfg(test)]
+mod tasks_tests;
 mod timing;
 #[cfg(test)]
 mod timing_tests;
@@ -27,6 +33,11 @@ pub use context::ContextThresholds;
 pub use context::TokenUsage;
 pub use entry::Entry;
 pub use entry::EntryKind;
+pub use latency::ToolLatency;
+pub use latency::TurnLatencyBreakdown;
+pub use tasks::TaskRail;
+pub use tasks::TaskStep;
+pub use tasks::TaskStepStatus;
 
 #[derive(Debug, Default)]
 pub struct Conversation {
@@ -37,6 +48,7 @@ pub struct Conversation {
     pub token_usage: Option<TokenUsage>,
     pub context_window: Option<u64>,
     pub usage_model: Option<String>,
+    pub tasks: TaskRail,
     handoff_prefix: Option<String>,
     usage_at: u64,
     step: Option<opencode::Step>,
@@ -176,6 +188,17 @@ impl Conversation {
             Provider::Antigravity => antigravity::history_entries(data),
         };
         reconciliation::merge(self, entries, older);
+        if !older {
+            let plan_entries: Vec<(Entry, u64)> = self
+                .entries
+                .iter()
+                .filter(|e| e.kind() == EntryKind::Tool)
+                .map(|e| (e.clone(), e.started_at.unwrap_or(0)))
+                .collect();
+            for (entry, at) in plan_entries {
+                self.apply_plan_from_entry(&entry, at);
+            }
+        }
         if provider == Provider::OpenCode {
             let timings = self.output_history.update(data, older);
             for entry in &mut self.entries {
@@ -187,6 +210,15 @@ impl Conversation {
     }
 
     fn put(&mut self, entry: Entry) {
+        if entry.kind() == EntryKind::Tool {
+            let at = entry
+                .metadata
+                .get("ended")
+                .and_then(Value::as_u64)
+                .or(entry.started_at)
+                .unwrap_or_else(super::presentation::now);
+            self.apply_plan_from_entry(&entry, at);
+        }
         if entry.kind() == EntryKind::Assistant {
             self.note_turn_output(&entry.id);
         }
@@ -260,6 +292,7 @@ impl Conversation {
 
     fn settle_at(&mut self, ended_at: u64) {
         self.finish_turn(ended_at);
+        self.tasks.settle(ended_at);
         self.step = None;
         self.set_working(false);
         for entry in &mut self.entries {
@@ -331,6 +364,12 @@ impl Conversation {
                         .as_u64()
                         .filter(|n| *n > 0);
                 }
+            }
+            "turn/plan/updated" => {
+                let at = data["_created"]
+                    .as_u64()
+                    .unwrap_or_else(super::presentation::now);
+                self.apply_plan_value(&data["plan"], at);
             }
             "item/started" | "item/completed" => {
                 if let Some(mut entry) = codex_item(&data["item"], method == "item/completed") {

@@ -14,6 +14,9 @@ pub(super) struct Timing {
     agent: Option<String>,
     output_ids: Vec<String>,
     previous_entry: Option<String>,
+    first_output_at: Option<u64>,
+    user_wait_started: Option<u64>,
+    user_wait_spans: Vec<(u64, u64)>,
 }
 
 impl Timing {
@@ -23,6 +26,9 @@ impl Timing {
             agent,
             output_ids: Vec::new(),
             previous_entry: previous.map(|e| e.id.clone()),
+            first_output_at: None,
+            user_wait_started: None,
+            user_wait_spans: Vec::new(),
         }
     }
 }
@@ -96,9 +102,26 @@ impl Conversation {
         self.provider_started_with_agent(agent, provider_started_at(data));
     }
 
+    pub(in crate::application) fn set_user_wait(&mut self, waiting: bool, at: u64) {
+        let Some(Turn::AwaitingProvider(timing) | Turn::ProviderStarted(timing)) = &mut self.turn
+        else {
+            return;
+        };
+        if waiting {
+            if timing.user_wait_started.is_none() {
+                timing.user_wait_started = Some(at);
+            }
+        } else if let Some(start) = timing.user_wait_started.take() {
+            timing.user_wait_spans.push((start, at.max(start)));
+        }
+    }
+
     pub(super) fn note_turn_output(&mut self, id: &str) {
         if let Some(Turn::AwaitingProvider(timing) | Turn::ProviderStarted(timing)) = &mut self.turn
         {
+            if timing.first_output_at.is_none() {
+                timing.first_output_at = Some(super::super::presentation::now());
+            }
             if !timing.output_ids.iter().any(|existing| existing == id) {
                 timing.output_ids.push(id.into());
             }
@@ -106,10 +129,26 @@ impl Conversation {
     }
 
     pub(super) fn finish_turn(&mut self, ended_at: u64) {
-        let Some(Turn::AwaitingProvider(timing) | Turn::ProviderStarted(timing)) = self.turn.take()
+        let Some(Turn::AwaitingProvider(mut timing) | Turn::ProviderStarted(mut timing)) =
+            self.turn.take()
         else {
             return;
         };
+        if let Some(start) = timing.user_wait_started.take() {
+            timing.user_wait_spans.push((start, ended_at.max(start)));
+        }
+        let start_idx = timing
+            .previous_entry
+            .as_deref()
+            .and_then(|prev| self.entries.iter().rposition(|e| e.id == prev))
+            .map_or(0, |i| i + 1);
+        let breakdown = super::latency::compute_breakdown(
+            &self.entries[start_idx..],
+            timing.started_at,
+            ended_at,
+            timing.first_output_at,
+            &timing.user_wait_spans,
+        );
         let Some(entry) = timing
             .output_ids
             .last()
@@ -124,5 +163,8 @@ impl Conversation {
         }
         set_metadata(entry, "ended", ended_at);
         set_output_duration(entry, timing.started_at, ended_at);
+        if let Ok(value) = serde_json::to_value(&breakdown) {
+            set_metadata(entry, "turnLatency", value);
+        }
     }
 }

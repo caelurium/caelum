@@ -199,6 +199,8 @@ pub struct SavedSession {
     #[serde(default)]
     pub pending_submission: Option<QueuedPrompt>,
     pub queue: Vec<QueuedPrompt>,
+    #[serde(default, skip_serializing_if = "super::AutoResume::is_idle")]
+    pub auto_resume: super::AutoResume,
     #[serde(default)]
     pub inbox: Vec<super::SavedInboxPrompt>,
     pub archived: bool,

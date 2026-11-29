@@ -9,6 +9,38 @@ use super::label;
 
 const QUEUE_MENU: &str = "queue";
 
+pub fn poll_auto_resume(live: &mut crate::live::Live, now: u64, tx: &mut rune::Tx) -> bool {
+    let mut changed = false;
+    let poll = live.app.poll_auto_resume(now);
+    if poll.resumed > 0 {
+        live.schedule();
+        changed = true;
+    }
+    if let Some(deadline_ms) = poll.next_deadline_ms {
+        let remaining = deadline_ms.saturating_sub(now);
+        let visible_waiting = live
+            .app
+            .selected
+            .and_then(|i| live.app.sessions.get(i))
+            .is_some_and(|s| s.auto_resume.waiting().is_some())
+            && live.panels.screen == crate::panels::Screen::Conversation;
+        let wake_ms = if visible_waiting {
+            remaining.clamp(250, 1_000)
+        } else {
+            remaining.max(250)
+        };
+        tx.wake_after(std::time::Duration::from_millis(wake_ms));
+        let now_sec = now / 1_000;
+        if visible_waiting && live.panels.auto_resume_tick != Some(now_sec) {
+            live.panels.auto_resume_tick = Some(now_sec);
+            changed = true;
+        }
+    } else {
+        live.panels.auto_resume_tick = None;
+    }
+    changed
+}
+
 pub fn queue_summary(s: &Workspace, k: &Kit, index: usize) -> El {
     let l = live(s);
     let session = &l.app.sessions[index];
@@ -16,6 +48,7 @@ pub fn queue_summary(s: &Workspace, k: &Kit, index: usize) -> El {
     if count == 0 {
         return rune::el();
     }
+    let waiting = session.auto_resume.waiting();
     let failed = session
         .inbox
         .items
@@ -23,16 +56,26 @@ pub fn queue_summary(s: &Workspace, k: &Kit, index: usize) -> El {
         .any(|item| item.error().is_some())
         || (!session.queue.is_empty() && session.error.is_some());
     let paused = session.queue_paused && !session.queue.is_empty();
-    let status = if failed {
-        " · Needs attention"
-    } else if paused {
-        " · Paused"
-    } else if session.inbox.items.iter().any(|item| item.pending()) {
-        " · Saving…"
+    let now = caelum_core::application::presentation::now();
+    let title = if let Some(waiting) = waiting {
+        let remaining = format_countdown(waiting.remaining_ms(now));
+        if waiting.is_rate_limited() {
+            format!("Rate-limited · Resumes in {remaining}")
+        } else {
+            format!("Waiting for network · {count} queued")
+        }
     } else {
-        ""
+        let status = if failed {
+            " · Needs attention"
+        } else if paused {
+            " · Paused"
+        } else if session.inbox.items.iter().any(|item| item.pending()) {
+            " · Saving…"
+        } else {
+            ""
+        };
+        format!("{count} queued{status}")
     };
-    let title = format!("{count} queued{status}");
     let open = l.menu == Some((QUEUE_MENU, index));
     let (fill, border, fg, icon_fg) = if failed {
         (
@@ -41,7 +84,7 @@ pub fn queue_summary(s: &Workspace, k: &Kit, index: usize) -> El {
             k.c.danger.fg,
             k.c.danger.fg,
         )
-    } else if paused {
+    } else if waiting.is_some() || paused {
         (
             k.alpha(k.c.warning.fg, 0.12),
             k.alpha(k.c.warning.fg, 0.28),
@@ -140,13 +183,18 @@ pub(crate) fn queued_preview(text: &str) -> &str {
 fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
     let session = &live(s).app.sessions[index];
     let total = session.queue.len() + session.inbox.items.len();
+    let waiting = session.auto_resume.waiting();
     let paused = session.queue_paused && !session.queue.is_empty();
-    let subtitle = if paused {
+    let subtitle = if waiting.is_some() {
+        "Waiting to resume automatically"
+    } else if paused {
         "Paused — resume to send queued messages"
     } else {
         "Runs in order after the current turn"
     };
-    let trailing = if paused {
+    let trailing = if waiting.is_some() {
+        None
+    } else if paused {
         Some(
             Button::new("Resume")
                 .variant(ButtonVariant::Outline)
@@ -175,6 +223,9 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
     };
 
     let mut list = col().w_full().gap(4.0);
+    if let Some(waiting) = waiting {
+        list = list.child(auto_resume_banner(waiting, total, index, k));
+    }
     for item in &session.inbox.items {
         let id = item.id.clone();
         let retry = id.clone();
@@ -356,4 +407,104 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
                 })
                 .scroll_bar(k),
         )
+}
+
+fn auto_resume_banner(
+    waiting: &caelum_core::application::WaitingResume,
+    total: usize,
+    index: usize,
+    k: &Kit,
+) -> El {
+    let now = caelum_core::application::presentation::now();
+    let remaining = format_countdown(waiting.remaining_ms(now));
+    let heading = if waiting.is_rate_limited() {
+        format!("Resumes in {remaining} — rate limit active")
+    } else {
+        let turns = if total == 1 {
+            "1 queued turn".into()
+        } else {
+            format!("{total} queued turns")
+        };
+        format!("Waiting for network — {turns} (retry in {remaining})")
+    };
+    let mut actions = row().w_full().center_y().gap(6.0).child(
+        Button::new("Retry now")
+            .variant(ButtonVariant::Outline)
+            .on_press(move |s: &mut Workspace| {
+                let l = live_mut(s);
+                l.schedule();
+                l.app.retry_auto_resume(index);
+            })
+            .build(k)
+            .h(24.0)
+            .px(8.0)
+            .key("retry-auto-resume"),
+    );
+    if waiting.is_rate_limited() {
+        actions = actions.child(
+            Button::new("Switch model")
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(move |s: &mut Workspace| {
+                    let l = live_mut(s);
+                    l.menu = None;
+                    crate::models::open(s, None);
+                })
+                .build(k)
+                .h(24.0)
+                .px(8.0)
+                .key("switch-model-auto-resume"),
+        );
+    }
+    actions = actions.child(
+        Button::new("Cancel")
+            .variant(ButtonVariant::GhostMuted)
+            .on_press(move |s: &mut Workspace| {
+                live_mut(s).app.cancel_auto_resume(index);
+            })
+            .build(k)
+            .h(24.0)
+            .px(8.0)
+            .key("cancel-auto-resume"),
+    );
+
+    col()
+        .key("auto-resume-banner")
+        .w_full()
+        .padding(8.0)
+        .gap(6.0)
+        .radius(6.0)
+        .fill(k.alpha(k.c.warning.fg, 0.10))
+        .border(1.0, k.alpha(k.c.warning.fg, 0.24))
+        .child(
+            text(heading)
+                .font(k.ty.small_medium)
+                .color(k.c.warning.fg)
+                .wrap(),
+        )
+        .children(
+            (!waiting.detail.trim().is_empty())
+                .then(|| ui::caption(waiting.detail.trim(), k).wrap()),
+        )
+        .child(actions)
+}
+
+fn format_countdown(ms: u64) -> String {
+    let secs = ms.div_ceil(1_000);
+    if secs == 0 {
+        "now".into()
+    } else if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3_600 {
+        let mins = secs / 60;
+        let rem = secs % 60;
+        if rem == 0 {
+            format!("{mins}m")
+        } else {
+            format!("{mins}m {rem}s")
+        }
+    } else {
+        let hrs = secs / 3_600;
+        let mins = (secs % 3_600) / 60;
+        format!("{hrs}h {mins}m")
+    }
 }

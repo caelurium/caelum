@@ -420,6 +420,8 @@ impl Workspace {
 
     pub fn cancel(&mut self, index: usize) {
         let session = &mut self.sessions[index];
+        session.auto_resume = super::AutoResume::Idle;
+        session.pending_auto_retry = 0;
         if !session.working() || session.stopping() {
             return;
         }
@@ -486,8 +488,17 @@ impl Workspace {
                 session.queue_paused = true;
                 session.conversation.settle();
                 session.conversation.remove_optimistic();
-                session.recover_prompt(attempt);
-                session.error = Some(error);
+                let now = crate::application::presentation::now();
+                if matches!(attempt.intent, Intent::Continue)
+                    && super::auto_resume::classify_retryable_error(&error, now).is_some()
+                {
+                    session.queue.insert(0, attempt.prompt);
+                    self.schedule_auto_resume(index, &error, now);
+                } else {
+                    session.pending_auto_retry = 0;
+                    session.recover_prompt(attempt);
+                    session.error = Some(error);
+                }
             }
         }
     }
@@ -508,6 +519,8 @@ impl Workspace {
         };
         if result.is_ok() {
             session.provider_switch.needs_context = false;
+            session.pending_auto_retry = 0;
+            session.auto_resume = super::AutoResume::Idle;
         }
         match result {
             Ok(()) if matches!(attempt.intent, Intent::Stop) => self.stop_provider(index, key),
@@ -521,16 +534,27 @@ impl Workspace {
                 if session.revision == revision {
                     session.conversation.set_working(false);
                 }
-                if session
+                let had_optimistic = session
                     .conversation
                     .entries
                     .iter()
-                    .any(|entry| entry.optimistic())
+                    .any(|entry| entry.optimistic());
+                let now = crate::application::presentation::now();
+                if had_optimistic
+                    && matches!(attempt.intent, Intent::Continue)
+                    && super::auto_resume::classify_retryable_error(&error, now).is_some()
                 {
                     session.conversation.remove_optimistic();
-                    session.recover_prompt(attempt);
+                    session.queue.insert(0, attempt.prompt);
+                    self.schedule_auto_resume(index, &error, now);
+                } else {
+                    if had_optimistic {
+                        session.conversation.remove_optimistic();
+                        session.recover_prompt(attempt);
+                    }
+                    session.pending_auto_retry = 0;
+                    session.error = Some(error);
                 }
-                session.error = Some(error);
             }
         }
     }

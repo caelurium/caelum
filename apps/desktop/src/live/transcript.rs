@@ -47,6 +47,7 @@ pub fn transcript(s: &Workspace, k: &Kit, reduced: bool, padding: f32, layers: &
             )
             .grow(1.0);
     };
+    crate::panels::turn_latency_popover(s, k, layers);
     transcript_for(s, k, index, reduced, padding, false)
 }
 
@@ -111,7 +112,7 @@ pub fn transcript_for(
     if let Some(reading) = reading {
         container = container.on_scroll_offset(move |position| reading.set(position));
     }
-    container.child(
+    let container = container.child(
         col()
             .key(format!("{prefix}-rows-{index}"))
             .w_full()
@@ -189,7 +190,17 @@ pub fn transcript_for(
                 }
                 requested
             }),
-    )
+    );
+    if let Some(rail) = crate::panels::task_rail(s, k, index, padding, split) {
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(rail)
+            .child(container)
+    } else {
+        container
+    }
 }
 
 pub(super) fn timeline_row(
@@ -489,12 +500,15 @@ pub(super) fn timeline_row(
                         (None, None) => None,
                     };
                     if let Some(details) = details {
-                        item = item.child(
-                            text(details)
-                                .key(format!("output-details-{index}-{row_id}"))
-                                .font(k.ty.small)
-                                .color(k.c.text_muted),
-                        );
+                        item = item.child(crate::panels::turn_latency_trigger(
+                            s,
+                            k,
+                            index,
+                            &entry.id,
+                            &row_id,
+                            &details,
+                            duration.is_some(),
+                        ));
                     }
                 }
             }

@@ -158,6 +158,10 @@ pub(super) fn apply_event(conversation: &mut Conversation, method: &str, data: &
         }
         "plan" => {
             if let Some(entries) = data["entries"].as_array() {
+                let at = data["_created"]
+                    .as_u64()
+                    .unwrap_or_else(crate::application::presentation::now);
+                conversation.apply_plan_value(&data["entries"], at);
                 let plan_text = crate::antigravity::protocol::format_plan_entries(entries);
                 if !plan_text.is_empty() {
                     let mut entry =

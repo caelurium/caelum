@@ -12,6 +12,8 @@ pub(crate) use overlays::Removal;
 
 mod queue;
 mod review;
+mod task_rail;
+mod turn_latency;
 
 pub(crate) use appearance::appearance_settings;
 use changes::changes;
@@ -24,11 +26,17 @@ pub use launcher::open_launcher;
 pub use links::open_link;
 pub use overlays::overlays;
 pub use queue::composer_context;
+pub use queue::poll_auto_resume;
 pub use queue::queue_popover;
 pub use queue::queue_summary;
 pub(crate) use queue::queued_preview;
 pub use review::open_review;
 use review::review;
+pub use task_rail::State as TaskRailState;
+pub use task_rail::poll as poll_task_rail;
+pub use task_rail::task_rail;
+pub use turn_latency::popover as turn_latency_popover;
+pub use turn_latency::trigger as turn_latency_trigger;
 
 use crate::ui::Button;
 use crate::{
@@ -115,6 +123,8 @@ pub struct Panels {
     pub inspector: Screen,
     overlay: Option<Overlay>,
     attachment_restore: Option<crate::composer::Restore>,
+    auto_resume_tick: Option<u64>,
+    latency_entry: Option<(usize, String, String)>,
     pub searching_sessions: bool,
     pub sessions: TextEdit,
     pub archived: bool,
@@ -173,6 +183,8 @@ impl Default for Panels {
             inspector: Screen::Files,
             overlay: None,
             attachment_restore: None,
+            auto_resume_tick: None,
+            latency_entry: None,
             searching_sessions: false,
             sessions: TextEdit::new(""),
             archived: false,

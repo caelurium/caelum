@@ -4,6 +4,7 @@ use super::{Workspace, spec};
 
 mod approval_rules;
 mod attention;
+mod auto_resume;
 mod composer;
 mod context;
 mod context_breakdown;
@@ -27,8 +28,10 @@ mod sessions;
 mod settings;
 mod smoke;
 mod subagents;
+mod task_rail;
 mod tools;
 mod transcript;
+mod turn_latency;
 #[cfg(target_os = "macos")]
 mod typography;
 mod updates;

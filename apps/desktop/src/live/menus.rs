@@ -220,6 +220,19 @@ fn session_actions(s: &Workspace, k: &Kit) -> El {
     content
 }
 
+impl Live {
+    pub(crate) fn tick_archive(&mut self, now: u64) -> bool {
+        self.app.tick_archive_notice(
+            now,
+            self.archive_hovered
+                || self
+                    .focus_key
+                    .as_ref()
+                    .is_some_and(|key| key == "undo-archive" || key == "dismiss-archive"),
+        )
+    }
+}
+
 pub(crate) fn archive_disabled(live: &Live, index: usize) -> bool {
     let session = &live.app.sessions[index];
     session.working()
