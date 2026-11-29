@@ -124,6 +124,15 @@ impl TaskRail {
         incoming: Vec<(Option<String>, String, TaskStepStatus)>,
         at: u64,
     ) {
+        self.replace_steps_at(incoming, Some(at));
+    }
+
+    fn replace_steps_at(
+        &mut self,
+        incoming: Vec<(Option<String>, String, TaskStepStatus)>,
+        at: Option<u64>,
+    ) {
+        let at = at.filter(|&at| at != 0);
         let mut next = Vec::with_capacity(incoming.len());
         let mut changed = incoming.len() != self.steps.len();
 
@@ -146,22 +155,24 @@ impl TaskRail {
                 changed = true;
             }
 
-            let (started_at, ended_at) = match (prev, status) {
-                (Some(p), TaskStepStatus::Pending) => (p.started_at, None),
-                (Some(p), TaskStepStatus::InProgress) => (Some(p.started_at.unwrap_or(at)), None),
-                (Some(p), s) if s.is_terminal() => {
-                    let start = p.started_at.or(Some(at));
-                    let end = if p.status.is_terminal() {
-                        p.ended_at.or(Some(at))
-                    } else {
-                        Some(at)
-                    };
-                    (start, end)
+            let started_at = prev.and_then(|s| s.started_at);
+            let ended_at = prev.and_then(|s| s.ended_at);
+            let (started_at, ended_at) = match status {
+                TaskStepStatus::Pending => (started_at, None),
+                TaskStepStatus::InProgress => {
+                    let end = prev
+                        .filter(|s| at.is_none() && s.status == status)
+                        .and_then(|s| s.ended_at);
+                    (started_at.or(at), end)
                 }
-                (None, TaskStepStatus::Pending) => (None, None),
-                (None, TaskStepStatus::InProgress) => (Some(at), None),
-                (None, _) => (Some(at), Some(at)),
-                (Some(p), _) => (p.started_at, p.ended_at),
+                TaskStepStatus::Done | TaskStepStatus::Skipped | TaskStepStatus::Failed => {
+                    let end = if prev.is_some_and(|s| s.status.is_terminal()) {
+                        ended_at.or(at)
+                    } else {
+                        at.or(ended_at)
+                    };
+                    (started_at, end)
+                }
             };
 
             next.push(TaskStep {
@@ -178,7 +189,9 @@ impl TaskRail {
         }
         if changed {
             self.dismissed_at = None;
-            self.updated_at = at;
+            if let Some(at) = at {
+                self.updated_at = at;
+            }
         }
         self.steps = next;
     }
@@ -190,17 +203,8 @@ impl TaskRail {
             }
         }
     }
-}
 
-impl Conversation {
-    pub(super) fn apply_plan_value(&mut self, value: &Value, at: u64) {
-        let items = parse_plan_array(value);
-        if !items.is_empty() {
-            self.tasks.replace_steps(items, at);
-        }
-    }
-
-    pub(super) fn apply_plan_from_entry(&mut self, entry: &Entry, at: u64) {
+    pub(super) fn apply_entry(&mut self, entry: &Entry, at: Option<u64>) {
         if entry.kind() != EntryKind::Tool {
             return;
         }
@@ -229,14 +233,23 @@ impl Conversation {
             for candidate in candidates {
                 let items = parse_plan_array(candidate);
                 if !items.is_empty() {
-                    self.tasks.replace_steps(items, at);
+                    self.replace_steps_at(items, at);
                     return;
                 }
             }
         }
         let checklist = parse_checklist_text(&entry.output);
         if !checklist.is_empty() {
-            self.tasks.replace_steps(checklist, at);
+            self.replace_steps_at(checklist, at);
+        }
+    }
+}
+
+impl Conversation {
+    pub(super) fn apply_plan_value(&mut self, value: &Value, at: u64) {
+        let items = parse_plan_array(value);
+        if !items.is_empty() {
+            self.tasks.replace_steps(items, at);
         }
     }
 }

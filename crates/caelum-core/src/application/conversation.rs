@@ -189,14 +189,8 @@ impl Conversation {
         };
         reconciliation::merge(self, entries, older);
         if !older {
-            let plan_entries: Vec<(Entry, u64)> = self
-                .entries
-                .iter()
-                .filter(|e| e.kind() == EntryKind::Tool)
-                .map(|e| (e.clone(), e.started_at.unwrap_or(0)))
-                .collect();
-            for (entry, at) in plan_entries {
-                self.apply_plan_from_entry(&entry, at);
+            for entry in &self.entries {
+                self.tasks.apply_entry(entry, entry.started_at);
             }
         }
         if provider == Provider::OpenCode {
@@ -217,7 +211,7 @@ impl Conversation {
                 .and_then(Value::as_u64)
                 .or(entry.started_at)
                 .unwrap_or_else(super::presentation::now);
-            self.apply_plan_from_entry(&entry, at);
+            self.tasks.apply_entry(&entry, Some(at));
         }
         if entry.kind() == EntryKind::Assistant {
             self.note_turn_output(&entry.id);

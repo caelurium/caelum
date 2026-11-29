@@ -16,7 +16,7 @@ pub struct State {
     last_tick_second: Option<u64>,
 }
 
-/// Schedules a 1-second wakeup only while a visible session has a running task step.
+/// Schedules a 1-second wakeup only while a visible elapsed time is ticking.
 pub fn poll(live: &mut crate::live::Live, tx: &mut rune::Tx) -> bool {
     if live.panels.screen != crate::panels::Screen::Conversation || live.panels.overlay().is_some()
     {
@@ -48,9 +48,19 @@ pub fn poll(live: &mut crate::live::Live, tx: &mut rune::Tx) -> bool {
 
 fn is_ticking(live: &crate::live::Live, index: usize) -> bool {
     live.app.sessions.get(index).is_some_and(|session| {
+        let rail = &session.conversation.tasks;
+        let ticking = |step: &TaskStep| {
+            step.status == TaskStepStatus::InProgress
+                && step.started_at.is_some()
+                && step.ended_at.is_none()
+        };
         session.working()
-            && session.conversation.tasks.is_visible()
-            && session.conversation.tasks.has_running_step()
+            && rail.is_visible()
+            && if live.task_rail.expanded.contains(&index) {
+                rail.steps.iter().any(ticking)
+            } else {
+                rail.active_step().is_some_and(ticking)
+            }
     })
 }
 
