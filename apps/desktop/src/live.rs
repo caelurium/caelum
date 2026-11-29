@@ -444,17 +444,6 @@ impl Live {
         }
     }
 
-    pub(crate) fn tick_archive(&mut self, now: u64) -> bool {
-        self.app.tick_archive_notice(
-            now,
-            self.archive_hovered
-                || self
-                    .focus_key
-                    .as_ref()
-                    .is_some_and(|key| key == "undo-archive" || key == "dismiss-archive"),
-        )
-    }
-
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
         let stream = self.stream_snapshot();
         approval_rules::sync(self);
@@ -481,7 +470,9 @@ impl Live {
         if let Some(panel) = &mut self.shell_panel {
             panel.sync(&self.app);
         }
-        changed |= self.tick_archive(caelum_core::application::presentation::now());
+        let now = caelum_core::application::presentation::now();
+        changed |= self.tick_archive(now);
+        changed |= crate::panels::poll_auto_resume(self, now, tx);
         if self.app.last_archived().is_some() {
             tx.wake_after(std::time::Duration::from_millis(100));
         }

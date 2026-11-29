@@ -12,12 +12,14 @@ fn stopping_before_rejected_admission_clears_the_optimistic_work() {
     assert!(workspace.sessions[index].stopping());
     assert!(workspace.commands().is_empty());
 
-    workspace.apply(Event::Completed(request, Err("Admission rejected".into())));
+    workspace.apply(Event::Completed(request, Err("offline".into())));
 
     let session = &workspace.sessions[index];
     assert!(!session.working());
     assert!(!session.stopping());
     assert_eq!(session.failed_prompt.as_deref(), Some("Keep this prompt"));
+    assert!(session.auto_resume.is_idle());
+    assert!(session.queue.is_empty());
     assert!(session.conversation.entries.is_empty());
     assert!(workspace.commands().is_empty());
 }
@@ -195,7 +197,10 @@ fn cancellation_waits_for_admission_and_failures_remain_retryable() {
     let other = workspace.new_session(scope(Provider::Codex, "/b"));
     workspace.send(other, "failed creation".into());
     let (request, _) = workspace.commands().pop().unwrap();
-    workspace.apply(Event::Completed(request, Err("offline".into())));
+    workspace.apply(Event::Completed(
+        request,
+        Err("Provider rejected session creation".into()),
+    ));
     assert_eq!(
         workspace.sessions[other].failed_prompt.as_deref(),
         Some("failed creation")

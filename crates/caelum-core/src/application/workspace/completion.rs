@@ -320,6 +320,7 @@ impl Workspace {
                                 session.attachments = saved.attachments;
                                 session.failed_prompt = saved.failed_prompt;
                                 session.queue = saved.queue;
+                                session.auto_resume = saved.auto_resume;
                                 session.inbox.items = saved
                                     .inbox
                                     .into_iter()

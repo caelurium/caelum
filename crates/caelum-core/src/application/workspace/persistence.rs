@@ -302,6 +302,7 @@ impl Workspace {
                     failed_prompt: s.failed_prompt.clone(),
                     pending_submission: s.pending_prompt().cloned(),
                     queue: s.queue.clone(),
+                    auto_resume: s.auto_resume.clone(),
                     inbox: s.inbox.items.iter().map(|item| item.saved()).collect(),
                     archived: s.archived(),
                     reading: s.reading,

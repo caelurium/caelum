@@ -39,6 +39,9 @@ pub use runtime::{Command, Event, OpenCodeMove, ProviderRuntime, Reply, Runtime}
 pub use services::{Checkout, Review, Services, Task, TaskReply};
 #[cfg(test)]
 use workspace::ArchiveFixture;
+pub use workspace::AutoResume;
+pub use workspace::AutoResumePoll;
+pub use workspace::AutoResumeReason;
 pub use workspace::FilePreview;
 pub use workspace::ForkBoundary;
 pub use workspace::ForkPicker;
@@ -53,6 +56,7 @@ pub use workspace::ProjectMove;
 pub use workspace::Session;
 pub use workspace::VmDestination;
 pub use workspace::VmHandoff;
+pub use workspace::WaitingResume;
 pub use workspace::Workspace;
 
 use serde::{Deserialize, Serialize};
