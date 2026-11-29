@@ -44,12 +44,38 @@ pub(super) fn history_entries(data: &[Value]) -> Vec<Entry> {
 
 pub(super) fn apply_history_usage(conversation: &mut Conversation, data: &[Value]) {
     if let Some(usage) = data.iter().rev().find(|item| item["type"] == "usage") {
-        if let Some(used) = usage["used"].as_u64() {
-            conversation.used_tokens = Some(used);
-        }
-        if let Some(size) = usage["size"].as_u64() {
-            conversation.context_window = Some(size);
-        }
+        apply_usage_value(conversation, usage);
+    }
+}
+
+fn apply_usage_value(conversation: &mut Conversation, data: &Value) {
+    if let Some(used) = data["used"].as_u64() {
+        let cached_input = data["cachedInputTokens"]
+            .as_u64()
+            .or(data["cachedReadTokens"].as_u64());
+        let cache_write = data["cachedWriteTokens"].as_u64();
+        let input = data["inputTokens"].as_u64().map(|n| {
+            n.saturating_sub(cached_input.unwrap_or(0))
+                .saturating_sub(cache_write.unwrap_or(0))
+        });
+        let reasoning = data["reasoningOutputTokens"]
+            .as_u64()
+            .or(data["thoughtTokens"].as_u64());
+        let output = data["outputTokens"]
+            .as_u64()
+            .map(|n| n.saturating_sub(reasoning.unwrap_or(0)));
+        conversation.used_tokens = Some(used);
+        conversation.token_usage = Some(super::TokenUsage {
+            total: used,
+            input,
+            cached_input,
+            cache_write,
+            output,
+            reasoning,
+        });
+    }
+    if let Some(size) = data["size"].as_u64().filter(|n| *n > 0) {
+        conversation.context_window = Some(size);
     }
 }
 
@@ -149,14 +175,7 @@ pub(super) fn apply_event(conversation: &mut Conversation, method: &str, data: &
                 }
             }
         }
-        "usage_update" => {
-            if let Some(used) = data["used"].as_u64() {
-                conversation.used_tokens = Some(used);
-            }
-            if let Some(size) = data["size"].as_u64() {
-                conversation.context_window = Some(size);
-            }
-        }
+        "usage_update" => apply_usage_value(conversation, data),
         _ => {}
     }
 }

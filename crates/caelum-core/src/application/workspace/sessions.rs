@@ -118,6 +118,37 @@ impl Workspace {
         self.new_session_slot(scope.for_new_session())
     }
 
+    pub fn supports_compaction(&self, index: usize) -> bool {
+        let Some(session) = self.sessions.get(index) else {
+            return false;
+        };
+        session.remote_id.is_some()
+            && self
+                .provider_commands
+                .get(&session.scope)
+                .is_some_and(|commands| commands.iter().any(|c| c.name == "compact"))
+    }
+
+    pub fn compact_session(&mut self, index: usize) -> bool {
+        if !self.supports_compaction(index) {
+            return false;
+        }
+        self.send(index, "/compact".into())
+    }
+
+    /// Creates a fresh session in the same scope with a carry-over summary draft.
+    pub fn start_fresh_with_summary(&mut self, index: usize) -> Option<usize> {
+        let session = self.sessions.get(index)?;
+        let scope = session.scope.clone();
+        let options = session.options.clone();
+        let summary = session.conversation.fresh_session_summary();
+        let next = self.new_session(scope);
+        let created = &mut self.sessions[next];
+        created.options = options;
+        created.draft = summary;
+        Some(next)
+    }
+
     pub(super) fn new_session_slot(&mut self, scope: Scope) -> usize {
         let mut session = Session::new(scope.clone());
         session.record_activity(crate::application::presentation::now());

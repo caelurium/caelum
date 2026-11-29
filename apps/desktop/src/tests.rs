@@ -7,6 +7,7 @@ mod attention;
 mod auto_resume;
 mod composer;
 mod context;
+mod context_breakdown;
 mod conversation_controls;
 mod conversations;
 mod files;

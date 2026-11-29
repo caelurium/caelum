@@ -3,6 +3,9 @@ use serde_json::Value;
 use super::Provider;
 
 mod antigravity;
+mod context;
+#[cfg(test)]
+mod context_tests;
 mod entry;
 mod failure;
 mod handoff;
@@ -21,6 +24,13 @@ mod timing;
 mod timing_tests;
 mod turn;
 
+pub use context::ContextBreakdown;
+pub use context::ContextCategory;
+pub use context::ContextCategoryShare;
+pub use context::ContextItem;
+pub use context::ContextLevel;
+pub use context::ContextThresholds;
+pub use context::TokenUsage;
 pub use entry::Entry;
 pub use entry::EntryKind;
 pub use latency::ToolLatency;
@@ -35,6 +45,7 @@ pub struct Conversation {
     pub entries: Vec<Entry>,
     activity_state: Activity,
     pub used_tokens: Option<u64>,
+    pub token_usage: Option<TokenUsage>,
     pub context_window: Option<u64>,
     pub usage_model: Option<String>,
     pub tasks: TaskRail,
@@ -99,6 +110,7 @@ impl Conversation {
                 }
                 if message["type"] == "compaction" && message["status"] == "completed" {
                     self.used_tokens = None;
+                    self.token_usage = None;
                     self.usage_at = at;
                     break;
                 }
@@ -322,14 +334,7 @@ impl Conversation {
 
     fn codex(&mut self, method: &str, data: &Value) {
         match method {
-            "thread/tokenUsage/updated" => {
-                if let Some(used) = data["tokenUsage"]["last"]["totalTokens"].as_u64() {
-                    self.used_tokens = Some(used);
-                    self.context_window = data["tokenUsage"]["modelContextWindow"]
-                        .as_u64()
-                        .filter(|n| *n > 0);
-                }
-            }
+            "thread/tokenUsage/updated" => self.apply_codex_usage(&data["tokenUsage"]),
             "turn/plan/updated" => {
                 let at = data["_created"]
                     .as_u64()

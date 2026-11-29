@@ -22,8 +22,9 @@ pub use composer::{
     split_context, Attachment, AttachmentKind, Completion, CompletionKind, QueuedPrompt,
 };
 pub use conversation::{
-    Conversation, Entry, EntryKind, TaskRail, TaskStep, TaskStepStatus, ToolLatency,
-    TurnLatencyBreakdown,
+    ContextBreakdown, ContextCategory, ContextCategoryShare, ContextItem, ContextLevel,
+    ContextThresholds, Conversation, Entry, EntryKind, TaskRail, TaskStep, TaskStepStatus,
+    TokenUsage, ToolLatency, TurnLatencyBreakdown,
 };
 pub use export::ExportFormat;
 pub use feed::ActivityHistogram;
