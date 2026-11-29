@@ -21,6 +21,11 @@ impl Conversation {
         if method == "session.execution.failed" {
             self.activity += 1;
         }
+        if method == "todo.updated" {
+            let at = data["_created"].as_u64().unwrap_or_else(presentation::now);
+            self.apply_plan_value(&data["todos"], at);
+            return;
+        }
         if method == "session.execution.started" {
             self.provider_started(data);
         }

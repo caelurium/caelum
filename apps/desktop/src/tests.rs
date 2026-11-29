@@ -27,8 +27,10 @@ mod sessions;
 mod settings;
 mod smoke;
 mod subagents;
+mod task_rail;
 mod tools;
 mod transcript;
+mod turn_latency;
 #[cfg(target_os = "macos")]
 mod typography;
 mod updates;
