@@ -6,6 +6,9 @@ mod antigravity;
 mod entry;
 mod failure;
 mod handoff;
+mod latency;
+#[cfg(test)]
+mod latency_tests;
 mod opencode;
 mod reconciliation;
 pub(super) mod shells;
@@ -20,6 +23,8 @@ mod turn;
 
 pub use entry::Entry;
 pub use entry::EntryKind;
+pub use latency::ToolLatency;
+pub use latency::TurnLatencyBreakdown;
 pub use tasks::TaskRail;
 pub use tasks::TaskStep;
 pub use tasks::TaskStepStatus;

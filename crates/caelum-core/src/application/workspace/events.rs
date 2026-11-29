@@ -3,6 +3,18 @@ use crate::application::{Command, Event, Notification, Provider, Scope, SessionK
 use serde_json::Value;
 
 impl Workspace {
+    fn sync_user_wait_timers(&mut self) {
+        let now = crate::application::presentation::now();
+        let waiting: Vec<bool> = self
+            .sessions
+            .iter()
+            .map(|session| session.working() && self.needs_input(session))
+            .collect();
+        for (session, is_waiting) in self.sessions.iter_mut().zip(waiting) {
+            session.conversation.set_user_wait(is_waiting, now);
+        }
+    }
+
     pub fn apply(&mut self, event: Event) {
         let _trace = crate::diagnostics::event(&event).map(|mark| mark.span());
         match event {
@@ -84,6 +96,7 @@ impl Workspace {
                     );
                 }
                 self.approvals = prompts;
+                self.sync_user_wait_timers();
             }
             Event::Questions(prompts) => {
                 if let Some(prompt) = prompts.iter().find(|p| {
@@ -109,6 +122,7 @@ impl Workspace {
                     );
                 }
                 self.questions = prompts;
+                self.sync_user_wait_timers();
             }
             Event::Codex(event) => self.provider_event(
                 &event.project_path,
