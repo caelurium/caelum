@@ -59,6 +59,7 @@ pub use workspace::VmDestination;
 pub use workspace::VmHandoff;
 pub use workspace::WaitingResume;
 pub use workspace::Workspace;
+pub use workspace::WorktreeDestination;
 
 use serde::{Deserialize, Serialize};
 

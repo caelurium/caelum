@@ -43,7 +43,8 @@ pub(super) fn launcher(s: &Workspace, k: &Kit) -> El {
     let mut body = col().w_full().h_full().min_h(0.0).gap(12.0);
     let available = l.app.available_providers(None);
     let launch_provider = resolved_launch_provider(l);
-    if available.len() > 1 {
+    let home = crate::home::is_home(s);
+    if !home && available.len() > 1 {
         let mut provider_tabs = ui::segmented_track(k);
         for provider in available {
             provider_tabs = provider_tabs.child(
@@ -72,6 +73,19 @@ pub(super) fn launcher(s: &Workspace, k: &Kit) -> El {
     );
     let query = l.commands.search.text.to_lowercase();
     let mut projects = col().w_full().gap(12.0);
+    let selected = crate::checkouts::navigation_path(l);
+    if home && "general".contains(&query) {
+        projects = projects.child(
+            ui::choice(
+                "General",
+                "Continue without a project",
+                selected.is_none(),
+                k,
+            )
+            .key("launch-general")
+            .on_press(|s: &mut Workspace| crate::home::select_destination(live_mut(s), None)),
+        );
+    }
     for project in l
         .app
         .projects
@@ -118,7 +132,7 @@ pub(super) fn launcher(s: &Workspace, k: &Kit) -> El {
                         ui::choice(
                             &project.name,
                             &format!("Project folder · {}", project.path),
-                            l.app.active_project.as_ref() == Some(&path),
+                            selected == Some(&path),
                             k,
                         )
                         .on_press(move |s: &mut Workspace| launch(s, &path))
@@ -175,16 +189,24 @@ pub(super) fn launcher(s: &Workspace, k: &Kit) -> El {
                     ui::choice(
                         crate::checkouts::name(tree),
                         tree.branch.as_deref().unwrap_or("Detached HEAD"),
-                        l.app.active_project.as_ref() == Some(&path),
+                        selected == Some(&path),
                         k,
                     )
                     .disabled(!tree.available)
                     .h(46.0)
-                    .label(format!(
-                        "New session in {} / {}",
-                        project.name,
-                        crate::checkouts::name(tree)
-                    ))
+                    .label(if home {
+                        format!(
+                            "Use {} / {} for this draft",
+                            project.name,
+                            crate::checkouts::name(tree)
+                        )
+                    } else {
+                        format!(
+                            "New session in {} / {}",
+                            project.name,
+                            crate::checkouts::name(tree)
+                        )
+                    })
                     .help(&tree.project.path)
                     .on_press(move |s: &mut Workspace| launch(s, &path))
                     .key(crate::code_view::source_key(&tree.project.path, "launch")),
@@ -214,7 +236,8 @@ pub(super) fn launcher(s: &Workspace, k: &Kit) -> El {
             .child(
                 Button::new("Open folder…")
                     .on_press_tx(crate::live::open_project)
-                    .build(k),
+                    .build(k)
+                    .key("launch-open-folder"),
             )
             .child(rune::el().grow(1.0))
             .child(crate::remote::create_button(k))
@@ -223,6 +246,10 @@ pub(super) fn launcher(s: &Workspace, k: &Kit) -> El {
 
 fn launch(s: &mut Workspace, path: &str) {
     let l = live_mut(s);
+    if l.panels.screen == Screen::Home {
+        crate::home::select_destination(l, Some(path));
+        return;
+    }
     if !l.app.select_checkout(path) {
         return;
     }

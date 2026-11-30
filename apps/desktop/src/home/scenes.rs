@@ -25,10 +25,11 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) -> bool {
             false,
         ));
     }
+    l.home.editor.focused = false;
     if name == "home-projects" {
         l.app.home.draft.project = None;
         l.app.active_project = None;
+        crate::panels::open_launcher(s);
     }
-    l.home.editor.focused = false;
     true
 }

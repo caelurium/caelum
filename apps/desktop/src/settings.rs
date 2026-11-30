@@ -39,7 +39,10 @@ fn settings_provider(s: &Workspace) -> Provider {
 }
 
 fn settings_project(s: &Workspace) -> Option<String> {
-    let l = live(s);
+    provider_project(live(s))
+}
+
+pub(crate) fn provider_project(l: &crate::live::Live) -> Option<String> {
     l.app.active_project.clone().or_else(|| {
         (l.panels.screen == panels::Screen::Remote)
             .then(|| {

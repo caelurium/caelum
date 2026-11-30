@@ -140,6 +140,15 @@ pub(super) fn launch_pi(s: &mut Workspace, id: &str) {
 
 pub(crate) fn sync(l: &mut Live, tx: &mut Tx) -> bool {
     let mut changed = false;
+    if l.panels.overlay() == Some(Screen::VmHandoff)
+        && let Some(caelum_core::application::HandoffSource::Composer(i)) =
+            l.app.vm_handoff().map(|h| h.source())
+        && crate::split::composer_target(l) != Some(i)
+    {
+        l.app.dismiss_vm_handoff();
+        l.panels.set_overlay(None);
+        changed = true;
+    }
     if l.panels.overlay() == Some(Screen::VmStats) && super::popup::owner(l).is_none() {
         l.panels.set_overlay(None);
         changed = true;
@@ -189,7 +198,6 @@ pub(crate) fn sync(l: &mut Live, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
-    changed |= super::provider::sync(l);
     changed |= l.app.dismiss_other_vm_tool();
     let now = Instant::now();
     super::stats::sync(l, tx, now);

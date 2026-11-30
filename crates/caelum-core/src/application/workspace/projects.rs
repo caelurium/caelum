@@ -142,7 +142,7 @@ impl Workspace {
             .map(|(index, _)| index)
     }
 
-    fn new_background_session(&mut self, scope: Scope) -> usize {
+    pub(super) fn new_background_session(&mut self, scope: Scope) -> usize {
         let previous_selected = self.selected;
         let previous_project = self.active_project.clone();
         let index = self.new_session(scope);
@@ -191,17 +191,7 @@ impl Workspace {
     /// Resolve (or create) a session for an exact checkout/worktree `path` to display
     /// in a split pane without replacing the primary pane's selected session.
     pub fn checkout_session_for_split(&mut self, path: &str) -> Option<usize> {
-        if !self.projects.iter().any(|project| project.path == path)
-            || self
-                .services
-                .worktrees(self.group_path(path))
-                .is_some_and(|listing| {
-                    !listing
-                        .worktrees
-                        .iter()
-                        .any(|tree| tree.project.path == path && tree.available)
-                })
-        {
+        if !self.checkout_available(path) {
             return None;
         }
         let usable = |i: usize| {
@@ -286,17 +276,7 @@ impl Workspace {
     /// Switch to this exact checkout, including the main checkout. A project
     /// group's remembered session may belong to a different linked worktree.
     pub fn select_checkout(&mut self, path: &str) -> bool {
-        if !self.projects.iter().any(|project| project.path == path)
-            || self
-                .services
-                .worktrees(self.group_path(path))
-                .is_some_and(|listing| {
-                    !listing
-                        .worktrees
-                        .iter()
-                        .any(|tree| tree.project.path == path && tree.available)
-                })
-        {
+        if !self.checkout_available(path) {
             return false;
         }
         let usable = |i: usize| {
@@ -320,6 +300,20 @@ impl Workspace {
             });
         }
         true
+    }
+
+    /// An exact open checkout is usable before discovery, or when listed as available.
+    pub fn checkout_available(&self, path: &str) -> bool {
+        self.projects.iter().any(|p| p.path == path)
+            && self
+                .services
+                .worktrees(self.group_path(path))
+                .is_none_or(|listing| {
+                    listing
+                        .worktrees
+                        .iter()
+                        .any(|t| t.project.path == path && t.available)
+                })
     }
 
     pub fn project_is_open(&self, path: &str) -> bool {

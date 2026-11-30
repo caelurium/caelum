@@ -143,7 +143,8 @@ alongside these modules, with embedded fake servers in `tests/fixtures/`.
 - `live.rs`: editor/application synchronization and runtime wake/drain, with
   sidebar, windowed transcript, composer and session menus in `live/`.
 - `state.rs`: pane/view state and the original simulated interaction fixture.
-- `home.rs` / `home/`: Home navigation, native editor, project/provider controls,
+- `models/`: draft-owned provider and agent selection, model search and reasoning effort.
+- `home.rs` / `home/`: Home navigation, native editor, draft destination,
   cached background and deterministic preview scenes. Fresh launches open Home;
   explicit project launches and notification targets open their conversations.
   `home/art` owns the dark-mode ASCII compositor: one colour/glyph grid and atlas,

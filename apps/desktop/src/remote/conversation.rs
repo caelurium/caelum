@@ -6,7 +6,7 @@ use crate::{
     ui,
 };
 use caelum_core::remote::{Checkout, Job, Thread, Turn};
-use rune::{El, Key, ScrollPos, TextEdit, TextStyle, Tx, col, icon, row, text, text_input};
+use rune::{El, Key, ScrollPos, TextEdit, TextStyle, Tx, col, icon, row, text_input};
 use rune_kit::{ButtonVariant, Kit};
 use std::{cell::Cell, rc::Rc};
 
@@ -356,37 +356,15 @@ pub(super) fn view(
         c.title(),
         if stopped { " · Stopped" } else { "" }
     );
-    let selectors = super::provider::controls(s, k, id, &c.thread, layers);
-    let mut controls = row()
-        .min_w(0.0)
-        .gap(6.0)
-        .center_y()
-        .child(
-            text(c.title())
-                .font(k.ty.small_medium)
-                .color(k.c.text_muted)
-                .min_w(0.0)
-                .grow(1.0)
-                .truncate()
-                .help(format!(
-                    "Boat-managed {provider} on {} · {}.",
-                    c.title(),
-                    branch.unwrap_or(&c.source.repository)
-                ))
-                .key("remote-destination"),
-        )
-        .child(
-            crate::quiet_button(&ui::SERVER, &label)
-                .variant(rune_kit::IconButtonVariant::Ghost)
-                .expanded(l.panels.overlay() == Some(crate::panels::Screen::VmStats))
-                .on_press(move |s: &mut Workspace| {
-                    super::popup::inspect_remote(live_mut(s), &stats_owner)
-                })
-                .build(k)
-                .size(32.0, 32.0)
-                .key("remote-badge")
-                .help(label),
-        );
+    let stats = crate::quiet_button(&ui::SERVER, &label)
+        .variant(rune_kit::IconButtonVariant::Ghost)
+        .expanded(l.panels.overlay() == Some(crate::panels::Screen::VmStats))
+        .on_press(move |s: &mut Workspace| super::popup::inspect_remote(live_mut(s), &stats_owner))
+        .build(k)
+        .size(32.0, 32.0)
+        .key("remote-badge")
+        .help(label);
+    let mut controls = row().center_y();
     if stopped {
         let owner = id.to_owned();
         controls = controls.child(
@@ -408,7 +386,7 @@ pub(super) fn view(
                 .variant(ButtonVariant::GhostMuted)
                 .disabled(stopping || matches!(c.thread.turn(), Turn::Finishing(_)))
                 .on_press(move |s: &mut Workspace| live_mut(s).app.interrupt_remote(&a))
-                .build(k)
+                .build_composer_action(k)
                 .key("remote-stop")
                 .label("Stop this turn")
                 .help("Stop the remote turn · Escape"),
@@ -431,25 +409,11 @@ pub(super) fn view(
                     || l.app.remote.jobs.contains_key(id),
             )
             .on_press_tx(move |s, tx| send(s, tx, &owner))
-            .build(k)
+            .build_composer_action(k)
             .key("remote-send"),
         );
     }
     let draft_scroll = editors.draft_scroll.clone();
-    let controls = if super::stats::wide() {
-        row()
-            .w_full()
-            .center_y()
-            .gap(6.)
-            .child(selectors)
-            .child(controls.grow(1.))
-    } else {
-        col()
-            .w_full()
-            .gap(4.)
-            .child(selectors)
-            .child(controls.w_full())
-    };
     let mounted = l
         .remote
         .mounted
@@ -457,15 +421,22 @@ pub(super) fn view(
         .is_some_and(|(owner, dock)| owner == key && *dock == Dock::Draft);
     let height =
         rune::memo::window_layout("main-pane").map_or(220.0, |r| (r[3] * 0.35).clamp(96.0, 360.0));
-    body.child(crate::composer::overlay(ui::composer(
+    let card = ui::composer_card(
         ui::composer_editor(input, 56.0, height).on_scroll_offset(move |p| {
             if mounted {
                 draft_scroll.set(p);
             }
         }),
-        controls,
+        crate::composer::chrome::toolbar(s, k, controls),
         context,
-        padding,
         k,
+    );
+    body.child(crate::composer::overlay(crate::composer::chrome::dock(
+        s,
+        k,
+        card,
+        Some(padding),
+        Some(stats),
+        layers,
     )))
 }

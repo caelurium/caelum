@@ -18,11 +18,12 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
             });
             advance(&mut rt, 0.3);
             for name in [
-                "provider-trigger",
+                "composer-add",
+                "agent-trigger",
                 "model-trigger",
                 "effort-trigger",
-                "agent-trigger",
-                "continue-on-vm",
+                "composer-target",
+                "composer-branch",
                 "send",
             ] {
                 let e = element(&rt, name);
@@ -39,6 +40,24 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
             assert!(element(&rt, "composer-editor").visible[3] >= 46.0);
             let composer = element(&rt, "message-composer").rect;
             let send = element(&rt, "send").rect;
+            let bottom = element(&rt, "composer-bottom-rail").rect;
+            assert!(
+                rt.find("composer-project").is_none() && rt.find("composer-checkout").is_none()
+            );
+            assert!(bottom[1] >= composer[1] + composer[3]);
+            let add = element(&rt, "composer-add").rect;
+            let agent = element(&rt, "agent-trigger").rect;
+            assert!((add[0] + add[2] - agent[0]).abs() <= 5. && (add[1] - agent[1]).abs() <= 3.);
+            let branch = element(&rt, "composer-branch").rect;
+            let target = element(&rt, "composer-target").rect;
+            let usage = element(&rt, "context-usage").rect;
+            assert!((branch[0] + branch[2] - target[0]).abs() <= 6.);
+            assert!((target[0] + target[2] - usage[0]).abs() <= 6.);
+            let model = element(&rt, "model-trigger").rect;
+            let effort = element(&rt, "effort-trigger").rect;
+            assert!(
+                (model[0] + model[2] - effort[0]).abs() < 2. && (effort[1] - model[1]).abs() < 1.
+            );
             for axis in [0, 1] {
                 let inset = composer[axis] + composer[axis + 2] - send[axis] - send[axis + 2];
                 assert!(
@@ -47,20 +66,27 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
                 );
             }
             if working {
-                assert!(element(&rt, "stop").visible[2] >= 50.0);
+                assert!(element(&rt, "stop").visible[2] >= 32.0);
                 assert_eq!(element(&rt, "send").label.as_deref(), Some("Queue message"));
             } else {
                 assert_eq!(element(&rt, "send").label.as_deref(), Some("Send message"));
                 assert!(rt.find("stop").is_none());
             }
-            for name in ["provider", "effort", "agent"] {
-                let trigger = format!("{name}-trigger");
-                if name == "provider" && working {
-                    assert!(!element(&rt, &trigger).focusable);
-                    continue;
+            for (trigger, popup) in [
+                ("model-trigger", "model-popover"),
+                ("effort-trigger", "effort-content"),
+                ("agent-trigger", "agent-popover"),
+                ("composer-add", "composer-context-menu"),
+            ] {
+                click(&mut rt, trigger);
+                if trigger == "model-trigger" && working {
+                    assert!(!element(&rt, "model-tab-codex").focusable);
                 }
-                click(&mut rt, &trigger);
-                let menu = element(&rt, &format!("{name}-content"));
+                if trigger == "agent-trigger" && working {
+                    assert!(!element(&rt, "agent-provider-codex").focusable);
+                    assert!(element(&rt, "agent-choice-plan").focusable);
+                }
+                let menu = element(&rt, popup);
                 assert!(
                     menu.rect
                         .iter()
@@ -70,7 +96,7 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
                 );
                 key(&mut rt, Key::Escape, Mods::default());
                 advance(&mut rt, 0.2);
-                assert!(element(&rt, &trigger).focused);
+                assert!(rt.find(popup).is_none());
             }
             assert!(!rt.state.live.as_ref().unwrap().app.sessions[0].stopping());
         }
@@ -94,8 +120,15 @@ fn switching_in_a_conversation_keeps_the_mounted_transcript_and_draft() {
     let before = element(&rt, tool);
     assert_eq!(before.expanded, Some(true));
     let count = rt.state.live.as_ref().unwrap().app.sessions.len();
-    click(&mut rt, "provider-trigger");
-    click(&mut rt, "option1");
+    click(&mut rt, "model-trigger");
+    click(&mut rt, "model-tab-opencode");
+    assert_eq!(
+        rt.state.live.as_ref().unwrap().app.sessions[0]
+            .scope
+            .provider,
+        Provider::Codex
+    );
+    click(&mut rt, "option0");
     let live = rt.state.live.as_ref().unwrap();
     assert_eq!(live.app.selected, Some(0));
     assert_eq!(live.app.sessions.len(), count);
@@ -111,7 +144,7 @@ fn switching_in_a_conversation_keeps_the_mounted_transcript_and_draft() {
 }
 
 #[test]
-fn provider_switcher_hides_uninstalled_providers_and_hides_itself_when_only_one_is_installed() {
+fn provider_tabs_offer_installed_providers_and_allow_leaving_an_uninstalled_provider() {
     use caelum_core::application::Provider;
 
     let mut rt = design_runtime("composer-options", (1280.0, 1000.0));
@@ -122,14 +155,11 @@ fn provider_switcher_hides_uninstalled_providers_and_hides_itself_when_only_one_
             .set_installed_providers(vec![Provider::OpenCode, Provider::Antigravity]);
     });
     advance(&mut rt, 0.2);
-    click(&mut rt, "provider-trigger");
-    assert_eq!(element(&rt, "option0").label.as_deref(), Some("OpenCode"));
-    assert_eq!(
-        element(&rt, "option1").label.as_deref(),
-        Some("Antigravity")
-    );
-    assert!(rt.find("option2").is_none());
-    click(&mut rt, "option1");
+    click(&mut rt, "model-trigger");
+    assert!(rt.find("model-tab-codex").is_none());
+    assert!(element(&rt, "model-tab-opencode").focusable);
+    click(&mut rt, "model-tab-antigravity");
+    click(&mut rt, "option0");
     assert_eq!(
         rt.state.live.as_ref().unwrap().app.sessions[0]
             .scope
@@ -137,7 +167,6 @@ fn provider_switcher_hides_uninstalled_providers_and_hides_itself_when_only_one_
         Provider::Antigravity
     );
 
-    // Only the current provider is installed -> hide the switcher.
     rt.update(|s, _| {
         s.live
             .as_mut()
@@ -146,7 +175,10 @@ fn provider_switcher_hides_uninstalled_providers_and_hides_itself_when_only_one_
             .set_installed_providers(vec![Provider::Antigravity]);
     });
     advance(&mut rt, 0.2);
-    assert!(rt.find("provider-trigger").is_none());
+    click(&mut rt, "model-trigger");
+    assert!(rt.find("model-tab-opencode").is_none());
+    assert!(rt.find("model-tab-codex").is_none());
+    key(&mut rt, Key::Escape, Mods::default());
 
     // Current provider is not installed, but OpenCode is -> allow switching away.
     rt.update(|s, _| {
@@ -157,18 +189,16 @@ fn provider_switcher_hides_uninstalled_providers_and_hides_itself_when_only_one_
             .set_installed_providers(vec![Provider::OpenCode]);
     });
     advance(&mut rt, 0.2);
-    assert!(element(&rt, "provider-trigger").focusable);
-    click(&mut rt, "provider-trigger");
-    assert_eq!(element(&rt, "option0").label.as_deref(), Some("OpenCode"));
-    assert!(rt.find("option1").is_none());
-    click(&mut rt, "option0");
+    click(&mut rt, "agent-trigger");
+    assert!(rt.find("agent-provider-antigravity").is_none());
+    click(&mut rt, "agent-provider-opencode");
     assert_eq!(
         rt.state.live.as_ref().unwrap().app.sessions[0]
             .scope
             .provider,
         Provider::OpenCode
     );
-    assert!(rt.find("provider-trigger").is_none());
+    assert!(rt.find("agent-popover").is_none());
 }
 
 #[test]
@@ -424,10 +454,11 @@ fn composer_menus_use_provider_ids_restore_defaults_and_dismiss_on_session_chang
     let draft = rt.state.live.as_ref().unwrap().drafts[0].text.clone();
     click(&mut rt, "agent-trigger");
     assert_eq!(
-        element(&rt, "option3").label.as_deref(),
+        element(&rt, "agent-choice-custom-review").label.as_deref(),
         Some("Review assistant")
     );
-    click(&mut rt, "option3");
+    click(&mut rt, "agent-choice-custom-review");
+    assert!(element(&rt, "live-draft-0").focused);
     assert_eq!(
         rt.state.live.as_ref().unwrap().app.sessions[0]
             .options
@@ -436,7 +467,7 @@ fn composer_menus_use_provider_ids_restore_defaults_and_dismiss_on_session_chang
         Some("custom-review")
     );
     click(&mut rt, "effort-trigger");
-    key(&mut rt, Key::End, Mods::default());
+    key(&mut rt, Key::Home, Mods::default());
     key(&mut rt, Key::Enter, Mods::default());
     assert_eq!(
         rt.state.live.as_ref().unwrap().app.sessions[0]
@@ -445,10 +476,10 @@ fn composer_menus_use_provider_ids_restore_defaults_and_dismiss_on_session_chang
             .as_deref(),
         Some("Low")
     );
-    for name in ["effort", "agent"] {
-        click(&mut rt, &format!("{name}-trigger"));
-        click(&mut rt, "option0");
-    }
+    click(&mut rt, "effort-trigger");
+    click(&mut rt, "effort-reset");
+    click(&mut rt, "agent-trigger");
+    click(&mut rt, "agent-default");
     let options = &rt.state.live.as_ref().unwrap().app.sessions[0].options;
     assert_eq!(options.effort.as_deref(), Some(""));
     assert!(options.agent.is_none());
@@ -459,7 +490,7 @@ fn composer_menus_use_provider_ids_restore_defaults_and_dismiss_on_session_chang
     click(&mut rt, "agent-trigger");
     rt.update(|s, _| s.live.as_mut().unwrap().app.select(1));
     advance(&mut rt, 0.3);
-    assert!(rt.find("agent-content").is_none());
+    assert!(rt.find("agent-popover").is_none());
     assert_eq!(
         rt.state.live.as_ref().unwrap().app.sessions[1].options,
         other

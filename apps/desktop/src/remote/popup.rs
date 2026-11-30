@@ -26,9 +26,7 @@ pub(super) fn owner(l: &Live) -> Option<&str> {
             if l.app.linked_vm(*index) == Some(link)
                 && match home {
                     Some(g) => l.panels.screen == Screen::Home && *g == l.app.home.generation(),
-                    None => {
-                        l.panels.screen == Screen::Conversation && l.app.selected == Some(*index)
-                    }
+                    None => crate::split::composer_target(l) == Some(*index),
                 } =>
         {
             Some(&link.checkout)
@@ -37,7 +35,15 @@ pub(super) fn owner(l: &Live) -> Option<&str> {
             if (l.panels.screen == Screen::Remote
                 && l.app.remote.saved.selected.as_ref() == Some(id))
                 || (l.panels.screen == Screen::Conversation
-                    && super::native::selected(l) == Some(id)) =>
+                    && super::native::selected(l) == Some(id))
+                || (l.panels.screen == Screen::Home
+                    && l.app
+                        .home
+                        .draft
+                        .project
+                        .as_deref()
+                        .and_then(caelum_core::remote::native::checkout_id)
+                        == Some(id)) =>
         {
             Some(id)
         }
@@ -59,7 +65,7 @@ pub(super) fn inspect_local(l: &mut Live, index: usize) -> bool {
     true
 }
 
-pub(super) fn inspect_remote(l: &mut Live, id: &str) {
+pub(crate) fn inspect_remote(l: &mut Live, id: &str) {
     l.panels.open_vm_stats(Inspection::Remote(id.into()));
     l.schedule();
 }
@@ -147,11 +153,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
             super::picker::handoff_height(s),
         )
     };
-    let anchor = if l.panels.screen == Screen::Remote {
-        "remote-badge"
-    } else {
-        "continue-on-vm"
-    };
+    let anchor = "composer-target";
     let window = rune::memo::window_layout("shell").unwrap_or([0., 0., 800., 620.]);
     let content = col()
         .key("vm-popover")

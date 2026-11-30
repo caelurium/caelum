@@ -6,12 +6,6 @@ type Handler = Box<dyn FnOnce(El) -> El>;
 type Choose = Box<dyn Fn(&str, El) -> El>;
 type Dismiss = Box<dyn FnOnce(El, &mut Vec<El>) -> El>;
 
-pub struct Choice {
-    value: String,
-    label: String,
-    detail: Option<String>,
-}
-
 pub(crate) fn choice_label(choice: &caelum_protocol::ProviderChoice) -> &str {
     if choice.name != choice.id {
         return &choice.name;
@@ -30,35 +24,18 @@ pub(crate) fn choice_label(choice: &caelum_protocol::ProviderChoice) -> &str {
     }
 }
 
-impl Choice {
-    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
-        Self {
-            value: value.into(),
-            label: label.into(),
-            detail: None,
-        }
-    }
-    pub fn detail(mut self, value: impl Into<String>) -> Self {
-        self.detail = Some(value.into());
-        self
-    }
-}
-
 pub struct Select {
     key: String,
-    options: Vec<Choice>,
+    options: Vec<String>,
     current: Option<String>,
     placeholder: String,
     label: String,
     display: Option<String>,
-    prominent: bool,
-    menu_description: Option<String>,
     indicator: &'static rune::Icon,
     field: bool,
     width: f32,
     open: bool,
     disabled: bool,
-    placement: Placement,
     toggle: Option<Handler>,
     choose: Option<Choose>,
     dismiss: Option<Dismiss>,
@@ -69,32 +46,21 @@ impl Select {
     pub fn new<T: AsRef<str>>(key: impl Into<String>, options: &[T]) -> Self {
         Self {
             key: key.into(),
-            options: options
-                .iter()
-                .map(|v| Choice::new(v.as_ref(), v.as_ref()))
-                .collect(),
+            options: options.iter().map(|v| v.as_ref().to_owned()).collect(),
             current: None,
             placeholder: String::new(),
             label: String::new(),
             display: None,
-            prominent: false,
-            menu_description: None,
             indicator: &crate::ui::CHOICE,
             field: false,
             width: 260.0,
             open: false,
             disabled: false,
-            placement: Placement::BottomStart,
             toggle: None,
             choose: None,
             dismiss: None,
             search: None,
         }
-    }
-    pub fn choices(key: impl Into<String>, options: Vec<Choice>) -> Self {
-        let mut select = Self::new::<&str>(key, &[]);
-        select.options = options;
-        select
     }
     pub fn current(mut self, value: Option<&str>) -> Self {
         self.current = value.map(str::to_owned);
@@ -110,14 +76,6 @@ impl Select {
     }
     pub fn display(mut self, value: impl Into<String>) -> Self {
         self.display = Some(value.into());
-        self
-    }
-    pub fn prominent(mut self) -> Self {
-        self.prominent = true;
-        self
-    }
-    pub fn menu_description(mut self, value: impl Into<String>) -> Self {
-        self.menu_description = Some(value.into());
         self
     }
     pub fn indicator(mut self, value: &'static rune::Icon) -> Self {
@@ -138,10 +96,6 @@ impl Select {
     }
     pub fn disabled(mut self, value: bool) -> Self {
         self.disabled = value;
-        self
-    }
-    pub fn placement(mut self, value: Placement) -> Self {
-        self.placement = value;
         self
     }
     pub fn search(mut self, field: El) -> Self {
@@ -172,11 +126,6 @@ impl Select {
     }
     fn field(&mut self, k: &Kit) -> El {
         let value = self.current.as_deref().unwrap_or(&self.placeholder);
-        let value = self
-            .options
-            .iter()
-            .find(|o| o.value == value)
-            .map_or(value, |o| o.label.as_str());
         let display = self.display.as_deref().unwrap_or(value);
         let mut field = k.interactive(
             row()
@@ -194,12 +143,8 @@ impl Select {
                 })
                 .children((!display.is_empty()).then(|| {
                     text(display)
-                        .font(if self.prominent {
-                            k.ty.ui_medium
-                        } else {
-                            k.ty.ui
-                        })
-                        .color(if self.prominent || self.field {
+                        .font(k.ty.ui)
+                        .color(if self.field {
                             k.c.text_base
                         } else {
                             k.c.text_muted
@@ -254,12 +199,9 @@ impl Select {
             return trigger;
         }
         let anchor = format!("{}-trigger", self.key);
-        let width = if self.menu_description.is_some() {
-            self.width
-        } else {
-            rune::memo::window_layout(&anchor).map_or(self.width, |r| r[2])
-        }
-        .clamp(200.0, 340.0);
+        let width = rune::memo::window_layout(&anchor)
+            .map_or(self.width, |r| r[2])
+            .clamp(200.0, 340.0);
         let mut list = col()
             .w_full()
             .gap(2.0)
@@ -267,17 +209,12 @@ impl Select {
             .role("listbox")
             .label(&self.label);
         for (i, choice) in self.options.iter().enumerate() {
-            let selected = self.current.as_ref() == Some(&choice.value);
+            let selected = self.current.as_ref() == Some(choice);
             let mut item = k
                 .interactive(
                     row()
                         .w_full()
-                        .min_h(if self.menu_description.is_some() {
-                            36.0
-                        } else {
-                            32.0
-                        })
-                        .py(if choice.detail.is_some() { 7.0 } else { 0.0 })
+                        .min_h(32.0)
                         .px(10.0)
                         .gap(12.0)
                         .center_y()
@@ -288,18 +225,12 @@ impl Select {
                             rune::Color::TRANSPARENT
                         })
                         .child(
-                            col()
-                                .min_w(0.0)
-                                .grow(1.0)
-                                .child(
-                                    text(&choice.label)
-                                        .font(if selected { k.ty.ui_medium } else { k.ty.ui })
-                                        .color(k.c.text_base)
-                                        .truncate(),
-                                )
-                                .children(choice.detail.as_ref().map(|detail| {
-                                    text(detail).font(k.ty.small).color(k.c.text_muted)
-                                })),
+                            col().min_w(0.0).grow(1.0).child(
+                                text(choice)
+                                    .font(if selected { k.ty.ui_medium } else { k.ty.ui })
+                                    .color(k.c.text_base)
+                                    .truncate(),
+                            ),
                         )
                         .child(
                             icon(k.glyph.check_small, 13.0)
@@ -309,16 +240,13 @@ impl Select {
                 )
                 .key(format!("option{i}"))
                 .role("option")
-                .label(&choice.label)
+                .label(choice)
                 .focusable(true)
                 .focus_selected(selected)
                 .focus_highlight(k.c.hover)
                 .focus_ring(1.0, 0.0, k.c.border_focus);
-            if let Some(detail) = &choice.detail {
-                item = item.description(detail);
-            }
             if let Some(f) = &self.choose {
-                item = f(&choice.value, item);
+                item = f(choice, item);
             }
             list = list.child(item);
         }
@@ -332,9 +260,6 @@ impl Select {
             .padding(6.0)
             .gap(6.0)
             .focus_return(&anchor)
-            .children(self.menu_description.as_ref().map(|description| {
-                crate::ui::popup_header(&self.label, Some(description), None, k)
-            }))
             .children(self.search)
             .child(
                 col()
@@ -354,7 +279,7 @@ impl Select {
             k,
             rune_kit::popover::raised(k, content, crate::ui::POPUP_RADIUS),
             &anchor,
-            self.placement,
+            Placement::BottomStart,
             crate::ui::POPUP_OFFSET,
         ));
         trigger

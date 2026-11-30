@@ -399,23 +399,7 @@ fn attach_project_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 .variant(ButtonVariant::GhostMuted)
                 .on_press_tx(move |s: &mut Workspace, tx: &mut rune::Tx| {
                     live_mut(s).attach_menu = None;
-                    tx.open_folder(
-                        rune::FileDialogOptions {
-                            title: "Choose a project to attach".into(),
-                            ..Default::default()
-                        },
-                        move |s: &mut Workspace, result, _| {
-                            if let Ok(Some(path)) = result {
-                                let path = path.to_string_lossy().into_owned();
-                                let l = live_mut(s);
-                                l.app.open_project(path.clone());
-                                if l.app.attach_to_project(index, path) {
-                                    l.schedule();
-                                    l.focus();
-                                }
-                            }
-                        },
-                    );
+                    attach_folder(index, tx);
                 })
                 .build(k)
                 .key("attach-open-folder"),
@@ -428,6 +412,25 @@ fn attach_project_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         |s: &mut Workspace| live_mut(s).attach_menu = None,
         k,
         layers,
+    );
+}
+
+fn attach_folder(index: usize, tx: &mut rune::Tx) {
+    tx.open_folder(
+        rune::FileDialogOptions {
+            title: "Choose a project to attach".into(),
+            ..Default::default()
+        },
+        move |s: &mut Workspace, result, _| {
+            if let Ok(Some(path)) = result {
+                let path = path.to_string_lossy().into_owned();
+                let l = live_mut(s);
+                if l.app.attach_to_project(index, path.clone()) {
+                    l.app.open_project(path);
+                    l.focus();
+                }
+            }
+        },
     );
 }
 

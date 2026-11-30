@@ -46,6 +46,7 @@ pub use remote::handoff::HandoffPhase;
 pub use remote::handoff::HandoffSource;
 pub use remote::handoff::VmDestination;
 pub use remote::handoff::VmHandoff;
+pub use tasks::WorktreeDestination;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -362,7 +363,7 @@ pub struct Workspace {
     outgoing: Vec<(u64, Command)>,
     next_request: u64,
     project_open: Option<u64>,
-    launches: HashMap<u64, (Provider, u64)>,
+    launches: HashMap<u64, (tasks::WorktreeDestination, u64)>,
     pending_ci_fixes: HashMap<u64, review::PendingCiFix>,
     pending_worktree_setups: std::collections::BTreeMap<String, PendingWorktreeSetup>,
     remembered: HashMap<String, usize>,

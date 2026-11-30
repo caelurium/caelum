@@ -207,6 +207,10 @@ pub(crate) const SCENES: &[Scene] = &[
     ("vercel-about", |s| scene(s, "vercel-about")),
     ("vercel-about-update", |s| scene(s, "vercel-about-update")),
     ("models", |s| scene(s, "models")),
+    ("composer-split", |s| {
+        scene(s, "composer-multiline");
+        crate::split::open_session(s, 1, crate::split::SplitOrientation::Horizontal);
+    }),
     ("models-settings", |s| {
         super::models::scene(s, "models-settings")
     }),

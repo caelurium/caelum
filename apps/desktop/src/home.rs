@@ -2,10 +2,10 @@
 pub(crate) mod art;
 mod attachments;
 pub(crate) mod backgrounds;
-mod controls;
 mod scenes;
 mod view;
 
+pub(crate) use attachments::choose_file;
 pub(crate) use scenes::scene;
 pub use view::view;
 
@@ -14,18 +14,8 @@ use crate::{
     live::{Live, live, live_mut},
     panels::Screen,
 };
-use rune::{Image, Key, KeyEvent, ScrollPos, TextEdit, Tx};
+use rune::{FileDialogOptions, Image, ScrollPos, TextEdit, Tx};
 use std::{cell::Cell, rc::Rc};
-
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum Menu {
-    #[default]
-    Closed,
-    Projects,
-    Provider,
-    Effort,
-    Agent,
-}
 
 pub(crate) struct Background {
     pub id: &'static str,
@@ -38,7 +28,6 @@ pub struct State {
     pub(crate) background: Option<Background>,
     position: Rc<Cell<ScrollPos>>,
     mounted: bool,
-    menu: Menu,
     catalogue: Option<caelum_core::application::Scope>,
 }
 
@@ -49,7 +38,6 @@ impl Default for State {
             background: None,
             position: Default::default(),
             mounted: false,
-            menu: Menu::Closed,
             catalogue: None,
         }
     }
@@ -78,13 +66,26 @@ pub fn open(s: &mut Workspace) {
     l.panels.set_overlay(None);
     l.session_menu = None;
     l.models = Default::default();
-    l.home.menu = Menu::Closed;
     l.completion = Default::default();
     for draft in &mut l.drafts {
         draft.focused = false;
     }
     l.home.editor.focused = true;
     s.inspector.set_open(false);
+}
+
+pub(crate) fn select_destination(l: &mut Live, path: Option<&str>) {
+    if path.is_some_and(|p| !l.app.checkout_available(p)) {
+        return;
+    }
+    if l.app.home.draft.project.as_deref() != path || l.app.home.opening() {
+        match path {
+            Some(path) => l.app.home_select_project(path.into()),
+            None => l.app.home_select_general(),
+        }
+    }
+    l.panels.set_overlay(None);
+    l.focus();
 }
 
 pub fn changed(s: &mut Workspace, _: &mut Tx) {
@@ -104,7 +105,7 @@ pub fn send(s: &mut Workspace, tx: &mut Tx) {
     let trace = l.latency.begin("send_home");
     l.app.home.draft.text.clone_from(&l.home.editor.text);
     if !l.app.home_project_available() {
-        l.home.menu = Menu::Projects;
+        crate::panels::open_launcher(s);
         return;
     }
     if let Some(index) = l.app.send_home() {
@@ -112,7 +113,6 @@ pub fn send(s: &mut Workspace, tx: &mut Tx) {
         l.home.editor.clear();
         l.home.editor.focused = false;
         l.home.position.set(ScrollPos::default());
-        l.home.menu = Menu::Closed;
         l.sync_editors();
         l.panels.screen = Screen::Conversation;
         l.app.conversation_hidden = false;
@@ -162,34 +162,33 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
             tx.scroll_to_y("home-editor", l.home.position.get().offset[1]);
         } else {
             l.home.editor.focused = false;
-            l.home.menu = Menu::Closed;
         }
         changed = true;
     }
     changed
 }
 
-pub fn on_key(s: &mut Workspace, ev: &KeyEvent, _: &mut Tx) -> bool {
-    if !is_home(s) {
-        return false;
-    }
-    if ev.key == Key::Escape && live(s).home.menu != Menu::Closed {
-        live_mut(s).home.menu = Menu::Closed;
-        live_mut(s).focus();
-        return true;
-    }
-    false
-}
-
-fn close_menu(s: &mut Workspace) {
-    live_mut(s).home.menu = Menu::Closed;
-}
-
-fn toggle_menu(s: &mut Workspace, menu: Menu) {
-    let l = live_mut(s);
-    l.home.menu = if l.home.menu == menu {
-        Menu::Closed
-    } else {
-        menu
-    };
+pub(crate) fn open_project(s: &mut Workspace, tx: &mut Tx) {
+    let generation = live(s).app.home.generation();
+    tx.open_folder(
+        FileDialogOptions {
+            title: "Choose a project for Home".into(),
+            ..Default::default()
+        },
+        move |s: &mut Workspace, result, _| {
+            let l = live_mut(s);
+            if l.app.home.generation() != generation || l.panels.screen != Screen::Home {
+                return;
+            }
+            match result {
+                Ok(Some(path)) => {
+                    l.app.home_open_project(path.to_string_lossy().into_owned());
+                    l.panels.set_overlay(None);
+                    l.focus();
+                }
+                Ok(None) => {}
+                Err(error) => l.app.home.error = Some(error.to_string()),
+            }
+        },
+    );
 }

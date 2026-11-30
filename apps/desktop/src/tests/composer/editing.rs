@@ -86,7 +86,7 @@ fn composer_content_stays_docked_and_bounded_in_both_themes() {
                 "composer-editor",
                 "model-trigger",
                 "effort-trigger",
-                "agent-trigger",
+                "composer-add",
                 "send",
             ] {
                 let e = element(&rt, key);

@@ -432,7 +432,8 @@ pub fn wrap_main(
                 .child(right)
         }
         SplitOrientation::Horizontal => {
-            let main_height = main_size.1;
+            let main_height =
+                rune::memo::window_layout("split-workspace").map_or(main_size.1, |r| r[3]);
             let top = col()
                 .key("split-top-pane")
                 .grow(ratio)
@@ -485,6 +486,23 @@ pub fn wrap_main(
                 .child(divider)
                 .child(bottom)
         }
+    }
+}
+
+pub(crate) fn dock_composer(l: &crate::live::Live, panes: El, composer: El) -> El {
+    let body = col().w_full().h_full().min_h(0.);
+    if super::stacked_composer(l) {
+        body.child(col().w_full().h(0.).grow(1.).min_h(0.).child(panes))
+            .child(
+                col()
+                    .key("split-composer-dock")
+                    .w_full()
+                    .items_center()
+                    .child(composer),
+            )
+    } else {
+        body.child(panes.grow(1.).min_h(0.))
+            .child(crate::composer::overlay(composer))
     }
 }
 
