@@ -61,6 +61,13 @@ while Codex waits for permission.
 A loopback Responses fixture counts model requests before Send and after
 reconnect. The VM home has neither a Caelum binary nor OpenCode.
 
+To exercise OpenCode runner provisioning on an existing Boat VM, set
+`CAELUM_TEST_BOAT_VM`, `CAELUM_TEST_BOAT_REPO` (GitHub `owner/repo`) and
+`CAELUM_TEST_BOAT_ROOT` (the VM's verified Git root). With Boat connected in
+Caelum, run `nix develop -c cargo test -p caelum-core live_boat_runner_provision_and_reopen -- --ignored`.
+This uses a temporary installation and service registration on the selected VM
+and checks checksum rejection and reopening without submitting a prompt.
+
 Build the signed macOS Dev bundle with:
 
 ```sh

@@ -87,8 +87,9 @@ fn favorites_are_scoped_and_missing_models_remain_removable() {
         .preferences
         .favorite_models
         .insert("codex".into(), vec!["local/custom".into()]);
-    favorite(&mut s, Provider::OpenCode, "opencode-go/kimi-k2.5");
-    favorite(&mut s, Provider::OpenCode, "missing/model");
+    let source = live(&s).models.browsing().unwrap().1.clone();
+    favorite(&mut s, &source, "opencode-go/kimi-k2.5");
+    favorite(&mut s, &source, "missing/model");
     live_mut(&mut s).app.sessions[0].options.model = Some("missing/model".into());
     let items = matches(&s);
     assert_eq!(items[0].group, Group::Default);
@@ -105,7 +106,7 @@ fn favorites_are_scoped_and_missing_models_remain_removable() {
     );
     filter(&mut s, Filter::Favorites, &mut Tx::default());
     assert_eq!(matches(&s).len(), 2);
-    favorite(&mut s, Provider::OpenCode, "missing/model");
+    favorite(&mut s, &source, "missing/model");
     assert_eq!(matches(&s).len(), 1);
     filter(&mut s, Filter::All, &mut Tx::default());
     assert_eq!(

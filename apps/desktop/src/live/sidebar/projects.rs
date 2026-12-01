@@ -20,10 +20,8 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
     let mut height = (roots.len() as f32 * 36.0 - 4.0).max(32.0);
     for project in &roots {
         let path = project.path.clone();
-        let selected = app
-            .active_project
-            .as_ref()
-            .is_some_and(|p| app.group_path(p) == path);
+        let selected =
+            crate::checkouts::navigation_path(l).is_some_and(|p| app.group_path(p) == path);
         let split_key = crate::code_view::source_key(&path, "split-project");
         let create_key = crate::code_view::source_key(&path, "create-worktree");
         let close_key = crate::code_view::source_key(&path, "close-project");

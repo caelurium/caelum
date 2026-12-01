@@ -265,6 +265,46 @@ fn closing_project_groups_keeps_sessions_work_and_drafts_through_reopen_and_rest
 }
 
 #[test]
+fn creating_a_worktree_for_home_only_retargets_the_captured_draft() {
+    for retargeted in [false, true] {
+        let mut app = Workspace::default();
+        app.projects.push(ProjectInfo {
+            name: "Project".into(),
+            path: "/project".into(),
+        });
+        app.home_select_project("/project".into());
+        app.home.draft.text = "Keep my prompt".into();
+        app.create_worktree(
+            Task::CreateWorktree {
+                project: "/project".into(),
+                branch: "work/new".into(),
+                base: "main".into(),
+                directory: String::new(),
+            },
+            WorktreeDestination::Home(app.home.generation()),
+        );
+        let req = app
+            .commands()
+            .into_iter()
+            .find(|(_, c)| matches!(c, Command::Task(Task::CreateWorktree { .. })))
+            .unwrap()
+            .0;
+        if retargeted {
+            app.home_select_general();
+        }
+        app.apply(Event::Completed(req, Ok(Reply::Task(TaskReply::Worktree(serde_json::from_value(json!({
+            "path":"/worktrees/new","project":{"name":"New","path":"/worktrees/new"},"branch":"work/new","main":false,"available":true
+        })).unwrap())))));
+        assert_eq!(
+            app.home.draft.project.as_deref(),
+            (!retargeted).then_some("/worktrees/new")
+        );
+        assert_eq!(app.home.draft.text, "Keep my prompt");
+        assert!(app.sessions.is_empty());
+    }
+}
+
+#[test]
 fn closed_projects_reject_late_open_and_worktree_discovery_without_changing_navigation() {
     let mut app = Workspace::default();
     for path in ["/main", "/other"] {

@@ -191,8 +191,7 @@ impl Workspace {
             | Pending::Fork(super::fork::Request::Create { index: i, .. }) => *i == index,
             _ => false,
         });
-        self.selected == Some(index)
-            && s.swarm.run.is_none()
+        s.swarm.run.is_none()
             && !s.swarm_worker()
             && self
                 .available_providers(Some(&s.scope.project))

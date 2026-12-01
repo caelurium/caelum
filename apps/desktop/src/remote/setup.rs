@@ -16,6 +16,9 @@ pub(super) enum Dock {
 
 impl Dock {
     pub(super) fn for_checkout(l: &Live, id: &str, c: &Checkout) -> Self {
+        if c.shows_runner_setup() {
+            return Self::Setup;
+        }
         if l.remote
             .open_when_ready
             .as_ref()
@@ -40,6 +43,12 @@ pub(super) fn view(s: &Workspace, k: &Kit, id: &str, c: &Checkout, padding: f32)
     let detail = match job {
         Some(Job::Failed(e)) => e.as_str(),
         _ => match &c.phase {
+            Phase::Create(_) if c.opencode_runner => {
+                "Boat is creating the machine for your OpenCode runner."
+            }
+            Phase::Ready { .. } if c.opencode_runner && job.is_none() => {
+                "The OpenCode service on this VM passed the runner API check."
+            }
             Phase::Create(_) => "The editor will open when your VM and its branch are ready.",
             Phase::Prepare { machine, .. } if machine.state == "cloning" => {
                 "Boat is fetching the repository from GitHub."
@@ -48,6 +57,9 @@ pub(super) fn view(s: &Workspace, k: &Kit, id: &str, c: &Checkout, padding: f32)
                 if matches!(machine.state.as_str(), "stopped" | "archived") =>
             {
                 "Resume the machine to finish opening this checkout."
+            }
+            _ if c.opencode_runner => {
+                "Caelum is verifying the checkout and preparing OpenCode over SSH."
             }
             _ => "Caelum is checking the repository and branch before opening the editor.",
         },

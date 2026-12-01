@@ -595,18 +595,11 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             &mut layers,
         );
         if has_composer {
-            col()
-                .w_full()
-                .h_full()
-                .min_h(0.0)
-                .child(panes.grow(1.0).min_h(0.0))
-                .child(composer::overlay(composer(
-                    s,
-                    &k,
-                    padding,
-                    composer_wide,
-                    &mut layers,
-                )))
+            split::dock_composer(
+                live::live(s),
+                panes,
+                composer(s, &k, padding, composer_wide, &mut layers),
+            )
         } else {
             panes
         }
@@ -757,7 +750,6 @@ fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if s.live.is_some()
         && (swarm::on_key(s, ev)
-            || home::on_key(s, ev, tx)
             || overview::on_key(s, ev, tx)
             || questions::on_key(s, ev, tx)
             || split::on_key(s, ev, tx)

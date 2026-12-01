@@ -4,6 +4,7 @@ use caelum_core::application::{Attachment, Event};
 mod completion;
 mod controls;
 mod editing;
+mod pickers;
 
 fn position(rt: &Runtime<Workspace>, index: usize) -> f32 {
     rt.state.live.as_ref().unwrap().composer.editors[index]
@@ -48,7 +49,7 @@ fn growing_composer_leaves_transcript_space_and_all_controls_reachable() {
                 "stop",
                 "model-trigger",
                 "effort-trigger",
-                "agent-trigger",
+                "composer-add",
             ] {
                 let e = element(&rt, name);
                 assert!(

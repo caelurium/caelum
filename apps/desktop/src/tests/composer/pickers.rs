@@ -1,0 +1,215 @@
+use super::*;
+use crate::live::{live, live_mut};
+use caelum_core::application::{Provider, Scope};
+
+fn reasoning_catalogue(l: &mut crate::live::Live, project: &str, provider: Provider) {
+    l.app.choices.insert(Scope { project: project.into(), provider }, serde_json::from_value(serde_json::json!({
+        "models":[{"id":"sample/reasoner","name":"Sample reasoner","efforts":[
+            {"id":"quick","name":"Quick"},{"id":"deep","name":"Deep"}],"defaultEffort":"quick"}],
+        "agents":[{"id":"review","name":"Review changes"}], "defaultModel":"sample/reasoner"
+    })).unwrap());
+}
+
+#[test]
+fn home_tabs_and_effort_keep_native_selection_and_undo() {
+    let mut rt = design_runtime("home", (800., 620.));
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        let p = l.app.home.draft.project.clone().unwrap();
+        reasoning_catalogue(l, &p, Provider::OpenCode);
+    });
+    fill(&mut rt, "home-draft", "A café idea");
+    rt.update(|s, _| live_mut(s).home.editor.set_selection(2, 7));
+    click(&mut rt, "home-model-trigger");
+    key(
+        &mut rt,
+        Key::Right,
+        Mods {
+            alt: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(live(&rt.state).app.home_provider(), Provider::Codex);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.label.as_deref() == Some("Sample reasoner") && !e.exiting)
+    );
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(element(&rt, "home-draft").focused);
+    click(&mut rt, "agent-trigger");
+    click(&mut rt, "agent-provider-opencode");
+    assert_eq!(live(&rt.state).app.home_provider(), Provider::OpenCode);
+    click(&mut rt, "agent-trigger");
+    click(&mut rt, "agent-choice-review");
+    assert_eq!(
+        live(&rt.state).app.home_options().agent.as_deref(),
+        Some("review")
+    );
+    assert!(live(&rt.state).app.sessions[0].options.agent.is_none());
+    click(&mut rt, "home-model-trigger");
+    click(&mut rt, "model-tab-opencode");
+    fill(&mut rt, "model-search", "reasoner");
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(live(&rt.state).app.home_provider(), Provider::OpenCode);
+    click(&mut rt, "home-effort-trigger");
+    assert!(rt.find("effort-stop-deep").is_some());
+    assert!(rt.find("effort-stop-medium").is_none());
+    key(&mut rt, Key::Right, Mods::default());
+    assert_eq!(
+        live(&rt.state).app.home_options().effort.as_deref(),
+        Some("deep")
+    );
+    key(&mut rt, Key::Escape, Mods::default());
+    let editor = &live(&rt.state).home.editor;
+    assert_eq!((editor.anchor, editor.focus), (2, 7));
+    assert!(element(&rt, "home-draft").focused);
+    key(
+        &mut rt,
+        Key::Command('z'),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(live(&rt.state).home.editor.text, "");
+}
+
+#[test]
+fn a_secondary_pane_can_change_provider_and_effort_without_selecting_the_primary() {
+    let mut rt = live_runtime_size((1280., 900.));
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        let project = l.app.sessions[1].scope.project.clone();
+        reasoning_catalogue(l, &project, Provider::Antigravity);
+        crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical);
+    });
+    advance(&mut rt, 0.2);
+    let primary = live(&rt.state).app.sessions[0].options.clone();
+    fill(&mut rt, "live-draft-1", "Secondary draft");
+    click(&mut rt, "model-trigger");
+    click(&mut rt, "model-tab-antigravity");
+    fill(&mut rt, "model-search", "reasoner");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "live-draft-1").focused);
+    assert_eq!(
+        live(&rt.state).app.sessions[1].options.model.as_deref(),
+        Some("sample/reasoner")
+    );
+    click(&mut rt, "effort-trigger");
+    let track = element(&rt, "effort-slider").rect;
+    rt.pointer_down(track[0] + track[2] - 10., track[1] + 12.);
+    rt.pointer_up(track[0] + track[2] - 10., track[1] + 12.);
+    advance(&mut rt, 0.1);
+    let l = live(&rt.state);
+    assert_eq!(l.app.selected, Some(0));
+    assert_eq!(l.app.sessions[0].options, primary);
+    assert_eq!(l.app.sessions[1].scope.provider, Provider::Antigravity);
+    assert_eq!(l.app.sessions[1].options.effort.as_deref(), Some("deep"));
+    assert_eq!(l.drafts[1].text, "Secondary draft");
+    key(&mut rt, Key::Escape, Mods::default());
+    click(&mut rt, "agent-trigger");
+    click(&mut rt, "agent-choice-review");
+    assert!(element(&rt, "live-draft-1").focused);
+    assert_eq!(
+        live(&rt.state).app.sessions[1].options.agent.as_deref(),
+        Some("review")
+    );
+    assert_eq!(live(&rt.state).app.sessions[0].options, primary);
+    click(&mut rt, "agent-trigger");
+    rt.update(|s, _| crate::split::focus_pane(s, crate::split::ActivePane::Primary));
+    advance(&mut rt, 0.2);
+    assert!(rt.find("agent-popover").is_none());
+}
+
+#[test]
+fn a_new_worktree_opens_in_the_requesting_split_with_the_original_draft_parked() {
+    use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
+    for leave in [false, true] {
+        let mut rt = live_runtime_size((1280., 900.));
+        rt.update(|s,_| {
+            let l = live_mut(s);
+            let project = l.app.sessions[1].scope.project.clone();
+            l.app.services.checkouts.entry(project.clone()).or_default().worktrees = Some(serde_json::from_value(serde_json::json!({
+                "project":{"name":"Project","path":project},"storageDirectory":"/worktrees","branches":["main","feature"],"defaultBase":"main","worktrees":[]
+            })).unwrap());
+            crate::split::open_session(s,1,crate::split::SplitOrientation::Vertical);
+        });
+        advance(&mut rt, 0.2);
+        fill(&mut rt, "live-draft-1", "Parked with the old checkout");
+        click(&mut rt, "composer-branch");
+        click(&mut rt, "branch-base-feature");
+        fill(&mut rt, "worktree-branch", "work/example");
+        key(&mut rt, Key::Enter, Mods::default());
+        let req = live_mut(&mut rt.state)
+            .app
+            .commands()
+            .into_iter()
+            .find_map(|(r, c)| match c {
+                Command::Task(Task::CreateWorktree { base, branch, .. })
+                    if base == "feature" && branch == "work/example" =>
+                {
+                    Some(r)
+                }
+                _ => None,
+            })
+            .unwrap();
+        rt.update(|s,_| {
+            if leave {crate::split::focus_pane(s,crate::split::ActivePane::Primary);}
+            live_mut(s).apply(Event::Completed(req,Ok(Reply::Task(TaskReply::Worktree(serde_json::from_value(serde_json::json!({
+                "path":"/worktrees/example","project":{"path":"/worktrees/example","name":"Example"},"branch":"work/example","main":false,"available":true
+            })).unwrap())))));
+        });
+        let l = live(&rt.state);
+        assert_eq!(l.app.selected, Some(0));
+        assert_eq!(l.drafts[1].text, "Parked with the old checkout");
+        let target = crate::split::composer_target(l).unwrap();
+        if leave {
+            assert_eq!(target, 0);
+        } else {
+            assert_eq!(l.app.sessions[target].scope.project, "/worktrees/example");
+            assert!(l.panels.overlay().is_none());
+        }
+    }
+}
+
+#[test]
+fn adding_a_template_keeps_the_existing_prompt_as_its_arguments() {
+    use caelum_core::{
+        application::{Command, Event, Reply, Task, TaskReply},
+        templates::Template,
+    };
+    let mut rt = design_runtime("home", (800., 620.));
+    fill(&mut rt, "home-draft", "the checkout");
+    click(&mut rt, "composer-add");
+    click(&mut rt, "composer-templates");
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        let req = l
+            .app
+            .commands()
+            .into_iter()
+            .find(|(_, c)| matches!(c, Command::Task(Task::Templates { .. })))
+            .unwrap()
+            .0;
+        let t = Template::parse("review".into(), "Review $ARGUMENTS".into()).unwrap();
+        l.apply(Event::Completed(
+            req,
+            Ok(Reply::Task(TaskReply::Templates(vec![t]))),
+        ));
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "template-review");
+    assert_eq!(live(&rt.state).app.home.draft.text, "/review the checkout");
+    assert!(element(&rt, "home-draft").focused);
+    key(
+        &mut rt,
+        Key::Command('z'),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(live(&rt.state).home.editor.text, "the checkout");
+}

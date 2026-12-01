@@ -255,6 +255,7 @@ async fn a_prepared_environment_reports_create_scope_and_plan_denials_at_the_vm_
 
 fn agent_target() -> Target {
     Target {
+        opencode_runner: false,
         root: Some("/workspace/checkout".into()),
         required_base: None,
         machine: MachineId {

@@ -300,6 +300,13 @@ impl Panels {
     pub fn sync(&mut self, app: &Application) -> bool {
         let mut form_changed = self.worktree_mut().is_some_and(|form| form.sync(app));
         if self
+            .worktree()
+            .is_some_and(crate::worktree::Form::selected_home_checkout)
+        {
+            self.set_overlay(None);
+            form_changed = true;
+        }
+        if self
             .review_editor
             .as_ref()
             .is_some_and(|form| !form.owner.matches(self, app))

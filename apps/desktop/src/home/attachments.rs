@@ -21,7 +21,7 @@ pub(super) fn drop_files(s: &mut Workspace, paths: &[PathBuf]) {
     }
 }
 
-pub(super) fn choose_file(s: &mut Workspace, tx: &mut Tx) {
+pub(crate) fn choose_file(s: &mut Workspace, tx: &mut Tx) {
     if live(s)
         .app
         .home

@@ -53,7 +53,6 @@ fn company_search_and_connection_filters_keep_duplicate_model_identity() {
         Some("1 model")
     );
 
-    rt.update(|s, _| s.live.as_mut().unwrap().app.select(0));
     key(&mut rt, Key::Enter, Mods::default());
     let app = &rt.state.live.as_ref().unwrap().app;
     assert_eq!(
@@ -269,7 +268,6 @@ fn selecting_a_session_loads_its_model_effort_and_agent_controls() {
     advance(&mut rt, 0.2);
     assert!(rt.find("model-trigger").is_some());
     assert!(rt.find("effort-trigger").is_some());
-    assert!(rt.find("agent-trigger").is_some());
     click(&mut rt, "effort-trigger");
     key(&mut rt, Key::End, Mods::default());
     key(&mut rt, Key::Enter, Mods::default());
@@ -349,7 +347,7 @@ fn native_shortcuts_and_large_model_catalogue_keep_the_captured_owner() {
     assert_eq!(l.app.selected, Some(0));
     assert_eq!(
         l.app.sessions[1].options.model.as_deref(),
-        Some("model-159")
+        Some("model-000")
     );
     assert_eq!(l.drafts[1].text, "Preserve café and the caret");
     assert_ne!(
@@ -534,7 +532,7 @@ fn opencode_effort_default_controls_reset_sent_and_queued_prompts() {
                 key(&mut rt, Key::Enter, Mods::default());
             } else {
                 click(&mut rt, "effort-trigger");
-                click(&mut rt, "option0");
+                click(&mut rt, "effort-reset");
             }
             fill(
                 &mut rt,
@@ -621,7 +619,8 @@ fn settings_provider_and_composer_choices_apply_to_first_send() {
         Provider::Codex
     );
     fill(&mut rt, &draft, "Continue this draft");
-    click(&mut rt, "provider-trigger");
+    click(&mut rt, "model-trigger");
+    click(&mut rt, "model-tab-codex");
     click(&mut rt, "option0");
     assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(index));
     assert_eq!(
@@ -639,8 +638,9 @@ fn settings_provider_and_composer_choices_apply_to_first_send() {
         rt.state.live.as_ref().unwrap().drafts[0].text,
         "Keep this Codex draft"
     );
-    click(&mut rt, "provider-trigger");
-    click(&mut rt, "option1");
+    click(&mut rt, "model-trigger");
+    click(&mut rt, "model-tab-opencode");
+    click(&mut rt, "option0");
     assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(index));
     assert_eq!(
         rt.state.live.as_ref().unwrap().app.sessions[index]

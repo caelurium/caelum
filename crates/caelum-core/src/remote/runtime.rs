@@ -49,10 +49,12 @@ impl Backend {
         let backend = rt.as_ref().map_err(Clone::clone)?;
         backend.runtime.block_on(async {
             let mut closed = self.closed.subscribe();
-            let timeout = if matches!(op, Operation::Prepare(_, _, Some(_))) {
-                390
-            } else {
-                90
+            let timeout = match op {
+                Operation::Prepare(target, _, branch) => {
+                    (if branch.is_some() { 390 } else { 90 }) + (if target.opencode_runner { 240 } else { 0 })
+                }
+                Operation::MatchCheckout(_, target, _) if target.opencode_runner => 330,
+                _ => 90,
             };
             tokio::select! {
                 biased;

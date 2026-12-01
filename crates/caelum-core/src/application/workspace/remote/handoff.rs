@@ -73,20 +73,21 @@ impl VmHandoff {
 impl Workspace {
     pub fn handoff_blocker(&self, source: HandoffSource) -> Option<&'static str> {
         let Some(index) = source.session() else {
-            return (self.home.opening() || !self.home_project_available())
-                .then_some("Choose a project on Home to continue with its draft.");
+            return (self.home.draft.project.is_none()
+                || self.home.opening()
+                || !self.home_project_available())
+            .then_some("Choose a project on Home to continue with its draft.");
         };
         let Some(s) = self.sessions.get(index) else {
             return Some("The session is no longer available.");
         };
-        if (matches!(source, HandoffSource::Composer(_)) && self.selected != Some(index))
-            || (matches!(source, HandoffSource::Recent(_))
-                && self
-                    .home
-                    .draft
-                    .project
-                    .as_ref()
-                    .is_some_and(|p| self.group_path(p) != self.group_path(&s.scope.project)))
+        if (matches!(source, HandoffSource::Recent(_))
+            && self
+                .home
+                .draft
+                .project
+                .as_ref()
+                .is_some_and(|p| self.group_path(p) != self.group_path(&s.scope.project)))
             || crate::remote::native::checkout_id(&s.scope.project).is_some()
             || !self.project_is_open(&s.scope.project)
             || s.archived()

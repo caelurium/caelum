@@ -233,8 +233,16 @@ fn a_fresh_vm_session_parks_the_draft_and_only_starts_on_send() {
     click(&mut rt, "new-vm-session");
     let field = format!("remote-draft-{fresh}");
     fill(&mut rt, &field, "Independent task");
-    click(&mut rt, "vm-provider-trigger");
-    click(&mut rt, "option0");
+    click(&mut rt, "vm-model-trigger");
+    click(&mut rt, "model-tab-codex");
+    click(&mut rt, "vm-model-default");
+    assert!(
+        live_mut(&mut rt.state)
+            .app
+            .commands()
+            .iter()
+            .all(|(_, c)| matches!(c, Command::Remote(Operation::Models)))
+    );
     click(&mut rt, "vm-threads");
     click(&mut rt, "vm-thread-checkout-example");
     let c = &live(&rt.state).app.remote.saved.checkouts[id];
@@ -264,8 +272,8 @@ fn composer_tracks_the_exact_run_through_queue_tool_stream_stop_and_completion()
     let status = |rt: &Runtime<Workspace>| element(rt, "remote-turn-status").label.unwrap();
     assert_eq!(status(&rt), "Running cargo…");
     assert!(
-        element(&rt, "remote-destination")
-            .text
+        element(&rt, "composer-target")
+            .help
             .as_deref()
             .unwrap()
             .contains("dev-01")

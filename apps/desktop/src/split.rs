@@ -2,6 +2,7 @@
 
 mod view;
 
+pub(crate) use view::dock_composer;
 pub use view::{composer_target_bar, toolbar_heading, wrap_main};
 
 use rune::{Key, KeyEvent, Tx};
@@ -131,6 +132,12 @@ pub fn composer_target(l: &crate::live::Live) -> Option<usize> {
     }
 }
 
+pub(crate) fn stacked_composer(l: &crate::live::Live) -> bool {
+    l.split.orientation == SplitOrientation::Horizontal
+        && l.split.is_visible(l.window_width.get())
+        && composer_target(l).is_some()
+}
+
 /// Opens `index` in a split with the given `orientation`.
 /// If two sessions are already visible, the previous primary slides off-screen into the deck
 /// so it can be rotated back in later.
@@ -188,6 +195,29 @@ pub fn open_checkout(s: &mut Workspace, path: &str, orientation: SplitOrientatio
         index
     };
     open_session(s, index, orientation);
+}
+
+/// Choose a checkout for the focused composer, retaining the opposite pane and its editor.
+pub(crate) fn choose_checkout(s: &mut Workspace, path: &str) {
+    let l = live_mut(s);
+    let Some(index) = l.app.checkout_session_for_split(path) else {
+        return;
+    };
+    l.sync_editors();
+    let pane = if l.app.selected == Some(index) {
+        ActivePane::Primary
+    } else if l.split.visible_secondary() == Some(&SecondaryPane::Session(index)) {
+        ActivePane::Secondary
+    } else if l.split.active == ActivePane::Secondary {
+        l.split
+            .push_pane(SecondaryPane::Session(index), l.split.orientation);
+        ActivePane::Secondary
+    } else {
+        l.split.deck.retain(|p| p != &SecondaryPane::Session(index));
+        l.app.select(index);
+        ActivePane::Primary
+    };
+    focus_pane(s, pane);
 }
 
 pub fn open_review(s: &mut Workspace, project: String, url: String) {

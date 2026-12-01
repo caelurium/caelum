@@ -1,4 +1,5 @@
 //! Session-owned editor position and previews of the exact context attached to a draft.
+pub(crate) mod chrome;
 mod paste;
 
 pub(crate) use paste::attachment_symbol;
@@ -61,6 +62,7 @@ enum PreviewView {
 pub struct State {
     pub editors: Vec<Editor>,
     selected: Option<usize>,
+    menu: Option<chrome::Menu>,
 }
 
 pub fn editor(s: &Workspace, index: usize, input: El) -> El {
@@ -73,7 +75,9 @@ pub fn editor(s: &Workspace, index: usize, input: El) -> El {
     let support = rune::memo::window_layout(&format!("composer-context-{index}"))
         .map_or(0.0, |r| r[3].min(180.0));
 
-    let height = (pane - controls - support - 65.0 - (pane * 0.3).max(140.0)).clamp(100.0, 420.0);
+    let footer = rune::memo::window_layout("composer-bottom-rail").map_or(28., |r| r[3]);
+    let height =
+        (pane - controls - support - footer - 60.0 - (pane * 0.3).max(140.0)).clamp(56.0, 420.0);
     ui::composer_editor(input, 56.0, height).on_scroll_offset(move |at| {
         if restored {
             position.set(at);
@@ -111,8 +115,8 @@ pub fn open(s: &mut Workspace, index: usize, id: &str) {
 }
 
 pub fn sync(l: &mut crate::live::Live, tx: &mut Tx) -> bool {
-    let mut changed = false;
-    let selected = l.app.selected.filter(|&index| {
+    let mut changed = chrome::sync(l);
+    let selected = crate::split::composer_target(l).filter(|&index| {
         l.panels.screen == Screen::Conversation
             && l.commands.side_owner.is_none()
             && crate::questions::active(l, index).is_none()

@@ -49,6 +49,28 @@ GitHub access. When attaching to an existing VM, restore the missing checkout
 first, then click **Refresh checkout**. If it was previously verified, restore
 it at its saved path so the same sessions and files are reopened.
 
+## Prepare an OpenCode runner
+
+Choose **OpenCode** in **Create VM** to prepare a machine for OpenCode.
+After Boat prepares the checkout, Caelum connects with pinned-host-key SSH
+and checks the running service. It verifies the service PID and version, reads
+the session list, and checks the API for child sessions, permissions, moves,
+prompts, history and events. Setup does not send a model prompt.
+
+If no service is running, Caelum uses OpenCode **2.4.2** or installs the
+checksum-verified Linux x64 or arm64 release at
+`~/.local/lib/caelum/opencode/2.4.2/opencode` and starts its background
+service. The Rust core coordinates the installation, reads the service
+registration over SFTP and probes the API through the SSH tunnel. The release
+downloads directly to the VM. The bundled Boat CLI stays in place. Reopening the runner verifies
+the service again without downloading a compatible installation.
+
+If setup reports an incompatible live service, finish any active turns and
+stop that service on the VM, then choose **Refresh checkout**. This retries
+on the same machine. A ready runner confirms API compatibility; provider
+credentials and model access are configured on the VM. Desktop dispatch of
+swarm assignments is tracked in [#407](https://github.com/caelurium/caelum/issues/407).
+
 ## Open a VM session
 
 Click a VM in the sidebar to return to its session, or open **New session**
@@ -114,9 +136,9 @@ environments, or follow the size restriction in the error. See [Boat key scopes]
 
 ## Continue a local session on a VM
 
-Click the **server icon** beside **Context** in a local Codex or OpenCode composer.
-On **Home** it’s beside **Send**. The picker opens at the icon; on Home, choose the
-Home draft or a recent session. Finish any active local turn and queued prompts first.
+Click **Local → Remote VM…** beneath the composer. On Home, choose the draft
+or a recent session; in a conversation, the handoff uses that composer’s session.
+Finish any active local turn and queued prompts first.
 
 For a handoff, Caelum checks the session’s exact worktree (or Home’s chosen
 checkout). The dialog shows the published branch, or which branch **Create VM**
@@ -143,8 +165,8 @@ Managed conversations from earlier builds remain in **Sessions**.
 These conversations use [Boat’s integrated agent API](https://docs.boat.dev/platform-guide/agents.md)
 and keep their existing Boat conversation IDs and provider settings.
 
-**Before your first Send**, open **Boat default** beside **Codex** or **Pi**
-in the VM composer. Search [Boat’s model catalogue](https://docs.boat.dev/integrated-agents/harnesses-and-models.md#the-model-catalog)
+**Before your first Send**, open **Boat default** in the VM composer and select the
+**Codex** or **Pi** tab. Search [Boat’s model catalogue](https://docs.boat.dev/integrated-agents/harnesses-and-models.md#the-model-catalog)
 and choose a model your Boat credentials support. You can change your choice
 while drafting. Only **Send** starts the
 conversation, using the last choice you made.
@@ -152,17 +174,18 @@ conversation, using the last choice you made.
 ![Choosing a model with the first VM message still in the editor](design/previews/rune-dark-vm-first-model-small.png)
 
 Each VM chat remembers its choice. Between turns you can pick another model in
-the same conversation. Changing providers resets the model to **Boat default**.
-That option uses your Boat settings and works even when the catalogue can’t load.
+the same conversation. Browsing another tab doesn’t switch the chat until you
+choose a model or **Boat default**. The latter uses your Boat settings and works
+even when the catalogue can’t load.
 
-To change reasoning depth, choose a specific model, then open **Effort** beside
-it. The menu lists only the levels Boat advertises for that provider and model.
+To change reasoning depth, choose a specific model, then click the effort value
+beside its name. Each slider stop is a level Boat advertises for that model.
 For example, you can choose **High** before the first Send, then choose a lower
 level for a follow-up without leaving the conversation.
 
 ![Choosing High reasoning effort in a Codex VM draft](design/previews/rune-light-vm-first-effort-small.png)
 
-**Boat default** in the effort menu lets Boat choose the level. **None**, when
+**Reset to Boat default** lets Boat choose the level. **None**, when
 listed, explicitly requests no extra reasoning. Changing model or provider
 resets effort; switching away from a chat and back keeps its choice. The model
 setting **Boat default** leaves both decisions to your account. Models that
@@ -180,8 +203,8 @@ Only **Send** starts the new Boat conversation.
 
 ![A new session and an existing Boat conversation on the same machine in Sessions](design/previews/rune-light-vm-session-sidebar-small.png)
 
-To switch providers in an existing chat, finish the current turn, then choose
-**Codex** or **Pi** in the VM composer. The next **Send** uses that provider
+To switch providers in an existing chat, finish the current turn, then click the
+agent selector beside **+** and choose **Codex** or **Pi**. The next **Send** uses that provider
 in the same [Boat conversation](https://docs.boat.dev/integrated-agents/conversations.md#switch-harness-or-model-in-a-conversation).
 Your draft stays in the editor, and earlier replies keep their original provider labels.
 

@@ -6,71 +6,18 @@ use crate::{
 };
 use caelum_core::application::{HandoffPhase, HandoffSource};
 use rune::{El, ScrollSpec, col, row};
-use rune_kit::{ButtonVariant, IconButtonVariant, Kit, ScrollBar};
+use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
-pub(crate) fn button(s: &Workspace, k: &Kit, session: Option<usize>) -> El {
-    let l = live(s);
-    if let Some(id) = session
-        .and_then(|i| caelum_core::remote::native::checkout_id(&l.app.sessions[i].scope.project))
-    {
-        let id = id.to_owned();
-        let pinned = l
-            .app
-            .remote
-            .saved
-            .checkouts
-            .get(&id)
-            .and_then(|c| super::stats::pinned(s, k, &id, c));
-        let button = crate::quiet_button(&ui::SERVER, "Machine stats")
-            .expanded(l.panels.overlay() == Some(Screen::VmStats))
-            .on_press(move |s: &mut Workspace| super::popup::inspect_remote(live_mut(s), &id))
-            .build(k)
-            .size(32., 32.)
-            .key("continue-on-vm");
-        return row().center_y().gap(4.).child(button).children(pinned);
+pub(crate) fn open(s: &mut Workspace, session: Option<usize>) {
+    let l = live_mut(s);
+    if session.is_some_and(|i| super::popup::inspect_local(l, i)) {
+        return;
     }
-    let linked = session.and_then(|i| l.app.linked_vm(i));
-    let blocker = session
-        .filter(|_| linked.is_none())
-        .and_then(|i| l.app.handoff_blocker(HandoffSource::Composer(i)));
-    let label = linked.map_or_else(
-        || "Continue on VM…".to_owned(),
-        |link| {
-            format!(
-                "Machine stats · {}",
-                l.app.remote.saved.checkouts[&link.checkout].title()
-            )
-        },
-    );
-    crate::quiet_button(&ui::SERVER, &label)
-        .variant(if linked.is_some() {
-            IconButtonVariant::Ghost
-        } else {
-            IconButtonVariant::GhostMuted
-        })
-        .expanded(matches!(
-            l.panels.overlay(),
-            Some(Screen::VmHandoff | Screen::VmStats)
-        ))
-        .disabled(blocker.is_some())
-        .on_press(move |s: &mut Workspace| {
-            let l = live_mut(s);
-            if let Some(i) = session
-                && super::popup::inspect_local(l, i)
-            {
-                return;
-            }
-            l.app.dismiss_vm_handoff();
-            l.models = Default::default();
-            l.panels.set_overlay(Some(Screen::VmHandoff));
-            if let Some(i) = session {
-                begin(s, HandoffSource::Composer(i));
-            }
-        })
-        .build(k)
-        .size(32.0, 32.0)
-        .key("continue-on-vm")
-        .help(blocker.unwrap_or(&label))
+    l.app.dismiss_vm_handoff();
+    l.panels.set_overlay(Some(Screen::VmHandoff));
+    if let Some(i) = session {
+        begin(s, HandoffSource::Composer(i));
+    }
 }
 
 pub(super) fn begin(s: &mut Workspace, source: HandoffSource) {

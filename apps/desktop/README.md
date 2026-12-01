@@ -46,8 +46,9 @@ The animation respects Reduce Motion and stops requesting frames away from Home.
 Its colour map comes from the original artwork; see [the assets](assets/home/README.md)
 for regeneration.
 Its draft and attachments are saved independently of conversations. Choose a
-project/worktree, provider and model, then send to start a fresh session. Explicit
-project links still open their destination. Use `--design-fixture --scene home`
+project or worktree in the sidebar or launcher. The selector beside **+** changes
+the provider or agent; the model and effort sit beside **Send**. Sending starts a
+fresh session. Explicit project links still open their destination. Use `--design-fixture --scene home`
 (or `home-empty`, `home-draft`, `home-projects`) to preview the Home layouts.
 
 ## Offline development

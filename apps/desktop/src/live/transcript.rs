@@ -69,7 +69,7 @@ pub fn transcript_for(
     }
     let prefix = if split { "split" } else { "live" };
     let peaceful = live.app.preferences.peaceful_mode;
-    let clearance = crate::composer::clearance();
+    let clearance = transcript_clearance(live);
     let mut version = DefaultHasher::new();
     index.hash(&mut version);
     peaceful.hash(&mut version);
@@ -709,7 +709,15 @@ pub(super) fn timeline_row(
                 .child(super::approval_rules::actions(live, prompt, k)),
         );
     }
-    content.pb(12.0 + crate::composer::clearance())
+    content.pb(12.0 + transcript_clearance(live))
+}
+
+fn transcript_clearance(l: &super::Live) -> f32 {
+    if crate::split::stacked_composer(l) {
+        0.
+    } else {
+        crate::composer::clearance()
+    }
 }
 
 fn dismissible_notice(

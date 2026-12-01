@@ -13,6 +13,16 @@ pub fn setup(s: &mut Workspace, wake: Waker) {
 }
 
 impl Live {
+    pub(crate) fn schedule(&self) {
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+    }
+
+    pub(crate) fn waker(&self) -> Option<Waker> {
+        self.wake.clone()
+    }
+
     pub(crate) fn start(&mut self, store: Store, wake: Waker) {
         match store.lock() {
             Ok(lock) => self.store_lock = Some(lock),

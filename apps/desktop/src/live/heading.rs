@@ -10,28 +10,37 @@ pub(crate) fn heading(s: &Workspace, k: &Kit) -> El {
     {
         return session_heading(s, k, index, false);
     }
-    let project = s
-        .live
-        .as_ref()
-        .and_then(|l| match l.panels.screen {
-            Screen::Remote => l
-                .app
-                .remote
-                .saved
-                .selected
-                .as_ref()
-                .and_then(|id| l.app.remote.saved.checkouts.get(id))
-                .and_then(|c| c.source.repository.rsplit('/').next()),
-            Screen::Home | Screen::Overview => None,
-            _ => l
-                .app
-                .active_project
-                .as_ref()
-                .map(|path| l.app.checkout_directory(path))
-                .and_then(|path| std::path::Path::new(path).file_name())
-                .and_then(|name| name.to_str()),
-        })
-        .unwrap_or("caelum");
+    let project =
+        s.live
+            .as_ref()
+            .and_then(|l| match l.panels.screen {
+                Screen::Remote => l
+                    .app
+                    .remote
+                    .saved
+                    .selected
+                    .as_ref()
+                    .and_then(|id| l.app.remote.saved.checkouts.get(id))
+                    .and_then(|c| c.source.repository.rsplit('/').next()),
+                Screen::Home => Some(l.app.home.draft.project.as_deref().map_or(
+                    "General",
+                    |path| {
+                        l.app.native_checkout(path).map_or_else(
+                            || checkouts::project_name(&l.app, path),
+                            |vm| vm.source.repository.as_str(),
+                        )
+                    },
+                )),
+                Screen::Overview => None,
+                _ => l
+                    .app
+                    .active_project
+                    .as_ref()
+                    .map(|path| l.app.checkout_directory(path))
+                    .and_then(|path| std::path::Path::new(path).file_name())
+                    .and_then(|name| name.to_str()),
+            })
+            .unwrap_or("caelum");
     base.child(
         ui::caption(project, k)
             .max_w(160.0)

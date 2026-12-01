@@ -2,22 +2,42 @@
 use crate::context::EditMenu;
 use crate::{
     Workspace,
-    live::{live, live_mut},
+    live::{Live, live, live_mut},
     panels::Screen,
     select::Select,
     ui,
 };
-use caelum_core::application::{Provider, Task, Workspace as Application};
+use caelum_core::application::{
+    Event, Provider, Reply, Task, TaskReply, Workspace as Application, WorktreeDestination,
+};
 use rune::{El, Key, TextEdit, col, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar, SelectAppearance};
 
 pub struct Form {
     project: String,
     provider: Provider,
+    destination: Destination,
     branch: TextEdit,
     search: TextEdit,
     menu: bool,
     phase: Phase,
+}
+
+#[derive(Clone, Copy)]
+enum Destination {
+    Session,
+    Secondary(usize),
+    Home(u64),
+}
+
+impl Destination {
+    fn navigation(l: &Live) -> Self {
+        if l.panels.screen == Screen::Home {
+            Self::Home(l.app.home.generation())
+        } else {
+            Self::Session
+        }
+    }
 }
 
 enum Phase {
@@ -26,7 +46,7 @@ enum Phase {
         base: String,
         failure: Option<String>,
     },
-    Submitted(Create),
+    Submitted(u64, Create),
     Created {
         base: String,
     },
@@ -58,7 +78,7 @@ pub struct RenameForm {
 impl Form {
     pub fn sync(&mut self, app: &Application) -> bool {
         match &self.phase {
-            Phase::Submitted(create) if !app.services.busy(&create.task(&self.project)) => {
+            Phase::Submitted(_, create) if !app.services.busy(&create.task(&self.project)) => {
                 self.phase = match app.services.error(&create.task(&self.project)) {
                     Some(error) => Phase::Editing {
                         base: create.base.clone(),
@@ -106,23 +126,54 @@ impl Form {
     fn base(&self) -> Option<&str> {
         match &self.phase {
             Phase::Editing { base, .. } | Phase::Created { base } => Some(base),
-            Phase::Submitted(create) => Some(&create.base),
+            Phase::Submitted(_, create) => Some(&create.base),
             Phase::Loading => None,
         }
     }
 }
 
 pub fn open(s: &mut Workspace, project: String, provider: Provider) {
+    start(s, project, provider, None, Destination::navigation(live(s)))
+}
+
+pub(crate) fn open_from(
+    s: &mut Workspace,
+    project: String,
+    provider: Provider,
+    base: Option<&str>,
+) {
+    let l = live(s);
+    let destination = if l.panels.screen == Screen::Conversation
+        && let Some(i) = crate::split::composer_target(l).filter(|i| Some(*i) != l.app.selected)
+    {
+        Destination::Secondary(i)
+    } else {
+        Destination::navigation(l)
+    };
+    start(s, project, provider, base, destination);
+}
+
+fn start(
+    s: &mut Workspace,
+    project: String,
+    provider: Provider,
+    base: Option<&str>,
+    destination: Destination,
+) {
     let l = live_mut(s);
     let mut form = Form {
         project: project.clone(),
         provider,
+        destination,
         branch: TextEdit::new(""),
         search: TextEdit::new(""),
         menu: false,
         phase: Phase::Loading,
     };
     form.sync(&l.app);
+    if let (Some(selected), Phase::Editing { base, .. }) = (base, &mut form.phase) {
+        *base = selected.into();
+    }
     l.app.refresh_project_config(&project);
     l.app.task(Task::Worktrees {
         project,
@@ -251,9 +302,64 @@ fn submit(s: &mut Workspace) {
     if form.branch.text.trim().is_empty() || l.app.services.busy(&task) {
         return;
     }
-    l.app.launch_worktree(task, form.provider);
-    form.phase = Phase::Submitted(create);
-    l.panels.screen = Screen::Conversation;
+    let destination = match form.destination {
+        Destination::Home(g) => WorktreeDestination::Home(g),
+        Destination::Secondary(_) => WorktreeDestination::Background(form.provider),
+        Destination::Session => WorktreeDestination::Session(form.provider),
+    };
+    let Some(request) = l.app.create_worktree(task, destination) else {
+        return;
+    };
+    form.phase = Phase::Submitted(request, create);
+    if !matches!(form.destination, Destination::Home(_)) {
+        l.panels.screen = Screen::Conversation;
+    }
+}
+
+impl Form {
+    pub(super) fn selected_home_checkout(&self) -> bool {
+        matches!(self.destination, Destination::Home(_))
+            && matches!(self.phase, Phase::Created { .. })
+    }
+}
+
+pub(super) struct NewSecondary {
+    index: usize,
+    path: String,
+}
+
+impl NewSecondary {
+    pub(super) fn capture(l: &crate::live::Live, event: &Event) -> Option<Self> {
+        let Event::Completed(id, Ok(Reply::Task(TaskReply::Worktree(tree)))) = event else {
+            return None;
+        };
+        let form = l.panels.worktree()?;
+        let (Destination::Secondary(owner), Phase::Submitted(request, _)) =
+            (form.destination, &form.phase)
+        else {
+            return None;
+        };
+        (*id == *request && crate::split::composer_target(l) == Some(owner)).then(|| Self {
+            index: l.app.sessions.len(),
+            path: tree.project.path.clone(),
+        })
+    }
+
+    pub(super) fn reveal(self, l: &mut crate::live::Live) {
+        if l.app
+            .sessions
+            .get(self.index)
+            .is_some_and(|s| s.scope.project == self.path)
+        {
+            l.split.push_pane(
+                crate::split::SecondaryPane::Session(self.index),
+                l.split.orientation,
+            );
+            l.app.focus_project_context(&self.path);
+            l.panels.set_overlay(None);
+            l.focus();
+        }
+    }
 }
 
 pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
@@ -262,7 +368,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         return col();
     };
     let task = form.create(&l.app).map(|create| create.task(&form.project));
-    let busy = matches!(form.phase, Phase::Submitted(_))
+    let busy = matches!(form.phase, Phase::Submitted(..))
         || task.as_ref().is_some_and(|task| l.app.services.busy(task));
     let editable = task.is_some() && !busy;
     let refresh = Task::Worktrees {

@@ -330,6 +330,11 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 crate::composer::preview_view(preview, s, k),
             )
         }
+        Screen::Launcher if crate::home::is_home(s) => (
+            "Choose a destination",
+            "Use a local checkout for this draft, or start a VM session.",
+            launcher(s, k),
+        ),
         Screen::Launcher => (
             "New session",
             "Choose a local checkout or run Codex or Pi on a VM.",

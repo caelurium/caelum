@@ -7,7 +7,6 @@ mod launcher;
 pub(crate) mod native;
 mod picker;
 mod popup;
-mod provider;
 mod scene;
 mod setup;
 mod sidebar;
@@ -26,11 +25,12 @@ pub(crate) use conversation::{draft_editor, draft_editor_mut, send as send_draft
 pub(crate) use create::button as create_button;
 pub(crate) use create::height as create_height;
 pub(crate) use create::view as create_view;
-pub(crate) use handoff::button as handoff_button;
+pub(crate) use handoff::open as handoff;
 pub(crate) use launcher::group as launcher_group;
 pub(crate) use picker::{open, picker};
 pub(crate) use popup::Inspection;
 pub(crate) use popup::clear as close_popup;
+pub(crate) use popup::inspect_remote as inspect_machine;
 pub(crate) use popup::view as popup;
 pub(crate) use scene::scene;
 pub(crate) use sidebar::{finish_removals, removal, request_removal, section as sidebar};
@@ -56,7 +56,6 @@ pub(crate) struct State {
     restored: bool,
     editors: std::collections::HashMap<String, conversation::Editors>,
     mounted: Option<(String, setup::Dock)>,
-    menu: Option<provider::Menu>,
     review: changes::Panel,
     checked_deadlines: std::collections::HashSet<(caelum_core::remote::MachineId, i64)>,
 }
@@ -67,6 +66,11 @@ fn machine_dot_color(state: &str, k: &Kit) -> rune::Color {
         "creating" | "starting" | "cloning" | "resuming" | "stopping" => k.c.warning.icon,
         _ => k.c.icon_muted,
     }
+}
+
+pub(crate) fn pinned_for_project(s: &Workspace, k: &Kit, project: &str) -> Option<El> {
+    let id = caelum_core::remote::native::checkout_id(project)?;
+    stats::pinned(s, k, id, live(s).app.remote.saved.checkouts.get(id)?)
 }
 
 pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {

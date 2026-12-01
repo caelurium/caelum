@@ -79,6 +79,38 @@ fn complete(rt: &mut Runtime<Workspace>, r: u64, result: Result<Outcome, String>
 }
 
 #[test]
+fn starring_in_a_different_boat_tab_persists_without_switching_the_thread() {
+    let mut rt = fresh();
+    click(&mut rt, "vm-model-trigger");
+    let req = requested(&mut rt);
+    complete(&mut rt, req, Ok(Outcome::Models(catalogue())));
+    click(&mut rt, "model-tab-codex");
+    fill(&mut rt, "vm-model-search", "codex-only");
+    click(&mut rt, "model-favorite-0");
+    key(&mut rt, Key::Escape, Mods::default());
+    let app = &live(&rt.state).app;
+    assert_eq!(
+        app.remote.saved.checkouts[VM].thread.provider,
+        VmProvider::Pi
+    );
+    let saved = serde_json::to_vec(&app.snapshot().remote).unwrap();
+    let mut restored = caelum_core::application::Workspace::default();
+    restored.remote.saved = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(
+        restored.vm_favorite_models(VM, VmProvider::Codex).unwrap(),
+        ["codex-only"]
+    );
+    assert!(restored.vm_favorite_models(VM, VmProvider::Pi).is_none());
+    assert!(
+        app.preferences
+            .favorite_models
+            .values()
+            .flatten()
+            .all(|id| id != "codex-only")
+    );
+}
+
+#[test]
 fn choosing_a_then_b_only_submits_the_last_model_on_the_first_send() {
     for use_default in [false, true] {
         let mut rt = fresh();
@@ -86,7 +118,7 @@ fn choosing_a_then_b_only_submits_the_last_model_on_the_first_send() {
         let req = requested(&mut rt);
         complete(&mut rt, req, Ok(Outcome::Models(catalogue())));
         assert!(rt.find("vm-model-item-codex-only").is_none());
-        assert!(rt.find("vm-model-item-route:b").is_none());
+        assert!(rt.find("vm-model-item-other:59").is_none());
         click(&mut rt, "vm-model-item-route:a");
         assert_eq!(
             live(&rt.state).app.remote.saved.checkouts[VM]
@@ -100,7 +132,7 @@ fn choosing_a_then_b_only_submits_the_last_model_on_the_first_send() {
         assert!(rt.find("vm-model-item-route:a").is_none());
         key(&mut rt, Key::Enter, Mods::default());
         advance(&mut rt, 0.1);
-        assert!(rt.find("vm-model-menu").is_none());
+        assert!(rt.find("model-popover").is_none());
         if use_default {
             click(&mut rt, "vm-model-trigger");
             click(&mut rt, "vm-model-refresh");
@@ -144,9 +176,10 @@ fn a_late_catalogue_does_not_change_a_draft_and_parked_models_stay_with_their_th
     click(&mut rt, "vm-model-refresh");
     let retry = requested(&mut rt);
     key(&mut rt, Key::Escape, Mods::default());
-    click(&mut rt, "vm-provider-trigger");
-    click(&mut rt, "option0"); // Codex
-    click(&mut rt, "vm-model-trigger"); // reuse the one public request
+    click(&mut rt, "vm-model-trigger");
+    click(&mut rt, "model-tab-codex");
+    click(&mut rt, "vm-model-default");
+    click(&mut rt, "vm-model-trigger");
     assert!(live_mut(&mut rt.state).app.commands().is_empty());
     complete(&mut rt, retry, Ok(Outcome::Models(catalogue())));
     assert!(rt.find("vm-model-item-route:b").is_none());
@@ -156,7 +189,8 @@ fn a_late_catalogue_does_not_change_a_draft_and_parked_models_stay_with_their_th
     assert!(!app.set_vm_model(VM, &owner, VmProvider::Codex, Some("route:b")));
     click(&mut rt, "vm-model-item-codex-only");
     click(&mut rt, "vm-effort-trigger");
-    click(&mut rt, "option3");
+    click(&mut rt, "effort-stop-high");
+    key(&mut rt, Key::Escape, Mods::default());
     assert_eq!(
         live(&rt.state).app.remote.saved.checkouts[VM].thread.draft,
         DRAFT
@@ -177,9 +211,10 @@ fn a_late_catalogue_does_not_change_a_draft_and_parked_models_stay_with_their_th
         ("", Some("codex-only"))
     );
     assert_eq!(t.effort.as_deref(), Some("high"));
-    click(&mut rt, "vm-provider-trigger");
-    click(&mut rt, "option1");
+    click(&mut rt, "agent-trigger");
+    click(&mut rt, "agent-provider-pi");
     let thread = &live(&rt.state).app.remote.saved.checkouts[VM].thread;
+    assert_eq!(thread.provider, VmProvider::Pi);
     assert!(thread.model.is_none() && thread.effort.is_none());
     assert!(live_mut(&mut rt.state).app.commands().is_empty());
 }

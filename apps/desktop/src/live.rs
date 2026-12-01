@@ -16,7 +16,6 @@ mod sidebar;
 mod transcript;
 
 pub use composer::composer;
-pub use composer::open_effort;
 pub(crate) use heading::heading;
 pub(crate) use heading::session_heading;
 pub(crate) use menus::archive_disabled;
@@ -183,7 +182,7 @@ impl Live {
     pub fn new_session(&mut self) {
         self.schedule();
         self.reveal_new_session();
-        let Some(project) = self.app.active_project.clone() else {
+        let Some(project) = crate::checkouts::navigation_path(self).map(str::to_owned) else {
             self.panels
                 .set_overlay(Some(crate::panels::Screen::Launcher));
             return;
@@ -327,11 +326,15 @@ impl Live {
         ) {
             self.app.remote.picker = None;
         }
+        let secondary = crate::worktree::NewSecondary::capture(self, &event);
         self.app.apply(event);
         if self.panels.screen == crate::panels::Screen::Swarm {
             crate::swarm::sync(self);
         }
         self.sync_editors();
+        if let Some(pane) = secondary {
+            pane.reveal(self);
+        }
         if self.panels.overlay() == Some(crate::panels::Screen::Fork)
             && self.app.fork_picker().is_none()
         {
@@ -644,6 +647,7 @@ impl Live {
             changed = true;
         }
         changed |= crate::composer::sync(self, tx);
+        changed |= crate::models::sync(self);
         self.panels.remember(&mut self.app);
         changed |= self.panels.sync(&self.app);
         if let Some((key, review)) = self
@@ -717,15 +721,6 @@ impl Live {
                 .task(caelum_core::application::Task::InstalledProviders);
         }
     }
-
-    pub(crate) fn schedule(&self) {
-        if let Some(wake) = &self.wake {
-            wake();
-        }
-    }
-    pub(crate) fn waker(&self) -> Option<Waker> {
-        self.wake.clone()
-    }
 }
 
 pub(crate) fn live(s: &Workspace) -> &Live {
@@ -738,7 +733,11 @@ pub(crate) fn live_mut(s: &mut Workspace) -> &mut Live {
     live
 }
 
-pub fn open_project(_: &mut Workspace, tx: &mut Tx) {
+pub fn open_project(s: &mut Workspace, tx: &mut Tx) {
+    if crate::home::is_home(s) {
+        crate::home::open_project(s, tx);
+        return;
+    }
     tx.open_folder(
         FileDialogOptions {
             title: "Open a project".into(),

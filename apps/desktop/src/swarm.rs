@@ -13,7 +13,7 @@ use crate::{
     ui,
 };
 use caelum_core::application::{
-    Provider, Scope,
+    Provider,
     swarm::{Model, Setup},
 };
 use rune::{El, Icon, Key, KeyEvent, TextEdit, TextStyle, col, icon, row, text};
@@ -93,6 +93,14 @@ impl Default for State {
 }
 
 impl State {
+    pub(crate) fn accepts_model(&self, owner: usize, target: ModelTarget) -> bool {
+        self.owner == Some(owner)
+            && match target {
+                ModelTarget::Selected => !self.creating && !self.selection.is_empty(),
+                _ => self.creating,
+            }
+    }
+
     pub(crate) fn shows_turn(&self, child: usize) -> bool {
         self.tab == Tab::Workers && self.visible_turns.borrow().contains(&child)
     }
@@ -110,20 +118,11 @@ impl State {
 }
 
 pub(crate) fn set_model(
-    s: &mut Workspace,
+    l: &mut crate::live::Live,
     owner: usize,
-    scope: &Scope,
     target: ModelTarget,
     model: Model,
 ) {
-    let l = live_mut(s);
-    if l.panels.screen != Screen::Swarm
-        || l.swarm.owner != Some(owner)
-        || l.app.selected != Some(owner)
-        || &l.app.sessions[owner].scope != scope
-    {
-        return;
-    }
     match target {
         ModelTarget::Default => l.swarm.setup.default_model = model,
         ModelTarget::Explorers => l.swarm.setup.explorer_model = model,

@@ -89,6 +89,9 @@ pub enum Phase {
 pub struct Checkout {
     pub source: Source,
     pub phase: Phase,
+    /// Opt-in at creation. A legacy managed OpenCode chat is not a runner.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opencode_runner: bool,
     #[serde(default)]
     pub lifetime: super::Lifetime,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,6 +116,12 @@ pub struct ProviderDefaults {
 }
 
 impl Checkout {
+    pub fn shows_runner_setup(&self) -> bool {
+        self.opencode_runner
+            && self.thread.provider == super::VmProvider::OpenCode
+            && self.thread.is_placeholder()
+    }
+
     pub fn native_target(&self) -> Option<super::native::NativeTarget> {
         let target = super::native::NativeTarget {
             machine: self.machine()?.key.clone(),
@@ -153,6 +162,7 @@ impl Checkout {
     }
     pub fn target(&self) -> Option<Target> {
         Some(Target {
+            opencode_runner: self.opencode_runner,
             machine: self.machine()?.key.clone(),
             repository: self.source.repository.clone(),
             root: self.root.clone(),
@@ -177,6 +187,7 @@ impl Checkout {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
+    pub opencode_runner: bool,
     pub machine: MachineId,
     pub repository: String,
     pub root: Option<String>,
