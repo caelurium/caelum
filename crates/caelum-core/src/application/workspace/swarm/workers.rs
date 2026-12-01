@@ -119,6 +119,10 @@ impl Workspace {
         let WorkerState::Child { turn: previous, .. } = &mut w.state else {
             return;
         };
+        // Moving a fresh child into its worktree also emits an execution success.
+        if *previous == Turn::Assigned && turn == Turn::Complete && report.is_none() {
+            return;
+        }
         if let Some(report) = report {
             w.report = report;
         }

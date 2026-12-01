@@ -341,10 +341,11 @@ fn assignment_absent(
     let empty = page["data"].as_array().is_some_and(|items| {
         items.len() < 12
             && items.iter().all(|m| {
-                matches!(
-                    m["type"].as_str(),
-                    Some("location-switched" | "model-switched" | "agent-switched")
-                )
+                m["type"] == "idle" && m["outcome"] == "succeeded"
+                    || matches!(
+                        m["type"].as_str(),
+                        Some("location-switched" | "model-switched" | "agent-switched")
+                    )
             })
     });
     if !empty || !page["cursor"]["next"].is_null() {

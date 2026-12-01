@@ -118,14 +118,24 @@ fn fifty_scoped_children_keep_their_assignments_and_the_lead_draft() {
         let child = app.swarm_child(0, slot).unwrap();
         assert_eq!(app.swarm_lead(child), Some((0, slot)));
         let key = app.sessions[child].key().unwrap();
-        app.apply(Event::OpenCode(caelum_protocol::OpenCodeEvent {
+        let mut event = caelum_protocol::OpenCodeEvent {
             project_path: key.scope.project,
-            event_type: "session.execution.started".into(),
+            event_type: "session.execution.succeeded".into(),
             data: serde_json::json!({"sessionID":key.id}),
             location: None,
             id: None,
             created: None,
-        }));
+        };
+        app.apply(Event::OpenCode(event.clone()));
+        assert!(matches!(
+            app.sessions[0].swarm.run.as_ref().unwrap().workers[slot].state,
+            WorkerState::Child {
+                turn: Turn::Assigned,
+                ..
+            }
+        ));
+        event.event_type = "session.step.started".into();
+        app.apply(Event::OpenCode(event));
     }
     let run = app.sessions[0].swarm.run.as_ref().unwrap();
     assert_eq!(
