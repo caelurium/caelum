@@ -160,14 +160,9 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         context,
         k,
     );
-    let usage = row()
-        .center_y()
-        .gap(4.)
-        .children(crate::remote::pinned_for_project(
-            s,
-            k,
-            &session.scope.project,
-        ))
-        .child(crate::panels::context_meter(s, k, index, wide, true));
-    chrome::dock(s, k, card, Some(padding), Some(usage), layers)
+    let pinned = crate::remote::pinned_for_project(s, k, &session.scope.project);
+    let meter = crate::panels::context_pill(s, k, index, wide);
+    let usage = (pinned.is_some() || meter.is_some())
+        .then(|| row().center_y().gap(5.).children(pinned).children(meter));
+    chrome::dock(s, k, card, Some(padding), usage, layers)
 }

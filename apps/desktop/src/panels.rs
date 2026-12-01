@@ -19,6 +19,7 @@ pub(crate) use appearance::appearance_settings;
 use changes::changes;
 pub use changes::select_change;
 pub use context_breakdown::context_meter;
+pub use context_breakdown::context_pill;
 pub use context_breakdown::context_popover;
 use files::files;
 use files::find_next;

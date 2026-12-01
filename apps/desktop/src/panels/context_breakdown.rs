@@ -12,7 +12,17 @@ use crate::{Workspace, ui};
 
 const CONTEXT_MENU: &str = "context-breakdown";
 
-pub fn context_meter(s: &Workspace, k: &Kit, index: usize, wide: bool, interactive: bool) -> El {
+struct MeterState {
+    percent: Option<f64>,
+    level: ContextLevel,
+    reported: bool,
+    empty: bool,
+    summary: String,
+    compact_label: Option<String>,
+    details: String,
+}
+
+fn meter_state(s: &Workspace, index: usize) -> MeterState {
     let l = live(s);
     let session = &l.app.sessions[index];
     let usage = &session.conversation;
@@ -28,6 +38,11 @@ pub fn context_meter(s: &Workspace, k: &Kit, index: usize, wide: bool, interacti
         (_, Some(n)) => format!("Context {}", compact_tokens(n)),
         _ => "Context —".into(),
     };
+    let compact_label = match (percent, usage.used_tokens) {
+        (Some(p), _) => Some(format!("{p:.0}%")),
+        (_, Some(n)) => Some(compact_tokens(n)),
+        _ => None,
+    };
     let details = match usage.used_tokens {
         Some(n) => format!(
             "Context window\n{}{} tokens\n{}\nClick to inspect breakdown and manage context.",
@@ -42,20 +57,85 @@ pub fn context_meter(s: &Workspace, k: &Kit, index: usize, wide: bool, interacti
         None => "Context usage has not been reported yet.\nClick to inspect estimated transcript breakdown."
             .into(),
     };
-    let reported = usage.used_tokens.is_some();
+    MeterState {
+        percent,
+        level,
+        reported: usage.used_tokens.is_some(),
+        empty: usage.entries.is_empty(),
+        summary,
+        compact_label,
+        details,
+    }
+}
+
+pub fn context_pill(s: &Workspace, k: &Kit, index: usize, wide: bool) -> Option<El> {
+    let l = live(s);
+    let state = meter_state(s, index);
+    let open = l.menu == Some((CONTEXT_MENU, index));
+    if !state.reported && state.empty && state.level == ContextLevel::Normal && !open {
+        return None;
+    }
+    let (fill, border, fg) = pill_colors(state.level, open, k);
+    let show_label = wide && (state.reported || state.level != ContextLevel::Normal);
+    let ring = ProgressCircle::new(state.percent.unwrap_or(0.0).min(100.0) as f32 / 100.0)
+        .label("Context usage")
+        .build(k)
+        .opacity(if state.reported { 1.0 } else { 0.85 });
+    let pill = if show_label && let Some(label) = &state.compact_label {
+        row()
+            .h(28.0)
+            .px(8.0)
+            .gap(5.0)
+            .center_y()
+            .radius(14.0)
+            .fill(fill)
+            .border(1.0, border)
+            .child(ring)
+            .child(text(label).font(k.ty.small_medium).color(fg))
+    } else {
+        row()
+            .size(28.0, 28.0)
+            .center_y()
+            .justify_center()
+            .radius(14.0)
+            .fill(fill)
+            .border(1.0, border)
+            .child(ring)
+    };
+    Some(
+        k.interactive(pill)
+            .key("context-usage")
+            .role("button")
+            .label(state.summary)
+            .description(&state.details)
+            .help(state.details)
+            .expanded(open)
+            .focusable(true)
+            .focus_ring(1.5, 0.0, k.c.border_focus)
+            .on_press(move |s: &mut Workspace| {
+                let l = live_mut(s);
+                let next = Some((CONTEXT_MENU, index));
+                l.menu = if l.menu == next { None } else { next };
+            }),
+    )
+}
+
+pub fn context_meter(s: &Workspace, k: &Kit, index: usize, wide: bool, interactive: bool) -> El {
+    let l = live(s);
+    let state = meter_state(s, index);
     let open = interactive && l.menu == Some((CONTEXT_MENU, index));
-    let (fill, border, fg) = meter_colors(level, open, k);
+    let (fill, border, fg) = meter_colors(state.level, open, k);
 
     let mut meter = row().gap(5.0).center_y().child(
-        ProgressCircle::new(percent.unwrap_or(0.0).min(100.0) as f32 / 100.0)
+        ProgressCircle::new(state.percent.unwrap_or(0.0).min(100.0) as f32 / 100.0)
             .label("Context usage")
             .build(k)
-            .opacity(if reported { 1.0 } else { 0.55 }),
+            .opacity(if state.reported { 1.0 } else { 0.55 }),
     );
-    if wide && (reported || level != ContextLevel::Normal) {
+    if wide && (state.reported || state.level != ContextLevel::Normal) {
         meter = meter.child(
-            text(&summary)
-                .font(if level == ContextLevel::Normal {
+            text(&state.summary)
+                .font(if state.level == ContextLevel::Normal {
                     k.ty.small
                 } else {
                     k.ty.small_medium
@@ -67,13 +147,13 @@ pub fn context_meter(s: &Workspace, k: &Kit, index: usize, wide: bool, interacti
     if !interactive {
         return meter
             .key("context-usage")
-            .label(summary)
-            .description(&details)
-            .help(details)
+            .label(state.summary)
+            .description(&state.details)
+            .help(state.details)
             .focusable(true);
     }
 
-    let highlighted = level != ContextLevel::Normal || open;
+    let highlighted = state.level != ContextLevel::Normal || open;
     let pad_x = if highlighted { 5.0 } else { 2.0 };
     let border_w = if highlighted { 1.0 } else { 0.0 };
     k.interactive(
@@ -86,9 +166,9 @@ pub fn context_meter(s: &Workspace, k: &Kit, index: usize, wide: bool, interacti
     )
     .key("context-usage")
     .role("button")
-    .label(summary)
-    .description(&details)
-    .help(details)
+    .label(state.summary)
+    .description(&state.details)
+    .help(state.details)
     .expanded(open)
     .focusable(true)
     .focus_ring(1.5, 0.0, k.c.border_focus)
@@ -342,19 +422,12 @@ fn category_row(share: &ContextCategoryShare, k: &Kit) -> El {
 }
 
 fn largest_items_section(index: usize, items: &[ContextItem], k: &Kit) -> El {
-    let mut section = col().w_full().px(4.0).gap(4.0).child(
-        row()
-            .w_full()
-            .px(4.0)
-            .center_y()
-            .justify_between()
-            .gap(8.0)
-            .child(
-                text("Largest items")
-                    .font(k.ty.small_medium)
-                    .color(k.c.text_base),
-            )
-            .child(ui::caption("Click to jump", k)),
+    let mut section = col().w_full().px(4.0).gap(2.0).child(
+        row().w_full().px(6.0).pb(2.0).center_y().child(
+            text("Largest items")
+                .font(k.ty.small_medium)
+                .color(k.c.text_base),
+        ),
     );
 
     for item in items {
@@ -369,7 +442,7 @@ fn largest_items_section(index: usize, items: &[ContextItem], k: &Kit) -> El {
                 row()
                     .w_full()
                     .px(6.0)
-                    .py(4.0)
+                    .py(5.0)
                     .gap(8.0)
                     .center_y()
                     .radius(6.0)
@@ -555,6 +628,23 @@ fn percent_badge(breakdown: &ContextBreakdown, k: &Kit) -> Option<El> {
             .radius(4.0)
             .fill(bg),
     )
+}
+
+fn pill_colors(level: ContextLevel, open: bool, k: &Kit) -> (Color, Color, Color) {
+    match level {
+        ContextLevel::Critical => (
+            k.alpha(k.c.danger.fg, 0.12),
+            k.alpha(k.c.danger.fg, 0.28),
+            k.c.danger.fg,
+        ),
+        ContextLevel::Warning => (
+            k.alpha(k.c.warning.fg, 0.12),
+            k.alpha(k.c.warning.fg, 0.28),
+            k.c.warning.fg,
+        ),
+        ContextLevel::Normal if open => (k.c.hover, k.c.border_strong, k.c.text_base),
+        ContextLevel::Normal => (k.c.layer_01, k.c.border_base, k.c.text_base),
+    }
 }
 
 fn meter_colors(level: ContextLevel, open: bool, k: &Kit) -> (Color, Color, Color) {

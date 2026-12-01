@@ -124,10 +124,20 @@ pub(super) fn branches(s: &Workspace, owner: &Draft) -> Vec<Item> {
     if vm.is_none()
         && let Some(listing) = l.app.services.worktrees(root)
     {
+        let mut shown_branches = Vec::new();
         for tree in &listing.worktrees {
             let path = tree.project.path.clone();
+            let current = tree.project.path == project;
+            let switchable = tree.available
+                && tree.prunable.is_none()
+                && l.app.projects.iter().any(|p| p.path == path);
+            if !switchable && !current {
+                continue;
+            }
+            if let Some(branch) = tree.branch.as_deref() {
+                shown_branches.push(branch);
+            }
             let owned = owner.clone();
-            let enabled = tree.available && l.app.projects.iter().any(|p| p.path == path);
             items.push(
                 Item::new(
                     format!("branch-checkout-{path}"),
@@ -135,16 +145,12 @@ pub(super) fn branches(s: &Workspace, owner: &Draft) -> Vec<Item> {
                     path.clone(),
                     move |s, _| navigate(s, &owned, &path),
                 )
-                .current(tree.project.path == project)
-                .enabled(enabled),
+                .current(current)
+                .enabled(switchable),
             );
         }
         for base in &listing.branches {
-            if listing
-                .worktrees
-                .iter()
-                .any(|t| t.branch.as_ref() == Some(base))
-            {
+            if shown_branches.iter().any(|b| *b == base) {
                 continue;
             }
             let root = root.to_owned();

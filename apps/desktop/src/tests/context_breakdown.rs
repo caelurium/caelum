@@ -69,3 +69,30 @@ fn context_meter_opens_breakdown_popover_jumps_to_item_and_starts_fresh_with_sum
             .contains("Continue from the previous session summary")
     );
 }
+
+#[test]
+fn empty_session_hides_unreported_context_pill() {
+    let mut rt = design_runtime("composer-empty", (1280.0, 900.0));
+    rt.update(|s, _| {
+        let session = &mut s.live.as_mut().unwrap().app.sessions[0];
+        session.conversation.entries.clear();
+        session.conversation.used_tokens = None;
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find("context-usage").is_none());
+
+    rt.update(|s, _| {
+        s.live.as_mut().unwrap().app.sessions[0]
+            .conversation
+            .entries
+            .push(Entry::new(
+                "msg-1".into(),
+                EntryKind::User,
+                "Hello".into(),
+                true,
+            ));
+    });
+    advance(&mut rt, 0.2);
+    let pill = element(&rt, "context-usage");
+    assert!((pill.rect[3] - 28.0).abs() <= 0.5);
+}

@@ -312,7 +312,7 @@ impl Workspace {
                     listing
                         .worktrees
                         .iter()
-                        .any(|t| t.project.path == path && t.available)
+                        .any(|t| t.project.path == path && t.available && t.prunable.is_none())
                 })
     }
 

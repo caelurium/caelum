@@ -203,12 +203,13 @@ impl Conversation {
             raw_attachments = raw_attachments.saturating_add(est.attachments);
             let total = est.total();
             if total > 0 {
+                let (title, preview) = item_labels(entry);
                 items.push(ContextItem {
                     entry_id: entry.id.clone(),
                     kind: entry.kind(),
                     category: est.primary_category(entry.kind()),
-                    title: item_title(entry),
-                    preview: item_preview(entry),
+                    title,
+                    preview,
                     estimated_tokens: total,
                 });
             }
@@ -468,45 +469,43 @@ fn scale_buckets(raw: [u64; 4], target: u64) -> [u64; 4] {
     scaled
 }
 
-fn item_title(entry: &Entry) -> String {
-    match entry.kind() {
-        EntryKind::User => "User prompt".into(),
-        EntryKind::Assistant => "Assistant reply".into(),
-        EntryKind::Reasoning => "Reasoning".into(),
-        EntryKind::Compaction => "Compaction summary".into(),
-        EntryKind::Tool => {
-            if entry.name.trim().is_empty() {
-                "Tool call".into()
-            } else {
-                entry.name.clone()
-            }
-        }
-        EntryKind::Status => "Status".into(),
-    }
-}
-
-fn item_preview(entry: &Entry) -> String {
+fn item_labels(entry: &Entry) -> (String, String) {
     match entry.kind() {
         EntryKind::User => {
             let (prompt, files) = crate::application::split_context(&entry.text);
-            let snippet = single_line_excerpt(prompt.trim(), 56);
-            if snippet.is_empty() && !files.is_empty() {
+            let snippet = single_line_excerpt(prompt.trim(), 64);
+            let preview = if snippet.is_empty() && !files.is_empty() {
                 format!("{} attached file(s)", files.len())
             } else if snippet.is_empty() && !entry.media.is_empty() {
                 format!("{} image(s)", entry.media.len())
             } else {
                 snippet
-            }
+            };
+            ("User prompt".into(), preview)
         }
+        EntryKind::Assistant => (
+            "Assistant reply".into(),
+            single_line_excerpt(entry.text.trim(), 64),
+        ),
+        EntryKind::Reasoning => (
+            "Reasoning".into(),
+            single_line_excerpt(entry.text.trim(), 64),
+        ),
+        EntryKind::Compaction => (
+            "Compaction summary".into(),
+            single_line_excerpt(entry.text.trim(), 64),
+        ),
         EntryKind::Tool => {
-            let input_hint = single_line_excerpt(entry.input.trim(), 56);
-            if !input_hint.is_empty() {
-                input_hint
+            let tool = crate::application::presentation::Tool::from_entry(entry, 0);
+            let summary = single_line_excerpt(tool.summary.trim(), 64);
+            let preview = if !summary.is_empty() {
+                summary
             } else {
-                single_line_excerpt(entry.output.trim(), 56)
-            }
+                single_line_excerpt(entry.output.trim(), 64)
+            };
+            (tool.name, preview)
         }
-        _ => single_line_excerpt(entry.text.trim(), 56),
+        EntryKind::Status => ("Status".into(), single_line_excerpt(entry.text.trim(), 64)),
     }
 }
 

@@ -51,8 +51,11 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
             let branch = element(&rt, "composer-branch").rect;
             let target = element(&rt, "composer-target").rect;
             let usage = element(&rt, "context-usage").rect;
-            assert!((branch[0] + branch[2] - target[0]).abs() <= 6.);
+            assert!((branch[0] - bottom[0] - 4.).abs() <= 1.);
+            assert!(branch[0] + branch[2] < target[0]);
             assert!((target[0] + target[2] - usage[0]).abs() <= 6.);
+            assert!((usage[0] + usage[2] - (bottom[0] + bottom[2] - 4.)).abs() <= 1.);
+            assert!((usage[3] - 28.).abs() <= 0.5);
             let model = element(&rt, "model-trigger").rect;
             let effort = element(&rt, "effort-trigger").rect;
             assert!(
