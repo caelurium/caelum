@@ -110,10 +110,13 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
         .workers
         .iter()
         .zip(l.app.swarm_children(i))
-        .map(|(w, child)| {
+        .enumerate()
+        .map(|(slot, (w, child))| {
             let (mut g, mut label) = state(
                 w,
-                child.is_some_and(|j| l.app.needs_input(&l.app.sessions[j])),
+                !matches!(r.phase, Phase::Stopped { .. })
+                    && !r.worker_retired(slot)
+                    && child.is_some_and(|j| l.app.needs_input(&l.app.sessions[j])),
             );
             if w.state == WorkerState::Queued
                 && w.role == caelum_core::application::swarm::Role::Write
@@ -137,7 +140,6 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
         Phase::Verifying { .. } => "Verifying runners",
         Phase::Paused { .. } => "Scheduling paused",
         Phase::Failed(_) => "Launch failed",
-        Phase::Stopped { .. } if r.active() => "Stopping",
         Phase::Stopped { .. } => "Stopped",
         Phase::Ready { .. } if r.active() => "Live run",
         Phase::Ready { .. } => "Run finished",
@@ -400,7 +402,7 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
             .key("swarm-reconnect"),
         );
     }
-    if !recovery.is_empty() {
+    if !recovery.is_empty() && !matches!(r.phase, Phase::Stopped { .. }) {
         head = head.child(row().w_full().flex_wrap().gap(6.0).children(recovery));
     }
     let mut tabs = row().center_y().gap(2.0);

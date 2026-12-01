@@ -89,7 +89,7 @@ pub struct Live {
     pub session_menu: Option<usize>,
     pub attach_menu: Option<usize>,
     pub(crate) approval_menu: Option<caelum_core::application::SessionKey>,
-    delete_confirmation: Option<usize>,
+    delete_confirmation: Option<menus::Removal>,
     pub shell_panel: Option<crate::shells::Panel>,
     pub(crate) collapsed_shells: HashSet<usize>,
     pub focus_key: Option<String>,
@@ -237,34 +237,6 @@ impl Live {
             self.panels.screen = crate::panels::Screen::Conversation;
             self.focus();
         }
-    }
-
-    pub(crate) fn request_delete_session(&mut self, index: usize) {
-        if self.app.sessions.get(index).is_some_and(|session| {
-            session.archived() && !session.forgotten() && !archive_disabled(self, index)
-        }) {
-            self.menu = None;
-            self.session_menu = None;
-            self.delete_confirmation = Some(index);
-        }
-    }
-
-    pub(crate) fn confirm_delete_session(&mut self, index: usize) {
-        if self.delete_confirmation.take() == Some(index) {
-            let selected = self.app.selected;
-            self.app.delete_archived_session(index);
-            self.sync_editors();
-            if self.app.selected != selected {
-                self.panels.archived = false;
-                self.panels.screen = crate::panels::Screen::Conversation;
-                self.focus();
-            }
-        }
-    }
-
-    pub(crate) fn cancel_delete_session(&mut self) {
-        self.delete_confirmation = None;
-        self.focus();
     }
 
     pub(crate) fn close_project(&mut self, project: &str) {

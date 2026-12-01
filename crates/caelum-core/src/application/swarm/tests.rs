@@ -1,4 +1,5 @@
 use super::*;
+mod lifecycle;
 mod live;
 mod pool;
 mod reports;

@@ -388,9 +388,18 @@ pub enum Delivery {
     Sending,
     Unconfirmed,
     Delivered,
+    NotDelivered,
 }
 
 impl Handoff {
+    pub(super) fn stop(&mut self) {
+        if self.delivery == Delivery::Pending {
+            self.delivery = Delivery::NotDelivered;
+        } else {
+            self.detach();
+        }
+    }
+
     pub(crate) fn detach(&mut self) {
         if self.delivery == Delivery::Sending {
             self.delivery = Delivery::Unconfirmed;

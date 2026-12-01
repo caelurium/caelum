@@ -26,9 +26,18 @@ impl Workspace {
         if self.approvals.is_empty() && self.questions.is_empty() {
             return 0;
         }
+        let Some(run) = self
+            .sessions
+            .get(lead)
+            .and_then(|s| s.swarm.run.as_ref())
+            .filter(|r| !matches!(r.phase, Phase::Stopped { .. }))
+        else {
+            return 0;
+        };
         self.swarm_children(lead)
             .into_iter()
-            .flatten()
+            .enumerate()
+            .filter_map(|(slot, child)| child.filter(|_| !run.worker_retired(slot)))
             .filter(|&child| self.needs_input(&self.sessions[child]))
             .count()
     }
@@ -100,6 +109,15 @@ impl Workspace {
         let Some((lead, slot)) = self.swarm_lead(child) else {
             return;
         };
+        let run = self.sessions[lead].swarm.run.as_ref().unwrap();
+        let stopped = matches!(run.phase, Phase::Stopped { .. });
+        if run.worker_retired(slot)
+            || stopped
+                && (run.workers[slot].state.settled()
+                    || !matches!(turn, Turn::Complete | Turn::Interrupted | Turn::Failed(_)))
+        {
+            return;
+        }
         let s = &self.sessions[child];
         let report = (turn == Turn::Complete)
             .then(|| {
@@ -142,6 +160,9 @@ impl Workspace {
                 Turn::Unconfirmed => "Awaiting reconnection".into(),
             },
         );
+        if stopped {
+            return;
+        }
         if turn == Turn::Complete {
             self.collect_handoffs(lead, slot);
         }
@@ -185,7 +206,7 @@ impl Workspace {
         let Some(run) = self.sessions.get(lead).and_then(|s| s.swarm.run.as_ref()) else {
             return;
         };
-        if matches!(run.phase, Phase::Failed(_)) {
+        if matches!(run.phase, Phase::Failed(_) | Phase::Stopped { .. }) {
             return;
         }
         let reconnect: Vec<_> = run
@@ -323,7 +344,7 @@ impl Workspace {
         let Some(run) = self.sessions.get(lead).and_then(|s| s.swarm.run.as_ref()) else {
             return false;
         };
-        if !matches!(run.phase, Phase::Ready { .. }) {
+        if !matches!(run.phase, Phase::Ready { .. }) || run.worker_retired(slot) {
             return false;
         }
         let Some(w) = run.workers.get(slot) else {
@@ -376,49 +397,14 @@ impl Workspace {
         }
     }
 
-    pub fn stop_swarm(&mut self, i: usize) {
-        if !self.sessions.get(i).is_some_and(Session::swarm_active) {
-            return;
-        }
-        let run = self.sessions[i].run_mut();
-        run.phase = Phase::Stopped {
-            base: run.base().map(str::to_owned),
-        };
-        for w in &mut run.workers {
-            if matches!(w.state, WorkerState::Queued | WorkerState::Preparing) {
-                w.state = WorkerState::Stopped;
-            }
-        }
-        run.record(
-            None,
-            "Stopped scheduling and requested interruption of active workers",
-        );
-        self.discard_unscheduled_swarm_work(i);
-        let children = self.swarm_children(i);
-        for child in children.into_iter().flatten() {
-            if self.sessions[child].working() {
-                self.cancel(child);
-            } else if let Some(key) = self.sessions[child].key() {
-                let slot = self.swarm_lead(child).map(|(_, n)| n);
-                if slot.is_some_and(|n| {
-                    !self.sessions[i].swarm.run.as_ref().unwrap().workers[n]
-                        .state
-                        .settled()
-                }) {
-                    self.stop_provider(child, key);
-                }
-            }
-        }
-    }
-
-    fn discard_unscheduled_swarm_work(&mut self, lead: usize) {
+    pub(super) fn discard_unscheduled_swarm_work(&mut self, lead: usize) {
         let id = &self.sessions[lead].swarm.run.as_ref().unwrap().id;
         let setup: std::collections::HashSet<_> = self
             .pending
             .iter()
             .filter_map(|(&n, req)| {
                 matches!(req, Pending::Swarm(r) if r.index == lead && &r.id == id
-                && matches!(r.step, Step::Lead | Step::Plan | Step::Confirm(_) | Step::Verify(_) | Step::Handoff(_,false) | Step::Worker(_)))
+                && !matches!(r.step, Step::Review))
                 .then_some(n)
             })
             .collect();
@@ -447,6 +433,7 @@ impl Workspace {
         self.durable_outgoing.retain(&mut keep);
         self.persistence.retain_saving_commands(keep);
         for n in removed {
+            self.remote.native_requests.remove(&n);
             if let Some(Pending::Send(i)) = self.pending.remove(&n) {
                 self.sessions[i].discard_swarm_assignment(n);
                 self.swarm_turn(i, Turn::Interrupted);

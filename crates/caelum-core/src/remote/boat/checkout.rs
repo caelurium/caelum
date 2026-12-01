@@ -246,17 +246,34 @@ impl Boat {
     }
 
     pub(super) async fn inspect(&self, key: &MachineId) -> Result<Sandbox, String> {
+        self.find_machine(key)
+            .await?
+            .ok_or_else(|| "Boat could not find this VM.".into())
+    }
+
+    pub(in crate::remote) async fn machine_status(
+        &self,
+        key: &MachineId,
+    ) -> Result<Outcome, String> {
+        Ok(self.find_machine(key).await?.map_or_else(
+            || Outcome::Missing(key.clone()),
+            |s| Outcome::Machine(self.machine(s)),
+        ))
+    }
+
+    async fn find_machine(&self, key: &MachineId) -> Result<Option<Sandbox>, String> {
         self.owns(key)?;
-        let sandbox = self
-            .client
-            .get_sandbox(&key.id)
-            .await
-            .map_err(|e| Step::InspectMachine.error(e))?
-            .sandbox;
+        let sandbox = match self.client.get_sandbox(&key.id).await {
+            Ok(response) => response.sandbox,
+            Err(boat_sdk::Error::Api { status, .. }) if matches!(status.as_u16(), 404 | 410) => {
+                return Ok(None)
+            }
+            Err(e) => return Err(Step::InspectMachine.error(e)),
+        };
         if sandbox.id != key.id {
             return Err("Boat returned a different machine".into());
         }
-        Ok(sandbox)
+        Ok(Some(sandbox))
     }
 
     pub(super) async fn prepare_checkout(
@@ -265,11 +282,10 @@ impl Boat {
         base: &str,
         branch: Option<&str>,
     ) -> Result<Outcome, String> {
-        let sandbox = self.inspect(&target.machine).await?;
-        if matches!(
-            sandbox.state.as_str(),
-            "archived" | "stopped" | "error" | "failed" | "cancelled"
-        ) {
+        let Some(sandbox) = self.find_machine(&target.machine).await? else {
+            return Ok(Outcome::Missing(target.machine.clone()));
+        };
+        if Machine::unavailable_state(&sandbox.state) {
             return Ok(Outcome::Machine(self.machine(sandbox)));
         }
         if matches!(

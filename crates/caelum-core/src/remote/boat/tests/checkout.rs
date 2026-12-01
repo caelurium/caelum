@@ -97,6 +97,36 @@ exec git "$@"
 }
 
 #[tokio::test]
+async fn only_a_missing_machine_response_retires_a_runner() {
+    let (server, boat) = fixture().await;
+    let target = Target {
+        machine: MachineId {
+            account: boat.account.clone(),
+            host: Host::Boat,
+            id: "vm-1".into(),
+        },
+        repository: "example/project".into(),
+        root: None,
+        required_base: None,
+        opencode_runner: true,
+    };
+    for status in [403, 404, 410] {
+        let _reply = Mock::given(method("GET"))
+            .and(path("/sandboxes/vm-1"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({"ok":false})))
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        let result = boat.prepare(&target, "main", None).await;
+        if status == 403 {
+            assert!(result.unwrap_err().contains("403"));
+        } else {
+            assert!(matches!(result, Ok(Outcome::Missing(key)) if key == target.machine));
+        }
+    }
+}
+
+#[tokio::test]
 async fn only_new_vm_setup_fills_a_missing_checkout_and_retry_uses_the_verified_directory() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("vm");

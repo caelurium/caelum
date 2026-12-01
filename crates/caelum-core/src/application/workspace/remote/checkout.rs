@@ -353,6 +353,22 @@ impl Workspace {
         }
     }
 
+    pub(in crate::application::workspace) fn check_runner_status(&mut self, id: &str) {
+        if matches!(self.remote.jobs.get(id), Some(Job::Wait(_))) {
+            return;
+        }
+        if let Some(key) = self
+            .remote
+            .saved
+            .checkouts
+            .get(id)
+            .and_then(Checkout::machine)
+            .map(|m| m.key.clone())
+        {
+            self.checkout_request(id, Operation::InspectMachine(key));
+        }
+    }
+
     fn checkout_request(&mut self, id: &str, op: Operation) {
         if matches!(
             self.remote.jobs.get(id),
@@ -381,6 +397,9 @@ impl Workspace {
             }
         }
         let lane = match &op {
+            Operation::InspectMachine(_) => {
+                Lane::RunnerStatus(id.into(), self.remote.jobs.remove(id))
+            }
             Operation::MatchCheckout(project, ..) => {
                 Lane::MatchCheckout(id.into(), project.clone())
             }
@@ -430,17 +449,29 @@ impl Workspace {
                 self.follow_remote(id);
             }
             Ok(Outcome::Machine(machine)) if valid(&machine) => {
-                let terminal = matches!(
-                    machine.state.as_str(),
-                    "archived" | "stopped" | "error" | "failed" | "cancelled"
-                );
+                let terminal = machine.unavailable();
                 c.phase = Phase::Prepare {
                     machine,
                     new_branch,
                 };
-                if !terminal {
+                if terminal {
+                    self.runner_unavailable(id);
+                } else {
                     self.refresh_remote(id);
                 }
+            }
+            Ok(Outcome::Missing(key)) if c.machine().is_some_and(|m| m.key == key) => {
+                let mut machine = c.machine().unwrap().clone();
+                machine.state = "missing".into();
+                c.phase = Phase::Prepare {
+                    machine,
+                    new_branch,
+                };
+                self.remote.jobs.insert(
+                    id.into(),
+                    Job::Failed("Boat could not find this VM.".into()),
+                );
+                self.runner_unavailable(id);
             }
             Ok(Outcome::Waiting(machine)) if valid(&machine) => {
                 c.phase = Phase::Prepare {
@@ -461,6 +492,16 @@ impl Workspace {
                             .unwrap_or_else(|| "Unexpected machine response".into()),
                     ),
                 );
+            }
+        }
+    }
+
+    pub(super) fn runner_unavailable(&mut self, id: &str) {
+        if self.remote.saved.checkouts[id].opencode_runner {
+            self.reconcile_swarm_hosts();
+            let project = crate::remote::native::project_key(&format!("{id}/opencode"));
+            for event in self.native_connection_lost(&project) {
+                self.apply(event);
             }
         }
     }

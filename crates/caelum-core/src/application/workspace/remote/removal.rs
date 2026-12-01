@@ -90,6 +90,7 @@ impl Workspace {
         let Some(checkout) = self.remote.saved.checkouts.remove(id) else {
             return;
         };
+        self.reconcile_swarm_hosts();
         let selected_inline = self
             .active_project
             .as_deref()

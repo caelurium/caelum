@@ -21,6 +21,7 @@ enum Blocked {
     Removed,
     Account,
     Stopped,
+    Unavailable,
 }
 
 impl Blocked {
@@ -29,6 +30,7 @@ impl Blocked {
             Self::Removed => "VM checkout removed.",
             Self::Account => "Connect the Boat account that owns this session in Settings.",
             Self::Stopped => "VM stopped. Your draft is saved.",
+            Self::Unavailable => "VM unavailable. Your draft is saved.",
         }
     }
 }
@@ -52,6 +54,9 @@ fn unavailable(app: &caelum_core::application::Workspace, id: &str) -> Option<Bl
         .is_some_and(|m| matches!(m.state.as_str(), "stopped" | "archived" | "archiving"))
     {
         return Some(Blocked::Stopped);
+    }
+    if c.machine().is_some_and(|m| m.unavailable()) {
+        return Some(Blocked::Unavailable);
     }
     None
 }

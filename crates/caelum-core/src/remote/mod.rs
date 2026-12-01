@@ -76,6 +76,26 @@ pub struct Machine {
     pub auto_stop_unix: Option<i64>,
 }
 
+impl Machine {
+    pub fn unavailable(&self) -> bool {
+        Self::unavailable_state(&self.state)
+    }
+
+    fn unavailable_state(state: &str) -> bool {
+        matches!(
+            state,
+            "archived"
+                | "stopped"
+                | "error"
+                | "failed"
+                | "cancelled"
+                | "terminated"
+                | "deleted"
+                | "missing"
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inventory {
     pub account: String,
@@ -106,6 +126,7 @@ pub enum Operation {
     Create(Source, Plan),
     Prepare(Target, String, Option<String>),
     Power(MachineId, bool),
+    InspectMachine(MachineId),
     Delete(MachineId),
     Lifetime(MachineId, Lifetime),
     Prompt(Target, Prompt),
@@ -124,6 +145,7 @@ pub enum Outcome {
     Models(ModelLists),
     Disconnected,
     Deleted(MachineId),
+    Missing(MachineId),
     Source(Source),
     Machine(Machine),
     Waiting(Machine),

@@ -186,6 +186,7 @@ impl Workspace {
         if self.sessions[index].forgotten() {
             return;
         }
+        let children = self.swarm_children(index);
         let selected = self.selected == Some(index);
         if let Some(owner) = self.sessions[index].key() {
             self.revoke_approval_rules(&owner, None);
@@ -194,7 +195,9 @@ impl Workspace {
         let session = &mut self.sessions[index];
         session.archive_status = Status::Forgotten;
         session.cancel_history_read();
-        session.submission = Default::default();
+        if !session.swarm_worker() || !session.stopping() {
+            session.submission = Default::default();
+        }
         session.native_command = None;
         session.error = None;
         self.remembered.retain(|_, remembered| *remembered != index);
@@ -205,6 +208,9 @@ impl Workspace {
             if notice.replacement == Some(index) {
                 notice.replacement = None;
             }
+        }
+        for child in children.into_iter().flatten() {
+            self.forget_deleted_session(child);
         }
         if selected {
             self.select_archive_replacement(index);
@@ -296,6 +302,7 @@ impl Workspace {
             .enumerate()
             .filter(|(candidate, session)| {
                 *candidate != index
+                    && !session.swarm_worker()
                     && !session.archived()
                     && !session.forgotten()
                     && !session.archiving()

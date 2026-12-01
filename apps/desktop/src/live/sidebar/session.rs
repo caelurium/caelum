@@ -144,12 +144,12 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
                 .key(format!("session-actions-{index}"))
                 .group_opacity(if action_visible { 1.0 } else { 0.0 }, 1.0),
         );
-    if !super::super::archive_disabled(l, index) {
+    if app.can_remove_offline_swarm(index) || !super::super::archive_disabled(l, index) {
         bottom = bottom.child(
             quiet_button(&glyphs::CLOSE, "Close")
                 .on_press(move |s: &mut Workspace| {
                     let l = super::live_mut(s);
-                    if l.app.sessions[index].archived() {
+                    if l.app.sessions[index].archived() || l.app.can_remove_offline_swarm(index) {
                         l.request_delete_session(index);
                     } else {
                         l.archive(index, true);

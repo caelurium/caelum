@@ -351,6 +351,10 @@ impl Workspace {
                                 session
                             })
                             .collect();
+                        self.reconcile_swarm_hosts();
+                        if !self.active_swarm_hosts().is_empty() {
+                            self.list_machines();
+                        }
                         for (i, s) in self
                             .sessions
                             .iter()

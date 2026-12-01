@@ -1,6 +1,6 @@
 use super::*;
 
-fn setup(app: &mut Workspace) -> Setup {
+pub(super) fn setup(app: &mut Workspace) -> Setup {
     for node in ["alpha", "beta"] {
         let c=serde_json::from_value(serde_json::json!({
             "source":{"project":app.sessions[0].scope.project,"account":"example","repository":"example/project","base":"main"},

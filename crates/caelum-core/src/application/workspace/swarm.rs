@@ -8,6 +8,7 @@ use crate::application::{
 use caelum_protocol::{ProjectInfo, SessionOrigin};
 use std::sync::Arc;
 
+mod lifecycle;
 mod pool;
 mod workers;
 
@@ -91,6 +92,7 @@ impl Workspace {
         }
         let mut run = Run {
             paused_runners: Default::default(),
+            retired_runners: Default::default(),
             handoffs: Vec::new(),
             id: uuid::Uuid::new_v4().simple().to_string(),
             started,
@@ -142,20 +144,21 @@ impl Workspace {
     }
 
     pub(super) fn dispatch_swarm(&mut self, index: usize) {
-        let rate_limited = self
-            .swarm_children(index)
-            .into_iter()
-            .flatten()
-            .any(|c| self.sessions[c].conversation.retrying());
-        if rate_limited {
-            return;
-        }
         let s = &self.sessions[index];
         let Some(lead) = s.key() else { return };
         let run = s.swarm.run.as_ref().unwrap();
         let Phase::Ready { base, reader } = &run.phase else {
             return;
         };
+        let rate_limited = self
+            .swarm_children(index)
+            .into_iter()
+            .enumerate()
+            .filter_map(|(slot, child)| child.filter(|_| !run.worker_retired(slot)))
+            .any(|c| self.sessions[c].conversation.retrying());
+        if rate_limited {
+            return;
+        }
         let active = run
             .workers
             .iter()
@@ -358,6 +361,12 @@ impl Workspace {
                     ),
                 };
             }
+            return;
+        }
+        if matches!(
+            session.swarm.run.as_ref().unwrap().phase,
+            Phase::Stopped { .. }
+        ) {
             return;
         }
         match req.step {

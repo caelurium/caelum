@@ -26,6 +26,7 @@ pub(super) enum Lane {
     Handoff,
     ConfirmHandoff(Box<(crate::remote::Source, handoff::VmDestination)>),
     Checkout(String),
+    RunnerStatus(String, Option<crate::remote::Job>),
     MatchCheckout(String, String),
     Delete(String, crate::remote::MachineId),
     Feed(String),
@@ -90,6 +91,21 @@ impl Workspace {
             Lane::Lifetime(id, lifetime) => self.complete_lifetime(&id, request, lifetime, result),
             Lane::Interrupt(id, run) => self.complete_interrupt(&id, request, &run, result),
             Lane::Checkout(id) => self.complete_checkout(&id, request, result),
+            Lane::RunnerStatus(id, prior) => {
+                if matches!(self.remote.jobs.get(&id), Some(crate::remote::Job::Busy(r)) if *r == request)
+                {
+                    if matches!(&result, Ok(Outcome::Machine(m)) if m.unavailable())
+                        || matches!(result, Ok(Outcome::Missing(_)))
+                    {
+                        self.complete_checkout(&id, request, result);
+                    } else {
+                        self.remote.jobs.remove(&id);
+                        if let Some(job) = prior {
+                            self.remote.jobs.insert(id, job);
+                        }
+                    }
+                }
+            }
             Lane::MatchCheckout(id, project) => {
                 if matches!(self.remote.jobs.get(&id), Some(crate::remote::Job::Busy(active)) if *active==request)
                     && self.remote.branch_checks.get(&id) == Some(&project)
@@ -115,6 +131,7 @@ impl Workspace {
                         inventory
                             .machines
                             .retain(|m| !self.remote.deleted_during_inventory.contains(&m.key));
+                        self.verify_swarm_inventory(&inventory);
                         self.remote.inventory = Some(inventory);
                         if self.remote.picker.is_none() {
                             if let Some(h) = self.vm_handoff() {

@@ -75,16 +75,18 @@ impl Workspace {
             }
         };
         if !self.remote.jobs.contains_key(id) {
-            if matches!(
-                sample.machine.state.as_str(),
-                "archived" | "archiving" | "stopped" | "error" | "cancelled"
-            ) {
+            if sample.machine.unavailable() || sample.machine.state == "archiving" {
+                let terminal = sample.machine.unavailable();
                 c.phase = Phase::Prepare {
                     machine: sample.machine,
                     new_branch: None,
                 };
                 self.remote.monitor = Monitor::Off;
-                self.refresh_remote(id);
+                if terminal {
+                    self.runner_unavailable(id);
+                } else {
+                    self.refresh_remote(id);
+                }
                 return;
             }
             if let Phase::Ready { machine, .. } = &mut c.phase {

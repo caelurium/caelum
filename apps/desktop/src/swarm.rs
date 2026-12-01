@@ -366,7 +366,7 @@ pub(crate) fn open(s: &mut Workspace, lead: usize) {
         pool::warm_provisioning(l, lead);
         l.schedule();
     } else {
-        l.app.reconnect_swarm(lead);
+        l.app.reopen_swarm(lead);
         sync(l);
     }
     s.inspector.set_open(false);

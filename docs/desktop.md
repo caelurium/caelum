@@ -193,8 +193,15 @@ When the run settles, **Send findings to lead** asks for a summary in lead chat.
 Reopening the board reconnects known workers by their OpenCode IDs. After a
 restart, use **Resume queued assignments** to continue provisioning. Reconnection
 does not resend accepted prompts. If OpenCode confirms a worker never received
-its assignment, the board offers **Retry**. **Stop swarm** stops scheduling and interrupts
-active workers. Actual concurrency depends on the selected model service.
+its assignment, the board offers **Retry**. **Stop swarm** ends the run immediately
+and requests interruption of reachable workers. A disconnected worker’s outcome
+stays **Unconfirmed**. If Boat confirms a runner has stopped or disappeared, its
+assignments stop; workers on other VMs can finish. Losing the lead VM or the last
+runner ends the run.
+
+You can archive a stopped swarm and delete it from the archive. If the lead VM
+is offline, choose **Remove from this device…** in the session menu to remove the
+local swarm and its drafts. This keeps any history still on the VMs.
 
 ## Drafts, queues and requests
 

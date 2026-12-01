@@ -94,6 +94,7 @@ pub(super) fn view(
             w.role,
             l.swarm.selection.contains(&slot),
             matches!(r.phase, Phase::Ready { .. })
+                && !r.worker_retired(slot)
                 && matches!(
                     w.state,
                     WorkerState::Failed(_)

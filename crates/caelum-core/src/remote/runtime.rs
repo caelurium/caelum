@@ -112,6 +112,9 @@ impl Backend {
                 .stats(key)
                 .await
                 .map(Outcome::Stats),
+            Operation::InspectMachine(key) => {
+                Self::connected(connection).await?.machine_status(key).await
+            }
             Operation::Git(target, action) => Self::connected(connection)
                 .await?
                 .git(target, action)

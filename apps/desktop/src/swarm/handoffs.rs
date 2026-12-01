@@ -55,6 +55,7 @@ pub(super) fn view(i: usize, run: &Run, k: &Kit) -> El {
                     Delivery::Sending => ("Sending", kit.c.text_accent),
                     Delivery::Unconfirmed => ("Unconfirmed", kit.c.warning.fg),
                     Delivery::Delivered => ("Delivered", kit.c.success.fg),
+                    Delivery::NotDelivered => ("Not delivered", kit.c.text_muted),
                 };
                 let route = format!(
                     "{} #{:02} → {} #{:02}",

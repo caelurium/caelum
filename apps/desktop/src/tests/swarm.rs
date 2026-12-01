@@ -62,6 +62,44 @@ fn swarm_worker_inspection_keeps_the_orchestrator_as_the_chat_recipient() {
 }
 
 #[test]
+fn an_offline_swarm_can_be_stopped_and_removed_from_the_sidebar() {
+    let mut rt = live_runtime();
+    rt.update(|s, _| {
+        swarm::scene(s, Scene::Board);
+        let l = crate::live::live_mut(s);
+        let runner = l.app.sessions[0].swarm.run.as_ref().unwrap().setup.pool[0]
+            .project
+            .clone();
+        l.app.sessions[0].scope.project.clone_from(&runner);
+        l.app.select(0);
+        let events = l.app.native_connection_lost(&runner);
+        l.apply_events(events);
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "swarm-stop");
+    assert!(rt.find("swarm-stop").is_none());
+    assert!(rt.find("swarm-reconnect").is_none());
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    click(&mut rt, "session-actions-0");
+    click(&mut rt, "delete-session");
+    assert!(
+        element(&rt, "delete-session-description")
+            .text
+            .as_deref()
+            .unwrap()
+            .contains("from this device")
+    );
+    click(&mut rt, "cancel-delete-session");
+    assert!(!live(&rt.state).app.sessions[0].forgotten());
+    close_session(&mut rt, 0);
+    click(&mut rt, "confirm-delete-session");
+    assert!(live(&rt.state).app.sessions[0].forgotten());
+    assert_eq!(live(&rt.state).panels.screen, Screen::Home);
+    assert!(rt.find("session-actions-0").is_none());
+}
+
+#[test]
 fn stage_reports_arrive_as_chat_replies_and_scroll_clear_of_the_composer() {
     use caelum_core::application::swarm::Role;
     use std::sync::Arc;

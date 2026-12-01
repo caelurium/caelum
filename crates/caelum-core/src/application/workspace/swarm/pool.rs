@@ -12,12 +12,11 @@ impl Workspace {
                 ..
             })) = self.pending.get(id)
             {
-                if let Some(r) = self.sessions[*index]
-                    .swarm
-                    .run
-                    .as_mut()
-                    .filter(|r| &r.id == run)
-                {
+                if let Some(r) = self.sessions[*index].swarm.run.as_mut().filter(|r| {
+                    &r.id == run
+                        && !matches!(r.phase, Phase::Stopped { .. })
+                        && !r.worker_retired(r.handoffs[*n].to)
+                }) {
                     Arc::make_mut(r).handoffs[*n].delivery = Delivery::Pending;
                 }
             }
@@ -241,12 +240,11 @@ impl Workspace {
 
     pub(in crate::application::workspace) fn disconnect_pool(&mut self, project: &str) {
         for s in &mut self.sessions {
-            let Some(run) = s
-                .swarm
-                .run
-                .as_mut()
-                .filter(|r| r.setup.pool.iter().any(|p| p.project == project))
-            else {
+            let Some(run) = s.swarm.run.as_mut().filter(|r| {
+                !matches!(r.phase, Phase::Stopped { .. } | Phase::Failed(_))
+                    && !r.retired_runners.contains(project)
+                    && r.setup.pool.iter().any(|p| p.project == project)
+            }) else {
                 continue;
             };
             let r = Arc::make_mut(run);
@@ -289,6 +287,12 @@ impl Workspace {
     }
 
     pub(in crate::application::workspace) fn connected_pool(&mut self, i: usize, project: &str) {
+        let run = self.sessions[i].swarm.run.as_ref().unwrap();
+        if matches!(run.phase, Phase::Stopped { .. } | Phase::Failed(_))
+            || run.retired_runners.contains(project)
+        {
+            return;
+        }
         self.sessions[i].run_mut().paused_runners.remove(project);
         self.reconnect_swarm_on(i, Some(project));
         self.route_handoffs(i, Some(project));
@@ -378,15 +382,28 @@ impl Workspace {
             if r.handoffs.iter().any(|h| h.from == slot && h.to == to) {
                 continue;
             }
+            let retired = r.worker_retired(to);
             r.handoffs.push(Handoff {
                 from: slot,
                 to,
                 text,
-                delivery: Delivery::Pending,
+                delivery: if retired {
+                    Delivery::NotDelivered
+                } else {
+                    Delivery::Pending
+                },
             });
             r.record(
                 Some(slot),
-                format!("Finding for worker #{:02} queued", to + 1),
+                format!(
+                    "Finding for worker #{:02} {}",
+                    to + 1,
+                    if retired {
+                        "not delivered: VM unavailable"
+                    } else {
+                        "queued"
+                    }
+                ),
             );
         }
     }
@@ -405,6 +422,7 @@ impl Workspace {
                 continue;
             };
             if r.paused_runners.contains(&runner.project)
+                || r.retired_runners.contains(&runner.project)
                 || reconnect.is_some_and(|p| p != runner.project)
             {
                 continue;
@@ -455,6 +473,9 @@ impl Workspace {
         result: Result<Reply, String>,
     ) {
         let r = self.sessions[i].run_mut();
+        if r.handoffs.get(n).is_some_and(|h| r.worker_retired(h.to)) {
+            return;
+        }
         let Some(h) = r.handoffs.get_mut(n) else {
             return;
         };

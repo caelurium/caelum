@@ -585,6 +585,7 @@ pub fn session(el: El, index: usize) -> El {
     el.on_secondary_press(move |s: &mut Workspace, at, _| {
         let session = &live(s).app.sessions[index];
         let archived = session.archived();
+        let offline = live(s).app.can_remove_offline_swarm(index);
         let pinned = session.pinned;
         let title = session.title.clone();
         let owner = session.key();
@@ -631,12 +632,19 @@ pub fn session(el: El, index: usize) -> El {
                 .icon(&ui::ARCHIVE)
                 .enabled(!crate::live::archive_disabled(live(s), index)),
             );
-        if archived {
+        if archived || offline {
             menu = menu.separator().item(
-                Item::new("delete", "Delete session permanently")
-                    .icon(&glyphs::CLOSE)
-                    .danger(true)
-                    .enabled(!crate::live::archive_disabled(live(s), index)),
+                Item::new(
+                    "delete",
+                    if offline {
+                        "Remove from this device…"
+                    } else {
+                        "Delete session permanently"
+                    },
+                )
+                .icon(&glyphs::CLOSE)
+                .danger(true)
+                .enabled(offline || !crate::live::archive_disabled(live(s), index)),
             );
         }
 
@@ -671,9 +679,7 @@ pub fn session(el: El, index: usize) -> El {
                 "archive" if !crate::live::archive_disabled(live(s), index) => {
                     live_mut(s).archive(index, !archived)
                 }
-                "delete" if archived && !crate::live::archive_disabled(live(s), index) => {
-                    live_mut(s).request_delete_session(index)
-                }
+                "delete" => live_mut(s).request_delete_session(index),
                 _ => {}
             },
         );

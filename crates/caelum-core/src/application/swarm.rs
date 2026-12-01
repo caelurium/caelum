@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 mod backend;
 mod changes;
+mod lifecycle;
 mod pool;
 mod reports;
 pub use pool::{suggested_vms, Delivery, Handoff, PendingRunner, Runner, MAX_PROVISION_VMS};
@@ -200,6 +201,8 @@ pub struct Activity {
 pub struct Run {
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub paused_runners: std::collections::BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub retired_runners: std::collections::BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handoffs: Vec<Handoff>,
     pub id: String,
@@ -337,16 +340,17 @@ impl Run {
     }
 
     pub fn active(&self) -> bool {
-        matches!(self.phase, Phase::Planning | Phase::Verifying { .. })
-            || matches!(self.phase, Phase::Ready { .. } | Phase::Paused { .. })
-                && self
-                    .handoffs
-                    .iter()
-                    .any(|h| matches!(h.delivery, Delivery::Pending | Delivery::Sending))
-            || matches!(
-                self.phase,
-                Phase::Ready { .. } | Phase::Paused { .. } | Phase::Stopped { .. }
-            ) && self.workers.iter().any(|w| !w.state.settled())
+        match self.phase {
+            Phase::Planning | Phase::Verifying { .. } => true,
+            Phase::Ready { .. } | Phase::Paused { .. } => {
+                self.workers.iter().any(|w| !w.state.settled())
+                    || self
+                        .handoffs
+                        .iter()
+                        .any(|h| matches!(h.delivery, Delivery::Pending | Delivery::Sending))
+            }
+            Phase::Stopped { .. } | Phase::Failed(_) => false,
+        }
     }
 
     pub fn base(&self) -> Option<&str> {
@@ -370,13 +374,22 @@ impl Run {
     }
 
     pub(crate) fn restore(&mut self) {
+        if matches!(self.phase, Phase::Stopped { .. }) {
+            self.stop_scheduling();
+            return;
+        }
         if !self.setup.pool.is_empty() && self.setup.validate(&self.goal).is_err() {
             self.phase = Phase::Failed("The saved runner pool is invalid.".into());
             return;
         }
         for h in &mut self.handoffs {
             h.detach();
-            if matches!(h.delivery, Delivery::Unconfirmed | Delivery::Delivered) {
+            if matches!(h.delivery, Delivery::Unconfirmed | Delivery::Delivered)
+                && !self
+                    .setup
+                    .placement(h.to)
+                    .is_some_and(|r| self.retired_runners.contains(&r.project))
+            {
                 if let Some(Worker {
                     state:
                         WorkerState::Child {
@@ -406,7 +419,15 @@ impl Run {
                 };
             }
         }
-        for w in &mut self.workers {
+        for (slot, w) in self.workers.iter_mut().enumerate() {
+            if !self.retired_runners.is_empty()
+                && self
+                    .setup
+                    .placement(slot)
+                    .is_some_and(|r| self.retired_runners.contains(&r.project))
+            {
+                continue;
+            }
             match &mut w.state {
                 WorkerState::Preparing => w.state = WorkerState::Queued,
                 WorkerState::Child {

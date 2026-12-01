@@ -6,6 +6,20 @@ use crate::{Workspace, quiet_button, ui};
 
 use super::{Live, live, live_mut};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Removal {
+    Archived(usize),
+    OfflineSwarm(usize),
+}
+
+impl Removal {
+    fn index(self) -> usize {
+        match self {
+            Self::Archived(i) | Self::OfflineSwarm(i) => i,
+        }
+    }
+}
+
 pub fn new_general_session(s: &mut Workspace) {
     let l = live_mut(s);
     l.schedule();
@@ -143,6 +157,7 @@ fn session_actions(s: &Workspace, k: &Kit) -> El {
         );
     }
     let archive_disabled = archive_disabled(live, index);
+    let offline = live.app.can_remove_offline_swarm(index);
     content = content
         .child(
             session_action_row(
@@ -181,7 +196,11 @@ fn session_actions(s: &Workspace, k: &Kit) -> El {
             } else {
                 "Archive session"
             },
-            if archive_disabled {
+            if offline {
+                "Reconnect the lead VM to archive its provider history"
+            } else if session.swarm_active() {
+                "Stop the swarm before archiving"
+            } else if archive_disabled {
                 "Finish active work, requests and queued messages first"
             } else {
                 "Keep its history and return to it later"
@@ -197,18 +216,24 @@ fn session_actions(s: &Workspace, k: &Kit) -> El {
         })
         .key("archive-session"),
     );
-    if session.archived() {
+    if session.archived() || offline {
         content = content.child(ui::divider(k)).child(
             session_action_row(
-                if session.deleting() {
+                if offline {
+                    "Remove from this device…"
+                } else if session.deleting() {
                     "Deleting session…"
                 } else {
                     "Delete permanently…"
                 },
-                "Delete this session and its provider history",
+                if offline {
+                    "Remove this swarm and its local session data"
+                } else {
+                    "Delete this session and its provider history"
+                },
                 &glyphs::CLOSE,
                 true,
-                archive_disabled || session.deleting(),
+                !offline && archive_disabled,
                 k,
             )
             .on_press(move |s: &mut Workspace| {
@@ -235,7 +260,9 @@ impl Live {
 
 pub(crate) fn archive_disabled(live: &Live, index: usize) -> bool {
     let session = &live.app.sessions[index];
-    session.working()
+    session.swarm_active()
+        || live.app.can_remove_offline_swarm(index)
+        || session.working()
         || session.archiving()
         || session.deleting()
         || !session.queue.is_empty()
@@ -434,15 +461,65 @@ fn attach_folder(index: usize, tx: &mut rune::Tx) {
     );
 }
 
+impl Live {
+    pub(crate) fn request_delete_session(&mut self, index: usize) {
+        let target = if self.app.can_remove_offline_swarm(index) {
+            Removal::OfflineSwarm(index)
+        } else if self.app.sessions.get(index).is_some_and(|session| {
+            session.archived() && !session.forgotten() && !archive_disabled(self, index)
+        }) {
+            Removal::Archived(index)
+        } else {
+            return;
+        };
+        self.menu = None;
+        self.session_menu = None;
+        self.delete_confirmation = Some(target);
+    }
+
+    fn confirm_delete_session(&mut self, target: Removal) {
+        if self.delete_confirmation != Some(target) {
+            return;
+        }
+        self.delete_confirmation = None;
+        let selected = self.app.selected;
+        match target {
+            Removal::OfflineSwarm(i) => self.app.remove_offline_swarm(i),
+            Removal::Archived(i) => self.app.delete_archived_session(i),
+        };
+        self.sync_editors();
+        if self.app.selected != selected {
+            self.panels.archived = false;
+            self.panels.screen = if self.app.selected.is_some() {
+                crate::panels::Screen::Conversation
+            } else {
+                crate::panels::Screen::Home
+            };
+            self.focus();
+        }
+    }
+
+    fn cancel_delete_session(&mut self) {
+        self.delete_confirmation = None;
+        self.focus();
+    }
+}
+
 pub fn delete_confirmation(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
-    let Some(index) = live(s).delete_confirmation else {
+    let Some(target) = live(s).delete_confirmation else {
         return;
     };
+    let index = target.index();
     let Some(session) = live(s).app.sessions.get(index) else {
         return;
     };
     let title = session.title.clone();
-    let description = if session.remote_id.is_some() {
+    let offline = matches!(target, Removal::OfflineSwarm(_));
+    let description = if offline {
+        format!(
+            "Remove “{title}”, its worker records and saved drafts from this device? History on the VMs is kept."
+        )
+    } else if session.remote_id.is_some() {
         format!(
             "Delete “{title}”, its provider history and any child sessions? This cannot be undone."
         )
@@ -451,48 +528,59 @@ pub fn delete_confirmation(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
             "Permanently remove “{title}” and its unsent draft and attachments? This cannot be undone."
         )
     };
-    Dialog::new("delete-session", "Delete session permanently?")
-        .open(true)
-        .click_outside(false)
-        .width(460.0)
-        .fit()
-        .on_close(|s: &mut Workspace| live_mut(s).cancel_delete_session())
-        .child(
-            col()
-                .w_full()
-                .gap(16.0)
-                .px(16.0)
-                .pb(16.0)
-                .child(
-                    text(description)
-                        .key("delete-session-description")
-                        .font(k.ty.ui.lh(20.0))
-                        .color(k.c.text_muted)
-                        .wrap()
-                        .w_full(),
-                )
-                .child(
-                    row()
-                        .w_full()
-                        .justify_end()
-                        .gap(8.0)
-                        .child(
-                            crate::ui::Button::new("Cancel")
-                                .variant(ButtonVariant::GhostMuted)
-                                .on_press(|s: &mut Workspace| live_mut(s).cancel_delete_session())
-                                .build(k)
-                                .key("cancel-delete-session"),
-                        )
-                        .child(
-                            crate::ui::Button::new("Delete permanently")
-                                .variant(ButtonVariant::Contrast)
-                                .on_press(move |s: &mut Workspace| {
-                                    live_mut(s).confirm_delete_session(index)
-                                })
-                                .build(k)
-                                .key("confirm-delete-session"),
-                        ),
-                ),
-        )
-        .build(k, layers);
+    Dialog::new(
+        "delete-session",
+        if offline {
+            "Remove swarm from this device?"
+        } else {
+            "Delete session permanently?"
+        },
+    )
+    .open(true)
+    .click_outside(false)
+    .width(460.0)
+    .fit()
+    .on_close(|s: &mut Workspace| live_mut(s).cancel_delete_session())
+    .child(
+        col()
+            .w_full()
+            .gap(16.0)
+            .px(16.0)
+            .pb(16.0)
+            .child(
+                text(description)
+                    .key("delete-session-description")
+                    .font(k.ty.ui.lh(20.0))
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .justify_end()
+                    .gap(8.0)
+                    .child(
+                        crate::ui::Button::new("Cancel")
+                            .variant(ButtonVariant::GhostMuted)
+                            .on_press(|s: &mut Workspace| live_mut(s).cancel_delete_session())
+                            .build(k)
+                            .key("cancel-delete-session"),
+                    )
+                    .child(
+                        crate::ui::Button::new(if offline {
+                            "Remove from device"
+                        } else {
+                            "Delete permanently"
+                        })
+                        .variant(ButtonVariant::Contrast)
+                        .on_press(move |s: &mut Workspace| {
+                            live_mut(s).confirm_delete_session(target)
+                        })
+                        .build(k)
+                        .key("confirm-delete-session"),
+                    ),
+            ),
+    )
+    .build(k, layers);
 }
