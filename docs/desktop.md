@@ -175,6 +175,13 @@ conversation, answer a scoped question or stop its turn. The board composer
 addresses the lead, including while inspecting a worker. Replies appear in the
 **Orchestrator** tab. Select worker numbers to set a model for their **next** turn.
 
+Each assignment can name the other assignments whose evidence it needs. For
+example, a writer waiting on explorer #2 can start as soon as #2 finishes its
+current attempt with an `ACCEPTED` report and a runner slot is free. Its first
+prompt includes that evidence. Unrelated explorers can keep working. An interim
+message, a blocked report or a report from an earlier attempt does not release it.
+Older plans without dependencies keep their explorer-first scheduling.
+
 The lead posts its brief for the writers after reviewing the explorers’ findings,
 then posts its review when the writers finish. Both appear as ordinary replies in
 the [lead’s transcript](design/previews/rune-dark-swarm-orchestrator.png).

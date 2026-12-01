@@ -1,6 +1,6 @@
 use super::{model_id, model_ref, sessions, OpenCodeError, OpenCodeProvider, OpenCodeServer};
 use crate::application::{
-    swarm::{Model, Role, Setup, Turn},
+    swarm::{assignment_id, Model, Role, Setup, Turn},
     SessionKey,
 };
 use caelum_protocol::OpenCodeSessionInfo;
@@ -128,13 +128,10 @@ impl OpenCodeProvider {
         parent: &str,
         role: Role,
         text: &str,
+        attempt: u32,
     ) -> Result<(), OpenCodeError> {
         let server = self.verify_swarm_worker(child, parent, role)?;
-        server.prompt(
-            &child.id,
-            text,
-            Some(&format!("msg_{}_assignment", child.id)),
-        )
+        server.prompt(&child.id, text, Some(&assignment_id(&child.id, attempt)))
     }
 
     fn verify_swarm_worker(
@@ -335,6 +332,7 @@ impl OpenCodeProvider {
         lead: &SessionKey,
         child: &SessionKey,
         role: Role,
+        attempt: u32,
     ) -> Result<(Turn, String), OpenCodeError> {
         let source = self.project(&lead.scope.project)?;
         let server = self.server(&source)?;
@@ -343,6 +341,33 @@ impl OpenCodeProvider {
         self.swarm_connection(&server, &project)?;
         let server = self.verify_swarm_worker(child, &lead.id, role)?;
         let route = format!("/api/session/{}", child.id);
+        if attempt > 1 {
+            let id = assignment_id(&child.id, attempt);
+            match server.request_json(Method::GET, &format!("{route}/message/{id}"), &[], None) {
+                Ok(v) if v["data"]["id"] == id && v["data"]["type"] == "user" => {}
+                Err(OpenCodeError::HttpStatus { status: 404, .. }) => {
+                    let inbox =
+                        server.request_json(Method::GET, &format!("{route}/inbox"), &[], None)?;
+                    let items = inbox["data"]
+                        .as_array()
+                        .ok_or_else(|| OpenCodeError::Protocol("Invalid worker inbox".into()))?;
+                    return Ok((
+                        if items.iter().any(|m| m["id"] == id) {
+                            Turn::Unconfirmed
+                        } else {
+                            Turn::Undelivered
+                        },
+                        String::new(),
+                    ));
+                }
+                Ok(_) => {
+                    return Err(OpenCodeError::Protocol(
+                        "Unexpected retry message identity.".into(),
+                    ))
+                }
+                Err(e) => return Err(e),
+            }
+        }
         if server.active_sessions()?.contains(&child.id) {
             return Ok((Turn::Running, String::new()));
         }

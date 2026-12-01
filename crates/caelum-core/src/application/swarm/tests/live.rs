@@ -48,6 +48,7 @@ fn real_opencode_swarm_with_loopback_models() {
     app.sessions[lead].options.model = Some("fixture/planner".into());
     let setup = Setup {
         workers: 50,
+        concurrency: 50,
         writers: 2,
         writer_model: Model {
             id: Some("fixture/writer".into()),
@@ -178,6 +179,7 @@ fn real_opencode_swarm_with_loopback_models() {
     let mut restored = Workspace::default();
     restored.enable_store(store.0);
     let mut recovering = false;
+    let mut confirmations = std::collections::HashSet::new();
     let deadline = Instant::now() + Duration::from_secs(40);
     loop {
         for (id, command) in restored.commands() {
@@ -185,13 +187,22 @@ fn real_opencode_swarm_with_loopback_models() {
                 Command::Load(_) | Command::Save(..) | Command::Resume(_) => {
                     rt.submit(id, command).unwrap()
                 }
-                Command::Swarm(ref op) if matches!(**op, Operation::Reconnect { .. }) => {
+                Command::Swarm(ref op) => {
+                    match **op {
+                        Operation::Reconnect { .. } => {}
+                        Operation::Confirm { stage, .. } => {
+                            assert!(
+                                confirmations.insert(stage),
+                                "duplicate lead report on recovery"
+                            );
+                        }
+                        _ => panic!("Recovery replayed work: {op:?}"),
+                    }
                     rt.submit(id, command).unwrap()
                 }
-                Command::Swarm(_)
-                | Command::SwarmAssignment(..)
-                | Command::Start(..)
-                | Command::Send(..) => panic!("Recovery replayed work"),
+                Command::SwarmAssignment(..) | Command::Start(..) | Command::Send(..) => {
+                    panic!("Recovery replayed work: {command:?}")
+                }
                 _ => {}
             }
         }
@@ -214,8 +225,11 @@ fn real_opencode_swarm_with_loopback_models() {
                         turn: Turn::Complete,
                         ..
                     }
-                ) && w.report.contains("Fixture report")
-            }) {
+                ) && w.accepted()
+                    && w.report.contains("Fixture report")
+            }) && run.writer_confirmation.is_some()
+            {
+                assert_eq!(confirmations.len(), 2);
                 break;
             }
         }

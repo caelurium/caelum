@@ -9,8 +9,12 @@ mod changes;
 mod lifecycle;
 mod pool;
 mod reports;
+mod task;
 pub use pool::{suggested_vms, Delivery, Handoff, PendingRunner, Runner, MAX_PROVISION_VMS};
 pub use reports::Confirmation;
+pub(crate) use task::assignment_id;
+pub(crate) use task::Observation;
+pub use task::Task;
 #[cfg(test)]
 mod tests;
 
@@ -148,6 +152,8 @@ impl WorkerState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Worker {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<Task>,
     pub title: String,
     pub brief: String,
     pub role: Role,
@@ -268,19 +274,13 @@ impl Run {
             out.push_str("\nWorker status:\n");
             for (slot, w) in self.workers.iter().enumerate() {
                 let status = match &w.state {
-                    WorkerState::Queued => {
-                        if w.role == Role::Write && self.explorers_pending() {
-                            "Waiting on explorers"
-                        } else {
-                            "Queued"
-                        }
-                    }
+                    WorkerState::Queued => self.wait_reason(slot).unwrap_or("Queued"),
                     WorkerState::Preparing => "Provisioning",
                     WorkerState::Child { turn, .. } => match turn {
                         Turn::Assigned => "Assigned",
                         Turn::Undelivered => "Undelivered",
                         Turn::Running => "Running",
-                        Turn::Complete => "Complete",
+                        Turn::Complete => w.evidence_blocker().unwrap_or("Complete"),
                         Turn::Failed(_) => "Failed",
                         Turn::Interrupted => "Stopped",
                         Turn::Unconfirmed => "Unconfirmed",
@@ -376,6 +376,10 @@ impl Run {
     pub(crate) fn restore(&mut self) {
         if matches!(self.phase, Phase::Stopped { .. }) {
             self.stop_scheduling();
+            return;
+        }
+        if let Err(e) = task::validate(&self.workers) {
+            self.phase = Phase::Failed(e);
             return;
         }
         if !self.setup.pool.is_empty() && self.setup.validate(&self.goal).is_err() {
@@ -507,6 +511,7 @@ pub enum Operation {
         lead: SessionKey,
         child: SessionKey,
         role: Role,
+        attempt: u32,
     },
     Plan {
         lead: SessionKey,

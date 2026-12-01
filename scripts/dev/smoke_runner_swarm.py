@@ -22,7 +22,7 @@ class RunnerModel(Model):
         messages = request["messages"]
         prompt = str(messages)
         if "Give exactly 2 distinct" in prompt:
-            return {"content": json.dumps([{"title": role, "brief": "Check the fixture."} for role in ("Inspect", "Edit")])}
+            return {"content": json.dumps([{"title": role, "brief": "Check the fixture.", "acceptance": "Report the checked marker.", "depends_on": []} for role in ("Inspect", "Edit")])}
         if "Your assignment:" not in prompt:
             return {"content": "Runner smoke test"}
         writer = "Your assignment: Edit" in prompt
@@ -41,7 +41,7 @@ class RunnerModel(Model):
         else:
             content = str(results[-1])
             marker = "Remote edit verified" if writer else "Example workspace"
-            return {"content": f"Fixture report: {marker}" if marker in content else "Check failed"}
+            return {"content": f"ACCEPTED #{2 if writer else 1}.1: Fixture report: {marker}" if marker in content else "Check failed"}
         return {"tool_calls": [{"index": 0, "id": f"call_{name}", "type": "function",
                                 "function": {"name": name, "arguments": json.dumps(args)}}]}
 

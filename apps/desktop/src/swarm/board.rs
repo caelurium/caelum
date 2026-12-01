@@ -56,7 +56,11 @@ fn state(w: &Worker, input: bool) -> (Group, &str) {
             Turn::Assigned => (Group::Queued, "Sent"),
             Turn::Undelivered => (Group::Attention, "Not sent"),
             Turn::Running => (Group::Running, "Running"),
-            Turn::Complete => (Group::Done, "Complete"),
+            Turn::Complete => w
+                .evidence_blocker()
+                .map_or((Group::Done, "Complete"), |reason| {
+                    (Group::Attention, reason)
+                }),
             Turn::Failed(_) => (Group::Attention, "Failed"),
             Turn::Interrupted => (Group::Attention, "Stopped"),
             Turn::Unconfirmed => (Group::Attention, "Unconfirmed"),
@@ -75,15 +79,7 @@ pub(crate) fn summary(app: &caelum_core::application::Workspace, i: usize) -> Op
     let done = r
         .workers
         .iter()
-        .filter(|w| {
-            matches!(
-                w.state,
-                WorkerState::Child {
-                    turn: Turn::Complete,
-                    ..
-                }
-            )
-        })
+        .filter(|w| state(w, false).0 == Group::Done)
         .count();
     Some(if input > 0 {
         format!(
@@ -105,7 +101,6 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
         return ui::empty("No swarm yet", "Open the launcher to start a run.", k);
     };
     let compact = width < 700.0;
-    let explorers_pending = r.explorers_pending();
     let groups: Vec<_> = r
         .workers
         .iter()
@@ -119,10 +114,9 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
                     && child.is_some_and(|j| l.app.needs_input(&l.app.sessions[j])),
             );
             if w.state == WorkerState::Queued
-                && w.role == caelum_core::application::swarm::Role::Write
-                && explorers_pending
+                && let Some(reason) = r.wait_reason(slot)
             {
-                label = "Waiting on explorers";
+                label = reason;
             }
             if g == Group::Running
                 && child.is_some_and(|c| l.app.sessions[c].conversation.retrying())

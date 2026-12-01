@@ -95,14 +95,7 @@ pub(super) fn view(
             l.swarm.selection.contains(&slot),
             matches!(r.phase, Phase::Ready { .. })
                 && !r.worker_retired(slot)
-                && matches!(
-                    w.state,
-                    WorkerState::Failed(_)
-                        | WorkerState::Child {
-                            turn: Turn::Failed(_) | Turn::Interrupted | Turn::Undelivered,
-                            ..
-                        }
-                )
+                && w.retryable()
                 && child.is_none_or(|c| l.app.sessions[c].can_send()),
         ));
     }

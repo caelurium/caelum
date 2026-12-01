@@ -36,6 +36,7 @@ fn runner_dispatch_requires_the_same_machine_provider_worktree_and_worker_slot()
             lead: lead.clone(),
             child,
             role: Role::Write,
+            attempt: 1,
         })))
     };
     assert!(attach(&runner, child.clone()).is_ok());
@@ -53,7 +54,8 @@ fn runner_dispatch_requires_the_same_machine_provider_worktree_and_worker_slot()
             child,
             "work".into(),
             Role::Explore,
-            lead.id
+            lead.id,
+            1
         ))
         .is_err());
     assert!(runner

@@ -129,8 +129,13 @@ impl Setup {
 
 impl Run {
     pub(crate) fn assignment(&self, slot: usize) -> String {
+        self.assignment_for(slot, self.workers[slot].attempt())
+    }
+
+    pub(crate) fn assignment_for(&self, slot: usize, attempt: u32) -> String {
         let w = &self.workers[slot];
         let mut prompt = w.prompt(&self.goal);
+        self.task_prompt(slot, attempt, &mut prompt);
         if w.role == Role::Write {
             if let Some(confirmed) = self.confirmation_text(Role::Explore) {
                 let snippet: String = confirmed.trim().chars().take(4_000).collect();
@@ -150,6 +155,8 @@ impl Run {
                     prompt.push_str(&line);
                 }
             }
+        }
+        if w.role == Role::Write && w.task.is_none() {
             let mut findings = String::new();
             const MAX_FINDINGS_BYTES: usize = 12_000;
             for (n, peer) in self.workers.iter().enumerate() {
@@ -171,7 +178,7 @@ impl Run {
             }
         }
         if !self.setup.pool.is_empty() && self.workers.len() > 1 {
-            if w.role == Role::Explore {
+            if w.role == Role::Explore && w.task.is_none() {
                 prompt.push_str("\n\nExplorers run before writers; Caelum passes your final report to the writers before they start editing. Include concrete file/line references and root causes. For findings targeted at a specific teammate, put a line at the start of your final report: HANDOFF #N: finding with file/line and evidence. Other assignments:");
             } else {
                 prompt.push_str("\n\nIf another worker needs one of your findings, put a line at the start of your final report in this format: HANDOFF #N: finding with file/line and relevant evidence. Use a listed worker number. Caelum delivers at most one finding per recipient from you in this run. Report blockers and scope changes to the orchestrator. Other assignments:");

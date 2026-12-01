@@ -302,13 +302,23 @@ impl Workspace {
                 None
             };
             if let (Some(turn), Some((lead, slot))) = (turn, self.swarm_lead(index)) {
+                let worker = &self.sessions[lead].swarm.run.as_ref().unwrap().workers[slot];
                 if matches!(
-                    self.sessions[lead].swarm.run.as_ref().unwrap().workers[slot].state,
+                    worker.state,
                     WorkerState::Child {
                         turn: Turn::Unconfirmed | Turn::Assigned | Turn::Running,
                         ..
                     }
-                ) {
+                ) || (turn == Turn::Complete
+                    && worker.evidence_blocker().is_some()
+                    && matches!(
+                        worker.state,
+                        WorkerState::Child {
+                            turn: Turn::Complete,
+                            ..
+                        }
+                    ))
+                {
                     self.swarm_turn(index, turn);
                 }
             }

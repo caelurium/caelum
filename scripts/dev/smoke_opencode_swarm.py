@@ -24,7 +24,7 @@ class Model(BaseHTTPRequestHandler):
         prompt = str(messages)
         if "Give exactly 50 distinct" in prompt:
             return {"content": json.dumps([
-                {"title": f"Component {i}", "brief": f"Inspect component {i}."}
+                {"title": f"Component {i}", "brief": f"Inspect component {i}.", "acceptance": "Report the README heading or generated guide.", "depends_on": []}
                 for i in range(50)
             ])}
         match = re.search(r"Your assignment: Component (\d+)", prompt)
@@ -38,7 +38,7 @@ class Model(BaseHTTPRequestHandler):
         if results:
             if not writer and "Example workspace" not in str(results):
                 return {"content": "Could not read the project README"}
-            return {"content": "Fixture report: inspected the assignment."}
+            return {"content": f"ACCEPTED #{slot+1}.1: Fixture report: inspected the assignment."}
         with self.ready:
             self.workers.add(slot)
             self.ready.notify_all()

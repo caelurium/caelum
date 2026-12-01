@@ -6,7 +6,7 @@ pub(super) fn admitted(command: &Command, root: &str, runner: bool) -> bool {
         if let Command::Swarm(op) = command {
             return swarm(op, root);
         }
-        if let Command::SwarmAssignment(k, _, role, _) = command {
+        if let Command::SwarmAssignment(k, _, role, ..) = command {
             return super::runner::paths::assigned(root, k) == Some(*role);
         }
         if let Some(path) = runner_owner(command) {
@@ -175,9 +175,9 @@ fn swarm(op: &crate::application::swarm::Operation, root: &str) -> bool {
                 && !text.is_empty()
         }
         Operation::Plan { lead, id, .. } => owns(lead) && paths::valid_run(id),
-        Operation::Reconnect { lead, child, role } => {
-            owns(lead) && paths::assigned(root, child) == Some(*role)
-        }
+        Operation::Reconnect {
+            lead, child, role, ..
+        } => owns(lead) && paths::assigned(root, child) == Some(*role),
         Operation::Create {
             lead,
             id,

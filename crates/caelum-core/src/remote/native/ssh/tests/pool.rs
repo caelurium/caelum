@@ -239,7 +239,9 @@ fn two_runner_pool_with_local_lead() {
             }
             let p = Binding::owner(&mut cmd).unwrap().clone();
             if p == project {
-                assert!(!matches!(cmd,Op::Swarm(ref op) if !matches!(**op,Operation::Plan{..})));
+                assert!(
+                    !matches!(cmd,Op::Swarm(ref op) if !matches!(**op,Operation::Plan{..} | Operation::Confirm{..}))
+                );
                 assert!(!matches!(cmd, Op::SwarmAssignment(..)));
                 local.submit(id, cmd).unwrap();
             } else {

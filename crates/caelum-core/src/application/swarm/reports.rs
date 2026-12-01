@@ -25,6 +25,18 @@ impl Role {
 }
 
 impl Run {
+    pub(crate) fn brief_due(&self) -> bool {
+        self.explorer_confirmation.is_none()
+            && !self.explorers_pending()
+            && self
+                .workers
+                .iter()
+                .any(|w| w.role == Role::Explore && !w.report.trim().is_empty())
+            && self.workers.iter().any(|w| {
+                w.role == Role::Write && (w.task.is_some() || w.state == super::WorkerState::Queued)
+            })
+    }
+
     fn confirmation(&self, stage: Role) -> Option<&Confirmation> {
         match stage {
             Role::Explore => self.explorer_confirmation.as_ref(),
@@ -55,7 +67,14 @@ impl Run {
             Role::Write => self.writer_confirmation = Some(confirmation),
         }
         if let Some(entry) = self.report_entry(stage) {
-            self.record(None, stage.confirmed_event());
+            self.record(
+                None,
+                if stage == Role::Explore && self.workers.iter().any(|w| w.task.is_some()) {
+                    "Orchestrator confirmed explorer findings"
+                } else {
+                    stage.confirmed_event()
+                },
+            );
             lead.entries.push(entry);
         }
     }

@@ -33,7 +33,7 @@ pub(super) struct Attempt {
 
 pub(super) enum Origin {
     Direct,
-    Swarm(crate::application::swarm::Role),
+    Swarm(crate::application::swarm::Role, u32),
     Template(String),
     Queue,
 }
@@ -97,7 +97,9 @@ impl Session {
     pub(super) fn restorable_prompt(&self) -> Option<&QueuedPrompt> {
         match &self.submission {
             // The run reconciles this message by its stable OpenCode ID before offering a retry.
-            Submission::Admitting { attempt, .. } if matches!(attempt.origin, Origin::Swarm(_)) => {
+            Submission::Admitting { attempt, .. }
+                if matches!(attempt.origin, Origin::Swarm(..)) =>
+            {
                 None
             }
             _ => self.pending_prompt(),
@@ -106,7 +108,7 @@ impl Session {
 
     pub(super) fn discard_swarm_assignment(&mut self, id: u64) {
         if matches!(&self.submission, Submission::Admitting { request, attempt, .. }
-            if *request == id && matches!(attempt.origin, Origin::Swarm(_)))
+            if *request == id && matches!(attempt.origin, Origin::Swarm(..)))
         {
             self.submission = Submission::Idle;
             self.queue_paused = true;
@@ -117,7 +119,7 @@ impl Session {
 
     fn recover_prompt(&mut self, attempt: Attempt) {
         match attempt.origin {
-            Origin::Swarm(_) => {}
+            Origin::Swarm(..) => {}
             Origin::Direct => self.failed_prompt = Some(attempt.prompt.text),
             Origin::Template(invocation) => {
                 let (_, attachments) = crate::application::split_context(&attempt.prompt.text);
@@ -415,7 +417,7 @@ impl Workspace {
 
     fn admit_prompt_text(&mut self, index: usize, key: SessionKey, text: String, attempt: Attempt) {
         let revision = self.sessions[index].revision;
-        let command = if let Origin::Swarm(role) = attempt.origin {
+        let command = if let Origin::Swarm(role, version) = attempt.origin {
             let Some(parent) = self.swarm_lead(index).and_then(|(lead, slot)| {
                 let s = &self.sessions[lead];
                 Some(s.swarm.run.as_ref()?.owner(slot, &s.key()?)?.id)
@@ -427,7 +429,7 @@ impl Workspace {
                 );
                 return;
             };
-            Command::SwarmAssignment(key.clone(), text, role, parent)
+            Command::SwarmAssignment(key.clone(), text, role, parent, version)
         } else if attempt.prompt.provider_command
             && key.scope.provider == Provider::OpenCode
             && text == attempt.prompt.text
@@ -590,7 +592,7 @@ impl Workspace {
                     .any(|entry| entry.optimistic());
                 let now = crate::application::presentation::now();
                 if had_optimistic
-                    && !matches!(attempt.origin, Origin::Swarm(_))
+                    && !matches!(attempt.origin, Origin::Swarm(..))
                     && matches!(attempt.intent, Intent::Continue)
                     && super::auto_resume::classify_retryable_error(&error, now).is_some()
                 {

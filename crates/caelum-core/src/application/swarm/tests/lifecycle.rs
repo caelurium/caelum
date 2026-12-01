@@ -11,10 +11,7 @@ fn running(remote_lead: bool) -> Workspace {
     app.start_remote_swarm(0, "Review settings".into(), setup.clone())
         .unwrap();
     let plan = app.commands().pop().unwrap().0;
-    let workers = backend::assignments(
-        r#"[{"title":"Read A","brief":"read"},{"title":"Read B","brief":"read"},{"title":"Write A","brief":"write"},{"title":"Write B","brief":"write"}]"#,
-        &setup,
-    ).unwrap();
+    let workers = pool::workers(&setup);
     app.apply(Event::Completed(
         plan,
         Ok(Reply::Swarm(Box::new(Outcome::Plan {
@@ -221,7 +218,7 @@ fn confirmed_runner_loss_retires_only_its_work_until_the_last_vm_disappears() {
         }
     ));
     assert_eq!(r.workers[2].state, WorkerState::Stopped);
-    assert_eq!(r.workers[3].state, WorkerState::Queued);
+    assert_eq!(r.workers[3].state, WorkerState::Stopped);
     assert!(!app.retry_swarm_worker(0, 0));
 
     assert!(app.remove_remote("beta", Some(&beta.key)));

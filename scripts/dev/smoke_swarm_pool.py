@@ -26,9 +26,9 @@ class PoolModel(Model):
             assert self.path.startswith("/lead/")
             self.server.plans += 1
             return {"content": json.dumps([
-                {"title": "Read A", "brief": "Read the README first heading. Start your final report with exactly: HANDOFF #4: README.md:1 verified. Then give the heading."},
-                {"title": "Read B", "brief": "Report the README first heading without sending a handoff."},
-                *[{"title": f"Write {n}", "brief": f"In your current directory only, write pool-{n}.txt containing the single line CHECKED-{n}. Verify with grep -Fx CHECKED-{n} pool-{n}.txt and report. Leave it uncommitted. If you later receive a finding reply exactly POOL-RECEIVED without changing files."}
+                {"title": "Read A", "depends_on": [], "acceptance": "Report the README heading.", "brief": "Read the README first heading. Include the line HANDOFF #4: README.md:1 verified in your final report."},
+                {"title": "Read B", "depends_on": [], "acceptance": "Report the README heading.", "brief": "Report the README first heading without sending a handoff."},
+                *[{"title": f"Write {n}", "depends_on": [2] if n == "A" else [], "acceptance": f"Verify the marker CHECKED-{n}.", "brief": f"In your current directory only, write pool-{n}.txt containing the single line CHECKED-{n}. Verify with grep -Fx CHECKED-{n} pool-{n}.txt and report. Leave it uncommitted. If you later receive a finding reply exactly POOL-RECEIVED without changing files."}
                   for n in ("A", "B")],
             ])}
         match = re.search(r"Your assignment: (Read|Write) ([AB])", prompt)
@@ -47,18 +47,21 @@ class PoolModel(Model):
             with self.ready:
                 self.server.started.append((role, node))
                 self.ready.notify_all()
-                if not self.ready.wait_for(lambda: len(self.server.started) >= 4, timeout=45):
-                    return {"content": "Missing concurrent workers"}
+                if (role, node) == ("Write", "A"):
+                    assert "#2.1 Read B: README.md:1 Pool demo" in prompt
+                if (role, node) == ("Read", "A"):
+                    assert self.ready.wait_for(lambda: ("Write", "A") in self.server.started, timeout=45)
         if role == "Read":
             if results:
-                return {"content": "HANDOFF #4: README.md:1 verified" if node == "A" else "Read README.md"}
+                assert "Pool demo" in str(results[-1])
+                return {"content": "ACCEPTED #1.1: README.md:1 Pool demo\nHANDOFF #4: README.md:1 verified" if node == "A" else "ACCEPTED #2.1: README.md:1 Pool demo"}
             name, args = "read", {"path": "README.md"}
         elif not results:
             name, args = "write", {"path": f"pool-{node}.txt", "content": f"CHECKED-{node}\n"}
         elif len(results) == 1:
             name, args = "read", {"path": f"pool-{node}.txt"}
         else:
-            return {"content": f"Checked pool-{node}.txt" if f"CHECKED-{node}" in str(results[-1]) else "Check failed"}
+            return {"content": f"ACCEPTED #{3 if node == 'A' else 4}.1: Checked pool-{node}.txt" if f"CHECKED-{node}" in str(results[-1]) else "Check failed"}
         return {"tool_calls": [{"index": 0, "id": f"call_{name}", "type": "function",
                                  "function": {"name": name, "arguments": json.dumps(args)}}]}
 

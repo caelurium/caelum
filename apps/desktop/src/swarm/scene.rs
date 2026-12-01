@@ -168,6 +168,7 @@ pub(crate) fn scene(s: &mut Workspace, scene: Scene) {
                 String::new()
             };
             workers.push(Worker {
+                task: None,
                 title,
                 brief,
                 role,

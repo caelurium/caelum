@@ -1,5 +1,13 @@
 use super::*;
 
+pub(super) fn workers(setup: &Setup) -> Vec<Worker> {
+    let plan = ["Read A", "Read B", "Write A", "Write B"].into_iter().enumerate().map(|(n,title)| {
+        serde_json::json!({"title": title, "brief": title, "acceptance": "Report the verified path",
+            "depends_on": if n < 2 { vec![] } else { vec![1, 2] }})
+    }).collect::<Vec<_>>();
+    backend::assignments(&serde_json::to_string(&plan).unwrap(), setup).unwrap()
+}
+
 pub(super) fn setup(app: &mut Workspace) -> Setup {
     for node in ["alpha", "beta"] {
         let c=serde_json::from_value(serde_json::json!({
@@ -42,14 +50,13 @@ fn preflight_barrier_never_dispatches_to_a_partial_pool_or_the_local_lead() {
     assert!(
         matches!(op,Command::Swarm(o) if matches!(o.as_ref(),Operation::Plan{lead:k,..} if k==&lead))
     );
-    let raw = r#"[{"title":"Read A","brief":"read"},{"title":"Read B","brief":"read"},{"title":"Write A","brief":"write"},{"title":"Write B","brief":"write"}]"#;
     app.apply(Event::Completed(
         req,
         Ok(Reply::Swarm(Box::new(Outcome::Plan {
             title: None,
             base: "a".repeat(40),
             reader: None,
-            workers: backend::assignments(raw, &setup).unwrap(),
+            workers: workers(&setup),
         }))),
     ));
     let checks: Vec<_> = app

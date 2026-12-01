@@ -382,12 +382,12 @@ impl Workspace {
             if r.handoffs.iter().any(|h| h.from == slot && h.to == to) {
                 continue;
             }
-            let retired = r.worker_retired(to);
+            let stopped = r.worker_retired(to) || r.workers[to].state == WorkerState::Stopped;
             r.handoffs.push(Handoff {
                 from: slot,
                 to,
                 text,
-                delivery: if retired {
+                delivery: if stopped {
                     Delivery::NotDelivered
                 } else {
                     Delivery::Pending
@@ -398,8 +398,8 @@ impl Workspace {
                 format!(
                     "Finding for worker #{:02} {}",
                     to + 1,
-                    if retired {
-                        "not delivered: VM unavailable"
+                    if stopped {
+                        "not delivered: assignment stopped"
                     } else {
                         "queued"
                     }

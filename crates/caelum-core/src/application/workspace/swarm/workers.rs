@@ -1,4 +1,5 @@
 use super::*;
+use crate::application::swarm::Observation;
 
 impl Workspace {
     pub(in crate::application::workspace) fn swarm_admission_error(
@@ -106,18 +107,6 @@ impl Workspace {
     }
 
     pub(in crate::application) fn swarm_turn(&mut self, child: usize, turn: Turn) {
-        let Some((lead, slot)) = self.swarm_lead(child) else {
-            return;
-        };
-        let run = self.sessions[lead].swarm.run.as_ref().unwrap();
-        let stopped = matches!(run.phase, Phase::Stopped { .. });
-        if run.worker_retired(slot)
-            || stopped
-                && (run.workers[slot].state.settled()
-                    || !matches!(turn, Turn::Complete | Turn::Interrupted | Turn::Failed(_)))
-        {
-            return;
-        }
         let s = &self.sessions[child];
         let report = (turn == Turn::Complete)
             .then(|| {
@@ -125,6 +114,7 @@ impl Workspace {
                     .entries
                     .iter()
                     .rev()
+                    .take_while(|e| e.kind() != crate::application::EntryKind::User)
                     .find(|e| {
                         e.kind() == crate::application::EntryKind::Assistant
                             && !e.text.trim().is_empty()
@@ -132,8 +122,24 @@ impl Workspace {
                     .map(|e| e.text.chars().take(1600).collect::<String>())
             })
             .flatten();
+        self.apply_worker_turn(child, turn, report);
+    }
+
+    fn apply_worker_turn(&mut self, child: usize, turn: Turn, report: Option<String>) {
+        let Some((lead, slot)) = self.swarm_lead(child) else {
+            return;
+        };
         let run = self.sessions[lead].run_mut();
+        let stopped = matches!(run.phase, Phase::Stopped { .. } | Phase::Failed(_));
+        if run.worker_retired(slot)
+            || stopped
+                && (run.workers[slot].state.settled()
+                    || !matches!(turn, Turn::Complete | Turn::Interrupted | Turn::Failed(_)))
+        {
+            return;
+        }
         let w = &mut run.workers[slot];
+        let mut evidence_changed = false;
         let WorkerState::Child { turn: previous, .. } = &mut w.state else {
             return;
         };
@@ -141,10 +147,17 @@ impl Workspace {
         if *previous == Turn::Assigned && turn == Turn::Complete && report.is_none() {
             return;
         }
-        if let Some(report) = report {
+        if let Some(report) = report.filter(|_| turn == Turn::Complete) {
+            if let Some(task) = w.task.as_mut().filter(|_| !stopped) {
+                match task.observe(slot, &report) {
+                    Observation::Obsolete => return,
+                    Observation::Recorded => evidence_changed = true,
+                    Observation::Unchanged => {}
+                }
+            }
             w.report = report;
         }
-        if *previous == turn {
+        if *previous == turn && !evidence_changed {
             return;
         }
         *previous = turn.clone();
@@ -154,7 +167,10 @@ impl Workspace {
                 Turn::Assigned => "Assignment sent".into(),
                 Turn::Undelivered => "The assignment was not delivered; ready to retry".into(),
                 Turn::Running => "Started working".into(),
-                Turn::Complete => "Completed assignment".into(),
+                Turn::Complete => run.workers[slot]
+                    .evidence_blocker()
+                    .unwrap_or("Completed assignment")
+                    .into(),
                 Turn::Failed(ref e) => e.clone(),
                 Turn::Interrupted => "Stopped".into(),
                 Turn::Unconfirmed => "Awaiting reconnection".into(),
@@ -172,16 +188,7 @@ impl Workspace {
             Turn::Complete | Turn::Failed(_) | Turn::Interrupted | Turn::Undelivered
         ) {
             self.dispatch_swarm(lead);
-            if self.sessions[lead].swarm.run.as_ref().is_some_and(|run| {
-                !run.active()
-                    && run.writer_confirmation.is_none()
-                    && run
-                        .workers
-                        .iter()
-                        .any(|w| w.role == Role::Write && !w.report.trim().is_empty())
-            }) {
-                self.request_stage_confirmation(lead, Role::Write);
-            }
+            self.review_settled_swarm(lead);
         }
     }
 
@@ -213,37 +220,40 @@ impl Workspace {
             .workers
             .iter()
             .enumerate()
-            .filter(|(n,_)|project.is_none_or(|p|run.setup.placement(*n).is_some_and(|r|r.project==p)))
-            .filter(|(_, w)| {
-                matches!(
-                    w.state,
-                    WorkerState::Child {
-                        turn: Turn::Unconfirmed,
-                        ..
-                    }
-                )
+            .filter_map(|(slot, w)| {
+                let WorkerState::Child {
+                    key,
+                    turn: Turn::Unconfirmed,
+                } = &w.state
+                else {
+                    return None;
+                };
+                let attempt = w.attempt();
+                if project.is_some_and(|p| run.setup.placement(slot).is_none_or(|r| r.project != p))
+                    || self.pending.values().any(|p| {
+                        matches!(p, Pending::Swarm(r) if r.index == lead && r.id == run.id
+                        && matches!(r.step, Step::Reconnect(n, a) if n == slot && a == attempt))
+                    })
+                {
+                    return None;
+                }
+                Some((
+                    slot,
+                    attempt,
+                    Operation::Reconnect {
+                        lead: run.owner(slot, &owner)?,
+                        child: key.clone(),
+                        role: w.role,
+                        attempt,
+                    },
+                ))
             })
-            .filter(|(n,_)|!self.pending.values().any(|p|matches!(p, Pending::Swarm(Request{index,step:Step::Reconnect(slot),..}) if *index==lead && slot==n)))
-            .filter_map(|(n,w)|Some((n,w.state.key()?.clone(),w.role)))
             .collect();
-        for (slot, child, role) in reconnect {
-            let Some(parent) = self.sessions[lead]
-                .swarm
-                .run
-                .as_ref()
-                .unwrap()
-                .owner(slot, &owner)
-            else {
-                continue;
-            };
+        for (slot, attempt, op) in reconnect {
             self.swarm_request(
                 lead,
-                Step::Reconnect(slot),
-                Command::Swarm(Box::new(Operation::Reconnect {
-                    lead: parent,
-                    child,
-                    role,
-                })),
+                Step::Reconnect(slot, attempt),
+                Command::Swarm(Box::new(op)),
             );
         }
     }
@@ -280,11 +290,12 @@ impl Workspace {
                     self.sessions[c]
                         .conversation
                         .set_working(turn == Turn::Running);
-                    self.swarm_turn(c, turn);
-                    if !report.is_empty() {
-                        self.sessions[i].run_mut().workers[slot].report = report;
-                        self.collect_handoffs(i, slot);
-                        self.route_handoffs(i, None);
+                    self.apply_worker_turn(c, turn, (!report.is_empty()).then_some(report));
+                    if self.sessions[i].swarm.run.as_ref().unwrap().workers[slot].retryable()
+                        && !self.sessions[c].loaded()
+                        && !self.sessions[c].loading()
+                    {
+                        self.refresh(c);
                     }
                 }
             }
@@ -350,6 +361,15 @@ impl Workspace {
         let Some(w) = run.workers.get(slot) else {
             return false;
         };
+        if !w.retryable()
+            || run.waiting_on(slot).next().is_some()
+            || run
+                .setup
+                .placement(slot)
+                .is_some_and(|r| run.paused_runners.contains(&r.project))
+        {
+            return false;
+        }
         match &w.state {
             WorkerState::Failed(_) => {
                 let r = self.sessions[lead].run_mut();
@@ -359,7 +379,8 @@ impl Workspace {
                 true
             }
             WorkerState::Child {
-                turn: turn @ (Turn::Failed(_) | Turn::Interrupted | Turn::Undelivered),
+                turn:
+                    turn @ (Turn::Failed(_) | Turn::Interrupted | Turn::Undelivered | Turn::Complete),
                 ..
             } => {
                 let Some(i) = self.swarm_child(lead, slot) else {
@@ -369,14 +390,27 @@ impl Workspace {
                 if !s.queue.is_empty() || !s.inbox.items.is_empty() || self.needs_input(s) {
                     return false;
                 }
-                let prompt = run.assignment(slot);
-                let sent = if *turn == Turn::Undelivered {
-                    self.assign_swarm_worker(i, prompt, w.role)
+                let attempt = if w.task.is_some() && *turn != Turn::Undelivered {
+                    let Some(next) = w.attempt().checked_add(1) else {
+                        return false;
+                    };
+                    next
+                } else {
+                    w.attempt()
+                };
+                let prompt = run.assignment_for(slot, attempt);
+                let sent = if w.task.is_some() || *turn == Turn::Undelivered {
+                    self.assign_swarm_worker(i, prompt, w.role, attempt)
                 } else {
                     self.send_raw(i, prompt)
                 };
                 if !sent {
                     return false;
+                }
+                let w = &mut self.sessions[lead].run_mut().workers[slot];
+                if let Some(task) = &mut w.task {
+                    task.retry(attempt);
+                    w.report.clear();
                 }
                 self.swarm_turn(i, Turn::Assigned);
                 true
@@ -460,7 +494,7 @@ impl Workspace {
                 WorkerState::Child {
                     turn: Turn::Complete,
                     ..
-                } => "completed",
+                } => w.evidence_blocker().unwrap_or("completed"),
                 WorkerState::Child {
                     turn: Turn::Failed(e),
                     ..

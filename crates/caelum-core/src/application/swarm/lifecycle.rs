@@ -25,8 +25,40 @@ impl Run {
                 }
             }
         }
-        for h in self.handoffs.iter_mut().filter(|h| assigned(h.to)) {
-            h.stop();
+        while let Some((slot, upstream)) = self
+            .workers
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| w.state == WorkerState::Queued)
+            .find_map(|(slot, _)| {
+                self.waiting_on(slot)
+                    .find(|&n| {
+                        self.worker_retired(n) || self.workers[n].state == WorkerState::Stopped
+                    })
+                    .map(|n| (slot, n))
+            })
+        {
+            self.workers[slot].state = WorkerState::Stopped;
+            self.record(
+                Some(slot),
+                format!(
+                    "Stopped: prerequisite #{} lost its runner before providing evidence",
+                    upstream + 1
+                ),
+            );
+        }
+        for h in &mut self.handoffs {
+            if self
+                .setup
+                .placement(h.to)
+                .is_some_and(|r| r.project == project)
+                || self
+                    .workers
+                    .get(h.to)
+                    .is_some_and(|w| w.state == WorkerState::Stopped)
+            {
+                h.stop();
+            }
         }
     }
 

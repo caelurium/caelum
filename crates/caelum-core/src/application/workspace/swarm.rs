@@ -17,7 +17,7 @@ pub(super) enum Step {
     Plan,
     Confirm(Role),
     Worker(usize),
-    Reconnect(usize),
+    Reconnect(usize, u32),
     Review,
     Verify(usize),
     Handoff(usize, bool),
@@ -177,33 +177,24 @@ impl Workspace {
         if slots_free == 0 {
             return;
         }
-        let explorers_pending = run.explorers_pending();
-        if !explorers_pending
-            && run.explorer_confirmation.is_none()
-            && run
-                .workers
-                .iter()
-                .any(|w| w.role == Role::Write && w.state == WorkerState::Queued)
-            && run
-                .workers
-                .iter()
-                .any(|w| w.role == Role::Explore && !w.report.trim().is_empty())
-        {
-            self.request_stage_confirmation(index, Role::Explore);
-            return;
-        }
-        let jobs: Vec<_> = run
+        let brief_due = run.brief_due();
+        let mut eligible: Vec<_> = run
             .workers
             .iter()
             .enumerate()
             .filter(|(slot, w)| {
                 w.state == WorkerState::Queued
-                    && (!explorers_pending || w.role == Role::Explore)
+                    && run.wait_reason(*slot).is_none()
+                    && !(brief_due && w.task.is_none())
                     && run
                         .setup
                         .placement(*slot)
                         .is_none_or(|r| !run.paused_runners.contains(&r.project))
             })
+            .collect();
+        eligible.sort_by_key(|(_, w)| !w.has_prerequisites());
+        let jobs: Vec<_> = eligible
+            .into_iter()
             .take(slots_free)
             .filter_map(|(slot, w)| {
                 Some((
@@ -225,6 +216,9 @@ impl Workspace {
                 ))
             })
             .collect();
+        if brief_due {
+            self.request_stage_confirmation(index, Role::Explore);
+        }
         for (slot, op) in jobs {
             self.sessions[index].run_mut().workers[slot].state = WorkerState::Preparing;
             self.swarm_request(index, Step::Worker(slot), Command::Swarm(Box::new(op)));
@@ -269,7 +263,7 @@ impl Workspace {
                     .collect::<Vec<_>>()
                     .join("\n");
                 format!(
-                    "You are the lead orchestrator reviewing completed explorer reports before dispatching writers. \
+                    "You are the lead orchestrator reviewing completed explorer reports. \
                      Do not call tools or edit files. Confirm which findings are actionable, drop weak/duplicate claims, \
                      and write concise, concrete implementation guidance for the writers (file paths, root causes, and priorities).\n\n\
                      Swarm goal: {}\n\nPlanned writers:\n{writers}\n\nExplorer reports:{reports}",
@@ -285,7 +279,7 @@ impl Workspace {
             ),
         };
         let notice = match stage {
-            Role::Explore => "Orchestrator reviewing explorer findings before starting writers",
+            Role::Explore => "Orchestrator reviewing explorer findings",
             Role::Write => "Orchestrator reviewing completed writer changes",
         };
         self.sessions[index].run_mut().record(None, notice);
@@ -319,6 +313,26 @@ impl Workspace {
         run.finish_confirmation(stage, text, &mut session.conversation);
         if stage == Role::Explore {
             self.dispatch_swarm(i);
+            self.review_settled_swarm(i);
+        }
+    }
+
+    pub(super) fn review_settled_swarm(&mut self, i: usize) {
+        let run = self.sessions[i].swarm.run.as_ref().unwrap();
+        if !run.active()
+            && matches!(run.phase, Phase::Ready { .. } | Phase::Paused { .. })
+            && run.writer_confirmation.is_none()
+            && run
+                .workers
+                .iter()
+                .any(|w| w.role == Role::Write && !w.report.trim().is_empty())
+        {
+            let stage = if run.brief_due() {
+                Role::Explore
+            } else {
+                Role::Write
+            };
+            self.request_stage_confirmation(i, stage);
         }
     }
 
@@ -372,7 +386,19 @@ impl Workspace {
         match req.step {
             Step::Verify(index) => self.finish_runner(i, index, result),
             Step::Handoff(index, lookup) => self.finish_handoff(i, index, lookup, result),
-            Step::Reconnect(slot) => self.finish_swarm_reconnect(i, slot, result),
+            Step::Reconnect(slot, attempt) => {
+                if session
+                    .swarm
+                    .run
+                    .as_ref()
+                    .unwrap()
+                    .workers
+                    .get(slot)
+                    .is_some_and(|w| w.attempt() == attempt)
+                {
+                    self.finish_swarm_reconnect(i, slot, result);
+                }
+            }
             Step::Confirm(stage) => self.finish_stage_confirmation(i, stage, result),
             Step::Lead | Step::Plan => {
                 if session.swarm.run.as_ref().unwrap().phase != Phase::Planning {
@@ -433,7 +459,7 @@ impl Workspace {
             }
             Step::Worker(slot) => {
                 let run = session.swarm.run.as_ref().unwrap();
-                if !matches!(run.phase, Phase::Ready { .. })
+                if !matches!(run.phase, Phase::Ready { .. } | Phase::Paused { .. })
                     || run
                         .workers
                         .get(slot)
@@ -442,6 +468,7 @@ impl Workspace {
                     return;
                 }
                 let w = &run.workers[slot];
+                let attempt = w.attempt();
                 let prompt = run.assignment(slot);
                 let expected = run.setup.placement(slot).map(|r| {
                     format!(
@@ -517,6 +544,7 @@ impl Workspace {
                             child,
                             prompt,
                             self.sessions[i].swarm.run.as_ref().unwrap().workers[slot].role,
+                            attempt,
                         ) {
                             self.swarm_turn(
                                 child,
@@ -536,13 +564,23 @@ impl Workspace {
         }
     }
 
-    fn assign_swarm_worker(&mut self, child: usize, text: String, role: Role) -> bool {
+    fn assign_swarm_worker(
+        &mut self,
+        child: usize,
+        text: String,
+        role: Role,
+        attempt: u32,
+    ) -> bool {
         let prompt = crate::application::QueuedPrompt {
             text,
             options: self.sessions[child].options.clone(),
             provider_command: false,
         };
-        self.submit_prompt(child, prompt, super::submission::Origin::Swarm(role))
+        self.submit_prompt(
+            child,
+            prompt,
+            super::submission::Origin::Swarm(role, attempt),
+        )
     }
 
     pub fn review_swarm(&mut self, i: usize) {

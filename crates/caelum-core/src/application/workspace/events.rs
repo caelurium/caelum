@@ -394,17 +394,7 @@ impl Workspace {
                     }
                 }
                 let turn = match method {
-                    "session.step.started" => Some(Turn::Running),
-                    "session.inbox.delivered"
-                        if data["inboxID"].as_str().is_some_and(|msg| {
-                            session
-                                .remote_id
-                                .as_ref()
-                                .is_some_and(|id| msg == format!("msg_{id}_assignment"))
-                        }) =>
-                    {
-                        Some(Turn::Running)
-                    }
+                    "session.step.started" | "session.inbox.delivered" => Some(Turn::Running),
                     "session.execution.succeeded" => Some(Turn::Complete),
                     "session.execution.interrupted" => Some(Turn::Interrupted),
                     "session.execution.failed" => Some(Turn::Failed(
@@ -524,6 +514,17 @@ impl Workspace {
             self.observe_swarm_model(i, model);
         }
         for (i, turn) in swarm_turns {
+            if method == "session.inbox.delivered"
+                && !self.swarm_lead(i).is_some_and(|(lead, slot)| {
+                    let w = &self.sessions[lead].swarm.run.as_ref().unwrap().workers[slot];
+                    w.state.key().is_some_and(|key| {
+                        data["inboxID"]
+                            == crate::application::swarm::assignment_id(&key.id, w.attempt())
+                    })
+                })
+            {
+                continue;
+            }
             self.swarm_turn(i, turn);
         }
         for row in records {

@@ -3,6 +3,7 @@ mod lifecycle;
 mod live;
 mod pool;
 mod reports;
+mod scheduling;
 use crate::application::{Command, Event, Provider, Reply, Scope, Summary, Workspace};
 
 fn lead() -> (Workspace, SessionKey) {
@@ -23,7 +24,7 @@ fn lead() -> (Workspace, SessionKey) {
 }
 
 #[test]
-fn fifty_scoped_children_keep_their_assignments_and_the_lead_draft() {
+fn fifty_legacy_workers_keep_stage_order_their_assignments_and_the_lead_draft() {
     let (mut app, lead) = lead();
     app.sessions[0].draft = "keep this draft".into();
     let setup = Setup {
@@ -38,13 +39,16 @@ fn fifty_scoped_children_keep_their_assignments_and_the_lead_draft() {
     app.start_swarm(0, "Migrate settings".into(), setup.clone())
         .unwrap();
     let (plan, _) = app.commands().pop().unwrap();
-    let assignments = serde_json::to_string(&(0..50).map(|i| serde_json::json!({"title":format!("Component {i}"), "brief":format!("Investigate component {i}")})).collect::<Vec<_>>()).unwrap();
-    let (title, workers) = backend::plan_response(
-        &format!(r#"{{"title":"Settings API Migration","assignments":{assignments}}}"#),
-        &setup,
-    )
-    .unwrap();
-    assert_eq!(title.as_deref(), Some("Settings API Migration"));
+    let workers = (0..50)
+        .map(|i| {
+            let role = if i < 30 { Role::Explore } else { Role::Write };
+            serde_json::from_value(serde_json::json!({
+                "title": format!("Component {i}"), "brief": format!("Investigate component {i}"),
+                "role": role, "model": setup.model(role), "state": "Queued", "report": ""
+            }))
+            .unwrap()
+        })
+        .collect();
     let reader = ProjectInfo {
         path: "/worktrees/reader".into(),
         name: "reader".into(),
@@ -52,7 +56,7 @@ fn fifty_scoped_children_keep_their_assignments_and_the_lead_draft() {
     app.apply(Event::Completed(
         plan,
         Ok(Reply::Swarm(Box::new(Outcome::Plan {
-            title,
+            title: Some("Settings API Migration".into()),
             base: "a".repeat(40),
             reader: Some(reader.clone()),
             workers,
@@ -304,7 +308,8 @@ fn stopping_drops_undispatched_assignments_and_ignores_late_worktree_results() {
     let tasks: Vec<_> = (0..setup.workers)
         .map(|i| {
             serde_json::json!({
-                "title": format!("Caller {i}"), "brief": "Trace the caller to the config loader"
+                "title": format!("Caller {i}"), "brief": "Trace the caller to the config loader",
+                "acceptance": "Identify the caller", "depends_on": []
             })
         })
         .collect();

@@ -65,10 +65,15 @@ impl Operation {
                     .map(Outcome::Handoff)
                     .map_err(|e| e.to_string())
             }
-            Self::Reconnect { lead, child, role } => {
+            Self::Reconnect {
+                lead,
+                child,
+                role,
+                attempt,
+            } => {
                 let (turn, report) = rt
                     .opencode
-                    .reconnect_swarm_child(lead, child, *role)
+                    .reconnect_swarm_child(lead, child, *role, *attempt)
                     .map_err(|e| e.to_string())?;
                 Ok(Outcome::Reconnected {
                     key: child.clone(),
@@ -103,17 +108,17 @@ impl Operation {
                     "You are writing assignment briefs for other agents. Do not execute the goal, \
                      call tools or inspect files. Your entire response must be a single JSON object.\n\n\
                      Swarm goal:\n{goal}\n\nRepository entries: {}\n\
-                     Give a concise 3–6 word `title` summarizing the swarm goal, plus exactly {} \
-                     distinct, independently executable `assignments`. The first {readers} \
-                     are read-only investigations that run first; the last {} are writers that start \
-                     after explorers finish and receive the explorers' findings automatically. \
-                     Design explorer assignments to gather file/line evidence and root causes that \
-                     the writers will act on. Caelum provisions \
+                     Give a concise 3–6 word `title` summarizing the swarm goal. Give exactly {} distinct \
+                     `assignments`. The first {readers} are read-only explorers; the last {} \
+                     are writers. For every assignment give a measurable `acceptance` criterion and \
+                     `depends_on`: a JSON array of 1-based assignment numbers whose final evidence it \
+                     needs. Use [] for independent work. Avoid cycles. Accepted evidence is passed \
+                     to dependents; edits remain in the originating worktree. Caelum provisions \
                      the worktrees before dispatch. Use paths relative to the worker's current directory; \
                      do not tell workers to create worktrees, switch branches, or enter the lead checkout. \
                      Give writers disjoint ownership. Each worker starts with \
                      fresh context. Return only JSON like \
-                     {{\"title\":\"Short Swarm Title\",\"assignments\":[{{\"title\":\"...\",\"brief\":\"...\"}}]}}.",
+                     {{\"title\":\"Short Swarm Title\",\"assignments\":[{{\"title\":\"...\",\"brief\":\"...\",\"acceptance\":\"...\",\"depends_on\":[]}}]}}.",
                     files.chars().take(8192).collect::<String>(), setup.workers, setup.writers
                 );
                 let answer = rt
@@ -277,6 +282,8 @@ pub(super) fn plan_response(
     struct Assignment {
         title: String,
         brief: String,
+        acceptance: String,
+        depends_on: Vec<usize>,
     }
     #[derive(Deserialize)]
     struct PlanObject {
@@ -292,7 +299,7 @@ pub(super) fn plan_response(
         .unwrap_or(text)
         .trim();
     let invalid = || {
-        format!("The lead must return {} distinct assignments with titles and briefs. No workers were started.", setup.workers)
+        format!("The lead must return {} distinct assignments, each with a title, brief, acceptance criterion and depends_on list. No workers were started.", setup.workers)
     };
     if text.len() > 256 * 1024 {
         return Err(invalid());
@@ -330,6 +337,7 @@ pub(super) fn plan_response(
                 Role::Write
             };
             Ok(Worker {
+                task: Some(super::Task::planned(a.acceptance, a.depends_on)?),
                 title: title.into(),
                 brief: brief.into(),
                 role,
@@ -339,6 +347,7 @@ pub(super) fn plan_response(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    super::task::validate(&workers)?;
     Ok((swarm_title, workers))
 }
 
