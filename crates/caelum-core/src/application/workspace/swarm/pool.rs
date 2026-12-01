@@ -1,6 +1,6 @@
 use super::*;
-use crate::application::swarm::{Changes, Delivery, Handoff, Runner};
-use crate::remote::native;
+use crate::application::swarm::{Changes, Delivery, Handoff, PendingRunner, Runner};
+use crate::remote::{self, native};
 
 impl Workspace {
     pub(in crate::application::workspace) fn requeue_unsent_handoffs(&mut self, ids: &[u64]) {
@@ -23,14 +23,18 @@ impl Workspace {
             }
         }
     }
+    pub fn swarm_runner_source(&self, lead: usize) -> Option<String> {
+        let s = self.sessions.get(lead)?;
+        Some(self.native_checkout(&s.scope.project).map_or_else(
+            || self.group_path(&s.scope.project).to_owned(),
+            |c| c.source.project.clone(),
+        ))
+    }
+
     pub fn swarm_runners(&self, lead: usize) -> Vec<Runner> {
-        let Some(s) = self.sessions.get(lead) else {
+        let Some(source) = self.swarm_runner_source(lead) else {
             return Vec::new();
         };
-        let source = self.native_checkout(&s.scope.project).map_or_else(
-            || self.group_path(&s.scope.project),
-            |c| c.source.project.as_str(),
-        );
         let mut pool: Vec<_> = self
             .remote
             .saved
@@ -62,6 +66,75 @@ impl Workspace {
             .collect();
         pool.sort_by(|a, b| (&a.name, &a.project).cmp(&(&b.name, &b.project)));
         pool
+    }
+
+    pub fn provisioning_swarm_runners(&self, lead: usize) -> Vec<PendingRunner> {
+        let Some(source) = self.swarm_runner_source(lead) else {
+            return Vec::new();
+        };
+        if matches!(self.remote.connection, crate::remote::Connection::SignedOut) {
+            return Vec::new();
+        }
+        let mut pending: Vec<_> = self
+            .remote
+            .saved
+            .checkouts
+            .iter()
+            .filter_map(|(id, c)| {
+                if !c.opencode_runner
+                    || c.source.project != source
+                    || self.can_open_vm_session(id)
+                    || self
+                        .remote
+                        .inventory
+                        .as_ref()
+                        .is_some_and(|v| v.account != c.source.account)
+                {
+                    return None;
+                }
+                let job = self.remote.jobs.get(id);
+                let error = match job {
+                    Some(remote::Job::Failed(e)) => Some(e.clone()),
+                    _ => None,
+                };
+                let (name, status) = match &c.phase {
+                    remote::Phase::Create(_) => (
+                        format!("New VM · {}", &id[..id.len().min(6)]),
+                        if error.is_some() {
+                            "Creation failed"
+                        } else {
+                            "Creating VM…"
+                        }
+                        .to_owned(),
+                    ),
+                    remote::Phase::Prepare { machine, .. } => (
+                        machine.name.clone(),
+                        if error.is_some() {
+                            "Setup failed"
+                        } else if matches!(
+                            machine.state.as_str(),
+                            "init" | "provisioning" | "provisioned"
+                        ) {
+                            "Starting VM…"
+                        } else {
+                            "Installing OpenCode…"
+                        }
+                        .to_owned(),
+                    ),
+                    remote::Phase::Ready { machine, .. } => {
+                        (machine.name.clone(), format!("VM {}", machine.state))
+                    }
+                };
+                Some(PendingRunner {
+                    id: id.clone(),
+                    name,
+                    status,
+                    error,
+                })
+            })
+            .collect();
+        pending.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        pending
     }
 
     pub fn start_remote_swarm(

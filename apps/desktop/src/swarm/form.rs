@@ -223,18 +223,26 @@ pub(super) fn view(s: &Workspace, i: usize, k: &Kit) -> El {
     let mut setup = st.setup.clone();
     setup.workers = count.unwrap_or(0);
     setup.writers = writers.unwrap_or(0);
+    let blocker = if st.goal.text.trim().is_empty() {
+        Some("Enter a shared goal first.".to_owned())
+    } else if valid.is_none() {
+        Some(format!(
+            "Choose 1–{MAX_WORKERS} workers and no more writers than workers."
+        ))
+    } else if !l.app.can_start_swarm(i) {
+        Some("Wait for the lead session to finish its current turn.".to_owned())
+    } else if setup.pool.is_empty() {
+        Some("Select or provision at least one remote runner VM.".to_owned())
+    } else {
+        setup.check_capacity().err()
+    };
     let button = ui::Button::new("Launch swarm")
         .icon(&super::MARK)
         .variant(ButtonVariant::Contrast)
-        .disabled(
-            st.goal.text.trim().is_empty()
-                || valid.is_none()
-                || !l.app.can_start_swarm(i)
-                || setup.pool.is_empty()
-                || setup.check_capacity().is_err(),
-        )
+        .disabled(blocker.is_some())
         .on_press(start)
         .build(k)
+        .help(blocker.unwrap_or_else(|| "Launch swarm · ⌘↵".to_owned()))
         .key("swarm-launch");
     let body = col()
         .w_full()

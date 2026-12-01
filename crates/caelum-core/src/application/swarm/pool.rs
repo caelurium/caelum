@@ -6,6 +6,25 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
+pub const MAX_PROVISION_VMS: usize = 8;
+
+/// Recommended runner VM count for a swarm based on total workers and writers.
+/// Targets at most 4 workers and 2 writers per VM, bounded to `1..=MAX_PROVISION_VMS`.
+pub fn suggested_vms(workers: usize, writers: usize) -> usize {
+    workers
+        .div_ceil(4)
+        .max(writers.div_ceil(2))
+        .clamp(1, MAX_PROVISION_VMS)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingRunner {
+    pub id: String,
+    pub name: String,
+    pub status: String,
+    pub error: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Runner {
     pub project: String,
@@ -60,10 +79,24 @@ impl Setup {
             .saturating_sub(self.pool.iter().map(|r| r.writers).sum());
         if readers + writers > 0 {
             return Err(format!(
-                "Pool needs {readers} more reader slots and {writers} more writer slots."
+                "Pool needs {readers} more explorer slots and {writers} more writer slots."
             ));
         }
         Ok(())
+    }
+
+    /// Distributes explorer and writer slots evenly across the selected runner pool.
+    pub fn balance_pool(&mut self) {
+        let count = self.pool.len();
+        if count == 0 {
+            return;
+        }
+        let writers = self.writers.min(self.workers);
+        let explorers = self.workers.saturating_sub(writers);
+        for (idx, runner) in self.pool.iter_mut().enumerate() {
+            runner.readers = explorers / count + usize::from(idx < explorers % count);
+            runner.writers = writers / count + usize::from(idx < writers % count);
+        }
     }
     pub fn placement(&self, slot: usize) -> Option<&Runner> {
         if slot >= self.workers {

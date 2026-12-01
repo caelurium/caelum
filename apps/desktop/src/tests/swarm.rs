@@ -77,3 +77,72 @@ fn bulk_model_selection_keeps_the_current_turn_and_unselected_workers_intact() {
     }
     assert!(rt.find("swarm-roster").is_some());
 }
+
+#[test]
+fn swarm_launcher_suggests_and_provisions_runner_vms_without_dead_end() {
+    use caelum_core::remote::{Inventory, Picker, Source};
+    let mut rt = live_runtime();
+    rt.update(|s, _| {
+        crate::swarm::scene(s, false);
+        let l = crate::live::live_mut(s);
+        l.app.remote.saved.checkouts.clear();
+        l.app.remote.inventory = Some(Inventory {
+            account: "acct".into(),
+            machines: Vec::new(),
+        });
+        let project = l.app.swarm_runner_source(0).unwrap();
+        l.app.remote.picker = Some(Picker::Ready(Source {
+            account: "acct".into(),
+            project,
+            repository: "example/caelum".into(),
+            base: "main".into(),
+            published_tip: Some("a".repeat(40)),
+            publish: None,
+            environment: None,
+        }));
+    });
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "swarm-count", "10");
+    fill(&mut rt, "swarm-writers", "4");
+    advance(&mut rt, 0.1);
+    let suggestion = element(&rt, "swarm-vm-suggestion");
+    assert!(
+        suggestion
+            .text
+            .as_deref()
+            .is_some_and(|t| t.contains("3 VMs")),
+        "expected suggestion for 3 VMs, got {:?}",
+        suggestion.text
+    );
+    click(&mut rt, "swarm-provision-runners");
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, Screen::Swarm);
+    assert_eq!(l.app.provisioning_swarm_runners(0).len(), 3);
+}
+
+#[test]
+fn swarm_orchestrator_composer_submits_on_enter_and_inspect_steps_between_workers() {
+    let mut rt = live_runtime_size((800.0, 620.0));
+    rt.update(|s, _| crate::swarm::scene(s, true));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "swarm-open-0");
+    click(&mut rt, "swarm-inspect-next");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("#02 · ")))
+    );
+    click(&mut rt, "swarm-inspect-prev");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("#01 · ")))
+    );
+    fill(&mut rt, "swarm-orchestrator-draft", "Check the diff");
+    key(&mut rt, Key::Enter, Mods::default());
+    let sends = crate::live::live_mut(&mut rt.state).app.commands();
+    assert!(sends.iter().any(|(_, cmd)| matches!(
+        cmd,
+        caelum_core::application::Command::Send(key, ..) if key.id == "ses_swarm_lead"
+    )));
+}

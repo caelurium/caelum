@@ -7,7 +7,7 @@ use std::sync::Arc;
 mod backend;
 mod changes;
 mod pool;
-pub use pool::{Delivery, Handoff, Runner};
+pub use pool::{suggested_vms, Delivery, Handoff, PendingRunner, Runner, MAX_PROVISION_VMS};
 #[cfg(test)]
 mod tests;
 

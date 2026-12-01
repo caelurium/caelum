@@ -149,3 +149,49 @@ fn overlapping_runner_edits_keep_both_patches_and_identify_both_writers() {
     assert_eq!(c.runners[0].patch, "+alpha");
     assert_eq!(c.runners[1].patch, "+beta");
 }
+
+#[test]
+fn suggested_vms_and_pool_balancing_match_worker_and_writer_counts() {
+    assert_eq!(suggested_vms(1, 0), 1);
+    assert_eq!(suggested_vms(4, 2), 1);
+    assert_eq!(suggested_vms(5, 0), 2);
+    assert_eq!(suggested_vms(4, 3), 2);
+    assert_eq!(suggested_vms(12, 4), 3);
+    assert_eq!(suggested_vms(64, 32), MAX_PROVISION_VMS);
+
+    let (mut app, _) = lead();
+    let mut s = setup(&mut app);
+    s.workers = 11;
+    s.writers = 3;
+    s.balance_pool();
+    assert!(s.check_capacity().is_ok());
+    assert_eq!(s.pool[0].readers + s.pool[1].readers, 8);
+    assert_eq!(s.pool[0].writers + s.pool[1].writers, 3);
+}
+
+#[test]
+fn provision_swarm_runners_creates_opencode_runners_without_leaving_session() {
+    use crate::remote::{Lifetime, Picker, Size, Source, VmProvider};
+    let (mut app, _) = lead();
+    let project = app.sessions[0].scope.project.clone();
+    app.remote.picker = Some(Picker::Ready(Source {
+        account: "acct".into(),
+        project: project.clone(),
+        repository: "example/caelum".into(),
+        base: "main".into(),
+        published_tip: Some("a".repeat(40)),
+        publish: None,
+        environment: None,
+    }));
+    let created = app.provision_swarm_runners(2, Size::Standard, Lifetime::Hour);
+    assert_eq!(created.len(), 2);
+    assert_eq!(app.selected, Some(0));
+    for id in &created {
+        let c = &app.remote.saved.checkouts[id];
+        assert!(c.opencode_runner);
+        assert_eq!(c.thread.provider, VmProvider::OpenCode);
+    }
+    let pending = app.provisioning_swarm_runners(0);
+    assert_eq!(pending.len(), 2);
+    assert!(matches!(app.remote.picker, Some(Picker::Ready(_))));
+}

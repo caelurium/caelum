@@ -205,7 +205,7 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
                 .center_y()
                 .gap(8.0)
                 .child(
-                    text(&r.goal)
+                    text(excerpt(&r.goal))
                         .font(TextStyle::new(if compact { 18.0 } else { 23.0 }, 600.0))
                         .color(k.c.text_base)
                         .truncate()
@@ -239,25 +239,30 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
     if let Phase::Failed(e) = &r.phase {
         head = head.child(ui::notice("Planning failed", e, k));
     }
+    let mut recovery = Vec::new();
     for project in &r.paused_runners {
         if let Some(runner) = r.setup.pool.iter().find(|r| &r.project == project) {
             let target = project.clone();
-            head = head.child(
+            recovery.push(
                 ui::Button::new(format!("Reconnect {}", runner.name))
                     .variant(ButtonVariant::Outline)
                     .on_press(move |s: &mut Workspace| {
                         crate::remote::native::reconnect_runner(live_mut(s), &target)
                     })
-                    .build(k),
+                    .build(k)
+                    .h(27.0)
+                    .self_center(),
             );
         }
     }
     if matches!(r.phase, Phase::Paused { .. }) {
-        head = head.child(
+        recovery.push(
             ui::Button::new("Resume queued assignments")
                 .variant(ButtonVariant::Outline)
                 .on_press(move |s: &mut Workspace| live_mut(s).app.resume_swarm(i))
                 .build(k)
+                .h(27.0)
+                .self_center()
                 .key("swarm-resume"),
         );
     }
@@ -274,27 +279,37 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
             )
         })
     {
-        head = head.child(
+        recovery.push(
             ui::Button::new("Reconnect workers")
                 .variant(ButtonVariant::Outline)
                 .on_press(move |s: &mut Workspace| live_mut(s).app.reconnect_swarm(i))
                 .build(k)
+                .h(27.0)
+                .self_center()
                 .key("swarm-reconnect"),
         );
     }
+    if !recovery.is_empty() {
+        head = head.child(row().w_full().flex_wrap().gap(6.0).children(recovery));
+    }
     let mut tabs = ui::segmented_track(k);
-    for (tab, label) in [
-        (Tab::Workers, "Workers"),
-        (Tab::Activity, "Activity"),
-        (Tab::Handoffs, "Handoffs"),
-        (Tab::Changes, "Changes"),
+    for (tab, base, count) in [
+        (Tab::Workers, "Workers", 0),
+        (Tab::Activity, "Activity", r.activity.len()),
+        (Tab::Handoffs, "Handoffs", r.handoffs.len()),
+        (Tab::Changes, "Changes", 0),
     ] {
         if tab == Tab::Handoffs && r.setup.pool.is_empty() {
             continue;
         }
+        let label = if count > 0 {
+            format!("{base} ({count})")
+        } else {
+            base.to_owned()
+        };
         tabs = tabs.child(
-            ui::segment(label, l.swarm.tab == tab, k)
-                .key(format!("swarm-tab-{label}"))
+            ui::segment(&label, l.swarm.tab == tab, k)
+                .key(format!("swarm-tab-{base}"))
                 .on_press(move |s: &mut Workspace| {
                     let l = live_mut(s);
                     l.swarm.tab = tab;
@@ -477,17 +492,27 @@ fn workers(
         );
     }
     if !l.swarm.selection.is_empty() {
-        toolbar = toolbar.child(
-            ui::Button::new(format!("Next model · {}", l.swarm.selection.len()))
-                .variant(ButtonVariant::Outline)
-                .on_press(move |s: &mut Workspace| {
-                    crate::models::open_swarm(s, i, ModelTarget::Selected)
-                })
-                .build(k)
-                .key(ModelTarget::Selected.anchor())
-                .h(28.0)
-                .self_center(),
-        );
+        toolbar = toolbar
+            .child(
+                ui::Button::new(format!("Next model · {}", l.swarm.selection.len()))
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut Workspace| {
+                        crate::models::open_swarm(s, i, ModelTarget::Selected)
+                    })
+                    .build(k)
+                    .key(ModelTarget::Selected.anchor())
+                    .h(28.0)
+                    .self_center(),
+            )
+            .child(
+                ui::Button::new("Clear")
+                    .variant(ButtonVariant::GhostMuted)
+                    .on_press(|s: &mut Workspace| live_mut(s).swarm.selection.clear())
+                    .build(k)
+                    .h(26.0)
+                    .self_center()
+                    .key("swarm-clear-selection"),
+            );
     }
     let roster = col()
         .w_full()
@@ -549,9 +574,9 @@ fn workers(
                             .child(
                                 ui::caption(
                                     if compact {
-                                        format!("{} · {model} · {detail}", role.label())
+                                        format!("{} · {model} · {}", role.label(), excerpt(detail))
                                     } else {
-                                        detail.clone()
+                                        excerpt(detail)
                                     },
                                     k,
                                 )
@@ -566,15 +591,30 @@ fn workers(
                             .child(ui::caption(role.label(), k))
                             .child(ui::caption(model, k).truncate().help(model))
                     }))
-                    .child(
+                    .child(if *group == Group::Running {
+                        row()
+                            .center_y()
+                            .gap(5.0)
+                            .px(7.0)
+                            .py(3.0)
+                            .radius(5.0)
+                            .fill(k.alpha(group.ink(k), 0.10))
+                            .child(
+                                el().size(5.0, 5.0)
+                                    .radius(2.5)
+                                    .fill(group.ink(k))
+                                    .a11y_hidden(),
+                            )
+                            .child(ui::busy_text(label, k.ty.small_medium, k))
+                    } else {
                         text(label)
                             .font(k.ty.small_medium)
                             .color(group.ink(k))
                             .px(7.0)
                             .py(3.0)
                             .radius(5.0)
-                            .fill(k.alpha(group.ink(k), 0.10)),
-                    );
+                            .fill(k.alpha(group.ink(k), 0.10))
+                    });
                 col()
                     .w_full()
                     .h(55.0)
@@ -692,7 +732,12 @@ fn activity(_: &Workspace, i: usize, r: &Run, k: &Kit) -> El {
                         .color(kit.c.text_accent)
                         .w(70.0),
                     )
-                    .child(ui::caption(&a.text, &kit).truncate().grow(1.0));
+                    .child(
+                        ui::caption(excerpt(&a.text), &kit)
+                            .truncate()
+                            .grow(1.0)
+                            .help(&a.text),
+                    );
                 if let Some(slot) = a.worker.filter(|_| child.is_some()) {
                     kit.interactive(body)
                         .focusable(true)

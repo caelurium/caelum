@@ -17,9 +17,12 @@ use crate::{
     panels::Screen,
     ui,
 };
-use caelum_core::application::{
-    Provider,
-    swarm::{Model, Setup},
+use caelum_core::{
+    application::{
+        Provider,
+        swarm::{Model, Setup},
+    },
+    remote::{Lifetime, Size},
 };
 use rune::{El, Icon, Key, KeyEvent, TextEdit, TextStyle, col, icon, row, text};
 use rune_kit::{ButtonVariant, Kit, diff::DiffState};
@@ -76,6 +79,10 @@ pub struct State {
     diff: DiffState,
     diff_loaded: bool,
     review_runner: Option<String>,
+    provision_count: Option<usize>,
+    provision_size: Size,
+    provision_lifetime: Lifetime,
+    provisioning_ids: BTreeSet<String>,
 }
 impl Default for State {
     fn default() -> Self {
@@ -98,11 +105,25 @@ impl Default for State {
             diff: DiffState::default(),
             diff_loaded: false,
             review_runner: None,
+            provision_count: None,
+            provision_size: Size::default(),
+            provision_lifetime: Lifetime::default(),
+            provisioning_ids: BTreeSet::new(),
         }
     }
 }
 
 impl State {
+    pub(super) fn balance_setup(&mut self) {
+        if let (Ok(workers), Ok(writers)) = (
+            self.count.text.trim().parse(),
+            self.writers.text.trim().parse(),
+        ) {
+            self.setup.workers = workers;
+            self.setup.writers = writers;
+            self.setup.balance_pool();
+        }
+    }
     pub(crate) fn accepts_model(&self, owner: usize, target: ModelTarget) -> bool {
         self.owner == Some(owner)
             && match target {
@@ -221,12 +242,14 @@ pub(crate) fn open(s: &mut Workspace, lead: usize) {
             && l.swarm.setup.pool.is_empty()
         {
             l.swarm.setup.pool.push(r);
+            l.swarm.balance_setup();
         }
         l.swarm.goal.focused = true;
         let scope = l.app.sessions[lead].scope.clone();
         if !l.app.choices.contains_key(&scope) {
             l.app.refresh_choices_for(scope);
         }
+        pool::warm_provisioning(l, lead);
     } else {
         l.app.reconnect_swarm(lead);
         sync(l);
@@ -276,6 +299,7 @@ fn eyebrow(label: &str, k: &Kit) -> El {
 
 pub(crate) fn sync(l: &mut crate::live::Live) {
     review::sync_diff(l);
+    pool::sync_provisioning(l);
 }
 
 pub fn view(s: &Workspace, k: &Kit, width: f32) -> El {

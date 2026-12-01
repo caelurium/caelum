@@ -116,6 +116,41 @@ impl Workspace {
         Some(id)
     }
 
+    /// Provisions `count` OpenCode runner VMs for the currently loaded Boat picker source
+    /// without leaving the active conversation or swarm screen.
+    pub fn provision_swarm_runners(
+        &mut self,
+        count: usize,
+        size: Size,
+        lifetime: Lifetime,
+    ) -> Vec<String> {
+        let count = count.min(crate::application::swarm::MAX_PROVISION_VMS);
+        if count == 0 {
+            return Vec::new();
+        }
+        let Some(Picker::Ready(source)) = self.remote.picker.clone() else {
+            return Vec::new();
+        };
+        if source.published_tip.is_none() {
+            return Vec::new();
+        }
+        let branch = source.base.clone();
+        let mut created = Vec::with_capacity(count);
+        for _ in 0..count {
+            let Some(id) = self.register_vm(source.clone(), &branch, size, lifetime) else {
+                break;
+            };
+            if let Some(checkout) = self.remote.saved.checkouts.get_mut(&id) {
+                checkout.opencode_runner = true;
+                checkout.thread.provider = VmProvider::OpenCode;
+            }
+            self.refresh_remote(&id);
+            created.push(id);
+        }
+        self.remote.picker = Some(Picker::Ready(source));
+        created
+    }
+
     pub(super) fn register_vm(
         &mut self,
         mut source: Source,

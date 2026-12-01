@@ -1,6 +1,9 @@
 use super::{Workspace, live};
 use crate::ui;
-use caelum_core::application::swarm::{Delivery, Run};
+use caelum_core::application::{
+    presentation::excerpt,
+    swarm::{Delivery, Run},
+};
 use rune::{El, ScrollSpec, col, el, row};
 use rune_kit::{Kit, ScrollBar};
 
@@ -36,11 +39,11 @@ pub(super) fn view(i: usize, run: &Run, k: &Kit) -> El {
                         .placement(slot)
                         .map_or("Runner", |p| p.name.as_str())
                 };
-                let status = match h.delivery {
-                    Delivery::Pending => "Pending",
-                    Delivery::Sending => "Sending",
-                    Delivery::Unconfirmed => "Unconfirmed",
-                    Delivery::Delivered => "Delivered",
+                let (status, tone) = match h.delivery {
+                    Delivery::Pending => ("Pending", kit.c.text_muted),
+                    Delivery::Sending => ("Sending", kit.c.text_accent),
+                    Delivery::Unconfirmed => ("Unconfirmed", kit.c.warning.fg),
+                    Delivery::Delivered => ("Delivered", kit.c.success.fg),
                 };
                 let route = format!(
                     "{} #{:02} → {} #{:02}",
@@ -50,24 +53,31 @@ pub(super) fn view(i: usize, run: &Run, k: &Kit) -> El {
                     h.to + 1
                 );
                 let to = h.to;
-                kit.interactive(
-                    col()
-                        .w_full()
-                        .gap(4.)
-                        .py(6.)
-                        .child(
-                            row()
+                col()
+                    .w_full()
+                    .child(
+                        kit.interactive(
+                            col()
                                 .w_full()
-                                .gap(8.)
-                                .child(ui::caption(route, &kit).grow(1.).truncate())
-                                .child(ui::caption(status, &kit).color(kit.c.text_accent)),
+                                .gap(4.)
+                                .py(6.)
+                                .child(
+                                    row()
+                                        .w_full()
+                                        .gap(8.)
+                                        .child(ui::caption(route, &kit).grow(1.).truncate())
+                                        .child(ui::caption(status, &kit).color(tone)),
+                                )
+                                .child(
+                                    ui::caption(excerpt(&h.text), &kit).truncate().help(&h.text),
+                                ),
                         )
-                        .child(ui::caption(&h.text, &kit).truncate().help(&h.text)),
-                )
-                .role("button")
-                .focusable(true)
-                .label(format!("Inspect recipient of finding: {}", h.text))
-                .on_press(move |s: &mut Workspace| super::inspect::open(s, i, to))
+                        .role("button")
+                        .focusable(true)
+                        .label(format!("Inspect recipient of finding: {}", h.text))
+                        .on_press(move |s: &mut Workspace| super::inspect::open(s, i, to)),
+                    )
+                    .child(ui::divider(&kit))
             },
         )
         .virtual_rows_version((&run.id, &run.handoffs));
