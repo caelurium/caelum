@@ -95,6 +95,7 @@ impl Workspace {
             handoffs: Vec::new(),
             id: uuid::Uuid::new_v4().simple().to_string(),
             started,
+            title: None,
             goal,
             setup,
             phase: Phase::Planning,
@@ -271,12 +272,23 @@ impl Workspace {
                     }
                     (Step::Plan, Ok(Reply::Swarm(out))) => {
                         if let Outcome::Plan {
+                            title,
                             base,
                             reader,
                             workers,
                         } = *out
                         {
+                            if let Some(ref title) = title {
+                                let current = self.sessions[i].title.trim();
+                                if current.is_empty()
+                                    || current == "OpenCode session"
+                                    || current == "New session"
+                                {
+                                    self.sessions[i].title = title.clone();
+                                }
+                            }
                             let run = self.sessions[i].run_mut();
+                            run.title = title;
                             run.workers = workers;
                             if !run.setup.pool.is_empty() {
                                 self.verify_pool(i, base);

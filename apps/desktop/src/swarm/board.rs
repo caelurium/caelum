@@ -243,7 +243,7 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
                 .center_y()
                 .gap(8.0)
                 .child(
-                    text(excerpt(&r.goal))
+                    text(excerpt(r.display_title()))
                         .font(TextStyle::new(if compact { 18.0 } else { 23.0 }, 600.0))
                         .color(k.c.text_base)
                         .truncate()

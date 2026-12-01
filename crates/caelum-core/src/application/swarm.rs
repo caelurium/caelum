@@ -191,6 +191,8 @@ pub struct Run {
     pub handoffs: Vec<Handoff>,
     pub id: String,
     pub started: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub goal: String,
     pub setup: Setup,
     pub phase: Phase,
@@ -199,6 +201,13 @@ pub struct Run {
 }
 
 impl Run {
+    pub fn display_title(&self) -> &str {
+        self.title
+            .as_deref()
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or(&self.goal)
+    }
+
     pub fn explorers_pending(&self) -> bool {
         self.workers.iter().any(|w| {
             w.role == Role::Explore
@@ -402,6 +411,7 @@ pub enum Outcome {
         report: String,
     },
     Plan {
+        title: Option<String>,
         base: String,
         reader: Option<ProjectInfo>,
         workers: Vec<Worker>,

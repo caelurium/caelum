@@ -37,7 +37,12 @@ fn fifty_scoped_children_keep_their_assignments_and_the_lead_draft() {
         .unwrap();
     let (plan, _) = app.commands().pop().unwrap();
     let assignments = serde_json::to_string(&(0..50).map(|i| serde_json::json!({"title":format!("Component {i}"), "brief":format!("Investigate component {i}")})).collect::<Vec<_>>()).unwrap();
-    let workers = backend::assignments(&assignments, &setup).unwrap();
+    let (title, workers) = backend::plan_response(
+        &format!(r#"{{"title":"Settings API Migration","assignments":{assignments}}}"#),
+        &setup,
+    )
+    .unwrap();
+    assert_eq!(title.as_deref(), Some("Settings API Migration"));
     let reader = ProjectInfo {
         path: "/worktrees/reader".into(),
         name: "reader".into(),
@@ -45,11 +50,16 @@ fn fifty_scoped_children_keep_their_assignments_and_the_lead_draft() {
     app.apply(Event::Completed(
         plan,
         Ok(Reply::Swarm(Box::new(Outcome::Plan {
+            title,
             base: "a".repeat(40),
             reader: Some(reader.clone()),
             workers,
         }))),
     ));
+    assert_eq!(
+        app.sessions[0].swarm.run.as_ref().unwrap().display_title(),
+        "Settings API Migration"
+    );
     let mut sent = 0;
     let mut explorers_completed = 0usize;
     loop {
@@ -262,6 +272,7 @@ fn stopping_drops_undispatched_assignments_and_ignores_late_worktree_results() {
     app.apply(Event::Completed(
         plan,
         Ok(Reply::Swarm(Box::new(Outcome::Plan {
+            title: None,
             base: "a".repeat(40),
             reader: Some(project.clone()),
             workers,

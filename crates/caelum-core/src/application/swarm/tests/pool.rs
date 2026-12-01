@@ -46,6 +46,7 @@ fn preflight_barrier_never_dispatches_to_a_partial_pool_or_the_local_lead() {
     app.apply(Event::Completed(
         req,
         Ok(Reply::Swarm(Box::new(Outcome::Plan {
+            title: None,
             base: "a".repeat(40),
             reader: None,
             workers: backend::assignments(raw, &setup).unwrap(),

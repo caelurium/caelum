@@ -100,9 +100,10 @@ impl Operation {
                 let readers = setup.workers - setup.writers;
                 let prompt = format!(
                     "You are writing assignment briefs for other agents. Do not execute the goal, \
-                     call tools or inspect files. Your entire response must be JSON, starting with [ \
-                     and ending with ].\n\nSwarm goal:\n{goal}\n\nRepository entries: {}\n\
-                     Give exactly {} distinct, independently executable assignments. The first {readers} \
+                     call tools or inspect files. Your entire response must be a single JSON object.\n\n\
+                     Swarm goal:\n{goal}\n\nRepository entries: {}\n\
+                     Give a concise 3–6 word `title` summarizing the swarm goal, plus exactly {} \
+                     distinct, independently executable `assignments`. The first {readers} \
                      are read-only investigations that run first; the last {} are writers that start \
                      after explorers finish and receive the explorers' findings automatically. \
                      Design explorer assignments to gather file/line evidence and root causes that \
@@ -110,9 +111,8 @@ impl Operation {
                      the worktrees before dispatch. Use paths relative to the worker's current directory; \
                      do not tell workers to create worktrees, switch branches, or enter the lead checkout. \
                      Give writers disjoint ownership. Each worker starts with \
-                     fresh context. Return only a JSON array of objects with a short `title` and a \
-                     self-contained `brief`, in assignment order, like \
-                     [{{\"title\":\"...\",\"brief\":\"...\"}}].",
+                     fresh context. Return only JSON like \
+                     {{\"title\":\"Short Swarm Title\",\"assignments\":[{{\"title\":\"...\",\"brief\":\"...\"}}]}}.",
                     files.chars().take(8192).collect::<String>(), setup.workers, setup.writers
                 );
                 let answer = rt
@@ -122,9 +122,10 @@ impl Operation {
                 if answer.trim().is_empty() {
                     return Err("The lead returned no assignment text. Choose another lead model or try planning again in a new session.".into());
                 }
-                let mut workers = assignments(&answer, setup)?;
+                let (title, mut workers) = plan_response(&answer, setup)?;
                 if !setup.pool.is_empty() {
                     return Ok(Outcome::Plan {
+                        title,
                         base,
                         reader: None,
                         workers,
@@ -154,6 +155,7 @@ impl Operation {
                     })
                     .transpose()?;
                 Ok(Outcome::Plan {
+                    title,
                     base,
                     reader,
                     workers,
@@ -255,30 +257,48 @@ fn writer_checkout(
         .map_err(|e| e.to_string())
 }
 
-pub(super) fn assignments(answer: &str, setup: &Setup) -> Result<Vec<Worker>, String> {
+pub(super) fn plan_response(
+    answer: &str,
+    setup: &Setup,
+) -> Result<(Option<String>, Vec<Worker>), String> {
     #[derive(Deserialize)]
     struct Assignment {
         title: String,
         brief: String,
+    }
+    #[derive(Deserialize)]
+    struct PlanObject {
+        #[serde(default)]
+        title: Option<String>,
+        assignments: Vec<Assignment>,
     }
     let text = answer.trim();
     let text = text
         .strip_prefix("```json")
         .or_else(|| text.strip_prefix("```"))
         .and_then(|s| s.strip_suffix("```"))
-        .unwrap_or(text);
+        .unwrap_or(text)
+        .trim();
     let invalid = || {
         format!("The lead must return {} distinct assignments with titles and briefs. No workers were started.", setup.workers)
     };
     if text.len() > 256 * 1024 {
         return Err(invalid());
     }
-    let items: Vec<Assignment> = serde_json::from_str(text).map_err(|_| invalid())?;
+    let (raw_title, items): (Option<String>, Vec<Assignment>) =
+        if let Ok(plan) = serde_json::from_str::<PlanObject>(text) {
+            (plan.title, plan.assignments)
+        } else {
+            (None, serde_json::from_str(text).map_err(|_| invalid())?)
+        };
+    let swarm_title = raw_title
+        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|t| !t.is_empty() && t.len() <= 120);
     if items.len() != setup.workers {
         return Err(invalid());
     }
     let mut names = HashSet::new();
-    items
+    let workers = items
         .into_iter()
         .enumerate()
         .map(|(i, a)| {
@@ -306,5 +326,11 @@ pub(super) fn assignments(answer: &str, setup: &Setup) -> Result<Vec<Worker>, St
                 report: String::new(),
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((swarm_title, workers))
+}
+
+#[cfg(test)]
+pub(super) fn assignments(answer: &str, setup: &Setup) -> Result<Vec<Worker>, String> {
+    plan_response(answer, setup).map(|(_, workers)| workers)
 }

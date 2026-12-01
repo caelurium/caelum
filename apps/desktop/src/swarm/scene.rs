@@ -159,6 +159,7 @@ pub(crate) fn scene(s: &mut Workspace, board: bool) {
             paused_runners: Default::default(),
             handoffs: Vec::new(),
             id: "example".into(),
+            title: None,
             goal: goal.into(),
             started,
             setup: setup.clone(),
