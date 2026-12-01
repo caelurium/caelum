@@ -230,6 +230,9 @@ fn group_header(s: &Workspace, bucket: SessionBucket, count: usize, k: &Kit) -> 
 
 fn local_excerpt(s: &Workspace, index: usize, k: &Kit) -> Option<(String, Color)> {
     let l = live(s);
+    if let Some(summary) = crate::swarm::summary(&l.app, index) {
+        return Some((summary, k.c.text_accent));
+    }
     let session = &l.app.sessions[index];
     if let Some(activity) = l.app.overview_activity(session) {
         return match activity {

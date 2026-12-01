@@ -33,6 +33,7 @@ pub(super) struct Attempt {
 
 pub(super) enum Origin {
     Direct,
+    Swarm(crate::application::swarm::Role),
     Template(String),
     Queue,
 }
@@ -93,8 +94,30 @@ impl Session {
         }
     }
 
+    pub(super) fn restorable_prompt(&self) -> Option<&QueuedPrompt> {
+        match &self.submission {
+            // The run reconciles this message by its stable OpenCode ID before offering a retry.
+            Submission::Admitting { attempt, .. } if matches!(attempt.origin, Origin::Swarm(_)) => {
+                None
+            }
+            _ => self.pending_prompt(),
+        }
+    }
+
+    pub(super) fn discard_swarm_assignment(&mut self, id: u64) {
+        if matches!(&self.submission, Submission::Admitting { request, attempt, .. }
+            if *request == id && matches!(attempt.origin, Origin::Swarm(_)))
+        {
+            self.submission = Submission::Idle;
+            self.queue_paused = true;
+            self.conversation.settle();
+            self.conversation.remove_optimistic();
+        }
+    }
+
     fn recover_prompt(&mut self, attempt: Attempt) {
         match attempt.origin {
+            Origin::Swarm(_) => {}
             Origin::Direct => self.failed_prompt = Some(attempt.prompt.text),
             Origin::Template(invocation) => {
                 let (_, attachments) = crate::application::split_context(&attempt.prompt.text);
@@ -306,7 +329,7 @@ impl Workspace {
         self.send_raw(index, prompt)
     }
 
-    fn send_raw(&mut self, index: usize, text: String) -> bool {
+    pub(super) fn send_raw(&mut self, index: usize, text: String) -> bool {
         let prompt = QueuedPrompt {
             provider_command: false,
             text,
@@ -392,7 +415,9 @@ impl Workspace {
 
     fn admit_prompt_text(&mut self, index: usize, key: SessionKey, text: String, attempt: Attempt) {
         let revision = self.sessions[index].revision;
-        let command = if attempt.prompt.provider_command
+        let command = if let Origin::Swarm(role) = attempt.origin {
+            Command::SwarmAssignment(key.clone(), text, role)
+        } else if attempt.prompt.provider_command
             && key.scope.provider == Provider::OpenCode
             && text == attempt.prompt.text
         {
@@ -449,7 +474,7 @@ impl Workspace {
         }
     }
 
-    fn stop_provider(&mut self, index: usize, key: SessionKey) {
+    pub(super) fn stop_provider(&mut self, index: usize, key: SessionKey) {
         let request = self.request(Command::Cancel(key), Pending::Cancel(index));
         self.sessions[index].submission = Submission::Stopping { request };
     }
@@ -522,6 +547,11 @@ impl Workspace {
             session.pending_auto_retry = 0;
             session.auto_resume = super::AutoResume::Idle;
         }
+        let swarm_error = result
+            .as_ref()
+            .err()
+            .filter(|_| session.swarm_worker())
+            .cloned();
         match result {
             Ok(()) if matches!(attempt.intent, Intent::Stop) => self.stop_provider(index, key),
             Ok(()) => {
@@ -541,6 +571,7 @@ impl Workspace {
                     .any(|entry| entry.optimistic());
                 let now = crate::application::presentation::now();
                 if had_optimistic
+                    && !matches!(attempt.origin, Origin::Swarm(_))
                     && matches!(attempt.intent, Intent::Continue)
                     && super::auto_resume::classify_retryable_error(&error, now).is_some()
                 {
@@ -557,6 +588,9 @@ impl Workspace {
                 }
             }
         }
+        if let Some(e) = swarm_error {
+            self.swarm_admission_error(index, e);
+        }
     }
 
     pub(super) fn complete_stop(&mut self, index: usize, id: u64, result: Result<(), String>) {
@@ -569,6 +603,9 @@ impl Workspace {
             Ok(()) => {
                 session.revision += 1;
                 session.conversation.settle();
+                if session.swarm_worker() {
+                    self.swarm_turn(index, crate::application::swarm::Turn::Interrupted);
+                }
                 self.refresh(index);
             }
             Err(error) => session.error = Some(error),

@@ -27,6 +27,9 @@ impl Workspace {
                 let Some(session) = self.sessions.get(*index) else {
                     return SessionBucket::Settled;
                 };
+                if session.swarm.run.is_some() && self.swarm_input_count(*index) > 0 {
+                    return SessionBucket::Waiting;
+                }
                 match self.overview_activity(session) {
                     Some(OverviewActivity::Question | OverviewActivity::Approval(_)) => {
                         SessionBucket::Waiting
@@ -74,7 +77,8 @@ impl Session {
         if self.disconnected {
             return None;
         }
-        if self.working()
+        if self.swarm_active()
+            || self.working()
             || self.stopping()
             || !self.shells.is_empty()
             || (self.scope.provider == Provider::OpenCode

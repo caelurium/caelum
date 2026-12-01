@@ -346,7 +346,10 @@ fn view(s: &Workspace, k: &Kit, owner: &Owner, source: &Source) -> (El, f32) {
         .grow(1.0)
         .min_h(0.0)
         .gap(6.0)
-        .children((!matches!(owner, Owner::Defaults(_))).then(|| tabs(s, owner, source, k)))
+        .children(
+            (!matches!(owner, Owner::Defaults(_) | Owner::Swarm(..)))
+                .then(|| tabs(s, owner, source, k)),
+        )
         .child(
             ui::field(&l.models.query, "Search models", "Search models…", k)
                 .edit_menu_changed(
@@ -465,7 +468,7 @@ pub(super) fn overlay(
     owner: &Owner,
     source: &Source,
 ) {
-    let defaults = matches!(owner, Owner::Defaults(_));
+    let defaults = matches!(owner, Owner::Defaults(_) | Owner::Swarm(..));
     let anchor = owner.model_trigger();
     let window = rune::memo::window_layout("shell");
     let (body, preferred_height) = view(s, k, owner, source);

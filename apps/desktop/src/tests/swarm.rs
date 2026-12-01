@@ -1,0 +1,70 @@
+use super::*;
+use crate::{live::live, panels::Screen};
+use caelum_core::application::swarm::Phase;
+
+#[test]
+fn swarm_launcher_captures_count_role_model_and_goal_without_editing_the_lead() {
+    let mut rt = live_runtime();
+    rt.update(|s, _| crate::swarm::scene(s, false));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "swarm-count", "7");
+    fill(&mut rt, "swarm-writers", "2");
+    fill(&mut rt, "swarm-goal", "Audit all settings callers");
+    let original = live(&rt.state).app.sessions[0].options.clone();
+    click(&mut rt, "swarm-model-writers");
+    fill(&mut rt, "model-search", "Swift");
+    key(&mut rt, Key::Enter, Mods::default());
+    click(&mut rt, "swarm-launch");
+    let l = live(&rt.state);
+    let run = l.app.sessions[0].swarm.run.as_ref().unwrap();
+    assert_eq!((run.setup.workers, run.setup.writers), (7, 2));
+    assert_eq!(run.setup.writer_model.id.as_deref(), Some("example/swift"));
+    assert_eq!(run.goal, "Audit all settings callers");
+    assert_eq!(run.phase, Phase::Planning);
+    assert_eq!(l.app.sessions[0].options, original);
+}
+
+#[test]
+fn swarm_input_filter_opens_the_right_child_and_returns_to_the_same_board() {
+    let mut rt = live_runtime_size((800.0, 620.0));
+    rt.update(|s, _| crate::swarm::scene(s, true));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "swarm-metric-Input");
+    assert!(rt.find("swarm-open-1").is_none());
+    assert!(rt.find("swarm-open-8").is_some());
+    click(&mut rt, "swarm-open-0");
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, Screen::Conversation);
+    assert_eq!(l.app.selected, l.app.swarm_child(0, 0));
+    click(&mut rt, "open-swarm");
+    assert_eq!(live(&rt.state).panels.screen, Screen::Swarm);
+    assert_eq!(live(&rt.state).app.selected, Some(0));
+    assert!(rt.find("swarm-open-1").is_none());
+    click(&mut rt, "swarm-tab-Activity");
+    assert!(rt.find("swarm-activity").is_some());
+}
+
+#[test]
+fn bulk_model_selection_keeps_the_current_turn_and_unselected_workers_intact() {
+    let mut rt = live_runtime();
+    rt.update(|s, _| crate::swarm::scene(s, true));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "swarm-select-0");
+    click(&mut rt, "swarm-select-1");
+    click(&mut rt, "swarm-model-selected");
+    fill(&mut rt, "model-search", "Coder");
+    key(&mut rt, Key::Enter, Mods::default());
+    let l = live(&rt.state);
+    for slot in [0, 1, 3] {
+        let worker = &l.app.sessions[0].swarm.run.as_ref().unwrap().workers[slot];
+        let child = &l.app.sessions[l.app.swarm_child(0, slot).unwrap()];
+        assert_eq!(worker.model.id.as_deref(), Some("example/swift"));
+        let next = if slot == 3 {
+            "example/swift"
+        } else {
+            "example/coder"
+        };
+        assert_eq!(child.options.model.as_deref(), Some(next));
+    }
+    assert!(rt.find("swarm-roster").is_some());
+}

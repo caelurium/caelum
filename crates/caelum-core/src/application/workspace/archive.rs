@@ -333,6 +333,7 @@ impl Workspace {
         });
         let session = &mut self.sessions[index];
         if needs_answer
+            || session.swarm_active()
             || session.control_busy()
             || session.working()
             || !session.queue.is_empty()

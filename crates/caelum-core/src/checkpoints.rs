@@ -233,7 +233,7 @@ pub fn prune_ref(project: &str, ref_name: &str) {
     }
 }
 
-fn write_working_tree(root: &Path) -> Result<String, String> {
+pub(crate) fn write_working_tree(root: &Path) -> Result<String, String> {
     let temp = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
     let index_path = temp.path().to_owned();
     drop(temp);

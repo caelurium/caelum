@@ -129,6 +129,27 @@ impl ProviderRuntime {
             }
         }
         let result = match command {
+            Command::SwarmAssignment(key, text, role) => {
+                let checkpoint = (*role == super::swarm::Role::Write)
+                    .then(|| {
+                        crate::checkpoints::capture(&key.scope.project, text)
+                            .ok()
+                            .flatten()
+                    })
+                    .flatten();
+                let id = format!("msg_{}_assignment", key.id);
+                if let Err(e) =
+                    self.opencode
+                        .send_prompt_with_id(&key.scope.project, &key.id, text, Some(&id))
+                {
+                    if let Some(cp) = checkpoint {
+                        crate::checkpoints::prune_ref(&key.scope.project, &cp.ref_name);
+                    }
+                    return Err(e.to_string());
+                }
+                return Ok(Reply::Sent(checkpoint));
+            }
+            Command::Swarm(op) => return op.execute(self).map(|out| Reply::Swarm(Box::new(out))),
             Command::RunCommand {
                 project,
                 run_id,

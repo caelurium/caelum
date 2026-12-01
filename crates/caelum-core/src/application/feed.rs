@@ -148,6 +148,7 @@ impl Workspace {
             .enumerate()
             .filter(move |(_, session)| {
                 !session.forgotten()
+                    && !session.swarm_worker()
                     && session.archived() == archived
                     && ((session.unbound && include_unbound) || includes(&session.scope.project))
                     && (query.is_empty()
