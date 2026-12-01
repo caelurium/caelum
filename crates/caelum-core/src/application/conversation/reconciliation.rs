@@ -68,9 +68,12 @@ pub(super) fn merge(conversation: &mut Conversation, mut history: Vec<Entry>, ol
         .min()
         .unwrap_or(if older { 0 } else { live.len() });
     let mut after = Vec::new();
+    let mut local_replies = Vec::new();
     let mut existing = BTreeMap::new();
     for (index, entry) in live.drain(..).enumerate() {
-        if let Some(&history_index) = optimistic.get(&index) {
+        if entry.is_local_reply() {
+            local_replies.push(entry);
+        } else if let Some(&history_index) = optimistic.get(&index) {
             optimistic_context
                 .entry(history_index)
                 .or_default()
@@ -103,6 +106,9 @@ pub(super) fn merge(conversation: &mut Conversation, mut history: Vec<Entry>, ol
         before.push(entry);
     }
     before.extend(after);
+    for reply in local_replies {
+        reply.insert_local(&mut before);
+    }
     conversation.entries = before;
     super::subagents::reconcile(&mut conversation.entries);
 }

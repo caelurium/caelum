@@ -300,7 +300,7 @@ impl Workspace {
     fn finish_stage_confirmation(&mut self, i: usize, stage: Role, result: Result<Reply, String>) {
         let text = match result {
             Ok(Reply::Swarm(out)) => match *out {
-                Outcome::Confirmation(_, text) => text,
+                Outcome::Confirmation(returned, text) if returned == stage => text,
                 _ => String::new(),
             },
             Err(e) => {
@@ -311,24 +311,11 @@ impl Workspace {
             }
             _ => String::new(),
         };
-        let run = self.sessions[i].run_mut();
-        match stage {
-            Role::Explore => {
-                if !text.is_empty() {
-                    run.record(
-                        None,
-                        "Orchestrator confirmed explorer findings; starting writers",
-                    );
-                }
-                run.explorer_confirmation = Some(text);
-                self.dispatch_swarm(i);
-            }
-            Role::Write => {
-                if !text.is_empty() {
-                    run.record(None, "Orchestrator confirmed writer changes");
-                }
-                run.writer_confirmation = Some(text);
-            }
+        let session = &mut self.sessions[i];
+        let run = Arc::make_mut(session.swarm.run.as_mut().expect("verified swarm"));
+        run.finish_confirmation(stage, text, &mut session.conversation);
+        if stage == Role::Explore {
+            self.dispatch_swarm(i);
         }
     }
 

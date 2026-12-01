@@ -443,7 +443,7 @@ impl Live {
             self.commands.previous_drafts[index].clear();
             self.drafts[index].focused = true;
             let pane = if crate::swarm::on_send(self, index) {
-                TranscriptPane::Orchestrator(None)
+                TranscriptPane::Orchestrator
             } else if self.split.is_visible(self.window_width.get())
                 && self.split.visible_secondary()
                     == Some(&crate::split::SecondaryPane::Session(index))

@@ -4,14 +4,12 @@ mod form;
 mod handoffs;
 mod inspect;
 mod pool;
-mod reports;
 mod review;
 mod roster;
 mod scene;
 
 pub(crate) use board::summary;
 pub(crate) use pool::catalogue;
-pub(crate) use reports::report;
 pub(crate) use scene::Scene;
 pub(crate) use scene::scene;
 
@@ -24,7 +22,7 @@ use crate::{
 use caelum_core::{
     application::{
         Provider,
-        swarm::{Model, Role, Setup},
+        swarm::{Model, Setup},
     },
     remote::{Lifetime, Size},
 };
@@ -66,7 +64,7 @@ pub(super) static PLUS: Icon = Icon {
 enum Tab {
     #[default]
     Workers,
-    Orchestrator(Option<Role>),
+    Orchestrator,
     Activity,
     Handoffs,
     Changes,
@@ -102,7 +100,6 @@ pub struct State {
     advanced: bool,
     error: Option<String>,
     tab: Tab,
-    pub(crate) chat_reading: reports::ChatReading,
     filter: Option<board::Group>,
     search: TextEdit,
     selection: BTreeSet<usize>,
@@ -129,7 +126,6 @@ impl Default for State {
             advanced: false,
             error: None,
             tab: Tab::Workers,
-            chat_reading: Default::default(),
             filter: None,
             search: TextEdit::new(""),
             selection: BTreeSet::new(),
@@ -163,7 +159,7 @@ impl State {
 
     pub(crate) fn show_orchestrator(&mut self) {
         self.inspecting = None;
-        self.tab = Tab::Orchestrator(None);
+        self.tab = Tab::Orchestrator;
     }
 
     pub(crate) fn inspected_child(
@@ -392,18 +388,12 @@ fn chat(s: &mut Workspace) {
     l.focus();
 }
 
-pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut rune::Tx) -> bool {
+pub fn on_key(s: &mut Workspace, ev: &KeyEvent) -> bool {
     if !visible(s) {
         return false;
     }
     if ev.key == Key::Escape {
         if live_mut(s).swarm.inspecting.take().is_some() {
-            return true;
-        }
-        if let Tab::Orchestrator(Some(_)) = live(s).swarm.tab
-            && let Some(lead) = live(s).swarm.owner
-        {
-            reports::select(s, lead, None, tx);
             return true;
         }
         chat(s);

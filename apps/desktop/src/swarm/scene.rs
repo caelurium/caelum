@@ -177,7 +177,7 @@ pub(crate) fn scene(s: &mut Workspace, scene: Scene) {
             });
         }
         l.app.questions = questions;
-        l.app.sessions[lead].swarm.run = Some(Arc::new(Run {
+        let mut run = Run {
             paused_runners: Default::default(),
             handoffs: Vec::new(),
             id: "example".into(),
@@ -191,17 +191,29 @@ pub(crate) fn scene(s: &mut Workspace, scene: Scene) {
             },
             workers,
             activity,
-            explorer_confirmation: finished.then(|| WRITER_BRIEF.into()),
-            writer_confirmation: finished.then(|| {
-                "Both callers now use the shared loader. **One decision remains:** when to retire the legacy `profile` key.".into()
-            }),
-        }));
+            explorer_confirmation: None,
+            writer_confirmation: None,
+        };
         if finished {
-            l.app.sessions[lead].conversation.entries.extend([
-                Entry::new("question".into(), EntryKind::User, "What still needs a decision?".into(), true),
-                Entry::new("answer".into(), EntryKind::Assistant, "When to retire the old `profile` key. The writers kept it as a fallback so existing checkouts still work.".into(), true),
+            let chat = &mut l.app.sessions[lead].conversation;
+            run.finish_confirmation(Role::Explore, WRITER_BRIEF.into(), chat);
+            chat.entries.extend([
+                Entry::new(
+                    "question".into(),
+                    EntryKind::User,
+                    "How are the writers checking compatibility?".into(),
+                    true,
+                ),
+                Entry::new(
+                    "answer".into(),
+                    EntryKind::Assistant,
+                    "They’re testing both the legacy setting and the explicit CLI override.".into(),
+                    true,
+                ),
             ]);
+            run.finish_confirmation(Role::Write, "Both callers now use the shared loader. **One decision remains:** when to retire the legacy `profile` key.".into(), chat);
         }
+        l.app.sessions[lead].swarm.run = Some(Arc::new(run));
     }
     l.app.select(lead);
     l.sync_editors();

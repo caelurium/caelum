@@ -58,9 +58,10 @@ pub(super) fn compute_breakdown(
     let mut raw_generation_spans = Vec::new();
     let mut tool_items = Vec::new();
 
-    for (pos, entry) in entries.iter().enumerate() {
-        let next_start = entries
-            .get(pos + 1)
+    let mut turn_entries = entries.iter().filter(|e| !e.is_local_reply()).peekable();
+    while let Some(entry) = turn_entries.next() {
+        let next_start = turn_entries
+            .peek()
             .and_then(|next| next.started_at)
             .unwrap_or(end);
         match entry.kind() {
@@ -129,7 +130,10 @@ pub(super) fn compute_breakdown(
         .saturating_add(generation_ms);
     if accounted < active_ms {
         let remainder = active_ms - accounted;
-        if entries.iter().any(|e| e.kind() == EntryKind::Assistant) {
+        if entries
+            .iter()
+            .any(|e| e.kind() == EntryKind::Assistant && !e.is_local_reply())
+        {
             generation_ms = generation_ms.saturating_add(remainder);
         } else if entries.iter().any(|e| e.kind() == EntryKind::Reasoning) {
             thinking_ms = thinking_ms.saturating_add(remainder);

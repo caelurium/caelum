@@ -52,6 +52,7 @@ impl Conversation {
             .iter()
             .rev()
             .take_while(move |e| Some(e.id.as_str()) != previous)
+            .filter(|e| !e.is_local_reply())
     }
 
     pub(in crate::application) fn is_turn_update(&self, entry: &Entry) -> bool {

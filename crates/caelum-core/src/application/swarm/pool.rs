@@ -132,11 +132,7 @@ impl Run {
         let w = &self.workers[slot];
         let mut prompt = w.prompt(&self.goal);
         if w.role == Role::Write {
-            if let Some(confirmed) = self
-                .explorer_confirmation
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-            {
+            if let Some(confirmed) = self.confirmation_text(Role::Explore) {
                 let snippet: String = confirmed.trim().chars().take(4_000).collect();
                 prompt.push_str("\n\nOrchestrator-confirmed explorer findings & guidance:\n");
                 prompt.push_str(&snippet);

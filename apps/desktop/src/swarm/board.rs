@@ -404,13 +404,9 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
         head = head.child(row().w_full().flex_wrap().gap(6.0).children(recovery));
     }
     let mut tabs = row().center_y().gap(2.0);
-    let orchestrator = match l.swarm.tab {
-        tab @ Tab::Orchestrator(_) => tab,
-        _ => Tab::Orchestrator(None),
-    };
     for (tab, base, count) in [
         (Tab::Workers, "Workers", 0),
-        (orchestrator, "Orchestrator", 0),
+        (Tab::Orchestrator, "Orchestrator", 0),
         (Tab::Activity, "Activity", r.activity.len()),
         (Tab::Handoffs, "Handoffs", r.handoffs.len()),
         (Tab::Changes, "Changes", 0),
@@ -504,7 +500,14 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
         .child(controls)
         .child(match l.swarm.tab {
             Tab::Workers => super::roster::view(s, i, r, &groups, compact, k),
-            Tab::Orchestrator(stage) => super::reports::orchestrator(s, i, r, stage, k),
+            Tab::Orchestrator => crate::live::transcript_for(
+                s,
+                k,
+                i,
+                true,
+                4.0,
+                crate::live::TranscriptPane::Orchestrator,
+            ),
             Tab::Activity => activity(s, i, r, k),
             Tab::Handoffs => super::handoffs::view(i, r, k),
             Tab::Changes => super::review::changes(s, i, k),

@@ -7,7 +7,9 @@ use std::sync::Arc;
 mod backend;
 mod changes;
 mod pool;
+mod reports;
 pub use pool::{suggested_vms, Delivery, Handoff, PendingRunner, Runner, MAX_PROVISION_VMS};
+pub use reports::Confirmation;
 #[cfg(test)]
 mod tests;
 
@@ -210,9 +212,9 @@ pub struct Run {
     pub workers: Vec<Worker>,
     pub activity: Vec<Activity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub explorer_confirmation: Option<String>,
+    pub explorer_confirmation: Option<Confirmation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub writer_confirmation: Option<String>,
+    pub writer_confirmation: Option<Confirmation>,
 }
 
 impl Run {
@@ -251,19 +253,11 @@ impl Run {
                 .join(", ");
             out.push_str(&format!("Runners: {hosts}\n"));
         }
-        if let Some(note) = self
-            .explorer_confirmation
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-        {
+        if let Some(note) = self.confirmation_text(Role::Explore) {
             let snippet: String = note.trim().chars().take(1200).collect();
             out.push_str(&format!("\nExplorer confirmation:\n{snippet}\n"));
         }
-        if let Some(note) = self
-            .writer_confirmation
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-        {
+        if let Some(note) = self.confirmation_text(Role::Write) {
             let snippet: String = note.trim().chars().take(1200).collect();
             out.push_str(&format!("\nWriter confirmation:\n{snippet}\n"));
         }

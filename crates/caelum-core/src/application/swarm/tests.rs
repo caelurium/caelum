@@ -1,6 +1,7 @@
 use super::*;
 mod live;
 mod pool;
+mod reports;
 use crate::application::{Command, Event, Provider, Reply, Scope, Summary, Workspace};
 
 fn lead() -> (Workspace, SessionKey) {
@@ -191,6 +192,17 @@ fn fifty_scoped_children_keep_their_assignments_and_the_lead_draft() {
     }
     assert!(explorer_confirmed);
     assert!(writer_confirmed);
+    let replies = &app.sessions[0].conversation.entries;
+    assert_eq!(
+        replies.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+        [
+            "Confirmed: prioritize settings loader migration",
+            "Confirmed: all 20 writer edits align"
+        ]
+    );
+    assert!(replies
+        .iter()
+        .all(|e| e.kind() == crate::application::EntryKind::Assistant && e.complete()));
     assert_eq!(sent, 50);
     assert_eq!(app.sessions.len(), 51);
     assert_eq!(app.selected, Some(0));

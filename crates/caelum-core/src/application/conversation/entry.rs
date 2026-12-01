@@ -29,6 +29,9 @@ enum Placement {
 enum State {
     User(User),
     Assistant(Progress),
+    LocalReply {
+        after: Option<String>,
+    },
     Reasoning(Progress),
     Compaction(Progress),
     Tool {
@@ -92,7 +95,7 @@ impl State {
             | Self::Reasoning(progress)
             | Self::Compaction(progress)
             | Self::Tool { progress, .. } => Some(progress),
-            Self::User(_) | Self::Status => None,
+            Self::User(_) | Self::LocalReply { .. } | Self::Status => None,
         }
     }
 }
@@ -121,7 +124,7 @@ impl Entry {
     pub fn kind(&self) -> EntryKind {
         match self.state {
             State::User(_) => EntryKind::User,
-            State::Assistant(_) => EntryKind::Assistant,
+            State::Assistant(_) | State::LocalReply { .. } => EntryKind::Assistant,
             State::Reasoning(_) => EntryKind::Reasoning,
             State::Compaction(_) => EntryKind::Compaction,
             State::Tool { .. } => EntryKind::Tool,
@@ -169,7 +172,7 @@ impl Entry {
             | State::Reasoning(progress)
             | State::Compaction(progress)
             | State::Tool { progress, .. } => *progress = Progress::new(complete, label.into()),
-            State::User(_) | State::Status => {}
+            State::User(_) | State::LocalReply { .. } | State::Status => {}
         }
     }
 
@@ -206,5 +209,42 @@ impl Entry {
             stream_output: String::new(),
             reasoning: BTreeMap::new(),
         }
+    }
+
+    pub(in crate::application) fn local_reply(
+        id: String,
+        text: String,
+        at: u64,
+        after: Option<String>,
+    ) -> Self {
+        let mut entry = Self::new(id, EntryKind::Assistant, text, true);
+        entry.state = State::LocalReply { after };
+        entry.started_at = Some(at);
+        entry
+    }
+
+    pub(super) fn is_local_reply(&self) -> bool {
+        matches!(self.state, State::LocalReply { .. })
+    }
+
+    pub(in crate::application) fn insert_local(self, entries: &mut Vec<Self>) {
+        let State::LocalReply { after } = &self.state else {
+            unreachable!()
+        };
+        let position = after
+            .as_ref()
+            .and_then(|id| entries.iter().rposition(|e| &e.id == id))
+            .or_else(|| {
+                entries.iter().rposition(|e| {
+                    e.previous_thread.is_some()
+                        || e.id.starts_with("handoff-")
+                        || e.started_at
+                            .zip(self.started_at)
+                            .is_some_and(|(entry, reply)| {
+                                entry < reply || (entry == reply && e.is_local_reply())
+                            })
+                })
+            });
+        entries.insert(position.map_or(0, |i| i + 1), self);
     }
 }

@@ -341,6 +341,7 @@ impl Workspace {
                                 session.origin = saved.origin;
                                 session.swarm.run = saved.swarm.map(|mut r| {
                                     std::sync::Arc::make_mut(&mut r).restore();
+                                    r.restore_reports(&mut session.conversation);
                                     r
                                 });
                                 session.pinned = saved.pinned;

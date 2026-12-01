@@ -52,7 +52,7 @@ fn swarm_worker_inspection_keeps_the_orchestrator_as_the_chat_recipient() {
             if key.id == "ses_swarm_lead" && text.contains("<caelum-swarm-context>")
     )));
     assert!(!sends.iter().any(|(_,cmd)|matches!(cmd,caelum_core::application::Command::Send(key,..) if key.id!="ses_swarm_lead")));
-    assert!(rt.find("swarm-orchestrator").is_some());
+    assert!(rt.find("orchestrator-transcript-0").is_some());
     click(&mut rt, "swarm-tab-Workers");
     assert_eq!(live(&rt.state).panels.screen, Screen::Swarm);
     assert_eq!(live(&rt.state).app.selected, Some(0));
@@ -62,120 +62,60 @@ fn swarm_worker_inspection_keeps_the_orchestrator_as_the_chat_recipient() {
 }
 
 #[test]
-fn orchestrator_reports_expand_inline_and_scroll_clear_of_the_composer() {
+fn stage_reports_arrive_as_chat_replies_and_scroll_clear_of_the_composer() {
+    use caelum_core::application::swarm::Role;
     use std::sync::Arc;
 
     let mut rt = live_runtime_size((800.0, 620.0));
-    rt.update(|s, _| {
-        swarm::scene(s, Scene::Board);
-        let l = crate::live::live_mut(s);
-        l.drafts[0].replace_text("Which change should land first?");
-        let run = Arc::make_mut(l.app.sessions[0].swarm.run.as_mut().unwrap());
-        run.explorer_confirmation = Some(format!(
-            "### Explorer findings\n\n{}\nVerify the migration last.",
-            "- Update the **settings loader** before migrating callers.\n".repeat(75)
-        ));
-        run.writer_confirmation = Some(" \n".into());
-    });
+    rt.update(|s, _| swarm::scene(s, Scene::Board));
     advance(&mut rt, 0.2);
     click(&mut rt, "swarm-tab-Orchestrator");
-    assert!(rt.find("swarm-writer-review").is_none());
-    let transcript = element(&rt, "orchestrator-transcript-0").rect;
-    let composer = element(&rt, "composer-overlay").rect;
-    assert!(
-        transcript[1] + 80.0 < composer[1],
-        "{transcript:?} {composer:?}"
-    );
-
-    click(&mut rt, "swarm-writer-brief");
-    assert!(live(&rt.state).panels.overlay().is_none());
-    assert!(
-        element(&rt, "swarm-report-content")
-            .path
-            .contains("orchestrator-transcript-0")
-    );
-    let report_text = |rt: &Runtime<Workspace>, text: &str| {
-        rt.elements().into_iter().find(|e| {
-            !e.exiting && e.path.contains("swarm-report-content") && e.text.as_deref() == Some(text)
-        })
+    fill(&mut rt, "live-draft-0", "Which change should land first?");
+    let finish = |s: &mut Workspace, role, text| {
+        let lead = &mut crate::live::live_mut(s).app.sessions[0];
+        Arc::make_mut(lead.swarm.run.as_mut().unwrap()).finish_confirmation(
+            role,
+            text,
+            &mut lead.conversation,
+        );
     };
-    assert!(report_text(&rt, "Explorer findings").unwrap().visible[3] > 0.0);
-    assert_eq!(
-        rt.scroll_at_bottom("orchestrator-transcript-0"),
-        Some(false)
-    );
+    rt.update(|s, _| {
+        finish(
+            s,
+            Role::Explore,
+            format!(
+                "### Explorer findings\n\n{}\nVerify the migration last.",
+                "- Update the **settings loader** before migrating callers.\n".repeat(75)
+            ),
+        )
+    });
+    advance(&mut rt, 0.3);
+    let transcript = element(&rt, "orchestrator-transcript-0").rect;
     rt.wheel(transcript[0] + 40.0, transcript[1] + 25.0, -10000.0);
     advance(&mut rt, 0.3);
-    assert_eq!(rt.scroll_at_bottom("orchestrator-transcript-0"), Some(true));
-    let last = report_text(&rt, "Verify the migration last.").unwrap();
+    let last = rt
+        .elements()
+        .into_iter()
+        .find(|e| {
+            e.path.contains("response-md-0-swarm-example-brief")
+                && e.text.as_deref() == Some("Verify the migration last.")
+        })
+        .unwrap();
     assert!(last.visible[3] >= last.rect[3] - 1.0);
-    assert!(last.rect[1] + last.rect[3] <= composer[1]);
-
-    key(&mut rt, Key::Escape, Mods::default());
-    advance(&mut rt, 0.2);
-    assert!(rt.find("swarm-report-content").is_none());
-    assert!(rt.find("swarm-orchestrator").is_some());
+    assert!(last.rect[1] + last.rect[3] <= element(&rt, "composer-overlay").rect[1]);
     assert_eq!(
         live(&rt.state).drafts[0].text,
         "Which change should land first?"
     );
-    rt.update(|s, _| {
-        let run = &mut crate::live::live_mut(s).app.sessions[0].swarm.run;
-        Arc::make_mut(run.as_mut().unwrap()).writer_confirmation =
-            Some("Both checks passed.".into());
-    });
-    advance(&mut rt, 0.1);
-    click(&mut rt, "swarm-writer-review");
-    let review = report_text(&rt, "Both checks passed.").unwrap();
-    assert!(review.visible[3] > 0.0, "{review:?} in {transcript:?}");
-    click(&mut rt, "swarm-writer-review");
-    assert!(rt.find("swarm-report-content").is_none());
-    click(&mut rt, "swarm-writer-brief");
     click(&mut rt, "send");
+    rt.update(|s, _| finish(s, Role::Write, "Both checks passed.".into()));
     advance(&mut rt, 0.5);
-    assert!(rt.find("swarm-report-content").is_none());
-    assert_eq!(rt.scroll_at_bottom("orchestrator-transcript-0"), Some(true));
-    assert!(
-        crate::live::live_mut(&mut rt.state)
-            .app
-            .commands()
-            .iter()
-            .any(|(_, cmd)| matches!(
-                cmd, caelum_core::application::Command::Send(key, text, ..)
-                if key.id == "ses_swarm_lead" && text.contains("Which change should land first?")
-            ))
-    );
-}
-
-#[test]
-fn switching_then_collapsing_reports_returns_to_the_chat_reading_position() {
-    use caelum_core::application::{Entry, EntryKind};
-
-    let mut rt = live_runtime_size((800.0, 620.0));
-    rt.update(|s, _| {
-        swarm::scene(s, Scene::Orchestrator);
-        let entries = &mut crate::live::live_mut(s).app.sessions[0]
-            .conversation
-            .entries;
-        entries.extend((0..80).map(|n| {
-            Entry::new(
-                format!("reply-{n}"),
-                EntryKind::Assistant,
-                format!("Result {n}"),
-                true,
-            )
-        }));
-    });
-    advance(&mut rt, 0.2);
-    rt.update(|_, tx| tx.scroll_key_to("orchestrator-entry-0-reply-42", -34.0));
-    advance(&mut rt, 0.2);
-    let before = element(&rt, "live-entry-0-reply-42").rect[1];
-    click(&mut rt, "swarm-writer-brief");
-    click(&mut rt, "swarm-writer-review");
-    assert!(rt.find("swarm-report-content").is_some());
-    click(&mut rt, "swarm-writer-review");
-    let after = element(&rt, "live-entry-0-reply-42").rect[1];
-    assert!((after - before).abs() < 1.0, "{before} -> {after}");
+    click(&mut rt, "bookmark-response-0-swarm-example-review");
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    let review = element(&rt, "response-md-0-swarm-example-review");
+    assert!(review.path.contains("live-transcript-0"));
+    assert!(live(&rt.state).app.sessions[0].is_bookmarked("swarm-example-review"));
 }
 
 #[test]
@@ -265,7 +205,7 @@ fn swarm_orchestrator_composer_submits_on_enter_and_inspect_steps_between_worker
         caelum_core::application::Command::Send(key, text, ..)
             if key.id == "ses_swarm_lead" && text.contains("<caelum-swarm-context>")
     )));
-    assert!(rt.find("swarm-orchestrator").is_some());
+    assert!(rt.find("orchestrator-transcript-0").is_some());
     click(&mut rt, "swarm-tab-Workers");
     click(&mut rt, "swarm-open-0");
     assert!(

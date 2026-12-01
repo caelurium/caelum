@@ -175,9 +175,9 @@ conversation, answer a scoped question or stop its turn. The board composer
 addresses the lead, including while inspecting a worker. Replies appear in the
 **Orchestrator** tab. Select worker numbers to set a model for their **next** turn.
 
-In the **Orchestrator** tab, expand [**Writer brief**](design/previews/rune-dark-swarm-writer-brief.png)
-for the lead’s guidance or **Writer review** for the results. The report scrolls
-with the conversation. Select its label again to collapse it.
+The lead posts its brief for the writers after reviewing the explorers’ findings,
+then posts its review when the writers finish. Both appear as ordinary replies in
+the [lead’s transcript](design/previews/rune-dark-swarm-orchestrator.png).
 
 **Activity** records assignments and outcomes; **Handoffs** shows the source,
 destination, finding and delivery status.

@@ -75,7 +75,6 @@ pub(crate) fn transcript_for(
     let prefix = pane.prefix();
     let peaceful = live.app.preferences.peaceful_mode;
     let clearance = pane.clearance(live);
-    let report = pane.report(live, index);
     let mut version = DefaultHasher::new();
     pane.hash(&mut version);
     index.hash(&mut version);
@@ -101,11 +100,6 @@ pub(crate) fn transcript_for(
     let count = visible.len();
     let keys = visible.clone();
     let rows = visible.clone();
-    let reading = match pane {
-        TranscriptPane::Main => Some(live.reading[index].position.clone()),
-        TranscriptPane::Orchestrator(None) => Some(live.swarm.chat_reading.position.clone()),
-        _ => None,
-    };
     let kit = k.clone();
     let mut container = col()
         .key(pane.scroll_key(index))
@@ -113,21 +107,20 @@ pub(crate) fn transcript_for(
         .label(match pane {
             TranscriptPane::Main => "Conversation",
             TranscriptPane::Split => "Split conversation",
-            TranscriptPane::Orchestrator(_) => "Orchestrator conversation",
+            TranscriptPane::Orchestrator => "Orchestrator conversation",
         })
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .items_center()
-        .scroll(ScrollSpec {
-            stick_bottom: report.is_none(),
-        });
-    if let Some(reading) = reading {
+        .scroll(ScrollSpec { stick_bottom: true });
+    if pane == TranscriptPane::Main {
+        let reading = live.reading[index].position.clone();
         container = container.on_scroll_offset(move |position| reading.set(position));
     }
     let container = container.child(
         col()
-            .key(pane.rows_key(index))
+            .key(format!("{prefix}-rows-{index}"))
             .w_full()
             .max_w(840.0)
             .growth(rune::GrowthSpec::default())
@@ -136,7 +129,7 @@ pub(crate) fn transcript_for(
                 130.0,
                 move |s: &Workspace, row| {
                     if row == 0 {
-                        return pane.header_key(index).into();
+                        return format!("{prefix}-header-{index}").into();
                     }
                     let session = &crate::live::live(s).app.sessions[index];
                     match session
@@ -204,7 +197,7 @@ pub(crate) fn transcript_for(
                 requested
             }),
     );
-    let container = if matches!(pane, TranscriptPane::Orchestrator(_)) {
+    let container = if pane == TranscriptPane::Orchestrator {
         container.scroll_bar(k)
     } else {
         container
@@ -234,18 +227,6 @@ pub(super) fn timeline_row(
     let mut content = col().w_full().px(padding).py(12.0).gap(16.0);
     let session = &live.app.sessions[index];
     if row_index == 0 {
-        let report = pane.report(live, index);
-        if let Some(markdown) = report {
-            content = content.child(
-                Markdown::new(markdown)
-                    .selectable(true)
-                    .on_link_tx(move |s: &mut Workspace, url, tx| {
-                        crate::panels::open_link(s, index, url, tx)
-                    })
-                    .render(&theme::markdown(k))
-                    .key("swarm-report-content"),
-            );
-        }
         content = content.children(crate::subagents::parent(s, k, index));
         if let Some(error) = &live.app.error {
             content = content.child(text(error).font(k.ty.ui).color(k.c.text_accent).wrap());
@@ -278,13 +259,11 @@ pub(super) fn timeline_row(
             && !session.loading()
             && !needs_input
         {
-            if report.is_none() {
-                content = content.child(ui::empty(
-                    "A little room to think",
-                    "Ask a question, describe a change, or @mention a file.",
-                    k,
-                ));
-            }
+            content = content.child(ui::empty(
+                "A little room to think",
+                "Ask a question, describe a change, or @mention a file.",
+                k,
+            ));
             if let Some(error) = live.app.notices.get(&session.scope) {
                 let scope = session.scope.clone();
                 content = content.child(
