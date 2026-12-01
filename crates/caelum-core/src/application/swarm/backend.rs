@@ -67,8 +67,10 @@ impl Operation {
                      call tools or inspect files. Your entire response must be JSON, starting with [ \
                      and ending with ].\n\nSwarm goal:\n{goal}\n\nRepository entries: {}\n\
                      Give exactly {} distinct, independently executable assignments. The first {readers} \
-                     are read-only investigations; the last {} implement changes in separate worktrees \
-                     from the same commit. Give writers disjoint ownership. Each worker starts with \
+                     are read-only investigations; the last {} implement changes. Caelum provisions \
+                     the worktrees before dispatch. Use paths relative to the worker's current directory; \
+                     do not tell workers to create worktrees, switch branches, or enter the lead checkout. \
+                     Give writers disjoint ownership. Each worker starts with \
                      fresh context. Return only a JSON array of objects with a short `title` and a \
                      self-contained `brief`, in assignment order, like \
                      [{{\"title\":\"...\",\"brief\":\"...\"}}].",

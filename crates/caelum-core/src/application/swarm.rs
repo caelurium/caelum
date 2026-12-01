@@ -140,8 +140,8 @@ pub struct Worker {
 impl Worker {
     pub(super) fn prompt(&self, goal: &str) -> String {
         let instructions = match self.role {
-            Role::Explore => "Investigate without editing files. Return concise findings with paths and line references.",
-            Role::Write => "Work only in your assigned worktree. Make and test your changes there; report changed paths, checks and any blockers. Leave integration to the lead.",
+            Role::Explore => "Your current directory is the prepared reading checkout. Investigate here without editing files. Return concise findings with paths and line references.",
+            Role::Write => "Caelum has already created your worktree and checked out the pinned commit. Your current directory is that worktree. Make and test changes here. Do not create another worktree, switch branches, or edit the lead checkout. Report changed paths, checks and any blockers. Leave integration to the lead.",
         };
         format!(
             "Swarm goal: {goal}\n\nYour assignment: {}\n{}\n\n{instructions}",
