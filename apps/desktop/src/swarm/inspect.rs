@@ -127,6 +127,12 @@ pub(super) fn view(s: &Workspace, i: usize, slot: usize, k: &Kit) -> El {
                 )
                 .child(ui::caption(format!("·  {host}"), k).truncate()),
         );
+    header = header.child(
+        action_button("Messages", None, ActionTone::Neutral, false, k)
+            .on_press(move |s: &mut Workspace| super::messages::for_worker(s, slot))
+            .help("Messages involving this worker")
+            .key("swarm-inspect-messages"),
+    );
     if let Some(project) = writer_project {
         header = header.child(
             action_button("Changes", Some(&ui::BRANCH), ActionTone::Neutral, false, k)

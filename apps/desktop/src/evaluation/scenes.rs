@@ -8,6 +8,7 @@ type Scene = (&'static str, fn(&mut Workspace));
 pub(crate) const SCENES: &[Scene] = &[
     ("swarm-board", |s| swarm::scene(s, SwarmScene::Board)),
     ("swarm-launch", |s| swarm::scene(s, SwarmScene::Launcher)),
+    ("swarm-messages", |s| swarm::scene(s, SwarmScene::Messages)),
     ("swarm-orchestrator", |s| {
         swarm::scene(s, SwarmScene::Orchestrator)
     }),

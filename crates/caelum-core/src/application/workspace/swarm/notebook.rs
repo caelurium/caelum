@@ -23,7 +23,7 @@ impl Workspace {
         };
         if self.pending.values().any(|p| {
             matches!(p, Pending::Swarm(r) if r.index == i && r.id == run.id
-            && matches!(r.step, Step::Notebook(s) if s.slot == slot && s.attempt == page.attempt))
+            && matches!(&r.step, Step::Notebook(s) if s.slot == slot && s.attempt == page.attempt))
         }) {
             return;
         }
@@ -50,12 +50,14 @@ impl Workspace {
         if run.worker_retired(page.slot) || run.workers[page.slot].attempt() != page.attempt {
             return;
         }
-        if matches!(result, Ok(Reply::Swarm(o)) if matches!(*o, Outcome::NotebookSent)) {
-            run.notebook.as_mut().unwrap().sent(page);
-            self.send_notebook_page(i, page.slot);
+        let slot = page.slot;
+        let accepted = matches!(result, Ok(Reply::Swarm(o)) if matches!(*o, Outcome::NotebookSent));
+        run.notebook.as_mut().unwrap().finish_page(page, accepted);
+        if accepted {
+            self.send_notebook_page(i, slot);
         } else {
             run.record(
-                Some(page.slot),
+                Some(slot),
                 "Notebook delivery unconfirmed; notes remain in the shared notebook",
             );
         }

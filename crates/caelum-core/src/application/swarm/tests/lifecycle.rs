@@ -168,12 +168,13 @@ fn confirmed_runner_loss_retires_only_its_work_until_the_last_vm_disappears() {
         .unwrap()
         .clone();
     let r = Arc::make_mut(app.sessions[0].swarm.run.as_mut().unwrap());
-    r.handoffs.push(Handoff {
-        from: 1,
-        to: 2,
-        text: "Check the settings caller".into(),
-        delivery: Delivery::Pending,
-    });
+    r.handoffs.push(Handoff::new(
+        1,
+        1,
+        2,
+        "Check the settings caller".into(),
+        Delivery::Pending,
+    ));
     inventory(&mut app, "another-account", Vec::new());
     assert!(app.commands().is_empty());
     inventory(&mut app, "example", vec![beta.clone()]);

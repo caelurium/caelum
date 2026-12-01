@@ -1,10 +1,10 @@
-use super::{Role, Run, Setup, MAX_WORKERS};
+use super::{Assignment, Role, Run, Setup, MAX_WORKERS};
 use crate::{
     application::{Provider, Scope, SessionKey},
     remote::{native, MachineId},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 pub const MAX_PROVISION_VMS: usize = 8;
 
@@ -128,17 +128,27 @@ impl Setup {
 }
 
 impl Run {
-    pub(crate) fn assignment(&self, slot: usize) -> String {
+    pub(crate) fn assignment(&self, slot: usize) -> Assignment {
         self.assignment_for(slot, self.workers[slot].attempt())
     }
 
-    pub(crate) fn assignment_for(&self, slot: usize, attempt: u32) -> String {
+    pub(crate) fn assignment_for(&self, slot: usize, attempt: u32) -> Assignment {
         let w = &self.workers[slot];
-        let mut prompt = w.prompt(&self.goal);
-        self.task_prompt(slot, attempt, &mut prompt);
+        let mut assignment = Assignment {
+            text: w.prompt(&self.goal),
+            ..Default::default()
+        };
+        let prompt = &mut assignment.text;
+        self.task_prompt(
+            slot,
+            attempt,
+            prompt,
+            &mut assignment.contents.prerequisites,
+        );
         if w.role == Role::Explore {
             if let Some(book) = &self.notebook {
-                book.assignment(&self.workers, slot, attempt, &mut prompt);
+                assignment.contents.addressed_notes =
+                    book.assignment(&self.workers, slot, attempt, prompt);
             }
         }
         if w.role == Role::Write {
@@ -154,18 +164,17 @@ impl Run {
                 });
                 prompt.push_str(&snippet);
             }
-            let direct: Vec<_> = self
+            for (n, h) in self
                 .handoffs
                 .iter()
-                .filter(|h| h.to == slot)
-                .map(|h| format!("- From #{:02}: {}", h.from + 1, h.text))
-                .collect();
-            if !direct.is_empty() {
-                prompt.push_str("\n\nDirect handoffs addressed to you:");
-                for line in direct {
-                    prompt.push('\n');
-                    prompt.push_str(&line);
+                .enumerate()
+                .filter(|(_, h)| h.to == slot)
+            {
+                if assignment.contents.handoffs.is_empty() {
+                    prompt.push_str("\n\nDirect handoffs addressed to you:");
                 }
+                assignment.contents.handoffs.push(n);
+                prompt.push_str(&format!("\n- From #{:02}: {}", h.from + 1, h.text));
             }
         }
         if w.role == Role::Write && w.task.is_none() {
@@ -192,7 +201,7 @@ impl Run {
         if !self.setup.pool.is_empty() && self.workers.len() > 1 {
             if self.notebook.is_some() && w.role == Role::Explore {
                 if self.setup.writers == 0 {
-                    return prompt;
+                    return assignment;
                 }
                 prompt.push_str("\n\nFor a writer, put at most one HANDOFF #N: path:line — finding per recipient at the start of your final report. Writers:");
             } else if w.role == Role::Explore && w.task.is_none() {
@@ -213,7 +222,7 @@ impl Run {
                 ));
             }
         }
-        prompt
+        assignment
     }
     pub(crate) fn owner(&self, slot: usize, lead: &SessionKey) -> Option<SessionKey> {
         if self.setup.pool.is_empty() {
@@ -406,8 +415,18 @@ pub(super) fn verify(
 pub struct Handoff {
     pub from: usize,
     pub to: usize,
-    pub text: String,
+    pub text: Arc<str>,
     pub delivery: Delivery,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) posted: Option<Post>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) in_assignment: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Post {
+    pub at: u64,
+    pub attempt: u32,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
@@ -420,6 +439,25 @@ pub enum Delivery {
 }
 
 impl Handoff {
+    pub(crate) fn new(
+        from: usize,
+        attempt: u32,
+        to: usize,
+        text: Arc<str>,
+        delivery: Delivery,
+    ) -> Self {
+        Self {
+            from,
+            to,
+            text,
+            delivery,
+            posted: Some(Post {
+                at: crate::application::presentation::now(),
+                attempt,
+            }),
+            in_assignment: None,
+        }
+    }
     pub(super) fn stop(&mut self) {
         if self.delivery == Delivery::Pending {
             self.delivery = Delivery::NotDelivered;

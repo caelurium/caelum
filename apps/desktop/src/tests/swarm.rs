@@ -7,6 +7,33 @@ use crate::{
 use caelum_core::application::swarm::Phase;
 
 #[test]
+fn shared_messages_link_threads_and_worker_transcripts_and_filter_by_direction() {
+    let mut rt = live_runtime_size((1150.0, 880.0));
+    rt.update(|s, _| swarm::scene(s, Scene::Messages));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "swarm-message-search", "explicit --PROFILE");
+    assert!(rt.find("swarm-message-note-2").is_some());
+    assert!(rt.find("swarm-message-note-3").is_none());
+    click(&mut rt, "swarm-thread-2");
+    assert!(rt.find("swarm-message-note-2").is_some());
+    assert!(rt.find("swarm-message-note-3").is_some());
+    assert!(rt.find("swarm-message-note-4").is_none());
+    click(&mut rt, "swarm-message-worker-1");
+    assert!(rt.find("swarm-inspect-back").is_some());
+    click(&mut rt, "swarm-inspect-messages");
+    assert!(rt.find("swarm-message-evidence-1-32-1").is_some());
+    click(&mut rt, "swarm-messages-To");
+    assert!(rt.find("swarm-message-note-2").is_some());
+    assert!(rt.find("swarm-message-note-3").is_none());
+    click(&mut rt, "swarm-messages-From");
+    assert!(rt.find("swarm-message-note-3").is_some());
+    assert!(rt.find("swarm-message-note-2").is_none());
+    click(&mut rt, "swarm-messages-all");
+    assert!(rt.find("swarm-message-handoff-0-33").is_some());
+    assert_eq!(live(&rt.state).app.selected, Some(0));
+}
+
+#[test]
 fn swarm_launcher_captures_count_role_model_and_goal_without_editing_the_lead() {
     let mut rt = live_runtime();
     rt.update(|s, _| swarm::scene(s, Scene::Launcher));

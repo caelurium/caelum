@@ -420,7 +420,7 @@ impl Workspace {
                 let sent = if w.task.is_some() || *turn == Turn::Undelivered {
                     self.assign_swarm_worker(i, prompt, w.role, attempt)
                 } else {
-                    self.send_raw(i, prompt)
+                    self.send_raw(i, prompt.text)
                 };
                 if !sent {
                     return false;

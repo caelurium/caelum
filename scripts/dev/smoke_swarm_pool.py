@@ -68,7 +68,9 @@ class PoolModel(Model):
                 elif node == "B" and results and "Question for #2.1: Which heading is published?" in prompt:
                     assert "Pool demo" in str(results[0])
                     if not self.server.answered:
-                        note = "NOTE #2.1 ANSWER #1.1: README.md:1 says Pool demo"
+                        question_id = re.search(r"@(\d+) #1\.1 · Question for #2\.1: Which heading is published\?", prompt)
+                        assert question_id, "Addressed question is missing its notebook ID"
+                        note = f"NOTE #2.1 ANSWER #1.1 @{question_id[1]}: README.md:1 says Pool demo"
                         self.server.answered = True
                     else:
                         assert self.ready.wait_for(lambda: self.server.answer_read, timeout=45)

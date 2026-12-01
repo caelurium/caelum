@@ -198,8 +198,24 @@ explorer updates the same report. The group report and the lead’s final writer
 review appear as ordinary replies in the
 [lead’s transcript](design/previews/rune-dark-swarm-orchestrator.png).
 
-**Activity** records assignments, notebook posts and outcomes; **Handoffs** shows the source,
-destination, finding and delivery status.
+Open **Messages** to follow the exchanges across the swarm, newest first. Search the
+message text, or open a worker and choose **Messages** to filter by sender or
+destination. Click a worker’s name to open its transcript once its session exists. Claims and
+public findings are posted to **Shared notebook**. **Accepted by service** means
+the addressed worker’s service acknowledged the message; it is not a read receipt.
+**In assignment** identifies evidence carried in an acknowledged assignment prompt.
+**Activity** also records assignment and worker lifecycle events.
+
+Notebook questions have IDs such as `@2`. Answering with
+`NOTE #2.1 ANSWER #1.1 @2: cli.rs:31 checks the explicit flag first` links the
+answer to that question. Click the question or its answer to see the thread.
+Older answers without a question ID remain separate. The timeline retains up to
+256 notes from earlier attempts and prerequisite receipts for each worker’s last
+eight acknowledged assignments containing prerequisites. Older runs can lack
+posting times or receipts; a dash in the time column means the time is unknown.
+
+![Swarm messages with a notebook exchange, assignment evidence and an unconfirmed handoff](design/previews/rune-dark-swarm-messages.png)
+
 A worker can address one finding per peer using `HANDOFF #4: file:line — finding`
 in its final report. Caelum delivers it to that worker's remote inbox.
 **Changes** shows each runner's writer patches and flags overlapping paths

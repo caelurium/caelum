@@ -26,6 +26,7 @@ The CLI and desktop read the same workspace setting. Make the shared loader the 
 pub(crate) enum Scene {
     Launcher,
     Board,
+    Messages,
     Orchestrator,
 }
 
@@ -197,6 +198,9 @@ pub(crate) fn scene(s: &mut Workspace, scene: Scene) {
             explorer_confirmation: None,
             writer_confirmation: None,
         };
+        if scene == Scene::Messages {
+            shared_messages(&mut run);
+        }
         if finished {
             let chat = &mut l.app.sessions[lead].conversation;
             run.finish_confirmation(Role::Explore, WRITER_BRIEF.into(), chat);
@@ -229,5 +233,36 @@ pub(crate) fn scene(s: &mut Workspace, scene: Scene) {
     ui.advanced = true;
     if scene == Scene::Orchestrator {
         ui.show_orchestrator();
+    } else if scene == Scene::Messages {
+        ui.tab = super::Tab::Messages;
     }
+}
+
+fn shared_messages(run: &mut Run) {
+    let at = run.started;
+    run.notebook = Some(serde_json::from_value(json!({
+        "round":0, "revision":4, "readers":{}, "notes":[
+            {"revision":1,"at":at+18000,"from":0,"attempt":1,"kind":"Claim","text":"I’ll trace how the workspace chooses a profile."},
+            {"revision":2,"at":at+25000,"from":0,"attempt":1,"kind":{"Ask":[1,1]},"receipt":"Service","text":"Does an explicit --profile flag override the workspace default?"},
+            {"revision":3,"at":at+49000,"from":1,"attempt":1,"kind":{"Answer":[0,1]},"reply_to":2,"receipt":"Service","text":"Yes. cli.rs:31 checks the flag before consulting workspace.profile."},
+            {"revision":4,"at":at+65000,"from":2,"attempt":1,"kind":"Finding","text":"settings.rs:84 still reads the legacy profile key as a fallback."}
+        ]
+    })).unwrap());
+    for (n, w) in run.workers.iter_mut().enumerate() {
+        let mut task = json!({"attempt":1, "acceptance":"Verify the settings caller", "prerequisites":[], "result":"Pending"});
+        if w.state.settled() {
+            task["result"] = json!({"Accepted": w.report});
+        }
+        if n == 1 {
+            task["result"] = json!({"Accepted":"cli.rs:31 gives --profile precedence over the workspace default."});
+        } else if n == 32 {
+            task["prerequisites"] = json!([1]);
+            task["admissions"] = json!([{"at":at+75000,"attempt":1,"sources":[[1,1]]}]);
+        }
+        w.task = Some(serde_json::from_value(task).unwrap());
+    }
+    run.handoffs = serde_json::from_value(json!([{
+        "from":0,"to":33,"posted":{"at":at+81000,"attempt":1},"delivery":"Unconfirmed",
+        "text":"settings.rs:84 — keep the legacy fallback when moving desktop preferences to the shared loader."
+    }])).unwrap();
 }

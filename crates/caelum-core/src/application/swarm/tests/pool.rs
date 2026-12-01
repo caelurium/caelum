@@ -120,12 +120,13 @@ fn placement_survives_restart_and_never_overflows_a_role_onto_the_lead() {
     r.setup.pool[0].readers = 0;
     assert!(r.owner(3, &lead).is_none());
     r.setup.pool[0].readers = 3;
-    r.handoffs.push(Handoff {
-        from: 0,
-        to: 6,
-        text: "src/lib.rs:1".into(),
-        delivery: Delivery::Sending,
-    });
+    r.handoffs.push(Handoff::new(
+        0,
+        1,
+        6,
+        "src/lib.rs:1".into(),
+        Delivery::Sending,
+    ));
     r.restore();
     assert_eq!(r.handoffs[0].delivery, Delivery::Unconfirmed);
 }

@@ -1,6 +1,6 @@
-use super::{Run, Turn, Worker, WorkerState};
+use super::{messages::Admission, Run, Turn, Worker, WorkerState};
 use serde::{Deserialize, Serialize};
-use std::fmt::Write;
+use std::{collections::VecDeque, fmt::Write, sync::Arc};
 
 pub(crate) fn assignment_id(child: &str, attempt: u32) -> String {
     if attempt == 1 {
@@ -17,12 +17,14 @@ pub struct Task {
     pub(super) prerequisites: Vec<usize>,
     pub(super) attempt: u32,
     pub(super) result: TaskResult,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    pub(super) admissions: VecDeque<Admission>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum TaskResult {
     Pending,
-    Accepted(String),
+    Accepted(Arc<str>),
     Blocked(String),
 }
 
@@ -44,6 +46,7 @@ impl Task {
             prerequisites,
             attempt: 1,
             result: TaskResult::Pending,
+            admissions: VecDeque::new(),
         })
     }
 
@@ -78,7 +81,7 @@ impl Task {
                 continue;
             }
             self.result = if kind == "ACCEPTED" {
-                TaskResult::Accepted(evidence.to_owned())
+                TaskResult::Accepted(evidence.into())
             } else {
                 TaskResult::Blocked(evidence.to_owned())
             };
@@ -214,7 +217,13 @@ impl Run {
         }
     }
 
-    pub(super) fn task_prompt(&self, slot: usize, attempt: u32, prompt: &mut String) {
+    pub(super) fn task_prompt(
+        &self,
+        slot: usize,
+        attempt: u32,
+        prompt: &mut String,
+        included: &mut Vec<(usize, u32)>,
+    ) {
         let Some(t) = &self.workers[slot].task else {
             return;
         };
@@ -243,6 +252,7 @@ impl Run {
                 ..
             }) = &upstream.task
             {
+                included.push((n, *attempt));
                 let _ = write!(
                     prompt,
                     "\n#{}.{} {}: {}",

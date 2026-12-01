@@ -190,6 +190,7 @@ fn only_current_accepted_evidence_releases_work_and_survives_pause_and_restore()
     );
     assert!(r
         .assignment(1)
+        .text
         .contains("#1.2 Task 0: src/parser.rs:71 fails on EOF"));
     app.sessions[0].swarm.run = Some(Arc::new(r));
     app.resume_swarm(0);
@@ -202,6 +203,7 @@ fn only_current_accepted_evidence_releases_work_and_survives_pause_and_restore()
         .as_ref()
         .unwrap()
         .assignment(1)
+        .text
         .contains("different evidence"));
     assert!(creates(&mut app).is_empty());
 }
@@ -301,6 +303,7 @@ fn a_reconnect_only_releases_dependents_for_the_attempt_it_read() {
         .as_ref()
         .unwrap()
         .assignment(1)
+        .text
         .contains("#1.2 Task 0: loader.rs:40"));
 }
 

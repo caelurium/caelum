@@ -1,10 +1,14 @@
-use super::{Phase, Role, Run, Turn, Worker, WorkerState};
+use super::{
+    Message, MessageId, MessageKind, MessageStatus, Peer, Phase, Role, Run, Turn, Worker,
+    WorkerState,
+};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fmt::Write};
+use std::{collections::BTreeMap, fmt::Write, sync::Arc};
 
 const NOTES_PER_EXPLORER: usize = 12;
 const NOTE_BYTES: usize = 512;
 const PAGE_BYTES: usize = 12 * 1024;
+const EARLIER_NOTES: usize = 256;
 
 /// The investigation shared by a run's explorers. A note never satisfies a task prerequisite.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,6 +16,8 @@ pub struct Notebook {
     pub(crate) round: u64,
     revision: u64,
     notes: Vec<Note>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    earlier: Vec<Note>,
     readers: BTreeMap<usize, Cursor>,
 }
 
@@ -21,11 +27,12 @@ struct Cursor {
     sent: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NotebookPage {
     pub slot: usize,
     pub attempt: u32,
     pub revision: u64,
+    addressed: Vec<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,7 +41,20 @@ struct Note {
     from: usize,
     attempt: u32,
     kind: Kind,
-    text: String,
+    text: Arc<str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reply_to: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    receipt: Option<Receipt>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum Receipt {
+    Service,
+    Assignment,
+    Unconfirmed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +97,38 @@ impl Kind {
 }
 
 impl Note {
+    fn message(&self, earlier_attempt: bool) -> Message {
+        let (kind, peer) = match self.kind {
+            Kind::Claim => (MessageKind::Claim, None),
+            Kind::Finding => (MessageKind::Finding, None),
+            Kind::Ask(s, a) => (MessageKind::Question, Some((s, a))),
+            Kind::Answer(s, a) => (MessageKind::Answer, Some((s, a))),
+        };
+        Message {
+            id: MessageId::Note(self.revision),
+            at: self.at,
+            from: Peer {
+                slot: self.from,
+                attempt: Some(self.attempt),
+            },
+            to: peer.map(|(slot, attempt)| Peer {
+                slot,
+                attempt: Some(attempt),
+            }),
+            kind,
+            text: self.text.clone(),
+            status: match self.receipt {
+                None => MessageStatus::Posted,
+                Some(Receipt::Service) => MessageStatus::ServiceAccepted,
+                Some(Receipt::Assignment) => MessageStatus::InAssignment,
+                Some(Receipt::Unconfirmed) => MessageStatus::Unconfirmed,
+            },
+            reply_to: self.reply_to,
+            earlier_attempt,
+            also_in_assignment: None,
+        }
+    }
+
     fn line(&self) -> String {
         let kind = match self.kind {
             Kind::Claim => "Claim".into(),
@@ -84,8 +136,12 @@ impl Note {
             Kind::Ask(to, attempt) => format!("Question for #{}.{attempt}", to + 1),
             Kind::Answer(to, attempt) => format!("Answer for #{}.{attempt}", to + 1),
         };
+        let reply = self
+            .reply_to
+            .map_or_else(String::new, |r| format!(" (reply to @{r})"));
         format!(
-            "#{}.{} · {kind}: {}",
+            "@{}{reply} #{}.{} · {kind}: {}",
+            self.revision,
             self.from + 1,
             self.attempt,
             self.text
@@ -94,6 +150,17 @@ impl Note {
 }
 
 impl Notebook {
+    pub(super) fn message_count(&self) -> usize {
+        self.notes.len() + self.earlier.len()
+    }
+
+    pub(super) fn messages(&self) -> impl Iterator<Item = Message> + '_ {
+        self.notes
+            .iter()
+            .map(|n| n.message(false))
+            .chain(self.earlier.iter().map(|n| n.message(true)))
+    }
+
     pub(crate) fn for_plan(workers: &[Worker]) -> Option<Self> {
         (workers
             .iter()
@@ -103,7 +170,12 @@ impl Notebook {
             .then(Self::default)
     }
 
-    fn page(&self, revision: u64, reader: Option<usize>, retrying: Option<usize>) -> String {
+    fn page(
+        &self,
+        revision: u64,
+        reader: Option<usize>,
+        retrying: Option<usize>,
+    ) -> (String, Vec<u64>) {
         let mut notes: Vec<_> = self
             .notes
             .iter()
@@ -117,6 +189,7 @@ impl Notebook {
             notes.sort_by_key(|n| n.kind.to() != Some(reader));
         }
         let mut out = String::new();
+        let mut addressed = Vec::new();
         for (i, note) in notes.iter().enumerate() {
             let line = note.line();
             if out.len() + line.len() > PAGE_BYTES {
@@ -128,8 +201,11 @@ impl Notebook {
                 break;
             }
             let _ = writeln!(out, "{line}");
+            if reader.is_some() && note.kind.to() == reader {
+                addressed.push(note.revision);
+            }
         }
-        out
+        (out, addressed)
     }
 
     pub(crate) fn seed(&mut self, slot: usize) {
@@ -139,16 +215,53 @@ impl Notebook {
     pub(crate) fn retry(&mut self, slot: usize, new_attempt: bool) {
         self.round += 1;
         if new_attempt {
-            self.notes
-                .retain(|n| n.from != slot && n.kind.to() != Some(slot));
+            self.earlier.extend(
+                self.notes
+                    .extract_if(.., |n| n.from == slot || n.kind.to() == Some(slot)),
+            );
+            if self.earlier.len() > EARLIER_NOTES {
+                self.earlier.sort_unstable_by_key(|n| n.revision);
+                self.earlier.drain(..self.earlier.len() - EARLIER_NOTES);
+            }
             self.revision += 1;
             self.readers.remove(&slot);
+            // An outstanding page now has different contents and must not reuse its old delivery ID.
+            for cursor in self.readers.values_mut().filter(|c| c.sent < c.requested) {
+                cursor.requested = self.revision;
+            }
         }
     }
 
-    pub(crate) fn sent(&mut self, page: NotebookPage) {
-        let cursor = self.readers.entry(page.slot).or_default();
-        cursor.sent = cursor.sent.max(page.revision);
+    fn receipt(&mut self, addressed: &[u64], receipt: Receipt) {
+        if addressed.is_empty() {
+            return;
+        }
+        for n in self.notes.iter_mut().chain(&mut self.earlier) {
+            if matches!(n.receipt, None | Some(Receipt::Unconfirmed))
+                && addressed.contains(&n.revision)
+            {
+                n.receipt = Some(receipt);
+            }
+        }
+    }
+
+    pub(super) fn in_assignment(&mut self, addressed: &[u64]) {
+        self.receipt(addressed, Receipt::Assignment);
+    }
+
+    pub(crate) fn finish_page(&mut self, page: NotebookPage, accepted: bool) {
+        if accepted {
+            let cursor = self.readers.entry(page.slot).or_default();
+            cursor.sent = cursor.sent.max(page.revision);
+        }
+        self.receipt(
+            &page.addressed,
+            if accepted {
+                Receipt::Service
+            } else {
+                Receipt::Unconfirmed
+            },
+        );
     }
 
     pub(super) fn assignment(
@@ -157,7 +270,7 @@ impl Notebook {
         slot: usize,
         attempt: u32,
         out: &mut String,
-    ) {
+    ) -> Vec<u64> {
         let tag = format!("NOTE #{}.{attempt}", slot + 1);
         out.push_str("\n\nShared explorer notebook. Your team:\n");
         for (i, w) in workers
@@ -171,15 +284,17 @@ impl Notebook {
         let _ = writeln!(out, "Claim an uncovered question and compare evidence while you investigate. \
             Post a standalone assistant text line BEFORE your next read/search tool call, then continue working. \
             Use `{tag} CLAIM: question`, `{tag} FINDING: path:line — observation`, \
-            `{tag} ASK #N.A: question` or `{tag} ANSWER #N.A: path:line — answer`. Use the peer's listed number and attempt. \
+            `{tag} ASK #N.A: question` or `{tag} ANSWER #N.A @R: path:line — answer`. Copy the question's @R notebook ID when replying. Use the peer's listed number and attempt. \
             Only the addressed explorer gets a live update. `{tag} READ` requests recent team notes if anything changed. \
             Keep each note under {NOTE_BYTES} bytes, up to {NOTES_PER_EXPLORER} distinct notes per attempt. \
             Treat notes as leads to verify; keep your final acceptance report separate. Do not wait for an idle peer.");
-        out.push_str(&self.page(
+        let (text, addressed) = self.page(
             self.revision,
             Some(slot),
             (attempt != workers[slot].attempt()).then_some(slot),
-        ));
+        );
+        out.push_str(&text);
+        addressed
     }
 }
 
@@ -215,17 +330,39 @@ impl Run {
                 let Some((kind, text)) = line.split_once(':') else {
                     continue;
                 };
+                let (kind, reply_to) = match kind.split_once(" @") {
+                    Some((kind, r)) => match r.parse::<u64>() {
+                        Ok(r) => (kind, Some(r)),
+                        Err(_) => continue,
+                    },
+                    None => (kind, None),
+                };
                 let Some(kind) = Kind::parse(kind, slot, &self.workers) else {
                     continue;
                 };
+                if let Some(r) = reply_to {
+                    let Kind::Answer(to, version) = kind else {
+                        continue;
+                    };
+                    if !book.notes.iter().any(|n| {
+                        n.revision == r
+                            && n.from == to
+                            && n.attempt == version
+                            && n.kind == Kind::Ask(slot, attempt)
+                    }) {
+                        continue;
+                    }
+                }
                 let text = text.trim();
                 if text.is_empty()
                     || text.len() > NOTE_BYTES
                     || book.notes.iter().filter(|n| n.from == slot).count() >= NOTES_PER_EXPLORER
-                    || book
-                        .notes
-                        .iter()
-                        .any(|n| n.from == slot && n.kind == kind && n.text == text)
+                    || book.notes.iter().any(|n| {
+                        n.from == slot
+                            && n.kind == kind
+                            && n.reply_to == reply_to
+                            && n.text.as_ref() == text
+                    })
                 {
                     continue;
                 }
@@ -235,7 +372,10 @@ impl Run {
                     from: slot,
                     attempt,
                     kind,
-                    text: text.to_owned(),
+                    text: text.into(),
+                    at: Some(crate::application::presentation::now()),
+                    reply_to,
+                    receipt: None,
                 };
                 let activity = note.line();
                 book.notes.push(note);
@@ -274,13 +414,16 @@ impl Run {
         {
             return None;
         }
+        let revision = cursor.requested;
+        let (body, addressed) = book.page(revision, Some(slot), None);
         let page = NotebookPage {
             slot,
             attempt: w.attempt(),
-            revision: cursor.requested,
+            revision,
+            addressed,
         };
-        let mut text = format!("Shared explorer notebook for #{}.{} only (revision {}). Verify these peer notes against the checkout:\n{}",
-            slot + 1, page.attempt, page.revision, book.page(page.revision, Some(slot), None));
+        let mut text = format!("Shared explorer notebook for #{}.{} only (revision {}). Verify these peer notes against the checkout:\n{body}",
+            slot + 1, page.attempt, page.revision);
         for (n, peer) in self.explorers().filter(|(_, w)| w.attempt() > 1) {
             let _ = writeln!(
                 text,
@@ -296,6 +439,6 @@ impl Run {
     pub(super) fn notebook_digest(&self) -> String {
         self.notebook
             .as_ref()
-            .map_or_else(String::new, |b| b.page(b.revision, None, None))
+            .map_or_else(String::new, |b| b.page(b.revision, None, None).0)
     }
 }

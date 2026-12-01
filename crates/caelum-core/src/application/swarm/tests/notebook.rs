@@ -99,6 +99,18 @@ fn queued_peers_pick_up_notes_in_their_assignment_and_snapshots_reconcile_only_u
         event(&mut app, key, 1, "session.step.started", "");
     }
     post(&mut app, &a, 1, "NOTE #1.1 ASK #3.1: Trace the config flag");
+    let queued_question = |app: &Workspace| {
+        app.sessions[0]
+            .swarm
+            .run
+            .as_ref()
+            .unwrap()
+            .messages()
+            .find(|m| m.id == MessageId::Note(1))
+            .unwrap()
+            .status
+    };
+    assert_eq!(queued_question(&app), MessageStatus::Posted);
     let question = "NOTE #1.1 ASK #2.1: Verify the loader";
     post(&mut app, &a, 2, question);
     let (receipt, Operation::Notebook { revision, text, .. }) = operation(&mut app) else {
@@ -127,6 +139,7 @@ fn queued_peers_pick_up_notes_in_their_assignment_and_snapshots_reconcile_only_u
         panic!()
     };
     assert!(prompt.contains("Question for #3.1: Trace the config flag"));
+    assert_eq!(queued_question(&app), MessageStatus::InAssignment);
     event(&mut app, &c, 1, "session.step.started", "");
     post(&mut app, &c, 1, "NOTE #3.1 READ");
     assert!(

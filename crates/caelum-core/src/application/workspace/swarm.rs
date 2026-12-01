@@ -1,7 +1,8 @@
 use super::{Pending, Session, Workspace};
 use crate::application::{
     swarm::{
-        branch, Model, Operation, Outcome, Phase, Review, Role, Run, Setup, Turn, WorkerState,
+        branch, Assignment, AssignmentContents, Model, Operation, Outcome, Phase, Review, Role,
+        Run, Setup, Turn, WorkerState,
     },
     Command, Provider, Reply, Scope,
 };
@@ -578,20 +579,33 @@ impl Workspace {
     fn assign_swarm_worker(
         &mut self,
         child: usize,
-        text: String,
+        assignment: Assignment,
         role: Role,
         attempt: u32,
     ) -> bool {
         let prompt = crate::application::QueuedPrompt {
-            text,
+            text: assignment.text,
             options: self.sessions[child].options.clone(),
             provider_command: false,
         };
         self.submit_prompt(
             child,
             prompt,
-            super::submission::Origin::Swarm(role, attempt),
+            super::submission::Origin::Swarm(role, attempt, assignment.contents),
         )
+    }
+
+    pub(super) fn swarm_assignment_accepted(
+        &mut self,
+        child: usize,
+        attempt: u32,
+        contents: AssignmentContents,
+    ) {
+        if let Some((i, slot)) = self.swarm_lead(child) {
+            self.sessions[i]
+                .run_mut()
+                .assignment_accepted(slot, attempt, contents);
+        }
     }
 
     pub fn review_swarm(&mut self, i: usize) {

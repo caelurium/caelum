@@ -95,8 +95,8 @@ impl Run {
         for (slot, w) in self.explorers() {
             let receipt = w.task.as_ref().and_then(|t| {
                 let (kind, evidence) = match &t.result {
-                    TaskResult::Accepted(s) => ("ACCEPTED", s),
-                    TaskResult::Blocked(s) => ("BLOCKED", s),
+                    TaskResult::Accepted(s) => ("ACCEPTED", s.as_ref()),
+                    TaskResult::Blocked(s) => ("BLOCKED", s.as_str()),
                     TaskResult::Pending => return None,
                 };
                 Some(format!("{kind} #{}.{}: {evidence}", slot + 1, t.attempt))

@@ -33,7 +33,11 @@ pub(super) struct Attempt {
 
 pub(super) enum Origin {
     Direct,
-    Swarm(crate::application::swarm::Role, u32),
+    Swarm(
+        crate::application::swarm::Role,
+        u32,
+        crate::application::swarm::AssignmentContents,
+    ),
     Template(String),
     Queue,
 }
@@ -417,7 +421,7 @@ impl Workspace {
 
     fn admit_prompt_text(&mut self, index: usize, key: SessionKey, text: String, attempt: Attempt) {
         let revision = self.sessions[index].revision;
-        let command = if let Origin::Swarm(role, version) = attempt.origin {
+        let command = if let Origin::Swarm(role, version, _) = attempt.origin {
             let Some(parent) = self.swarm_lead(index).and_then(|(lead, slot)| {
                 let s = &self.sessions[lead];
                 Some(s.swarm.run.as_ref()?.owner(slot, &s.key()?)?.id)
@@ -574,9 +578,14 @@ impl Workspace {
             .filter(|_| session.swarm_worker())
             .cloned();
         match result {
-            Ok(()) if matches!(attempt.intent, Intent::Stop) => self.stop_provider(index, key),
             Ok(()) => {
-                if !session.working() {
+                let refresh = !session.working();
+                if let Origin::Swarm(_, version, contents) = attempt.origin {
+                    self.swarm_assignment_accepted(index, version, contents);
+                }
+                if matches!(attempt.intent, Intent::Stop) {
+                    self.stop_provider(index, key);
+                } else if refresh {
                     self.refresh(index);
                 }
             }

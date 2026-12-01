@@ -1,8 +1,8 @@
 //! OpenCode swarm launch, supervision and worker navigation.
 mod board;
 mod form;
-mod handoffs;
 mod inspect;
+mod messages;
 mod pool;
 mod review;
 mod roster;
@@ -66,7 +66,7 @@ enum Tab {
     Workers,
     Orchestrator,
     Activity,
-    Handoffs,
+    Messages,
     Changes,
 }
 
@@ -102,6 +102,7 @@ pub struct State {
     tab: Tab,
     filter: Option<board::Group>,
     search: TextEdit,
+    messages: messages::State,
     selection: BTreeSet<usize>,
     inspecting: Option<usize>,
     visible_turns: RefCell<BTreeSet<usize>>,
@@ -128,6 +129,7 @@ impl Default for State {
             tab: Tab::Workers,
             filter: None,
             search: TextEdit::new(""),
+            messages: Default::default(),
             selection: BTreeSet::new(),
             inspecting: None,
             visible_turns: RefCell::default(),
@@ -384,6 +386,7 @@ fn chat(s: &mut Workspace) {
     let l = live_mut(s);
     l.swarm.goal.focused = false;
     l.swarm.search.focused = false;
+    l.swarm.messages.search.focused = false;
     l.panels.screen = Screen::Conversation;
     l.focus();
 }

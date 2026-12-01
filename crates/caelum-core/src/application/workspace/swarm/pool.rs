@@ -383,16 +383,17 @@ impl Workspace {
                 continue;
             }
             let stopped = r.worker_retired(to) || r.workers[to].state == WorkerState::Stopped;
-            r.handoffs.push(Handoff {
-                from: slot,
+            r.handoffs.push(Handoff::new(
+                slot,
+                r.workers[slot].attempt(),
                 to,
-                text,
-                delivery: if stopped {
+                text.into(),
+                if stopped {
                     Delivery::NotDelivered
                 } else {
                     Delivery::Pending
                 },
-            });
+            ));
             r.record(
                 Some(slot),
                 format!(

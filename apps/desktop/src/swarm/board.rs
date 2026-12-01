@@ -404,27 +404,29 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
         (Tab::Workers, "Workers", 0),
         (Tab::Orchestrator, "Orchestrator", 0),
         (Tab::Activity, "Activity", r.activity.len()),
-        (Tab::Handoffs, "Handoffs", r.handoffs.len()),
+        (Tab::Messages, "Messages", r.message_count()),
         (Tab::Changes, "Changes", 0),
     ] {
-        if tab == Tab::Handoffs && r.setup.pool.is_empty() {
-            continue;
-        }
         tabs = tabs.child(
-            board_tab(base, (count > 0).then_some(count), l.swarm.tab == tab, k)
-                .key(format!("swarm-tab-{base}"))
-                .on_press(move |s: &mut Workspace| {
-                    let l = live_mut(s);
-                    l.swarm.tab = tab;
-                    if tab == Tab::Changes && matches!(l.app.sessions[i].swarm.review, Review::Idle)
-                    {
-                        l.app.review_swarm(i);
-                        l.swarm.diff_loaded = false;
-                    }
-                    if tab == Tab::Changes {
-                        super::review::sync_diff(l);
-                    }
-                }),
+            board_tab(
+                base,
+                (count > 0).then_some(count),
+                l.swarm.tab == tab,
+                compact,
+                k,
+            )
+            .key(format!("swarm-tab-{base}"))
+            .on_press(move |s: &mut Workspace| {
+                let l = live_mut(s);
+                l.swarm.tab = tab;
+                if tab == Tab::Changes && matches!(l.app.sessions[i].swarm.review, Review::Idle) {
+                    l.app.review_swarm(i);
+                    l.swarm.diff_loaded = false;
+                }
+                if tab == Tab::Changes {
+                    super::review::sync_diff(l);
+                }
+            }),
         );
     }
     let controls = col()
@@ -505,16 +507,16 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
                 crate::live::TranscriptPane::Orchestrator,
             ),
             Tab::Activity => activity(s, i, r, k),
-            Tab::Handoffs => super::handoffs::view(i, r, k),
+            Tab::Messages => super::messages::view(s, i, compact, k),
             Tab::Changes => super::review::changes(s, i, k),
         })
 }
 
-fn board_tab(title: &str, count: Option<usize>, active: bool, k: &Kit) -> El {
+fn board_tab(title: &str, count: Option<usize>, active: bool, compact: bool, k: &Kit) -> El {
     let body = row()
         .h(32.0)
-        .px(10.0)
-        .gap(6.0)
+        .px(if compact { 5.0 } else { 10.0 })
+        .gap(if compact { 4.0 } else { 6.0 })
         .center_y()
         .radius(6.0)
         .child(

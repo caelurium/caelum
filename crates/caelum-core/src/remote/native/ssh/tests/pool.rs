@@ -308,6 +308,26 @@ fn two_runner_pool_with_local_lead() {
                                 .collect();
                             assert_eq!(reports.len(), 1);
                             assert!(reports[0].text.contains("Both explorers verified"));
+                            use crate::application::swarm::{
+                                MessageId, MessageKind, MessageStatus,
+                            };
+                            let messages: Vec<_> = run.messages().collect();
+                            let question = messages
+                                .iter()
+                                .find(|m| m.kind == MessageKind::Question)
+                                .unwrap();
+                            assert_eq!(question.status, MessageStatus::ServiceAccepted);
+                            assert!(messages.iter().any(|m| m.kind == MessageKind::Answer
+                                && m.reply_to.map(MessageId::Note) == Some(question.id)));
+                            assert!(messages.iter().any(|m| m.kind == MessageKind::Prerequisite
+                                && m.from.slot == 1
+                                && m.to.is_some_and(|p| p.slot == 2)));
+                            let handoffs: Vec<_> = messages
+                                .iter()
+                                .filter(|m| m.kind == MessageKind::Handoff)
+                                .collect();
+                            assert_eq!(handoffs.len(), 1);
+                            assert_eq!(handoffs[0].status, MessageStatus::ServiceAccepted);
                         }
                         break;
                     }
