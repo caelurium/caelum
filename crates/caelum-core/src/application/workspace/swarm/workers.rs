@@ -96,7 +96,7 @@ impl Workspace {
         })
     }
 
-    pub(in crate::application::workspace) fn swarm_turn(&mut self, child: usize, turn: Turn) {
+    pub(in crate::application) fn swarm_turn(&mut self, child: usize, turn: Turn) {
         let Some((lead, slot)) = self.swarm_lead(child) else {
             return;
         };
@@ -146,6 +146,12 @@ impl Workspace {
             self.collect_handoffs(lead, slot);
         }
         self.route_handoffs(lead, None);
+        if matches!(
+            turn,
+            Turn::Complete | Turn::Failed(_) | Turn::Interrupted | Turn::Undelivered
+        ) {
+            self.dispatch_swarm(lead);
+        }
     }
 
     pub fn reconnect_swarm(&mut self, lead: usize) {
@@ -350,8 +356,6 @@ impl Workspace {
         if !self.sessions.get(i).is_some_and(Session::swarm_active) {
             return;
         }
-        self.discard_unscheduled_swarm_work(i);
-        let children = self.swarm_children(i);
         let run = self.sessions[i].run_mut();
         run.phase = Phase::Stopped {
             base: run.base().map(str::to_owned),
@@ -365,6 +369,8 @@ impl Workspace {
             None,
             "Stopped scheduling and requested interruption of active workers",
         );
+        self.discard_unscheduled_swarm_work(i);
+        let children = self.swarm_children(i);
         for child in children.into_iter().flatten() {
             if self.sessions[child].working() {
                 self.cancel(child);

@@ -51,6 +51,7 @@ fn fifty_scoped_children_keep_their_assignments_and_the_lead_draft() {
         }))),
     ));
     let mut sent = 0;
+    let mut explorers_completed = 0usize;
     loop {
         let batch = app.commands();
         if batch.is_empty() {
@@ -75,6 +76,10 @@ fn fifty_scoped_children_keep_their_assignments_and_the_lead_draft() {
                         assert_eq!(role, Role::Explore);
                         reader.clone()
                     } else {
+                        assert_eq!(
+                            explorers_completed, 30,
+                            "writers must wait until all explorers complete"
+                        );
                         assert_eq!(model, setup.writer_model);
                         ProjectInfo {
                             path: format!("/worktrees/{slot}"),
@@ -104,7 +109,41 @@ fn fifty_scoped_children_keep_their_assignments_and_the_lead_draft() {
                 Command::SwarmAssignment(key, text, ..) => {
                     assert_ne!(key, lead);
                     assert!(text.contains("Migrate settings"));
+                    let child = app
+                        .sessions
+                        .iter()
+                        .position(|s| s.key().as_ref() == Some(&key))
+                        .unwrap();
+                    let (_, slot) = app.swarm_lead(child).unwrap();
+                    if slot >= 30 {
+                        assert!(
+                            text.contains("Completed explorer findings"),
+                            "writer prompt should include completed explorer findings"
+                        );
+                        assert!(text.contains("Finding from explorer 0"));
+                    }
                     app.apply(Event::Completed(request, Ok(Reply::Sent(None))));
+                    if slot < 30 {
+                        app.sessions[child].conversation.entries.push(
+                            crate::application::Entry::new(
+                                format!("msg-{slot}"),
+                                crate::application::EntryKind::Assistant,
+                                format!("Finding from explorer {slot}"),
+                                true,
+                            ),
+                        );
+                        explorers_completed += 1;
+                    } else {
+                        app.sessions[child].conversation.entries.push(
+                            crate::application::Entry::new(
+                                format!("msg-{slot}"),
+                                crate::application::EntryKind::Assistant,
+                                format!("Applied fix {slot}"),
+                                true,
+                            ),
+                        );
+                    }
+                    app.swarm_turn(child, Turn::Complete);
                     sent += 1;
                 }
                 _ => {}
@@ -131,7 +170,7 @@ fn fifty_scoped_children_keep_their_assignments_and_the_lead_draft() {
         assert!(matches!(
             app.sessions[0].swarm.run.as_ref().unwrap().workers[slot].state,
             WorkerState::Child {
-                turn: Turn::Assigned,
+                turn: Turn::Complete,
                 ..
             }
         ));

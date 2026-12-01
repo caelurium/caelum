@@ -131,8 +131,46 @@ impl Run {
     pub(crate) fn assignment(&self, slot: usize) -> String {
         let w = &self.workers[slot];
         let mut prompt = w.prompt(&self.goal);
+        if w.role == Role::Write {
+            let direct: Vec<_> = self
+                .handoffs
+                .iter()
+                .filter(|h| h.to == slot)
+                .map(|h| format!("- From #{:02}: {}", h.from + 1, h.text))
+                .collect();
+            if !direct.is_empty() {
+                prompt.push_str("\n\nDirect handoffs addressed to you:");
+                for line in direct {
+                    prompt.push('\n');
+                    prompt.push_str(&line);
+                }
+            }
+            let mut findings = String::new();
+            const MAX_FINDINGS_BYTES: usize = 12_000;
+            for (n, peer) in self.workers.iter().enumerate() {
+                if peer.role != Role::Explore || peer.report.trim().is_empty() {
+                    continue;
+                }
+                let excerpt: String = peer.report.trim().chars().take(1_200).collect();
+                let entry = format!("\n\n### Explorer #{:02} — {}\n{excerpt}", n + 1, peer.title);
+                if findings.len() + entry.len() > MAX_FINDINGS_BYTES {
+                    break;
+                }
+                findings.push_str(&entry);
+            }
+            if !findings.is_empty() {
+                prompt.push_str(
+                    "\n\nCompleted explorer findings (use these verified findings to guide your implementation instead of duplicating exploration):",
+                );
+                prompt.push_str(&findings);
+            }
+        }
         if !self.setup.pool.is_empty() && self.workers.len() > 1 {
-            prompt.push_str("\n\nIf another worker needs one of your findings, put a line at the start of your final report in this format: HANDOFF #N: finding with file/line and relevant evidence. Use a listed worker number. Caelum delivers at most one finding per recipient from you in this run. Report blockers and scope changes to the orchestrator. Other assignments:");
+            if w.role == Role::Explore {
+                prompt.push_str("\n\nExplorers run before writers; Caelum passes your final report to the writers before they start editing. Include concrete file/line references and root causes. For findings targeted at a specific teammate, put a line at the start of your final report: HANDOFF #N: finding with file/line and evidence. Other assignments:");
+            } else {
+                prompt.push_str("\n\nIf another worker needs one of your findings, put a line at the start of your final report in this format: HANDOFF #N: finding with file/line and relevant evidence. Use a listed worker number. Caelum delivers at most one finding per recipient from you in this run. Report blockers and scope changes to the orchestrator. Other assignments:");
+            }
             for (n, peer) in self.workers.iter().enumerate().filter(|(n, _)| *n != slot) {
                 prompt.push_str(&format!(
                     "\n#{} ({}): {}",

@@ -103,6 +103,7 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
         return ui::empty("No swarm yet", "Open the launcher to start a run.", k);
     };
     let compact = width < 700.0;
+    let explorers_pending = r.explorers_pending();
     let groups: Vec<_> = r
         .workers
         .iter()
@@ -112,6 +113,12 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
                 w,
                 child.is_some_and(|j| l.app.needs_input(&l.app.sessions[j])),
             );
+            if w.state == WorkerState::Queued
+                && w.role == caelum_core::application::swarm::Role::Write
+                && explorers_pending
+            {
+                label = "Waiting on explorers";
+            }
             if g == Group::Running
                 && child.is_some_and(|c| l.app.sessions[c].conversation.retrying())
             {

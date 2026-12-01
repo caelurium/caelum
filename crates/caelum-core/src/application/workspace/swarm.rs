@@ -51,6 +51,8 @@ impl Session {
     }
 }
 
+const MAX_CONCURRENT_WORKERS: usize = 4;
+
 impl Workspace {
     pub fn can_start_swarm(&self, index: usize) -> bool {
         self.sessions.get(index).is_some_and(|s| {
@@ -137,31 +139,53 @@ impl Workspace {
         self.swarm_request(index, Step::Plan, Command::Swarm(Box::new(op)));
     }
 
-    fn dispatch_swarm(&mut self, index: usize) {
+    pub(super) fn dispatch_swarm(&mut self, index: usize) {
+        let rate_limited = self
+            .swarm_children(index)
+            .into_iter()
+            .flatten()
+            .any(|c| self.sessions[c].conversation.retrying());
+        if rate_limited {
+            return;
+        }
         let s = &self.sessions[index];
         let Some(lead) = s.key() else { return };
         let run = s.swarm.run.as_ref().unwrap();
         let Phase::Ready { base, reader } = &run.phase else {
             return;
         };
-        let preparing = run
+        let active = run
             .workers
             .iter()
-            .filter(|w| w.state == WorkerState::Preparing)
+            .filter(|w| {
+                matches!(
+                    w.state,
+                    WorkerState::Preparing
+                        | WorkerState::Child {
+                            turn: Turn::Assigned | Turn::Running,
+                            ..
+                        }
+                )
+            })
             .count();
-        // Limit checkout provisioning, independently of the number of admitted agent turns.
+        let slots_free = MAX_CONCURRENT_WORKERS.saturating_sub(active);
+        if slots_free == 0 {
+            return;
+        }
+        let explorers_pending = run.explorers_pending();
         let jobs: Vec<_> = run
             .workers
             .iter()
             .enumerate()
             .filter(|(slot, w)| {
                 w.state == WorkerState::Queued
+                    && (!explorers_pending || w.role == Role::Explore)
                     && run
                         .setup
                         .placement(*slot)
                         .is_none_or(|r| !run.paused_runners.contains(&r.project))
             })
-            .take(4usize.saturating_sub(preparing))
+            .take(slots_free)
             .filter_map(|(slot, w)| {
                 Some((
                     slot,

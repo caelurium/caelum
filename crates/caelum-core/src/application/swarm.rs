@@ -199,6 +199,21 @@ pub struct Run {
 }
 
 impl Run {
+    pub fn explorers_pending(&self) -> bool {
+        self.workers.iter().any(|w| {
+            w.role == Role::Explore
+                && matches!(
+                    w.state,
+                    WorkerState::Queued
+                        | WorkerState::Preparing
+                        | WorkerState::Child {
+                            turn: Turn::Assigned | Turn::Running | Turn::Unconfirmed,
+                            ..
+                        }
+                )
+        })
+    }
+
     pub fn active(&self) -> bool {
         matches!(self.phase, Phase::Planning | Phase::Verifying { .. })
             || matches!(self.phase, Phase::Ready { .. } | Phase::Paused { .. })

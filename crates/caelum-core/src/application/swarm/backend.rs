@@ -103,7 +103,10 @@ impl Operation {
                      call tools or inspect files. Your entire response must be JSON, starting with [ \
                      and ending with ].\n\nSwarm goal:\n{goal}\n\nRepository entries: {}\n\
                      Give exactly {} distinct, independently executable assignments. The first {readers} \
-                     are read-only investigations; the last {} implement changes. Caelum provisions \
+                     are read-only investigations that run first; the last {} are writers that start \
+                     after explorers finish and receive the explorers' findings automatically. \
+                     Design explorer assignments to gather file/line evidence and root causes that \
+                     the writers will act on. Caelum provisions \
                      the worktrees before dispatch. Use paths relative to the worker's current directory; \
                      do not tell workers to create worktrees, switch branches, or enter the lead checkout. \
                      Give writers disjoint ownership. Each worker starts with \
