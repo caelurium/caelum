@@ -114,10 +114,11 @@ pub fn composer_target(l: &crate::live::Live) -> Option<usize> {
     ) {
         return None;
     }
-    let primary = (l.panels.screen == crate::panels::Screen::Conversation)
-        .then_some(l.app.selected)
-        .flatten()
-        .filter(|&i| i < l.app.sessions.len());
+    let primary = (l.panels.screen == crate::panels::Screen::Conversation
+        || (l.panels.screen == crate::panels::Screen::Swarm && !l.swarm.is_creating()))
+    .then_some(l.app.selected)
+    .flatten()
+    .filter(|&i| i < l.app.sessions.len());
     let secondary = l
         .split
         .is_visible(l.window_width.get())

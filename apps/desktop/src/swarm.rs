@@ -127,6 +127,10 @@ impl State {
             self.setup.balance_pool();
         }
     }
+    pub(crate) fn is_creating(&self) -> bool {
+        self.creating
+    }
+
     pub(crate) fn accepts_model(&self, owner: usize, target: ModelTarget) -> bool {
         self.owner == Some(owner)
             && match target {
@@ -372,7 +376,7 @@ pub(crate) fn sync(l: &mut crate::live::Live) {
     pool::sync_provisioning(l);
 }
 
-pub fn view(s: &Workspace, k: &Kit, width: f32) -> El {
+pub fn view(s: &Workspace, k: &Kit, width: f32, layers: &mut Vec<El>) -> El {
     let l = live(s);
     let Some(i) = l.swarm.owner.filter(|i| {
         l.app.selected == Some(*i) && l.app.sessions[*i].scope.provider == Provider::OpenCode
@@ -386,27 +390,18 @@ pub fn view(s: &Workspace, k: &Kit, width: f32) -> El {
     let pad = if width < 660.0 { 16.0 } else { 28.0 };
     let top = row()
         .w_full()
-        .h(42.0)
+        .h(38.0)
         .center_y()
         .gap(8.0)
         .child(icon(&MARK, 17.0).color(k.c.text_accent))
-        .child(eyebrow("OPENCODE  /  SWARM", k).grow(1.0))
-        .child(
-            ui::Button::new("Orchestrator chat")
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(chat)
-                .build(k)
-                .key("swarm-chat")
-                .h(27.0)
-                .self_center(),
-        );
+        .child(eyebrow("OPENCODE  /  SWARM", k).grow(1.0));
     col()
         .key("swarm-screen")
         .w_full()
         .h_full()
         .min_h(0.0)
         .px(pad)
-        .pb(14.0)
+        .pb(if l.swarm.creating { 14.0 } else { 0.0 })
         .gap(10.0)
         .child(top)
         .child(if l.swarm.creating {
@@ -416,5 +411,7 @@ pub fn view(s: &Workspace, k: &Kit, width: f32) -> El {
         } else {
             board::view(s, i, width, k)
         })
-        .children((!l.swarm.creating).then(|| inspect::composer(s, i, k)))
+        .children(
+            (!l.swarm.creating).then(|| crate::live::composer(s, k, 0.0, width > 760.0, layers)),
+        )
 }

@@ -519,7 +519,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     } else if home::is_home(s) {
         home::view(s, &k, cx.is_reduced_motion(), &mut layers)
     } else if swarm::visible(s) {
-        swarm::view(s, &k, width)
+        swarm::view(s, &k, width, &mut layers)
     } else if overview::is_overview(s) {
         let mut pane = col()
             .w_full()

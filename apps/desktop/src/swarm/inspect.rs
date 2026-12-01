@@ -1,5 +1,5 @@
 use super::{Workspace, eyebrow, live, live_mut};
-use crate::{context::EditMenu, ui};
+use crate::ui;
 use rune::{El, col, row};
 use rune_kit::{ButtonVariant, Kit};
 
@@ -12,49 +12,6 @@ pub(super) fn open(s: &mut Workspace, lead: usize, slot: usize) {
         l.swarm.inspecting = Some(slot);
         l.app.refresh(c);
     }
-}
-
-pub(super) fn composer(s: &Workspace, i: usize, k: &Kit) -> El {
-    let l = live(s);
-    let placeholder = if l.swarm.inspecting.is_some() {
-        "Message the lead orchestrator…"
-    } else {
-        "Message the orchestrator…"
-    };
-    row()
-        .w_full()
-        .gap(8.)
-        .center_y()
-        .child(
-            ui::field(&l.drafts[i], "Message orchestrator", placeholder, k)
-                .grow(1.)
-                .min_w(0.)
-                .on_submit(move |s: &mut Workspace, tx| {
-                    let l = live_mut(s);
-                    if l.app.selected == Some(i)
-                        && l.drafts.get(i).is_some_and(|d| !d.text.trim().is_empty())
-                    {
-                        l.send_to(i, tx);
-                    }
-                })
-                .edit_menu("swarm-orchestrator-draft", move |s| {
-                    live_mut(s).drafts.get_mut(i)
-                }),
-        )
-        .child(
-            ui::Button::new("Send to orchestrator")
-                .variant(ButtonVariant::Outline)
-                .disabled(l.drafts[i].text.trim().is_empty())
-                .on_press_tx(move |s: &mut Workspace, tx| {
-                    let l = live_mut(s);
-                    if l.app.selected == Some(i) {
-                        l.send_to(i, tx);
-                    }
-                })
-                .build(k)
-                .help("Send to orchestrator · ↵")
-                .key("swarm-orchestrator-send"),
-        )
 }
 
 pub(super) fn view(s: &Workspace, i: usize, slot: usize, k: &Kit) -> El {
