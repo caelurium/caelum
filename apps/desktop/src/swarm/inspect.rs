@@ -43,19 +43,16 @@ pub(super) fn view(s: &Workspace, i: usize, slot: usize, k: &Kit) -> El {
     let writer_project = (run.workers[slot].role == caelum_core::application::swarm::Role::Write)
         .then(|| run.setup.placement(slot).map(|p| p.project.clone()));
     let stepper = row()
-        .h(28.0)
         .center_y()
-        .radius(7.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
+        .gap(2.0)
         .child(
             k.interactive(
                 row()
                     .size(26.0, 26.0)
                     .center()
                     .radius(6.0)
-                    .opacity(if prev.is_some() { 1.0 } else { 0.35 })
-                    .child(icon(&PREV, 12.0).color(k.c.text_base).a11y_hidden()),
+                    .opacity(if prev.is_some() { 1.0 } else { 0.30 })
+                    .child(icon(&PREV, 12.0).color(k.c.icon_muted).a11y_hidden()),
             )
             .role("button")
             .label("Previous worker")
@@ -70,15 +67,14 @@ pub(super) fn view(s: &Workspace, i: usize, slot: usize, k: &Kit) -> El {
             .help("Previous worker")
             .key("swarm-inspect-prev"),
         )
-        .child(el().size(1.0, 14.0).fill(k.c.border_base))
         .child(
             k.interactive(
                 row()
                     .size(26.0, 26.0)
                     .center()
                     .radius(6.0)
-                    .opacity(if next.is_some() { 1.0 } else { 0.35 })
-                    .child(icon(&NEXT, 12.0).color(k.c.text_base).a11y_hidden()),
+                    .opacity(if next.is_some() { 1.0 } else { 0.30 })
+                    .child(icon(&NEXT, 12.0).color(k.c.icon_muted).a11y_hidden()),
             )
             .role("button")
             .label("Next worker")
@@ -96,28 +92,30 @@ pub(super) fn view(s: &Workspace, i: usize, slot: usize, k: &Kit) -> El {
     let mut header = row()
         .w_full()
         .center_y()
-        .gap(8.0)
+        .gap(6.0)
         .child(
             action_button("Board", Some(&ui::BACK), ActionTone::Neutral, false, k)
                 .on_press(|s: &mut Workspace| live_mut(s).swarm.inspecting = None)
                 .help("Back to board")
                 .key("swarm-inspect-back"),
         )
+        .child(el().size(1.0, 14.0).fill(k.c.border_base))
         .child(stepper)
         .child(
             row()
                 .grow(1.0)
                 .min_w(0.0)
+                .pl(4.0)
                 .center_y()
                 .gap(7.0)
                 .child(
                     text(format!("#{:02}", slot + 1))
                         .font(k.ty.small_medium)
                         .color(k.c.text_muted)
-                        .px(6.0)
-                        .py(2.0)
-                        .radius(5.0)
-                        .fill(k.c.layer_02),
+                        .px(5.5)
+                        .py(1.5)
+                        .radius(4.0)
+                        .fill(k.c.layer_01),
                 )
                 .child(
                     text(&session.title)

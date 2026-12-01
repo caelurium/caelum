@@ -421,39 +421,76 @@ pub(super) fn concurrency_slider(
     on_change: impl Fn(&mut Workspace, usize) + Clone + 'static,
     k: &Kit,
 ) -> El {
-    let stops: Vec<ui::slider::Stop<'_>> = CONCURRENCY_STOPS
-        .iter()
-        .map(|(n, label)| ui::slider::Stop {
-            key: format!("{track_key}-{n}"),
-            label,
-            description: None,
-        })
-        .collect();
-    let idx = CONCURRENCY_STOPS
-        .iter()
-        .enumerate()
-        .min_by_key(|(_, (n, _))| n.abs_diff(current))
-        .map_or(2, |(i, _)| i);
-    let readout = format!("{current} concurrent");
-    let select = move |s: &mut Workspace, pos: Option<usize>| {
-        if let Some((n, _)) = pos.and_then(|i| CONCURRENCY_STOPS.get(i)) {
-            on_change(s, *n);
-        }
-    };
     if compact {
+        let mut strip = row()
+            .h(24.0)
+            .px(2.0)
+            .gap(1.0)
+            .center_y()
+            .radius(6.0)
+            .fill(k.c.layer_01);
+        for (n, label) in CONCURRENCY_STOPS {
+            let active = n == current;
+            let on_pick = on_change.clone();
+            let chip = row()
+                .h(20.0)
+                .px(6.0)
+                .center()
+                .radius(4.0)
+                .fill(if active {
+                    k.c.layer_02
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .child(
+                    text(label)
+                        .font(if active {
+                            k.ty.small_medium
+                        } else {
+                            k.ty.small
+                        })
+                        .color(if active {
+                            k.c.text_base
+                        } else {
+                            k.c.text_muted
+                        }),
+                );
+            strip = strip.child(
+                k.interactive(chip)
+                    .role("button")
+                    .label(format!("Set concurrency to {n}"))
+                    .focusable(true)
+                    .focus_selected(active)
+                    .focus_ring(1.5, 0.0, k.c.border_focus)
+                    .on_press(move |s: &mut Workspace| on_pick(s, n))
+                    .key(format!("{track_key}-{n}")),
+            );
+        }
         row()
             .center_y()
-            .gap(8.0)
-            .child(ui::caption(format!("Concurrency: {current}"), k))
-            .child(col().w(132.0).child(ui::slider::stepped_slider_compact(
-                "Concurrency",
-                track_key,
-                &stops,
-                ui::slider::Position::Explicit(idx),
-                select,
-                k,
-            )))
+            .gap(6.0)
+            .child(ui::caption("Concurrency", k))
+            .child(strip)
     } else {
+        let stops: Vec<ui::slider::Stop<'_>> = CONCURRENCY_STOPS
+            .iter()
+            .map(|(n, label)| ui::slider::Stop {
+                key: format!("{track_key}-{n}"),
+                label,
+                description: None,
+            })
+            .collect();
+        let idx = CONCURRENCY_STOPS
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, (n, _))| n.abs_diff(current))
+            .map_or(2, |(i, _)| i);
+        let readout = format!("{current} concurrent");
+        let select = move |s: &mut Workspace, pos: Option<usize>| {
+            if let Some((n, _)) = pos.and_then(|i| CONCURRENCY_STOPS.get(i)) {
+                on_change(s, *n);
+            }
+        };
         ui::slider::stepped_slider(
             "Max concurrent",
             &readout,
@@ -480,34 +517,29 @@ pub(super) fn action_button(
     k: &Kit,
 ) -> El {
     let label = label.into();
-    let (fg, bg, border) = match tone {
-        ActionTone::Neutral => (k.c.text_base, k.c.layer_01, k.c.border_base),
-        ActionTone::Accent => (
-            k.c.text_accent,
-            k.alpha(k.c.text_accent, 0.14),
-            k.alpha(k.c.text_accent, 0.34),
-        ),
-        ActionTone::Danger => (
-            k.c.danger.fg,
-            k.alpha(k.c.danger.fg, 0.08),
-            k.alpha(k.c.danger.fg, 0.24),
-        ),
+    let (fg, bg) = match tone {
+        ActionTone::Neutral => (k.c.text_muted, rune::Color::TRANSPARENT),
+        ActionTone::Accent => (k.c.text_accent, k.alpha(k.c.text_accent, 0.14)),
+        ActionTone::Danger => (k.c.danger.fg, rune::Color::TRANSPARENT),
     };
-    let fg_muted = if matches!(tone, ActionTone::Neutral) {
+    let glyph_color = if matches!(tone, ActionTone::Neutral) {
         k.c.icon_muted
     } else {
         fg
     };
     let body = row()
-        .h(28.0)
-        .px(10.0)
-        .gap(5.5)
+        .h(26.0)
+        .px(if matches!(tone, ActionTone::Accent) {
+            10.0
+        } else {
+            8.0
+        })
+        .gap(5.0)
         .center_y()
-        .radius(7.0)
+        .radius(6.0)
         .fill(bg)
-        .border(1.0, border)
-        .opacity(if disabled { 0.42 } else { 1.0 })
-        .children(glyph.map(|g| icon(g, 12.0).color(fg_muted).a11y_hidden()))
+        .opacity(if disabled { 0.35 } else { 1.0 })
+        .children(glyph.map(|g| icon(g, 11.5).color(glyph_color).a11y_hidden()))
         .child(text(&label).font(k.ty.small_medium).color(fg));
     k.interactive(body)
         .role("button")

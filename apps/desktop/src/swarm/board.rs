@@ -295,13 +295,11 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
                 .child(
                     k.interactive(
                         row()
-                            .h(26.0)
-                            .px(9.0)
+                            .h(24.0)
+                            .px(7.0)
                             .gap(5.0)
                             .center_y()
-                            .radius(7.0)
-                            .fill(k.c.layer_01)
-                            .border(1.0, k.c.border_base)
+                            .radius(6.0)
                             .child(ui::caption("Orchestrator", k))
                             .child(
                                 text(lead_model)
@@ -585,14 +583,24 @@ fn orchestrator(s: &Workspace, i: usize, r: &Run, k: &Kit) -> El {
 fn activity(_: &Workspace, i: usize, r: &Run, k: &Kit) -> El {
     let kit = k.clone();
     let n = r.activity.len();
+    let clearance = crate::composer::clearance();
     let rows = col()
         .w_full()
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
-            n,
+            n + 1,
             36.0,
-            move |_: &Workspace, j| format!("swarm-event-{}", n - j - 1).into(),
+            move |_: &Workspace, j| {
+                if j == n {
+                    "swarm-activity-tail".into()
+                } else {
+                    format!("swarm-event-{}", n - j - 1).into()
+                }
+            },
             move |s: &Workspace, j| {
+                if j == n {
+                    return el().w_full().h(clearance);
+                }
                 let Some(run) = live(s).app.sessions[i].swarm.run.as_ref() else {
                     return el();
                 };
@@ -635,13 +643,16 @@ fn activity(_: &Workspace, i: usize, r: &Run, k: &Kit) -> El {
                 }
             },
         )
-        .virtual_rows_version((n, r.activity.last().map(|a| (&a.at, &a.text))));
+        .virtual_rows_version((
+            clearance.round() as u32,
+            n,
+            r.activity.last().map(|a| (&a.at, &a.text)),
+        ));
     col()
         .key("swarm-activity")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .pb(crate::composer::clearance())
         .scroll(ScrollSpec {
             stick_bottom: false,
         })

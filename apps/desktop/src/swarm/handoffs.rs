@@ -16,13 +16,24 @@ pub(super) fn view(i: usize, run: &Run, k: &Kit) -> El {
         );
     }
     let kit = k.clone();
+    let count = run.handoffs.len();
+    let clearance = crate::composer::clearance();
     let rows = col()
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
-            run.handoffs.len(),
+            count + 1,
             58.,
-            move |_: &Workspace, n| format!("swarm-handoff-{n}").into(),
+            move |_: &Workspace, n| {
+                if n == count {
+                    "swarm-handoffs-tail".into()
+                } else {
+                    format!("swarm-handoff-{n}").into()
+                }
+            },
             move |s: &Workspace, n| {
+                if n == count {
+                    return el().w_full().h(clearance);
+                }
                 let Some(r) = live(s)
                     .app
                     .sessions
@@ -80,12 +91,11 @@ pub(super) fn view(i: usize, run: &Run, k: &Kit) -> El {
                     .child(ui::divider(&kit))
             },
         )
-        .virtual_rows_version((&run.id, &run.handoffs));
+        .virtual_rows_version((clearance.round() as u32, &run.id, &run.handoffs));
     col()
         .w_full()
         .grow(1.)
         .min_h(0.)
-        .pb(crate::composer::clearance())
         .scroll(ScrollSpec {
             stick_bottom: false,
         })

@@ -109,6 +109,7 @@ pub(super) fn view(
     let keys = list.clone();
     let rows = list.clone();
     let kit = k.clone();
+    let clearance = crate::composer::clearance();
     let mut toolbar = row().w_full().gap(8.0).center_y().child(search);
     if l.swarm.filter.is_some() {
         toolbar = toolbar.child(
@@ -147,10 +148,19 @@ pub(super) fn view(
         .w_full()
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
-            list.len(),
+            list.len() + 1,
             55.0,
-            move |_: &Workspace, j| format!("swarm-row-{}", keys[j].0).into(),
+            move |_: &Workspace, j| {
+                if j == keys.len() {
+                    "swarm-roster-tail".into()
+                } else {
+                    format!("swarm-row-{}", keys[j].0).into()
+                }
+            },
             move |s: &Workspace, j| {
+                if j == rows.len() {
+                    return el().w_full().h(clearance);
+                }
                 let (slot, child, group, label, title, detail, model, role, selected, retry) =
                     &rows[j];
                 let (slot, child) = (*slot, *child);
@@ -281,7 +291,7 @@ pub(super) fn view(
                     .child(ui::divider(k))
             },
         )
-        .virtual_rows_version((compact, list.as_ref()));
+        .virtual_rows_version((compact, clearance.round() as u32, list.as_ref()));
     col()
         .w_full()
         .grow(1.0)
@@ -308,7 +318,6 @@ pub(super) fn view(
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .pb(crate::composer::clearance())
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
