@@ -1050,6 +1050,24 @@ mod tests {
         checked(&test.repo, &["push", "-u", "origin", "main"]).unwrap();
         checked(&test.repo, &["remote", "set-head", "origin", "main"]).unwrap();
 
+        let commit = |message: &str| {
+            checked(
+                &test.repo,
+                &[
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-am",
+                    message,
+                ],
+            )
+            .unwrap();
+        };
+
         // Already-merged local branch (also tests suggested_branch collision avoidance).
         checked(&test.repo, &["branch", "work/session-1", "main"]).unwrap();
         checked(&test.repo, &["branch", "feat/merged", "main"]).unwrap();
@@ -1057,7 +1075,7 @@ mod tests {
         // Squash-merged / deleted-remote branch ([gone] upstream, unmerged commit).
         checked(&test.repo, &["checkout", "-b", "feat/gone"]).unwrap();
         fs::write(test.repo.join("src/file.txt"), "gone\n").unwrap();
-        checked(&test.repo, &["commit", "-am", "gone work"]).unwrap();
+        commit("gone work");
         checked(&test.repo, &["push", "-u", "origin", "feat/gone"]).unwrap();
         checked(&test.repo, &["checkout", "main"]).unwrap();
         checked(&test.repo, &["push", "origin", "--delete", "feat/gone"]).unwrap();
@@ -1065,14 +1083,14 @@ mod tests {
         // Active unmerged local branch with matching origin ref (origin ref should deduplicate).
         checked(&test.repo, &["checkout", "-b", "feat/active"]).unwrap();
         fs::write(test.repo.join("src/file.txt"), "active\n").unwrap();
-        checked(&test.repo, &["commit", "-am", "active work"]).unwrap();
+        commit("active work");
         checked(&test.repo, &["push", "-u", "origin", "feat/active"]).unwrap();
         checked(&test.repo, &["checkout", "main"]).unwrap();
 
         // Remote-only unmerged branch (no local branch -> should remain visible).
         checked(&test.repo, &["checkout", "-b", "feat/teammate"]).unwrap();
         fs::write(test.repo.join("src/file.txt"), "teammate\n").unwrap();
-        checked(&test.repo, &["commit", "-am", "teammate work"]).unwrap();
+        commit("teammate work");
         checked(&test.repo, &["push", "origin", "feat/teammate"]).unwrap();
         checked(&test.repo, &["checkout", "main"]).unwrap();
         checked(&test.repo, &["branch", "-D", "feat/teammate"]).unwrap();
@@ -1088,7 +1106,7 @@ mod tests {
         )
         .unwrap();
         fs::write(test.repo.join("src/file.txt"), "handoff\n").unwrap();
-        checked(&test.repo, &["commit", "-am", "handoff"]).unwrap();
+        commit("handoff");
         checked(
             &test.repo,
             &[
