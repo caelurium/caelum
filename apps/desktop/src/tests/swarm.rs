@@ -36,6 +36,9 @@ fn swarm_worker_inspection_keeps_the_orchestrator_as_the_chat_recipient() {
     let l = live(&rt.state);
     assert_eq!(l.panels.screen, Screen::Swarm);
     assert_eq!(l.app.selected, Some(0));
+    assert!(rt.find("question-composer").is_some());
+    assert!(rt.find("live-draft-0").is_none());
+    click(&mut rt, "swarm-inspect-next");
     fill(&mut rt, "live-draft-0", "Summarize the findings");
     click(&mut rt, "send");
     let sends = crate::live::live_mut(&mut rt.state).app.commands();
@@ -128,12 +131,6 @@ fn swarm_orchestrator_composer_submits_on_enter_and_inspect_steps_between_worker
             .iter()
             .any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("#02 · ")))
     );
-    click(&mut rt, "swarm-inspect-prev");
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("#01 · ")))
-    );
     fill(&mut rt, "live-draft-0", "Check the diff");
     key(&mut rt, Key::Enter, Mods::default());
     let sends = crate::live::live_mut(&mut rt.state).app.commands();
@@ -141,6 +138,13 @@ fn swarm_orchestrator_composer_submits_on_enter_and_inspect_steps_between_worker
         cmd,
         caelum_core::application::Command::Send(key, ..) if key.id == "ses_swarm_lead"
     )));
+    click(&mut rt, "swarm-inspect-prev");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("#01 · ")))
+    );
+    assert!(rt.find("question-composer").is_some());
 }
 
 #[test]

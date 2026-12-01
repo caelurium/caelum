@@ -281,10 +281,15 @@ pub fn focus(l: &mut Live) -> bool {
 
 pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let l = live(s);
-    if l.panels.screen != Screen::Conversation || l.panels.overlay().is_some() {
+    if l.panels.overlay().is_some() {
         return false;
     }
-    let Some(prompt) = l.app.selected.and_then(|index| active(l, index)).cloned() else {
+    let target = match l.panels.screen {
+        Screen::Conversation => l.app.selected,
+        Screen::Swarm => l.swarm.inspected_child(&l.app),
+        _ => None,
+    };
+    let Some(prompt) = target.and_then(|index| active(l, index)).cloned() else {
         return false;
     };
     if ev.key == InputKey::Escape || (ev.key == InputKey::Enter && ev.mods.cmd) {

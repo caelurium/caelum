@@ -131,6 +131,16 @@ impl State {
         self.creating
     }
 
+    pub(crate) fn inspected_child(
+        &self,
+        app: &caelum_core::application::Workspace,
+    ) -> Option<usize> {
+        (!self.creating)
+            .then(|| self.owner.zip(self.inspecting))
+            .flatten()
+            .and_then(|(lead, slot)| app.swarm_child(lead, slot))
+    }
+
     pub(crate) fn accepts_model(&self, owner: usize, target: ModelTarget) -> bool {
         self.owner == Some(owner)
             && match target {
@@ -395,6 +405,10 @@ pub fn view(s: &Workspace, k: &Kit, width: f32, layers: &mut Vec<El>) -> El {
         .gap(8.0)
         .child(icon(&MARK, 17.0).color(k.c.text_accent))
         .child(eyebrow("OPENCODE  /  SWARM", k).grow(1.0));
+    let worker_question = l
+        .swarm
+        .inspected_child(&l.app)
+        .and_then(|c| crate::questions::active(l, c).map(|p| (c, p)));
     col()
         .key("swarm-screen")
         .w_full()
@@ -411,13 +425,22 @@ pub fn view(s: &Workspace, k: &Kit, width: f32, layers: &mut Vec<El>) -> El {
         } else {
             board::view(s, i, width, k)
         })
-        .children((!l.swarm.creating).then(|| {
-            col().w_full().items_center().child(crate::live::composer(
+        .children(if let Some((c, prompt)) = worker_question {
+            Some(
+                col()
+                    .w_full()
+                    .items_center()
+                    .child(crate::questions::view(s, k, c, prompt, 0.0)),
+            )
+        } else if !l.swarm.creating {
+            Some(col().w_full().items_center().child(crate::live::composer(
                 s,
                 k,
                 0.0,
                 width > 760.0,
                 layers,
-            ))
-        }))
+            )))
+        } else {
+            None
+        })
 }

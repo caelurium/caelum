@@ -107,22 +107,35 @@ pub(super) fn view(s: &Workspace, i: usize, slot: usize, k: &Kit) -> El {
             .h(27.)
             .self_center(),
     );
-    let mut pane = col().w_full().grow(1.).min_h(0.).gap(8.).child(header);
-    if let Some(p) = crate::questions::active(l, c) {
-        pane = pane.child(crate::questions::view(s, k, c, p, 0.));
+    let mut pane = col()
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .gap(8.)
+        .child(header)
+        .child(crate::live::transcript_for(s, k, c, true, 4., true));
+    let approvals: Vec<_> = l
+        .app
+        .approvals
+        .iter()
+        .filter(|p| {
+            p.provider == session.scope.provider.as_str()
+                && p.project_path == session.scope.project
+                && p.session_id.as_ref() == session.remote_id.as_ref()
+        })
+        .collect();
+    if !approvals.is_empty() {
+        let mut cards = col().w_full().max_w(840.).gap(8.);
+        for p in approvals {
+            cards = cards.child(
+                ui::card(k)
+                    .gap(6.)
+                    .child(ui::caption(&p.summary, k).color(k.c.text_base))
+                    .child(ui::caption(&p.description, k).wrap())
+                    .child(crate::live::approval_actions(l, p, k)),
+            );
+        }
+        pane = pane.child(col().w_full().items_center().child(cards));
     }
-    for p in l.app.approvals.iter().filter(|p| {
-        p.provider == session.scope.provider.as_str()
-            && p.project_path == session.scope.project
-            && p.session_id.as_ref() == session.remote_id.as_ref()
-    }) {
-        pane = pane.child(
-            ui::card(k)
-                .gap(6.)
-                .child(ui::caption(&p.summary, k).color(k.c.text_base))
-                .child(ui::caption(&p.description, k).wrap())
-                .child(crate::live::approval_actions(l, p, k)),
-        );
-    }
-    pane.child(crate::live::transcript_for(s, k, c, true, 4., true))
+    pane
 }
