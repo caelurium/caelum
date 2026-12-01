@@ -26,12 +26,18 @@ impl Workspace {
     /// History and the new broker snapshots decide what actually happened on the VM.
     #[must_use = "deliver the retired request completions before applying reconnect events"]
     pub fn native_connection_lost(&mut self, project: &str) -> Vec<Event> {
+        self.disconnect_pool(project);
         let owns = |p: &str| {
             crate::remote::native::lane(project)
                 .is_some_and(|l| Some(l) == crate::remote::native::lane(p))
         };
         for session in self.sessions.iter_mut().filter(|s| owns(&s.scope.project)) {
-            if let Some(run) = session.swarm.run.as_mut() {
+            if let Some(run) = session
+                .swarm
+                .run
+                .as_mut()
+                .filter(|r| r.setup.pool.is_empty())
+            {
                 std::sync::Arc::make_mut(run).restore();
             }
             session.revision += 1;
@@ -55,11 +61,21 @@ impl Workspace {
         if ids.is_empty() {
             return Vec::new();
         }
-        let keep = |(id, _): &(u64, Command)| !ids.contains(id);
-        self.outgoing.retain(keep);
-        self.ready_outgoing.retain(keep);
-        self.durable_outgoing.retain(keep);
+        let mut unsent = Vec::new();
+        let mut keep = |(id, cmd): &(u64, Command)| {
+            let retire = ids.contains(id);
+            if retire
+                && matches!(cmd,Command::Swarm(op) if matches!(op.as_ref(),crate::application::swarm::Operation::Handoff{lookup:false,..}))
+            {
+                unsent.push(*id);
+            }
+            !retire
+        };
+        self.outgoing.retain(&mut keep);
+        self.ready_outgoing.retain(&mut keep);
+        self.durable_outgoing.retain(&mut keep);
         self.persistence.retain_saving_commands(keep);
+        self.requeue_unsent_handoffs(&unsent);
         let error = "VM connection closed. Delivery is unconfirmed; check the session history before retrying.";
         ids.into_iter()
             .map(|r| Event::Completed(r, Err(error.into())))

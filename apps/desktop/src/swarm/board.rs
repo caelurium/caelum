@@ -1,14 +1,11 @@
-use super::{ModelTarget, Tab, Workspace, eyebrow, live, live_mut};
+use super::{ModelTarget, Tab, Workspace, live, live_mut};
 use crate::{context::EditMenu, ui};
 use caelum_core::application::{
     presentation::excerpt,
     swarm::{Phase, Review, Run, Turn, Worker, WorkerState},
 };
 use rune::{Color, El, ScrollSpec, TextStyle, col, el, row, text};
-use rune_kit::{
-    ButtonVariant, Kit, ScrollBar,
-    diff::{self, DiffView},
-};
+use rune_kit::{ButtonVariant, Kit, ScrollBar};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -129,6 +126,7 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
     let done = groups.iter().filter(|(_, g, _)| *g == Group::Done).count();
     let phase = match &r.phase {
         Phase::Planning => "Planning",
+        Phase::Verifying { .. } => "Verifying runners",
         Phase::Paused { .. } => "Scheduling paused",
         Phase::Failed(_) => "Launch failed",
         Phase::Stopped { .. } if r.active() => "Stopping",
@@ -241,6 +239,19 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
     if let Phase::Failed(e) = &r.phase {
         head = head.child(ui::notice("Planning failed", e, k));
     }
+    for project in &r.paused_runners {
+        if let Some(runner) = r.setup.pool.iter().find(|r| &r.project == project) {
+            let target = project.clone();
+            head = head.child(
+                ui::Button::new(format!("Reconnect {}", runner.name))
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut Workspace| {
+                        crate::remote::native::reconnect_runner(live_mut(s), &target)
+                    })
+                    .build(k),
+            );
+        }
+    }
     if matches!(r.phase, Phase::Paused { .. }) {
         head = head.child(
             ui::Button::new("Resume queued assignments")
@@ -250,15 +261,19 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
                 .key("swarm-resume"),
         );
     }
-    if r.workers.iter().any(|w| {
-        matches!(
-            w.state,
-            WorkerState::Child {
-                turn: Turn::Unconfirmed,
-                ..
-            }
-        )
-    }) {
+    if r.handoffs
+        .iter()
+        .any(|h| h.delivery == caelum_core::application::swarm::Delivery::Unconfirmed)
+        || r.workers.iter().any(|w| {
+            matches!(
+                w.state,
+                WorkerState::Child {
+                    turn: Turn::Unconfirmed,
+                    ..
+                }
+            )
+        })
+    {
         head = head.child(
             ui::Button::new("Reconnect workers")
                 .variant(ButtonVariant::Outline)
@@ -271,8 +286,12 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
     for (tab, label) in [
         (Tab::Workers, "Workers"),
         (Tab::Activity, "Activity"),
+        (Tab::Handoffs, "Handoffs"),
         (Tab::Changes, "Changes"),
     ] {
+        if tab == Tab::Handoffs && r.setup.pool.is_empty() {
+            continue;
+        }
         tabs = tabs.child(
             ui::segment(label, l.swarm.tab == tab, k)
                 .key(format!("swarm-tab-{label}"))
@@ -285,7 +304,7 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
                         l.swarm.diff_loaded = false;
                     }
                     if tab == Tab::Changes {
-                        sync_diff(l);
+                        super::review::sync_diff(l);
                     }
                 }),
         );
@@ -351,7 +370,8 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
         .child(match l.swarm.tab {
             Tab::Workers => workers(s, i, r, &groups, compact, k),
             Tab::Activity => activity(s, i, r, k),
-            Tab::Changes => changes(s, i, k),
+            Tab::Handoffs => super::handoffs::view(i, r, k),
+            Tab::Changes => super::review::changes(s, i, k),
         })
 }
 
@@ -422,7 +442,9 @@ fn workers(
             child,
             group,
             label.to_string(),
-            w.title.clone(),
+            r.setup
+                .placement(slot)
+                .map_or_else(|| w.title.clone(), |p| format!("{} · {}", p.name, w.title)),
             detail,
             id,
             w.role,
@@ -583,9 +605,7 @@ fn workers(
                                     .help(format!("{detail}\n{model}"))
                                     .key(format!("swarm-open-{slot}"))
                                     .on_press(move |s: &mut Workspace| {
-                                        if let Some(c) = child {
-                                            crate::live::select_session(s, c);
-                                        }
+                                        super::inspect::open(s, i, slot);
                                     }),
                             ),
                     )
@@ -673,11 +693,11 @@ fn activity(_: &Workspace, i: usize, r: &Run, k: &Kit) -> El {
                         .w(70.0),
                     )
                     .child(ui::caption(&a.text, &kit).truncate().grow(1.0));
-                if let Some(child) = child {
+                if let Some(slot) = a.worker.filter(|_| child.is_some()) {
                     kit.interactive(body)
                         .focusable(true)
                         .role("button")
-                        .on_press(move |s: &mut Workspace| crate::live::select_session(s, child))
+                        .on_press(move |s: &mut Workspace| super::inspect::open(s, i, slot))
                 } else {
                     body
                 }
@@ -694,85 +714,4 @@ fn activity(_: &Workspace, i: usize, r: &Run, k: &Kit) -> El {
         })
         .child(rows)
         .scroll_bar(k)
-}
-
-fn changes(s: &Workspace, i: usize, k: &Kit) -> El {
-    let l = live(s);
-    let review = &l.app.sessions[i].swarm.review;
-    let mut pane = col().w_full().grow(1.0).min_h(0.0).gap(8.0);
-    pane = pane.child(
-        row()
-            .w_full()
-            .center_y()
-            .child(eyebrow("COMBINED WORKTREE DIFF", k).grow(1.0))
-            .child(
-                ui::Button::new("Refresh diff")
-                    .variant(ButtonVariant::Outline)
-                    .disabled(matches!(review, Review::Loading(_)))
-                    .on_press(move |s: &mut Workspace| {
-                        let l = live_mut(s);
-                        l.app.review_swarm(i);
-                        l.swarm.diff_loaded = false;
-                    })
-                    .build(k)
-                    .h(26.0)
-                    .self_center()
-                    .key("swarm-review-refresh"),
-            ),
-    );
-    match review {
-        Review::Idle => pane.child(ui::caption(
-            "Writer changes appear after assignments are prepared.",
-            k,
-        )),
-        Review::Loading(_) => pane.child(ui::skeleton("Comparing worker snapshots", 3, k)),
-        Review::Failed(e) => pane.child(ui::notice("Couldn’t compare worktrees", e, k)),
-        Review::Loaded(c) => {
-            let contributors = c
-                .contributors
-                .iter()
-                .filter(|(_, n)| *n > 0)
-                .map(|(slot, n)| format!("#{:02} · {n} files", slot + 1))
-                .collect::<Vec<_>>();
-            if !contributors.is_empty() {
-                pane = pane.child(ui::caption(contributors.join("    /    "), k).wrap());
-            }
-            for conflict in &c.conflicts {
-                pane = pane.child(ui::notice("Excluded from combined diff", conflict, k));
-            }
-            if c.truncated {
-                pane = pane.child(ui::caption(
-                    "Showing the first 256 KiB of the combined diff.",
-                    k,
-                ));
-            }
-            if c.patch.is_empty() {
-                pane.child(ui::empty(
-                    "No combined changes",
-                    "Open a writer to inspect its worktree.",
-                    k,
-                ))
-            } else {
-                pane.child(
-                    DiffView::new(
-                        |s: &Workspace| &live(s).swarm.diff,
-                        |s| &mut live_mut(s).swarm.diff,
-                    )
-                    .key("swarm-diff")
-                    .build(s, k),
-                )
-            }
-        }
-    }
-}
-
-pub(super) fn sync_diff(l: &mut crate::live::Live) {
-    if !l.swarm.diff_loaded
-        && l.swarm.tab == Tab::Changes
-        && let Some(i) = l.swarm.owner
-        && let Review::Loaded(c) = &l.app.sessions[i].swarm.review
-    {
-        l.swarm.diff = diff::DiffState::new(diff::parse(&c.patch));
-        l.swarm.diff_loaded = true;
-    }
 }

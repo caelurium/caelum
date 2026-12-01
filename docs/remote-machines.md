@@ -70,12 +70,12 @@ stop that service on the VM, then choose **Refresh checkout**. This retries
 on the same machine. A ready runner confirms API compatibility; provider
 credentials and model access are configured on the VM.
 
-When the checkout says **OpenCode runner ready**, click **Open OpenCode session**.
-Choose a model configured on the VM for the lead, then click **Start swarm**.
-Set the workers, writers and role-specific models in the launcher. One VM
-hosts the whole run: readers share one checkout at the lead's starting commit,
-and each writer has a separate Git worktree on that VM. **Changes** reads the
-combined diff over SSH. The lead checkout and laptop do not receive the edits.
+When the checkout says **OpenCode runner ready**, it can host workers. Start
+from a local OpenCode conversation in the project, choose **Start swarm**, and
+select one or more prepared VMs. To run the orchestrator on a VM too, use
+**Open OpenCode session** on that VM. The lead's location is independent of
+worker placement. See [OpenCode swarms](desktop.md#opencode-swarms) for capacity,
+models, worker inspection, handoffs, and patch review.
 
 ![Ready Boat runner with the Open OpenCode session action](design/previews/rune-dark-remote-runner-small.png)
 

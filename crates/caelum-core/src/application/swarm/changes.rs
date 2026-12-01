@@ -7,6 +7,70 @@ use std::{
 
 use crate::remote::native::Access;
 
+impl super::PoolReview {
+    pub(crate) fn finish(&mut self, setup: &super::Setup) -> super::Review {
+        let mut all = Changes::default();
+        for (project, result) in std::mem::take(&mut self.completed) {
+            let name = setup
+                .pool
+                .iter()
+                .find(|r| r.project == project)
+                .map_or(project.as_str(), |r| r.name.as_str());
+            let c = match result {
+                Ok(c) => c,
+                Err(e) => {
+                    all.conflicts.push(format!("{name}: diff unavailable: {e}"));
+                    continue;
+                }
+            };
+            for (path, slots) in c.paths {
+                let previous = all.paths.entry(path.clone()).or_default();
+                if !previous.is_empty() {
+                    let authors = previous
+                        .iter()
+                        .chain(&slots)
+                        .map(|&n| {
+                            format!(
+                                "{} #{:02}",
+                                setup.placement(n).map_or("Worker", |r| r.name.as_str()),
+                                n + 1
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    all.conflicts.push(format!("{path}: overlapping edits by {authors}. Compare the runner patches before integrating."));
+                }
+                previous.extend(slots);
+            }
+            let slots = c.contributors.iter().map(|(n, _)| *n).collect();
+            all.contributors.extend(c.contributors);
+            all.conflicts
+                .extend(c.conflicts.into_iter().map(|e| format!("{name}: {e}")));
+            if !c.patch.is_empty() {
+                all.patch.push_str(&format!("\n# {name}\n{}", c.patch));
+            }
+            all.truncated |= c.truncated;
+            all.runners.push(super::RunnerDiff {
+                project: project.clone(),
+                name: name.into(),
+                slots,
+                patch: c.patch,
+            });
+            const LIMIT: usize = 256 * 1024;
+            if all.patch.len() > LIMIT {
+                all.patch.truncate(all.patch.floor_char_boundary(LIMIT));
+                all.truncated = true;
+            }
+        }
+        all.contributors.sort_unstable();
+        if all.runners.is_empty() {
+            super::Review::Failed(all.conflicts.join("\n"))
+        } else {
+            super::Review::Loaded(all)
+        }
+    }
+}
+
 fn command(vm: Option<&Access>, path: &str, args: &[&str]) -> Result<Command, String> {
     if let Some(vm) = vm {
         return vm.swarm_git(path, args, None);
@@ -85,6 +149,13 @@ pub(super) fn review_on(
         };
         let names = git(project, &["diff", "--name-only", "-z", base, &tree])?;
         let count = names.split('\0').filter(|s| !s.is_empty()).count();
+        for name in names.split('\0').filter(|s| !s.is_empty()) {
+            changes
+                .paths
+                .entry(name.to_owned())
+                .or_default()
+                .push(*slot);
+        }
         changes.contributors.push((*slot, count));
         if count == 0 {
             continue;

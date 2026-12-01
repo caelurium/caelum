@@ -25,7 +25,7 @@ fn swarm_launcher_captures_count_role_model_and_goal_without_editing_the_lead() 
 }
 
 #[test]
-fn swarm_input_filter_opens_the_right_child_and_returns_to_the_same_board() {
+fn swarm_worker_inspection_keeps_the_orchestrator_as_the_chat_recipient() {
     let mut rt = live_runtime_size((800.0, 620.0));
     rt.update(|s, _| crate::swarm::scene(s, true));
     advance(&mut rt, 0.2);
@@ -34,9 +34,18 @@ fn swarm_input_filter_opens_the_right_child_and_returns_to_the_same_board() {
     assert!(rt.find("swarm-open-8").is_some());
     click(&mut rt, "swarm-open-0");
     let l = live(&rt.state);
-    assert_eq!(l.panels.screen, Screen::Conversation);
-    assert_eq!(l.app.selected, l.app.swarm_child(0, 0));
-    click(&mut rt, "open-swarm");
+    assert_eq!(l.panels.screen, Screen::Swarm);
+    assert_eq!(l.app.selected, Some(0));
+    fill(
+        &mut rt,
+        "swarm-orchestrator-draft",
+        "Summarize the findings",
+    );
+    click(&mut rt, "swarm-orchestrator-send");
+    let sends = crate::live::live_mut(&mut rt.state).app.commands();
+    assert!(sends.iter().any(|(_,cmd)|matches!(cmd,caelum_core::application::Command::Send(key,..) if key.id=="ses_swarm_lead")));
+    assert!(!sends.iter().any(|(_,cmd)|matches!(cmd,caelum_core::application::Command::Send(key,..) if key.id!="ses_swarm_lead")));
+    click(&mut rt, "swarm-inspect-back");
     assert_eq!(live(&rt.state).panels.screen, Screen::Swarm);
     assert_eq!(live(&rt.state).app.selected, Some(0));
     assert!(rt.find("swarm-open-1").is_none());

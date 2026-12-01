@@ -78,6 +78,16 @@ checkout variables above and `CAELUM_TEST_BOAT_MODEL` to a model available on
 that VM. Run `nix develop -c cargo test -p caelum-core live_boat_runner_swarm -- --ignored`.
 This submits model turns and leaves the two VM worktrees available for review.
 
+`nix develop -c python3 scripts/dev/smoke_swarm_pool.py` runs a local lead,
+two independent OpenCode services over OpenSSH, and four model-backed fixture
+workers. It drops the destination link after a handoff is accepted but before
+the board observes the receipt, then verifies both patches and a single delivery.
+To exercise two running Boat machines instead, set `CAELUM_POOL_BOAT_A` and
+`CAELUM_POOL_BOAT_B` to their IDs, `CAELUM_POOL_REMOTE_ROOT` to a dedicated
+checkout at the same absolute path on both, and `CAELUM_POOL_MODEL` to an
+enabled VM model. Use the Caelum repository at the same published HEAD on all
+three hosts. The lead uses the isolated local planner fixture in both cases.
+
 Build the signed macOS Dev bundle with:
 
 ```sh

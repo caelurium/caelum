@@ -117,6 +117,13 @@ impl OpenCodeProvider {
         for value in values {
             if session_directory(value).is_some_and(|directory| project.matches(directory)) {
                 if let Some(mut session) = session_info(value) {
+                    if project.is_remote()
+                        && session.id.strip_prefix("ses_pool").is_some_and(|s| {
+                            s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
+                    {
+                        continue;
+                    }
                     session.is_working = active.contains(&session.id);
                     server.remember_session(&session.id);
                     sessions.push(session);

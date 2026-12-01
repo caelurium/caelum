@@ -55,6 +55,73 @@ impl Routes {
 }
 
 impl OpenCodeProvider {
+    pub(crate) fn ensure_pool_parent(&self, key: &SessionKey) -> Result<(), OpenCodeError> {
+        let project = self.project(&key.scope.project)?;
+        if !project.is_remote() {
+            return Err(OpenCodeError::SessionNotInProject);
+        }
+        let server = self.server(&project)?;
+        let v=match server.request_json(Method::GET,&format!("/api/session/{}",key.id),&[],None){
+            Ok(v)=>v,
+            Err(OpenCodeError::HttpStatus{status:404,..})=>server.request_json(Method::POST,"/api/session",&[],Some(json!({"id":key.id,"location":{"directory":project.path()},"title":"Caelum runner · worker group"})))?,
+            Err(e)=>return Err(e),
+        };
+        let v = &v["data"];
+        if v["id"] != key.id
+            || !v["parentID"].is_null()
+            || !v["location"]["directory"]
+                .as_str()
+                .is_some_and(|d| project.matches(d))
+            || sessions::session_info(v).is_none_or(|s| s.archived)
+        {
+            return Err(OpenCodeError::Protocol(
+                "Runner did not confirm its session group.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn route_handoff(
+        &self,
+        child: &SessionKey,
+        parent: &str,
+        role: Role,
+        id: &str,
+        text: &str,
+        lookup: bool,
+    ) -> Result<bool, OpenCodeError> {
+        let server = self.verify_swarm_worker(child, parent, role)?;
+        let session = format!("/api/session/{}", child.id);
+        match server.request_json(Method::GET, &format!("{session}/message/{id}"), &[], None) {
+            Ok(v) if v["data"]["id"] == id => return Ok(true),
+            Err(OpenCodeError::HttpStatus { status: 404, .. }) => {}
+            Ok(_) => {
+                return Err(OpenCodeError::Protocol(
+                    "Unexpected handoff message identity.".into(),
+                ))
+            }
+            Err(e) => return Err(e),
+        }
+        let inbox = server.request_json(Method::GET, &format!("{session}/inbox"), &[], None)?;
+        if inbox["data"]
+            .as_array()
+            .ok_or_else(|| OpenCodeError::Protocol("Invalid worker inbox".into()))?
+            .iter()
+            .any(|m| m["id"] == id)
+        {
+            return Ok(true);
+        }
+        if lookup {
+            return Ok(false);
+        }
+        server.request_json(
+            Method::POST,
+            &format!("{session}/prompt"),
+            &[],
+            Some(json!({"text":text,"id":id,"delivery":"queue"})),
+        )?;
+        Ok(true)
+    }
     pub(crate) fn send_swarm_assignment(
         &self,
         child: &SessionKey,

@@ -30,6 +30,7 @@ pub(crate) fn worker_directory(root: &str, project: &str) -> Option<String> {
 }
 
 pub struct Binding {
+    machine: crate::remote::MachineId,
     pub project: String,
     root: String,
 }
@@ -41,6 +42,7 @@ impl Binding {
             return Err("Invalid VM attachment identity.".into());
         }
         Ok(Self {
+            machine: target.machine.clone(),
             project: project_key(checkout),
             root: target.root()?,
         })
@@ -103,6 +105,17 @@ impl Binding {
     }
 
     pub fn outgoing(&self, mut command: Command) -> Result<Command, String> {
+        if let Command::Swarm(op) = &command {
+            if let crate::application::swarm::Operation::Verify { setup, index, .. } = op.as_ref() {
+                if !setup
+                    .pool
+                    .get(*index)
+                    .is_some_and(|r| r.project == self.project && r.machine == self.machine)
+                {
+                    return Err("Pool verification belongs to another VM.".into());
+                }
+            }
+        }
         self.unbind(Self::owner(&mut command).ok_or("Missing VM command owner.")?)?;
         if let Command::Swarm(op) = &mut command {
             op.map_related(|p| self.unbind(p))?;
@@ -198,6 +211,8 @@ impl Binding {
                     }
                 }
                 crate::application::swarm::Outcome::Changes(_) => {}
+                crate::application::swarm::Outcome::Verified { .. }
+                | crate::application::swarm::Outcome::Handoff(_) => {}
             },
             Reply::Project(p) => self.bind(&mut p.path)?,
             Reply::Sessions(list) => {

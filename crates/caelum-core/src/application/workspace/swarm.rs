@@ -8,6 +8,7 @@ use crate::application::{
 use caelum_protocol::{ProjectInfo, SessionOrigin};
 use std::sync::Arc;
 
+mod pool;
 mod workers;
 
 pub(super) enum Step {
@@ -16,6 +17,8 @@ pub(super) enum Step {
     Worker(usize),
     Reconnect(usize),
     Review,
+    Verify(usize),
+    Handoff(usize, bool),
 }
 
 pub(super) struct Request {
@@ -68,6 +71,7 @@ impl Workspace {
 
     pub fn start_swarm(&mut self, index: usize, goal: String, setup: Setup) -> Result<(), String> {
         setup.validate(&goal)?;
+        self.validate_runners(index, &setup)?;
         if !self.can_start_swarm(index) {
             return Err("Start a swarm from an idle OpenCode project session.".into());
         }
@@ -85,6 +89,8 @@ impl Workspace {
                 .collect();
         }
         let mut run = Run {
+            paused_runners: Default::default(),
+            handoffs: Vec::new(),
             id: uuid::Uuid::new_v4().simple().to_string(),
             started,
             goal,
@@ -148,22 +154,32 @@ impl Workspace {
             .workers
             .iter()
             .enumerate()
-            .filter(|(_, w)| w.state == WorkerState::Queued)
+            .filter(|(slot, w)| {
+                w.state == WorkerState::Queued
+                    && run
+                        .setup
+                        .placement(*slot)
+                        .is_none_or(|r| !run.paused_runners.contains(&r.project))
+            })
             .take(4usize.saturating_sub(preparing))
-            .map(|(slot, w)| {
-                (
+            .filter_map(|(slot, w)| {
+                Some((
                     slot,
                     Operation::Create {
-                        lead: lead.clone(),
+                        lead: run.owner(slot, &lead)?,
                         id: run.id.clone(),
                         slot,
                         role: w.role,
                         model: w.model.clone(),
                         base: base.clone(),
-                        reader: reader.clone(),
+                        reader: if run.setup.pool.is_empty() {
+                            reader.clone()
+                        } else {
+                            None
+                        },
                         directory: self.preferences.worktree_directory.clone(),
                     },
-                )
+                ))
             })
             .collect();
         for (slot, op) in jobs {
@@ -193,6 +209,11 @@ impl Workspace {
             return;
         }
         if matches!(req.step, Step::Review) {
+            if matches!(&self.sessions[i].swarm.review,Review::Gathering(g) if g.pending.contains_key(&n))
+            {
+                self.finish_pool_review(i, n, result);
+                return;
+            }
             if matches!(session.swarm.review, Review::Loading(id) if id == n) {
                 self.sessions[i].swarm.review = match result {
                     Ok(Reply::Swarm(out)) => match *out {
@@ -209,6 +230,8 @@ impl Workspace {
             return;
         }
         match req.step {
+            Step::Verify(index) => self.finish_runner(i, index, result),
+            Step::Handoff(index, lookup) => self.finish_handoff(i, index, lookup, result),
             Step::Reconnect(slot) => self.finish_swarm_reconnect(i, slot, result),
             Step::Lead | Step::Plan => {
                 if session.swarm.run.as_ref().unwrap().phase != Phase::Planning {
@@ -230,11 +253,15 @@ impl Workspace {
                         } = *out
                         {
                             let run = self.sessions[i].run_mut();
+                            run.workers = workers;
+                            if !run.setup.pool.is_empty() {
+                                self.verify_pool(i, base);
+                                return;
+                            }
                             run.phase = Phase::Ready {
                                 base,
                                 reader: reader.as_ref().map(|p| p.path.clone()),
                             };
-                            run.workers = workers;
                             run.record(None, format!("Assigned {} tasks", run.workers.len()));
                             if let Some(p) = reader {
                                 self.register_swarm_checkout(i, p);
@@ -263,7 +290,19 @@ impl Workspace {
                     return;
                 }
                 let w = &run.workers[slot];
-                let prompt = w.prompt(&run.goal);
+                let prompt = run.assignment(slot);
+                let expected = run.setup.placement(slot).map(|r| {
+                    format!(
+                        "{}/{}/{}",
+                        r.project,
+                        run.id,
+                        if w.role == Role::Explore {
+                            "explore".to_owned()
+                        } else {
+                            format!("worker-{:02}", slot + 1)
+                        }
+                    )
+                });
                 let prepared = result.and_then(|reply| match reply {
                     Reply::Swarm(out) => match *out {
                         Outcome::Created {
@@ -273,6 +312,7 @@ impl Workspace {
                             options,
                         } if key.scope.provider == Provider::OpenCode
                             && key.scope.project == project.path
+                            && expected.as_ref().is_none_or(|p| p == &project.path)
                             && key.id == format!("ses_swarm{}w{slot}", req.id) =>
                         {
                             Ok((project, key, options, fresh))
@@ -359,7 +399,11 @@ impl Workspace {
         };
         let Some(run) = &s.swarm.run else { return };
         let Some(base) = run.base() else { return };
-        if matches!(s.swarm.review, Review::Loading(_)) {
+        if s.swarm.review.loading() {
+            return;
+        }
+        if !run.setup.pool.is_empty() {
+            self.review_pool(i);
             return;
         }
         let writers = run

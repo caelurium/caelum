@@ -1,6 +1,11 @@
 //! OpenCode swarm launch, supervision and worker navigation.
 mod board;
 mod form;
+mod handoffs;
+mod inspect;
+mod pool;
+mod review;
+pub(crate) use pool::catalogue;
 mod scene;
 
 pub(crate) use board::summary;
@@ -31,6 +36,7 @@ enum Tab {
     #[default]
     Workers,
     Activity,
+    Handoffs,
     Changes,
 }
 
@@ -65,9 +71,11 @@ pub struct State {
     filter: Option<board::Group>,
     search: TextEdit,
     selection: BTreeSet<usize>,
+    inspecting: Option<usize>,
     visible_turns: RefCell<BTreeSet<usize>>,
     diff: DiffState,
     diff_loaded: bool,
+    review_runner: Option<String>,
 }
 impl Default for State {
     fn default() -> Self {
@@ -85,9 +93,11 @@ impl Default for State {
             filter: None,
             search: TextEdit::new(""),
             selection: BTreeSet::new(),
+            inspecting: None,
             visible_turns: RefCell::default(),
             diff: DiffState::default(),
             diff_loaded: false,
+            review_runner: None,
         }
     }
 }
@@ -203,6 +213,15 @@ pub(crate) fn open(s: &mut Workspace, lead: usize) {
         d.focused = false;
     }
     if l.swarm.creating {
+        if let Some(r) = l
+            .app
+            .swarm_runners(lead)
+            .into_iter()
+            .find(|r| r.project == l.app.sessions[lead].scope.project)
+            && l.swarm.setup.pool.is_empty()
+        {
+            l.swarm.setup.pool.push(r);
+        }
         l.swarm.goal.focused = true;
         let scope = l.app.sessions[lead].scope.clone();
         if !l.app.choices.contains_key(&scope) {
@@ -236,6 +255,9 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent) -> bool {
         return false;
     }
     if ev.key == Key::Escape {
+        if live_mut(s).swarm.inspecting.take().is_some() {
+            return true;
+        }
         chat(s);
         return true;
     }
@@ -253,7 +275,7 @@ fn eyebrow(label: &str, k: &Kit) -> El {
 }
 
 pub(crate) fn sync(l: &mut crate::live::Live) {
-    board::sync_diff(l);
+    review::sync_diff(l);
 }
 
 pub fn view(s: &Workspace, k: &Kit, width: f32) -> El {
@@ -276,7 +298,7 @@ pub fn view(s: &Workspace, k: &Kit, width: f32) -> El {
         .child(icon(&MARK, 17.0).color(k.c.text_accent))
         .child(eyebrow("OPENCODE  /  SWARM", k).grow(1.0))
         .child(
-            ui::Button::new("Lead chat")
+            ui::Button::new("Orchestrator chat")
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(chat)
                 .build(k)
@@ -295,7 +317,10 @@ pub fn view(s: &Workspace, k: &Kit, width: f32) -> El {
         .child(top)
         .child(if l.swarm.creating {
             form::view(s, i, k)
+        } else if let Some(slot) = l.swarm.inspecting {
+            inspect::view(s, i, slot, k)
         } else {
             board::view(s, i, width, k)
         })
+        .children((!l.swarm.creating).then(|| inspect::composer(s, i, k)))
 }

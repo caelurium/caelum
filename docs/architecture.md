@@ -138,13 +138,19 @@ OpenCode swarms persist a run with the lead session. The planner captures a Git
 base and assigns distinct briefs; provisioning has a separate limit from active
 turns. Workers have deterministic child and initial-message IDs. The adapter
 verifies ownership, permissions and the actual checkout after creation or move
-before the durable first send. Workers share the lead service's event stream;
+before the durable first send. Workers on one VM share its service's event stream;
 each checkout keeps its own question and permission scope. Restored runs
 reconcile linked children and pause undispatched assignments. Combined review
 uses temporary Git indexes and merge trees, without checking out a result.
 
 A prepared Boat runner has its own `boat://checkout/<id>/opencode` attachment.
-The lead and its workers share one forwarded VM service and SSH master. Worker
+The pool stores runner identities and reader/writer capacities with the run.
+Each selected runner has a session group on its own OpenCode service. Only
+the orchestrator generates assignments; its ID is never used as the parent
+on another service. All runners verify the published base and model choices
+before dispatch. Cross-runner findings carry a deterministic message ID;
+after an uncertain write the board checks the destination's history and inbox.
+Each VM uses one forwarded service and SSH master. Worker
 identities include the run and checkout; Git verifies the remote repository,
 branch and worktree before dispatch and review. The attachment admits only VM
 commands and never starts a local OpenCode server.

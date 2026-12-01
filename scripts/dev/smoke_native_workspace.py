@@ -10,7 +10,7 @@ import signal
 import socket
 import subprocess
 import tempfile
-from contextlib import nullcontext
+from contextlib import asynccontextmanager, nullcontext
 
 import asyncssh  # Only needed on the fixture host.
 from native_responses import model
@@ -94,6 +94,18 @@ env_key = "CAELUM_TEST_KEY"
 
 
 async def exercise(home, project, remote, phase):
+    async with ssh_endpoint(home, remote):
+        test = await asyncio.create_subprocess_exec(
+            "cargo", "test", "--locked", "-p", "caelum-core", phase, "--", "--ignored",
+            cwd=ROOT, env={**os.environ, "CAELUM_NATIVE_SSH_FIXTURE": str(home),
+                           "CAELUM_NATIVE_SSH_ROOT": str(project)},
+        )
+        if await test.wait():
+            raise RuntimeError("native workspace smoke failed")
+
+
+@asynccontextmanager
+async def ssh_endpoint(home, remote):
     host = asyncssh.generate_private_key("ssh-ed25519")
 
     groups = set()
@@ -140,13 +152,7 @@ async def exercise(home, project, remote, phase):
         "sshUser": "user", "hostKey": host.export_public_key().decode().strip(),
     }))
     try:
-        test = await asyncio.create_subprocess_exec(
-            "cargo", "test", "--locked", "-p", "caelum-core", phase, "--", "--ignored",
-            cwd=ROOT, env={**os.environ, "CAELUM_NATIVE_SSH_FIXTURE": str(home),
-                           "CAELUM_NATIVE_SSH_ROOT": str(project)},
-        )
-        if await test.wait():
-            raise RuntimeError("native workspace smoke failed")
+        yield
     finally:
         server.close()
         await server.wait_closed()

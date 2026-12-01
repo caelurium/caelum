@@ -64,7 +64,10 @@ impl Owner {
             Self::Swarm(i, scope, target) => {
                 l.panels.screen == Screen::Swarm
                     && l.app.selected == Some(*i)
-                    && l.app.sessions.get(*i).is_some_and(|s| &s.scope == scope)
+                    && l.app
+                        .sessions
+                        .get(*i)
+                        .is_some_and(|_| &crate::swarm::catalogue(l, *i, *target) == scope)
                     && l.swarm.accepts_model(*i, *target)
             }
             Self::Home(..) => l.app.home_project_available(),

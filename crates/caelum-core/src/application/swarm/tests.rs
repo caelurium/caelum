@@ -1,5 +1,6 @@
 use super::*;
 mod live;
+mod pool;
 use crate::application::{Command, Event, Provider, Reply, Scope, Summary, Workspace};
 
 fn lead() -> (Workspace, SessionKey) {
