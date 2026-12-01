@@ -94,6 +94,12 @@ impl Kind {
             Self::Permissions => "Permissions",
         }
     }
+    fn placement(self) -> Placement {
+        match self {
+            Self::Target => Placement::TopEnd,
+            _ => Placement::TopStart,
+        }
+    }
 }
 
 pub(super) struct Menu(Draft, Kind);
@@ -247,7 +253,7 @@ fn popup(s: &Workspace, k: &Kit, draft: &Draft, layers: &mut Vec<El>) {
         "composer-context-menu",
         anchor,
         body,
-        Placement::TopStart,
+        kind.placement(),
         close,
         k,
         layers,
@@ -344,12 +350,10 @@ pub(crate) fn dock(
         return card;
     };
     let vm = draft.checkout(l);
-    let bottom = row()
-        .key("composer-bottom-rail")
-        .w_full()
+    let left = row()
         .min_w(0.)
+        .shrink()
         .center_y()
-        .justify_end()
         .gap(5.)
         .children(draft.project(l).map(|_| {
             chip(
@@ -358,7 +362,13 @@ pub(crate) fn dock(
                 targets::branch(l, &draft).unwrap_or("No branch"),
                 k,
             )
-        }))
+        }));
+    let right = row()
+        .min_w(0.)
+        .shrink()
+        .center_y()
+        .justify_end()
+        .gap(5.)
         .child(chip(
             Kind::Target,
             if vm.is_some() {
@@ -370,8 +380,18 @@ pub(crate) fn dock(
             k,
         ))
         .children(status);
+    let bottom = row()
+        .key("composer-bottom-rail")
+        .w_full()
+        .min_w(0.)
+        .px(4.)
+        .center_y()
+        .gap(6.)
+        .child(left)
+        .child(el().grow(1.).min_w(0.))
+        .child(right);
     popup(s, k, &draft, layers);
-    let stack = col().w_full().min_w(0.).gap(5.).child(card).child(bottom);
+    let stack = col().w_full().min_w(0.).gap(6.).child(card).child(bottom);
     if let Some(p) = padding {
         stack.max_w(840.).px(p).pb(12.)
     } else {
