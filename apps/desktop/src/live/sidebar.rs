@@ -374,6 +374,13 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
                             .key("new-session"),
                     )
                     .child(
+                        quiet_button(&crate::swarm::MARK, "Start a swarm")
+                            .disabled(!crate::swarm::can_launch_any(s))
+                            .on_press(|s: &mut Workspace| crate::swarm::launch_for(s, None, None))
+                            .build(k)
+                            .key("new-swarm"),
+                    )
+                    .child(
                         quiet_button(
                             &ui::ARCHIVE,
                             if l.panels.archived {

@@ -56,6 +56,7 @@ enum BadgeTone {
 #[derive(Clone)]
 enum Action {
     NewSession,
+    StartSwarm,
     NewGeneralSession,
     AttachToProject,
     Launcher,
@@ -173,6 +174,15 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
         "create chat conversation draft",
         Action::NewSession,
     ));
+    if crate::swarm::can_launch_any(s) {
+        entries.push(Entry::cmd(
+            "Start swarm",
+            "Launch parallel OpenCode workers on remote runners",
+            None,
+            "swarm agents parallel workers opencode",
+            Action::StartSwarm,
+        ));
+    }
     entries.push(Entry::new(
         Section::Commands,
         "New session launcher",

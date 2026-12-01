@@ -129,21 +129,40 @@ pub(super) fn picker(s: &Workspace, i: usize, setup: &Setup, k: &Kit) -> El {
         .provision_count
         .unwrap_or_else(|| recommended_add.max(1))
         .clamp(1, MAX_PROVISION_VMS);
-    let suggestion_text = if writers > 0 {
+    let suggestion_text = if recommended_add == 0 && !ready.is_empty() {
         format!(
-            "Suggested: {} for {workers} workers ({writers} writers)",
+            "{} ready · Suggested: {}",
+            ready.len(),
+            plural_vms(suggested)
+        )
+    } else if writers > 0 {
+        format!(
+            "Suggested: {} ({workers} workers, {writers} writers)",
             plural_vms(suggested)
         )
     } else {
-        format!("Suggested: {} for {workers} workers", plural_vms(suggested))
+        format!("Suggested: {} ({workers} workers)", plural_vms(suggested))
     };
-    let mut panel = ui::card(k).gap(8.).child(
+    let badge_tone = if recommended_add == 0 && !ready.is_empty() {
+        k.c.success.fg
+    } else {
+        k.c.text_accent
+    };
+    let mut panel = ui::card(k).gap(10.).child(
         row()
             .w_full()
             .center_y()
             .gap(8.)
             .child(eyebrow("REMOTE RUNNERS", k).grow(1.))
-            .child(ui::caption(suggestion_text, k).key("swarm-vm-suggestion")),
+            .child(
+                ui::caption(suggestion_text, k)
+                    .color(badge_tone)
+                    .px(7.0)
+                    .py(2.0)
+                    .radius(5.0)
+                    .fill(k.alpha(badge_tone, 0.12))
+                    .key("swarm-vm-suggestion"),
+            ),
     );
     for runner in &ready {
         let selected = setup.pool.iter().find(|r| r.project == runner.project);
@@ -297,25 +316,28 @@ pub(super) fn picker(s: &Workspace, i: usize, setup: &Setup, k: &Kit) -> El {
         panel = panel
             .child(ui::caption("Select at least one VM above, or provision more below.", k).wrap());
     }
+    let provision = provision_bar(s, i, ready.is_empty(), recommended_add, provision_count, k);
     if !ready.is_empty() || !pending.is_empty() {
-        panel = panel.child(ui::divider(k));
+        panel.child(ui::divider(k)).child(provision)
     } else {
-        panel = panel.child(
-            ui::caption(
-                "No runner VMs are ready for this project yet. Provision VMs below to run workers remotely.",
-                k,
-            )
-            .wrap(),
-        );
+        panel.child(
+            col()
+                .w_full()
+                .gap(10.0)
+                .padding(12.0)
+                .radius(8.0)
+                .fill(k.c.bg_deep)
+                .border(1.0, k.c.border_base)
+                .child(
+                    ui::caption(
+                        "No OpenCode runner VMs are ready for this project yet. Provision VMs below to run workers remotely.",
+                        k,
+                    )
+                    .wrap(),
+                )
+                .child(provision),
+        )
     }
-    panel.child(provision_bar(
-        s,
-        i,
-        ready.is_empty(),
-        recommended_add,
-        provision_count,
-        k,
-    ))
 }
 
 fn provision_bar(

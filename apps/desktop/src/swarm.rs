@@ -183,16 +183,84 @@ pub fn visible(s: &Workspace) -> bool {
         .is_some_and(|l| l.panels.screen == Screen::Swarm)
 }
 
+pub(crate) fn can_launch_any(s: &Workspace) -> bool {
+    let l = live(s);
+    let project = l
+        .app
+        .selected
+        .and_then(|i| l.app.sessions.get(i))
+        .filter(|sess| !sess.unbound)
+        .map(|sess| sess.scope.project.clone())
+        .or_else(|| l.app.active_project.clone())
+        .or_else(|| l.app.projects.first().map(|p| p.path.clone()));
+    project.is_some_and(|project| {
+        caelum_core::application::Scope {
+            project,
+            provider: Provider::OpenCode,
+        }
+        .provider_available()
+    })
+}
+
+pub(crate) fn launch_for(s: &mut Workspace, project: Option<String>, prefill_goal: Option<String>) {
+    let lead = {
+        let l = live_mut(s);
+        let project = project
+            .or_else(|| {
+                l.app
+                    .selected
+                    .and_then(|i| l.app.sessions.get(i))
+                    .filter(|sess| !sess.unbound)
+                    .map(|sess| sess.scope.project.clone())
+            })
+            .or_else(|| l.app.active_project.clone())
+            .or_else(|| l.app.projects.first().map(|p| p.path.clone()));
+        let Some(project) = project else {
+            return;
+        };
+        let scope = caelum_core::application::Scope {
+            project: project.clone(),
+            provider: Provider::OpenCode,
+        };
+        if !scope.provider_available() {
+            return;
+        }
+        if let Some(i) = l.app.selected.filter(|&i| {
+            let sess = &l.app.sessions[i];
+            !sess.unbound
+                && sess.scope.provider == Provider::OpenCode
+                && sess.scope.project == project
+                && sess.swarm.run.is_none()
+                && l.app.can_start_swarm(i)
+        }) {
+            i
+        } else {
+            let next = l.app.new_session(scope);
+            l.sync_editors();
+            next
+        }
+    };
+    open(s, lead);
+    if let Some(goal) = prefill_goal.filter(|g| !g.trim().is_empty()) {
+        live_mut(s).swarm.goal.replace_text(&goal);
+    }
+}
+
 pub fn trigger(s: &Workspace, i: usize, k: &Kit) -> Option<El> {
     let l = live(s);
     let session = l.app.sessions.get(i)?;
-    if session.scope.provider != Provider::OpenCode
-        || !session.scope.provider_available()
-        || session.unbound
-    {
+    if session.unbound {
         return None;
     }
     let parent = l.app.swarm_lead(i).map(|(p, _)| p);
+    let opencode_available = caelum_core::application::Scope {
+        project: session.scope.project.clone(),
+        provider: Provider::OpenCode,
+    }
+    .provider_available();
+    if parent.is_none() && session.swarm.run.is_none() && !opencode_available {
+        return None;
+    }
     let label = if parent.is_some() {
         "Back to swarm"
     } else if session.swarm.run.is_some() {
@@ -200,12 +268,22 @@ pub fn trigger(s: &Workspace, i: usize, k: &Kit) -> Option<El> {
     } else {
         "Start swarm"
     };
+    let project = session.scope.project.clone();
+    let open_existing = parent.is_some() || session.swarm.run.is_some();
+    let reuse_current = session.scope.provider == Provider::OpenCode && l.app.can_start_swarm(i);
     Some(
         ui::Button::new(label)
             .icon(&MARK)
             .variant(ButtonVariant::GhostMuted)
-            .disabled(parent.is_none() && session.swarm.run.is_none() && !l.app.can_start_swarm(i))
-            .on_press(move |s: &mut Workspace| open(s, parent.unwrap_or(i)))
+            .on_press(move |s: &mut Workspace| {
+                if open_existing {
+                    open(s, parent.unwrap_or(i));
+                } else if reuse_current {
+                    open(s, i);
+                } else {
+                    launch_for(s, Some(project.clone()), None);
+                }
+            })
             .build(k)
             .h(26.0)
             .px(7.0)
@@ -341,7 +419,7 @@ pub fn view(s: &Workspace, k: &Kit, width: f32) -> El {
         .gap(10.0)
         .child(top)
         .child(if l.swarm.creating {
-            form::view(s, i, k)
+            form::view(s, i, width, k)
         } else if let Some(slot) = l.swarm.inspecting {
             inspect::view(s, i, slot, k)
         } else {

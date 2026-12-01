@@ -166,20 +166,37 @@ fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .child(chrome::toolbar(
             s,
             k,
-            ui::Button::new("Send")
-                .icon(&crate::SEND)
-                .variant(ButtonVariant::Contrast)
-                .disabled(
-                    !crate::remote::native::ready(l)
-                        || l.app.home.opening()
-                        || l.app.home.attaching > 0
-                        || (l.home.editor.text.trim().is_empty()
-                            && l.app.home.draft.attachments.is_empty()),
-                )
-                .on_press_tx(super::send)
-                .build_composer_action(k)
-                .key("home-send")
-                .label("Start session"),
+            rune::row()
+                .center_y()
+                .gap(6.0)
+                .children(crate::swarm::can_launch_any(s).then(|| {
+                    let draft = l.home.editor.text.clone();
+                    ui::Button::new("Swarm")
+                        .icon(&crate::swarm::MARK)
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut Workspace| {
+                            crate::swarm::launch_for(s, None, Some(draft.clone()));
+                        })
+                        .build_composer_action(k)
+                        .key("home-start-swarm")
+                        .help("Start a swarm with this goal")
+                }))
+                .child(
+                    ui::Button::new("Send")
+                        .icon(&crate::SEND)
+                        .variant(ButtonVariant::Contrast)
+                        .disabled(
+                            !crate::remote::native::ready(l)
+                                || l.app.home.opening()
+                                || l.app.home.attaching > 0
+                                || (l.home.editor.text.trim().is_empty()
+                                    && l.app.home.draft.attachments.is_empty()),
+                        )
+                        .on_press_tx(super::send)
+                        .build_composer_action(k)
+                        .key("home-send")
+                        .label("Start session"),
+                ),
         ));
     chrome::dock(s, k, ui::composer_surface(card, k), None, None, layers)
 }

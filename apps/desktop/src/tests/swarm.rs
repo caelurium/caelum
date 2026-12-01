@@ -200,3 +200,24 @@ fn swarm_launcher_completes_boat_repository_discovery_without_clearing_picker() 
     ));
     assert!(rt.find("swarm-provision-runners").is_some());
 }
+
+#[test]
+fn swarm_can_be_launched_from_sidebar_even_from_a_codex_session() {
+    let mut rt = live_runtime();
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        live(&rt.state).app.sessions[live(&rt.state).app.selected.unwrap()]
+            .scope
+            .provider,
+        caelum_core::application::Provider::Codex
+    );
+    click(&mut rt, "new-swarm");
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, Screen::Swarm);
+    let selected = l.app.selected.unwrap();
+    assert_eq!(
+        l.app.sessions[selected].scope.provider,
+        caelum_core::application::Provider::OpenCode
+    );
+    assert!(rt.find("swarm-goal").is_some());
+}
