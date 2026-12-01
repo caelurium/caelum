@@ -139,16 +139,47 @@ impl ServerSlot {
 
 impl OpenCodeProvider {
     pub(super) fn server(&self, project: &Project) -> Result<Arc<OpenCodeServer>, OpenCodeError> {
-        let slot = {
-            let mut registry = self.inner.lock_servers();
-            registry
-                .as_mut()
-                .ok_or(OpenCodeError::Closed)?
-                .entry(project.path().to_path_buf())
-                .or_default()
-                .clone()
-        };
+        let slot = self.server_slot(project)?;
         slot.connect(&self.inner.processes, |alive| self.connect(project, alive))
+    }
+
+    fn server_slot(&self, project: &Project) -> Result<Arc<ServerSlot>, OpenCodeError> {
+        Ok(self
+            .inner
+            .lock_servers()
+            .as_mut()
+            .ok_or(OpenCodeError::Closed)?
+            .entry(project.path().to_path_buf())
+            .or_default()
+            .clone())
+    }
+
+    /// Worker sessions share a single service stream; approvals and events retain their checkout.
+    pub(super) fn swarm_connection(
+        &self,
+        lead: &OpenCodeServer,
+        project: &Project,
+    ) -> Result<Arc<OpenCodeServer>, OpenCodeError> {
+        self.server_slot(project)?
+            .connect(&self.inner.processes, |alive| {
+                let server = Arc::new(OpenCodeServer {
+                    process_id: None,
+                    base_url: lead.base_url.clone(),
+                    password: lead.password.clone(),
+                    client: lead.client.clone(),
+                    event_client: lead.event_client.clone(),
+                    alive,
+                    session_ids: Default::default(),
+                    pending_permission_ids: Default::default(),
+                    swarm_routes: Arc::clone(&lead.swarm_routes),
+                });
+                lead.swarm_routes.insert(project.path(), &server);
+                let _ = sync_questions(&server, &self.inner.questions, project.path());
+                if !lead.alive.load(Ordering::Acquire) {
+                    return Err(OpenCodeError::Closed);
+                }
+                Ok(server)
+            })
     }
 
     fn connect(
@@ -307,6 +338,7 @@ impl OpenCodeServer {
                 .redirect(reqwest::redirect::Policy::none())
         };
         Ok(Self {
+            swarm_routes: Default::default(),
             process_id,
             base_url,
             client: builder()

@@ -25,6 +25,7 @@ mod sessions;
 mod side_question;
 mod subagents;
 mod submission;
+mod swarm;
 mod tasks;
 mod templates;
 mod titles;
@@ -60,6 +61,7 @@ use super::{
 pub(super) use archive::ArchiveFixture;
 
 pub struct Session {
+    pub swarm: super::swarm::State,
     provider_switch: provider_switch::State,
     vm_link: Option<crate::remote::VmLink>,
     native_handoff: Option<crate::remote::Continuation>,
@@ -145,6 +147,7 @@ impl SeenEvents {
 impl Session {
     fn new(scope: Scope) -> Self {
         Self {
+            swarm: Default::default(),
             provider_switch: Default::default(),
             vm_link: None,
             native_handoff: None,
@@ -243,6 +246,11 @@ impl Session {
 
     pub fn can_send(&self) -> bool {
         self.scope.provider_available()
+            && !self
+                .swarm
+                .run
+                .as_ref()
+                .is_some_and(|r| r.phase == super::swarm::Phase::Planning)
             && !self.rewinding()
             && !self.relocation.pending()
             && !self.working()
@@ -259,6 +267,11 @@ impl Session {
     /// Whether a draft may be submitted, including to the queue while working.
     pub fn can_submit(&self) -> bool {
         self.scope.provider_available()
+            && !self
+                .swarm
+                .run
+                .as_ref()
+                .is_some_and(|r| r.phase == super::swarm::Phase::Planning)
             && !self.rewinding()
             && !self.relocation.pending()
             && !self.archived()
@@ -271,6 +284,7 @@ impl Session {
 }
 
 enum Pending {
+    Swarm(swarm::Request),
     ScopedApproval(approval_policy::Attempt),
     Templates,
     PreviousHistory(usize, usize),

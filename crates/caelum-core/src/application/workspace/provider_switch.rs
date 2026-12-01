@@ -191,9 +191,12 @@ impl Workspace {
             | Pending::Fork(super::fork::Request::Create { index: i, .. }) => *i == index,
             _ => false,
         });
-        self.available_providers(Some(&s.scope.project))
-            .iter()
-            .any(|&provider| provider != s.scope.provider)
+        s.swarm.run.is_none()
+            && !s.swarm_worker()
+            && self
+                .available_providers(Some(&s.scope.project))
+                .iter()
+                .any(|&provider| provider != s.scope.provider)
             && s.can_send()
             && !s.commanding()
             && !s.control_busy()

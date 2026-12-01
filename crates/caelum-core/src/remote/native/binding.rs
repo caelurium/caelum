@@ -72,7 +72,9 @@ impl Binding {
             | Command::Notify(_)
             | Command::Sound(_)
             | Command::Load(_)
-            | Command::Save(..) => None,
+            | Command::Save(..)
+            | Command::Swarm(_)
+            | Command::SwarmAssignment(..) => None,
         }
     }
 

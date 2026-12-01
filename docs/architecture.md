@@ -133,6 +133,15 @@ separates sessions, events, permissions, questions, server startup and transport
 alongside its shell, statistics and generation capabilities. Provider tests live
 alongside these modules, with embedded fake servers in `tests/fixtures/`.
 
+OpenCode swarms persist a run with the lead session. The planner captures a Git
+base and assigns distinct briefs; provisioning has a separate limit from active
+turns. Workers have deterministic child and initial-message IDs. The adapter
+verifies ownership, permissions and the actual checkout after creation or move
+before the durable first send. Workers share the lead service's event stream;
+each checkout keeps its own question and permission scope. Restored runs
+reconcile linked children and pause undispatched assignments. Combined review
+uses temporary Git indexes and merge trees, without checking out a result.
+
 ## Desktop modules
 
 - `main.rs`: entry point, shell, keyboard routing and offline render modes.

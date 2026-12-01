@@ -1,0 +1,206 @@
+use super::{branch, changes, Operation, Outcome, Role, Setup, Worker, WorkerState};
+use crate::application::{Options, Provider, ProviderRuntime, Scope, SessionKey};
+use serde::Deserialize;
+use std::collections::HashSet;
+
+impl Operation {
+    pub(crate) fn execute(&self, rt: &ProviderRuntime) -> Result<Outcome, String> {
+        match self {
+            Self::Reconnect { lead, child } => {
+                let (turn, report) = rt
+                    .opencode
+                    .reconnect_swarm_child(lead, child)
+                    .map_err(|e| e.to_string())?;
+                Ok(Outcome::Reconnected {
+                    key: child.clone(),
+                    turn,
+                    report,
+                })
+            }
+            Self::Plan {
+                lead,
+                id,
+                goal,
+                setup,
+                directory,
+            } => {
+                setup.validate(goal)?;
+                let project = &lead.scope.project;
+                let base = changes::git(project, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+                let files = changes::git(project, &["ls-tree", "--name-only", &base])?;
+                let readers = setup.workers - setup.writers;
+                let prompt = format!(
+                    "Plan this swarm goal: {goal}\n\nRepository entries: {}\n\
+                     Give exactly {} distinct, independently executable assignments. The first {readers} \
+                     are read-only investigations; the last {} implement changes in separate worktrees \
+                     from the same commit. Give writers disjoint ownership. Each worker starts with \
+                     fresh context. Return only a JSON array of objects with a short `title` and a \
+                     self-contained `brief`, in assignment order.",
+                    files.chars().take(8192).collect::<String>(), setup.workers, setup.writers
+                );
+                let answer = rt
+                    .opencode
+                    .generate_from_context(project, &lead.id, &prompt)
+                    .map_err(|e| e.to_string())?;
+                let mut workers = assignments(&answer, setup)?;
+                let (explorer, writer) = rt
+                    .opencode
+                    .swarm_models(lead, setup)
+                    .map_err(|e| e.to_string())?;
+                for w in &mut workers {
+                    w.model = if w.role == Role::Write {
+                        writer.clone()
+                    } else {
+                        explorer.clone()
+                    };
+                }
+                let reader = (readers > 0)
+                    .then(|| {
+                        rt.worktrees
+                            .create(project, &branch(id, None), &base, directory)
+                            .map(|t| t.project)
+                            .map_err(|e| e.to_string())
+                    })
+                    .transpose()?;
+                Ok(Outcome::Plan {
+                    base,
+                    reader,
+                    workers,
+                })
+            }
+            Self::Create {
+                lead,
+                id,
+                slot,
+                role,
+                model,
+                base,
+                reader,
+                directory,
+            } => {
+                let path = match role {
+                    Role::Explore => reader.clone().ok_or("Missing swarm reading checkout")?,
+                    Role::Write => {
+                        writer_checkout(rt, lead, &branch(id, Some(*slot)), base, directory)?
+                    }
+                };
+                let child_id = format!("ses_swarm{id}w{slot}");
+                let (info, fresh) = rt
+                    .opencode
+                    .create_swarm_child(lead, &path, &child_id, *role, model)
+                    .map_err(|e| {
+                        format!(
+                            "{} · {e}",
+                            branch(id, (*role == Role::Write).then_some(*slot))
+                        )
+                    })?;
+                let child = info.session;
+                Ok(Outcome::Created {
+                    fresh,
+                    key: SessionKey {
+                        scope: Scope {
+                            provider: Provider::OpenCode,
+                            project: info.project.path.clone(),
+                        },
+                        id: child.id,
+                    },
+                    project: info.project,
+                    options: Options {
+                        model: child.model,
+                        effort: child.effort,
+                        agent: child.agent,
+                        permissions: None,
+                    },
+                })
+            }
+            Self::Review {
+                project,
+                base,
+                writers,
+            } => changes::review(project, base, writers).map(Outcome::Changes),
+        }
+    }
+}
+
+fn writer_checkout(
+    rt: &ProviderRuntime,
+    lead: &SessionKey,
+    branch: &str,
+    base: &str,
+    directory: &str,
+) -> Result<String, String> {
+    let project = &lead.scope.project;
+    let list = rt
+        .worktrees
+        .list(project, directory)
+        .map_err(|e| e.to_string())?
+        .ok_or("Swarm needs a Git repository")?;
+    if let Some(t) = list
+        .worktrees
+        .into_iter()
+        .find(|t| t.branch.as_deref() == Some(branch))
+    {
+        if !t.available || changes::git(&t.project.path, &["rev-parse", "HEAD"])? != base {
+            return Err(format!("Previously provisioned worktree {branch} has changed; inspect it before continuing."));
+        }
+        return Ok(t.project.path);
+    }
+    rt.worktrees
+        .create(project, branch, base, directory)
+        .map(|t| t.project.path)
+        .map_err(|e| e.to_string())
+}
+
+pub(super) fn assignments(answer: &str, setup: &Setup) -> Result<Vec<Worker>, String> {
+    #[derive(Deserialize)]
+    struct Assignment {
+        title: String,
+        brief: String,
+    }
+    let text = answer.trim();
+    let text = text
+        .strip_prefix("```json")
+        .or_else(|| text.strip_prefix("```"))
+        .and_then(|s| s.strip_suffix("```"))
+        .unwrap_or(text);
+    let invalid = || {
+        format!("The lead must return {} distinct assignments with titles and briefs. No workers were started.", setup.workers)
+    };
+    if text.len() > 256 * 1024 {
+        return Err(invalid());
+    }
+    let items: Vec<Assignment> = serde_json::from_str(text).map_err(|_| invalid())?;
+    if items.len() != setup.workers {
+        return Err(invalid());
+    }
+    let mut names = HashSet::new();
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let title = a.title.trim();
+            let brief = a.brief.trim();
+            if title.is_empty()
+                || title.len() > 240
+                || brief.is_empty()
+                || brief.len() > 4096
+                || !names.insert(title.to_lowercase())
+            {
+                return Err(invalid());
+            }
+            let role = if i < setup.workers - setup.writers {
+                Role::Explore
+            } else {
+                Role::Write
+            };
+            Ok(Worker {
+                title: title.into(),
+                brief: brief.into(),
+                role,
+                model: setup.model(role).clone(),
+                state: WorkerState::Queued,
+                report: String::new(),
+            })
+        })
+        .collect()
+}

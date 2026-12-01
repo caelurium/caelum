@@ -150,6 +150,39 @@ retry, input, background-waiting and stopping states, including between output e
 The same shimmer appears on running background commands, PR checks and update
 checks. These indicators follow reduced-motion preferences.
 
+## OpenCode swarms
+
+In an idle local OpenCode conversation in a Git project, choose **Start swarm** in
+the heading. Enter a goal, choose **1–64 workers** (default **4**), and set how many can write.
+The lead makes one assignment per worker. Explorers share a checkout of the
+starting commit; each writer gets a separate Git worktree from that commit.
+Uncommitted edits in the lead checkout are not copied. Worktrees and branches
+are retained for review in the worktree manager.
+
+**Swarm default** opens the searchable OpenCode model picker. **Automatic**
+uses the agent profile's reported model, then the lead's model. **Override by
+role** sets separate explorer and writer choices, including supported effort
+levels. The lead keeps its own model.
+
+![OpenCode swarm launcher with worker counts and model overrides](design/previews/rune-light-swarm-launch.png)
+
+Open the lead’s **Swarm** board from chat, the sidebar or Overview. Click a
+status to filter, search assignments or worktrees, or open a worker to read its
+conversation, answer a question or stop it. **Back to swarm** returns to the
+roster. Select worker numbers to set a model for their **next** turn.
+**Activity** records assignments and outcomes. **Changes** combines snapshots
+of writer worktrees, including uncommitted files, without changing the lead
+checkout. Conflicting workers are identified and excluded from that preview.
+When the run settles, **Send findings to lead** asks for a summary in lead chat.
+
+![OpenCode swarm board with 50 workers and two requests for input](design/previews/rune-dark-swarm-board.png)
+
+Reopening the board reconnects known workers by their OpenCode IDs. After a
+restart, use **Resume queued assignments** to continue provisioning. Reconnection
+does not resend accepted prompts. If OpenCode confirms a worker never received
+its assignment, the board offers **Retry**. **Stop swarm** stops scheduling and interrupts
+active workers. Actual concurrency depends on the selected model service.
+
 ## Drafts, queues and requests
 
 Enter and the primary button send when idle or queue behind earlier work;

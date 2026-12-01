@@ -27,6 +27,7 @@ mod server;
 mod sessions;
 mod shells;
 mod stats;
+mod swarm;
 #[cfg(test)]
 mod tests;
 mod transport;
@@ -70,6 +71,7 @@ struct ProviderInner {
 }
 
 struct OpenCodeServer {
+    swarm_routes: Arc<swarm::Routes>,
     process_id: Option<ProcessId>,
     base_url: String,
     client: Client,

@@ -8,6 +8,10 @@ impl Workspace {
         pending: Pending,
         result: Result<Reply, String>,
     ) {
+        if let Pending::Swarm(req) = pending {
+            self.complete_swarm(request, req, result);
+            return;
+        }
         if matches!(pending, Pending::Templates) {
             self.complete_templates(request, result);
             return;
@@ -180,6 +184,7 @@ impl Workspace {
                     }
                     Pending::Save => self.store_saved(request, Err(error)),
                     Pending::Templates
+                    | Pending::Swarm(_)
                     | Pending::ScopedApproval(_)
                     | Pending::Remote(_)
                     | Pending::PreviousHistory(..)
@@ -334,6 +339,10 @@ impl Workspace {
                                 session.reading = saved.reading;
                                 session.unread = saved.unread;
                                 session.origin = saved.origin;
+                                session.swarm.run = saved.swarm.map(|mut r| {
+                                    std::sync::Arc::make_mut(&mut r).restore();
+                                    r
+                                });
                                 session.pinned = saved.pinned;
                                 session.unbound = saved.unbound;
                                 session.bookmarked_entries = saved.bookmarked_entries;
@@ -375,6 +384,7 @@ impl Workspace {
                             .iter()
                             .enumerate()
                             .filter(|(_, s)| self.project_is_open(&s.scope.project))
+                            .filter(|(_, s)| !s.swarm_worker())
                             .filter(|(_, s)| {
                                 crate::remote::native::checkout_id(&s.scope.project).is_none()
                             })

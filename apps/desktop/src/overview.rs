@@ -442,6 +442,10 @@ pub(super) fn choose(s: &mut Workspace, id: &FeedSession, tx: &mut Tx) {
         {
             live_mut(s).overview.search.focused = false;
             live_mut(s).overview.return_to = None;
+            if live(s).app.sessions[*i].swarm.run.is_some() {
+                crate::swarm::open_from_feed(s, *i);
+                return;
+            }
             crate::live::select_session(s, *i);
             if !current {
                 live(s).restore_reading(*i, tx);

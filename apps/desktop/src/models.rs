@@ -95,11 +95,24 @@ pub fn open(s: &mut Workspace, settings: Option<Provider>) {
         };
         owner
     };
+    if settings.is_none() {
+        owner.source().refresh_providers(l);
+    }
+    open_owner(s, owner);
+}
+
+pub(crate) fn open_swarm(s: &mut Workspace, index: usize, target: crate::swarm::ModelTarget) {
+    let scope = live(s).app.sessions[index].scope.clone();
+    let owner = Owner::Swarm(index, scope, target);
+    if owner.active(live(s)) {
+        open_owner(s, owner);
+    }
+}
+
+fn open_owner(s: &mut Workspace, owner: Owner) {
+    let l = live_mut(s);
     blur(l, &owner);
     let source = owner.source();
-    if settings.is_none() {
-        source.refresh_providers(l);
-    }
     source.refresh(&mut l.app);
     l.models.selected = owner.options(l).model;
     l.models.menu = Some(Menu::Models(owner, source));
@@ -115,7 +128,7 @@ pub fn close(s: &mut Workspace) {
     l.models.query.focused = false;
     l.models.reveal = None;
     match l.models.menu.take() {
-        Some(Menu::Models(Owner::Defaults(_), _)) | None => {}
+        Some(Menu::Models(Owner::Defaults(_) | Owner::Swarm(..), _)) | None => {}
         _ => l.focus(),
     }
 }

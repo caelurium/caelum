@@ -45,7 +45,7 @@ pub(super) fn spawn_event_listener(
             &mut reader,
             || server.alive.load(Ordering::Acquire),
             |payload| {
-                let Ok(event) = parse_event(&payload, &project_path) else {
+                let Ok(mut event) = parse_event(&payload, &project_path) else {
                     return;
                 };
 
@@ -55,13 +55,23 @@ pub(super) fn spawn_event_listener(
                 if !server.alive.load(Ordering::Acquire) {
                     return;
                 }
+                let session = event.data.get("form").unwrap_or(&event.data)["sessionID"].as_str();
+                let route = server
+                    .swarm_routes
+                    .resolve(event.location.as_ref(), session);
+                let (server, project_path) = if let Some((path, worker)) = &route {
+                    event.project_path = path.to_string_lossy().into_owned();
+                    (worker, path.as_path())
+                } else {
+                    (&server, project_path.as_path())
+                };
 
                 if matches!(event.event_type.as_str(), "form.replied" | "form.cancelled")
                     && event
                         .location
                         .as_ref()
                         .and_then(|location| location["directory"].as_str())
-                        .is_none_or(|directory| directory_matches(directory, &project_path))
+                        .is_none_or(|directory| directory_matches(directory, project_path))
                 {
                     if let (Some(session), Some(id)) =
                         (event.data["sessionID"].as_str(), event.data["id"].as_str())
@@ -77,8 +87,8 @@ pub(super) fn spawn_event_listener(
                 if !event_belongs_to_project(
                     event.location.as_ref(),
                     event.data.get("form").unwrap_or(&event.data),
-                    &project_path,
-                    &server,
+                    project_path,
+                    server,
                 ) {
                     return;
                 }
@@ -88,18 +98,12 @@ pub(super) fn spawn_event_listener(
                 }
 
                 if event.event_type == "permission.asked" {
-                    request_permission(
-                        &server,
-                        &approvals,
-                        &project_path,
-                        &subscribers,
-                        &event.data,
-                    );
+                    request_permission(server, &approvals, project_path, &subscribers, &event.data);
                 }
                 match event.event_type.as_str() {
                     "form.created" => {
                         if let Ok((prompt, reply)) =
-                            question_request(&server, &project_path, &event.data["form"])
+                            question_request(server, project_path, &event.data["form"])
                         {
                             let _ = questions.insert(prompt, reply);
                         }
@@ -143,6 +147,19 @@ fn event_belongs_to_project(
 }
 
 fn publish_disconnected(
+    server: &OpenCodeServer,
+    project_path: &Path,
+    approvals: &ApprovalBroker,
+    questions: &QuestionBroker,
+    subscribers: &EventSubscribers,
+) {
+    for (path, worker) in server.swarm_routes.drain() {
+        disconnect_checkout(&worker, &path, approvals, questions, subscribers);
+    }
+    disconnect_checkout(server, project_path, approvals, questions, subscribers);
+}
+
+fn disconnect_checkout(
     server: &OpenCodeServer,
     project_path: &Path,
     approvals: &ApprovalBroker,

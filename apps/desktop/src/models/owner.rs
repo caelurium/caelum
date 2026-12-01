@@ -9,6 +9,7 @@ use caelum_core::{
 pub(super) enum Owner {
     Home(Scope, u64),
     Session(usize, Scope),
+    Swarm(usize, Scope, crate::swarm::ModelTarget),
     Defaults(Scope),
     Boat {
         checkout: String,
@@ -45,6 +46,7 @@ impl Owner {
 
     pub(super) fn active(&self, l: &Live) -> bool {
         match self {
+            Self::Swarm(..) => l.panels.overlay().is_none() && self.editable(l),
             Self::Defaults(scope) => {
                 l.panels.overlay() == Some(Screen::Settings)
                     && crate::settings::provider_project(l).as_ref() == Some(&scope.project)
@@ -59,6 +61,12 @@ impl Owner {
 
     pub(super) fn editable(&self, l: &Live) -> bool {
         match self {
+            Self::Swarm(i, scope, target) => {
+                l.panels.screen == Screen::Swarm
+                    && l.app.selected == Some(*i)
+                    && l.app.sessions.get(*i).is_some_and(|s| &s.scope == scope)
+                    && l.swarm.accepts_model(*i, *target)
+            }
             Self::Home(..) => l.app.home_project_available(),
             Self::Session(i, _) => l
                 .app
@@ -72,7 +80,9 @@ impl Owner {
 
     pub(super) fn source(&self) -> Source {
         match self {
-            Self::Home(s, _) | Self::Session(_, s) | Self::Defaults(s) => Source::Native(s.clone()),
+            Self::Home(s, _) | Self::Session(_, s) | Self::Swarm(_, s, _) | Self::Defaults(s) => {
+                Source::Native(s.clone())
+            }
             Self::Boat {
                 checkout, provider, ..
             } => Source::Boat(checkout.clone(), *provider),
@@ -96,7 +106,7 @@ impl Owner {
                 .iter()
                 .map(|&p| Source::Boat(checkout.clone(), p))
                 .collect(),
-            Self::Defaults(_) => vec![],
+            Self::Defaults(_) | Self::Swarm(..) => vec![],
         }
     }
 
@@ -114,7 +124,7 @@ impl Owner {
             || (self.tabs(l).contains(source)
                 && match self {
                     Self::Session(i, _) => l.app.can_switch_provider(*i),
-                    Self::Defaults(_) => false,
+                    Self::Defaults(_) | Self::Swarm(..) => false,
                     _ => true,
                 })
     }
@@ -122,6 +132,10 @@ impl Owner {
     pub(super) fn options(&self, l: &Live) -> Options {
         match self {
             Self::Home(..) => l.app.home_options(),
+            Self::Swarm(_, _, target) => Options {
+                model: l.swarm.model(*target).cloned(),
+                ..Default::default()
+            },
             Self::Session(i, _) => l.app.sessions[*i].options.clone(),
             Self::Defaults(scope) => l.app.provider_options(scope).cloned().unwrap_or_default(),
             Self::Boat { checkout, .. } => {
@@ -139,6 +153,7 @@ impl Owner {
         match self {
             Self::Home(..) => "home-model-trigger",
             Self::Session(..) => "model-trigger",
+            Self::Swarm(_, _, target) => target.anchor(),
             Self::Defaults(_) => "settings-model-trigger",
             Self::Boat { .. } => "vm-model-trigger",
         }
@@ -157,7 +172,7 @@ impl Owner {
             Self::Home(..) => "home-draft".into(),
             Self::Session(i, _) => format!("live-draft-{i}"),
             Self::Boat { thread, .. } => format!("remote-draft-{thread}"),
-            Self::Defaults(_) => self.model_trigger().into(),
+            Self::Defaults(_) | Self::Swarm(..) => self.model_trigger().into(),
         }
     }
 
@@ -213,6 +228,15 @@ impl Owner {
                     .iter()
                     .find(|m| Some(&m.id) == model.as_ref())
                     .and_then(|m| m.default_effort.clone());
+                if let Self::Swarm(i, _, target) = self {
+                    crate::swarm::set_model(
+                        l,
+                        *i,
+                        *target,
+                        caelum_core::application::swarm::Model { id: model, effort },
+                    );
+                    return;
+                }
                 let update = |o: &mut Options| {
                     o.model = model;
                     o.effort = effort;

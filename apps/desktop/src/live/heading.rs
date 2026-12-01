@@ -195,6 +195,11 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
     base.child(el().size(3.0, 26.0).radius(1.5).fill(ink))
         .child(title)
         .children(attach_btn)
+        .children(
+            (!split)
+                .then(|| crate::swarm::trigger(s, index, k))
+                .flatten(),
+        )
         .children(super::approval_rules::trigger(l, index, k))
         .children(
             (!split)

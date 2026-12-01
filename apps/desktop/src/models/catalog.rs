@@ -1,4 +1,4 @@
-use super::{Filter, Source, brand::Brand};
+use super::{Filter, Owner, Source, brand::Brand};
 use crate::{Workspace, live::live};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,17 +116,20 @@ pub(super) fn all(s: &Workspace) -> Vec<Model> {
             m.id.clone(),
         )
     });
+    let (default_name, default_detail) = match owner {
+        Owner::Swarm(_, _, crate::swarm::ModelTarget::Selected) => {
+            ("Keep current models", "Clear next-turn model changes")
+        }
+        Owner::Swarm(..) => ("Automatic", "Use the inherited worker model"),
+        Owner::Boat { .. } => ("Boat default", "Use the provider’s recommended model"),
+        _ => ("Provider default", "Use the provider’s recommended model"),
+    };
     models.insert(
         0,
         Model {
             id: String::new(),
-            name: if matches!(source, Source::Boat(..)) {
-                "Boat default"
-            } else {
-                "Provider default"
-            }
-            .into(),
-            connection: "Use the provider’s recommended model".into(),
+            name: default_name.into(),
+            connection: default_detail.into(),
             connection_id: String::new(),
             brand: None,
             company: String::new(),
