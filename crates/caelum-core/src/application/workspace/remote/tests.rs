@@ -349,6 +349,64 @@ fn lost_create_reply_reuses_the_persisted_attempt_and_late_prepare_keeps_its_own
 }
 
 #[test]
+fn runner_retry_after_restart_verifies_the_same_machine_before_reopening() {
+    let mut app = Workspace::default();
+    app.remote.picker = Some(Picker::Ready(source()));
+    let id = app
+        .create_remote(Size::Small, Lifetime::HalfHour, VmProvider::OpenCode)
+        .unwrap();
+    let (create, Command::Remote(Operation::Create(..))) = app.commands().pop().unwrap() else {
+        panic!()
+    };
+    let vm = machine("runner");
+    app.apply(Event::Completed(
+        create,
+        Ok(Reply::Remote(Outcome::Machine(vm.clone()))),
+    ));
+    let (prepare, Command::Remote(Operation::Prepare(target, _, _))) =
+        app.commands().pop().unwrap()
+    else {
+        panic!()
+    };
+    assert!(target.opencode_runner);
+    app.apply(Event::Completed(
+        prepare,
+        Err("Release checksum mismatch".into()),
+    ));
+    assert!(!app.can_open_vm_session(&id));
+    let mut restored = Workspace::default();
+    restored.remote.saved = app.snapshot().remote;
+    restored.select_remote(&id);
+    let (retry, Command::Remote(Operation::Prepare(target, _, _))) =
+        restored.commands().pop().unwrap()
+    else {
+        panic!()
+    };
+    assert!(target.opencode_runner && target.machine == vm.key);
+    restored.apply(Event::Completed(
+        retry,
+        Ok(Reply::Remote(prepared_vm(vm, "main"))),
+    ));
+    assert!(restored.can_open_vm_session(&id));
+    restored.refresh_remote(&id);
+    assert!(!restored.can_open_vm_session(&id));
+    let (check, Command::Remote(Operation::Prepare(_, _, None))) =
+        restored.commands().pop().unwrap()
+    else {
+        panic!()
+    };
+    restored.apply(Event::Completed(
+        check,
+        Err("Incompatible live service".into()),
+    ));
+    assert!(matches!(
+        restored.remote.jobs.get(&id),
+        Some(Job::Failed(_))
+    ));
+    assert!(!restored.can_open_vm_session(&id));
+}
+
+#[test]
 fn reopening_reattaches_to_the_saved_run_without_reposting_the_prompt() {
     let mut app = Workspace::default();
     let (id, req, _) = created(&mut app);

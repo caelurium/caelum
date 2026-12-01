@@ -49,7 +49,7 @@ impl Access {
             .await;
     }
 
-    async fn sftp(&self) -> Result<(Child, SftpSession), String> {
+    pub(in crate::remote::native) async fn sftp(&self) -> Result<(Child, SftpSession), String> {
         let mut child = self
             .channel(&["-s"])
             .arg("sftp")

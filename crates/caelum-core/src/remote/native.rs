@@ -4,6 +4,7 @@ mod binding;
 mod client;
 mod commands;
 mod profile;
+mod runner;
 mod ssh;
 mod workspace;
 
@@ -14,6 +15,7 @@ pub use client::Client;
 pub use client::Notice;
 pub use client::Status;
 pub(crate) use profile::retire;
+pub(super) use runner::prepare_runner;
 pub(crate) use ssh::Access;
 
 use super::{

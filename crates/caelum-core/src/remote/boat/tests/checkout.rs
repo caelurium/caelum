@@ -456,6 +456,7 @@ async fn runs_opencode_on_the_session_worktree_branch_and_publishes_only_the_rev
     let target = Target {
         root: None,
         required_base: Some(base),
+        opencode_runner: false,
         machine: machine.key,
         repository: source.repository,
     };
@@ -577,6 +578,7 @@ async fn a_precloned_session_branch_opens_at_the_pin_and_a_prepare_retry_preserv
             account: boat.account.clone(),
             id: "vm-1".into(),
         },
+        opencode_runner: false,
         repository: "example/project".into(),
         required_base: Some(PublishedBase {
             branch: "main".into(),
