@@ -1,6 +1,7 @@
 use super::*;
 mod lifecycle;
 mod live;
+mod notebook;
 mod pool;
 mod reports;
 mod scheduling;

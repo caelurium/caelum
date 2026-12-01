@@ -230,11 +230,43 @@ fn confirmed_runner_loss_retires_only_its_work_until_the_last_vm_disappears() {
     let r = run(&app);
     assert!(matches!(r.phase, Phase::Stopped { base: Some(_) }));
     assert!(r.workers.iter().all(|w| w.state.settled()));
+    let report = r.confirmation_text(Role::Explore).unwrap();
+    assert!(report.contains("saved findings") && report.contains("runner lost before acceptance"));
     assert_eq!(
         app.session_bucket(&FeedSession::Local(0)),
         SessionBucket::Settled
     );
     assert!(app.commands().is_empty());
+}
+
+#[test]
+fn surviving_explorer_reports_the_missing_runner_even_if_synthesis_fails() {
+    let mut app = running(false);
+    let survivor = app.swarm_child(0, 1).unwrap();
+    let key = app.sessions[survivor].key().unwrap();
+    scheduling::event(
+        &mut app,
+        &key,
+        1,
+        "session.text.ended",
+        "NOTE #2.1 FINDING: README.md:3 describes the new default",
+    );
+    let alpha = run(&app).setup.pool[0].project.clone();
+    Arc::make_mut(app.sessions[0].swarm.run.as_mut().unwrap()).retire_runner(&alpha);
+    scheduling::report(&mut app, &key, 2, "ACCEPTED #2.1: verified README.md:3");
+    let (request, op) = notebook::operation(&mut app);
+    assert!(
+        matches!(op, Operation::GroupReport { child, prompt, .. } if child == key && prompt.contains("#1.1 Read A [runner lost before acceptance]"))
+    );
+    app.apply(Event::Completed(request, Err("Model unavailable".into())));
+    let [group] = app.sessions[0].conversation.entries.as_slice() else {
+        panic!()
+    };
+    assert!(
+        group.text.contains("runner lost before acceptance")
+            && group.text.contains("README.md:3 describes the new default")
+    );
+    assert!(!run(&app).active());
 }
 
 #[test]

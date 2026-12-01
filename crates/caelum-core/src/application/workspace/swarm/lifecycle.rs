@@ -144,6 +144,9 @@ impl Workspace {
         let run = self.sessions[i].run_mut();
         run.stop_scheduling();
         run.record(None, reason);
+        if run.group_needs_report() {
+            self.publish_group_report(i, None);
+        }
         self.discard_unscheduled_swarm_work(i);
         for (slot, child) in self.swarm_children(i).into_iter().enumerate() {
             let Some(child) = child else { continue };

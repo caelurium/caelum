@@ -26,11 +26,18 @@ class PoolModel(Model):
             assert self.path.startswith("/lead/")
             self.server.plans += 1
             return {"content": json.dumps([
-                {"title": "Read A", "depends_on": [], "acceptance": "Report the README heading.", "brief": "Read the README first heading. Include the line HANDOFF #4: README.md:1 verified in your final report."},
-                {"title": "Read B", "depends_on": [], "acceptance": "Report the README heading.", "brief": "Report the README first heading without sending a handoff."},
+                {"title": "Read A", "depends_on": [], "acceptance": "Report the README heading.", "brief": "Ask explorer #2 to corroborate the README heading while you investigate. Include the line HANDOFF #4: README.md:1 verified in your final report."},
+                {"title": "Read B", "depends_on": [], "acceptance": "Report the README heading.", "brief": "Independently check the README heading and answer explorer #1 in the notebook."},
                 *[{"title": f"Write {n}", "depends_on": [2] if n == "A" else [], "acceptance": f"Verify the marker CHECKED-{n}.", "brief": f"In your current directory only, write pool-{n}.txt containing the single line CHECKED-{n}. Verify with grep -Fx CHECKED-{n} pool-{n}.txt and report. Leave it uncommitted. If you later receive a finding reply exactly POOL-RECEIVED without changing files."}
                   for n in ("A", "B")],
             ])}
+        if "Write one explorer group report" in prompt:
+            assert self.path.startswith("/A/"), "The group report must come from the explorer"
+            assert "Question for #2.1: Which heading is published?" in prompt
+            assert "Answer for #1.1: README.md:1 says Pool demo" in prompt
+            assert "ACCEPTED #1.1" in prompt and "ACCEPTED #2.1" in prompt
+            self.server.reports += 1
+            return {"content": "Both explorers verified the published heading at README.md:1."}
         match = re.search(r"Your assignment: (Read|Write) ([AB])", prompt)
         if not match:
             return {"content": "Example orchestrator"}
@@ -50,11 +57,32 @@ class PoolModel(Model):
                 if (role, node) == ("Write", "A"):
                     assert "#2.1 Read B: README.md:1 Pool demo" in prompt
                 if (role, node) == ("Read", "A"):
-                    assert self.ready.wait_for(lambda: ("Write", "A") in self.server.started, timeout=45)
+                    assert self.ready.wait_for(lambda: ("Read", "B") in self.server.started, timeout=45)
+        note = None
         if role == "Read":
-            if results:
-                assert "Pool demo" in str(results[-1])
-                return {"content": "ACCEPTED #1.1: README.md:1 Pool demo\nHANDOFF #4: README.md:1 verified" if node == "A" else "ACCEPTED #2.1: README.md:1 Pool demo"}
+            assert len(results) < 16, f"Missing live notebook update on {node}"
+            with self.ready:
+                if node == "A" and not results:
+                    note = "NOTE #1.1 CLAIM: Check the published heading\nNOTE #1.1 ASK #2.1: Which heading is published?"
+                    self.server.asked = True
+                elif node == "B" and results and "Question for #2.1: Which heading is published?" in prompt:
+                    assert "Pool demo" in str(results[0])
+                    if not self.server.answered:
+                        note = "NOTE #2.1 ANSWER #1.1: README.md:1 says Pool demo"
+                        self.server.answered = True
+                    else:
+                        assert self.ready.wait_for(lambda: self.server.answer_read, timeout=45)
+                        return {"content": "ACCEPTED #2.1: README.md:1 Pool demo"}
+                elif node == "A" and results:
+                    if "Answer for #1.1: README.md:1 says Pool demo" in prompt:
+                        self.server.answer_read = True
+                        self.ready.notify_all()
+                        assert self.ready.wait_for(lambda: ("Write", "A") in self.server.started, timeout=45)
+                        return {"content": "ACCEPTED #1.1: README.md:1 Pool demo\nHANDOFF #4: README.md:1 verified"}
+                    assert self.ready.wait_for(lambda: self.server.answered, timeout=45)
+                elif node == "B":
+                    assert self.ready.wait_for(lambda: self.server.asked, timeout=45)
+                self.ready.notify_all()
             name, args = "read", {"path": "README.md"}
         elif not results:
             name, args = "write", {"path": f"pool-{node}.txt", "content": f"CHECKED-{node}\n"}
@@ -62,7 +90,7 @@ class PoolModel(Model):
             name, args = "read", {"path": f"pool-{node}.txt"}
         else:
             return {"content": f"ACCEPTED #{3 if node == 'A' else 4}.1: Checked pool-{node}.txt" if f"CHECKED-{node}" in str(results[-1]) else "Check failed"}
-        return {"tool_calls": [{"index": 0, "id": f"call_{name}", "type": "function",
+        return {**({"content": note} if note else {}), "tool_calls": [{"index": 0, "id": f"call_{name}_{len(results)}", "type": "function",
                                  "function": {"name": name, "arguments": json.dumps(args)}}]}
 
 
@@ -136,11 +164,14 @@ async def exercise(base, server):
         if not live:
             assert sorted(server.started) == [(role, node) for role in ("Read", "Write") for node in ("A", "B")]
             assert server.receipts == 1, "Remote handoff replayed"
+            assert server.answer_read and server.reports == 1
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), PoolModel) as server:
         server.plans, server.receipts, server.started = 0, 0, []
+        server.asked = server.answered = server.answer_read = False
+        server.reports = 0
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             asyncio.run(exercise(Path(tmp).resolve(), server))

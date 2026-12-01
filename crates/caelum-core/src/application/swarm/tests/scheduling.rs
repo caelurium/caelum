@@ -29,7 +29,7 @@ fn malformed_dependencies_are_rejected_before_setup() {
     assert!(backend::assignments(&json!(tasks).to_string(), &setup).is_err());
 }
 
-fn planned(deps: &[&[usize]], writers: usize, concurrency: usize) -> Workspace {
+pub(super) fn planned(deps: &[&[usize]], writers: usize, concurrency: usize) -> Workspace {
     let (mut app, _) = lead();
     let setup = Setup {
         workers: deps.len(),
@@ -57,7 +57,7 @@ fn planned(deps: &[&[usize]], writers: usize, concurrency: usize) -> Workspace {
     app
 }
 
-fn admit<const N: usize>(app: &mut Workspace) -> [(usize, SessionKey, String); N] {
+pub(super) fn admit<const N: usize>(app: &mut Workspace) -> [(usize, SessionKey, String); N] {
     for (req, cmd) in app.commands() {
         let Command::Swarm(op) = cmd else {
             panic!("unexpected command")
@@ -109,7 +109,13 @@ fn gated() -> (Workspace, SessionKey) {
     (app, key)
 }
 
-fn event(app: &mut Workspace, key: &SessionKey, number: usize, method: &str, text: &str) {
+pub(super) fn event(
+    app: &mut Workspace,
+    key: &SessionKey,
+    number: usize,
+    method: &str,
+    text: &str,
+) {
     app.apply(Event::OpenCode(caelum_protocol::OpenCodeEvent {
         project_path: key.scope.project.clone(),
         event_type: method.into(),
@@ -120,7 +126,7 @@ fn event(app: &mut Workspace, key: &SessionKey, number: usize, method: &str, tex
     }));
 }
 
-fn report(app: &mut Workspace, key: &SessionKey, number: usize, text: &str) {
+pub(super) fn report(app: &mut Workspace, key: &SessionKey, number: usize, text: &str) {
     for method in [
         "session.step.started",
         "session.text.ended",

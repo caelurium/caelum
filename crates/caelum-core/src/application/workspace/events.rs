@@ -253,6 +253,7 @@ impl Workspace {
         let mut titles_completed = Vec::new();
         let mut swarm_turns = Vec::new();
         let mut swarm_model = None;
+        let mut notebook_text = None;
         let mut records = Vec::new();
         for (index, session) in self.sessions.iter_mut().enumerate() {
             if session.forgotten()
@@ -379,6 +380,12 @@ impl Workspace {
             session.conversation.apply(provider, method, data);
             if session.swarm_worker() {
                 use crate::application::swarm::Turn;
+                if method == "session.text.ended" {
+                    notebook_text = data["text"]
+                        .as_str()
+                        .filter(|t| t.contains("NOTE #"))
+                        .map(|text| (index, text));
+                }
                 if method == "session.step.started" {
                     if let (Some(provider), Some(id)) = (
                         data["model"]["providerID"].as_str(),
@@ -512,6 +519,9 @@ impl Workspace {
         }
         if let Some((i, model)) = swarm_model {
             self.observe_swarm_model(i, model);
+        }
+        if let Some((i, text)) = notebook_text {
+            self.observe_explorer_notes(i, text);
         }
         for (i, turn) in swarm_turns {
             if method == "session.inbox.delivered"

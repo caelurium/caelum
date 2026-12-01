@@ -134,6 +134,40 @@ impl OpenCodeProvider {
         server.prompt(&child.id, text, Some(&assignment_id(&child.id, attempt)))
     }
 
+    pub(crate) fn steer_explorer(
+        &self,
+        child: &SessionKey,
+        parent: &str,
+        attempt: u32,
+        revision: u64,
+        text: &str,
+    ) -> Result<(), OpenCodeError> {
+        let server = self.verify_swarm_worker(child, parent, Role::Explore)?;
+        let id = format!("msg_{}_notebook{attempt}v{revision}", child.id);
+        let response = server.request_json(
+            Method::POST,
+            &format!("/api/session/{}/synthetic", child.id),
+            &[],
+            Some(json!({"id":id, "description":"Explorer notebook update", "text":text, "delivery":"steer", "resume":false})),
+        )?;
+        if response["data"]["id"] != id || response["data"]["sessionID"] != child.id {
+            return Err(OpenCodeError::Protocol(
+                "Unexpected notebook delivery receipt.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn explorer_group_report(
+        &self,
+        child: &SessionKey,
+        parent: &str,
+        prompt: &str,
+    ) -> Result<String, OpenCodeError> {
+        self.verify_swarm_worker(child, parent, Role::Explore)?;
+        self.generate_from_context(&child.scope.project, &child.id, prompt)
+    }
+
     fn verify_swarm_worker(
         &self,
         child: &SessionKey,

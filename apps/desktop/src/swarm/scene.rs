@@ -179,6 +179,7 @@ pub(crate) fn scene(s: &mut Workspace, scene: Scene) {
         }
         l.app.questions = questions;
         let mut run = Run {
+            notebook: None,
             paused_runners: Default::default(),
             retired_runners: Default::default(),
             handoffs: Vec::new(),

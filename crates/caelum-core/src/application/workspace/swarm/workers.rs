@@ -179,6 +179,9 @@ impl Workspace {
         if stopped {
             return;
         }
+        if turn == Turn::Running {
+            self.send_notebook_page(lead, slot);
+        }
         if turn == Turn::Complete {
             self.collect_handoffs(lead, slot);
         }
@@ -194,6 +197,14 @@ impl Workspace {
 
     pub fn reconnect_swarm(&mut self, lead: usize) {
         self.reconnect_swarm_on(lead, None);
+        if self
+            .sessions
+            .get(lead)
+            .is_some_and(|s| s.swarm.run.is_some())
+        {
+            self.request_group_report(lead);
+            self.review_settled_swarm(lead);
+        }
         let projects: Vec<_> = self
             .sessions
             .get(lead)
@@ -373,6 +384,13 @@ impl Workspace {
         match &w.state {
             WorkerState::Failed(_) => {
                 let r = self.sessions[lead].run_mut();
+                if let Some(book) = r
+                    .notebook
+                    .as_mut()
+                    .filter(|_| r.workers[slot].role == Role::Explore)
+                {
+                    book.retry(slot, false);
+                }
                 r.workers[slot].state = WorkerState::Queued;
                 r.record(Some(slot), "Retrying worker setup");
                 self.dispatch_swarm(lead);
@@ -407,7 +425,14 @@ impl Workspace {
                 if !sent {
                     return false;
                 }
-                let w = &mut self.sessions[lead].run_mut().workers[slot];
+                let run = self.sessions[lead].run_mut();
+                let w = &mut run.workers[slot];
+                if w.role == Role::Explore {
+                    if let Some(book) = &mut run.notebook {
+                        book.retry(slot, w.attempt() != attempt);
+                        book.seed(slot);
+                    }
+                }
                 if let Some(task) = &mut w.task {
                     task.retry(attempt);
                     w.report.clear();

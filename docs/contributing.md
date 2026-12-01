@@ -83,7 +83,9 @@ This submits model turns and leaves the two VM worktrees available for review.
 
 `nix develop -c python3 scripts/dev/smoke_swarm_pool.py` runs a local lead,
 two independent OpenCode services over OpenSSH, and four model-backed fixture
-workers. It drops the destination link after a handoff is accepted but before
+workers. Two explorers ask and answer a question mid-investigation across runners;
+a writer starts on accepted evidence before the group reports to the lead.
+The fixture drops the destination link after a final handoff is accepted but before
 the board observes the receipt, then verifies both patches and a single delivery.
 To exercise two running Boat machines instead, set `CAELUM_POOL_BOAT_A` and
 `CAELUM_POOL_BOAT_B` to their IDs, `CAELUM_POOL_REMOTE_ROOT` to a dedicated

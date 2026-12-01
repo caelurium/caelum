@@ -298,7 +298,17 @@ fn two_runner_pool_with_local_lead() {
                     assert_eq!(c.contributors, [(2, 1), (3, 1)]);
                     assert!(c.patch.contains("+CHECKED-A") && c.patch.contains("+CHECKED-B"));
                     assert!(c.conflicts.is_empty());
-                    if audited {
+                    if audited && run.explorer_confirmation.is_some() {
+                        if !live {
+                            let reports: Vec<_> = app.sessions[lead]
+                                .conversation
+                                .entries
+                                .iter()
+                                .filter(|entry| entry.text.contains("**Explorer group report**"))
+                                .collect();
+                            assert_eq!(reports.len(), 1);
+                            assert!(reports[0].text.contains("Both explorers verified"));
+                        }
                         break;
                     }
                     if !auditing {

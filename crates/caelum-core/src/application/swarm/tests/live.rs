@@ -190,6 +190,12 @@ fn real_opencode_swarm_with_loopback_models() {
                 Command::Swarm(ref op) => {
                     match **op {
                         Operation::Reconnect { .. } => {}
+                        Operation::GroupReport { .. } => {
+                            assert!(
+                                confirmations.insert(Role::Explore),
+                                "duplicate group report on recovery"
+                            );
+                        }
                         Operation::Confirm { stage, .. } => {
                             assert!(
                                 confirmations.insert(stage),

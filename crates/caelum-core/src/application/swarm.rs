@@ -7,9 +7,12 @@ use std::sync::Arc;
 mod backend;
 mod changes;
 mod lifecycle;
+mod notebook;
 mod pool;
 mod reports;
 mod task;
+pub use notebook::Notebook;
+pub(crate) use notebook::NotebookPage;
 pub use pool::{suggested_vms, Delivery, Handoff, PendingRunner, Runner, MAX_PROVISION_VMS};
 pub use reports::Confirmation;
 pub(crate) use task::assignment_id;
@@ -205,6 +208,8 @@ pub struct Activity {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notebook: Option<Notebook>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub paused_runners: std::collections::BTreeSet<String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -262,9 +267,12 @@ impl Run {
                 .join(", ");
             out.push_str(&format!("Runners: {hosts}\n"));
         }
-        if let Some(note) = self.confirmation_text(Role::Explore) {
-            let snippet: String = note.trim().chars().take(1200).collect();
-            out.push_str(&format!("\nExplorer confirmation:\n{snippet}\n"));
+        if let Some(note) = self
+            .confirmation_text(Role::Explore)
+            .filter(|_| !self.group_needs_report())
+        {
+            let snippet: String = note.trim().chars().take(4000).collect();
+            out.push_str(&format!("\nExplorer findings:\n{snippet}\n"));
         }
         if let Some(note) = self.confirmation_text(Role::Write) {
             let snippet: String = note.trim().chars().take(1200).collect();
@@ -344,6 +352,7 @@ impl Run {
             Phase::Planning | Phase::Verifying { .. } => true,
             Phase::Ready { .. } | Phase::Paused { .. } => {
                 self.workers.iter().any(|w| !w.state.settled())
+                    || self.group_report_due()
                     || self
                         .handoffs
                         .iter()
@@ -492,6 +501,18 @@ pub struct RunnerDiff {
 
 #[derive(Debug, Clone)]
 pub enum Operation {
+    Notebook {
+        child: SessionKey,
+        parent: String,
+        attempt: u32,
+        revision: u64,
+        text: String,
+    },
+    GroupReport {
+        child: SessionKey,
+        parent: String,
+        prompt: String,
+    },
     Verify {
         project: String,
         run: String,
@@ -544,6 +565,7 @@ pub enum Operation {
 
 #[derive(Debug)]
 pub enum Outcome {
+    NotebookSent,
     Verified {
         reader: Model,
         writer: Model,

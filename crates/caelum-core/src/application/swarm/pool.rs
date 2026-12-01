@@ -136,10 +136,22 @@ impl Run {
         let w = &self.workers[slot];
         let mut prompt = w.prompt(&self.goal);
         self.task_prompt(slot, attempt, &mut prompt);
+        if w.role == Role::Explore {
+            if let Some(book) = &self.notebook {
+                book.assignment(&self.workers, slot, attempt, &mut prompt);
+            }
+        }
         if w.role == Role::Write {
-            if let Some(confirmed) = self.confirmation_text(Role::Explore) {
+            if let Some(confirmed) = self
+                .confirmation_text(Role::Explore)
+                .filter(|_| !self.group_needs_report())
+            {
                 let snippet: String = confirmed.trim().chars().take(4_000).collect();
-                prompt.push_str("\n\nOrchestrator-confirmed explorer findings & guidance:\n");
+                prompt.push_str(if self.notebook.is_some() {
+                    "\n\nExplorer group report:\n"
+                } else {
+                    "\n\nOrchestrator-confirmed explorer findings & guidance:\n"
+                });
                 prompt.push_str(&snippet);
             }
             let direct: Vec<_> = self
@@ -178,12 +190,21 @@ impl Run {
             }
         }
         if !self.setup.pool.is_empty() && self.workers.len() > 1 {
-            if w.role == Role::Explore && w.task.is_none() {
+            if self.notebook.is_some() && w.role == Role::Explore {
+                if self.setup.writers == 0 {
+                    return prompt;
+                }
+                prompt.push_str("\n\nFor a writer, put at most one HANDOFF #N: path:line — finding per recipient at the start of your final report. Writers:");
+            } else if w.role == Role::Explore && w.task.is_none() {
                 prompt.push_str("\n\nExplorers run before writers; Caelum passes your final report to the writers before they start editing. Include concrete file/line references and root causes. For findings targeted at a specific teammate, put a line at the start of your final report: HANDOFF #N: finding with file/line and evidence. Other assignments:");
             } else {
                 prompt.push_str("\n\nIf another worker needs one of your findings, put a line at the start of your final report in this format: HANDOFF #N: finding with file/line and relevant evidence. Use a listed worker number. Caelum delivers at most one finding per recipient from you in this run. Report blockers and scope changes to the orchestrator. Other assignments:");
             }
             for (n, peer) in self.workers.iter().enumerate().filter(|(n, _)| *n != slot) {
+                if self.notebook.is_some() && w.role == Role::Explore && peer.role == Role::Explore
+                {
+                    continue;
+                }
                 prompt.push_str(&format!(
                     "\n#{} ({}): {}",
                     n + 1,

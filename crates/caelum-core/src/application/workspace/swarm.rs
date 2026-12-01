@@ -9,6 +9,7 @@ use caelum_protocol::{ProjectInfo, SessionOrigin};
 use std::sync::Arc;
 
 mod lifecycle;
+mod notebook;
 mod pool;
 mod workers;
 
@@ -16,6 +17,8 @@ pub(super) enum Step {
     Lead,
     Plan,
     Confirm(Role),
+    GroupReport(usize, u64),
+    Notebook(crate::application::swarm::NotebookPage),
     Worker(usize),
     Reconnect(usize, u32),
     Review,
@@ -91,6 +94,7 @@ impl Workspace {
                 .collect();
         }
         let mut run = Run {
+            notebook: None,
             paused_runners: Default::default(),
             retired_runners: Default::default(),
             handoffs: Vec::new(),
@@ -144,6 +148,7 @@ impl Workspace {
     }
 
     pub(super) fn dispatch_swarm(&mut self, index: usize) {
+        self.request_group_report(index);
         let s = &self.sessions[index];
         let Some(lead) = s.key() else { return };
         let run = s.swarm.run.as_ref().unwrap();
@@ -384,6 +389,8 @@ impl Workspace {
             return;
         }
         match req.step {
+            Step::Notebook(page) => self.finish_notebook_page(i, page, result),
+            Step::GroupReport(slot, round) => self.finish_group_report(i, slot, round, result),
             Step::Verify(index) => self.finish_runner(i, index, result),
             Step::Handoff(index, lookup) => self.finish_handoff(i, index, lookup, result),
             Step::Reconnect(slot, attempt) => {
@@ -431,6 +438,7 @@ impl Workspace {
                             }
                             let run = self.sessions[i].run_mut();
                             run.title = title;
+                            run.notebook = crate::application::swarm::Notebook::for_plan(&workers);
                             run.workers = workers;
                             if !run.setup.pool.is_empty() {
                                 self.verify_pool(i, base);
@@ -469,6 +477,7 @@ impl Workspace {
                 }
                 let w = &run.workers[slot];
                 let attempt = w.attempt();
+                let role = w.role;
                 let prompt = run.assignment(slot);
                 let expected = run.setup.placement(slot).map(|r| {
                     format!(
@@ -540,16 +549,18 @@ impl Workspace {
                         });
                         if !fresh {
                             self.reconnect_swarm(i);
-                        } else if !self.assign_swarm_worker(
-                            child,
-                            prompt,
-                            self.sessions[i].swarm.run.as_ref().unwrap().workers[slot].role,
-                            attempt,
-                        ) {
+                        } else if !self.assign_swarm_worker(child, prompt, role, attempt) {
                             self.swarm_turn(
                                 child,
                                 Turn::Failed("Worker could not accept its assignment".into()),
                             );
+                        } else if let Some(book) = self.sessions[i]
+                            .run_mut()
+                            .notebook
+                            .as_mut()
+                            .filter(|_| role == Role::Explore)
+                        {
+                            book.seed(slot);
                         }
                     }
                     Err(e) => {

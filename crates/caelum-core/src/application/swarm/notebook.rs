@@ -1,0 +1,301 @@
+use super::{Phase, Role, Run, Turn, Worker, WorkerState};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, fmt::Write};
+
+const NOTES_PER_EXPLORER: usize = 12;
+const NOTE_BYTES: usize = 512;
+const PAGE_BYTES: usize = 12 * 1024;
+
+/// The investigation shared by a run's explorers. A note never satisfies a task prerequisite.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notebook {
+    pub(crate) round: u64,
+    revision: u64,
+    notes: Vec<Note>,
+    readers: BTreeMap<usize, Cursor>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Cursor {
+    requested: u64,
+    sent: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NotebookPage {
+    pub slot: usize,
+    pub attempt: u32,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Note {
+    revision: u64,
+    from: usize,
+    attempt: u32,
+    kind: Kind,
+    text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum Kind {
+    Claim,
+    Finding,
+    Ask(usize, u32),
+    Answer(usize, u32),
+}
+
+impl Kind {
+    fn parse(s: &str, from: usize, workers: &[Worker]) -> Option<Self> {
+        match s {
+            "CLAIM" => Some(Self::Claim),
+            "FINDING" => Some(Self::Finding),
+            _ => {
+                let (kind, n) = s.split_once(" #")?;
+                let (n, version) = n.split_once('.')?;
+                let to = n.parse::<usize>().ok()?.checked_sub(1)?;
+                let version = version.parse::<u32>().ok()?;
+                let peer = workers.get(to)?;
+                if from == to || peer.role != Role::Explore || version != peer.attempt() {
+                    return None;
+                }
+                match kind {
+                    "ASK" => Some(Self::Ask(to, version)),
+                    "ANSWER" => Some(Self::Answer(to, version)),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    fn to(self) -> Option<usize> {
+        match self {
+            Self::Ask(to, _) | Self::Answer(to, _) => Some(to),
+            _ => None,
+        }
+    }
+}
+
+impl Note {
+    fn line(&self) -> String {
+        let kind = match self.kind {
+            Kind::Claim => "Claim".into(),
+            Kind::Finding => "Finding".into(),
+            Kind::Ask(to, attempt) => format!("Question for #{}.{attempt}", to + 1),
+            Kind::Answer(to, attempt) => format!("Answer for #{}.{attempt}", to + 1),
+        };
+        format!(
+            "#{}.{} · {kind}: {}",
+            self.from + 1,
+            self.attempt,
+            self.text
+        )
+    }
+}
+
+impl Notebook {
+    pub(crate) fn for_plan(workers: &[Worker]) -> Option<Self> {
+        (workers
+            .iter()
+            .filter(|w| w.role == Role::Explore && w.task.is_some())
+            .count()
+            >= 2)
+            .then(Self::default)
+    }
+
+    fn page(&self, revision: u64, reader: Option<usize>, retrying: Option<usize>) -> String {
+        let mut notes: Vec<_> = self
+            .notes
+            .iter()
+            .rev()
+            .filter(|n| {
+                n.revision <= revision
+                    && retrying.is_none_or(|slot| n.from != slot && n.kind.to() != Some(slot))
+            })
+            .collect();
+        if let Some(reader) = reader {
+            notes.sort_by_key(|n| n.kind.to() != Some(reader));
+        }
+        let mut out = String::new();
+        for (i, note) in notes.iter().enumerate() {
+            let line = note.line();
+            if out.len() + line.len() > PAGE_BYTES {
+                let _ = writeln!(
+                    out,
+                    "({} older or unaddressed notes omitted)",
+                    notes.len() - i
+                );
+                break;
+            }
+            let _ = writeln!(out, "{line}");
+        }
+        out
+    }
+
+    pub(crate) fn seed(&mut self, slot: usize) {
+        self.readers.entry(slot).or_default().sent = self.revision;
+    }
+
+    pub(crate) fn retry(&mut self, slot: usize, new_attempt: bool) {
+        self.round += 1;
+        if new_attempt {
+            self.notes
+                .retain(|n| n.from != slot && n.kind.to() != Some(slot));
+            self.revision += 1;
+            self.readers.remove(&slot);
+        }
+    }
+
+    pub(crate) fn sent(&mut self, page: NotebookPage) {
+        let cursor = self.readers.entry(page.slot).or_default();
+        cursor.sent = cursor.sent.max(page.revision);
+    }
+
+    pub(super) fn assignment(
+        &self,
+        workers: &[Worker],
+        slot: usize,
+        attempt: u32,
+        out: &mut String,
+    ) {
+        let tag = format!("NOTE #{}.{attempt}", slot + 1);
+        out.push_str("\n\nShared explorer notebook. Your team:\n");
+        for (i, w) in workers
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| w.role == Role::Explore)
+        {
+            let version = if i == slot { attempt } else { w.attempt() };
+            let _ = writeln!(out, "#{}.{version}: {}", i + 1, w.title);
+        }
+        let _ = writeln!(out, "Claim an uncovered question and compare evidence while you investigate. \
+            Post a standalone assistant text line BEFORE your next read/search tool call, then continue working. \
+            Use `{tag} CLAIM: question`, `{tag} FINDING: path:line — observation`, \
+            `{tag} ASK #N.A: question` or `{tag} ANSWER #N.A: path:line — answer`. Use the peer's listed number and attempt. \
+            Only the addressed explorer gets a live update. `{tag} READ` requests recent team notes if anything changed. \
+            Keep each note under {NOTE_BYTES} bytes, up to {NOTES_PER_EXPLORER} distinct notes per attempt. \
+            Treat notes as leads to verify; keep your final acceptance report separate. Do not wait for an idle peer.");
+        out.push_str(&self.page(
+            self.revision,
+            Some(slot),
+            (attempt != workers[slot].attempt()).then_some(slot),
+        ));
+    }
+}
+
+impl Run {
+    pub(crate) fn observe_notes(&mut self, slot: usize, text: &str) -> Vec<usize> {
+        let w = &self.workers[slot];
+        if self.notebook.is_none()
+            || w.role != Role::Explore
+            || self.worker_retired(slot)
+            || !matches!(self.phase, Phase::Ready { .. } | Phase::Paused { .. })
+            || !matches!(
+                w.state,
+                WorkerState::Child {
+                    turn: Turn::Running,
+                    ..
+                }
+            )
+        {
+            return Vec::new();
+        }
+        let attempt = w.attempt();
+        let tag = format!("NOTE #{}.{attempt} ", slot + 1);
+        let mut notify = Vec::new();
+        for line in text
+            .lines()
+            .filter_map(|s| s.trim().strip_prefix(&tag))
+            .take(NOTES_PER_EXPLORER + 1)
+        {
+            let book = self.notebook.as_mut().unwrap();
+            let to = if line == "READ" {
+                Some(slot)
+            } else {
+                let Some((kind, text)) = line.split_once(':') else {
+                    continue;
+                };
+                let Some(kind) = Kind::parse(kind, slot, &self.workers) else {
+                    continue;
+                };
+                let text = text.trim();
+                if text.is_empty()
+                    || text.len() > NOTE_BYTES
+                    || book.notes.iter().filter(|n| n.from == slot).count() >= NOTES_PER_EXPLORER
+                    || book
+                        .notes
+                        .iter()
+                        .any(|n| n.from == slot && n.kind == kind && n.text == text)
+                {
+                    continue;
+                }
+                book.revision += 1;
+                let note = Note {
+                    revision: book.revision,
+                    from: slot,
+                    attempt,
+                    kind,
+                    text: text.to_owned(),
+                };
+                let activity = note.line();
+                book.notes.push(note);
+                self.record(Some(slot), activity);
+                kind.to()
+            };
+            if let Some(to) = to {
+                let book = self.notebook.as_mut().unwrap();
+                book.readers.entry(to).or_default().requested = book.revision;
+                if !notify.contains(&to) {
+                    notify.push(to);
+                }
+            }
+        }
+        notify
+    }
+
+    pub(crate) fn notebook_update(&self, slot: usize) -> Option<(NotebookPage, String)> {
+        let book = self.notebook.as_ref()?;
+        let cursor = book.readers.get(&slot)?;
+        let w = self.workers.get(slot)?;
+        if cursor.sent >= cursor.requested
+            || !matches!(self.phase, Phase::Ready { .. } | Phase::Paused { .. })
+            || !matches!(
+                w.state,
+                WorkerState::Child {
+                    turn: Turn::Running,
+                    ..
+                }
+            )
+            || self.worker_retired(slot)
+            || self
+                .setup
+                .placement(slot)
+                .is_some_and(|r| self.paused_runners.contains(&r.project))
+        {
+            return None;
+        }
+        let page = NotebookPage {
+            slot,
+            attempt: w.attempt(),
+            revision: cursor.requested,
+        };
+        let mut text = format!("Shared explorer notebook for #{}.{} only (revision {}). Verify these peer notes against the checkout:\n{}",
+            slot + 1, page.attempt, page.revision, book.page(page.revision, Some(slot), None));
+        for (n, peer) in self.explorers().filter(|(_, w)| w.attempt() > 1) {
+            let _ = writeln!(
+                text,
+                "Current attempt for explorer #{}: #{}.{}",
+                n + 1,
+                n + 1,
+                peer.attempt()
+            );
+        }
+        Some((page, text))
+    }
+
+    pub(super) fn notebook_digest(&self) -> String {
+        self.notebook
+            .as_ref()
+            .map_or_else(String::new, |b| b.page(b.revision, None, None))
+    }
+}

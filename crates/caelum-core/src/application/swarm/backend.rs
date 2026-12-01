@@ -7,7 +7,9 @@ impl Operation {
     pub(crate) fn owner_mut(&mut self) -> &mut String {
         match self {
             Self::Verify { project, .. } => project,
-            Self::Handoff { child, .. } => &mut child.scope.project,
+            Self::Handoff { child, .. }
+            | Self::Notebook { child, .. }
+            | Self::GroupReport { child, .. } => &mut child.scope.project,
             Self::Plan { lead, .. }
             | Self::Create { lead, .. }
             | Self::Reconnect { lead, .. }
@@ -21,7 +23,11 @@ impl Operation {
         mut map: impl FnMut(&mut String) -> Result<(), String>,
     ) -> Result<(), String> {
         match self {
-            Self::Verify { .. } | Self::Handoff { .. } | Self::Confirm { .. } => {}
+            Self::Verify { .. }
+            | Self::Handoff { .. }
+            | Self::Confirm { .. }
+            | Self::Notebook { .. }
+            | Self::GroupReport { .. } => {}
             Self::Reconnect { child, .. } => map(&mut child.scope.project)?,
             Self::Create {
                 reader, directory, ..
@@ -42,6 +48,26 @@ impl Operation {
     }
     pub(crate) fn execute(&self, rt: &ProviderRuntime) -> Result<Outcome, String> {
         match self {
+            Self::Notebook {
+                child,
+                parent,
+                attempt,
+                revision,
+                text,
+            } => rt
+                .opencode
+                .steer_explorer(child, parent, *attempt, *revision, text)
+                .map(|()| Outcome::NotebookSent)
+                .map_err(|e| e.to_string()),
+            Self::GroupReport {
+                child,
+                parent,
+                prompt,
+            } => rt
+                .opencode
+                .explorer_group_report(child, parent, prompt)
+                .map(|text| Outcome::Confirmation(Role::Explore, text))
+                .map_err(|e| e.to_string()),
             Self::Verify {
                 project,
                 run,

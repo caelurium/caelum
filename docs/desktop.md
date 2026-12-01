@@ -182,15 +182,26 @@ prompt includes that evidence. Unrelated explorers can keep working. An interim
 message, a blocked report or a report from an earlier attempt does not release it.
 Older plans without dependencies keep their explorer-first scheduling.
 
-The lead posts its brief for the writers after reviewing the explorers’ findings,
-then posts its review when the writers finish. Both appear as ordinary replies in
-the [lead’s transcript](design/previews/rune-dark-swarm-orchestrator.png).
+With two or more explorers, the team shares a notebook across checkouts and VMs.
+Explorers can claim a question, post a finding with a `file:line` reference, or
+ask a teammate to check it. For example, explorer #1 can post
+`NOTE #1.1 ASK #2.1: Does the CLI override the default?` while it keeps reading.
+Only #2 gets a live notification; its answer goes back to #1 before either needs
+to finish. Any explorer can read the notebook, and later explorers get it with
+their assignment. Notes do not release writers.
 
-**Activity** records assignments and outcomes; **Handoffs** shows the source,
+When exploration settles, one explorer writes the **Explorer group report** for
+the orchestrator, including confirmed findings, disagreements and coverage gaps.
+This also works for explorer-only runs. If the reporter is unavailable, Caelum
+publishes the saved findings and marks any unchecked assignments. Retrying an
+explorer updates the same report. The group report and the lead’s final writer
+review appear as ordinary replies in the
+[lead’s transcript](design/previews/rune-dark-swarm-orchestrator.png).
+
+**Activity** records assignments, notebook posts and outcomes; **Handoffs** shows the source,
 destination, finding and delivery status.
 A worker can address one finding per peer using `HANDOFF #4: file:line — finding`
-in its final report. Caelum delivers it to that worker's remote inbox. Follow-up
-questions and scope decisions stay with the orchestrator.
+in its final report. Caelum delivers it to that worker's remote inbox.
 **Changes** shows each runner's writer patches and flags overlapping paths
 between runners for integration. No merge is applied to the lead checkout.
 When the run settles, **Send findings to lead** asks for a summary in lead chat.

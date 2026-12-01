@@ -27,6 +27,8 @@ class Model(BaseHTTPRequestHandler):
                 {"title": f"Component {i}", "brief": f"Inspect component {i}.", "acceptance": "Report the README heading or generated guide.", "depends_on": []}
                 for i in range(50)
             ])}
+        if "Write one explorer group report" in prompt:
+            return {"content": "Group findings: the explorers checked the example README."}
         match = re.search(r"Your assignment: Component (\d+)", prompt)
         if not match:
             return {"content": "Example swarm"}
