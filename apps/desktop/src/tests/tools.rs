@@ -119,6 +119,66 @@ fn collapsed_background_commands_keep_running_and_remain_session_local() {
 }
 
 #[test]
+fn multiline_background_command_renders_single_line_without_clipping_card() {
+    let mut rt = design_runtime("shells-many", (800.0, 620.0));
+    let script = concat!(
+        "set -e\n",
+        "repo=example/caelum\n",
+        "run=46673272421\n",
+        "gh run watch \"$run\" --repo \"$repo\" --interval 20 --compact >/dev/null\n",
+        "state=$(gh api \"repos/$repo/actions/runs/$run\" --jq '[.run_attempt, .status] | @tsv')\n",
+        "if [[ \"$state\" == $'1\\tcompleted' ]]; then\n",
+        "  gh run rerun \"$run\" --repo \"$repo\"\n",
+        "  echo 'Requested retry of rust-tests.'\n",
+        "fi\n",
+    );
+    rt.update(|s, _| {
+        let shells = &mut s.live.as_mut().unwrap().app.sessions[0].shells;
+        shells[0].command = script.into();
+        shells[1].command = script.into();
+    });
+    advance(&mut rt, 0.1);
+    let command = element(&rt, "shell-command-shell_fixture");
+    let shown = command.text.as_deref().unwrap_or_default();
+    assert!(
+        !shown.contains('\n'),
+        "expected single-line command: {shown:?}"
+    );
+    assert!(
+        command.rect[3] <= 28.0,
+        "expected single-line header height, got {}",
+        command.rect[3]
+    );
+    let context = element(&rt, "composer-context-0");
+    let card = element(&rt, "background-shells");
+    let summary = element(&rt, "background-shell-summary");
+    assert!(
+        card.rect[1] + card.rect[3] <= context.rect[1] + context.rect[3] + 1.0,
+        "background shells card ({:?}) should not clip past composer context ({:?})",
+        card.rect,
+        context.rect
+    );
+    assert!(
+        summary.rect[1] + summary.rect[3] <= context.rect[1] + context.rect[3] + 1.0,
+        "summary row ({:?}) should remain visible inside composer context ({:?})",
+        summary.rect,
+        context.rect
+    );
+    click(&mut rt, "view-shell-output");
+    let panel_command = element(&rt, "output-shell-command-shell_fixture");
+    let panel_shown = panel_command.text.as_deref().unwrap_or_default();
+    assert!(
+        !panel_shown.contains('\n'),
+        "expected single-line panel command: {panel_shown:?}"
+    );
+    assert!(
+        panel_command.rect[3] <= 28.0,
+        "expected single-line panel header height, got {}",
+        panel_command.rect[3]
+    );
+}
+
+#[test]
 fn tool_patches_share_the_source_renderer_for_fragments_and_multiple_files() {
     let files = crate::code_view::tool_files("file.rs", "@@ -1 +1 @@\n-old();\n+new();");
     assert_eq!(files.len(), 1);
