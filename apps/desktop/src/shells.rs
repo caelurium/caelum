@@ -7,7 +7,7 @@ use crate::{
 };
 use caelum_core::application::{
     Scope, Task, Workspace as Application,
-    presentation::{duration, now},
+    presentation::{duration, excerpt, now},
 };
 use caelum_protocol::OpenCodeBackgroundShell;
 use rune::{El, col, row, text};
@@ -134,13 +134,14 @@ fn header(
         .gap(8.0)
         .child(rune::icon(&ui::TERMINAL, 14.0).color(k.c.icon_muted))
         .child(
-            text(&shell.command)
+            text(excerpt(&shell.command))
                 .font(k.ty.mono)
                 .color(k.c.text_base)
                 .truncate()
                 .min_w(0.0)
                 .grow(1.0)
-                .help(&shell.command),
+                .help(&shell.command)
+                .key(format!("{prefix}shell-command-{}", shell.id)),
         )
         .child(status)
         .children(running.then(|| ui::caption(duration(now().saturating_sub(shell.started_at)), k)))
@@ -301,7 +302,7 @@ pub fn view(s: &Workspace, k: &Kit, index: usize) -> El {
                 .error(&task(&session.scope.project, remote, &shell.id, stop))
         {
             body = body.child(
-                ui::caption(error, k)
+                ui::caption(excerpt(error), k)
                     .truncate()
                     .color(k.c.danger.fg)
                     .help(error),
@@ -327,8 +328,9 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         for command in &panel.commands {
             let id = command.id.clone();
             list = list.child(
-                ui::choice(&command.command, "", panel.selected == id, k).on_press(
-                    move |s: &mut Workspace| {
+                ui::choice(&excerpt(&command.command), "", panel.selected == id, k)
+                    .help(&command.command)
+                    .on_press(move |s: &mut Workspace| {
                         let l = live_mut(s);
                         let panel = l.shell_panel.as_mut().unwrap();
                         panel.selected.clone_from(&id);
@@ -340,8 +342,7 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
                             l.app
                                 .task(task(&panel.scope.project, &panel.remote, &id, false));
                         }
-                    },
-                ),
+                    }),
             );
         }
         body = body.child(
