@@ -21,7 +21,7 @@ make app                          # Build the native macOS bundle or Linux AppIm
 make cli                          # Build the standalone CLI
 make cli-run PROJECT=.            # Open a project in the installed app
 make previews                     # Capture offline native reference scenes
-make check                        # Formatting, lint, Rust and Python tests
+make check                        # Structure, formatting, lint, Rust and Python tests
 ```
 
 Use `cargo run --locked -p caelum-desktop -- --design-fixture` for an offline UI,

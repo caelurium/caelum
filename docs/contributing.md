@@ -17,7 +17,9 @@ Rust file; 1,500 is the hard cap. Test files and inline test modules have a
 `#[cfg(test)]` items from production counts and measures tests separately. Folder
 checks encourage capability modules: related prefixed siblings belong together,
 and folders warn above 40 source files and fail above 60. Test folders and
-standalone program directories are excluded.
+standalone program directories are excluded. The checker is pinned to a revision
+and downloaded into the user cache on first use; it needs Python 3.11+ and Git,
+not Nix.
 
 Existing oversized files have explicit ceilings in
 `scripts/structure/exceptions.txt`. New exceptions and increases fail against
@@ -35,6 +37,7 @@ make structure
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace -- --test-threads=4
+python3 -m unittest discover -s scripts/structure -p 'test_*.py'
 python3 -m unittest discover -s scripts/release -p 'test_*.py'
 python3 -m unittest discover -s scripts/profile -p 'test_*.py'
 python3 -m unittest discover -s scripts/dev -p 'test_*.py'
