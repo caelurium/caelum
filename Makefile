@@ -36,9 +36,10 @@ format:
 lint:
 	cargo clippy --locked $(PACKAGES) --all-targets -- -D warnings
 structure:
-	nix run github:caelurium/rust-structure/v1.0.0 -- --root . --base HEAD --config .github/rust-structure.json $(STRUCTURE_ARGS)
+	python3 scripts/structure/run.py --root . --base HEAD --config .github/rust-structure.json $(STRUCTURE_ARGS)
 test:
 	$(TEST_SESSION) cargo test --locked $(PACKAGES) -- --test-threads=4
+	python3 -m unittest discover -s scripts/structure -p 'test_*.py'
 	python3 -m unittest discover -s scripts/release -p 'test_*.py'
 	python3 -m unittest discover -s scripts/profile -p 'test_*.py'
 	python3 -m unittest discover -s scripts/dev -p 'test_*.py'
