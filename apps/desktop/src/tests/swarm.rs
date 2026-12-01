@@ -211,6 +211,7 @@ fn swarm_can_be_launched_from_sidebar_even_from_a_codex_session() {
             .provider,
         caelum_core::application::Provider::Codex
     );
+    assert!(rt.find("open-swarm").is_none());
     click(&mut rt, "new-swarm");
     let l = live(&rt.state);
     assert_eq!(l.panels.screen, Screen::Swarm);

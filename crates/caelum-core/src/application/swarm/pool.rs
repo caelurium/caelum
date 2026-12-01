@@ -171,37 +171,60 @@ pub(super) fn verify(
         .get(index)
         .ok_or("Runner is no longer selected.")?;
     let git = |args: &[&str]| super::changes::read(Some(vm), project, args);
-    let head = git(&["rev-parse", "--verify", "HEAD^{commit}"])?;
     let origin = git(&["remote", "get-url", "origin"])?;
-    if !crate::remote::github_slug(&origin).is_some_and(|s| s.eq_ignore_ascii_case(&r.repository))
-        || head != base
-    {
-        return Err(format!(
-            "{} is not at the orchestrator’s pinned commit.",
-            r.name
-        ));
+    if !crate::remote::github_slug(&origin).is_some_and(|s| s.eq_ignore_ascii_case(&r.repository)) {
+        return Err("origin does not match the project repository.".into());
     }
     let refs = git(&["ls-remote", "origin", "HEAD", "refs/heads/*", "refs/tags/*"])?;
     let refs: std::collections::BTreeMap<_, _> = refs
         .lines()
         .filter_map(|l| l.split_once('\t').map(|(sha, r)| (r, sha)))
         .collect();
-    if !refs.values().any(|&sha| sha == base) {
-        let tracking = git(&[
+    let mut published = false;
+    if let Some((ref_name, _)) = refs.iter().find(|(_, &sha)| sha == base) {
+        if git(&["cat-file", "-e", base]).is_err() {
+            let _ = git(&[
+                "fetch",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--refmap=",
+                "origin",
+                ref_name,
+            ]);
+        }
+        published = git(&["cat-file", "-e", base]).is_ok();
+    }
+    if !published {
+        if git(&["cat-file", "-e", base]).is_err() {
+            let _ = git(&[
+                "fetch",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "origin",
+                base,
+            ]);
+        }
+        let mut candidates = vec!["HEAD".to_owned()];
+        if let Ok(tracking) = git(&[
             "for-each-ref",
             "--contains",
             base,
             "--format=%(refname:strip=3)",
             "refs/remotes/origin",
-        ])?;
-        let mut candidates = vec!["HEAD".to_owned()];
-        candidates.extend(
-            tracking
-                .lines()
-                .filter(|r| *r != "HEAD")
-                .map(|r| format!("refs/heads/{r}")),
-        );
-        let published = candidates.iter().any(|r| {
+        ]) {
+            candidates.extend(
+                tracking
+                    .lines()
+                    .filter(|r| *r != "HEAD")
+                    .map(|r| format!("refs/heads/{r}")),
+            );
+        }
+        for ref_name in refs.keys() {
+            if ref_name.starts_with("refs/heads/") && !candidates.iter().any(|c| c == ref_name) {
+                candidates.push((*ref_name).to_owned());
+            }
+        }
+        published = candidates.iter().any(|r| {
             let Some(&tip) = refs.get(r.as_str()) else {
                 return false;
             };
@@ -223,8 +246,25 @@ pub(super) fn verify(
             }
             git(&["merge-base", "--is-ancestor", base, tip]).is_ok()
         });
-        if !published {
-            return Err("The pinned commit is not verifiable on origin. Publish its branch before launching.".into());
+    }
+    if !published {
+        return Err(
+            "The orchestrator’s current commit is not on origin. Push your branch before launching."
+                .into(),
+        );
+    }
+    let head = git(&["rev-parse", "--verify", "HEAD^{commit}"])?;
+    if head != base {
+        if !git(&["status", "--porcelain"])?.trim().is_empty() {
+            return Err(
+                "has uncommitted changes and cannot switch to the orchestrator’s pinned commit."
+                    .into(),
+            );
+        }
+        git(&["checkout", "--detach", base])?;
+        let synced = git(&["rev-parse", "--verify", "HEAD^{commit}"])?;
+        if synced != base {
+            return Err("is not at the orchestrator’s pinned commit.".into());
         }
     }
     let mut parent = r.parent(run);

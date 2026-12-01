@@ -194,4 +194,8 @@ fn provision_swarm_runners_creates_opencode_runners_without_leaving_session() {
     let pending = app.provisioning_swarm_runners(0);
     assert_eq!(pending.len(), 2);
     assert!(matches!(app.remote.picker, Some(Picker::Ready(_))));
+    assert!(!app
+        .sidebar_sessions(None, "", false)
+        .iter()
+        .any(|row| matches!(row, crate::application::FeedSession::Vm { .. })));
 }

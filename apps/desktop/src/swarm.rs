@@ -253,37 +253,19 @@ pub fn trigger(s: &Workspace, i: usize, k: &Kit) -> Option<El> {
         return None;
     }
     let parent = l.app.swarm_lead(i).map(|(p, _)| p);
-    let opencode_available = caelum_core::application::Scope {
-        project: session.scope.project.clone(),
-        provider: Provider::OpenCode,
-    }
-    .provider_available();
-    if parent.is_none() && session.swarm.run.is_none() && !opencode_available {
+    if parent.is_none() && session.swarm.run.is_none() {
         return None;
     }
     let label = if parent.is_some() {
         "Back to swarm"
-    } else if session.swarm.run.is_some() {
-        "Swarm"
     } else {
-        "Start swarm"
+        "Swarm"
     };
-    let project = session.scope.project.clone();
-    let open_existing = parent.is_some() || session.swarm.run.is_some();
-    let reuse_current = session.scope.provider == Provider::OpenCode && l.app.can_start_swarm(i);
     Some(
         ui::Button::new(label)
             .icon(&MARK)
             .variant(ButtonVariant::GhostMuted)
-            .on_press(move |s: &mut Workspace| {
-                if open_existing {
-                    open(s, parent.unwrap_or(i));
-                } else if reuse_current {
-                    open(s, i);
-                } else {
-                    launch_for(s, Some(project.clone()), None);
-                }
-            })
+            .on_press(move |s: &mut Workspace| open(s, parent.unwrap_or(i)))
             .build(k)
             .h(26.0)
             .px(7.0)

@@ -101,11 +101,12 @@ impl Workspace {
             for t in c.threads() {
                 if t.is_blank()
                     && t.local_id.is_none()
-                    && self.sessions.iter().any(|s| {
-                        !s.forgotten()
-                            && crate::remote::native::checkout_id(&s.scope.project)
-                                == Some(id.as_str())
-                    })
+                    && (c.opencode_runner
+                        || self.sessions.iter().any(|s| {
+                            !s.forgotten()
+                                && crate::remote::native::checkout_id(&s.scope.project)
+                                    == Some(id.as_str())
+                        }))
                 {
                     continue;
                 }
@@ -178,11 +179,12 @@ impl Workspace {
                     }
                     if t.is_blank()
                         && t.local_id.is_none()
-                        && self.sessions.iter().any(|s| {
-                            !s.forgotten()
-                                && crate::remote::native::checkout_id(&s.scope.project)
-                                    == Some(id.as_str())
-                        })
+                        && (c.opencode_runner
+                            || self.sessions.iter().any(|s| {
+                                !s.forgotten()
+                                    && crate::remote::native::checkout_id(&s.scope.project)
+                                        == Some(id.as_str())
+                            }))
                     {
                         continue;
                     }
