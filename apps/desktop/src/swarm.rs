@@ -411,7 +411,13 @@ pub fn view(s: &Workspace, k: &Kit, width: f32, layers: &mut Vec<El>) -> El {
         } else {
             board::view(s, i, width, k)
         })
-        .children(
-            (!l.swarm.creating).then(|| crate::live::composer(s, k, 0.0, width > 760.0, layers)),
-        )
+        .children((!l.swarm.creating).then(|| {
+            col().w_full().items_center().child(crate::live::composer(
+                s,
+                k,
+                0.0,
+                width > 760.0,
+                layers,
+            ))
+        }))
 }

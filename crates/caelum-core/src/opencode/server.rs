@@ -411,6 +411,17 @@ impl OpenCodeServer {
         query: &[(&str, String)],
         body: Option<Value>,
     ) -> Result<Value, OpenCodeError> {
+        self.request_json_with_timeout(method, path, query, body, REQUEST_TIMEOUT)
+    }
+
+    pub(super) fn request_json_with_timeout(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<Value>,
+        timeout: Duration,
+    ) -> Result<Value, OpenCodeError> {
         if self.attachment.as_ref().is_some_and(|live| {
             !live.load(Ordering::Acquire) || !self.alive.load(Ordering::Acquire)
         }) {
@@ -418,7 +429,9 @@ impl OpenCodeServer {
         }
         let trace = crate::diagnostics::http(&method, path);
         let url = api_url(&self.base_url, path, query)?;
-        let mut request = self.authenticate(self.client.request(method, url));
+        let mut request = self
+            .authenticate(self.event_client.request(method, url))
+            .timeout(timeout);
         if let Some(body) = body {
             request = request.json(&body);
         }

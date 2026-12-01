@@ -1,7 +1,9 @@
 use super::{OpenCodeError, OpenCodeProvider};
 use reqwest::Method;
 use serde_json::json;
-use std::path::Path;
+use std::{path::Path, time::Duration};
+
+const GENERATE_TIMEOUT: Duration = Duration::from_secs(300);
 
 impl OpenCodeProvider {
     /// Generate transient text without enqueueing a turn or changing session settings.
@@ -19,11 +21,12 @@ impl OpenCodeProvider {
         let project = self.project(project_path)?;
         let server = self.server(&project)?;
         self.session_metadata(&server, &project, session_id)?;
-        let response = server.request_json(
+        let response = server.request_json_with_timeout(
             Method::POST,
             &format!("/api/session/{session_id}/generate"),
             &[],
             Some(json!({ "prompt": prompt })),
+            GENERATE_TIMEOUT,
         )?;
         response["data"]["text"]
             .as_str()
