@@ -194,13 +194,8 @@ fn harness(selected: VmProvider, runners: bool, k: &Kit) -> El {
         .into_iter()
         .chain(runners.then_some(VmProvider::OpenCode))
     {
-        let label = if provider == VmProvider::OpenCode {
-            "OpenCode runner"
-        } else {
-            provider.name()
-        };
         choices = choices.child(
-            ui::segment(label, selected == provider, k)
+            ui::segment(provider.name(), selected == provider, k)
                 .role("radio")
                 .checked(selected == provider)
                 .key(format!("vm-harness-{}", provider.as_str()))

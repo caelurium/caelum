@@ -51,7 +51,7 @@ it at its saved path so the same sessions and files are reopened.
 
 ## Prepare an OpenCode runner
 
-Choose **OpenCode runner** in **Create VM** to prepare a machine for OpenCode.
+Choose **OpenCode** in **Create VM** to prepare a machine for OpenCode.
 After Boat prepares the checkout, Caelum connects with pinned-host-key SSH
 and checks the running service. It verifies the service PID and version, reads
 the session list, and checks the API for child sessions, permissions, moves,
