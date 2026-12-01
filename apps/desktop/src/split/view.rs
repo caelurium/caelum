@@ -519,9 +519,14 @@ fn secondary_pane(
 ) -> El {
     let (sec_heading, can_swap) = secondary_title(s, k, &secondary);
     let content = match secondary {
-        SecondaryPane::Session(index) => {
-            crate::live::transcript_for(s, k, index, reduced, padding, true)
-        }
+        SecondaryPane::Session(index) => crate::live::transcript_for(
+            s,
+            k,
+            index,
+            reduced,
+            padding,
+            crate::live::TranscriptPane::Split,
+        ),
         SecondaryPane::Review(_, _) => crate::panels::view(s, k, layers),
         SecondaryPane::Overview => crate::overview::view(s, k, layers),
     };

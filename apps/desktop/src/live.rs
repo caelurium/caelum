@@ -29,8 +29,9 @@ pub use runtime::setup;
 pub use sidebar::on_key as sidebar_key;
 pub(crate) use sidebar::select as select_session;
 pub use sidebar::sidebar;
+pub(crate) use transcript::TranscriptPane;
 pub use transcript::transcript;
-pub use transcript::transcript_for;
+pub(crate) use transcript::transcript_for;
 
 use std::{cell::Cell, collections::HashSet};
 
@@ -441,17 +442,18 @@ impl Live {
             self.drafts[index].clear();
             self.commands.previous_drafts[index].clear();
             self.drafts[index].focused = true;
-            crate::swarm::on_send(self, index);
-            let is_split = self.split.is_visible(self.window_width.get())
+            let pane = if crate::swarm::on_send(self, index) {
+                TranscriptPane::Orchestrator(None)
+            } else if self.split.is_visible(self.window_width.get())
                 && self.split.visible_secondary()
                     == Some(&crate::split::SecondaryPane::Session(index))
-                && self.app.selected != Some(index);
-            let key = if is_split {
-                format!("split-transcript-{index}")
+                && self.app.selected != Some(index)
+            {
+                TranscriptPane::Split
             } else {
-                format!("live-transcript-{index}")
+                TranscriptPane::Main
             };
-            tx.scroll_to_bottom(key);
+            tx.scroll_to_bottom(pane.scroll_key(index));
         }
     }
 

@@ -750,7 +750,7 @@ fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if s.live.is_some()
         && (questions::on_key(s, ev, tx)
-            || swarm::on_key(s, ev)
+            || swarm::on_key(s, ev, tx)
             || overview::on_key(s, ev, tx)
             || split::on_key(s, ev, tx)
             || live::sidebar_key(s, ev, tx)

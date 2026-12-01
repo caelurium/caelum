@@ -1,3 +1,7 @@
+mod pane;
+
+pub(crate) use pane::TranscriptPane;
+
 use std::{
     collections::{HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -6,7 +10,7 @@ use std::{
 
 use caelum_core::application::EntryKind;
 use rune::{El, ScrollSpec, TextEdit, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, Markdown, glyphs};
+use rune_kit::{ButtonVariant, Kit, Markdown, ScrollBar, glyphs};
 
 use crate::ui::Button;
 use crate::{Workspace, quiet_button, theme, ui};
@@ -48,16 +52,16 @@ pub fn transcript(s: &Workspace, k: &Kit, reduced: bool, padding: f32, layers: &
             .grow(1.0);
     };
     crate::panels::turn_latency_popover(s, k, layers);
-    transcript_for(s, k, index, reduced, padding, false)
+    transcript_for(s, k, index, reduced, padding, TranscriptPane::Main)
 }
 
-pub fn transcript_for(
+pub(crate) fn transcript_for(
     s: &Workspace,
     k: &Kit,
     index: usize,
     reduced: bool,
     padding: f32,
-    split: bool,
+    pane: TranscriptPane,
 ) -> El {
     let live = live(s);
     if index >= live.app.sessions.len() {
@@ -67,10 +71,13 @@ pub fn transcript_for(
             k,
         );
     }
-    let prefix = if split { "split" } else { "live" };
+    let split = pane != TranscriptPane::Main;
+    let prefix = pane.prefix();
     let peaceful = live.app.preferences.peaceful_mode;
-    let clearance = transcript_clearance(live);
+    let clearance = pane.clearance(live);
+    let report = pane.report(live, index);
     let mut version = DefaultHasher::new();
+    pane.hash(&mut version);
     index.hash(&mut version);
     peaceful.hash(&mut version);
     (clearance.round() as u32).hash(&mut version);
@@ -94,27 +101,33 @@ pub fn transcript_for(
     let count = visible.len();
     let keys = visible.clone();
     let rows = visible.clone();
-    let reading = (!split).then(|| live.reading[index].position.clone());
+    let reading = match pane {
+        TranscriptPane::Main => Some(live.reading[index].position.clone()),
+        TranscriptPane::Orchestrator(None) => Some(live.swarm.chat_reading.position.clone()),
+        _ => None,
+    };
     let kit = k.clone();
     let mut container = col()
-        .key(format!("{prefix}-transcript-{index}"))
+        .key(pane.scroll_key(index))
         .role("region")
-        .label(if split {
-            "Split conversation"
-        } else {
-            "Conversation"
+        .label(match pane {
+            TranscriptPane::Main => "Conversation",
+            TranscriptPane::Split => "Split conversation",
+            TranscriptPane::Orchestrator(_) => "Orchestrator conversation",
         })
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .items_center()
-        .scroll(ScrollSpec { stick_bottom: true });
+        .scroll(ScrollSpec {
+            stick_bottom: report.is_none(),
+        });
     if let Some(reading) = reading {
         container = container.on_scroll_offset(move |position| reading.set(position));
     }
     let container = container.child(
         col()
-            .key(format!("{prefix}-rows-{index}"))
+            .key(pane.rows_key(index))
             .w_full()
             .max_w(840.0)
             .growth(rune::GrowthSpec::default())
@@ -123,7 +136,7 @@ pub fn transcript_for(
                 130.0,
                 move |s: &Workspace, row| {
                     if row == 0 {
-                        return format!("{prefix}-header-{index}").into();
+                        return pane.header_key(index).into();
                     }
                     let session = &crate::live::live(s).app.sessions[index];
                     match session
@@ -144,7 +157,7 @@ pub fn transcript_for(
                         &kit,
                         reduced,
                         padding,
-                        prefix,
+                        pane,
                         index,
                         if row == 0 {
                             0
@@ -191,6 +204,11 @@ pub fn transcript_for(
                 requested
             }),
     );
+    let container = if matches!(pane, TranscriptPane::Orchestrator(_)) {
+        container.scroll_bar(k)
+    } else {
+        container
+    };
     if let Some(rail) = crate::panels::task_rail(s, k, index, padding, split) {
         col()
             .w_full()
@@ -208,7 +226,7 @@ pub(super) fn timeline_row(
     k: &Kit,
     reduced: bool,
     padding: f32,
-    prefix: &str,
+    pane: TranscriptPane,
     index: usize,
     row_index: usize,
 ) -> El {
@@ -216,6 +234,18 @@ pub(super) fn timeline_row(
     let mut content = col().w_full().px(padding).py(12.0).gap(16.0);
     let session = &live.app.sessions[index];
     if row_index == 0 {
+        let report = pane.report(live, index);
+        if let Some(markdown) = report {
+            content = content.child(
+                Markdown::new(markdown)
+                    .selectable(true)
+                    .on_link_tx(move |s: &mut Workspace, url, tx| {
+                        crate::panels::open_link(s, index, url, tx)
+                    })
+                    .render(&theme::markdown(k))
+                    .key("swarm-report-content"),
+            );
+        }
         content = content.children(crate::subagents::parent(s, k, index));
         if let Some(error) = &live.app.error {
             content = content.child(text(error).font(k.ty.ui).color(k.c.text_accent).wrap());
@@ -248,11 +278,13 @@ pub(super) fn timeline_row(
             && !session.loading()
             && !needs_input
         {
-            content = content.child(ui::empty(
-                "A little room to think",
-                "Ask a question, describe a change, or @mention a file.",
-                k,
-            ));
+            if report.is_none() {
+                content = content.child(ui::empty(
+                    "A little room to think",
+                    "Ask a question, describe a change, or @mention a file.",
+                    k,
+                ));
+            }
             if let Some(error) = live.app.notices.get(&session.scope) {
                 let scope = session.scope.clone();
                 content = content.child(
@@ -295,7 +327,7 @@ pub(super) fn timeline_row(
             EntryKind::User => {
                 let (_, files) = caelum_core::application::split_context(&entry.text);
                 let message = caelum_core::application::presentation::entry_text(entry);
-                let pane_width = rune::memo::window_layout(&format!("{prefix}-transcript-{index}"))
+                let pane_width = rune::memo::window_layout(&pane.scroll_key(index))
                     .or_else(|| rune::memo::window_layout("main-pane"))
                     .map(|r| r[2]);
                 let mut bubble = ui::user_bubble_in(
@@ -709,15 +741,7 @@ pub(super) fn timeline_row(
                 .child(super::approval_rules::actions(live, prompt, k)),
         );
     }
-    content.pb(12.0 + transcript_clearance(live))
-}
-
-fn transcript_clearance(l: &super::Live) -> f32 {
-    if crate::split::stacked_composer(l) {
-        0.
-    } else {
-        crate::composer::clearance()
-    }
+    content.pb(12.0 + pane.clearance(live))
 }
 
 fn dismissible_notice(

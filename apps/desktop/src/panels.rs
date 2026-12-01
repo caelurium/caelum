@@ -62,7 +62,6 @@ pub enum Screen {
     Home,
     Overview,
     Swarm,
-    SwarmReport,
     #[default]
     Conversation,
     Files,

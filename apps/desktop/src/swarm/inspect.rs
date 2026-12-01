@@ -159,7 +159,14 @@ pub(super) fn view(s: &Workspace, i: usize, slot: usize, k: &Kit) -> El {
         .gap(8.0)
         .child(header)
         .child(ui::divider(k))
-        .child(crate::live::transcript_for(s, k, c, true, 4.0, true));
+        .child(crate::live::transcript_for(
+            s,
+            k,
+            c,
+            true,
+            4.0,
+            crate::live::TranscriptPane::Split,
+        ));
     let approvals: Vec<_> = l
         .app
         .approvals

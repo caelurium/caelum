@@ -62,7 +62,7 @@ fn swarm_worker_inspection_keeps_the_orchestrator_as_the_chat_recipient() {
 }
 
 #[test]
-fn long_orchestrator_reports_scroll_to_the_last_line_without_displacing_chat() {
+fn orchestrator_reports_expand_inline_and_scroll_clear_of_the_composer() {
     use std::sync::Arc;
 
     let mut rt = live_runtime_size((800.0, 620.0));
@@ -80,7 +80,7 @@ fn long_orchestrator_reports_scroll_to_the_last_line_without_displacing_chat() {
     advance(&mut rt, 0.2);
     click(&mut rt, "swarm-tab-Orchestrator");
     assert!(rt.find("swarm-writer-review").is_none());
-    let transcript = element(&rt, "split-transcript-0").rect;
+    let transcript = element(&rt, "orchestrator-transcript-0").rect;
     let composer = element(&rt, "composer-overlay").rect;
     assert!(
         transcript[1] + 80.0 < composer[1],
@@ -88,24 +88,32 @@ fn long_orchestrator_reports_scroll_to_the_last_line_without_displacing_chat() {
     );
 
     click(&mut rt, "swarm-writer-brief");
-    assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::SwarmReport));
+    assert!(live(&rt.state).panels.overlay().is_none());
+    assert!(
+        element(&rt, "swarm-report-content")
+            .path
+            .contains("orchestrator-transcript-0")
+    );
     let report_text = |rt: &Runtime<Workspace>, text: &str| {
         rt.elements().into_iter().find(|e| {
-            !e.exiting && e.path.contains("swarm-report-scroll") && e.text.as_deref() == Some(text)
+            !e.exiting && e.path.contains("swarm-report-content") && e.text.as_deref() == Some(text)
         })
     };
     assert!(report_text(&rt, "Explorer findings").unwrap().visible[3] > 0.0);
-    assert_eq!(rt.scroll_at_bottom("swarm-report-scroll"), Some(false));
-    let (x, y) = rt.find("swarm-report-scroll").unwrap();
-    rt.wheel(x, y, -10000.0);
+    assert_eq!(
+        rt.scroll_at_bottom("orchestrator-transcript-0"),
+        Some(false)
+    );
+    rt.wheel(transcript[0] + 40.0, transcript[1] + 25.0, -10000.0);
     advance(&mut rt, 0.3);
-    assert_eq!(rt.scroll_at_bottom("swarm-report-scroll"), Some(true));
+    assert_eq!(rt.scroll_at_bottom("orchestrator-transcript-0"), Some(true));
     let last = report_text(&rt, "Verify the migration last.").unwrap();
     assert!(last.visible[3] >= last.rect[3] - 1.0);
+    assert!(last.rect[1] + last.rect[3] <= composer[1]);
 
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.2);
-    assert!(live(&rt.state).panels.overlay().is_none());
+    assert!(rt.find("swarm-report-content").is_none());
     assert!(rt.find("swarm-orchestrator").is_some());
     assert_eq!(
         live(&rt.state).drafts[0].text,
@@ -118,7 +126,56 @@ fn long_orchestrator_reports_scroll_to_the_last_line_without_displacing_chat() {
     });
     advance(&mut rt, 0.1);
     click(&mut rt, "swarm-writer-review");
-    assert!(report_text(&rt, "Both checks passed.").unwrap().visible[3] > 0.0);
+    let review = report_text(&rt, "Both checks passed.").unwrap();
+    assert!(review.visible[3] > 0.0, "{review:?} in {transcript:?}");
+    click(&mut rt, "swarm-writer-review");
+    assert!(rt.find("swarm-report-content").is_none());
+    click(&mut rt, "swarm-writer-brief");
+    click(&mut rt, "send");
+    advance(&mut rt, 0.5);
+    assert!(rt.find("swarm-report-content").is_none());
+    assert_eq!(rt.scroll_at_bottom("orchestrator-transcript-0"), Some(true));
+    assert!(
+        crate::live::live_mut(&mut rt.state)
+            .app
+            .commands()
+            .iter()
+            .any(|(_, cmd)| matches!(
+                cmd, caelum_core::application::Command::Send(key, text, ..)
+                if key.id == "ses_swarm_lead" && text.contains("Which change should land first?")
+            ))
+    );
+}
+
+#[test]
+fn switching_then_collapsing_reports_returns_to_the_chat_reading_position() {
+    use caelum_core::application::{Entry, EntryKind};
+
+    let mut rt = live_runtime_size((800.0, 620.0));
+    rt.update(|s, _| {
+        swarm::scene(s, Scene::Orchestrator);
+        let entries = &mut crate::live::live_mut(s).app.sessions[0]
+            .conversation
+            .entries;
+        entries.extend((0..80).map(|n| {
+            Entry::new(
+                format!("reply-{n}"),
+                EntryKind::Assistant,
+                format!("Result {n}"),
+                true,
+            )
+        }));
+    });
+    advance(&mut rt, 0.2);
+    rt.update(|_, tx| tx.scroll_key_to("orchestrator-entry-0-reply-42", -34.0));
+    advance(&mut rt, 0.2);
+    let before = element(&rt, "live-entry-0-reply-42").rect[1];
+    click(&mut rt, "swarm-writer-brief");
+    click(&mut rt, "swarm-writer-review");
+    assert!(rt.find("swarm-report-content").is_some());
+    click(&mut rt, "swarm-writer-review");
+    let after = element(&rt, "live-entry-0-reply-42").rect[1];
+    assert!((after - before).abs() < 1.0, "{before} -> {after}");
 }
 
 #[test]

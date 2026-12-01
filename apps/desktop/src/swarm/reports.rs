@@ -1,40 +1,44 @@
-use super::{Workspace, live_mut};
-use crate::{theme, ui};
+use super::{Tab, Workspace, live_mut};
+use crate::{live::TranscriptPane, ui};
 use caelum_core::application::swarm::{Role, Run};
-use rune::{El, ScrollSpec, col, row};
-use rune_kit::{Kit, Markdown, ScrollBar};
+use rune::{El, ScrollPos, Tx, col, row, text};
+use rune_kit::Kit;
+use std::{cell::Cell, rc::Rc};
 
-pub(crate) struct Report {
-    title: &'static str,
-    description: &'static str,
-    text: String,
+#[derive(Default)]
+pub(crate) struct ChatReading {
+    pub(crate) position: Rc<Cell<ScrollPos>>,
+    anchor: Option<(String, f32)>,
 }
 
-impl Report {
-    pub(crate) fn reader(&self, k: &Kit) -> (&str, &str, El) {
-        let body = col()
-            .key("swarm-report-scroll")
-            .role("region")
-            .label(self.title)
-            .w_full()
-            .shrink()
-            .min_h(0.0)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(
-                Markdown::new(&self.text)
-                    .selectable(true)
-                    .render(&theme::markdown(k))
-                    .w_full()
-                    .pr(12.0),
-            )
-            .scroll_bar(k);
-        (self.title, self.description, body)
+fn park_chat(s: &mut Workspace, lead: usize, viewport: Option<[f32; 4]>, tx: &mut Tx) {
+    let reading = &mut live_mut(s).swarm.chat_reading;
+    reading.anchor = None;
+    let position = reading.position.get();
+    if position.offset[1] >= position.max[1] - 1.0 {
+        return;
     }
+    let Some([left, top, width, _]) = viewport else {
+        return;
+    };
+    let stack = TranscriptPane::Orchestrator(None).rows_key(lead);
+    tx.element_at_in(
+        stack.clone(),
+        left + width / 2.0,
+        top + 1.0,
+        move |s: &mut Workspace, hit, _| {
+            let l = live_mut(s);
+            if l.swarm.owner == Some(lead)
+                && let Some(hit) = hit
+                && let Some((_, row_path)) = hit.path().split_once(&format!("/{stack}/"))
+            {
+                l.swarm.chat_reading.anchor = Some((row_path.to_owned(), hit.rect()[1] - top));
+            }
+        },
+    );
 }
 
-fn note(run: &Run, stage: Role) -> Option<&str> {
+pub(crate) fn report(run: &Run, stage: Role) -> Option<&str> {
     match stage {
         Role::Explore => &run.explorer_confirmation,
         Role::Write => &run.writer_confirmation,
@@ -44,48 +48,77 @@ fn note(run: &Run, stage: Role) -> Option<&str> {
     .filter(|body| !body.is_empty())
 }
 
-pub(super) fn orchestrator(s: &Workspace, lead: usize, run: &Run, k: &Kit) -> El {
-    let mut links = Vec::new();
-    for (stage, key, title, description) in [
-        (
-            Role::Explore,
-            "swarm-writer-brief",
-            "Brief for writers",
-            "The orchestrator uses the explorers’ findings to tell the writers what to work on.",
-        ),
-        (
-            Role::Write,
-            "swarm-writer-review",
-            "Review of writer changes",
-            "The orchestrator summarized the writers’ reports, including what changed and what still needs attention.",
-        ),
+pub(super) fn select(s: &mut Workspace, lead: usize, stage: Option<Role>, tx: &mut Tx) {
+    let l = live_mut(s);
+    if l.swarm.owner != Some(lead) {
+        return;
+    }
+    tx.instant();
+    let viewport = TranscriptPane::Orchestrator(stage).scroll_key(lead);
+    if stage.is_some() {
+        tx.scroll_to_y(viewport, 0.0);
+    } else if let Some((key, inset)) = l.swarm.chat_reading.anchor.take() {
+        if let Some((row, _)) = key.split_once('/') {
+            // Mount the virtual row before placing the element within it.
+            tx.scroll_center_in_instant(&viewport, row);
+        }
+        tx.scroll_key_to(key, inset);
+    } else {
+        let chat = l.swarm.chat_reading.position.get();
+        if chat.offset[1] >= chat.max[1] - 1.0 {
+            tx.scroll_to_bottom_instant(viewport);
+        } else {
+            tx.scroll_to_y(viewport, chat.offset[1]);
+        }
+    }
+    l.swarm.tab = Tab::Orchestrator(stage);
+}
+
+pub(super) fn orchestrator(
+    s: &Workspace,
+    lead: usize,
+    run: &Run,
+    expanded: Option<Role>,
+    k: &Kit,
+) -> El {
+    let pane = TranscriptPane::Orchestrator(expanded);
+    let viewport = rune::memo::window_layout(&pane.scroll_key(lead));
+    let mut toggles = Vec::new();
+    for (stage, key, label) in [
+        (Role::Explore, "swarm-writer-brief", "Writer brief"),
+        (Role::Write, "swarm-writer-review", "Writer review"),
     ] {
-        if note(run, stage).is_none() {
+        if report(run, stage).is_none() {
             continue;
         }
-        links.push(
-            ui::Button::new(title)
-                .icon(&ui::FILE)
-                .on_press(move |s: &mut Workspace| {
-                    let l = live_mut(s);
-                    if let Some(body) = l.app.sessions[lead]
-                        .swarm
-                        .run
-                        .as_deref()
-                        .and_then(|r| note(r, stage))
-                    {
-                        l.panels.open_swarm_report(Report {
-                            title,
-                            description,
-                            text: body.to_owned(),
-                        });
-                    }
-                })
-                .build(k)
-                .key(key)
-                .h(28.0)
-                .label(format!("Read: {title}"))
-                .help(description),
+        let open = expanded == Some(stage);
+        toggles.push(
+            k.interactive(
+                row()
+                    .h(26.0)
+                    .px(6.0)
+                    .gap(5.0)
+                    .center_y()
+                    .radius(6.0)
+                    .child(ui::disclosure(open, k))
+                    .child(text(label).font(k.ty.small_medium).color(if open {
+                        k.c.text_base
+                    } else {
+                        k.c.text_muted
+                    })),
+            )
+            .key(key)
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .expanded(open)
+            .focus_ring(1.5, 0.0, k.c.border_focus)
+            .on_press_tx(move |s: &mut Workspace, tx| {
+                if expanded.is_none() {
+                    park_chat(s, lead, viewport, tx);
+                }
+                select(s, lead, (!open).then_some(stage), tx)
+            }),
         );
     }
     col()
@@ -93,15 +126,9 @@ pub(super) fn orchestrator(s: &Workspace, lead: usize, run: &Run, k: &Kit) -> El
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(8.0)
-        .children((!links.is_empty()).then(|| {
-            row()
-                .w_full()
-                .center_y()
-                .flex_wrap()
-                .gap(6.0)
-                .child(ui::caption("From the orchestrator", k))
-                .children(links)
-        }))
-        .child(crate::live::transcript_for(s, k, lead, true, 4.0, true))
+        .items_center()
+        .children(
+            (!toggles.is_empty()).then(|| row().w_full().max_w(840.0).gap(4.0).children(toggles)),
+        )
+        .child(crate::live::transcript_for(s, k, lead, true, 4.0, pane))
 }
