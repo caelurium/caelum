@@ -27,6 +27,44 @@ pub(crate) fn stepped_slider(
     on_select: impl Fn(&mut Workspace, Option<usize>) + Clone + 'static,
     k: &Kit,
 ) -> El {
+    let (track, labels) = slider_controls(title, track_key, stops, position, false, on_select, k);
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(label(title, k))
+                .child(el().grow(1.0))
+                .child(text(readout).font(k.ty.small_medium).color(k.c.text_accent)),
+        )
+        .child(track)
+        .child(labels)
+}
+
+pub(crate) fn stepped_slider_compact(
+    title: &'static str,
+    track_key: &'static str,
+    stops: &[Stop<'_>],
+    position: Position,
+    on_select: impl Fn(&mut Workspace, Option<usize>) + Clone + 'static,
+    k: &Kit,
+) -> El {
+    let (track, labels) = slider_controls(title, track_key, stops, position, true, on_select, k);
+    col().w_full().gap(2.0).child(track).child(labels)
+}
+
+fn slider_controls(
+    title: &'static str,
+    track_key: &'static str,
+    stops: &[Stop<'_>],
+    position: Position,
+    autofocus_selected: bool,
+    on_select: impl Fn(&mut Workspace, Option<usize>) + Clone + 'static,
+    k: &Kit,
+) -> (El, El) {
     let count = stops.len();
     let selected = match position {
         Position::Explicit(i) => Some(i),
@@ -161,21 +199,11 @@ pub(crate) fn stepped_slider(
         if let Some(description) = stop.description {
             item = item.description(description);
         }
+        if autofocus_selected && (is_selected || (selected.is_none() && i == 0)) {
+            item = item.autofocus();
+        }
         labels = labels.child(item);
     }
 
-    col()
-        .w_full()
-        .gap(4.0)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.0)
-                .child(label(title, k))
-                .child(el().grow(1.0))
-                .child(text(readout).font(k.ty.small_medium).color(k.c.text_accent)),
-        )
-        .child(track)
-        .child(labels)
+    (track, labels)
 }

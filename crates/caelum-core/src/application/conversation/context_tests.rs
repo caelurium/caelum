@@ -277,3 +277,31 @@ fn workspace_compact_and_start_fresh_with_summary() {
         .draft
         .contains("Here is the token breakdown."));
 }
+
+#[test]
+fn largest_items_format_json_tool_inputs_without_raw_payloads() {
+    let mut conv = Conversation::default();
+    let mut read = Entry::new("t-read".into(), EntryKind::Tool, String::new(), true);
+    read.name = "read_file".into();
+    read.input = r#"{"limit":400,"offset":1,"path":"apps/desktop/src/composer/chrome.rs"}"#.into();
+    read.output = "x".repeat(4_000);
+    conv.entries.push(read);
+
+    let mut run = Entry::new("t-run".into(), EntryKind::Tool, String::new(), true);
+    run.name = "bash".into();
+    run.input = r#"{"command":"cargo fmt --all && make check"}"#.into();
+    run.output = "y".repeat(2_000);
+    conv.entries.push(run);
+
+    let breakdown = conv.context_breakdown(None, ContextThresholds::default());
+    assert_eq!(breakdown.largest_items[0].title, "Read");
+    assert_eq!(
+        breakdown.largest_items[0].preview,
+        "apps/desktop/src/composer/chrome.rs"
+    );
+    assert_eq!(breakdown.largest_items[1].title, "Run");
+    assert_eq!(
+        breakdown.largest_items[1].preview,
+        "cargo fmt --all && make check"
+    );
+}

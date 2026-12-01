@@ -422,19 +422,12 @@ fn category_row(share: &ContextCategoryShare, k: &Kit) -> El {
 }
 
 fn largest_items_section(index: usize, items: &[ContextItem], k: &Kit) -> El {
-    let mut section = col().w_full().px(4.0).gap(4.0).child(
-        row()
-            .w_full()
-            .px(4.0)
-            .center_y()
-            .justify_between()
-            .gap(8.0)
-            .child(
-                text("Largest items")
-                    .font(k.ty.small_medium)
-                    .color(k.c.text_base),
-            )
-            .child(ui::caption("Click to jump", k)),
+    let mut section = col().w_full().px(4.0).gap(2.0).child(
+        row().w_full().px(6.0).pb(2.0).center_y().child(
+            text("Largest items")
+                .font(k.ty.small_medium)
+                .color(k.c.text_base),
+        ),
     );
 
     for item in items {
@@ -449,7 +442,7 @@ fn largest_items_section(index: usize, items: &[ContextItem], k: &Kit) -> El {
                 row()
                     .w_full()
                     .px(6.0)
-                    .py(4.0)
+                    .py(5.0)
                     .gap(8.0)
                     .center_y()
                     .radius(6.0)

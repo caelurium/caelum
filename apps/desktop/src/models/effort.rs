@@ -5,13 +5,13 @@ use crate::{
     select::choice_label,
     ui::{
         self,
-        slider::{Position, Stop, stepped_slider},
+        slider::{Position, Stop, stepped_slider_compact},
     },
 };
 use caelum_core::remote::ModelCatalogue;
 use caelum_protocol::{ProviderChoice, ProviderModelChoice};
-use rune::{El, Key, KeyEvent, col};
-use rune_kit::{ButtonVariant, Kit, Placement, popover};
+use rune::{El, Key, KeyEvent, col, row, text};
+use rune_kit::{Kit, Placement, popover};
 
 fn effective_id(l: &Live, owner: &Owner) -> Option<String> {
     owner
@@ -153,8 +153,54 @@ pub(super) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>, owner: &Owne
     let model = source.models(&l.app).iter().find(|m| m.id == id);
     let options = owner.options(l);
     let current = options.effort.as_deref();
-    let value = display(model, current);
-    let width = rune::memo::window_layout("shell").map_or(322., |r| (r[2] - 16.).min(322.));
+    let customized = current.is_some_and(|s| !s.is_empty());
+    let width = rune::memo::window_layout("shell").map_or(280., |r| (r[2] - 16.).min(280.));
+    let reset_label = if matches!(source, Source::Boat(..)) {
+        "Reset to Boat default"
+    } else {
+        "Reset to model default"
+    };
+    let reset = k
+        .interactive(row().h(24.).px(6.).center_y().radius(5.).child(
+            text("Reset").font(k.ty.small).color(if customized {
+                k.c.text_muted
+            } else {
+                k.c.text_faint
+            }),
+        ))
+        .key("effort-reset")
+        .role("button")
+        .label(reset_label)
+        .help(reset_label)
+        .focusable(true)
+        .focus_ring(1.5, 0., k.c.border_focus)
+        .on_press(|s| {
+            apply(s, None);
+            close(s);
+        });
+    let header = row()
+        .w_full()
+        .center_y()
+        .gap(8.)
+        .child(
+            col()
+                .min_w(0.)
+                .grow(1.)
+                .gap(2.)
+                .child(
+                    text("Reasoning effort")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base)
+                        .truncate(),
+                )
+                .child(
+                    text(model.map_or(id, |m| &m.name))
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .truncate(),
+                ),
+        )
+        .child(reset);
     let mut body = col()
         .key("effort-content")
         .w(width)
@@ -164,12 +210,7 @@ pub(super) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>, owner: &Owne
         .role("dialog")
         .modal(true, close)
         .focus_return(owner.editor_key())
-        .child(ui::popup_header(
-            format!("Reasoning effort · {value}"),
-            Some(model.map_or(id, |m| &m.name)),
-            None,
-            k,
-        ));
+        .child(header);
     if let Some(m) = model.filter(|m| !m.efforts.is_empty()) {
         let ordered = levels(m);
         let at = ordered
@@ -189,9 +230,8 @@ pub(super) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>, owner: &Owne
             _ => Position::Default(at),
         };
         let target = (owner.clone(), id.to_owned());
-        body = body.child(stepped_slider(
-            "Thinking levels",
-            &format!("{} supported", stops.len()),
+        body = body.child(stepped_slider_compact(
+            "Reasoning effort",
             "effort-slider",
             &stops,
             position,
@@ -205,23 +245,6 @@ pub(super) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>, owner: &Owne
     } else if let Some(detail) = source.notice(&l.app) {
         body = body.child(ui::caption(detail, k));
     }
-    let reset = if matches!(source, Source::Boat(..)) {
-        "Reset to Boat default"
-    } else {
-        "Reset to model default"
-    };
-    body = body.child(
-        ui::Button::new(reset)
-            .icon(&ui::REFRESH)
-            .variant(ButtonVariant::GhostMuted)
-            .on_press(|s| {
-                apply(s, None);
-                close(s);
-            })
-            .build(k)
-            .key("effort-reset")
-            .self_start(),
-    );
     layers.push(ui::popup_scrim("effort-scrim", close));
     layers.push(popover::anchored(
         k,

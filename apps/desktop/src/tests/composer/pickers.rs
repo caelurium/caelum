@@ -213,3 +213,31 @@ fn adding_a_template_keeps_the_existing_prompt_as_its_arguments() {
     );
     assert_eq!(live(&rt.state).home.editor.text, "the checkout");
 }
+
+#[test]
+fn agent_popover_does_not_duplicate_provider_default_agent() {
+    let mut rt = design_runtime("composer-options", (1280., 900.));
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        let scope = l.app.sessions[0].scope.clone();
+        l.app.sessions[0].options.agent = None;
+        l.app.choices.insert(
+            scope,
+            serde_json::from_value(serde_json::json!({
+                "models": [],
+                "agents": [
+                    {"id": "default", "name": "Default"},
+                    {"id": "auto", "name": "Auto"},
+                    {"id": "plan", "name": "Plan"}
+                ]
+            }))
+            .unwrap(),
+        );
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "agent-trigger");
+    assert!(rt.find("agent-default").is_none());
+    assert!(rt.find("agent-choice-default").is_some());
+    assert!(rt.find("agent-choice-auto").is_some());
+    assert!(rt.find("agent-choice-plan").is_some());
+}
