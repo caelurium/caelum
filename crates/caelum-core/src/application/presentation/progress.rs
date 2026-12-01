@@ -74,7 +74,7 @@ impl Workspace {
                 }
                 let text = match entry.kind() {
                     EntryKind::Assistant => message_excerpt(&entry.text),
-                    EntryKind::Tool => live_tool(entry, root),
+                    EntryKind::Tool => live_tool(entry, &root),
                     _ => None,
                 };
                 if text.is_some() {
@@ -87,7 +87,7 @@ impl Workspace {
             .then(|| subagents::running_entries(&c.entries).next_back())
             .flatten()
         {
-            preview.text = live_tool(task, root);
+            preview.text = live_tool(task, &root);
             preview.started_at = preview.started_at.or(task.started_at);
         } else if let Some(shell) = session.shells.last() {
             preview.text = Some(tool_action("shell", executable(&shell.command)));

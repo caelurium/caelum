@@ -83,6 +83,7 @@ impl Output {
 /// A connection accepts commands only after SSH verifies the checkout. No outbox
 /// survives a tunnel loss. An uncertain mutation is reconciled from native history, never retried.
 pub struct Client {
+    runner: bool,
     root: String,
     /// Only the connection whose Connected notice the desktop has observed can accept commands.
     link: Option<Link>,
@@ -96,30 +97,37 @@ pub struct Client {
 impl Client {
     pub fn start(
         target: NativeTarget,
+        runner: bool,
         parent_store: PathBuf,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
         let root = target.root()?;
-        Self::with_tunnel(root, wake, async move || {
+        Self::with_tunnel(root, runner, wake, async move || {
             ssh::open(&target, &parent_store).await
         })
     }
 
     pub(super) fn with_tunnel(
         root: String,
+        runner: bool,
         wake: impl Fn() + Send + Sync + 'static,
         mut open: impl AsyncFnMut() -> Result<ssh::Tunnel, String> + Send + 'static,
     ) -> Result<Self, String> {
-        Self::with_connection(root, wake, async move |attempt, out| {
+        let mut client = Self::with_connection(root, wake, async move |attempt, out| {
             let mut tunnel = match open().await {
                 Ok(tunnel) => tunnel,
                 Err(e) => return e,
             };
+            Arc::get_mut(&mut tunnel.access)
+                .expect("new VM attachment")
+                .runner = runner;
             tokio::select! {
                 _=tunnel.child.wait()=>"SSH disconnected. Reconnect to verify the VM’s address and host key.".to_owned(),
                 e=session(tunnel.access.clone(),attempt,out)=>e,
             }
-        })
+        })?;
+        client.runner = runner;
+        Ok(client)
     }
 
     fn with_connection(
@@ -156,6 +164,7 @@ impl Client {
             })
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            runner: false,
             root,
             link: None,
             rx,
@@ -167,7 +176,7 @@ impl Client {
     }
 
     pub fn submit(&self, id: u64, command: Command) -> Result<(), String> {
-        if !commands::admitted(&command, &self.root) {
+        if !commands::admitted(&command, &self.root, self.runner) {
             return Err("This action is not available in a native VM workspace.".into());
         }
         let offline = "The VM is disconnected. Reconnect before trying again.";
@@ -282,15 +291,18 @@ async fn session(access: Arc<super::Access>, attempt: &mut Attempt, out: &Output
         tokio::select! {
             _ = wake.notified() => for event in rt.drain() {
                 // An empty, newly constructed broker isn't a snapshot of the VM.
-                // Keep visible questions and answer drafts until Codex has resubscribed.
+                // Keep visible questions and answer drafts until the provider has resubscribed.
                 if matches!(brokers, BrokerSync::Pending)
-                    && access.codex_used.load(std::sync::atomic::Ordering::Acquire)
+                    && (access.codex_used.load(std::sync::atomic::Ordering::Acquire) || access.opencode_used.load(std::sync::atomic::Ordering::Acquire))
                 {
                     brokers = BrokerSync::Attached;
                     deliver(&mut active.pending, out, Event::Approvals(providers.approvals.pending())).await;
                     deliver(&mut active.pending, out, Event::Questions(providers.questions.pending())).await;
                 }
                 let event = match event {
+                    Event::OpenCode(ref e) if access.runner && e.event_type=="server.disconnected" => {
+                        return "The OpenCode runner disconnected.".into()
+                    }
                     Event::Codex(ref e) if e.method == "codex/processExited" => {
                         return "VM Codex WebSocket disconnected.".into()
                     }

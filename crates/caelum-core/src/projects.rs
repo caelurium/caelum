@@ -58,7 +58,11 @@ impl Project {
                 project: PathBuf::from(&access.root),
             });
         }
-        Ok(Self {
+        Ok(Self::vm_path(path))
+    }
+
+    pub(crate) fn vm_path(path: &Path) -> Self {
+        Self {
             path: path.into(),
             name: path
                 .file_name()
@@ -66,14 +70,11 @@ impl Project {
                 .to_string_lossy()
                 .into_owned(),
             remote: true,
-        })
+        }
     }
     pub(crate) fn matches(&self, path: &str) -> bool {
-        if self.remote {
-            self.path.as_os_str() == path
-        } else {
-            Path::new(path).canonicalize().is_ok_and(|p| p == self.path)
-        }
+        self.path.as_os_str() == path
+            || (!self.remote && Path::new(path).canonicalize().is_ok_and(|p| p == self.path))
     }
     pub(crate) fn is_remote(&self) -> bool {
         self.remote

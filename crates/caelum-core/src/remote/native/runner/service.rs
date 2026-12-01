@@ -66,12 +66,12 @@ impl<'a> Service<'a> {
     }
 
     pub(super) async fn ready(&self) -> Result<bool, String> {
-        self.probe().await.map_err(|e| {
+        self.endpoint().await.map(|v| v.is_some()).map_err(|e| {
             format!("{e} Stop or repair the registered service on the VM before retrying.")
         })
     }
 
-    async fn probe(&self) -> Result<bool, String> {
+    pub(super) async fn endpoint(&self) -> Result<Option<(u16, String)>, String> {
         let unreadable = "Could not read the OpenCode service registration.";
         if !self
             .files
@@ -79,7 +79,7 @@ impl<'a> Service<'a> {
             .await
             .map_err(|_| unreadable)?
         {
-            return Ok(false);
+            return Ok(None);
         }
         let file = self.files.open(self.path).await.map_err(|_| unreadable)?;
         let mut bytes = Zeroizing::new(Vec::new());
@@ -91,20 +91,21 @@ impl<'a> Service<'a> {
             return Err(unreadable.into());
         }
         let reg: Registration = serde_json::from_slice(&bytes).map_err(|_| unreadable)?;
-        if reg.pid == 0 {
+        if reg.pid == 0 || reg.pid > i32::MAX as u32 {
             return Err(unreadable.into());
         }
-        if !self
-            .files
-            .try_exists(format!("/proc/{}", reg.pid))
-            .await
-            .map_err(|_| unreadable)?
+        if self
+            .access
+            .exec("kill", &["-0", &reg.pid.to_string()])
+            .await?
+            .code
+            != 0
         {
-            return Ok(false);
+            return Ok(None);
         }
         let local = self.access.forward(listener(&reg.url)?).await?;
         verify(&self.client, local, &reg).await?;
-        Ok(true)
+        Ok(Some((local, reg.password)))
     }
 }
 

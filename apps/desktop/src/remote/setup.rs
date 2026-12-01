@@ -137,6 +137,22 @@ fn actions(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
             .build(k)
             .key("refresh-remote-checkout"),
     );
+    if c.shows_runner_setup() && app.can_open_vm_session(id) && !app.remote.jobs.contains_key(id) {
+        let lane = format!("{id}/opencode");
+        actions = actions.child(
+            ui::Button::new("Open OpenCode session")
+                .variant(ButtonVariant::Contrast)
+                .on_press(move |s: &mut Workspace| {
+                    super::native::open(
+                        live_mut(s),
+                        &lane,
+                        caelum_core::remote::native::SessionIntent::Reopen,
+                    );
+                })
+                .build(k)
+                .key("open-runner-lead"),
+        );
+    }
     if let Some(m) = c.machine() {
         let resume = matches!(m.state.as_str(), "archived" | "stopped");
         let owner = id.to_owned();

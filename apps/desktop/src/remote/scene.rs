@@ -129,6 +129,11 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
         thread,
     };
     match name {
+        "remote-runner" => {
+            c.opencode_runner = true;
+            c.thread = Thread::default();
+            c.thread.provider = VmProvider::OpenCode;
+        }
         "remote-trace" => trace::setup(&mut c),
         "remote-model-draft" => {
             use caelum_protocol::{ProviderChoice, ProviderModelChoice};

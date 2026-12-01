@@ -7,7 +7,26 @@ pub fn project_key(checkout: &str) -> String {
     format!("boat://checkout/{checkout}")
 }
 pub fn checkout_id(project: &str) -> Option<&str> {
-    project.strip_prefix("boat://checkout/")
+    project.strip_prefix("boat://checkout/")?.split('/').next()
+}
+
+pub fn lane(project: &str) -> Option<&str> {
+    let path = project.strip_prefix("boat://checkout/")?;
+    Some(
+        path.split_once("/opencode/")
+            .map_or(path, |(_, worker)| &path[..path.len() - worker.len() - 1]),
+    )
+}
+
+pub fn runner_project(project: &str) -> bool {
+    lane(project).is_some_and(|p| p.ends_with("/opencode"))
+}
+
+pub(crate) fn worker_directory(root: &str, project: &str) -> Option<String> {
+    let (_, suffix) = project
+        .strip_prefix("boat://checkout/")?
+        .split_once("/opencode/")?;
+    super::runner::paths::worker_path(root, suffix).ok()
 }
 
 pub struct Binding {
@@ -17,6 +36,10 @@ pub struct Binding {
 
 impl Binding {
     pub fn new(checkout: &str, target: &NativeTarget) -> Result<Self, String> {
+        let id = checkout.strip_suffix("/opencode").unwrap_or(checkout);
+        if id.is_empty() || id.contains('/') {
+            return Err("Invalid VM attachment identity.".into());
+        }
         Ok(Self {
             project: project_key(checkout),
             root: target.root()?,
@@ -34,6 +57,7 @@ impl Binding {
             | Command::Start(s, _)
             | Command::Commands(s) => Some(&mut s.project),
             Command::Inbox(k)
+            | Command::SwarmAssignment(k, ..)
             | Command::Enqueue(k, ..)
             | Command::RemoveQueued(k, _)
             | Command::Generate(k, _)
@@ -66,24 +90,24 @@ impl Binding {
                 | crate::remote::Operation::DiscoverHandoff(p)
                 | crate::remote::Operation::MatchCheckout(p, ..),
             ) => Some(p),
+            Command::Swarm(op) => Some(op.owner_mut()),
+            Command::RunCommand { project, .. } | Command::StopCommand { project, .. } => {
+                Some(project)
+            }
             Command::Remote(_)
-            | Command::RunCommand { .. }
-            | Command::StopCommand { .. }
             | Command::Notify(_)
             | Command::Sound(_)
             | Command::Load(_)
-            | Command::Save(..)
-            | Command::Swarm(_)
-            | Command::SwarmAssignment(..) => None,
+            | Command::Save(..) => None,
         }
     }
 
     pub fn outgoing(&self, mut command: Command) -> Result<Command, String> {
-        let owner = Self::owner(&mut command)
-            .filter(|p| **p == self.project)
-            .ok_or("This command belongs to another checkout.")?;
-        owner.clone_from(&self.root);
-        if !commands::admitted(&command, &self.root) {
+        self.unbind(Self::owner(&mut command).ok_or("Missing VM command owner.")?)?;
+        if let Command::Swarm(op) = &mut command {
+            op.map_related(|p| self.unbind(p))?;
+        }
+        if !commands::admitted(&command, &self.root, runner_project(&self.project)) {
             return Err("This action is not available on the VM checkout.".into());
         }
         if let Command::Task(Task::Worktrees { directory, .. }) = &mut command {
@@ -92,12 +116,35 @@ impl Binding {
         Ok(command)
     }
 
-    fn bind(&self, path: &mut String) -> Result<(), String> {
-        if path != &self.root {
-            return Err("The VM returned a different checkout.".into());
+    fn unbind(&self, path: &mut String) -> Result<(), String> {
+        if path == &self.project {
+            path.clone_from(&self.root);
+            return Ok(());
         }
-        path.clone_from(&self.project);
-        Ok(())
+        if runner_project(&self.project) {
+            if let Some(suffix) = path
+                .strip_prefix(&self.project)
+                .and_then(|p| p.strip_prefix('/'))
+            {
+                *path = super::runner::paths::worker_path(&self.root, suffix)?;
+                return Ok(());
+            }
+        }
+        Err("This command belongs to another checkout.".into())
+    }
+
+    fn bind(&self, path: &mut String) -> Result<(), String> {
+        if path == &self.root {
+            path.clone_from(&self.project);
+            return Ok(());
+        }
+        if runner_project(&self.project) {
+            if let Some(s) = super::runner::paths::worker_suffix(&self.root, path) {
+                *path = format!("{}/{s}", self.project);
+                return Ok(());
+            }
+        }
+        Err("The VM returned a different checkout.".into())
     }
 
     /// Translate only typed owner fields. Prompt text, paths in tool output and
@@ -115,9 +162,18 @@ impl Binding {
             Event::Checkout(path) => self.bind(path).ok()?,
             Event::SideAnswer(key, ..) => self.bind(&mut key.scope.project).ok()?,
             Event::Branch(b) => self.bind(&mut b.project_path).ok()?,
+            Event::Codex(_) if runner_project(&self.project) => return None,
             Event::Codex(e) => self.bind(&mut e.project_path).ok()?,
             Event::Approvals(items) => items.retain_mut(|p| self.bind(&mut p.project_path).is_ok()),
             Event::Questions(items) => items.retain_mut(|p| self.bind(&mut p.project_path).is_ok()),
+            Event::OpenCode(e) if runner_project(&self.project) => {
+                self.bind(&mut e.project_path).ok()?;
+                if let Some(dir) = e.location.as_mut().and_then(|v| v.get_mut("directory")) {
+                    let mut path = dir.as_str()?.to_owned();
+                    self.bind(&mut path).ok()?;
+                    *dir = path.into();
+                }
+            }
             Event::OpenCode(_)
             | Event::Antigravity(_)
             | Event::UpdateProgress(..)
@@ -128,6 +184,21 @@ impl Binding {
 
     fn reply(&self, reply: &mut Reply) -> Result<(), String> {
         match reply {
+            Reply::Swarm(out) => match &mut **out {
+                crate::application::swarm::Outcome::Created { project, key, .. } => {
+                    self.bind(&mut project.path)?;
+                    self.bind(&mut key.scope.project)?;
+                }
+                crate::application::swarm::Outcome::Reconnected { key, .. } => {
+                    self.bind(&mut key.scope.project)?
+                }
+                crate::application::swarm::Outcome::Plan { reader, .. } => {
+                    if let Some(p) = reader {
+                        self.bind(&mut p.path)?;
+                    }
+                }
+                crate::application::swarm::Outcome::Changes(_) => {}
+            },
             Reply::Project(p) => self.bind(&mut p.path)?,
             Reply::Sessions(list) => {
                 for s in list {

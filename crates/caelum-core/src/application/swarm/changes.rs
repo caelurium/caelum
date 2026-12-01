@@ -5,7 +5,12 @@ use std::{
     process::{Command, Stdio},
 };
 
-fn command(path: &str) -> Command {
+use crate::remote::native::Access;
+
+fn command(vm: Option<&Access>, path: &str, args: &[&str]) -> Result<Command, String> {
+    if let Some(vm) = vm {
+        return vm.swarm_git(path, args, None);
+    }
     let mut cmd = Command::new("git");
     cmd.current_dir(path)
         .args([
@@ -15,21 +20,40 @@ fn command(path: &str) -> Command {
             "user.email=swarm@example.invalid",
         ])
         .env_remove("GIT_INDEX_FILE");
-    cmd
+    cmd.args(args);
+    Ok(cmd)
 }
 
 pub(super) fn git(path: &str, args: &[&str]) -> Result<String, String> {
-    let out = command(path)
-        .args(args)
+    read(None, path, args)
+}
+
+pub(super) fn read(vm: Option<&Access>, path: &str, args: &[&str]) -> Result<String, String> {
+    let out = command(vm, path, args)?
         .output()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+        let message = String::from_utf8_lossy(&out.stderr);
+        return Err(if message.trim().is_empty() {
+            format!("Git {} failed ({}).", args[0], out.status)
+        } else {
+            message.trim().to_owned()
+        });
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
 }
 
+#[cfg(test)]
 pub(super) fn review(
+    project: &str,
+    base: &str,
+    writers: &[(usize, String, String)],
+) -> Result<Changes, String> {
+    review_on(None, project, base, writers)
+}
+
+pub(super) fn review_on(
+    vm: Option<&Access>,
     project: &str,
     base: &str,
     writers: &[(usize, String, String)],
@@ -37,7 +61,8 @@ pub(super) fn review(
     if !matches!(base.len(), 40 | 64) || !base.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Invalid swarm base commit".into());
     }
-    let common = |p| {
+    let git = |p: &str, args: &[&str]| read(vm, p, args);
+    let common = |p: &str| {
         git(
             p,
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -54,7 +79,10 @@ pub(super) fn review(
             ));
         }
         let root = git(path, &["rev-parse", "--show-toplevel"])?;
-        let tree = crate::checkpoints::write_working_tree(Path::new(&root))?;
+        let tree = match vm {
+            Some(vm) => vm.worker_tree(&root)?,
+            None => crate::checkpoints::write_working_tree(Path::new(&root))?,
+        };
         let names = git(project, &["diff", "--name-only", "-z", base, &tree])?;
         let count = names.split('\0').filter(|s| !s.is_empty()).count();
         changes.contributors.push((*slot, count));
@@ -72,8 +100,7 @@ pub(super) fn review(
                 "Swarm worker snapshot",
             ],
         )?;
-        let out = command(project)
-            .args(["merge-tree", "--write-tree", &tip, &worker])
+        let out = command(vm, project, &["merge-tree", "--write-tree", &tip, &worker])?
             .output()
             .map_err(|e| e.to_string())?;
         if out.status.code() == Some(1) {
@@ -108,19 +135,22 @@ pub(super) fn review(
             ],
         )?;
     }
-    let mut child = command(project)
-        .args([
+    let mut child = command(
+        vm,
+        project,
+        &[
             "diff",
             "--no-ext-diff",
             "--no-textconv",
             "--no-color",
             base,
             &tip,
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
+        ],
+    )?
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .spawn()
+    .map_err(|e| e.to_string())?;
     const LIMIT: usize = 256 * 1024;
     let mut bytes = Vec::new();
     let read = child

@@ -201,18 +201,18 @@ pub(super) async fn open(target: &NativeTarget, parent_store: &Path) -> Result<T
         .map_err(|e| e.to_string())?
     };
     let authenticate = async {
-        tokio::time::timeout(Duration::from_secs(22), async {
+        tokio::time::timeout(Duration::from_secs(60), async {
             let key = credentials::read().await?;
             Boat::authenticate(boat_sdk::Client::new(key.0.trim()).map_err(api)?).await
         })
         .await
-        .map_err(|_| "Boat timed out authorizing SSH.".to_owned())?
+        .map_err(|_| "Boat timed out verifying the account for SSH.".to_owned())?
     };
     let (((key, public), metadata), boat) = tokio::try_join!(local_setup, authenticate)?;
     let mut tunnel = authorized_tunnel(&boat, target, key, public).await?;
     std::sync::Arc::get_mut(&mut tunnel.access)
         .expect("new SSH attempt")
-        .metadata = Some(metadata);
+        .metadata = Some(std::sync::Arc::new(metadata));
     Ok(tunnel)
 }
 
@@ -240,11 +240,11 @@ async fn authorized_tunnel(
     key: PathBuf,
     public: String,
 ) -> Result<Tunnel, String> {
-    let endpoint = tokio::time::timeout(Duration::from_secs(22), async {
+    let endpoint = tokio::time::timeout(Duration::from_secs(60), async {
         Endpoint::new(authorize(boat, target, public).await?)
     })
     .await
-    .map_err(|_| "Boat timed out authorizing SSH.")??;
+    .map_err(|_| "Boat timed out returning the VM’s verified SSH endpoint.")??;
     connect(key, endpoint, &target.repository, &target.checkout_root).await
 }
 

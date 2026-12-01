@@ -12,7 +12,7 @@ impl Workspace {
 
     pub fn default_provider_for(&self, project: Option<&str>) -> Provider {
         if project.and_then(checkout_id).is_some() {
-            Provider::Codex
+            Provider::for_project(project)[0]
         } else {
             let available = self.available_providers(project);
             if available.is_empty() || available.contains(&self.preferences.default_provider) {

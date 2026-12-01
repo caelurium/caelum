@@ -4,12 +4,44 @@ use serde::Deserialize;
 use std::collections::HashSet;
 
 impl Operation {
+    pub(crate) fn owner_mut(&mut self) -> &mut String {
+        match self {
+            Self::Plan { lead, .. } | Self::Create { lead, .. } | Self::Reconnect { lead, .. } => {
+                &mut lead.scope.project
+            }
+            Self::Review { project, .. } => project,
+        }
+    }
+
+    pub(crate) fn map_related(
+        &mut self,
+        mut map: impl FnMut(&mut String) -> Result<(), String>,
+    ) -> Result<(), String> {
+        match self {
+            Self::Reconnect { child, .. } => map(&mut child.scope.project)?,
+            Self::Create {
+                reader, directory, ..
+            } => {
+                directory.clear();
+                if let Some(p) = reader {
+                    map(p)?;
+                }
+            }
+            Self::Plan { directory, .. } => directory.clear(),
+            Self::Review { writers, .. } => {
+                for (_, p, _) in writers {
+                    map(p)?;
+                }
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn execute(&self, rt: &ProviderRuntime) -> Result<Outcome, String> {
         match self {
-            Self::Reconnect { lead, child } => {
+            Self::Reconnect { lead, child, role } => {
                 let (turn, report) = rt
                     .opencode
-                    .reconnect_swarm_child(lead, child)
+                    .reconnect_swarm_child(lead, child, *role)
                     .map_err(|e| e.to_string())?;
                 Ok(Outcome::Reconnected {
                     key: child.clone(),
@@ -26,22 +58,31 @@ impl Operation {
             } => {
                 setup.validate(goal)?;
                 let project = &lead.scope.project;
-                let base = changes::git(project, &["rev-parse", "--verify", "HEAD^{commit}"])?;
-                let files = changes::git(project, &["ls-tree", "--name-only", &base])?;
+                let vm = rt.vm.as_deref();
+                let base = changes::read(vm, project, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+                let files = changes::read(vm, project, &["ls-tree", "--name-only", &base])?;
                 let readers = setup.workers - setup.writers;
                 let prompt = format!(
-                    "Plan this swarm goal: {goal}\n\nRepository entries: {}\n\
+                    "You are writing assignment briefs for other agents. Do not execute the goal, \
+                     call tools or inspect files. Your entire response must be JSON, starting with [ \
+                     and ending with ].\n\nSwarm goal:\n{goal}\n\nRepository entries: {}\n\
                      Give exactly {} distinct, independently executable assignments. The first {readers} \
-                     are read-only investigations; the last {} implement changes in separate worktrees \
-                     from the same commit. Give writers disjoint ownership. Each worker starts with \
+                     are read-only investigations; the last {} implement changes. Caelum provisions \
+                     the worktrees before dispatch. Use paths relative to the worker's current directory; \
+                     do not tell workers to create worktrees, switch branches, or enter the lead checkout. \
+                     Give writers disjoint ownership. Each worker starts with \
                      fresh context. Return only a JSON array of objects with a short `title` and a \
-                     self-contained `brief`, in assignment order.",
+                     self-contained `brief`, in assignment order, like \
+                     [{{\"title\":\"...\",\"brief\":\"...\"}}].",
                     files.chars().take(8192).collect::<String>(), setup.workers, setup.writers
                 );
                 let answer = rt
                     .opencode
                     .generate_from_context(project, &lead.id, &prompt)
                     .map_err(|e| e.to_string())?;
+                if answer.trim().is_empty() {
+                    return Err("The lead returned no assignment text. Choose another lead model or try planning again in a new session.".into());
+                }
                 let mut workers = assignments(&answer, setup)?;
                 let (explorer, writer) = rt
                     .opencode
@@ -56,6 +97,10 @@ impl Operation {
                 }
                 let reader = (readers > 0)
                     .then(|| {
+                        if let Some(vm) = vm {
+                            let path = vm.provision_worker(&branch(id, None), &base)?;
+                            return Ok(crate::projects::Project::vm_path(path.as_ref()).info());
+                        }
                         rt.worktrees
                             .create(project, &branch(id, None), &base, directory)
                             .map(|t| t.project)
@@ -79,7 +124,15 @@ impl Operation {
                 directory,
             } => {
                 let path = match role {
-                    Role::Explore => reader.clone().ok_or("Missing swarm reading checkout")?,
+                    Role::Explore => {
+                        let path = reader.clone().ok_or("Missing swarm reading checkout")?;
+                        if let Some(vm) = &rt.vm {
+                            if vm.provision_worker(&branch(id, None), base)? != path {
+                                return Err("Reader checkout changed.".into());
+                            }
+                        }
+                        path
+                    }
                     Role::Write => {
                         writer_checkout(rt, lead, &branch(id, Some(*slot)), base, directory)?
                     }
@@ -117,7 +170,7 @@ impl Operation {
                 project,
                 base,
                 writers,
-            } => changes::review(project, base, writers).map(Outcome::Changes),
+            } => changes::review_on(rt.vm.as_deref(), project, base, writers).map(Outcome::Changes),
         }
     }
 }
@@ -129,6 +182,9 @@ fn writer_checkout(
     base: &str,
     directory: &str,
 ) -> Result<String, String> {
+    if let Some(vm) = &rt.vm {
+        return vm.provision_worker(branch, base);
+    }
     let project = &lead.scope.project;
     let list = rt
         .worktrees

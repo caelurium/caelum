@@ -73,6 +73,10 @@ pub(super) fn sync_questions(
             &[("location[directory]", project_path.to_string())],
             None,
         )?;
+        if server.attachment.is_some() && response["location"]["directory"] != project_path.as_ref()
+        {
+            return Err(OpenCodeError::SessionNotInProject);
+        }
         let forms = response["data"]
             .as_array()
             .ok_or_else(|| OpenCodeError::Protocol("form list has no data array".into()))?;

@@ -114,8 +114,9 @@ refreshes native histories. Only completions for that attachment are delivered;
 no prompt is replayed. Native IDs and drafts live in the main snapshot under
 their checkout identities. New handoffs populate a regular VM session, including
 the bounded chat on its first explicit send after rechecking the published base.
-Restored native OpenCode sessions retain their IDs and drafts without connecting
-a provider. Existing managed Boat chats retain their own conversation IDs.
+Legacy OpenCode sessions saved against a Codex checkout retain their IDs and
+drafts without connecting a provider. Existing managed Boat chats retain their
+own conversation IDs.
 
 Local Codex uses one `codex app-server --listen stdio://` JSONL connection per project.
 The Codex and Antigravity stdio transports give each child input pipe a
@@ -141,6 +142,12 @@ before the durable first send. Workers share the lead service's event stream;
 each checkout keeps its own question and permission scope. Restored runs
 reconcile linked children and pause undispatched assignments. Combined review
 uses temporary Git indexes and merge trees, without checking out a result.
+
+A prepared Boat runner has its own `boat://checkout/<id>/opencode` attachment.
+The lead and its workers share one forwarded VM service and SSH master. Worker
+identities include the run and checkout; Git verifies the remote repository,
+branch and worktree before dispatch and review. The attachment admits only VM
+commands and never starts a local OpenCode server.
 
 ## Desktop modules
 

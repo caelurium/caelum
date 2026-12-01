@@ -1,13 +1,7 @@
-use super::{
-    directory_matches, model_id, model_ref, sessions, OpenCodeError, OpenCodeProvider,
-    OpenCodeServer,
-};
-use crate::{
-    application::{
-        swarm::{Model, Role, Setup, Turn},
-        SessionKey,
-    },
-    projects::Project,
+use super::{model_id, model_ref, sessions, OpenCodeError, OpenCodeProvider, OpenCodeServer};
+use crate::application::{
+    swarm::{Model, Role, Setup, Turn},
+    SessionKey,
 };
 use caelum_protocol::OpenCodeSessionInfo;
 use reqwest::Method;
@@ -61,12 +55,61 @@ impl Routes {
 }
 
 impl OpenCodeProvider {
+    pub(crate) fn send_swarm_assignment(
+        &self,
+        child: &SessionKey,
+        parent: &str,
+        role: Role,
+        text: &str,
+    ) -> Result<(), OpenCodeError> {
+        let server = self.verify_swarm_worker(child, parent, role)?;
+        server.prompt(
+            &child.id,
+            text,
+            Some(&format!("msg_{}_assignment", child.id)),
+        )
+    }
+
+    fn verify_swarm_worker(
+        &self,
+        child: &SessionKey,
+        parent: &str,
+        role: Role,
+    ) -> Result<Arc<OpenCodeServer>, OpenCodeError> {
+        let project = self.project(&child.scope.project)?;
+        let server = self.server(&project)?;
+        if !super::valid_session_id(&child.id) {
+            return Err(OpenCodeError::InvalidSessionId);
+        }
+        let v = server.request_json(
+            Method::GET,
+            &format!("/api/session/{}", child.id),
+            &[],
+            None,
+        )?;
+        let v = &v["data"];
+        if v["id"] != child.id
+            || v["parentID"] != parent
+            || v["agent"] != role.agent()
+            || v["permissions"] != permissions(role)
+            || !v["location"]["directory"]
+                .as_str()
+                .is_some_and(|p| project.matches(p))
+        {
+            return Err(OpenCodeError::Protocol(
+                "Worker no longer matches its recorded lead, role, permissions and checkout."
+                    .into(),
+            ));
+        }
+        server.remember_session(&child.id);
+        Ok(server)
+    }
     pub(crate) fn swarm_models(
         &self,
         lead: &SessionKey,
         setup: &Setup,
     ) -> Result<(Model, Model), OpenCodeError> {
-        let source = Project::open(&lead.scope.project)?;
+        let source = self.project(&lead.scope.project)?;
         let server = self.server(&source)?;
         let parent = self.session_metadata(&server, &source, &lead.id)?;
         let query = [(
@@ -113,7 +156,7 @@ impl OpenCodeProvider {
         role: Role,
         choice: &Model,
     ) -> Result<(OpenCodeSessionInfo, bool), OpenCodeError> {
-        let source = Project::open(&lead.scope.project)?;
+        let source = self.project(&lead.scope.project)?;
         let server = self.server(&source)?;
         let parent = self.session_metadata(&server, &source, &lead.id)?;
         if parent.id != lead.id || parent.archived {
@@ -121,7 +164,7 @@ impl OpenCodeProvider {
                 "Swarm lead is no longer available.".into(),
             ));
         }
-        let project = Project::open(path)?;
+        let project = self.project(path)?;
         let directory = project.path().to_string_lossy();
         let agent = role.agent();
         let model = choice
@@ -130,14 +173,7 @@ impl OpenCodeProvider {
             .map(|id| model_ref(id, choice.effort.as_deref()))
             .transpose()?;
         let server = self.swarm_connection(&server, &project)?;
-        let permissions = match role {
-            Role::Explore => json!([
-                {"action":"edit","resource":"*","effect":"deny"},
-                {"action":"shell","resource":"*","effect":"deny"},
-                {"action":"subagent","resource":"*","effect":"deny"}
-            ]),
-            Role::Write => json!([{"action":"subagent","resource":"*","effect":"deny"}]),
-        };
+        let permissions = permissions(role);
         let route = format!("/api/session/{id}");
         let (mut reply, created) = match server.request_json(Method::GET, &route, &[], None) {
             Ok(existing) => (existing, false),
@@ -178,13 +214,13 @@ impl OpenCodeProvider {
         let at_target = |v: &Value| {
             v["location"]["directory"]
                 .as_str()
-                .is_some_and(|p| directory_matches(p, project.path()))
+                .is_some_and(|p| project.matches(p))
         };
         if !at_target(v)
             && fresh
             && v["location"]["directory"]
                 .as_str()
-                .is_some_and(|p| directory_matches(p, source.path()))
+                .is_some_and(|p| source.matches(p))
         {
             // OpenCode 2.4 inherits a child's initial location from its parent; moves settle asynchronously.
             let events = self.subscribe();
@@ -231,29 +267,15 @@ impl OpenCodeProvider {
         &self,
         lead: &SessionKey,
         child: &SessionKey,
+        role: Role,
     ) -> Result<(Turn, String), OpenCodeError> {
-        let source = Project::open(&lead.scope.project)?;
+        let source = self.project(&lead.scope.project)?;
         let server = self.server(&source)?;
         self.session_metadata(&server, &source, &lead.id)?;
-        let project = Project::open(&child.scope.project)?;
-        let server = self.swarm_connection(&server, &project)?;
-        if !super::valid_session_id(&child.id) {
-            return Err(OpenCodeError::InvalidSessionId);
-        }
+        let project = self.project(&child.scope.project)?;
+        self.swarm_connection(&server, &project)?;
+        let server = self.verify_swarm_worker(child, &lead.id, role)?;
         let route = format!("/api/session/{}", child.id);
-        let v = server.request_json(Method::GET, &route, &[], None)?;
-        let v = &v["data"];
-        if v["id"] != child.id
-            || v["parentID"] != lead.id
-            || !v["location"]["directory"]
-                .as_str()
-                .is_some_and(|p| directory_matches(p, project.path()))
-        {
-            return Err(OpenCodeError::Protocol(
-                "Worker no longer belongs to the recorded lead and checkout.".into(),
-            ));
-        }
-        server.remember_session(&child.id);
         if server.active_sessions()?.contains(&child.id) {
             return Ok((Turn::Running, String::new()));
         }
@@ -290,6 +312,17 @@ impl OpenCodeProvider {
     }
 }
 
+fn permissions(role: Role) -> Value {
+    match role {
+        Role::Explore => json!([
+            {"action":"edit","resource":"*","effect":"deny"},
+            {"action":"shell","resource":"*","effect":"deny"},
+            {"action":"subagent","resource":"*","effect":"deny"}
+        ]),
+        Role::Write => json!([{"action":"subagent","resource":"*","effect":"deny"}]),
+    }
+}
+
 fn latest_messages(server: &OpenCodeServer, route: &str) -> Result<Value, OpenCodeError> {
     server.request_json(
         Method::GET,
@@ -308,10 +341,11 @@ fn assignment_absent(
     let empty = page["data"].as_array().is_some_and(|items| {
         items.len() < 12
             && items.iter().all(|m| {
-                matches!(
-                    m["type"].as_str(),
-                    Some("location-switched" | "model-switched" | "agent-switched")
-                )
+                m["type"] == "idle" && m["outcome"] == "succeeded"
+                    || matches!(
+                        m["type"].as_str(),
+                        Some("location-switched" | "model-switched" | "agent-switched")
+                    )
             })
     });
     if !empty || !page["cursor"]["next"].is_null() {

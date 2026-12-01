@@ -119,6 +119,10 @@ impl Workspace {
         let WorkerState::Child { turn: previous, .. } = &mut w.state else {
             return;
         };
+        // Moving a fresh child into its worktree also emits an execution success.
+        if *previous == Turn::Assigned && turn == Turn::Complete && report.is_none() {
+            return;
+        }
         if let Some(report) = report {
             w.report = report;
         }
@@ -161,15 +165,16 @@ impl Workspace {
                 )
             })
             .filter(|(n,_)|!self.pending.values().any(|p|matches!(p, Pending::Swarm(Request{index,step:Step::Reconnect(slot),..}) if *index==lead && slot==n)))
-            .filter_map(|(n,w)|Some((n,w.state.key()?.clone())))
+            .filter_map(|(n,w)|Some((n,w.state.key()?.clone(),w.role)))
             .collect();
-        for (slot, child) in reconnect {
+        for (slot, child, role) in reconnect {
             self.swarm_request(
                 lead,
                 Step::Reconnect(slot),
                 Command::Swarm(Box::new(Operation::Reconnect {
                     lead: owner.clone(),
                     child,
+                    role,
                 })),
             );
         }

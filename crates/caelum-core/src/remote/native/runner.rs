@@ -2,10 +2,34 @@ use super::{ssh, Access, NativeTarget};
 use crate::remote::{boat::Boat, checkout::valid_root};
 use std::time::Duration;
 
+pub(in crate::remote::native) mod paths;
 mod release;
 mod service;
+mod worktrees;
 
 const VERSION: &str = "2.4.2";
+
+impl Access {
+    pub(crate) fn opencode_endpoint(&self) -> Result<(u16, String), String> {
+        self.io.block_on(async {
+            let state = match variable(self, "XDG_STATE_HOME").await? {
+                Some(state) => state,
+                None => format!(
+                    "{}/.local/state",
+                    variable(self, "HOME")
+                        .await?
+                        .ok_or("Missing VM home directory.")?
+                ),
+            };
+            let path = format!("{state}/opencode/service.json");
+            let (_channel, files) = self.sftp().await?;
+            service::Service::new(self, &files, &path)?
+                .endpoint()
+                .await?
+                .ok_or_else(|| "OpenCode is offline. Refresh the runner checkout.".into())
+        })
+    }
+}
 
 pub(in crate::remote) async fn prepare_runner(
     boat: &Boat,

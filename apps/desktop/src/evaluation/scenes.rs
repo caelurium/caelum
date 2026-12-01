@@ -35,6 +35,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("remote-machine", |s| {
         crate::remote::scene(s, "remote-machine")
     }),
+    ("remote-runner", |s| {
+        crate::remote::scene(s, "remote-runner")
+    }),
     ("remote-model-draft", |s| {
         crate::remote::scene(s, "remote-model-draft")
     }),

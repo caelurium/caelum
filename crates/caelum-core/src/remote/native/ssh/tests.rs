@@ -1,4 +1,5 @@
 use super::*;
+mod swarm;
 mod workspace;
 use crate::remote::{Host, MachineId};
 use serde_json::json;
