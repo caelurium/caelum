@@ -102,6 +102,20 @@ pub(crate) fn select(s: &mut Workspace, id: &str) {
 }
 
 pub(super) fn session(s: &mut Workspace, id: &str, intent: SessionIntent) {
+    if intent == SessionIntent::Reopen
+        && live(s)
+            .app
+            .remote
+            .saved
+            .checkouts
+            .get(id)
+            .is_some_and(|c| c.shows_runner_setup())
+    {
+        dismiss_wait(live_mut(s));
+        live_mut(s).app.select_remote(id);
+        show(s, false);
+        return;
+    }
     if super::native::open(live_mut(s), id, intent) {
         return;
     }

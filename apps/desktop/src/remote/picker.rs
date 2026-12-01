@@ -131,13 +131,10 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
                     .key("handoff-new-vm")
                     .on_press(|s: &mut Workspace| live_mut(s).remote.form.tab = Tab::New),
             );
-        pane = pane.child(
-            row()
-                .center_y()
-                .gap(8.)
-                .child(destinations)
-                .children((existing && handoff).then(|| harness(l.remote.form.provider, k))),
-        );
+        pane =
+            pane.child(row().center_y().gap(8.).child(destinations).children(
+                (existing && handoff).then(|| harness(l.remote.form.provider, false, k)),
+            ));
     }
     let mut settings = col()
         .w_full()
@@ -175,7 +172,7 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
             .center_y()
             .child(icon(&ui::AGENT, 14.0).color(k.c.icon_muted).a11y_hidden())
             .child(ui::caption("Harness", k))
-            .child(harness(l.remote.form.provider, k))
+            .child(harness(l.remote.form.provider, !handoff, k))
             .child(rune::el().grow(1.0))
             .child(
                 ui::Button::new("Create VM")
@@ -188,12 +185,15 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
     )
 }
 
-fn harness(selected: VmProvider, k: &Kit) -> El {
+fn harness(selected: VmProvider, runners: bool, k: &Kit) -> El {
     let mut choices = ui::segmented_track(k)
         .self_start()
         .role("radiogroup")
         .label("VM harness");
-    for provider in VmProvider::CHOICES {
+    for provider in VmProvider::CHOICES
+        .into_iter()
+        .chain(runners.then_some(VmProvider::OpenCode))
+    {
         choices = choices.child(
             ui::segment(provider.name(), selected == provider, k)
                 .role("radio")
@@ -225,7 +225,7 @@ fn submit(s: &mut Workspace, owner: &Source, screen: Option<Screen>) {
         );
         l.schedule();
     } else if let Some(id) = l.app.create_remote(f.size, f.lifetime, f.provider) {
-        if f.provider == VmProvider::Pi {
+        if matches!(f.provider, VmProvider::Pi | VmProvider::OpenCode) {
             super::checkout::enter_new(s);
         } else {
             super::checkout::session(s, &id, SessionIntent::New);

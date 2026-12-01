@@ -173,6 +173,7 @@ pub(super) fn status(r: &State, id: &str, c: &Checkout) -> Status {
         {
             Status::new(Error, "Last turn failed")
         }
+        Turn::Idle if c.shows_runner_setup() => Status::new(Ready, "OpenCode runner ready"),
         Turn::Idle => Status::new(Ready, "Ready"),
     }
 }

@@ -115,6 +115,7 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
     }))
     .expect("valid preview thread");
     let mut c = Checkout {
+        opencode_runner: false,
         defaults: None,
         source,
         lifetime: Lifetime::Hour,

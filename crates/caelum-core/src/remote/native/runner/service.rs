@@ -1,0 +1,168 @@
+use super::{Access, VERSION};
+use reqwest::{Client, Url};
+use russh_sftp::client::SftpSession;
+use serde::Deserialize;
+use serde_json::Value;
+use std::{
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    time::Duration,
+};
+use tokio::io::AsyncReadExt;
+use zeroize::Zeroizing;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Deserialize)]
+struct Registration {
+    pid: u32,
+    version: String,
+    url: String,
+    password: String,
+}
+
+fn listener(value: &str) -> Result<SocketAddr, String> {
+    let bad = "OpenCode must register a loopback HTTP listener on this VM.";
+    let url = Url::parse(value).map_err(|_| bad)?;
+    if url.scheme() != "http" || !url.username().is_empty() || url.password().is_some() {
+        return Err(bad.into());
+    }
+    let ip: IpAddr = match url.host_str() {
+        Some("localhost" | "127.0.0.1") => Ipv4Addr::LOCALHOST.into(),
+        Some("[::1]") => Ipv6Addr::LOCALHOST.into(),
+        _ => return Err(bad.into()),
+    };
+    Ok(SocketAddr::new(
+        ip,
+        url.port().filter(|p| *p > 0).ok_or(bad)?,
+    ))
+}
+
+pub(super) struct Service<'a> {
+    access: &'a Access,
+    files: &'a SftpSession,
+    path: &'a str,
+    client: Client,
+}
+
+impl<'a> Service<'a> {
+    pub(super) fn new(
+        access: &'a Access,
+        files: &'a SftpSession,
+        path: &'a str,
+    ) -> Result<Self, String> {
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(7))
+            .build()
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            access,
+            files,
+            path,
+            client,
+        })
+    }
+
+    pub(super) async fn ready(&self) -> Result<bool, String> {
+        self.probe().await.map_err(|e| {
+            format!("{e} Stop or repair the registered service on the VM before retrying.")
+        })
+    }
+
+    async fn probe(&self) -> Result<bool, String> {
+        let unreadable = "Could not read the OpenCode service registration.";
+        if !self
+            .files
+            .try_exists(self.path)
+            .await
+            .map_err(|_| unreadable)?
+        {
+            return Ok(false);
+        }
+        let file = self.files.open(self.path).await.map_err(|_| unreadable)?;
+        let mut bytes = Zeroizing::new(Vec::new());
+        file.take(65537)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|_| unreadable)?;
+        if bytes.len() > 65536 {
+            return Err(unreadable.into());
+        }
+        let reg: Registration = serde_json::from_slice(&bytes).map_err(|_| unreadable)?;
+        if reg.pid == 0 {
+            return Err(unreadable.into());
+        }
+        if !self
+            .files
+            .try_exists(format!("/proc/{}", reg.pid))
+            .await
+            .map_err(|_| unreadable)?
+        {
+            return Ok(false);
+        }
+        let local = self.access.forward(listener(&reg.url)?).await?;
+        verify(&self.client, local, &reg).await?;
+        Ok(true)
+    }
+}
+
+async fn read(client: &Client, port: u16, password: &str, path: &str) -> Result<Value, String> {
+    let error = "Could not read the running OpenCode API over SSH.";
+    let mut reply = client
+        .get(format!("http://127.0.0.1:{port}{path}"))
+        .basic_auth("opencode", Some(password))
+        .send()
+        .await
+        .map_err(|_| error)?;
+    if reply.status() != reqwest::StatusCode::OK {
+        return Err(error.into());
+    }
+    let mut data = Vec::new();
+    while let Some(chunk) = reply.chunk().await.map_err(|_| error)? {
+        if data.len() + chunk.len() > 8 * 1024 * 1024 {
+            return Err(error.into());
+        }
+        data.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&data).map_err(|_| error.into())
+}
+
+async fn verify(client: &Client, port: u16, reg: &Registration) -> Result<(), String> {
+    let info = read(client, port, &reg.password, "/api/info").await?;
+    if info["pid"] != reg.pid || info["version"] != VERSION || reg.version != VERSION {
+        return Err(format!(
+            "OpenCode registration and live service must both identify v{VERSION}."
+        ));
+    }
+    let doc = read(client, port, &reg.password, "/openapi.json").await?;
+    let paths = &doc["paths"];
+    let create = &paths["/api/session"]["post"]["requestBody"]["content"]["application/json"]
+        ["schema"]["properties"];
+    let fields = [
+        "id",
+        "parentID",
+        "permissions",
+        "location",
+        "model",
+        "agent",
+    ];
+    let methods = [
+        ("get", "/api/session"),
+        ("get", "/api/session/{sessionID}"),
+        ("post", "/api/session/{sessionID}/move"),
+        ("post", "/api/session/{sessionID}/prompt"),
+        ("get", "/api/session/{sessionID}/message"),
+        ("get", "/api/event"),
+    ];
+    if !fields.iter().all(|k| create.get(k).is_some())
+        || !methods.iter().all(|(m, p)| paths[p][m].is_object())
+    {
+        return Err("The running OpenCode service lacks the required swarm session API.".into());
+    }
+    if !read(client, port, &reg.password, "/api/session?limit=1").await?["data"].is_array() {
+        return Err("OpenCode did not return a session list.".into());
+    }
+    Ok(())
+}
