@@ -3,6 +3,7 @@ use crate::{database::WorkspaceDatabase, github::cache::Cache, remote::native::N
 use std::{
     collections::HashMap,
     future::Future,
+    net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -38,11 +39,11 @@ impl Metadata {
 
 enum ForwardMsg {
     Ensure {
-        remote: u16,
+        remote: SocketAddr,
         reply: tokio::sync::oneshot::Sender<Result<u16, String>>,
     },
     Release {
-        remote: u16,
+        remote: SocketAddr,
         local: u16,
     },
 }
@@ -142,17 +143,15 @@ impl Access {
         limit: usize,
         codes: &[i32],
     ) -> Result<Vec<u8>, String> {
-        self.run_with_input(script, limit, codes, None, Duration::from_secs(35))
-            .await
+        self.run_with_input(script, limit, codes, None).await
     }
 
-    pub(in crate::remote::native) async fn run_with_input(
+    async fn run_with_input(
         &self,
         script: &str,
         limit: usize,
         codes: &[i32],
         input: Option<&[u8]>,
-        timeout: Duration,
     ) -> Result<Vec<u8>, String> {
         if !self.live.load(std::sync::atomic::Ordering::Acquire) {
             return Err("The VM connection closed.".into());
@@ -175,7 +174,7 @@ impl Access {
         }
         tokio::select! {
             _ = closing.changed() => Err("The VM connection closed.".into()),
-            result = tokio::time::timeout(timeout, async {
+            result = tokio::time::timeout(Duration::from_secs(35), async {
                 let mut stdin = child.stdin.take();
                 let send = async move {
                     if let (Some(pipe), Some(bytes)) = (&mut stdin, input) {
@@ -221,7 +220,13 @@ impl Access {
         }
     }
 
-    async fn forward(&self, remote: u16) -> Result<u16, String> {
+    pub(in crate::remote::native) async fn forward(
+        &self,
+        remote: SocketAddr,
+    ) -> Result<u16, String> {
+        if !remote.ip().is_loopback() || remote.port() == 0 {
+            return Err("Expected a VM loopback listener.".into());
+        }
         let (reply, result) = tokio::sync::oneshot::channel();
         self.forwards
             .send(ForwardMsg::Ensure { remote, reply })
@@ -244,7 +249,9 @@ impl Access {
             .and_then(|s| s.trim().parse::<u16>().ok())
             .filter(|p| *p > 0)
             .ok_or("Invalid Codex listener port.")?;
-        let port = self.io.block_on(self.forward(remote))?;
+        let port = self
+            .io
+            .block_on(self.forward((Ipv4Addr::LOCALHOST, remote).into()))?;
         Ok(format!("ws://127.0.0.1:{port}"))
     }
 
@@ -262,7 +269,7 @@ impl Access {
         self.io.block_on(async {
             tokio::time::timeout(
                 timeout,
-                self.run_with_input(&script, 1024 * 1024, &[0], input, Duration::from_secs(35)),
+                self.run_with_input(&script, 1024 * 1024, &[0], input),
             )
             .await
             .map_err(|_| "GitHub timed out on the VM.")?
@@ -278,7 +285,7 @@ async fn run_forwarder(
     sender: tokio::sync::mpsc::Sender<ForwardMsg>,
     mut mailbox: tokio::sync::mpsc::Receiver<ForwardMsg>,
 ) {
-    let mut forwards: HashMap<u16, u16> = HashMap::new();
+    let mut forwards: HashMap<SocketAddr, u16> = HashMap::new();
     let mut closing = shutdown.subscribe();
     loop {
         if *closing.borrow() {
@@ -296,7 +303,7 @@ async fn run_forwarder(
                     let result = if let Some(port) = forwards.get(&remote) {
                         Ok(*port)
                     } else if forwards.len() >= 8 {
-                        Err("The Codex listener has changed repeatedly. Reconnect to the VM.".into())
+                        Err("The provider listener has changed repeatedly. Reconnect to the VM.".into())
                     } else {
                         match tokio::net::TcpListener::bind(("127.0.0.1", 0))
                             .await
@@ -330,7 +337,7 @@ async fn run_forwarder(
 #[allow(clippy::too_many_arguments)]
 fn spawn_forward_listener(
     listener: tokio::net::TcpListener,
-    remote: u16,
+    remote: SocketAddr,
     local: u16,
     socket: PathBuf,
     host: String,
@@ -362,7 +369,7 @@ fn spawn_forward_listener(
                                 .args(["-F", "/dev/null", "-S"])
                                 .arg(socket)
                                 .args(["-o", "ProxyCommand=false", "-o", "BatchMode=yes", "-T", "-W"])
-                                .arg(format!("127.0.0.1:{remote}"))
+                                 .arg(remote.to_string())
                                 .arg("--")
                                 .arg(host)
                                 .stdin(Stdio::piped())

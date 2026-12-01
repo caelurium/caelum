@@ -60,7 +60,9 @@ prompts, history and events. Setup does not send a model prompt.
 If no service is running, Caelum uses OpenCode **2.4.2** or installs the
 checksum-verified Linux x64 or arm64 release at
 `~/.local/lib/caelum/opencode/2.4.2/opencode` and starts its background
-service. The bundled Boat CLI stays in place. Reopening the runner verifies
+service. The Rust core coordinates the installation, reads the service
+registration over SFTP and probes the API through the SSH tunnel. The release
+downloads directly to the VM. The bundled Boat CLI stays in place. Reopening the runner verifies
 the service again without downloading a compatible installation.
 
 If setup reports an incompatible live service, finish any active turns and

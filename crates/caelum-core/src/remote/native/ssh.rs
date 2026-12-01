@@ -1,7 +1,8 @@
 use super::NativeTarget;
 mod access;
+mod exec;
 use crate::remote::{
-    boat::{api, checkout_quote, Boat},
+    boat::{api, Boat},
     credentials,
 };
 pub(crate) use access::Access;
@@ -260,11 +261,6 @@ async fn connect(
     let known = pin.path().join("known_hosts");
     fs::write(&known, endpoint.pin).map_err(|e| e.to_string())?;
     let socket = pin.path().join("control");
-    let dir = checkout_quote(root);
-    // Opening the session channel confirms the master can accept multiplexed
-    // requests. Keep it alive until the desktop detaches or SSH loses the VM.
-    let script = format!("cd -P {dir} && test \"$PWD\" = {dir} && test \"$(git rev-parse --show-toplevel)\" = \"$PWD\" && git remote get-url origin && exec cat >/dev/null");
-    let remote = format!("sh -c {} caelum-vm", checkout_quote(&script));
     let mut child = Command::new("ssh")
         .args([
             "-F",
@@ -305,50 +301,44 @@ async fn connect(
         .arg(endpoint.user)
         .arg("--")
         .arg(&endpoint.host)
-        .arg(remote)
+        .arg("cat")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("Start OpenSSH: {e}"))?;
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
     let stderr = child.stderr.take().expect("piped stderr");
     let stderr_task =
         tokio::spawn(async move { read_diagnostic(stderr).await.unwrap_or_default() });
-    let mut origin = String::new();
-    let mut reader = BufReader::new(child.stdout.take().expect("piped stdout").take(8192));
-    let verified =
-        tokio::time::timeout(Duration::from_secs(15), reader.read_line(&mut origin)).await;
-    drop(reader);
-    let diagnostic = match verified {
-        Ok(Ok(_)) => None,
-        Ok(Err(error)) => Some(format!("SSH could not verify the VM checkout: {error}")),
-        Err(_) => Some("SSH timed out verifying the VM checkout.".to_owned()),
-    };
-    if let Some(error) = diagnostic {
-        let _ = child.kill().await;
-        let (_, stderr_bytes) = tokio::join!(child.wait(), stderr_task);
-        return Err(with_diagnostic(error, stderr_bytes.unwrap_or_default()));
-    }
-    if !origin.ends_with('\n')
-        || !crate::remote::github_slug(origin.trim())
-            .is_some_and(|r| r.eq_ignore_ascii_case(repository))
-    {
+    if exec::handshake(&mut child).await.is_err() {
         let _ = child.kill().await;
         let (_, stderr_bytes) = tokio::join!(child.wait(), stderr_task);
         return Err(with_diagnostic(
-            "SSH could not verify the VM host key and Git checkout. Check the machine and refresh its connection.".into(),
+            "Could not establish the verified SSH master.".into(),
             stderr_bytes.unwrap_or_default(),
         ));
     }
-    Ok(Tunnel {
+    let tunnel = Tunnel {
         _keepalive: child.stdin.take().expect("piped stdin"),
         _stderr: stderr_task,
         child,
         access: std::sync::Arc::new(Access::new(socket, endpoint.host, root.to_owned())),
         _pin: pin,
-    })
+    };
+    let toplevel = ["-C", root, "rev-parse", "--show-toplevel"];
+    let upstream = ["-C", root, "remote", "get-url", "origin"];
+    let (top, origin) = tokio::try_join!(
+        tunnel.access.exec("git", &toplevel),
+        tunnel.access.exec("git", &upstream)
+    )?;
+    if top.text()?.strip_suffix('\n') != Some(root)
+        || !crate::remote::github_slug(origin.text()?.trim_end())
+            .is_some_and(|slug| slug.eq_ignore_ascii_case(repository))
+    {
+        return Err("SSH could not verify the VM host key and Git checkout. Check the machine and refresh its connection.".into());
+    }
+    Ok(tunnel)
 }
 
 async fn read_diagnostic(
