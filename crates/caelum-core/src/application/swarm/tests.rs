@@ -62,6 +62,8 @@ fn fifty_scoped_children_keep_their_assignments_and_the_lead_draft() {
     );
     let mut sent = 0;
     let mut explorers_completed = 0usize;
+    let mut explorer_confirmed = false;
+    let mut writer_confirmed = false;
     loop {
         let batch = app.commands();
         if batch.is_empty() {
@@ -69,53 +71,75 @@ fn fifty_scoped_children_keep_their_assignments_and_the_lead_draft() {
         }
         for (request, cmd) in batch {
             match cmd {
-                Command::Swarm(op) => {
-                    let Operation::Create {
+                Command::Swarm(op) => match *op {
+                    Operation::Confirm { stage, .. } => {
+                        let summary = match stage {
+                            Role::Explore => {
+                                assert_eq!(explorers_completed, 30);
+                                explorer_confirmed = true;
+                                "Confirmed: prioritize settings loader migration".into()
+                            }
+                            Role::Write => {
+                                writer_confirmed = true;
+                                "Confirmed: all 20 writer edits align".into()
+                            }
+                        };
+                        app.apply(Event::Completed(
+                            request,
+                            Ok(Reply::Swarm(Box::new(Outcome::Confirmation(
+                                stage, summary,
+                            )))),
+                        ));
+                    }
+                    Operation::Create {
                         lead: owner,
                         id,
                         slot,
                         role,
                         model,
                         ..
-                    } = *op
-                    else {
-                        panic!("wrong effect")
-                    };
-                    assert_eq!(owner, lead);
-                    let project = if slot < 30 {
-                        assert_eq!(role, Role::Explore);
-                        reader.clone()
-                    } else {
-                        assert_eq!(
-                            explorers_completed, 30,
-                            "writers must wait until all explorers complete"
-                        );
-                        assert_eq!(model, setup.writer_model);
-                        ProjectInfo {
-                            path: format!("/worktrees/{slot}"),
-                            name: "writer".into(),
-                        }
-                    };
-                    let key = SessionKey {
-                        scope: Scope {
-                            project: project.path.clone(),
-                            provider: Provider::OpenCode,
-                        },
-                        id: format!("ses_swarm{id}w{slot}"),
-                    };
-                    app.apply(Event::Completed(
-                        request,
-                        Ok(Reply::Swarm(Box::new(Outcome::Created {
-                            fresh: true,
-                            key,
-                            project,
-                            options: Options {
-                                model: model.id,
-                                ..Default::default()
+                    } => {
+                        assert_eq!(owner, lead);
+                        let project = if slot < 30 {
+                            assert_eq!(role, Role::Explore);
+                            reader.clone()
+                        } else {
+                            assert_eq!(
+                                explorers_completed, 30,
+                                "writers must wait until all explorers complete"
+                            );
+                            assert!(
+                                explorer_confirmed,
+                                "writers must wait for orchestrator explorer confirmation"
+                            );
+                            assert_eq!(model, setup.writer_model);
+                            ProjectInfo {
+                                path: format!("/worktrees/{slot}"),
+                                name: "writer".into(),
+                            }
+                        };
+                        let key = SessionKey {
+                            scope: Scope {
+                                project: project.path.clone(),
+                                provider: Provider::OpenCode,
                             },
-                        }))),
-                    ));
-                }
+                            id: format!("ses_swarm{id}w{slot}"),
+                        };
+                        app.apply(Event::Completed(
+                            request,
+                            Ok(Reply::Swarm(Box::new(Outcome::Created {
+                                fresh: true,
+                                key,
+                                project,
+                                options: Options {
+                                    model: model.id,
+                                    ..Default::default()
+                                },
+                            }))),
+                        ));
+                    }
+                    _ => panic!("wrong effect"),
+                },
                 Command::SwarmAssignment(key, text, ..) => {
                     assert_ne!(key, lead);
                     assert!(text.contains("Migrate settings"));
@@ -126,6 +150,11 @@ fn fifty_scoped_children_keep_their_assignments_and_the_lead_draft() {
                         .unwrap();
                     let (_, slot) = app.swarm_lead(child).unwrap();
                     if slot >= 30 {
+                        assert!(
+                            text.contains("Orchestrator-confirmed explorer findings"),
+                            "writer prompt should include orchestrator confirmation"
+                        );
+                        assert!(text.contains("prioritize settings loader migration"));
                         assert!(
                             text.contains("Completed explorer findings"),
                             "writer prompt should include completed explorer findings"
@@ -160,6 +189,8 @@ fn fifty_scoped_children_keep_their_assignments_and_the_lead_draft() {
             }
         }
     }
+    assert!(explorer_confirmed);
+    assert!(writer_confirmed);
     assert_eq!(sent, 50);
     assert_eq!(app.sessions.len(), 51);
     assert_eq!(app.selected, Some(0));

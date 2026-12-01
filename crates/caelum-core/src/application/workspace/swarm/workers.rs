@@ -151,6 +151,16 @@ impl Workspace {
             Turn::Complete | Turn::Failed(_) | Turn::Interrupted | Turn::Undelivered
         ) {
             self.dispatch_swarm(lead);
+            if self.sessions[lead].swarm.run.as_ref().is_some_and(|run| {
+                !run.active()
+                    && run.writer_confirmation.is_none()
+                    && run
+                        .workers
+                        .iter()
+                        .any(|w| w.role == Role::Write && !w.report.trim().is_empty())
+            }) {
+                self.request_stage_confirmation(lead, Role::Write);
+            }
         }
     }
 
@@ -394,7 +404,7 @@ impl Workspace {
             .iter()
             .filter_map(|(&n, req)| {
                 matches!(req, Pending::Swarm(r) if r.index == lead && &r.id == id
-                && matches!(r.step, Step::Lead | Step::Plan | Step::Verify(_) | Step::Handoff(_,false) | Step::Worker(_)))
+                && matches!(r.step, Step::Lead | Step::Plan | Step::Confirm(_) | Step::Verify(_) | Step::Handoff(_,false) | Step::Worker(_)))
                 .then_some(n)
             })
             .collect();

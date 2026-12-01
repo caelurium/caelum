@@ -169,6 +169,8 @@ pub(crate) fn scene(s: &mut Workspace, board: bool) {
             },
             workers,
             activity,
+            explorer_confirmation: None,
+            writer_confirmation: None,
         }));
     }
     l.app.select(lead);

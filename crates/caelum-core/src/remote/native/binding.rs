@@ -212,7 +212,8 @@ impl Binding {
                 }
                 crate::application::swarm::Outcome::Changes(_) => {}
                 crate::application::swarm::Outcome::Verified { .. }
-                | crate::application::swarm::Outcome::Handoff(_) => {}
+                | crate::application::swarm::Outcome::Handoff(_)
+                | crate::application::swarm::Outcome::Confirmation(..) => {}
             },
             Reply::Project(p) => self.bind(&mut p.path)?,
             Reply::Sessions(list) => {

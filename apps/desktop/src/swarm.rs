@@ -39,6 +39,7 @@ pub(super) static MARK: Icon = Icon {
 enum Tab {
     #[default]
     Workers,
+    Orchestrator,
     Activity,
     Handoffs,
     Changes,
@@ -129,6 +130,11 @@ impl State {
     }
     pub(crate) fn is_creating(&self) -> bool {
         self.creating
+    }
+
+    pub(crate) fn show_orchestrator(&mut self) {
+        self.inspecting = None;
+        self.tab = Tab::Orchestrator;
     }
 
     pub(crate) fn inspected_child(
@@ -384,6 +390,12 @@ fn eyebrow(label: &str, k: &Kit) -> El {
 pub(crate) fn sync(l: &mut crate::live::Live) {
     review::sync_diff(l);
     pool::sync_provisioning(l);
+}
+
+pub(crate) fn on_send(l: &mut crate::live::Live, index: usize) {
+    if l.panels.screen == Screen::Swarm && !l.swarm.creating && l.app.selected == Some(index) {
+        l.swarm.show_orchestrator();
+    }
 }
 
 pub fn view(s: &Workspace, k: &Kit, width: f32, layers: &mut Vec<El>) -> El {

@@ -42,9 +42,14 @@ fn swarm_worker_inspection_keeps_the_orchestrator_as_the_chat_recipient() {
     fill(&mut rt, "live-draft-0", "Summarize the findings");
     click(&mut rt, "send");
     let sends = crate::live::live_mut(&mut rt.state).app.commands();
-    assert!(sends.iter().any(|(_,cmd)|matches!(cmd,caelum_core::application::Command::Send(key,..) if key.id=="ses_swarm_lead")));
+    assert!(sends.iter().any(|(_, cmd)| matches!(
+        cmd,
+        caelum_core::application::Command::Send(key, text, ..)
+            if key.id == "ses_swarm_lead" && text.contains("<caelum-swarm-context>")
+    )));
     assert!(!sends.iter().any(|(_,cmd)|matches!(cmd,caelum_core::application::Command::Send(key,..) if key.id!="ses_swarm_lead")));
-    click(&mut rt, "swarm-inspect-back");
+    assert!(rt.find("swarm-orchestrator").is_some());
+    click(&mut rt, "swarm-tab-Workers");
     assert_eq!(live(&rt.state).panels.screen, Screen::Swarm);
     assert_eq!(live(&rt.state).app.selected, Some(0));
     assert!(rt.find("swarm-open-1").is_none());
@@ -136,9 +141,12 @@ fn swarm_orchestrator_composer_submits_on_enter_and_inspect_steps_between_worker
     let sends = crate::live::live_mut(&mut rt.state).app.commands();
     assert!(sends.iter().any(|(_, cmd)| matches!(
         cmd,
-        caelum_core::application::Command::Send(key, ..) if key.id == "ses_swarm_lead"
+        caelum_core::application::Command::Send(key, text, ..)
+            if key.id == "ses_swarm_lead" && text.contains("<caelum-swarm-context>")
     )));
-    click(&mut rt, "swarm-inspect-prev");
+    assert!(rt.find("swarm-orchestrator").is_some());
+    click(&mut rt, "swarm-tab-Workers");
+    click(&mut rt, "swarm-open-0");
     assert!(
         rt.elements()
             .iter()

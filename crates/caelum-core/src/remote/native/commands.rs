@@ -192,6 +192,7 @@ fn swarm(op: &crate::application::swarm::Operation, root: &str) -> bool {
                     paths::worker_suffix(root, p) == Some(format!("{id}/explore").as_str())
                 })
         }
+        Operation::Confirm { lead, .. } => owns(lead),
         Operation::Review {
             project, writers, ..
         } => {

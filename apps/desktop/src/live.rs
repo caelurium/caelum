@@ -441,6 +441,7 @@ impl Live {
             self.drafts[index].clear();
             self.commands.previous_drafts[index].clear();
             self.drafts[index].focused = true;
+            crate::swarm::on_send(self, index);
             let is_split = self.split.is_visible(self.window_width.get())
                 && self.split.visible_secondary()
                     == Some(&crate::split::SecondaryPane::Session(index))

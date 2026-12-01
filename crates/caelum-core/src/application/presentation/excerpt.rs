@@ -15,6 +15,7 @@ pub fn excerpt(value: &str) -> String {
 pub(super) fn message_excerpt(value: &str) -> Option<String> {
     let head = &value[..value.floor_char_boundary(value.len().min(4096))];
     let head = [
+        "\n\n<caelum-swarm-context>",
         "\n\n<caelum-file-context>",
         "\n\n<caelum-image-context>",
         "\n\n<caelum-paste-context>",

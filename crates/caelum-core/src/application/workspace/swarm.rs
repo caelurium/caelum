@@ -14,6 +14,7 @@ mod workers;
 pub(super) enum Step {
     Lead,
     Plan,
+    Confirm(Role),
     Worker(usize),
     Reconnect(usize),
     Review,
@@ -101,6 +102,8 @@ impl Workspace {
             phase: Phase::Planning,
             workers: Vec::new(),
             activity: Vec::new(),
+            explorer_confirmation: None,
+            writer_confirmation: None,
         };
         run.record(None, "Lead is dividing the goal into assignments");
         session.swarm.run = Some(Arc::new(run));
@@ -174,6 +177,20 @@ impl Workspace {
             return;
         }
         let explorers_pending = run.explorers_pending();
+        if !explorers_pending
+            && run.explorer_confirmation.is_none()
+            && run
+                .workers
+                .iter()
+                .any(|w| w.role == Role::Write && w.state == WorkerState::Queued)
+            && run
+                .workers
+                .iter()
+                .any(|w| w.role == Role::Explore && !w.report.trim().is_empty())
+        {
+            self.request_stage_confirmation(index, Role::Explore);
+            return;
+        }
         let jobs: Vec<_> = run
             .workers
             .iter()
@@ -210,6 +227,110 @@ impl Workspace {
         for (slot, op) in jobs {
             self.sessions[index].run_mut().workers[slot].state = WorkerState::Preparing;
             self.swarm_request(index, Step::Worker(slot), Command::Swarm(Box::new(op)));
+        }
+    }
+
+    pub(super) fn request_stage_confirmation(&mut self, index: usize, stage: Role) {
+        let Some(s) = self.sessions.get(index) else {
+            return;
+        };
+        let Some(lead) = s.key() else { return };
+        let Some(run) = s.swarm.run.as_ref() else {
+            return;
+        };
+        if self.pending.values().any(|p| {
+            matches!(
+                p,
+                Pending::Swarm(req) if req.index == index && req.id == run.id && matches!(req.step, Step::Confirm(st) if st == stage)
+            )
+        }) {
+            return;
+        }
+        let mut reports = String::new();
+        for (slot, w) in run.workers.iter().enumerate() {
+            if w.role != stage || w.report.trim().is_empty() {
+                continue;
+            }
+            let snippet: String = w.report.trim().chars().take(1_000).collect();
+            reports.push_str(&format!("\n\n### #{:02} {}\n{snippet}", slot + 1, w.title));
+        }
+        if reports.is_empty() {
+            return;
+        }
+        let prompt = match stage {
+            Role::Explore => {
+                let writers = run
+                    .workers
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, w)| w.role == Role::Write)
+                    .map(|(n, w)| format!("- #{:02} {}: {}", n + 1, w.title, w.brief))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                format!(
+                    "You are the lead orchestrator reviewing completed explorer reports before dispatching writers. \
+                     Do not call tools or edit files. Confirm which findings are actionable, drop weak/duplicate claims, \
+                     and write concise, concrete implementation guidance for the writers (file paths, root causes, and priorities).\n\n\
+                     Swarm goal: {}\n\nPlanned writers:\n{writers}\n\nExplorer reports:{reports}",
+                    run.goal
+                )
+            }
+            Role::Write => format!(
+                "You are the lead orchestrator reviewing completed writer reports at the end of a swarm run. \
+                 Do not call tools or edit files. Confirm what was completed, call out any remaining gaps, risks, \
+                 or overlapping changes, and summarize next steps concisely.\n\n\
+                 Swarm goal: {}\n\nWriter reports:{reports}",
+                run.goal
+            ),
+        };
+        let notice = match stage {
+            Role::Explore => "Orchestrator reviewing explorer findings before starting writers",
+            Role::Write => "Orchestrator reviewing completed writer changes",
+        };
+        self.sessions[index].run_mut().record(None, notice);
+        self.swarm_request(
+            index,
+            Step::Confirm(stage),
+            Command::Swarm(Box::new(Operation::Confirm {
+                lead,
+                stage,
+                prompt,
+            })),
+        );
+    }
+
+    fn finish_stage_confirmation(&mut self, i: usize, stage: Role, result: Result<Reply, String>) {
+        let text = match result {
+            Ok(Reply::Swarm(out)) => match *out {
+                Outcome::Confirmation(_, text) => text,
+                _ => String::new(),
+            },
+            Err(e) => {
+                self.sessions[i]
+                    .run_mut()
+                    .record(None, format!("Orchestrator confirmation skipped: {e}"));
+                String::new()
+            }
+            _ => String::new(),
+        };
+        let run = self.sessions[i].run_mut();
+        match stage {
+            Role::Explore => {
+                if !text.is_empty() {
+                    run.record(
+                        None,
+                        "Orchestrator confirmed explorer findings; starting writers",
+                    );
+                }
+                run.explorer_confirmation = Some(text);
+                self.dispatch_swarm(i);
+            }
+            Role::Write => {
+                if !text.is_empty() {
+                    run.record(None, "Orchestrator confirmed writer changes");
+                }
+                run.writer_confirmation = Some(text);
+            }
         }
     }
 
@@ -258,6 +379,7 @@ impl Workspace {
             Step::Verify(index) => self.finish_runner(i, index, result),
             Step::Handoff(index, lookup) => self.finish_handoff(i, index, lookup, result),
             Step::Reconnect(slot) => self.finish_swarm_reconnect(i, slot, result),
+            Step::Confirm(stage) => self.finish_stage_confirmation(i, stage, result),
             Step::Lead | Step::Plan => {
                 if session.swarm.run.as_ref().unwrap().phase != Phase::Planning {
                     return;

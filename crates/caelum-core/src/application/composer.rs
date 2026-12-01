@@ -243,6 +243,14 @@ pub(super) fn with_context(text: &str, files: &[Attachment]) -> String {
 }
 
 pub fn split_context(prompt: &str) -> (&str, Vec<Attachment>) {
+    let prompt = prompt
+        .rsplit_once("\n\n<caelum-swarm-context>\n")
+        .and_then(|(text, suffix)| {
+            suffix
+                .ends_with("\n</caelum-swarm-context>")
+                .then_some(text)
+        })
+        .unwrap_or(prompt);
     if let Some((text, suffix)) = prompt.rsplit_once("\n\n<caelum-image-context>\n") {
         if let Some(json) = suffix.strip_suffix("\n</caelum-image-context>") {
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(json) {

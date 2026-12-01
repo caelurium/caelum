@@ -198,6 +198,10 @@ pub struct Run {
     pub phase: Phase,
     pub workers: Vec<Worker>,
     pub activity: Vec<Activity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explorer_confirmation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer_confirmation: Option<String>,
 }
 
 impl Run {
@@ -206,6 +210,110 @@ impl Run {
             .as_deref()
             .filter(|t| !t.trim().is_empty())
             .unwrap_or(&self.goal)
+    }
+
+    pub fn orchestrator_context(&self) -> String {
+        let phase = match &self.phase {
+            Phase::Planning => "Planning",
+            Phase::Verifying { .. } => "Verifying runners",
+            Phase::Ready { .. } if self.active() => "Running",
+            Phase::Ready { .. } => "Finished",
+            Phase::Paused { .. } => "Paused",
+            Phase::Stopped { .. } => "Stopped",
+            Phase::Failed(_) => "Failed",
+        };
+        let mut out = format!(
+            "You are the lead orchestrator for an active Caelum agent swarm.\nTitle: {}\nGoal: {}\nPhase: {phase}\nWorkers: {} total ({} explorers, {} writers)\n",
+            self.display_title(),
+            self.goal,
+            self.setup.workers,
+            self.setup.workers.saturating_sub(self.setup.writers),
+            self.setup.writers
+        );
+        if !self.setup.pool.is_empty() {
+            let hosts = self
+                .setup
+                .pool
+                .iter()
+                .map(|r| r.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push_str(&format!("Runners: {hosts}\n"));
+        }
+        if let Some(note) = self
+            .explorer_confirmation
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            let snippet: String = note.trim().chars().take(1200).collect();
+            out.push_str(&format!("\nExplorer confirmation:\n{snippet}\n"));
+        }
+        if let Some(note) = self
+            .writer_confirmation
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            let snippet: String = note.trim().chars().take(1200).collect();
+            out.push_str(&format!("\nWriter confirmation:\n{snippet}\n"));
+        }
+        if !self.workers.is_empty() {
+            out.push_str("\nWorker status:\n");
+            for (slot, w) in self.workers.iter().enumerate() {
+                let status = match &w.state {
+                    WorkerState::Queued => {
+                        if w.role == Role::Write && self.explorers_pending() {
+                            "Waiting on explorers"
+                        } else {
+                            "Queued"
+                        }
+                    }
+                    WorkerState::Preparing => "Provisioning",
+                    WorkerState::Child { turn, .. } => match turn {
+                        Turn::Assigned => "Assigned",
+                        Turn::Undelivered => "Undelivered",
+                        Turn::Running => "Running",
+                        Turn::Complete => "Complete",
+                        Turn::Failed(_) => "Failed",
+                        Turn::Interrupted => "Stopped",
+                        Turn::Unconfirmed => "Unconfirmed",
+                    },
+                    WorkerState::Failed(_) => "Failed",
+                    WorkerState::Stopped => "Stopped",
+                };
+                out.push_str(&format!(
+                    "- #{:02} [{}] {} — {}",
+                    slot + 1,
+                    w.role.label(),
+                    w.title,
+                    status
+                ));
+                if !w.report.trim().is_empty() {
+                    let snippet: String = w.report.trim().chars().take(320).collect();
+                    out.push_str(&format!(" | Report: {snippet}"));
+                } else if let WorkerState::Failed(e)
+                | WorkerState::Child {
+                    turn: Turn::Failed(e),
+                    ..
+                } = &w.state
+                {
+                    out.push_str(&format!(" | Error: {e}"));
+                }
+                out.push('\n');
+            }
+        }
+        if !self.handoffs.is_empty() {
+            out.push_str("\nHandoffs:\n");
+            for h in self.handoffs.iter().take(16) {
+                out.push_str(&format!(
+                    "- #{:02} -> #{:02} ({:?}): {}\n",
+                    h.from + 1,
+                    h.to + 1,
+                    h.delivery,
+                    h.text
+                ));
+            }
+        }
+        out
     }
 
     pub fn explorers_pending(&self) -> bool {
@@ -396,6 +504,11 @@ pub enum Operation {
         base: String,
         writers: Vec<(usize, String, String)>,
     },
+    Confirm {
+        lead: SessionKey,
+        stage: Role,
+        prompt: String,
+    },
 }
 
 #[derive(Debug)]
@@ -423,6 +536,7 @@ pub enum Outcome {
         options: Options,
     },
     Changes(Changes),
+    Confirmation(Role, String),
 }
 
 pub(crate) fn branch(id: &str, slot: Option<usize>) -> String {

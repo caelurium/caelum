@@ -434,6 +434,14 @@ impl Workspace {
         {
             Command::RunOpenCodeCommand(key.clone(), text, attempt.prompt.options.clone())
         } else {
+            let text = if let Some(run) = self.sessions[index].swarm.run.as_ref() {
+                format!(
+                    "{text}\n\n<caelum-swarm-context>\n{}\n</caelum-swarm-context>",
+                    run.orchestrator_context()
+                )
+            } else {
+                text
+            };
             Command::Send(key.clone(), text, attempt.prompt.options.clone())
         };
         let request = self.request(command, Pending::Send(index));

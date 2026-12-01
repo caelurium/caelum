@@ -382,6 +382,7 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
     let mut tabs = ui::segmented_track(k);
     for (tab, base, count) in [
         (Tab::Workers, "Workers", 0),
+        (Tab::Orchestrator, "Orchestrator", 0),
         (Tab::Activity, "Activity", r.activity.len()),
         (Tab::Handoffs, "Handoffs", r.handoffs.len()),
         (Tab::Changes, "Changes", 0),
@@ -493,10 +494,37 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
         .child(controls)
         .child(match l.swarm.tab {
             Tab::Workers => super::roster::view(s, i, r, &groups, compact, k),
+            Tab::Orchestrator => orchestrator(s, i, r, k),
             Tab::Activity => activity(s, i, r, k),
             Tab::Handoffs => super::handoffs::view(i, r, k),
             Tab::Changes => super::review::changes(s, i, k),
         })
+}
+
+fn orchestrator(s: &Workspace, i: usize, r: &Run, k: &Kit) -> El {
+    let mut pane = col()
+        .key("swarm-orchestrator")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(8.0);
+    for (label, note) in [
+        ("EXPLORER CONFIRMATION", r.explorer_confirmation.as_deref()),
+        ("WRITER CONFIRMATION", r.writer_confirmation.as_deref()),
+    ] {
+        if let Some(body) = note.filter(|t| !t.trim().is_empty()) {
+            pane = pane.child(
+                ui::card(k).gap(4.0).child(super::eyebrow(label, k)).child(
+                    text(body)
+                        .font(k.ty.small)
+                        .color(k.c.text_base)
+                        .wrap()
+                        .selectable(true),
+                ),
+            );
+        }
+    }
+    pane.child(crate::live::transcript_for(s, k, i, true, 4.0, true))
 }
 
 fn activity(_: &Workspace, i: usize, r: &Run, k: &Kit) -> El {

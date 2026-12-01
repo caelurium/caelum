@@ -8,9 +8,10 @@ impl Operation {
         match self {
             Self::Verify { project, .. } => project,
             Self::Handoff { child, .. } => &mut child.scope.project,
-            Self::Plan { lead, .. } | Self::Create { lead, .. } | Self::Reconnect { lead, .. } => {
-                &mut lead.scope.project
-            }
+            Self::Plan { lead, .. }
+            | Self::Create { lead, .. }
+            | Self::Reconnect { lead, .. }
+            | Self::Confirm { lead, .. } => &mut lead.scope.project,
             Self::Review { project, .. } => project,
         }
     }
@@ -20,7 +21,7 @@ impl Operation {
         mut map: impl FnMut(&mut String) -> Result<(), String>,
     ) -> Result<(), String> {
         match self {
-            Self::Verify { .. } | Self::Handoff { .. } => {}
+            Self::Verify { .. } | Self::Handoff { .. } | Self::Confirm { .. } => {}
             Self::Reconnect { child, .. } => map(&mut child.scope.project)?,
             Self::Create {
                 reader, directory, ..
@@ -221,6 +222,17 @@ impl Operation {
                 base,
                 writers,
             } => changes::review_on(rt.vm.as_deref(), project, base, writers).map(Outcome::Changes),
+            Self::Confirm {
+                lead,
+                stage,
+                prompt,
+            } => {
+                let answer = rt
+                    .opencode
+                    .generate_from_context(&lead.scope.project, &lead.id, prompt)
+                    .map_err(|e| e.to_string())?;
+                Ok(Outcome::Confirmation(*stage, answer.trim().to_owned()))
+            }
         }
     }
 }
