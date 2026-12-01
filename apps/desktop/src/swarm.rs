@@ -381,6 +381,67 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent) -> bool {
     false
 }
 
+pub(super) const CONCURRENCY_STOPS: [(usize, &str); 6] = [
+    (1, "1"),
+    (2, "2"),
+    (4, "4"),
+    (8, "8"),
+    (12, "12"),
+    (16, "16"),
+];
+
+pub(super) fn concurrency_slider(
+    current: usize,
+    compact: bool,
+    track_key: &'static str,
+    on_change: impl Fn(&mut Workspace, usize) + Clone + 'static,
+    k: &Kit,
+) -> El {
+    let stops: Vec<ui::slider::Stop<'_>> = CONCURRENCY_STOPS
+        .iter()
+        .map(|(n, label)| ui::slider::Stop {
+            key: format!("{track_key}-{n}"),
+            label,
+            description: None,
+        })
+        .collect();
+    let idx = CONCURRENCY_STOPS
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, (n, _))| n.abs_diff(current))
+        .map_or(2, |(i, _)| i);
+    let readout = format!("{current} concurrent");
+    let select = move |s: &mut Workspace, pos: Option<usize>| {
+        if let Some((n, _)) = pos.and_then(|i| CONCURRENCY_STOPS.get(i)) {
+            on_change(s, *n);
+        }
+    };
+    if compact {
+        row()
+            .center_y()
+            .gap(8.0)
+            .child(ui::caption(format!("Concurrency: {current}"), k))
+            .child(col().w(132.0).child(ui::slider::stepped_slider_compact(
+                "Concurrency",
+                track_key,
+                &stops,
+                ui::slider::Position::Explicit(idx),
+                select,
+                k,
+            )))
+    } else {
+        ui::slider::stepped_slider(
+            "Max concurrent",
+            &readout,
+            track_key,
+            &stops,
+            ui::slider::Position::Explicit(idx),
+            select,
+            k,
+        )
+    }
+}
+
 fn eyebrow(label: &str, k: &Kit) -> El {
     text(label)
         .font(TextStyle::new(10.5, 620.0))

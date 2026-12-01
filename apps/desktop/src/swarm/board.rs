@@ -149,8 +149,8 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
             .grow(1.0)
             .min_w(0.0)
             .px(if compact { 7.0 } else { 12.0 })
-            .py(8.0)
-            .gap(3.0)
+            .py(6.0)
+            .gap(2.0)
             .radius(8.0)
             .fill(if active {
                 k.alpha(tone, 0.13)
@@ -236,7 +236,7 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
     });
     let mut head = col()
         .w_full()
-        .gap(9.0)
+        .gap(6.0)
         .child(
             row()
                 .w_full()
@@ -316,11 +316,24 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
                     format!("{done} of {total} assignments complete"),
                     k,
                 ))
-                .children(latest_activity.map(|line| {
-                    ui::caption(format!("·  {line}"), k)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0)
+                .child(
+                    latest_activity
+                        .map(|line| {
+                            ui::caption(format!("·  {line}"), k)
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0)
+                        })
+                        .unwrap_or_else(|| el().grow(1.0)),
+                )
+                .children(r.active().then(|| {
+                    super::concurrency_slider(
+                        r.setup.concurrency,
+                        true,
+                        "swarm-board-concurrency",
+                        move |s, n| live_mut(s).app.set_swarm_concurrency(i, n),
+                        k,
+                    )
                 })),
         );
     if let Phase::Failed(e) = &r.phase {

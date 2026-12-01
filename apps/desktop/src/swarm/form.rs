@@ -403,6 +403,13 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
                         )),
                 ),
         )
+        .child(super::concurrency_slider(
+            st.setup.concurrency,
+            false,
+            "swarm-setup-concurrency",
+            |s, n| live_mut(s).swarm.setup.concurrency = n,
+            k,
+        ))
         .child(ui::divider(k))
         .child(
             row()

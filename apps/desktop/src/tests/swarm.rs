@@ -256,6 +256,17 @@ fn swarm_can_pause_resume_and_change_orchestrator_model() {
             .phase,
         Phase::Ready { .. }
     ));
+    click(&mut rt, "swarm-board-concurrency-8");
+    assert_eq!(
+        live(&rt.state).app.sessions[0]
+            .swarm
+            .run
+            .as_ref()
+            .unwrap()
+            .setup
+            .concurrency,
+        8
+    );
     click(&mut rt, "swarm-model-orchestrator");
     fill(&mut rt, "model-search", "Coder");
     key(&mut rt, Key::Enter, Mods::default());

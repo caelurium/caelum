@@ -13,6 +13,11 @@ mod tests;
 
 pub const MAX_WORKERS: usize = 64;
 pub const MAX_GOAL_BYTES: usize = 8192;
+pub const DEFAULT_CONCURRENCY: usize = 4;
+
+fn default_concurrency() -> usize {
+    DEFAULT_CONCURRENCY
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Model {
@@ -26,6 +31,8 @@ pub struct Setup {
     pub pool: Vec<Runner>,
     pub workers: usize,
     pub writers: usize,
+    #[serde(default = "default_concurrency")]
+    pub concurrency: usize,
     pub default_model: Model,
     pub explorer_model: Model,
     pub writer_model: Model,
@@ -37,6 +44,7 @@ impl Default for Setup {
             pool: Vec::new(),
             workers: 4,
             writers: 0,
+            concurrency: DEFAULT_CONCURRENCY,
             default_model: Model::default(),
             explorer_model: Model::default(),
             writer_model: Model::default(),
@@ -45,6 +53,9 @@ impl Default for Setup {
 }
 
 impl Setup {
+    pub fn effective_concurrency(&self) -> usize {
+        self.concurrency.clamp(1, self.workers.max(1))
+    }
     pub fn validate(&self, goal: &str) -> Result<(), String> {
         if goal.trim().is_empty() || goal.len() > MAX_GOAL_BYTES {
             return Err("Enter a swarm goal of up to 8 KiB.".into());

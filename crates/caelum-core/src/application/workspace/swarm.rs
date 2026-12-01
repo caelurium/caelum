@@ -52,8 +52,6 @@ impl Session {
     }
 }
 
-const MAX_CONCURRENT_WORKERS: usize = 4;
-
 impl Workspace {
     pub fn can_start_swarm(&self, index: usize) -> bool {
         self.sessions.get(index).is_some_and(|s| {
@@ -172,7 +170,7 @@ impl Workspace {
                 )
             })
             .count();
-        let slots_free = MAX_CONCURRENT_WORKERS.saturating_sub(active);
+        let slots_free = run.setup.effective_concurrency().saturating_sub(active);
         if slots_free == 0 {
             return;
         }

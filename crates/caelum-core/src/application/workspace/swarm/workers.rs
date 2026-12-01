@@ -274,6 +274,20 @@ impl Workspace {
         }
     }
 
+    pub fn set_swarm_concurrency(&mut self, i: usize, concurrency: usize) {
+        let Some(run) = self.sessions.get_mut(i).and_then(|s| s.swarm.run.as_mut()) else {
+            return;
+        };
+        let next = concurrency.clamp(1, crate::application::swarm::MAX_WORKERS);
+        if run.setup.concurrency == next {
+            return;
+        }
+        let run = Arc::make_mut(run);
+        run.setup.concurrency = next;
+        run.record(None, format!("Set concurrency limit to {next}"));
+        self.dispatch_swarm(i);
+    }
+
     pub fn pause_swarm(&mut self, i: usize) {
         let Some(run) = self.sessions.get_mut(i).and_then(|s| s.swarm.run.as_mut()) else {
             return;
