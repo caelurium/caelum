@@ -272,6 +272,7 @@ pub enum Operation {
     Reconnect {
         lead: SessionKey,
         child: SessionKey,
+        role: Role,
     },
     Plan {
         lead: SessionKey,

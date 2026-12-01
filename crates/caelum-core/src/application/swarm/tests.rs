@@ -100,7 +100,7 @@ fn fifty_scoped_children_keep_their_assignments_and_the_lead_draft() {
                         }))),
                     ));
                 }
-                Command::SwarmAssignment(key, text, _) => {
+                Command::SwarmAssignment(key, text, ..) => {
                     assert_ne!(key, lead);
                     assert!(text.contains("Migrate settings"));
                     app.apply(Event::Completed(request, Ok(Reply::Sent(None))));

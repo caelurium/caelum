@@ -71,7 +71,7 @@ pub(super) fn spawn_event_listener(
                         .location
                         .as_ref()
                         .and_then(|location| location["directory"].as_str())
-                        .is_none_or(|directory| directory_matches(directory, project_path))
+                        .is_none_or(|directory| matches_dir(server, directory, project_path))
                 {
                     if let (Some(session), Some(id)) =
                         (event.data["sessionID"].as_str(), event.data["id"].as_str())
@@ -139,11 +139,19 @@ fn event_belongs_to_project(
         .and_then(|location| location.get("directory"))
         .and_then(Value::as_str)
     {
-        return directory_matches(directory, project_path);
+        return matches_dir(server, directory, project_path);
     }
     data.get("sessionID")
         .and_then(Value::as_str)
         .is_some_and(|session_id| server.owns_session(session_id))
+}
+
+fn matches_dir(server: &OpenCodeServer, directory: &str, path: &Path) -> bool {
+    if server.attachment.is_some() {
+        path.as_os_str() == directory
+    } else {
+        directory_matches(directory, path)
+    }
 }
 
 fn publish_disconnected(

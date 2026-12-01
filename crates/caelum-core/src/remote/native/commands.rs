@@ -1,7 +1,21 @@
 use crate::application::{Command, Provider, Task};
 
 /// Commands owned by this exact VM checkout.
-pub(super) fn admitted(command: &Command, root: &str) -> bool {
+pub(super) fn admitted(command: &Command, root: &str, runner: bool) -> bool {
+    if runner {
+        if let Command::Swarm(op) = command {
+            return swarm(op, root);
+        }
+        if let Command::SwarmAssignment(k, _, role, _) = command {
+            return super::runner::paths::assigned(root, k) == Some(*role);
+        }
+        if let Some(path) = runner_owner(command) {
+            return path == root || super::runner::paths::worker_suffix(root, path).is_some();
+        }
+        if !matches!(command, Command::Open(_) | Command::Task(_)) {
+            return false;
+        }
+    }
     let project = match command {
         Command::Open(path) => path,
         Command::List(s)
@@ -64,4 +78,87 @@ pub(super) fn admitted(command: &Command, root: &str) -> bool {
         _ => return false,
     };
     project == root
+}
+
+fn runner_owner(command: &Command) -> Option<&str> {
+    match command {
+        Command::List(s)
+        | Command::ListArchived(s)
+        | Command::Choices(s)
+        | Command::Start(s, _)
+        | Command::Commands(s)
+            if s.provider == Provider::OpenCode =>
+        {
+            Some(&s.project)
+        }
+        Command::Inbox(k)
+        | Command::RemoveQueued(k, _)
+        | Command::Enqueue(k, ..)
+        | Command::Send(k, ..)
+        | Command::Shells(k)
+        | Command::Resume(k)
+        | Command::History(k, _)
+        | Command::Details(k)
+        | Command::Rename(k, _)
+        | Command::RegenerateTitle(k)
+        | Command::Cancel(k)
+            if k.scope.provider == Provider::OpenCode =>
+        {
+            Some(&k.scope.project)
+        }
+        Command::Approve(p, _) if p.provider == "opencode" => Some(&p.project_path),
+        Command::Answer(p, _) if p.provider == "opencode" => Some(&p.project_path),
+        Command::Open(path) => Some(path),
+        Command::Task(
+            t @ (Task::Directory { .. }
+            | Task::File { .. }
+            | Task::Git { .. }
+            | Task::Diff { .. }
+            | Task::Search { .. }
+            | Task::Completions { .. }
+            | Task::Worktrees { .. }),
+        ) => Some(t.project()),
+        _ => None,
+    }
+}
+
+fn swarm(op: &crate::application::swarm::Operation, root: &str) -> bool {
+    use super::runner::paths;
+    use crate::application::{
+        swarm::{Operation, MAX_WORKERS},
+        SessionKey,
+    };
+    let owns = |k: &SessionKey| k.scope.project == root && k.scope.provider == Provider::OpenCode;
+    match op {
+        Operation::Plan { lead, id, .. } => owns(lead) && paths::valid_run(id),
+        Operation::Reconnect { lead, child, role } => {
+            owns(lead) && paths::assigned(root, child) == Some(*role)
+        }
+        Operation::Create {
+            lead,
+            id,
+            slot,
+            reader,
+            ..
+        } => {
+            owns(lead)
+                && paths::valid_run(id)
+                && *slot < MAX_WORKERS
+                && reader.as_ref().is_none_or(|p| {
+                    paths::worker_suffix(root, p) == Some(format!("{id}/explore").as_str())
+                })
+        }
+        Operation::Review {
+            project, writers, ..
+        } => {
+            project == root
+                && writers.iter().all(|(slot, path, branch)| {
+                    *slot < MAX_WORKERS
+                        && paths::worker_suffix(root, path).is_some_and(|s| {
+                            branch.strip_prefix("swarm/") == Some(s)
+                                && s.ends_with(&format!("/worker-{:02}", slot + 1))
+                        })
+                })
+        }
+    }
 }

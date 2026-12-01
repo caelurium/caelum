@@ -10,7 +10,7 @@ use caelum_core::{
     application::Provider,
     remote::{
         Job,
-        native::{SessionIntent, Status, checkout_id},
+        native::{SessionIntent, Status, checkout_id, lane},
     },
 };
 pub(crate) use connections::Connections;
@@ -74,20 +74,32 @@ pub(crate) fn ready(l: &Live) -> bool {
     };
     project.and_then(checkout_id).is_none_or(|id| {
         unavailable(&l.app, id).is_none()
+            && (!project.is_some_and(caelum_core::remote::native::runner_project)
+                || l.app.remote.saved.checkouts[id].opencode_runner)
             && !matches!(l.app.remote.jobs.get(id), Some(Job::Deleting(_)))
             && l.app.can_open_vm_session(id)
-            && !matches!(l.native.status(id), Some(Status::Disconnected(_)))
+            && !matches!(
+                l.native.status(project.and_then(lane).unwrap_or(id)),
+                Some(Status::Disconnected(_))
+            )
     })
 }
 
 pub(crate) fn open(l: &mut Live, id: &str, intent: SessionIntent) -> bool {
-    if l.app.open_vm_session(id, intent).is_none() {
+    let (checkout, opened) = if let Some(machine) = id.strip_suffix("/opencode") {
+        (machine, l.app.open_runner_lead(machine, intent))
+    } else {
+        (id, l.app.open_vm_session(id, intent))
+    };
+    if opened.is_none() {
         return false;
     }
     if l.fixture && l.native.status(id).is_none() {
         l.native.fixture(
             id,
-            l.app.remote.saved.checkouts[id].native_target().unwrap(),
+            l.app.remote.saved.checkouts[checkout]
+                .native_target()
+                .unwrap(),
             false,
         );
     }
@@ -103,24 +115,27 @@ pub(crate) fn open(l: &mut Live, id: &str, intent: SessionIntent) -> bool {
 }
 
 pub(crate) fn poll(l: &mut Live) -> bool {
-    if let Some(id) = selected(l).map(str::to_owned)
-        && l.native.status(&id).is_none()
-        && l.app.can_open_vm_session(&id)
-        && unavailable(&l.app, &id).is_none()
+    if let Some(project) = l.app.active_project.as_deref()
+        && let (Some(id), Some(key)) = (checkout_id(project), lane(project))
+        && l.native.status(key).is_none()
+        && l.app.can_open_vm_session(id)
+        && unavailable(&l.app, id).is_none()
         && let Some(target) = l
             .app
             .remote
             .saved
             .checkouts
-            .get(&id)
+            .get(id)
+            .filter(|c| key == id || c.opencode_runner)
             .and_then(|c| c.native_target())
         && let Some(wake) = l.waker()
     {
-        l.native.ensure(&id, target, wake);
+        l.native.ensure(key, target, wake);
     }
     let mut changed = false;
-    for (id, notice) in l.native.drain(&l.app) {
-        let project = caelum_core::remote::native::project_key(&id);
+    for (key, notice) in l.native.drain(&l.app) {
+        let project = caelum_core::remote::native::project_key(&key);
+        let id = checkout_id(&project).unwrap();
         match notice {
             caelum_core::remote::native::Notice::Event(mut e) => {
                 l.app.merge_broker_event(Some(&project), &mut e);
@@ -132,11 +147,11 @@ pub(crate) fn poll(l: &mut Live) -> bool {
                     Status::Disconnected(_) => {
                         let retired = l.app.native_connection_lost(&project);
                         l.apply_events(retired);
-                        if unavailable(&l.app, &id).is_none()
-                            && !l.app.remote.jobs.contains_key(&id)
-                            && l.app.can_open_vm_session(&id)
+                        if unavailable(&l.app, id).is_none()
+                            && !l.app.remote.jobs.contains_key(id)
+                            && l.app.can_open_vm_session(id)
                         {
-                            l.app.refresh_remote(&id);
+                            l.app.refresh_remote(id);
                         }
                     }
                     Status::Connecting => {}
@@ -150,7 +165,7 @@ pub(crate) fn poll(l: &mut Live) -> bool {
 
 pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
     let l = live(s);
-    if l.panels.screen != Screen::Conversation {
+    if !matches!(l.panels.screen, Screen::Conversation | Screen::Swarm) {
         return None;
     }
     let id = selected(l)?;
@@ -165,7 +180,8 @@ pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
     let stopped = checkout
         .machine()
         .is_some_and(|m| matches!(m.state.as_str(), "stopped" | "archived"));
-    let (message, action, warning) = match (unavailable(&l.app, id), job, l.native.status(id)) {
+    let key = lane(l.app.active_project.as_deref()?)?.to_owned();
+    let (message, action, warning) = match (unavailable(&l.app, id), job, l.native.status(&key)) {
         (_, Some(Job::Deleting(_)), _) => ("Deleting VM on Boat…", None, true),
         (Some(block), _, _) => (
             block.reason(),
@@ -240,7 +256,7 @@ pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
                     .wrap(),
             )
             .children(action.map(|action| {
-                let (label, key) = match action {
+                let (label, button_key) = match action {
                     Action::Resume => ("Resume VM", "resume-inline-vm"),
                     Action::Refresh => ("Refresh checkout", "refresh-inline-vm"),
                     Action::Reconnect => ("Reconnect", "native-workspace-reconnect"),
@@ -254,13 +270,13 @@ pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
                     })
                     .disabled(matches!(action, Action::Resume) && matches!(job, Some(Job::Busy(_))))
                     .on_press(move |s: &mut Workspace| match action {
-                        Action::Reconnect => live_mut(s).native.retry(&id),
+                        Action::Reconnect => live_mut(s).native.retry(&key),
                         Action::Refresh => live_mut(s).app.refresh_remote(&id),
                         Action::Resume => live_mut(s).app.power_remote(&id, true),
                         Action::NewCodex => super::new_session(s, &id),
                     })
                     .build(k)
-                    .key(key)
+                    .key(button_key)
             })),
     )
 }

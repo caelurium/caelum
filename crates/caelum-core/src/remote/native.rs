@@ -9,7 +9,10 @@ mod ssh;
 mod workspace;
 
 pub use binding::checkout_id;
+pub use binding::lane;
 pub use binding::project_key;
+pub use binding::runner_project;
+pub(crate) use binding::worker_directory;
 pub use binding::Binding;
 pub use client::Client;
 pub use client::Notice;

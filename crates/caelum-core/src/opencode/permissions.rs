@@ -11,6 +11,39 @@ use std::{
     thread,
 };
 
+impl super::OpenCodeProvider {
+    pub(super) fn recover_runner_permissions(
+        &self,
+        server: &OpenCodeServer,
+        project: &crate::projects::Project,
+    ) -> Result<(), super::OpenCodeError> {
+        use super::OpenCodeError;
+        let directory = project.path().to_string_lossy().into_owned();
+        let result = server.request_json(
+            Method::GET,
+            "/api/permission/request",
+            &[("location[directory]", directory.clone())],
+            None,
+        )?;
+        if result["location"]["directory"] != directory {
+            return Err(OpenCodeError::SessionNotInProject);
+        }
+        for prompt in result["data"]
+            .as_array()
+            .ok_or_else(|| OpenCodeError::Protocol("Invalid pending runner permissions.".into()))?
+        {
+            request_permission(
+                server,
+                &self.inner.approvals,
+                project.path(),
+                &self.inner.subscribers,
+                prompt,
+            );
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn request_permission(
     server: &OpenCodeServer,
     approvals: &ApprovalBroker,
@@ -87,6 +120,12 @@ pub(super) fn request_permission(
     let request_id = format!("{session_id}:{permission_id}");
     thread::spawn(move || {
         let decision = waiter.wait(APPROVAL_TIMEOUT);
+        if server.attachment.as_ref().is_some_and(|vm| {
+            !vm.load(std::sync::atomic::Ordering::Acquire)
+                || !server.alive.load(std::sync::atomic::Ordering::Acquire)
+        }) {
+            return;
+        }
         let decision = permission_reply(decision);
         let path = format!("/api/session/{session_id}/permission/{permission_id}/reply");
         let result = server.request_json(
@@ -155,6 +194,7 @@ fn valid_permission_id(value: &str) -> bool {
 impl OpenCodeServer {
     fn clone_for_permission(&self) -> Self {
         Self {
+            attachment: self.attachment.clone(),
             swarm_routes: Default::default(),
             process_id: self.process_id,
             base_url: self.base_url.clone(),

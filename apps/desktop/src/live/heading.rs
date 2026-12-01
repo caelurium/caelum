@@ -10,6 +10,12 @@ pub(crate) fn heading(s: &Workspace, k: &Kit) -> El {
     {
         return session_heading(s, k, index, false);
     }
+    let directory = s.live.as_ref().and_then(|l| {
+        l.app
+            .active_project
+            .as_deref()
+            .map(|p| l.app.checkout_directory(p))
+    });
     let project =
         s.live
             .as_ref()
@@ -32,11 +38,8 @@ pub(crate) fn heading(s: &Workspace, k: &Kit) -> El {
                     },
                 )),
                 Screen::Overview => None,
-                _ => l
-                    .app
-                    .active_project
-                    .as_ref()
-                    .map(|path| l.app.checkout_directory(path))
+                _ => directory
+                    .as_deref()
                     .and_then(|path| std::path::Path::new(path).file_name())
                     .and_then(|name| name.to_str()),
             })

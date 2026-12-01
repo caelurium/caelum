@@ -422,7 +422,7 @@ pub fn file(
             "copy" => tx.copy(content.clone()),
             "path" => tx.copy(path.clone()),
             "full-path" => tx.copy(
-                std::path::Path::new(live(s).app.checkout_directory(&project))
+                std::path::Path::new(live(s).app.checkout_directory(&project).as_ref())
                     .join(&path)
                     .to_string_lossy(),
             ),

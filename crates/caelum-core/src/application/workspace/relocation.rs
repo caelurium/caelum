@@ -50,6 +50,9 @@ impl Workspace {
     }
 
     pub(super) fn opencode_moved(&mut self, listener: &str, data: &serde_json::Value) {
+        if crate::remote::native::checkout_id(listener).is_some() {
+            return;
+        }
         let (Some(id), Some(destination)) = (
             data["sessionID"].as_str(),
             data["location"]["directory"].as_str(),

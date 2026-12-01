@@ -77,6 +77,9 @@ impl Provider {
     pub const ALL: [Self; 3] = [Self::Codex, Self::OpenCode, Self::Antigravity];
 
     pub fn for_project(project: Option<&str>) -> &'static [Self] {
+        if project.is_some_and(crate::remote::native::runner_project) {
+            return &[Self::OpenCode];
+        }
         if project
             .and_then(crate::remote::native::checkout_id)
             .is_some()
@@ -117,7 +120,7 @@ impl Scope {
 
     fn for_new_session(mut self) -> Self {
         if !self.provider_available() {
-            self.provider = Provider::Codex;
+            self.provider = Provider::for_project(Some(&self.project))[0];
         }
         self
     }

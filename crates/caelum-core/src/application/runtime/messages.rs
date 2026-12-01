@@ -12,7 +12,7 @@ pub enum Command {
     #[serde(skip)]
     Swarm(Box<crate::application::swarm::Operation>),
     #[serde(skip)]
-    SwarmAssignment(SessionKey, String, crate::application::swarm::Role),
+    SwarmAssignment(SessionKey, String, crate::application::swarm::Role, String),
     #[serde(skip)]
     RunCommand {
         project: String,

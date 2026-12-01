@@ -1,6 +1,6 @@
 use caelum_core::{
     application::{Command, Event, Runtime, Store, Task, Workspace},
-    remote::native::{Binding, Client, NativeTarget, Notice, Status, checkout_id},
+    remote::native::{Binding, Client, NativeTarget, Notice, Status, lane},
 };
 use rune::Waker;
 use std::collections::BTreeMap;
@@ -60,7 +60,12 @@ impl Connections {
         let Ok(binding) = Binding::new(id, &target) else {
             return;
         };
-        let phase = match Client::start(target, Store::default_path(), move || wake()) {
+        let phase = match Client::start(
+            target,
+            id.ends_with("/opencode"),
+            Store::default_path(),
+            move || wake(),
+        ) {
             Ok(client) => Phase::Live(LiveConnection {
                 client,
                 state: LiveState::Connecting { reads: Vec::new() },
@@ -96,17 +101,28 @@ impl Connections {
         request: u64,
         mut command: Command,
     ) -> Result<(), String> {
-        let Some(id) = Binding::owner(&mut command).and_then(|p| checkout_id(p)) else {
+        let Some(id) = Binding::owner(&mut command).and_then(|p| lane(p)) else {
             return local.submit(request, command);
         };
+        let checkout = id.split('/').next().unwrap_or_default();
+        if id.ends_with("/opencode")
+            && !app
+                .remote
+                .saved
+                .checkouts
+                .get(checkout)
+                .is_some_and(|c| c.opencode_runner)
+        {
+            return Err("This VM is not an OpenCode runner.".into());
+        }
         if !self.0.contains_key(id)
-            && app.can_open_vm_session(id)
-            && super::unavailable(app, id).is_none()
+            && app.can_open_vm_session(checkout)
+            && super::unavailable(app, checkout).is_none()
             && let (Some(target), Some(wake)) = (
                 app.remote
                     .saved
                     .checkouts
-                    .get(id)
+                    .get(checkout)
                     .and_then(|checkout| checkout.native_target()),
                 wake,
             )
@@ -119,6 +135,9 @@ impl Connections {
             .ok_or("Could not connect to the ready VM checkout.")?;
         let command = lane.binding.outgoing(command)?;
         let queueable = matches!(
+            &command,
+            Command::Swarm(op) if matches!(op.as_ref(),caelum_core::application::swarm::Operation::Reconnect{..})
+        ) || matches!(
             &command,
             Command::Choices(_)
                 | Command::Start(_, _)
@@ -185,7 +204,7 @@ impl Connections {
                 *announced = true;
                 batch.push((id.clone(), Notice::Status(status.clone())));
             }
-            if let Some(reason) = super::unavailable(app, id) {
+            if let Some(reason) = super::unavailable(app, id.split('/').next().unwrap_or_default()) {
                 batch.push((
                     id.clone(),
                     Notice::Status(Status::Disconnected(reason.reason().into())),

@@ -23,7 +23,7 @@ impl Output {
 impl Access {
     /// SSH transmits one command string. Quote each argument independently;
     /// callers supply executable names and literal arguments, never shell syntax.
-    fn invocation(&self, program: &str, args: &[&str]) -> Command {
+    pub(in crate::remote::native) fn invocation(&self, program: &str, args: &[&str]) -> Command {
         let mut channel = self.channel(&[]);
         channel
             .arg(

@@ -56,12 +56,10 @@ pub(super) fn sync(l: &mut Live, tx: &mut Tx, now: Instant) {
         {
             continue;
         }
-        let project = caelum_core::remote::native::project_key(&id);
-        let active = l
-            .app
-            .sessions
-            .iter()
-            .any(|session| session.scope.project == project && session.working());
+        let active = l.app.sessions.iter().any(|session| {
+            caelum_core::remote::native::checkout_id(&session.scope.project) == Some(id.as_str())
+                && session.working()
+        });
         let at = if active {
             deadline.saturating_sub(300)
         } else {
@@ -296,7 +294,7 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                 .child(choices)
                 .child(
                     ui::caption(
-                        "Active native Codex turns renew auto-stop using the saved lifetime.",
+                        "Active native turns renew auto-stop using the saved lifetime.",
                         k,
                     )
                     .wrap(),

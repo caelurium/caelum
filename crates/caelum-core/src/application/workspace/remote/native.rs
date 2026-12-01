@@ -11,10 +11,39 @@ use crate::{
 };
 
 impl Workspace {
-    pub fn checkout_directory<'a>(&'a self, project: &'a str) -> &'a str {
-        self.native_checkout(project)
+    pub fn open_runner_lead(&mut self, id: &str, intent: SessionIntent) -> Option<usize> {
+        let c = self.remote.saved.checkouts.get(id)?;
+        if !c.opencode_runner || !self.can_open_vm_session(id) || self.remote.jobs.contains_key(id)
+        {
+            return None;
+        }
+        let scope = Scope {
+            project: project_key(&format!("{id}/opencode")),
+            provider: Provider::OpenCode,
+        };
+        if intent == SessionIntent::New {
+            return Some(self.project_draft(scope));
+        }
+        if let Some(i) = self
+            .sessions
+            .iter()
+            .rposition(|s| s.scope == scope && !s.archived() && !s.forgotten() && !s.swarm_worker())
+        {
+            self.select(i);
+            Some(i)
+        } else {
+            Some(self.new_session(scope))
+        }
+    }
+    pub fn checkout_directory<'a>(&'a self, project: &'a str) -> std::borrow::Cow<'a, str> {
+        let Some(root) = self
+            .native_checkout(project)
             .and_then(|c| c.root.as_deref())
-            .unwrap_or(project)
+        else {
+            return project.into();
+        };
+        crate::remote::native::worker_directory(root, project)
+            .map_or_else(|| root.into(), Into::into)
     }
     pub fn native_checkout(&self, project: &str) -> Option<&crate::remote::Checkout> {
         self.remote.saved.checkouts.get(checkout_id(project)?)
@@ -195,8 +224,18 @@ impl Workspace {
         self.templates_changed(crate::templates::Target::Checkout(project.into()));
         let scope = Scope {
             project: project.to_owned(),
-            provider: Provider::Codex,
+            provider: Provider::for_project(Some(project))[0],
         };
+        if crate::remote::native::runner_project(project) {
+            for i in 0..self.sessions.len() {
+                if self.sessions[i].scope.project == project
+                    && self.sessions[i].swarm.run.is_some()
+                    && !self.sessions[i].forgotten()
+                {
+                    self.reconnect_swarm(i);
+                }
+            }
+        }
         self.discover_sessions(scope.clone());
         self.refresh_choices_for(scope.clone());
         if let Some(i) = self.selected.filter(|&i| self.sessions[i].scope == scope) {
@@ -217,7 +256,10 @@ impl Workspace {
         let other = |path: &str, provider: &str| {
             project.map_or_else(
                 || checkout_id(path).is_some(),
-                |p| p != path || provider != Provider::Codex.as_str(),
+                |p| {
+                    crate::remote::native::lane(p) != crate::remote::native::lane(path)
+                        || provider != Provider::for_project(Some(p))[0].as_str()
+                },
             )
         };
         match event {
@@ -244,7 +286,20 @@ impl Workspace {
     }
 
     pub(super) fn forget_native_sessions(&mut self, id: &str) {
-        let project = project_key(id);
+        let mut projects: std::collections::BTreeSet<_> = self
+            .sessions
+            .iter()
+            .filter(|s| checkout_id(&s.scope.project) == Some(id))
+            .map(|s| s.scope.project.clone())
+            .collect();
+        projects.insert(project_key(id));
+        projects.insert(project_key(&format!("{id}/opencode")));
+        for project in projects {
+            self.forget_native_project(project);
+        }
+    }
+
+    fn forget_native_project(&mut self, project: String) {
         self.forget_approval_checkout(&project);
         for s in self
             .sessions

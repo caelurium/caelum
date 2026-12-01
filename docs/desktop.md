@@ -152,12 +152,12 @@ checks. These indicators follow reduced-motion preferences.
 
 ## OpenCode swarms
 
-In an idle local OpenCode conversation in a Git project, choose **Start swarm** in
+In an idle OpenCode conversation in a local Git project or on a [prepared Boat runner](remote-machines.md#prepare-an-opencode-runner), choose **Start swarm** in
 the heading. Enter a goal, choose **1–64 workers** (default **4**), and set how many can write.
 The lead makes one assignment per worker. Explorers share a checkout of the
 starting commit; each writer gets a separate Git worktree from that commit.
 Uncommitted edits in the lead checkout are not copied. Worktrees and branches
-are retained for review in the worktree manager.
+are retained for review in the worktree manager for local runs, or on the VM for runner sessions.
 
 **Swarm default** opens the searchable OpenCode model picker. **Automatic**
 uses the agent profile's reported model, then the lead's model. **Override by

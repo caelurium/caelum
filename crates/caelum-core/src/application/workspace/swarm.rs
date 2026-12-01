@@ -69,7 +69,7 @@ impl Workspace {
     pub fn start_swarm(&mut self, index: usize, goal: String, setup: Setup) -> Result<(), String> {
         setup.validate(&goal)?;
         if !self.can_start_swarm(index) {
-            return Err("Start a swarm from an idle local OpenCode project session.".into());
+            return Err("Start a swarm from an idle OpenCode project session.".into());
         }
         let session = &mut self.sessions[index];
         let goal = goal.trim().to_owned();
@@ -173,6 +173,9 @@ impl Workspace {
     }
 
     fn register_swarm_checkout(&mut self, index: usize, project: ProjectInfo) {
+        if crate::remote::native::runner_project(&project.path) {
+            return;
+        }
         let root = self
             .group_path(&self.sessions[index].scope.project)
             .to_owned();

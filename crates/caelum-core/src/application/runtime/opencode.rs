@@ -85,6 +85,9 @@ impl ProviderRuntime {
                 page,
             )),
             Err(OpenCodeError::SessionNotInProject) => {
+                if self.vm.is_some() {
+                    return Err("The session moved outside its verified VM checkout.".into());
+                }
                 let (project, archived) = self
                     .opencode
                     .session_location(&key.scope.project, &key.id)
