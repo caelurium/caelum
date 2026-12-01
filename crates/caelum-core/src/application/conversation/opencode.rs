@@ -14,6 +14,37 @@ pub(super) struct Step {
 }
 
 impl Conversation {
+    pub(in crate::application) fn final_opencode_text(
+        &self,
+    ) -> Option<impl Iterator<Item = &str> + Clone> {
+        let end = self.entries.iter().rposition(|e| {
+            e.kind() == EntryKind::User
+                || (e.kind() == EntryKind::Assistant && !e.text.trim().is_empty())
+        })?;
+        let last = &self.entries[end];
+        if last.kind() == EntryKind::User {
+            return None;
+        }
+        let start = last.metadata["assistantMessageID"]
+            .as_str()
+            .map_or(end, |id| {
+                self.entries[..end]
+                    .iter()
+                    .rposition(|e| {
+                        e.kind() == EntryKind::User
+                            || (e.kind() == EntryKind::Assistant
+                                && e.metadata["assistantMessageID"].as_str() != Some(id))
+                    })
+                    .map_or(0, |i| i + 1)
+            });
+        Some(
+            self.entries[start..=end]
+                .iter()
+                .filter(|e| e.kind() == EntryKind::Assistant)
+                .map(|e| e.text.as_str()),
+        )
+    }
+
     pub(super) fn opencode(&mut self, method: &str, data: &Value) {
         if !self.failure.event(method, data) {
             return;
@@ -190,6 +221,7 @@ impl Conversation {
                             let mut entry = Entry::new(id, kind, text, true);
                             entry.metadata = serde_json::json!({"ended":data["_created"].as_u64().unwrap_or_else(presentation::now)});
                             if kind == EntryKind::Assistant {
+                                set_metadata(&mut entry, "assistantMessageID", message);
                                 if let Some(agent) = agent_name(&data["agent"]) {
                                     set_metadata(&mut entry, "agent", agent);
                                 }
@@ -201,6 +233,7 @@ impl Conversation {
                             entry.started_at =
                                 Some(data["_created"].as_u64().unwrap_or_else(presentation::now));
                             if kind == EntryKind::Assistant {
+                                set_metadata(&mut entry, "assistantMessageID", message);
                                 if let Some(agent) = agent_name(&data["agent"]) {
                                     set_metadata(&mut entry, "agent", agent);
                                 }

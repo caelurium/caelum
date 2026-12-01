@@ -115,15 +115,8 @@ impl Workspace {
         let report = (turn == Turn::Complete)
             .then(|| {
                 s.conversation
-                    .entries
-                    .iter()
-                    .rev()
-                    .take_while(|e| e.kind() != crate::application::EntryKind::User)
-                    .find(|e| {
-                        e.kind() == crate::application::EntryKind::Assistant
-                            && !e.text.trim().is_empty()
-                    })
-                    .map(|e| FinalReport::read(slot, attempt, &e.text))
+                    .final_opencode_text()
+                    .map(|parts| FinalReport::read_parts(slot, attempt, parts))
             })
             .flatten();
         self.apply_worker_turn(child, turn, report);

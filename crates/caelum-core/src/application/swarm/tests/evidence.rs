@@ -17,7 +17,12 @@ fn worker(app: &Workspace) -> &Worker {
 fn valid_receipt_after_a_long_report_releases_a_writer_without_generating_more_work() {
     let (mut app, reader) = setup();
     let text = format!("{}\nACCEPTED #1.1: src/cli.rs:31", "界".repeat(2600));
-    report(&mut app, &reader, 1, &text);
+    event(&mut app, &reader, 1, "session.step.started", "");
+    event(&mut app, &reader, 1, "session.text.ended", &text);
+    app.apply(Event::OpenCode(caelum_protocol::OpenCodeEvent{
+        project_path:reader.scope.project.clone(),event_type:"session.text.ended".into(),location:None,id:None,created:None,
+        data:serde_json::json!({"sessionID":reader.id,"assistantMessageID":"msg_1","ordinal":1,"text":"End of report."})}));
+    event(&mut app, &reader, 1, "session.execution.succeeded", "");
     assert_eq!(worker(&app).report.chars().count(), 1600);
     assert_eq!(worker(&app).evidence_detail(), Some("src/cli.rs:31"));
     assert!(worker(&app).recovery().is_none());

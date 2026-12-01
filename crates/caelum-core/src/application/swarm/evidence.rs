@@ -21,9 +21,32 @@ enum Receipt {
 
 impl FinalReport {
     pub(crate) fn read(slot: usize, attempt: u32, text: &str) -> Self {
+        Self::read_parts(slot, attempt, std::iter::once(text))
+    }
+
+    pub(crate) fn read_parts<'a>(
+        slot: usize,
+        attempt: u32,
+        parts: impl Iterator<Item = &'a str> + Clone,
+    ) -> Self {
         let tag = format!("#{}.", slot + 1);
         let mut receipt = Receipt::Missing;
-        for line in text.lines().map(str::trim) {
+        let mut excerpt = String::new();
+        let mut remaining = REPORT_CHARS;
+        for part in parts.clone().filter(|s| !s.is_empty()) {
+            if remaining == 0 {
+                break;
+            }
+            if !excerpt.is_empty() {
+                excerpt.push('\n');
+                remaining -= 1;
+            }
+            for c in part.chars().take(remaining) {
+                excerpt.push(c);
+                remaining -= 1;
+            }
+        }
+        for line in parts.flat_map(str::lines).map(str::trim) {
             let Some((kind @ ("ACCEPTED" | "BLOCKED"), rest)) = line.split_once(' ') else {
                 continue;
             };
@@ -46,10 +69,7 @@ impl FinalReport {
                 break;
             }
         }
-        Self {
-            excerpt: text.chars().take(REPORT_CHARS).collect(),
-            receipt,
-        }
+        Self { excerpt, receipt }
     }
 
     pub(crate) fn obsolete(&self) -> bool {

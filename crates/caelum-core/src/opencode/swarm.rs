@@ -1,6 +1,6 @@
 use super::{model_id, model_ref, sessions, OpenCodeError, OpenCodeProvider, OpenCodeServer};
 use crate::application::{
-    swarm::{assignment_id, Model, Role, Setup, Turn},
+    swarm::{assignment_id, FinalReport, Model, Role, Setup, Turn},
     SessionKey,
 };
 use caelum_protocol::OpenCodeSessionInfo;
@@ -377,8 +377,9 @@ impl OpenCodeProvider {
         lead: &SessionKey,
         child: &SessionKey,
         role: Role,
+        slot: usize,
         attempt: u32,
-    ) -> Result<(Turn, String), OpenCodeError> {
+    ) -> Result<(Turn, Option<FinalReport>), OpenCodeError> {
         let source = self.project(&lead.scope.project)?;
         let server = self.server(&source)?;
         self.session_metadata(&server, &source, &lead.id)?;
@@ -402,7 +403,7 @@ impl OpenCodeProvider {
                         } else {
                             Turn::Undelivered
                         },
-                        String::new(),
+                        None,
                     ));
                 }
                 Ok(_) => {
@@ -414,11 +415,11 @@ impl OpenCodeProvider {
             }
         }
         if server.active_sessions()?.contains(&child.id) {
-            return Ok((Turn::Running, String::new()));
+            return Ok((Turn::Running, None));
         }
         let page = latest_messages(&server, &route)?;
         if assignment_absent(&server, &route, &page)? {
-            return Ok((Turn::Undelivered, String::new()));
+            return Ok((Turn::Undelivered, None));
         }
         let messages = page["data"]
             .as_array()
@@ -438,11 +439,17 @@ impl OpenCodeProvider {
         };
         let report = assistant
             .and_then(|m| m["content"].as_array())
-            .into_iter()
-            .flatten()
-            .filter(|p| p["type"] == "text")
-            .filter_map(|p| p["text"].as_str())
-            .collect();
+            .map(|parts| {
+                FinalReport::read_parts(
+                    slot,
+                    attempt,
+                    parts
+                        .iter()
+                        .filter(|p| p["type"] == "text")
+                        .filter_map(|p| p["text"].as_str()),
+                )
+            })
+            .filter(|r| !r.excerpt.is_empty());
         Ok((turn, report))
     }
 }

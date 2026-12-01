@@ -637,6 +637,7 @@ fn opencode_message(message: &Value) -> Vec<Entry> {
                         );
                         entry.started_at = message["time"]["created"].as_u64();
                         if entry_kind == EntryKind::Assistant {
+                            set_metadata(&mut entry, "assistantMessageID", id);
                             if let Some(agent) = agent_name(&message["agent"]) {
                                 set_metadata(&mut entry, "agent", agent);
                             }

@@ -112,13 +112,12 @@ impl Operation {
             } => {
                 let (turn, report) = rt
                     .opencode
-                    .reconnect_swarm_child(lead, child, *role, *attempt)
+                    .reconnect_swarm_child(lead, child, *role, *slot, *attempt)
                     .map_err(|e| e.to_string())?;
                 Ok(Outcome::Reconnected {
                     key: child.clone(),
                     turn,
-                    report: (!report.is_empty())
-                        .then(|| super::FinalReport::read(*slot, *attempt, &report)),
+                    report,
                 })
             }
             Self::Plan {
