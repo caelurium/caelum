@@ -228,6 +228,16 @@ impl Workspace {
         };
         if crate::remote::native::runner_project(project) {
             for i in 0..self.sessions.len() {
+                if self.sessions[i]
+                    .swarm
+                    .run
+                    .as_ref()
+                    .is_some_and(|r| r.setup.pool.iter().any(|p| p.project == project))
+                    && !self.sessions[i].forgotten()
+                {
+                    self.connected_pool(i, project);
+                    continue;
+                }
                 if self.sessions[i].scope.project == project
                     && self.sessions[i].swarm.run.is_some()
                     && !self.sessions[i].forgotten()

@@ -130,6 +130,50 @@ fn swarm(op: &crate::application::swarm::Operation, root: &str) -> bool {
     };
     let owns = |k: &SessionKey| k.scope.project == root && k.scope.provider == Provider::OpenCode;
     match op {
+        Operation::Verify {
+            project,
+            run,
+            setup,
+            index,
+            base,
+        } => {
+            project == root
+                && paths::valid_run(run)
+                && setup.validate("verify").is_ok()
+                && *index < setup.pool.len()
+                && matches!(base.len(), 40 | 64)
+                && base.bytes().all(|b| b.is_ascii_hexdigit())
+        }
+        Operation::Handoff {
+            child,
+            parent,
+            role,
+            message,
+            text,
+            ..
+        } => {
+            let Some(s) = paths::worker_suffix(root, &child.scope.project) else {
+                return false;
+            };
+            let Some((run, _)) = s.split_once('/') else {
+                return false;
+            };
+            let Some((from, to)) = message
+                .strip_prefix(&format!("msg_swarm{run}h"))
+                .and_then(|v| v.split_once('w'))
+                .and_then(|(f, t)| Some((f.parse::<usize>().ok()?, t.parse::<usize>().ok()?)))
+            else {
+                return false;
+            };
+            parent == &format!("ses_pool{run}")
+                && from < MAX_WORKERS
+                && to < MAX_WORKERS
+                && from != to
+                && child.id == format!("ses_swarm{run}w{to}")
+                && paths::assigned(root, child) == Some(*role)
+                && text.len() <= 8192
+                && !text.is_empty()
+        }
         Operation::Plan { lead, id, .. } => owns(lead) && paths::valid_run(id),
         Operation::Reconnect { lead, child, role } => {
             owns(lead) && paths::assigned(root, child) == Some(*role)

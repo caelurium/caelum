@@ -72,14 +72,18 @@ pub(crate) fn ready(l: &Live) -> bool {
         }
         l.app.active_project.as_deref()
     };
-    project.and_then(checkout_id).is_none_or(|id| {
+    project.is_none_or(|p| project_ready(l, p))
+}
+
+pub(crate) fn project_ready(l: &Live, project: &str) -> bool {
+    checkout_id(project).is_none_or(|id| {
         unavailable(&l.app, id).is_none()
-            && (!project.is_some_and(caelum_core::remote::native::runner_project)
+            && (!caelum_core::remote::native::runner_project(project)
                 || l.app.remote.saved.checkouts[id].opencode_runner)
             && !matches!(l.app.remote.jobs.get(id), Some(Job::Deleting(_)))
             && l.app.can_open_vm_session(id)
             && !matches!(
-                l.native.status(project.and_then(lane).unwrap_or(id)),
+                l.native.status(lane(project).unwrap_or(id)),
                 Some(Status::Disconnected(_))
             )
     })
@@ -112,6 +116,30 @@ pub(crate) fn open(l: &mut Live, id: &str, intent: SessionIntent) -> bool {
     l.focus();
     l.schedule();
     true
+}
+
+pub(crate) fn reconnect_runner(l: &mut Live, project: &str) {
+    let (Some(id), Some(key)) = (checkout_id(project), lane(project)) else {
+        return;
+    };
+    if unavailable(&l.app, id).is_some() || !l.app.can_open_vm_session(id) {
+        return;
+    }
+    if matches!(l.native.status(key), Some(Status::Disconnected(_))) {
+        l.native.retry(key);
+    }
+    if let (Some(target), Some(wake)) = (
+        l.app
+            .remote
+            .saved
+            .checkouts
+            .get(id)
+            .filter(|c| c.opencode_runner)
+            .and_then(|c| c.native_target()),
+        l.waker(),
+    ) {
+        l.native.ensure(key, target, wake);
+    }
 }
 
 pub(crate) fn poll(l: &mut Live) -> bool {

@@ -27,7 +27,26 @@ pub(crate) fn scene(s: &mut Workspace, board: bool) {
     };
     l.app.choices.insert(scope.clone(),serde_json::from_value(json!({"models":[
         {"id":"example/swift","name":"Swift","efforts":[]},{"id":"example/coder","name":"Coder","efforts":[{"id":"high","name":"High"}]}],"agents":[],"defaultModel":"example/swift"})).unwrap());
+    for id in ["runner-a", "runner-b"] {
+        let checkout=serde_json::from_value(json!({
+            "source":{"project":scope.project,"repository":"example/project","base":"main","account":"fixture"},
+            "opencode_runner":true,"root":"/vm/project",
+            "phase":{"Ready":{"branch":"main","machine":{"key":{"host":"Boat","account":"fixture","id":id},"name":id,"state":"ready","auto_stop_unix":null}}}
+        })).unwrap();
+        l.app.remote.saved.checkouts.insert(id.into(), checkout);
+    }
+    let mut pool = l.app.swarm_runners(lead);
+    for r in &mut pool {
+        r.readers = 16;
+        r.writers = 9;
+        let remote = Scope {
+            project: r.project.clone(),
+            provider: Provider::OpenCode,
+        };
+        l.app.choices.insert(remote, l.app.choices[&scope].clone());
+    }
     let setup = Setup {
+        pool,
         workers: 50,
         writers: 18,
         explorer_model: explorer.clone(),
@@ -64,11 +83,7 @@ pub(crate) fn scene(s: &mut Workspace, board: bool) {
             text: "Assigned 50 tasks from the pinned Git revision".into(),
         }];
         for n in 0..50 {
-            let role = if n % 3 == 2 || n >= 48 {
-                Role::Write
-            } else {
-                Role::Explore
-            };
+            let role = if n >= 32 { Role::Write } else { Role::Explore };
             let model = if role == Role::Write {
                 writer.clone()
             } else {
@@ -82,11 +97,15 @@ pub(crate) fn scene(s: &mut Workspace, board: bool) {
                 let key = SessionKey {
                     scope: Scope {
                         provider: Provider::OpenCode,
-                        project: if role == Role::Write {
-                            format!("/worktrees/swarm/worker-{:02}", n + 1)
-                        } else {
-                            "/worktrees/swarm/explore".into()
-                        },
+                        project: format!(
+                            "{}/0123456789abcdef0123456789abcdef/{}",
+                            setup.placement(n).unwrap().project,
+                            if role == Role::Write {
+                                format!("worker-{:02}", n + 1)
+                            } else {
+                                "explore".into()
+                            }
+                        ),
                     },
                     id: format!("ses_swarm_worker_{n}"),
                 };
@@ -137,6 +156,8 @@ pub(crate) fn scene(s: &mut Workspace, board: bool) {
         }
         l.app.questions = questions;
         l.app.sessions[lead].swarm.run = Some(Arc::new(Run {
+            paused_runners: Default::default(),
+            handoffs: Vec::new(),
             id: "example".into(),
             goal: goal.into(),
             started,

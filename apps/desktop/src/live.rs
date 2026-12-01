@@ -2,6 +2,7 @@
 //! provider activity and history reconciliation live in caelum-core.
 
 mod approval_rules;
+pub(crate) use approval_rules::actions as approval_actions;
 mod attention;
 mod composer;
 mod events;

@@ -137,24 +137,46 @@ impl Workspace {
                 Turn::Undelivered => "The assignment was not delivered; ready to retry".into(),
                 Turn::Running => "Started working".into(),
                 Turn::Complete => "Completed assignment".into(),
-                Turn::Failed(e) => e,
+                Turn::Failed(ref e) => e.clone(),
                 Turn::Interrupted => "Stopped".into(),
                 Turn::Unconfirmed => "Awaiting reconnection".into(),
             },
         );
+        if turn == Turn::Complete {
+            self.collect_handoffs(lead, slot);
+        }
+        self.route_handoffs(lead, None);
     }
 
     pub fn reconnect_swarm(&mut self, lead: usize) {
+        self.reconnect_swarm_on(lead, None);
+        let projects: Vec<_> = self
+            .sessions
+            .get(lead)
+            .and_then(|s| s.swarm.run.as_ref())
+            .into_iter()
+            .flat_map(|r| r.setup.pool.iter().map(|p| p.project.clone()))
+            .collect();
+        for project in projects {
+            self.route_handoffs(lead, Some(&project));
+        }
+    }
+
+    pub(super) fn reconnect_swarm_on(&mut self, lead: usize, project: Option<&str>) {
         let Some(owner) = self.sessions.get(lead).and_then(Session::key) else {
             return;
         };
         let Some(run) = self.sessions.get(lead).and_then(|s| s.swarm.run.as_ref()) else {
             return;
         };
+        if matches!(run.phase, Phase::Failed(_)) {
+            return;
+        }
         let reconnect: Vec<_> = run
             .workers
             .iter()
             .enumerate()
+            .filter(|(n,_)|project.is_none_or(|p|run.setup.placement(*n).is_some_and(|r|r.project==p)))
             .filter(|(_, w)| {
                 matches!(
                     w.state,
@@ -168,11 +190,20 @@ impl Workspace {
             .filter_map(|(n,w)|Some((n,w.state.key()?.clone(),w.role)))
             .collect();
         for (slot, child, role) in reconnect {
+            let Some(parent) = self.sessions[lead]
+                .swarm
+                .run
+                .as_ref()
+                .unwrap()
+                .owner(slot, &owner)
+            else {
+                continue;
+            };
             self.swarm_request(
                 lead,
                 Step::Reconnect(slot),
                 Command::Swarm(Box::new(Operation::Reconnect {
-                    lead: owner.clone(),
+                    lead: parent,
                     child,
                     role,
                 })),
@@ -215,6 +246,8 @@ impl Workspace {
                     self.swarm_turn(c, turn);
                     if !report.is_empty() {
                         self.sessions[i].run_mut().workers[slot].report = report;
+                        self.collect_handoffs(i, slot);
+                        self.route_handoffs(i, None);
                     }
                 }
             }
@@ -270,7 +303,7 @@ impl Workspace {
                 if !s.queue.is_empty() || !s.inbox.items.is_empty() || self.needs_input(s) {
                     return false;
                 }
-                let prompt = w.prompt(&run.goal);
+                let prompt = run.assignment(slot);
                 let sent = if *turn == Turn::Undelivered {
                     self.assign_swarm_worker(i, prompt, w.role)
                 } else {
@@ -340,7 +373,7 @@ impl Workspace {
             .iter()
             .filter_map(|(&n, req)| {
                 matches!(req, Pending::Swarm(r) if r.index == lead && &r.id == id
-                && matches!(r.step, Step::Lead | Step::Plan | Step::Worker(_)))
+                && matches!(r.step, Step::Lead | Step::Plan | Step::Verify(_) | Step::Handoff(_,false) | Step::Worker(_)))
                 .then_some(n)
             })
             .collect();

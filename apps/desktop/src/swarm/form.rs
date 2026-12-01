@@ -19,7 +19,10 @@ pub(super) fn start(s: &mut Workspace) {
     let mut setup = l.swarm.setup.clone();
     setup.workers = workers;
     setup.writers = writers;
-    match l.app.start_swarm(i, l.swarm.goal.text.clone(), setup) {
+    match l
+        .app
+        .start_remote_swarm(i, l.swarm.goal.text.clone(), setup)
+    {
         Ok(()) => {
             l.swarm.creating = false;
             l.swarm.goal.focused = false;
@@ -45,11 +48,15 @@ fn role_model(state: &State, target: ModelTarget) -> &Model {
 fn model_row(s: &Workspace, i: usize, target: ModelTarget, title: &str, k: &Kit) -> El {
     let l = live(s);
     let selected = role_model(&l.swarm, target);
-    let choice = l.app.choices.get(&l.app.sessions[i].scope).and_then(|c| {
-        c.models
-            .iter()
-            .find(|m| Some(&m.id) == selected.id.as_ref())
-    });
+    let choice = l
+        .app
+        .choices
+        .get(&super::pool::catalogue(l, i, target))
+        .and_then(|c| {
+            c.models
+                .iter()
+                .find(|m| Some(&m.id) == selected.id.as_ref())
+        });
     let label = choice
         .map(|m| m.name.as_str())
         .or(selected.id.as_deref())
@@ -149,7 +156,7 @@ pub(super) fn view(s: &Workspace, i: usize, k: &Kit) -> El {
         .child(model_row(s, i, ModelTarget::Default, "Swarm default", k))
         .child(
             ui::caption(
-                "Automatic uses the agent profile’s model, then the lead’s model.",
+                "Automatic uses each runner’s agent profile and remote model default.",
                 k,
             )
             .wrap(),
@@ -213,10 +220,19 @@ pub(super) fn view(s: &Workspace, i: usize, k: &Kit) -> El {
             )
             .wrap(),
         );
+    let mut setup = st.setup.clone();
+    setup.workers = count.unwrap_or(0);
+    setup.writers = writers.unwrap_or(0);
     let button = ui::Button::new("Launch swarm")
         .icon(&super::MARK)
         .variant(ButtonVariant::Contrast)
-        .disabled(st.goal.text.trim().is_empty() || valid.is_none() || !l.app.can_start_swarm(i))
+        .disabled(
+            st.goal.text.trim().is_empty()
+                || valid.is_none()
+                || !l.app.can_start_swarm(i)
+                || setup.pool.is_empty()
+                || setup.check_capacity().is_err(),
+        )
         .on_press(start)
         .build(k)
         .key("swarm-launch");
@@ -238,6 +254,7 @@ pub(super) fn view(s: &Workspace, i: usize, k: &Kit) -> El {
         )
         .child(ui::card(k).child(eyebrow("SHARED GOAL", k)).child(goal))
         .child(team)
+        .child(super::pool::picker(s, i, &setup, k))
         .child(settings)
         .children(
             st.error

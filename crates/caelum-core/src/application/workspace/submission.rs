@@ -416,10 +416,10 @@ impl Workspace {
     fn admit_prompt_text(&mut self, index: usize, key: SessionKey, text: String, attempt: Attempt) {
         let revision = self.sessions[index].revision;
         let command = if let Origin::Swarm(role) = attempt.origin {
-            let Some(parent) = self
-                .swarm_lead(index)
-                .and_then(|(lead, _)| self.sessions[lead].remote_id.clone())
-            else {
+            let Some(parent) = self.swarm_lead(index).and_then(|(lead, slot)| {
+                let s = &self.sessions[lead];
+                Some(s.swarm.run.as_ref()?.owner(slot, &s.key()?)?.id)
+            }) else {
                 self.fail_submission(
                     index,
                     attempt,

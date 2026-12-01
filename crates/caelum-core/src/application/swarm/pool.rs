@@ -1,0 +1,286 @@
+use super::{Role, Run, Setup, MAX_WORKERS};
+use crate::{
+    application::{Provider, Scope, SessionKey},
+    remote::{native, MachineId},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Runner {
+    pub project: String,
+    pub machine: MachineId,
+    pub name: String,
+    pub repository: String,
+    pub readers: usize,
+    pub writers: usize,
+}
+
+impl Runner {
+    pub(crate) fn parent(&self, run: &str) -> SessionKey {
+        SessionKey {
+            scope: Scope {
+                project: self.project.clone(),
+                provider: Provider::OpenCode,
+            },
+            id: format!("ses_pool{run}"),
+        }
+    }
+}
+
+impl Setup {
+    pub fn check_capacity(&self) -> Result<(), String> {
+        if self.pool.is_empty() {
+            return Ok(());
+        }
+        if self.pool.len() > MAX_WORKERS {
+            return Err("Too many runners selected.".into());
+        }
+        let mut machines = HashSet::new();
+        let mut projects = HashSet::new();
+        for r in &self.pool {
+            if !native::checkout_id(&r.project).is_some_and(|id| {
+                !id.is_empty() && r.project == native::project_key(&format!("{id}/opencode"))
+            }) || !machines.insert(&r.machine)
+                || !projects.insert(&r.project)
+                || !r.repository.eq_ignore_ascii_case(&self.pool[0].repository)
+                || r.machine.account != self.pool[0].machine.account
+                || r.readers.max(r.writers) > MAX_WORKERS
+                || r.readers + r.writers == 0
+            {
+                return Err("Select distinct Boat runners for the same repository and account, with capacity on each.".into());
+            }
+        }
+        let readers = self
+            .workers
+            .saturating_sub(self.writers)
+            .saturating_sub(self.pool.iter().map(|r| r.readers).sum());
+        let writers = self
+            .writers
+            .saturating_sub(self.pool.iter().map(|r| r.writers).sum());
+        if readers + writers > 0 {
+            return Err(format!(
+                "Pool needs {readers} more reader slots and {writers} more writer slots."
+            ));
+        }
+        Ok(())
+    }
+    pub fn placement(&self, slot: usize) -> Option<&Runner> {
+        if slot >= self.workers {
+            return None;
+        }
+        let readers = self.workers.checked_sub(self.writers)?;
+        let (role, mut left) = if slot < readers {
+            (Role::Explore, slot)
+        } else {
+            (Role::Write, slot - readers)
+        };
+        for level in 0..MAX_WORKERS {
+            for r in &self.pool {
+                if level
+                    < match role {
+                        Role::Explore => r.readers,
+                        Role::Write => r.writers,
+                    }
+                {
+                    if left == 0 {
+                        return Some(r);
+                    }
+                    left -= 1;
+                }
+            }
+        }
+        None
+    }
+}
+
+impl Run {
+    pub(crate) fn assignment(&self, slot: usize) -> String {
+        let w = &self.workers[slot];
+        let mut prompt = w.prompt(&self.goal);
+        if !self.setup.pool.is_empty() && self.workers.len() > 1 {
+            prompt.push_str("\n\nIf another worker needs one of your findings, put a line at the start of your final report in this format: HANDOFF #N: finding with file/line and relevant evidence. Use a listed worker number. Caelum delivers at most one finding per recipient from you in this run. Report blockers and scope changes to the orchestrator. Other assignments:");
+            for (n, peer) in self.workers.iter().enumerate().filter(|(n, _)| *n != slot) {
+                prompt.push_str(&format!(
+                    "\n#{} ({}): {}",
+                    n + 1,
+                    peer.role.label(),
+                    peer.title
+                ));
+            }
+        }
+        prompt
+    }
+    pub(crate) fn owner(&self, slot: usize, lead: &SessionKey) -> Option<SessionKey> {
+        if self.setup.pool.is_empty() {
+            Some(lead.clone())
+        } else {
+            self.setup.placement(slot).map(|r| r.parent(&self.id))
+        }
+    }
+}
+
+pub(super) fn verify(
+    rt: &crate::application::ProviderRuntime,
+    project: &str,
+    run: &str,
+    base: &str,
+    setup: &Setup,
+    index: usize,
+) -> Result<super::Outcome, String> {
+    let vm = rt
+        .vm
+        .as_deref()
+        .filter(|vm| vm.runner && vm.root == project)
+        .ok_or("Pool verification requires the selected VM.")?;
+    let r = setup
+        .pool
+        .get(index)
+        .ok_or("Runner is no longer selected.")?;
+    let git = |args: &[&str]| super::changes::read(Some(vm), project, args);
+    let head = git(&["rev-parse", "--verify", "HEAD^{commit}"])?;
+    let origin = git(&["remote", "get-url", "origin"])?;
+    if !crate::remote::github_slug(&origin).is_some_and(|s| s.eq_ignore_ascii_case(&r.repository))
+        || head != base
+    {
+        return Err(format!(
+            "{} is not at the orchestrator’s pinned commit.",
+            r.name
+        ));
+    }
+    let refs = git(&["ls-remote", "origin", "HEAD", "refs/heads/*", "refs/tags/*"])?;
+    let refs: std::collections::BTreeMap<_, _> = refs
+        .lines()
+        .filter_map(|l| l.split_once('\t').map(|(sha, r)| (r, sha)))
+        .collect();
+    if !refs.values().any(|&sha| sha == base) {
+        let tracking = git(&[
+            "for-each-ref",
+            "--contains",
+            base,
+            "--format=%(refname:strip=3)",
+            "refs/remotes/origin",
+        ])?;
+        let mut candidates = vec!["HEAD".to_owned()];
+        candidates.extend(
+            tracking
+                .lines()
+                .filter(|r| *r != "HEAD")
+                .map(|r| format!("refs/heads/{r}")),
+        );
+        let published = candidates.iter().any(|r| {
+            let Some(&tip) = refs.get(r.as_str()) else {
+                return false;
+            };
+            if !matches!(tip.len(), 40 | 64) || !tip.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return false;
+            }
+            if git(&["cat-file", "-e", tip]).is_err()
+                && git(&[
+                    "fetch",
+                    "--no-tags",
+                    "--no-write-fetch-head",
+                    "--refmap=",
+                    "origin",
+                    r,
+                ])
+                .is_err()
+            {
+                return false;
+            }
+            git(&["merge-base", "--is-ancestor", base, tip]).is_ok()
+        });
+        if !published {
+            return Err("The pinned commit is not verifiable on origin. Publish its branch before launching.".into());
+        }
+    }
+    let mut parent = r.parent(run);
+    parent.scope.project = project.into();
+    let oc = &rt.opencode;
+    let events = oc.subscribe();
+    oc.ensure_pool_parent(&parent).map_err(|e| e.to_string())?;
+    let models = || {
+        let choices = oc.choices(project).map_err(|e| e.to_string())?;
+        let (mut reader, mut writer) =
+            oc.swarm_models(&parent, setup).map_err(|e| e.to_string())?;
+        for (role, model) in [(Role::Explore, &mut reader), (Role::Write, &mut writer)] {
+            if !(0..setup.workers).any(|slot| {
+                setup.placement(slot) == Some(r)
+                    && (slot < setup.workers - setup.writers) == (role == Role::Explore)
+            }) {
+                continue;
+            }
+            if model.id.is_none() {
+                model.id.clone_from(&choices.default_model);
+            }
+            if !choices.models.iter().any(|m| {
+                Some(&m.id) == model.id.as_ref()
+                    && model
+                        .effort
+                        .as_deref()
+                        .is_none_or(|e| e == "default" || m.efforts.iter().any(|v| v.id == e))
+            }) {
+                return Err(format!(
+                    "{} does not offer the selected {} model/effort ({} / {}).",
+                    r.name,
+                    role.label(),
+                    model.id.as_deref().unwrap_or("no default"),
+                    model.effort.as_deref().unwrap_or("default")
+                ));
+            }
+        }
+        Ok(super::Outcome::Verified { reader, writer })
+    };
+    // A newly opened OpenCode location warms its model and agent catalogues asynchronously.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        match models() {
+            Ok(out) => return Ok(out),
+            Err(e) if std::time::Instant::now() >= deadline => return Err(e),
+            Err(_) => {}
+        }
+        loop {
+            match events.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+            {
+                Ok(e)
+                    if e.project_path == project
+                        && matches!(
+                            e.event_type.as_str(),
+                            "model.updated" | "agent.updated" | "provider.updated"
+                        ) =>
+                {
+                    break
+                }
+                Ok(_) if std::time::Instant::now() < deadline => continue,
+                _ => return models(),
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Handoff {
+    pub from: usize,
+    pub to: usize,
+    pub text: String,
+    pub delivery: Delivery,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Delivery {
+    Pending,
+    Sending,
+    Unconfirmed,
+    Delivered,
+}
+
+impl Handoff {
+    pub(crate) fn detach(&mut self) {
+        if self.delivery == Delivery::Sending {
+            self.delivery = Delivery::Unconfirmed;
+        }
+    }
+    pub(crate) fn message(&self, run: &str) -> String {
+        format!("msg_swarm{run}h{}w{}", self.from, self.to)
+    }
+}

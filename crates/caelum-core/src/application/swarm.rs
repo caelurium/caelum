@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 mod backend;
 mod changes;
+mod pool;
+pub use pool::{Delivery, Handoff, Runner};
 #[cfg(test)]
 mod tests;
 
@@ -20,6 +22,8 @@ pub struct Model {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Setup {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pool: Vec<Runner>,
     pub workers: usize,
     pub writers: usize,
     pub default_model: Model,
@@ -30,6 +34,7 @@ pub struct Setup {
 impl Default for Setup {
     fn default() -> Self {
         Self {
+            pool: Vec::new(),
             workers: 4,
             writers: 0,
             default_model: Model::default(),
@@ -49,7 +54,7 @@ impl Setup {
                 "Choose 1–{MAX_WORKERS} workers, with at most one writer per worker."
             ));
         }
-        Ok(())
+        self.check_capacity()
     }
 
     pub fn model(&self, role: Role) -> &Model {
@@ -153,6 +158,10 @@ impl Worker {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
     Planning,
+    Verifying {
+        base: String,
+        remaining: std::collections::BTreeSet<usize>,
+    },
     Paused {
         base: String,
         reader: Option<String>,
@@ -176,6 +185,10 @@ pub struct Activity {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub paused_runners: std::collections::BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handoffs: Vec<Handoff>,
     pub id: String,
     pub started: u64,
     pub goal: String,
@@ -187,7 +200,12 @@ pub struct Run {
 
 impl Run {
     pub fn active(&self) -> bool {
-        matches!(self.phase, Phase::Planning)
+        matches!(self.phase, Phase::Planning | Phase::Verifying { .. })
+            || matches!(self.phase, Phase::Ready { .. } | Phase::Paused { .. })
+                && self
+                    .handoffs
+                    .iter()
+                    .any(|h| matches!(h.delivery, Delivery::Pending | Delivery::Sending))
             || matches!(
                 self.phase,
                 Phase::Ready { .. } | Phase::Paused { .. } | Phase::Stopped { .. }
@@ -215,7 +233,27 @@ impl Run {
     }
 
     pub(crate) fn restore(&mut self) {
-        if self.phase == Phase::Planning {
+        if !self.setup.pool.is_empty() && self.setup.validate(&self.goal).is_err() {
+            self.phase = Phase::Failed("The saved runner pool is invalid.".into());
+            return;
+        }
+        for h in &mut self.handoffs {
+            h.detach();
+            if matches!(h.delivery, Delivery::Unconfirmed | Delivery::Delivered) {
+                if let Some(Worker {
+                    state:
+                        WorkerState::Child {
+                            turn: t @ Turn::Complete,
+                            ..
+                        },
+                    ..
+                }) = self.workers.get_mut(h.to)
+                {
+                    *t = Turn::Unconfirmed;
+                }
+            }
+        }
+        if matches!(self.phase, Phase::Planning | Phase::Verifying { .. }) {
             self.phase =
                 Phase::Failed("Planning was interrupted. Start a new run to try again.".into());
         }
@@ -255,20 +293,58 @@ pub enum Review {
     #[default]
     Idle,
     Loading(u64),
+    Gathering(PoolReview),
     Loaded(Changes),
     Failed(String),
 }
 
+#[derive(Default)]
+pub struct PoolReview {
+    pub(crate) pending: std::collections::BTreeMap<u64, String>,
+    pub(crate) completed: std::collections::BTreeMap<String, Result<Changes, String>>,
+}
+
+impl Review {
+    pub fn loading(&self) -> bool {
+        matches!(self, Self::Loading(_) | Self::Gathering(_))
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Changes {
+    pub runners: Vec<RunnerDiff>,
+    pub(crate) paths: std::collections::BTreeMap<String, Vec<usize>>,
     pub patch: String,
     pub contributors: Vec<(usize, usize)>,
     pub conflicts: Vec<String>,
     pub truncated: bool,
 }
 
+#[derive(Debug)]
+pub struct RunnerDiff {
+    pub project: String,
+    pub name: String,
+    pub slots: Vec<usize>,
+    pub patch: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum Operation {
+    Verify {
+        project: String,
+        run: String,
+        base: String,
+        setup: Setup,
+        index: usize,
+    },
+    Handoff {
+        child: SessionKey,
+        parent: String,
+        role: Role,
+        message: String,
+        text: String,
+        lookup: bool,
+    },
     Reconnect {
         lead: SessionKey,
         child: SessionKey,
@@ -300,6 +376,11 @@ pub enum Operation {
 
 #[derive(Debug)]
 pub enum Outcome {
+    Verified {
+        reader: Model,
+        writer: Model,
+    },
+    Handoff(bool),
     Reconnected {
         key: SessionKey,
         turn: Turn,

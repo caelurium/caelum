@@ -361,7 +361,13 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
                                     },
                                 )
                                 .variant(ButtonVariant::Outline)
-                                .disabled(pending || !crate::remote::native::ready(l))
+                                .disabled(
+                                    pending
+                                        || !crate::remote::native::project_ready(
+                                            l,
+                                            &prompt.project_path,
+                                        ),
+                                )
                                 .on_press_tx(move |s: &mut Workspace, tx| {
                                     submit(s, &dismiss, true, tx)
                                 })
@@ -372,7 +378,13 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
                             .child(
                                 ui::Button::new(submit_label)
                                     .variant(ButtonVariant::Contrast)
-                                    .disabled(pending || !crate::remote::native::ready(l))
+                                    .disabled(
+                                        pending
+                                            || !crate::remote::native::project_ready(
+                                                l,
+                                                &prompt.project_path,
+                                            ),
+                                    )
                                     .on_press_tx(move |s: &mut Workspace, tx| {
                                         submit(s, &submit_prompt, false, tx)
                                     })

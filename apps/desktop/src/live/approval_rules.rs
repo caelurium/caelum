@@ -112,8 +112,9 @@ pub(super) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     );
 }
 
-pub(super) fn actions(l: &Live, prompt: &ApprovalPrompt, k: &Kit) -> El {
-    let busy = l.app.scoped_approval_pending(prompt) || !crate::remote::native::ready(l);
+pub(crate) fn actions(l: &Live, prompt: &ApprovalPrompt, k: &Kit) -> El {
+    let busy = l.app.scoped_approval_pending(prompt)
+        || !crate::remote::native::project_ready(l, &prompt.project_path);
     let allow = prompt.clone();
     let grant = prompt.clone();
     let deny = prompt.clone();

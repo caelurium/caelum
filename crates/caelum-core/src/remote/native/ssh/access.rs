@@ -430,18 +430,20 @@ fn spawn_forward_listener(
                                 _ = retiring.changed() => {
                                     let _ = child.kill().await;
                                 },
-                                _ = child.wait() => {
-                                    let _ = failed.send(());
+                                status = child.wait() => {
+                                    if !matches!(status,Ok(status) if status.success()) {
+                                        let _ = failed.send(());
+                                    }
                                 },
                                 result = copy => {
                                     if result.is_err() {
                                         let _ = child.kill().await;
-                                    } else if !matches!(
-                                        tokio::time::timeout(Duration::from_secs(3), child.wait()).await,
-                                        Ok(Ok(status)) if status.success()
-                                    ) {
-                                        let _ = failed.send(());
-                                        let _ = child.kill().await;
+                                    } else {
+                                        match tokio::time::timeout(Duration::from_secs(3),child.wait()).await {
+                                            Ok(Ok(status)) if status.success()=>{},
+                                            Err(_)=>{let _=child.kill().await;},
+                                            _=>{let _=failed.send(());}
+                                        }
                                     }
                                 }
                             }

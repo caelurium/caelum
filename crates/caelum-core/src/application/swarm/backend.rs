@@ -6,6 +6,8 @@ use std::collections::HashSet;
 impl Operation {
     pub(crate) fn owner_mut(&mut self) -> &mut String {
         match self {
+            Self::Verify { project, .. } => project,
+            Self::Handoff { child, .. } => &mut child.scope.project,
             Self::Plan { lead, .. } | Self::Create { lead, .. } | Self::Reconnect { lead, .. } => {
                 &mut lead.scope.project
             }
@@ -18,6 +20,7 @@ impl Operation {
         mut map: impl FnMut(&mut String) -> Result<(), String>,
     ) -> Result<(), String> {
         match self {
+            Self::Verify { .. } | Self::Handoff { .. } => {}
             Self::Reconnect { child, .. } => map(&mut child.scope.project)?,
             Self::Create {
                 reader, directory, ..
@@ -38,6 +41,29 @@ impl Operation {
     }
     pub(crate) fn execute(&self, rt: &ProviderRuntime) -> Result<Outcome, String> {
         match self {
+            Self::Verify {
+                project,
+                run,
+                base,
+                setup,
+                index,
+            } => super::pool::verify(rt, project, run, base, setup, *index),
+            Self::Handoff {
+                child,
+                parent,
+                role,
+                message,
+                text,
+                lookup,
+            } => {
+                rt.vm
+                    .as_ref()
+                    .ok_or("A pool handoff requires its remote runner.")?;
+                rt.opencode
+                    .route_handoff(child, parent, *role, message, text, *lookup)
+                    .map(Outcome::Handoff)
+                    .map_err(|e| e.to_string())
+            }
             Self::Reconnect { lead, child, role } => {
                 let (turn, report) = rt
                     .opencode
@@ -59,6 +85,16 @@ impl Operation {
                 setup.validate(goal)?;
                 let project = &lead.scope.project;
                 let vm = rt.vm.as_deref();
+                if let Some(r) = setup.pool.first() {
+                    let origin = changes::read(vm, project, &["remote", "get-url", "origin"])?;
+                    if !crate::remote::github_slug(&origin)
+                        .is_some_and(|slug| slug.eq_ignore_ascii_case(&r.repository))
+                    {
+                        return Err(
+                            "The orchestrator and pool must use the same repository.".into()
+                        );
+                    }
+                }
                 let base = changes::read(vm, project, &["rev-parse", "--verify", "HEAD^{commit}"])?;
                 let files = changes::read(vm, project, &["ls-tree", "--name-only", &base])?;
                 let readers = setup.workers - setup.writers;
@@ -84,6 +120,13 @@ impl Operation {
                     return Err("The lead returned no assignment text. Choose another lead model or try planning again in a new session.".into());
                 }
                 let mut workers = assignments(&answer, setup)?;
+                if !setup.pool.is_empty() {
+                    return Ok(Outcome::Plan {
+                        base,
+                        reader: None,
+                        workers,
+                    });
+                }
                 let (explorer, writer) = rt
                     .opencode
                     .swarm_models(lead, setup)
@@ -125,13 +168,15 @@ impl Operation {
             } => {
                 let path = match role {
                     Role::Explore => {
-                        let path = reader.clone().ok_or("Missing swarm reading checkout")?;
                         if let Some(vm) = &rt.vm {
-                            if vm.provision_worker(&branch(id, None), base)? != path {
+                            let path = vm.provision_worker(&branch(id, None), base)?;
+                            if reader.as_ref().is_some_and(|r| r != &path) {
                                 return Err("Reader checkout changed.".into());
                             }
+                            path
+                        } else {
+                            reader.clone().ok_or("Missing swarm reading checkout")?
                         }
-                        path
                     }
                     Role::Write => {
                         writer_checkout(rt, lead, &branch(id, Some(*slot)), base, directory)?

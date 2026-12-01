@@ -102,7 +102,7 @@ pub fn open(s: &mut Workspace, settings: Option<Provider>) {
 }
 
 pub(crate) fn open_swarm(s: &mut Workspace, index: usize, target: crate::swarm::ModelTarget) {
-    let scope = live(s).app.sessions[index].scope.clone();
+    let scope = crate::swarm::catalogue(live(s), index, target);
     let owner = Owner::Swarm(index, scope, target);
     if owner.active(live(s)) {
         open_owner(s, owner);
