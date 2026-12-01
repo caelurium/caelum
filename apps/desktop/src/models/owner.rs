@@ -135,8 +135,17 @@ impl Owner {
     pub(super) fn options(&self, l: &Live) -> Options {
         match self {
             Self::Home(..) => l.app.home_options(),
-            Self::Swarm(_, _, target) => Options {
-                model: l.swarm.model(*target).cloned(),
+            Self::Swarm(i, _, target) => Options {
+                model: if *target == crate::swarm::ModelTarget::Orchestrator {
+                    l.app.sessions[*i].options.model.clone()
+                } else {
+                    l.swarm.model(*target).cloned()
+                },
+                effort: if *target == crate::swarm::ModelTarget::Orchestrator {
+                    l.app.sessions[*i].options.effort.clone()
+                } else {
+                    None
+                },
                 ..Default::default()
             },
             Self::Session(i, _) => l.app.sessions[*i].options.clone(),

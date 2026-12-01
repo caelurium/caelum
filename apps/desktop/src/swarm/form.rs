@@ -1,4 +1,4 @@
-use super::{ModelTarget, State, Tab, Workspace, chat, eyebrow, live, live_mut};
+use super::{ModelTarget, Tab, Workspace, chat, eyebrow, live, live_mut};
 use crate::{context::EditMenu, models, ui};
 use caelum_core::application::swarm::{MAX_WORKERS, Model};
 use rune::{El, ScrollSpec, TextStyle, col, el, row, text};
@@ -45,18 +45,22 @@ fn set_team(s: &mut Workspace, workers: usize, writers: usize) {
     st.balance_setup();
 }
 
-fn role_model(state: &State, target: ModelTarget) -> &Model {
+fn selected_model(l: &crate::live::Live, i: usize, target: ModelTarget) -> Model {
     match target {
-        ModelTarget::Default => &state.setup.default_model,
-        ModelTarget::Explorers => &state.setup.explorer_model,
-        ModelTarget::Writers => &state.setup.writer_model,
+        ModelTarget::Orchestrator => Model {
+            id: l.app.sessions[i].options.model.clone(),
+            effort: l.app.sessions[i].options.effort.clone(),
+        },
+        ModelTarget::Default => l.swarm.setup.default_model.clone(),
+        ModelTarget::Explorers => l.swarm.setup.explorer_model.clone(),
+        ModelTarget::Writers => l.swarm.setup.writer_model.clone(),
         ModelTarget::Selected => unreachable!(),
     }
 }
 
 fn model_row(s: &Workspace, i: usize, target: ModelTarget, title: &str, k: &Kit) -> El {
     let l = live(s);
-    let selected = role_model(&l.swarm, target);
+    let selected = selected_model(l, i, target);
     let choice = l
         .app
         .choices
@@ -69,10 +73,10 @@ fn model_row(s: &Workspace, i: usize, target: ModelTarget, title: &str, k: &Kit)
     let label = choice
         .map(|m| m.name.as_str())
         .or(selected.id.as_deref())
-        .unwrap_or(if target == ModelTarget::Default {
-            "Automatic"
-        } else {
-            "Swarm default"
+        .unwrap_or(match target {
+            ModelTarget::Orchestrator => "Provider default",
+            ModelTarget::Default => "Automatic",
+            _ => "Swarm default",
         });
     let mut line = row()
         .w_full()
@@ -104,17 +108,32 @@ fn model_row(s: &Workspace, i: usize, target: ModelTarget, title: &str, k: &Kit)
             ui::Button::new(selected.effort.as_deref().unwrap_or("Default"))
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(move |s: &mut Workspace| {
-                    let setup = &mut live_mut(s).swarm.setup;
-                    let model = match target {
-                        ModelTarget::Default => &mut setup.default_model,
-                        ModelTarget::Explorers => &mut setup.explorer_model,
-                        _ => &mut setup.writer_model,
+                    let l = live_mut(s);
+                    let current = if target == ModelTarget::Orchestrator {
+                        &l.app.sessions[i].options.effort
+                    } else {
+                        match target {
+                            ModelTarget::Default => &l.swarm.setup.default_model.effort,
+                            ModelTarget::Explorers => &l.swarm.setup.explorer_model.effort,
+                            _ => &l.swarm.setup.writer_model.effort,
+                        }
                     };
                     let next = efforts
                         .iter()
-                        .position(|e| *e == model.effort)
+                        .position(|e| e == current)
                         .map_or(0, |n| (n + 1) % efforts.len());
-                    model.effort = efforts[next].clone();
+                    if target == ModelTarget::Orchestrator {
+                        l.app.sessions[i].options.effort = efforts[next].clone();
+                        l.app.options_changed(i);
+                    } else {
+                        let setup = &mut l.swarm.setup;
+                        let model = match target {
+                            ModelTarget::Default => &mut setup.default_model,
+                            ModelTarget::Explorers => &mut setup.explorer_model,
+                            _ => &mut setup.writer_model,
+                        };
+                        model.effort = efforts[next].clone();
+                    }
                 })
                 .build(k)
                 .h(27.0)
@@ -409,7 +428,14 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
                     .key("swarm-roles"),
                 ),
         )
-        .child(model_row(s, i, ModelTarget::Default, "Swarm default", k));
+        .child(model_row(
+            s,
+            i,
+            ModelTarget::Orchestrator,
+            "Orchestrator",
+            k,
+        ))
+        .child(model_row(s, i, ModelTarget::Default, "Workers default", k));
     if st.advanced {
         team_models = team_models
             .child(model_row(s, i, ModelTarget::Explorers, "Explorers", k))

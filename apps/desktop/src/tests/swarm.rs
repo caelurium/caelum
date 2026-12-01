@@ -222,3 +222,37 @@ fn swarm_can_be_launched_from_sidebar_even_from_a_codex_session() {
     );
     assert!(rt.find("swarm-goal").is_some());
 }
+
+#[test]
+fn swarm_can_pause_resume_and_change_orchestrator_model() {
+    let mut rt = live_runtime_size((900.0, 660.0));
+    rt.update(|s, _| crate::swarm::scene(s, true));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "swarm-pause");
+    assert!(matches!(
+        live(&rt.state).app.sessions[0]
+            .swarm
+            .run
+            .as_ref()
+            .unwrap()
+            .phase,
+        Phase::Paused { .. }
+    ));
+    click(&mut rt, "swarm-resume-control");
+    assert!(matches!(
+        live(&rt.state).app.sessions[0]
+            .swarm
+            .run
+            .as_ref()
+            .unwrap()
+            .phase,
+        Phase::Ready { .. }
+    ));
+    click(&mut rt, "swarm-model-orchestrator");
+    fill(&mut rt, "model-search", "Coder");
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(
+        live(&rt.state).app.sessions[0].options.model.as_deref(),
+        Some("example/coder")
+    );
+}

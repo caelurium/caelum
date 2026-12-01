@@ -258,6 +258,21 @@ impl Workspace {
         }
     }
 
+    pub fn pause_swarm(&mut self, i: usize) {
+        let Some(run) = self.sessions.get_mut(i).and_then(|s| s.swarm.run.as_mut()) else {
+            return;
+        };
+        let run = Arc::make_mut(run);
+        let Phase::Ready { base, reader } = &run.phase else {
+            return;
+        };
+        run.phase = Phase::Paused {
+            base: base.clone(),
+            reader: reader.clone(),
+        };
+        run.record(None, "Paused scheduling of queued assignments");
+    }
+
     pub fn resume_swarm(&mut self, i: usize) {
         let Some(run) = self.sessions.get_mut(i).and_then(|s| s.swarm.run.as_mut()) else {
             return;

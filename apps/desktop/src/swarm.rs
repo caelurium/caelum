@@ -5,10 +5,11 @@ mod handoffs;
 mod inspect;
 mod pool;
 mod review;
-pub(crate) use pool::catalogue;
+mod roster;
 mod scene;
 
 pub(crate) use board::summary;
+pub(crate) use pool::catalogue;
 pub(crate) use scene::scene;
 
 use crate::{
@@ -45,6 +46,7 @@ enum Tab {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ModelTarget {
+    Orchestrator,
     Default,
     Explorers,
     Writers,
@@ -53,6 +55,7 @@ pub(crate) enum ModelTarget {
 impl ModelTarget {
     pub(crate) fn anchor(self) -> &'static str {
         match self {
+            Self::Orchestrator => "swarm-model-orchestrator",
             Self::Default => "swarm-model-default",
             Self::Explorers => "swarm-model-explorers",
             Self::Writers => "swarm-model-writers",
@@ -127,6 +130,7 @@ impl State {
     pub(crate) fn accepts_model(&self, owner: usize, target: ModelTarget) -> bool {
         self.owner == Some(owner)
             && match target {
+                ModelTarget::Orchestrator => true,
                 ModelTarget::Selected => !self.creating && !self.selection.is_empty(),
                 _ => self.creating,
             }
@@ -141,7 +145,7 @@ impl State {
             ModelTarget::Default => &self.setup.default_model,
             ModelTarget::Explorers => &self.setup.explorer_model,
             ModelTarget::Writers => &self.setup.writer_model,
-            ModelTarget::Selected => return None,
+            ModelTarget::Orchestrator | ModelTarget::Selected => return None,
         }
         .id
         .as_ref()
@@ -155,6 +159,11 @@ pub(crate) fn set_model(
     model: Model,
 ) {
     match target {
+        ModelTarget::Orchestrator => {
+            l.app.sessions[owner].options.model = model.id;
+            l.app.sessions[owner].options.effort = model.effort;
+            l.app.options_changed(owner);
+        }
         ModelTarget::Default => l.swarm.setup.default_model = model,
         ModelTarget::Explorers => l.swarm.setup.explorer_model = model,
         ModelTarget::Writers => l.swarm.setup.writer_model = model,

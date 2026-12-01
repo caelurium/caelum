@@ -117,6 +117,9 @@ pub(super) fn all(s: &Workspace) -> Vec<Model> {
         )
     });
     let (default_name, default_detail) = match owner {
+        Owner::Swarm(_, _, crate::swarm::ModelTarget::Orchestrator) => {
+            ("Provider default", "Use the lead’s default OpenCode model")
+        }
         Owner::Swarm(_, _, crate::swarm::ModelTarget::Selected) => {
             ("Keep current models", "Clear next-turn model changes")
         }

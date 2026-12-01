@@ -11,6 +11,9 @@ use rune::{El, col, row};
 use rune_kit::{ButtonVariant, Kit};
 
 pub(crate) fn catalogue(l: &Live, i: usize, target: ModelTarget) -> Scope {
+    if target == ModelTarget::Orchestrator {
+        return l.app.sessions[i].scope.clone();
+    }
     let runner = match target {
         ModelTarget::Selected => l.app.sessions[i].swarm.run.as_ref().and_then(|r| {
             l.swarm
