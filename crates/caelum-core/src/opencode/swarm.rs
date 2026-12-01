@@ -168,6 +168,17 @@ impl OpenCodeProvider {
         self.generate_from_context(&child.scope.project, &child.id, prompt)
     }
 
+    pub(crate) fn worker_context_reply(
+        &self,
+        child: &SessionKey,
+        parent: &str,
+        role: Role,
+        prompt: &str,
+    ) -> Result<String, OpenCodeError> {
+        self.verify_swarm_worker(child, parent, role)?;
+        self.generate_from_context(&child.scope.project, &child.id, prompt)
+    }
+
     fn verify_swarm_worker(
         &self,
         child: &SessionKey,
@@ -431,8 +442,6 @@ impl OpenCodeProvider {
             .flatten()
             .filter(|p| p["type"] == "text")
             .filter_map(|p| p["text"].as_str())
-            .flat_map(str::chars)
-            .take(1600)
             .collect();
         Ok((turn, report))
     }

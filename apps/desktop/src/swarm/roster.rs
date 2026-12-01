@@ -2,7 +2,7 @@ use super::{ModelTarget, Workspace, board::Group, live, live_mut};
 use crate::{context::EditMenu, ui};
 use caelum_core::application::{
     presentation::excerpt,
-    swarm::{Phase, Run, Turn, WorkerState},
+    swarm::{Phase, Run, Turn, WorkerAction, WorkerState},
 };
 use rune::{El, ScrollSpec, col, el, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
@@ -56,6 +56,7 @@ pub(super) fn view(
                     _ => w.brief.clone(),
                 }
             }
+            _ if let Some(detail) = w.evidence_detail() => excerpt(detail),
             _ if !w.report.is_empty() => excerpt(&w.report),
             _ => w.brief.clone(),
         };
@@ -93,10 +94,7 @@ pub(super) fn view(
             id,
             w.role,
             l.swarm.selection.contains(&slot),
-            matches!(r.phase, Phase::Ready { .. })
-                && !r.worker_retired(slot)
-                && w.retryable()
-                && child.is_none_or(|c| l.app.sessions[c].can_send()),
+            l.app.swarm_worker_action(i, slot),
         ));
     }
     let list = Rc::new(list);
@@ -258,11 +256,29 @@ pub(super) fn view(
                             .center_y()
                             .gap(6.0)
                             .child(number)
-                            .children(retry.then(|| {
-                                ui::Button::new("Retry")
+                            .children(retry.map(|action| {
+                                let label = match action {
+                                    WorkerAction::Recover => "Recover evidence",
+                                    WorkerAction::Retry => "Retry",
+                                    WorkerAction::Wait(reason) => reason,
+                                };
+                                ui::Button::new(label)
                                     .variant(ButtonVariant::Outline)
+                                    .disabled(matches!(action, WorkerAction::Wait(_)))
                                     .on_press(move |s: &mut Workspace| {
-                                        live_mut(s).app.retry_swarm_worker(i, slot);
+                                        let l = live_mut(s);
+                                        l.swarm.worker_notice = (!l
+                                            .app
+                                            .retry_swarm_worker(i, slot))
+                                        .then(|| {
+                                            let reason = match l.app.swarm_worker_action(i, slot) {
+                                                Some(WorkerAction::Wait(reason)) => reason,
+                                                _ => {
+                                                    "Worker state changed; check its current status"
+                                                }
+                                            };
+                                            format!("Worker #{}: {reason}", slot + 1)
+                                        });
                                     })
                                     .build(k)
                                     .h(24.0)
@@ -292,6 +308,12 @@ pub(super) fn view(
         .min_h(0.0)
         .gap(6.0)
         .child(toolbar)
+        .children(
+            l.swarm
+                .worker_notice
+                .as_ref()
+                .map(|line| ui::caption(line, k)),
+        )
         .child(if list.is_empty() {
             ui::empty(
                 if r.phase == Phase::Planning {

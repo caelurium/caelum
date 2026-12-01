@@ -9,12 +9,14 @@ use crate::application::{
 use caelum_protocol::{ProjectInfo, SessionOrigin};
 use std::sync::Arc;
 
+mod evidence;
 mod lifecycle;
 mod notebook;
 mod pool;
 mod workers;
 
 pub(super) enum Step {
+    Evidence(usize, u32),
     Lead,
     Plan,
     Confirm(Role),
@@ -153,9 +155,9 @@ impl Workspace {
         let s = &self.sessions[index];
         let Some(lead) = s.key() else { return };
         let run = s.swarm.run.as_ref().unwrap();
-        let Phase::Ready { base, reader } = &run.phase else {
+        if !matches!(run.phase, Phase::Ready { .. }) {
             return;
-        };
+        }
         let rate_limited = self
             .swarm_children(index)
             .into_iter()
@@ -165,21 +167,12 @@ impl Workspace {
         if rate_limited {
             return;
         }
-        let active = run
-            .workers
-            .iter()
-            .filter(|w| {
-                matches!(
-                    w.state,
-                    WorkerState::Preparing
-                        | WorkerState::Child {
-                            turn: Turn::Assigned | Turn::Running,
-                            ..
-                        }
-                )
-            })
-            .count();
-        let slots_free = run.setup.effective_concurrency().saturating_sub(active);
+        self.dispatch_evidence(index, &lead);
+        let run = self.sessions[index].swarm.run.as_ref().unwrap();
+        let Phase::Ready { base, reader } = &run.phase else {
+            return;
+        };
+        let slots_free = run.free_slots();
         if slots_free == 0 {
             return;
         }
@@ -390,6 +383,7 @@ impl Workspace {
             return;
         }
         match req.step {
+            Step::Evidence(slot, attempt) => self.finish_evidence(i, slot, attempt, result),
             Step::Notebook(page) => self.finish_notebook_page(i, page, result),
             Step::GroupReport(slot, round) => self.finish_group_report(i, slot, round, result),
             Step::Verify(index) => self.finish_runner(i, index, result),

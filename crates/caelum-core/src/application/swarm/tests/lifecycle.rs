@@ -118,7 +118,7 @@ fn stopping_with_a_disconnected_worker_allows_archive_and_delete_without_its_ack
         Ok(Reply::Swarm(Box::new(Outcome::Reconnected {
             key,
             turn: Turn::Running,
-            report: String::new(),
+            report: None,
         }))),
     ));
     app.swarm_turn(child, Turn::Running);

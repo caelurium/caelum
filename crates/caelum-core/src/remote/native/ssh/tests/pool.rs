@@ -298,7 +298,12 @@ fn two_runner_pool_with_local_lead() {
                     assert_eq!(c.contributors, [(2, 1), (3, 1)]);
                     assert!(c.patch.contains("+CHECKED-A") && c.patch.contains("+CHECKED-B"));
                     assert!(c.conflicts.is_empty());
-                    if audited && run.explorer_confirmation.is_some() {
+                    if audited
+                        && run.explorer_confirmation.is_some()
+                        && (live
+                            || run.workers[2].evidence_detail()
+                                == Some("read pool-A.txt and verified CHECKED-A"))
+                    {
                         if !live {
                             let reports: Vec<_> = app.sessions[lead]
                                 .conversation

@@ -97,7 +97,7 @@ impl Run {
                 let (kind, evidence) = match &t.result {
                     TaskResult::Accepted(s) => ("ACCEPTED", s.as_ref()),
                     TaskResult::Blocked(s) => ("BLOCKED", s.as_str()),
-                    TaskResult::Pending => return None,
+                    TaskResult::Pending | TaskResult::Recovery(_) => return None,
                 };
                 Some(format!("{kind} #{}.{}: {evidence}", slot + 1, t.attempt))
             });

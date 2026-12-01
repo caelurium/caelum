@@ -7,7 +7,8 @@ impl Operation {
     pub(crate) fn owner_mut(&mut self) -> &mut String {
         match self {
             Self::Verify { project, .. } => project,
-            Self::Handoff { child, .. }
+            Self::Evidence { child, .. }
+            | Self::Handoff { child, .. }
             | Self::Notebook { child, .. }
             | Self::GroupReport { child, .. } => &mut child.scope.project,
             Self::Plan { lead, .. }
@@ -24,6 +25,7 @@ impl Operation {
     ) -> Result<(), String> {
         match self {
             Self::Verify { .. }
+            | Self::Evidence { .. }
             | Self::Handoff { .. }
             | Self::Confirm { .. }
             | Self::Notebook { .. }
@@ -48,6 +50,16 @@ impl Operation {
     }
     pub(crate) fn execute(&self, rt: &ProviderRuntime) -> Result<Outcome, String> {
         match self {
+            Self::Evidence {
+                child,
+                parent,
+                role,
+                prompt,
+            } => rt
+                .opencode
+                .worker_context_reply(child, parent, *role, prompt)
+                .map(Outcome::Evidence)
+                .map_err(|e| e.to_string()),
             Self::Notebook {
                 child,
                 parent,
@@ -95,6 +107,7 @@ impl Operation {
                 lead,
                 child,
                 role,
+                slot,
                 attempt,
             } => {
                 let (turn, report) = rt
@@ -104,7 +117,8 @@ impl Operation {
                 Ok(Outcome::Reconnected {
                     key: child.clone(),
                     turn,
-                    report,
+                    report: (!report.is_empty())
+                        .then(|| super::FinalReport::read(*slot, *attempt, &report)),
                 })
             }
             Self::Plan {

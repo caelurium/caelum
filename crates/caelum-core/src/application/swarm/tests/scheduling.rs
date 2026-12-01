@@ -213,7 +213,10 @@ fn missing_evidence_and_late_reports_after_stop_cannot_release_work() {
     let (mut app, key) = gated();
     report(&mut app, &key, 1, "Done!");
     assert!(creates(&mut app).is_empty());
-    assert!(app.retry_swarm_worker(0, 0));
+    assert!(
+        !app.retry_swarm_worker(0, 0),
+        "the evidence request is already in flight"
+    );
     app.stop_swarm(0);
     report(&mut app, &key, 2, "ACCEPTED #1.2: late");
     assert!(creates(&mut app).is_empty());
@@ -282,7 +285,7 @@ fn a_reconnect_only_releases_dependents_for_the_attempt_it_read() {
             Ok(Reply::Swarm(Box::new(Outcome::Reconnected {
                 key: key.clone(),
                 turn: Turn::Complete,
-                report: text.into(),
+                report: Some(FinalReport::read(0, if n == first { 1 } else { 2 }, text)),
             }))),
         )
     };

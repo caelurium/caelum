@@ -1,5 +1,5 @@
 use super::*;
-use crate::application::swarm::Observation;
+use crate::application::swarm::{FinalReport, WorkerAction};
 
 impl Workspace {
     pub(in crate::application::workspace) fn swarm_admission_error(
@@ -108,6 +108,10 @@ impl Workspace {
 
     pub(in crate::application) fn swarm_turn(&mut self, child: usize, turn: Turn) {
         let s = &self.sessions[child];
+        let Some((lead, slot)) = self.swarm_lead(child) else {
+            return;
+        };
+        let attempt = self.sessions[lead].swarm.run.as_ref().unwrap().workers[slot].attempt();
         let report = (turn == Turn::Complete)
             .then(|| {
                 s.conversation
@@ -119,13 +123,13 @@ impl Workspace {
                         e.kind() == crate::application::EntryKind::Assistant
                             && !e.text.trim().is_empty()
                     })
-                    .map(|e| e.text.chars().take(1600).collect::<String>())
+                    .map(|e| FinalReport::read(slot, attempt, &e.text))
             })
             .flatten();
         self.apply_worker_turn(child, turn, report);
     }
 
-    fn apply_worker_turn(&mut self, child: usize, turn: Turn, report: Option<String>) {
+    fn apply_worker_turn(&mut self, child: usize, turn: Turn, report: Option<FinalReport>) {
         let Some((lead, slot)) = self.swarm_lead(child) else {
             return;
         };
@@ -140,27 +144,29 @@ impl Workspace {
         }
         let w = &mut run.workers[slot];
         let mut evidence_changed = false;
-        let WorkerState::Child { turn: previous, .. } = &mut w.state else {
+        let WorkerState::Child { turn: previous, .. } = &w.state else {
             return;
         };
         // Moving a fresh child into its worktree also emits an execution success.
         if *previous == Turn::Assigned && turn == Turn::Complete && report.is_none() {
             return;
         }
+        let previous = previous.clone();
         if let Some(report) = report.filter(|_| turn == Turn::Complete) {
-            if let Some(task) = w.task.as_mut().filter(|_| !stopped) {
-                match task.observe(slot, &report) {
-                    Observation::Obsolete => return,
-                    Observation::Recorded => evidence_changed = true,
-                    Observation::Unchanged => {}
-                }
+            if !stopped && w.task.is_some() && report.obsolete() {
+                return;
             }
-            w.report = report;
+            if !stopped {
+                evidence_changed = w.observe_receipt(&report);
+            }
+            w.report = report.excerpt;
         }
-        if *previous == turn && !evidence_changed {
+        if previous == turn && !evidence_changed && !w.missing_receipt() {
             return;
         }
-        *previous = turn.clone();
+        if let WorkerState::Child { turn: t, .. } = &mut w.state {
+            *t = turn.clone();
+        }
         run.record(
             Some(slot),
             match turn {
@@ -183,6 +189,7 @@ impl Workspace {
             self.send_notebook_page(lead, slot);
         }
         if turn == Turn::Complete {
+            self.sessions[lead].run_mut().queue_evidence(slot);
             self.collect_handoffs(lead, slot);
         }
         self.route_handoffs(lead, None);
@@ -255,6 +262,7 @@ impl Workspace {
                         lead: run.owner(slot, &owner)?,
                         child: key.clone(),
                         role: w.role,
+                        slot,
                         attempt,
                     },
                 ))
@@ -301,7 +309,7 @@ impl Workspace {
                     self.sessions[c]
                         .conversation
                         .set_working(turn == Turn::Running);
-                    self.apply_worker_turn(c, turn, (!report.is_empty()).then_some(report));
+                    self.apply_worker_turn(c, turn, report);
                     if self.sessions[i].swarm.run.as_ref().unwrap().workers[slot].retryable()
                         && !self.sessions[c].loaded()
                         && !self.sessions[c].loading()
@@ -363,24 +371,21 @@ impl Workspace {
     }
 
     pub fn retry_swarm_worker(&mut self, lead: usize, slot: usize) -> bool {
+        match self.swarm_worker_action(lead, slot) {
+            Some(WorkerAction::Recover) => {
+                self.sessions[lead].run_mut().queue_evidence(slot);
+                self.dispatch_swarm(lead);
+                return true;
+            }
+            Some(WorkerAction::Retry) => {}
+            _ => return false,
+        }
         let Some(run) = self.sessions.get(lead).and_then(|s| s.swarm.run.as_ref()) else {
             return false;
         };
-        if !matches!(run.phase, Phase::Ready { .. }) || run.worker_retired(slot) {
-            return false;
-        }
         let Some(w) = run.workers.get(slot) else {
             return false;
         };
-        if !w.retryable()
-            || run.waiting_on(slot).next().is_some()
-            || run
-                .setup
-                .placement(slot)
-                .is_some_and(|r| run.paused_runners.contains(&r.project))
-        {
-            return false;
-        }
         match &w.state {
             WorkerState::Failed(_) => {
                 let r = self.sessions[lead].run_mut();
@@ -404,10 +409,6 @@ impl Workspace {
                 let Some(i) = self.swarm_child(lead, slot) else {
                     return false;
                 };
-                let s = &self.sessions[i];
-                if !s.queue.is_empty() || !s.inbox.items.is_empty() || self.needs_input(s) {
-                    return false;
-                }
                 let attempt = if w.task.is_some() && *turn != Turn::Undelivered {
                     let Some(next) = w.attempt().checked_add(1) else {
                         return false;

@@ -182,6 +182,14 @@ prompt includes that evidence. Unrelated explorers can keep working. An interim
 message, a blocked report or a report from an earlier attempt does not release it.
 Older plans without dependencies keep their explorer-first scheduling.
 
+If a worker finishes without a receipt, Caelum checks its full final reply and
+queues one **evidence request** for that attempt. It asks the same worker session
+for an existing path, check result or commit, without rerunning the assignment.
+The original report stays on the board. The roster shows when the request is
+queued, waiting for input or a runner, or checking evidence. An explicit
+`BLOCKED` or inconclusive reply keeps dependents waiting. Inspect the reason
+before retrying the assignment. **Recover evidence** also works on older runs.
+
 With two or more explorers, the team shares a notebook across checkouts and VMs.
 Explorers can claim a question, post a finding with a `file:line` reference, or
 ask a teammate to check it. For example, explorer #1 can post

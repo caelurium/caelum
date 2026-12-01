@@ -6,12 +6,16 @@ use std::sync::Arc;
 
 mod backend;
 mod changes;
+mod evidence;
 mod lifecycle;
 mod messages;
 mod notebook;
 mod pool;
 mod reports;
 mod task;
+pub use evidence::FinalReport;
+pub use evidence::Recovery;
+pub use evidence::WorkerAction;
 pub(crate) use messages::Assignment;
 pub(crate) use messages::AssignmentContents;
 pub use messages::Message;
@@ -24,7 +28,6 @@ pub(crate) use notebook::NotebookPage;
 pub use pool::{suggested_vms, Delivery, Handoff, PendingRunner, Runner, MAX_PROVISION_VMS};
 pub use reports::Confirmation;
 pub(crate) use task::assignment_id;
-pub(crate) use task::Observation;
 pub use task::Task;
 #[cfg(test)]
 mod tests;
@@ -343,15 +346,16 @@ impl Run {
     pub fn explorers_pending(&self) -> bool {
         self.workers.iter().any(|w| {
             w.role == Role::Explore
-                && matches!(
-                    w.state,
-                    WorkerState::Queued
-                        | WorkerState::Preparing
-                        | WorkerState::Child {
-                            turn: Turn::Assigned | Turn::Running | Turn::Unconfirmed,
-                            ..
-                        }
-                )
+                && (w.recovering()
+                    || matches!(
+                        w.state,
+                        WorkerState::Queued
+                            | WorkerState::Preparing
+                            | WorkerState::Child {
+                                turn: Turn::Assigned | Turn::Running | Turn::Unconfirmed,
+                                ..
+                            }
+                    ))
         })
     }
 
@@ -359,7 +363,9 @@ impl Run {
         match self.phase {
             Phase::Planning | Phase::Verifying { .. } => true,
             Phase::Ready { .. } | Phase::Paused { .. } => {
-                self.workers.iter().any(|w| !w.state.settled())
+                self.workers
+                    .iter()
+                    .any(|w| !w.state.settled() || w.recovering())
                     || self.group_report_due()
                     || self
                         .handoffs
@@ -429,11 +435,10 @@ impl Run {
                 Phase::Failed("Planning was interrupted. Start a new run to try again.".into());
         }
         if let Phase::Ready { base, reader } = &self.phase {
-            if self
-                .workers
-                .iter()
-                .any(|w| matches!(w.state, WorkerState::Queued | WorkerState::Preparing))
-            {
+            if self.workers.iter().any(|w| {
+                matches!(w.state, WorkerState::Queued | WorkerState::Preparing)
+                    || w.recovery() == Some(&Recovery::Queued)
+            }) {
                 self.phase = Phase::Paused {
                     base: base.clone(),
                     reader: reader.clone(),
@@ -441,6 +446,9 @@ impl Run {
             }
         }
         for (slot, w) in self.workers.iter_mut().enumerate() {
+            if w.recovery() == Some(&Recovery::Checking) {
+                w.interrupt_recovery("Evidence request interrupted; its result was not confirmed.");
+            }
             if !self.retired_runners.is_empty()
                 && self
                     .setup
@@ -509,6 +517,12 @@ pub struct RunnerDiff {
 
 #[derive(Debug, Clone)]
 pub enum Operation {
+    Evidence {
+        child: SessionKey,
+        parent: String,
+        role: Role,
+        prompt: String,
+    },
     Notebook {
         child: SessionKey,
         parent: String,
@@ -540,6 +554,7 @@ pub enum Operation {
         lead: SessionKey,
         child: SessionKey,
         role: Role,
+        slot: usize,
         attempt: u32,
     },
     Plan {
@@ -573,6 +588,7 @@ pub enum Operation {
 
 #[derive(Debug)]
 pub enum Outcome {
+    Evidence(String),
     NotebookSent,
     Verified {
         reader: Model,
@@ -582,7 +598,7 @@ pub enum Outcome {
     Reconnected {
         key: SessionKey,
         turn: Turn,
-        report: String,
+        report: Option<FinalReport>,
     },
     Plan {
         title: Option<String>,

@@ -43,6 +43,15 @@ impl Workspace {
             Event::Completed(id, result) => {
                 self.remote.native_requests.remove(&id);
                 if let Some(pending) = self.pending.remove(&id) {
+                    let wake_workers = matches!(
+                        pending,
+                        Pending::History(_)
+                            | Pending::Resume(_)
+                            | Pending::Inbox(..)
+                            | Pending::RemoveQueued(..)
+                            | Pending::Send(_)
+                            | Pending::Cancel(_)
+                    );
                     let activation = matches!(pending, Pending::Load)
                         .then(|| self.notifications.take(self.navigation))
                         .flatten();
@@ -68,6 +77,9 @@ impl Workspace {
                         self.advance_queue(index);
                     }
                     self.schedule_details();
+                    if wake_workers {
+                        self.wake_swarm_followups();
+                    }
                 }
             }
             Event::Approvals(prompts) => {
@@ -97,6 +109,7 @@ impl Workspace {
                 }
                 self.approvals = prompts;
                 self.sync_user_wait_timers();
+                self.wake_swarm_followups();
             }
             Event::Questions(prompts) => {
                 if let Some(prompt) = prompts.iter().find(|p| {
@@ -123,6 +136,7 @@ impl Workspace {
                 }
                 self.questions = prompts;
                 self.sync_user_wait_timers();
+                self.wake_swarm_followups();
             }
             Event::Codex(event) => self.provider_event(
                 &event.project_path,
@@ -569,6 +583,9 @@ impl Workspace {
         }
         for index in titles_completed {
             self.refresh_title(index);
+        }
+        if method.starts_with("session.inbox.") {
+            self.wake_swarm_followups();
         }
         for index in shells_completed {
             if self.preferences.background_shells

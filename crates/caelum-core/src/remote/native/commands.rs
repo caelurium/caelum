@@ -130,6 +130,16 @@ fn swarm(op: &crate::application::swarm::Operation, root: &str) -> bool {
     };
     let owns = |k: &SessionKey| k.scope.project == root && k.scope.provider == Provider::OpenCode;
     match op {
+        Operation::Evidence {
+            child,
+            role,
+            prompt,
+            ..
+        } => {
+            paths::assigned(root, child) == Some(*role)
+                && !prompt.is_empty()
+                && prompt.len() <= 16 * 1024
+        }
         Operation::Notebook {
             child,
             text,

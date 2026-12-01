@@ -18,6 +18,9 @@ impl Run {
                 .is_some_and(|r| r.project == project)
         };
         for (slot, w) in self.workers.iter_mut().enumerate() {
+            if assigned(slot) {
+                w.interrupt_recovery("Runner unavailable during evidence recovery.");
+            }
             if assigned(slot) && !w.state.settled() {
                 match &mut w.state {
                     WorkerState::Child { turn, .. } => *turn = Turn::Interrupted,
@@ -68,6 +71,7 @@ impl Run {
         };
         self.paused_runners.clear();
         for w in &mut self.workers {
+            w.interrupt_recovery("Swarm stopped during evidence recovery.");
             if !w.state.settled() {
                 match &mut w.state {
                     WorkerState::Child { turn, .. } => *turn = Turn::Unconfirmed,

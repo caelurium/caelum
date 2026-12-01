@@ -1,4 +1,4 @@
-use super::{messages::Admission, Run, Turn, Worker, WorkerState};
+use super::{messages::Admission, Recovery, Run, Turn, Worker, WorkerState};
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, fmt::Write, sync::Arc};
 
@@ -24,14 +24,9 @@ pub struct Task {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum TaskResult {
     Pending,
+    Recovery(Recovery),
     Accepted(Arc<str>),
     Blocked(String),
-}
-
-pub(crate) enum Observation {
-    Recorded,
-    Unchanged,
-    Obsolete,
 }
 
 impl Task {
@@ -54,41 +49,6 @@ impl Task {
         self.attempt = attempt;
         self.result = TaskResult::Pending;
     }
-
-    pub(crate) fn observe(&mut self, slot: usize, report: &str) -> Observation {
-        let mut observation = Observation::Unchanged;
-        let tag = format!("#{}.", slot + 1);
-        for line in report.lines().map(str::trim) {
-            let Some((kind, rest)) = line.split_once(' ') else {
-                continue;
-            };
-            let Some((attempt, evidence)) = rest.strip_prefix(&tag).and_then(|s| s.split_once(':'))
-            else {
-                continue;
-            };
-            if !matches!(kind, "ACCEPTED" | "BLOCKED") {
-                continue;
-            }
-            if attempt.parse::<u32>().ok() != Some(self.attempt) {
-                observation = Observation::Obsolete;
-                continue;
-            }
-            let evidence = evidence.trim();
-            if evidence.is_empty() || self.result != TaskResult::Pending {
-                return Observation::Unchanged;
-            }
-            if matches!(evidence, "concrete evidence" | "reason") {
-                continue;
-            }
-            self.result = if kind == "ACCEPTED" {
-                TaskResult::Accepted(evidence.into())
-            } else {
-                TaskResult::Blocked(evidence.to_owned())
-            };
-            return Observation::Recorded;
-        }
-        observation
-    }
 }
 
 impl Worker {
@@ -106,6 +66,9 @@ impl Worker {
         match self.task.as_ref()?.result {
             TaskResult::Accepted(_) => None,
             TaskResult::Pending => Some("Missing evidence"),
+            TaskResult::Recovery(Recovery::Queued) => Some("Evidence request queued"),
+            TaskResult::Recovery(Recovery::Checking) => Some("Checking evidence"),
+            TaskResult::Recovery(Recovery::Attention(_)) => Some("Needs attention"),
             TaskResult::Blocked(_) => Some("Blocked"),
         }
     }
@@ -135,7 +98,7 @@ impl Worker {
             WorkerState::Child {
                 turn: Turn::Complete,
                 ..
-            } => self.evidence_blocker().is_some(),
+            } => self.evidence_blocker().is_some() && !self.recovering(),
             _ => false,
         }
     }

@@ -253,7 +253,13 @@ impl Workspace {
                 if r.setup.placement(slot).is_none_or(|p| p.project != project) {
                     continue;
                 }
+                let awaiting_evidence =
+                    w.recovery() == Some(&crate::application::swarm::Recovery::Queued);
                 match &mut w.state {
+                    WorkerState::Child {
+                        turn: t @ Turn::Complete,
+                        ..
+                    } if awaiting_evidence => *t = Turn::Unconfirmed,
                     WorkerState::Preparing => w.state = WorkerState::Queued,
                     WorkerState::Child {
                         turn: t @ (Turn::Running | Turn::Assigned | Turn::Undelivered),

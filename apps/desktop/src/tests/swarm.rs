@@ -7,6 +7,34 @@ use crate::{
 use caelum_core::application::swarm::Phase;
 
 #[test]
+fn missing_evidence_action_queues_visibly_behind_the_concurrency_limit() {
+    let mut rt = live_runtime_size((1000., 760.));
+    rt.update(|s,_| {
+        swarm::scene(s,Scene::Board);
+        let run = std::sync::Arc::make_mut(crate::live::live_mut(s).app.sessions[0].swarm.run.as_mut().unwrap());
+        run.workers[1].task=Some(serde_json::from_value(serde_json::json!({"attempt":1,"acceptance":"Verify the default","prerequisites":[],"result":"Pending"})).unwrap());
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "swarm-retry-1");
+    assert!(rt.find("swarm-retry-1").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Evidence request queued"))
+    );
+    assert_eq!(
+        live(&rt.state).app.sessions[0]
+            .swarm
+            .run
+            .as_ref()
+            .unwrap()
+            .workers[1]
+            .report,
+        "Found the legacy callers and documented their replacements."
+    );
+}
+
+#[test]
 fn shared_messages_link_threads_and_worker_transcripts_and_filter_by_direction() {
     let mut rt = live_runtime_size((1150.0, 880.0));
     rt.update(|s, _| swarm::scene(s, Scene::Messages));

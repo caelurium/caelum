@@ -4,7 +4,7 @@ use super::{
 use crate::ui;
 use caelum_core::application::{
     presentation::{duration, excerpt, now},
-    swarm::{Phase, Review, Run, Turn, Worker, WorkerState},
+    swarm::{Phase, Recovery, Review, Run, Turn, Worker, WorkerState},
 };
 use rune::{Color, El, ScrollSpec, TextStyle, col, el, icon, row, text};
 use rune_kit::{Kit, ScrollBar, glyphs};
@@ -117,6 +117,22 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
                 && let Some(reason) = r.wait_reason(slot)
             {
                 label = reason;
+            }
+            match w.recovery() {
+                Some(Recovery::Queued) => {
+                    label = l
+                        .app
+                        .swarm_followup_wait(i, slot)
+                        .unwrap_or("Evidence request queued");
+                    if g != Group::Input {
+                        g = Group::Queued;
+                    }
+                }
+                Some(Recovery::Checking) => {
+                    g = Group::Running;
+                    label = "Checking evidence";
+                }
+                _ => {}
             }
             if g == Group::Running
                 && child.is_some_and(|c| l.app.sessions[c].conversation.retrying())

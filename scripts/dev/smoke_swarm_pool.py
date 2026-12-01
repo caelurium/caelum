@@ -38,6 +38,10 @@ class PoolModel(Model):
             assert "ACCEPTED #1.1" in prompt and "ACCEPTED #2.1" in prompt
             self.server.reports += 1
             return {"content": "Both explorers verified the published heading at README.md:1."}
+        if "Recover the missing evidence for your finished assignment" in prompt:
+            assert self.path.startswith("/A/") and "CHECKED-A" in prompt
+            self.server.recoveries += 1
+            return {"content": "ACCEPTED #3.1: read pool-A.txt and verified CHECKED-A"}
         match = re.search(r"Your assignment: (Read|Write) ([AB])", prompt)
         if not match:
             return {"content": "Example orchestrator"}
@@ -91,6 +95,8 @@ class PoolModel(Model):
         elif len(results) == 1:
             name, args = "read", {"path": f"pool-{node}.txt"}
         else:
+            if node == "A":
+                return {"content": "Read pool-A.txt back and verified CHECKED-A."}
             return {"content": f"ACCEPTED #{3 if node == 'A' else 4}.1: Checked pool-{node}.txt" if f"CHECKED-{node}" in str(results[-1]) else "Check failed"}
         return {**({"content": note} if note else {}), "tool_calls": [{"index": 0, "id": f"call_{name}_{len(results)}", "type": "function",
                                  "function": {"name": name, "arguments": json.dumps(args)}}]}
@@ -167,13 +173,14 @@ async def exercise(base, server):
             assert sorted(server.started) == [(role, node) for role in ("Read", "Write") for node in ("A", "B")]
             assert server.receipts == 1, "Remote handoff replayed"
             assert server.answer_read and server.reports == 1
+            assert server.recoveries == 1
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), PoolModel) as server:
         server.plans, server.receipts, server.started = 0, 0, []
         server.asked = server.answered = server.answer_read = False
-        server.reports = 0
+        server.reports = server.recoveries = 0
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             asyncio.run(exercise(Path(tmp).resolve(), server))

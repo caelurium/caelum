@@ -33,6 +33,7 @@ fn runner_dispatch_requires_the_same_machine_provider_worktree_and_worker_slot()
     );
     let attach = |b: &Binding, child: SessionKey| {
         b.outgoing(Command::Swarm(Box::new(Operation::Reconnect {
+            slot: 1,
             lead: lead.clone(),
             child,
             role: Role::Write,
