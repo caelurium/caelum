@@ -190,7 +190,21 @@ impl Machines for Boat {
         base: &str,
         branch: Option<&str>,
     ) -> Result<Outcome, String> {
-        self.prepare_checkout(target, base, branch).await
+        let outcome = self.prepare_checkout(target, base, branch).await?;
+        if let Outcome::Prepared { machine, root, .. } = &outcome {
+            if target.opencode_runner {
+                super::native::prepare_runner(
+                    self,
+                    super::native::NativeTarget {
+                        machine: machine.key.clone(),
+                        repository: target.repository.clone(),
+                        checkout_root: root.clone(),
+                    },
+                )
+                .await?;
+            }
+        }
+        Ok(outcome)
     }
 }
 

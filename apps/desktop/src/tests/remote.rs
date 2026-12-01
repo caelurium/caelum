@@ -83,6 +83,7 @@ fn settings_create_vm_opens_the_form_and_only_provisions_on_submit() {
         Some("feat/remote-ui")
     );
     click(&mut rt, "vm-size-Large");
+    click(&mut rt, "vm-harness-opencode");
     click(&mut rt, "vm-lifetime-Until stopped");
     assert!(
         element(&rt, "vm-lifetime-detail")
@@ -97,6 +98,10 @@ fn settings_create_vm_opens_the_form_and_only_provisions_on_submit() {
     let l = rt.state.live.as_mut().unwrap();
     assert_eq!(l.panels.screen, crate::panels::Screen::Remote);
     assert!(l.panels.overlay().is_none());
+    assert!(
+        l.app.remote.saved.checkouts[l.app.remote.saved.selected.as_ref().unwrap()].opencode_runner
+    );
+    assert!(l.app.selected.is_none());
     let creates: Vec<_> = l
         .app
         .commands()

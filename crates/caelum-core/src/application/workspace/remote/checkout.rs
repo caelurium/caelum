@@ -100,7 +100,7 @@ impl Workspace {
         lifetime: Lifetime,
         provider: VmProvider,
     ) -> Option<String> {
-        if !VmProvider::CHOICES.contains(&provider) {
+        if !VmProvider::CHOICES.contains(&provider) && provider != VmProvider::OpenCode {
             return None;
         }
         let Some(Picker::Ready(source)) = self.remote.picker.clone() else {
@@ -109,7 +109,9 @@ impl Workspace {
         source.published_tip.as_ref()?;
         let branch = source.base.clone();
         let id = self.register_vm(source, &branch, size, lifetime)?;
-        self.remote.saved.checkouts.get_mut(&id)?.thread.provider = provider;
+        let checkout = self.remote.saved.checkouts.get_mut(&id)?;
+        checkout.opencode_runner = provider == VmProvider::OpenCode;
+        checkout.thread.provider = provider;
         self.select_remote(&id);
         Some(id)
     }
@@ -140,6 +142,7 @@ impl Workspace {
         self.remote.saved.checkouts.insert(
             id.clone(),
             Checkout {
+                opencode_runner: false,
                 defaults: None,
                 source,
                 phase: Phase::Create(plan),
@@ -213,6 +216,7 @@ impl Workspace {
             self.remote.saved.checkouts.insert(
                 id.clone(),
                 Checkout {
+                    opencode_runner: false,
                     defaults: None,
                     source,
                     lifetime: Lifetime::default(),
@@ -324,6 +328,22 @@ impl Workspace {
         }
         if self.remote.monitor.owns(id) {
             self.remote.monitor = Monitor::Off;
+        }
+        if matches!(op, Operation::Prepare(..) | Operation::MatchCheckout(..)) {
+            if let Some(c) = self
+                .remote
+                .saved
+                .checkouts
+                .get_mut(id)
+                .filter(|c| c.opencode_runner)
+            {
+                if let Phase::Ready { machine, .. } = &c.phase {
+                    c.phase = Phase::Prepare {
+                        machine: machine.clone(),
+                        new_branch: None,
+                    };
+                }
+            }
         }
         let lane = match &op {
             Operation::MatchCheckout(project, ..) => {

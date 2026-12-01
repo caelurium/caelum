@@ -142,15 +142,17 @@ impl Access {
         limit: usize,
         codes: &[i32],
     ) -> Result<Vec<u8>, String> {
-        self.run_with_input(script, limit, codes, None).await
+        self.run_with_input(script, limit, codes, None, Duration::from_secs(35))
+            .await
     }
 
-    async fn run_with_input(
+    pub(in crate::remote::native) async fn run_with_input(
         &self,
         script: &str,
         limit: usize,
         codes: &[i32],
         input: Option<&[u8]>,
+        timeout: Duration,
     ) -> Result<Vec<u8>, String> {
         if !self.live.load(std::sync::atomic::Ordering::Acquire) {
             return Err("The VM connection closed.".into());
@@ -173,7 +175,7 @@ impl Access {
         }
         tokio::select! {
             _ = closing.changed() => Err("The VM connection closed.".into()),
-            result = tokio::time::timeout(Duration::from_secs(35), async {
+            result = tokio::time::timeout(timeout, async {
                 let mut stdin = child.stdin.take();
                 let send = async move {
                     if let (Some(pipe), Some(bytes)) = (&mut stdin, input) {
@@ -260,7 +262,7 @@ impl Access {
         self.io.block_on(async {
             tokio::time::timeout(
                 timeout,
-                self.run_with_input(&script, 1024 * 1024, &[0], input),
+                self.run_with_input(&script, 1024 * 1024, &[0], input, Duration::from_secs(35)),
             )
             .await
             .map_err(|_| "GitHub timed out on the VM.")?

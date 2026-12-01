@@ -49,6 +49,26 @@ GitHub access. When attaching to an existing VM, restore the missing checkout
 first, then click **Refresh checkout**. If it was previously verified, restore
 it at its saved path so the same sessions and files are reopened.
 
+## Prepare an OpenCode runner
+
+Choose **OpenCode runner** in **Create VM** to prepare a machine for OpenCode.
+After Boat prepares the checkout, Caelum connects with pinned-host-key SSH
+and checks the running service. It verifies the service PID and version, reads
+the session list, and checks the API for child sessions, permissions, moves,
+prompts, history and events. Setup does not send a model prompt.
+
+If no service is running, Caelum uses OpenCode **2.4.2** or installs the
+checksum-verified Linux x64 or arm64 release at
+`~/.local/lib/caelum/opencode/2.4.2/opencode` and starts its background
+service. The bundled Boat CLI stays in place. Reopening the runner verifies
+the service again without downloading a compatible installation.
+
+If setup reports an incompatible live service, finish any active turns and
+stop that service on the VM, then choose **Refresh checkout**. This retries
+on the same machine. A ready runner confirms API compatibility; provider
+credentials and model access are configured on the VM. Desktop dispatch of
+swarm assignments is tracked in [#407](https://github.com/caelurium/caelum/issues/407).
+
 ## Open a VM session
 
 Click a VM in the sidebar to return to its session, or open **New session**

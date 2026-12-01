@@ -30,6 +30,12 @@ pub(super) struct Tunnel {
     _pin: tempfile::TempDir,
 }
 
+impl Drop for Tunnel {
+    fn drop(&mut self) {
+        self.access.close();
+    }
+}
+
 fn identity(directory: &Path) -> Result<(PathBuf, String), String> {
     fs::DirBuilder::new()
         .recursive(true)
@@ -202,16 +208,43 @@ pub(super) async fn open(target: &NativeTarget, parent_store: &Path) -> Result<T
         .map_err(|_| "Boat timed out authorizing SSH.".to_owned())?
     };
     let (((key, public), metadata), boat) = tokio::try_join!(local_setup, authenticate)?;
-    let endpoint = tokio::time::timeout(Duration::from_secs(22), async {
-        Endpoint::new(authorize(&boat, target, public).await?)
-    })
-    .await
-    .map_err(|_| "Boat timed out authorizing SSH.")??;
-    let mut tunnel = connect(key, endpoint, &target.repository, &target.checkout_root).await?;
+    let mut tunnel = authorized_tunnel(&boat, target, key, public).await?;
     std::sync::Arc::get_mut(&mut tunnel.access)
         .expect("new SSH attempt")
         .metadata = Some(metadata);
     Ok(tunnel)
+}
+
+pub(super) async fn runner_tunnel(
+    boat: &Boat,
+    target: &NativeTarget,
+    parent: PathBuf,
+) -> Result<Tunnel, String> {
+    target.root()?;
+    let owner = target.clone();
+    let (key, public) = tokio::task::spawn_blocking(move || {
+        owner.with_live_profile(&parent, || {
+            let store = owner.store_path(&parent);
+            identity(&store.parent().expect("workspace directory").join("ssh"))
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    authorized_tunnel(boat, target, key, public).await
+}
+
+async fn authorized_tunnel(
+    boat: &Boat,
+    target: &NativeTarget,
+    key: PathBuf,
+    public: String,
+) -> Result<Tunnel, String> {
+    let endpoint = tokio::time::timeout(Duration::from_secs(22), async {
+        Endpoint::new(authorize(boat, target, public).await?)
+    })
+    .await
+    .map_err(|_| "Boat timed out authorizing SSH.")??;
+    connect(key, endpoint, &target.repository, &target.checkout_root).await
 }
 
 async fn connect(
