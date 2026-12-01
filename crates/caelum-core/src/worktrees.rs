@@ -1,3 +1,5 @@
+mod branches;
+
 use std::{
     collections::BTreeMap,
     fs,
@@ -142,85 +144,20 @@ impl WorktreePaths {
             slug(&name),
             path_id(&common)
         ));
-        let storage_directory = resolved_directory(&storage_directory);
-        let (branches, head, remote_head) = std::thread::scope(|scope| {
-            let head = scope.spawn(|| git(project.path(), &["rev-parse", "--verify", "HEAD"]));
-            let remote_head = scope.spawn(|| {
-                git(
-                    project.path(),
-                    &[
-                        "symbolic-ref",
-                        "--quiet",
-                        "--short",
-                        "refs/remotes/origin/HEAD",
-                    ],
-                )
-            });
-            let branches = checked(
-                project.path(),
-                &[
-                    "for-each-ref",
-                    "--format=%(refname:short)",
-                    "refs/heads",
-                    "refs/remotes",
-                ],
-            );
-            (
-                branches,
-                head.join().expect("worktree HEAD worker panicked"),
-                remote_head
-                    .join()
-                    .expect("worktree remote HEAD worker panicked"),
-            )
-        });
-        let branches = branches?;
-        let head = head?;
-        let remote_head = remote_head?;
-        let branches: Vec<String> = text(&branches)
-            .lines()
-            .filter(|name| !name.ends_with("/HEAD"))
-            .map(str::to_owned)
-            .collect();
-        let current_branch = worktrees
-            .iter()
-            .find(|entry| Path::new(&entry.path) == root)
-            .and_then(|entry| entry.branch.clone());
-        let remote_base = remote_head
-            .status
-            .success()
-            .then(|| text(&remote_head.stdout));
-        let default_base = remote_base
-            .as_deref()
-            .and_then(|remote| {
-                let local = remote.strip_prefix("origin/").unwrap_or(remote);
-                [local, remote]
-                    .into_iter()
-                    .find(|base| branches.iter().any(|b| b == base))
-                    .map(str::to_owned)
-            })
-            .or_else(|| {
-                ["main", "master", "origin/main", "origin/master"]
-                    .into_iter()
-                    .find(|base| branches.iter().any(|branch| branch == base))
-                    .map(str::to_owned)
-            })
-            .or(current_branch)
-            .unwrap_or_else(|| {
-                if head.status.success() {
-                    text(&head.stdout)
-                } else {
-                    "HEAD".into()
-                }
-            });
+        let storage_directory = resolved_directory(&storage_directory)
+            .to_string_lossy()
+            .into_owned();
+        let catalog = branches::discover(project.path(), &root, &storage_directory, &worktrees)?;
 
         for entry in &mut worktrees {
             entry.project.name.clone_from(&group.name);
         }
         Ok(Some(GitWorktrees {
             project: group,
-            storage_directory: storage_directory.to_string_lossy().into_owned(),
-            branches,
-            default_base,
+            storage_directory,
+            branches: catalog.branches,
+            default_base: catalog.default_base,
+            suggested_branch: Some(catalog.suggested_branch),
             worktrees,
         }))
     }
@@ -606,16 +543,14 @@ pub fn destination_preview(listing: &GitWorktrees, branch: &str) -> PathBuf {
 }
 
 pub fn suggested_branch(listing: &GitWorktrees) -> String {
-    (1..)
-        .map(|n| format!("work/session-{n}"))
-        .find(|branch| {
-            !listing.branches.contains(branch)
-                && !listing
-                    .worktrees
-                    .iter()
-                    .any(|tree| Path::new(&tree.path) == destination_preview(listing, branch))
-        })
-        .unwrap()
+    if let Some(branch) = &listing.suggested_branch {
+        return branch.clone();
+    }
+    branches::next_suggested_branch(
+        |branch| listing.branches.iter().any(|b| b == branch),
+        &listing.storage_directory,
+        &listing.worktrees,
+    )
 }
 
 fn slug(value: &str) -> String {
@@ -1096,5 +1031,100 @@ mod tests {
         assert!(listing.worktrees[0].available);
         assert_eq!(listing.default_base, "main");
         assert!(test.client.create(&empty, "first", "main", "").is_err());
+    }
+
+    #[test]
+    fn filters_gone_merged_symref_handoff_and_duplicate_remote_branches() {
+        let test = Repository::new();
+        let origin = test.directory.join("origin.git");
+        checked(
+            &test.directory,
+            &["init", "--bare", &origin.to_string_lossy()],
+        )
+        .unwrap();
+        checked(
+            &test.repo,
+            &["remote", "add", "origin", &origin.to_string_lossy()],
+        )
+        .unwrap();
+        checked(&test.repo, &["push", "-u", "origin", "main"]).unwrap();
+        checked(&test.repo, &["remote", "set-head", "origin", "main"]).unwrap();
+
+        // Already-merged local branch (also tests suggested_branch collision avoidance).
+        checked(&test.repo, &["branch", "work/session-1", "main"]).unwrap();
+        checked(&test.repo, &["branch", "feat/merged", "main"]).unwrap();
+
+        // Squash-merged / deleted-remote branch ([gone] upstream, unmerged commit).
+        checked(&test.repo, &["checkout", "-b", "feat/gone"]).unwrap();
+        fs::write(test.repo.join("src/file.txt"), "gone\n").unwrap();
+        checked(&test.repo, &["commit", "-am", "gone work"]).unwrap();
+        checked(&test.repo, &["push", "-u", "origin", "feat/gone"]).unwrap();
+        checked(&test.repo, &["checkout", "main"]).unwrap();
+        checked(&test.repo, &["push", "origin", "--delete", "feat/gone"]).unwrap();
+
+        // Active unmerged local branch with matching origin ref (origin ref should deduplicate).
+        checked(&test.repo, &["checkout", "-b", "feat/active"]).unwrap();
+        fs::write(test.repo.join("src/file.txt"), "active\n").unwrap();
+        checked(&test.repo, &["commit", "-am", "active work"]).unwrap();
+        checked(&test.repo, &["push", "-u", "origin", "feat/active"]).unwrap();
+        checked(&test.repo, &["checkout", "main"]).unwrap();
+
+        // Remote-only unmerged branch (no local branch -> should remain visible).
+        checked(&test.repo, &["checkout", "-b", "feat/teammate"]).unwrap();
+        fs::write(test.repo.join("src/file.txt"), "teammate\n").unwrap();
+        checked(&test.repo, &["commit", "-am", "teammate work"]).unwrap();
+        checked(&test.repo, &["push", "origin", "feat/teammate"]).unwrap();
+        checked(&test.repo, &["checkout", "main"]).unwrap();
+        checked(&test.repo, &["branch", "-D", "feat/teammate"]).unwrap();
+
+        // Internal Caelum VM handoff branch on origin.
+        checked(
+            &test.repo,
+            &[
+                "checkout",
+                "-b",
+                "caelum/0de49055-36ee-42b9-9ad0-f7d55624d481",
+            ],
+        )
+        .unwrap();
+        fs::write(test.repo.join("src/file.txt"), "handoff\n").unwrap();
+        checked(&test.repo, &["commit", "-am", "handoff"]).unwrap();
+        checked(
+            &test.repo,
+            &[
+                "push",
+                "origin",
+                "caelum/0de49055-36ee-42b9-9ad0-f7d55624d481",
+            ],
+        )
+        .unwrap();
+        checked(&test.repo, &["checkout", "main"]).unwrap();
+        checked(
+            &test.repo,
+            &[
+                "branch",
+                "-D",
+                "caelum/0de49055-36ee-42b9-9ad0-f7d55624d481",
+            ],
+        )
+        .unwrap();
+
+        checked(&test.repo, &["fetch", "--prune", "origin"]).unwrap();
+
+        let listing = test.client.list(&test.repo, "").unwrap().unwrap();
+        assert_eq!(listing.default_base, "main");
+        assert_eq!(listing.branches.first().map(String::as_str), Some("main"));
+        assert!(listing.branches.iter().any(|b| b == "feat/active"));
+        assert!(listing.branches.iter().any(|b| b == "origin/feat/teammate"));
+        assert!(!listing.branches.iter().any(|b| b == "origin"));
+        assert!(!listing.branches.iter().any(|b| b == "feat/gone"));
+        assert!(!listing.branches.iter().any(|b| b == "feat/merged"));
+        assert!(!listing.branches.iter().any(|b| b == "work/session-1"));
+        assert!(!listing.branches.iter().any(|b| b == "origin/feat/active"));
+        assert!(!listing
+            .branches
+            .iter()
+            .any(|b| b.contains("0de49055-36ee-42b9-9ad0-f7d55624d481")));
+        assert_eq!(suggested_branch(&listing), "work/session-2");
     }
 }

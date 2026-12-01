@@ -241,3 +241,52 @@ fn agent_popover_does_not_duplicate_provider_default_agent() {
     assert!(rt.find("agent-choice-auto").is_some());
     assert!(rt.find("agent-choice-plan").is_some());
 }
+
+#[test]
+fn branch_popover_omits_prunable_unavailable_and_unopened_worktrees() {
+    let mut rt = live_runtime_size((1280., 900.));
+    let (project, prunable, unavailable, external) = (
+        live(&rt.state).app.sessions[0].scope.project.clone(),
+        "/worktrees/prunable",
+        "/worktrees/missing",
+        "/external/unopened",
+    );
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.projects.push(caelum_protocol::ProjectInfo {
+            name: "Prunable".into(),
+            path: prunable.into(),
+        });
+        l.app.projects.push(caelum_protocol::ProjectInfo {
+            name: "Missing".into(),
+            path: unavailable.into(),
+        });
+        l.app
+            .services
+            .checkouts
+            .entry(project.clone())
+            .or_default()
+            .worktrees = Some(
+            serde_json::from_value(serde_json::json!({
+                "project": {"name": "Project", "path": project},
+                "storageDirectory": "/worktrees",
+                "branches": ["main", "feat/live"],
+                "defaultBase": "main",
+                "worktrees": [
+                    {"path": project, "project": {"name": "Project", "path": project}, "branch": "main", "main": true, "available": true},
+                    {"path": prunable, "project": {"name": "Prunable", "path": prunable}, "branch": "feat/prunable", "main": false, "prunable": "gitdir file points to non-existent location", "available": true},
+                    {"path": unavailable, "project": {"name": "Missing", "path": unavailable}, "branch": "feat/missing", "main": false, "available": false},
+                    {"path": external, "project": {"name": "External", "path": external}, "branch": "feat/external", "main": false, "available": true}
+                ]
+            }))
+            .unwrap(),
+        );
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "composer-branch");
+    assert!(rt.find(&format!("branch-checkout-{project}")).is_some());
+    assert!(rt.find("branch-base-feat/live").is_some());
+    assert!(rt.find(&format!("branch-checkout-{prunable}")).is_none());
+    assert!(rt.find(&format!("branch-checkout-{unavailable}")).is_none());
+    assert!(rt.find(&format!("branch-checkout-{external}")).is_none());
+}

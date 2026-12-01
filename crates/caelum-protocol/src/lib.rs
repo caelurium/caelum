@@ -59,6 +59,8 @@ pub struct GitWorktrees {
     pub storage_directory: String,
     pub branches: Vec<String>,
     pub default_base: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_branch: Option<String>,
     pub worktrees: Vec<GitWorktree>,
 }
 
