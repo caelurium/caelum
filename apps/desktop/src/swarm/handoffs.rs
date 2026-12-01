@@ -85,6 +85,7 @@ pub(super) fn view(i: usize, run: &Run, k: &Kit) -> El {
         .w_full()
         .grow(1.)
         .min_h(0.)
+        .pb(crate::composer::clearance())
         .scroll(ScrollSpec {
             stick_bottom: false,
         })

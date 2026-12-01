@@ -35,6 +35,30 @@ pub(super) static MARK: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="m12 3 4 2.4v4.7L12 12.5l-4-2.4V5.4zM6.7 11.6l4 2.4v4.7l-4 2.4-4-2.4V14zM17.3 11.6l4 2.4v4.7l-4 2.4-4-2.4V14z"/></g>"#,
 };
 
+pub(super) static PAUSE: Icon = Icon {
+    name: "swarm-pause",
+    view: 16.0,
+    body: r#"<rect x="4" y="3" width="2.8" height="10" rx="1" fill="currentColor"/><rect x="9.2" y="3" width="2.8" height="10" rx="1" fill="currentColor"/>"#,
+};
+
+pub(super) static PLAY: Icon = Icon {
+    name: "swarm-play",
+    view: 16.0,
+    body: r#"<path d="M5 3.4a.8.8 0 0 1 1.22-.68l6.8 4.6a.8.8 0 0 1 0 1.36l-6.8 4.6A.8.8 0 0 1 5 12.6V3.4z" fill="currentColor"/>"#,
+};
+
+pub(super) static STOP: Icon = Icon {
+    name: "swarm-stop",
+    view: 16.0,
+    body: r#"<rect x="3.5" y="3.5" width="9" height="9" rx="2" fill="currentColor"/>"#,
+};
+
+pub(super) static PLUS: Icon = Icon {
+    name: "swarm-plus",
+    view: 16.0,
+    body: r#"<path d="M8 3.25v9.5M3.25 8h9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>"#,
+};
+
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     #[default]
@@ -442,6 +466,57 @@ pub(super) fn concurrency_slider(
     }
 }
 
+pub(super) enum ActionTone {
+    Neutral,
+    Accent,
+    Danger,
+}
+
+pub(super) fn action_button(
+    label: impl Into<String>,
+    glyph: Option<&'static Icon>,
+    tone: ActionTone,
+    disabled: bool,
+    k: &Kit,
+) -> El {
+    let label = label.into();
+    let (fg, bg, border) = match tone {
+        ActionTone::Neutral => (k.c.text_base, k.c.layer_01, k.c.border_base),
+        ActionTone::Accent => (
+            k.c.text_accent,
+            k.alpha(k.c.text_accent, 0.14),
+            k.alpha(k.c.text_accent, 0.34),
+        ),
+        ActionTone::Danger => (
+            k.c.danger.fg,
+            k.alpha(k.c.danger.fg, 0.08),
+            k.alpha(k.c.danger.fg, 0.24),
+        ),
+    };
+    let fg_muted = if matches!(tone, ActionTone::Neutral) {
+        k.c.icon_muted
+    } else {
+        fg
+    };
+    let body = row()
+        .h(28.0)
+        .px(10.0)
+        .gap(5.5)
+        .center_y()
+        .radius(7.0)
+        .fill(bg)
+        .border(1.0, border)
+        .opacity(if disabled { 0.42 } else { 1.0 })
+        .children(glyph.map(|g| icon(g, 12.0).color(fg_muted).a11y_hidden()))
+        .child(text(&label).font(k.ty.small_medium).color(fg));
+    k.interactive(body)
+        .role("button")
+        .label(label)
+        .disabled(disabled)
+        .focusable(!disabled)
+        .focus_ring(1.5, 0.0, k.c.border_focus)
+}
+
 fn eyebrow(label: &str, k: &Kit) -> El {
     text(label)
         .font(TextStyle::new(10.5, 620.0))
@@ -471,49 +546,45 @@ pub fn view(s: &Workspace, k: &Kit, width: f32, layers: &mut Vec<El>) -> El {
         );
     };
     let pad = if width < 660.0 { 16.0 } else { 28.0 };
-    let top = row()
-        .w_full()
-        .h(38.0)
-        .center_y()
-        .gap(8.0)
-        .child(icon(&MARK, 17.0).color(k.c.text_accent))
-        .child(eyebrow("OPENCODE  /  SWARM", k).grow(1.0));
+    let top_pad = if width < 660.0 { 12.0 } else { 18.0 };
     let worker_question = l
         .swarm
         .inspected_child(&l.app)
         .and_then(|c| crate::questions::active(l, c).map(|p| (c, p)));
-    col()
-        .key("swarm-screen")
+    let body = col()
         .w_full()
-        .h_full()
+        .grow(1.0)
         .min_h(0.0)
         .px(pad)
+        .pt(top_pad)
         .pb(if l.swarm.creating { 14.0 } else { 0.0 })
-        .gap(10.0)
-        .child(top)
         .child(if l.swarm.creating {
             form::view(s, i, width, k)
         } else if let Some(slot) = l.swarm.inspecting {
             inspect::view(s, i, slot, k)
         } else {
             board::view(s, i, width, k)
-        })
-        .children(if let Some((c, prompt)) = worker_question {
-            Some(
-                col()
-                    .w_full()
-                    .items_center()
-                    .child(crate::questions::view(s, k, c, prompt, 0.0)),
-            )
-        } else if !l.swarm.creating {
-            Some(col().w_full().items_center().child(crate::live::composer(
-                s,
-                k,
-                0.0,
-                width > 760.0,
-                layers,
-            )))
-        } else {
-            None
-        })
+        });
+    let floating_dock = if let Some((c, prompt)) = worker_question {
+        Some(crate::composer::overlay(crate::questions::view(
+            s, k, c, prompt, pad,
+        )))
+    } else if !l.swarm.creating {
+        Some(crate::composer::overlay(crate::live::composer(
+            s,
+            k,
+            pad,
+            width > 760.0,
+            layers,
+        )))
+    } else {
+        None
+    };
+    col()
+        .key("swarm-screen")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(body)
+        .children(floating_dock)
 }

@@ -1,4 +1,4 @@
-use super::{Tab, Workspace, eyebrow, live, live_mut};
+use super::{ActionTone, Tab, Workspace, action_button, eyebrow, live, live_mut};
 use crate::ui;
 use caelum_core::application::swarm::Review;
 use rune::{El, col, row};
@@ -17,18 +17,20 @@ pub(super) fn changes(s: &Workspace, i: usize, k: &Kit) -> El {
             .center_y()
             .child(eyebrow("WRITER CHANGES", k).grow(1.0))
             .child(
-                ui::Button::new("Refresh diff")
-                    .variant(ButtonVariant::Outline)
-                    .disabled(review.loading())
-                    .on_press(move |s: &mut Workspace| {
-                        let l = live_mut(s);
-                        l.app.review_swarm(i);
-                        l.swarm.diff_loaded = false;
-                    })
-                    .build(k)
-                    .h(26.0)
-                    .self_center()
-                    .key("swarm-review-refresh"),
+                action_button(
+                    "Refresh",
+                    Some(&ui::REFRESH),
+                    ActionTone::Neutral,
+                    review.loading(),
+                    k,
+                )
+                .on_press(move |s: &mut Workspace| {
+                    let l = live_mut(s);
+                    l.app.review_swarm(i);
+                    l.swarm.diff_loaded = false;
+                })
+                .help("Refresh combined diff")
+                .key("swarm-review-refresh"),
             ),
     );
     match review {

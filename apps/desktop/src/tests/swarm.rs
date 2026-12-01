@@ -134,7 +134,7 @@ fn swarm_orchestrator_composer_submits_on_enter_and_inspect_steps_between_worker
     assert!(
         rt.elements()
             .iter()
-            .any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("#02 · ")))
+            .any(|e| e.text.as_deref() == Some("#02"))
     );
     fill(&mut rt, "live-draft-0", "Check the diff");
     key(&mut rt, Key::Enter, Mods::default());
@@ -150,7 +150,7 @@ fn swarm_orchestrator_composer_submits_on_enter_and_inspect_steps_between_worker
     assert!(
         rt.elements()
             .iter()
-            .any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("#01 · ")))
+            .any(|e| e.text.as_deref() == Some("#01"))
     );
     assert!(rt.find("question-composer").is_some());
 }

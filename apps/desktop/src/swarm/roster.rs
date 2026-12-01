@@ -308,6 +308,7 @@ pub(super) fn view(
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
+                .pb(crate::composer::clearance())
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })

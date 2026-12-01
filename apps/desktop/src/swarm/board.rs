@@ -1,11 +1,13 @@
-use super::{ModelTarget, Tab, Workspace, live, live_mut};
+use super::{
+    ActionTone, ModelTarget, PAUSE, PLAY, PLUS, STOP, Tab, Workspace, action_button, live, live_mut,
+};
 use crate::ui;
 use caelum_core::application::{
     presentation::{duration, excerpt, now},
     swarm::{Phase, Review, Run, Turn, Worker, WorkerState},
 };
-use rune::{Color, El, ScrollSpec, TextStyle, col, el, row, text};
-use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
+use rune::{Color, El, ScrollSpec, TextStyle, col, el, icon, row, text};
+use rune_kit::{Kit, ScrollBar, glyphs};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Group {
@@ -291,18 +293,36 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
                     .min_w(0.0),
                 )
                 .child(
-                    ui::Button::new(format!("Orchestrator: {lead_model}"))
-                        .icon(&glyphs::CHEVRON_DOWN)
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press(move |s: &mut Workspace| {
-                            crate::models::open_swarm(s, i, ModelTarget::Orchestrator)
-                        })
-                        .build(k)
-                        .h(24.0)
-                        .px(6.0)
-                        .self_center()
-                        .help("Change the lead orchestrator model")
-                        .key(ModelTarget::Orchestrator.anchor()),
+                    k.interactive(
+                        row()
+                            .h(26.0)
+                            .px(9.0)
+                            .gap(5.0)
+                            .center_y()
+                            .radius(7.0)
+                            .fill(k.c.layer_01)
+                            .border(1.0, k.c.border_base)
+                            .child(ui::caption("Orchestrator", k))
+                            .child(
+                                text(lead_model)
+                                    .font(k.ty.small_medium)
+                                    .color(k.c.text_base),
+                            )
+                            .child(
+                                icon(&glyphs::CHEVRON_DOWN, 11.0)
+                                    .color(k.c.icon_muted)
+                                    .a11y_hidden(),
+                            ),
+                    )
+                    .role("button")
+                    .label(format!("Orchestrator: {lead_model}"))
+                    .focusable(true)
+                    .focus_ring(1.5, 0.0, k.c.border_focus)
+                    .on_press(move |s: &mut Workspace| {
+                        crate::models::open_swarm(s, i, ModelTarget::Orchestrator)
+                    })
+                    .help("Change the lead orchestrator model")
+                    .key(ModelTarget::Orchestrator.anchor()),
                 ),
         )
         .child(counts)
@@ -344,27 +364,18 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
         if let Some(runner) = r.setup.pool.iter().find(|r| &r.project == project) {
             let target = project.clone();
             recovery.push(
-                ui::Button::new(format!("Reconnect {}", runner.name))
-                    .variant(ButtonVariant::Outline)
-                    .on_press(move |s: &mut Workspace| {
-                        crate::remote::native::reconnect_runner(live_mut(s), &target)
-                    })
-                    .build(k)
-                    .h(27.0)
-                    .self_center(),
+                action_button(
+                    format!("Reconnect {}", runner.name),
+                    Some(&ui::REFRESH),
+                    ActionTone::Neutral,
+                    false,
+                    k,
+                )
+                .on_press(move |s: &mut Workspace| {
+                    crate::remote::native::reconnect_runner(live_mut(s), &target)
+                }),
             );
         }
-    }
-    if matches!(r.phase, Phase::Paused { .. }) {
-        recovery.push(
-            ui::Button::new("Resume queued assignments")
-                .variant(ButtonVariant::Outline)
-                .on_press(move |s: &mut Workspace| live_mut(s).app.resume_swarm(i))
-                .build(k)
-                .h(27.0)
-                .self_center()
-                .key("swarm-resume"),
-        );
     }
     if r.handoffs
         .iter()
@@ -380,19 +391,21 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
         })
     {
         recovery.push(
-            ui::Button::new("Reconnect workers")
-                .variant(ButtonVariant::Outline)
-                .on_press(move |s: &mut Workspace| live_mut(s).app.reconnect_swarm(i))
-                .build(k)
-                .h(27.0)
-                .self_center()
-                .key("swarm-reconnect"),
+            action_button(
+                "Reconnect workers",
+                Some(&ui::REFRESH),
+                ActionTone::Neutral,
+                false,
+                k,
+            )
+            .on_press(move |s: &mut Workspace| live_mut(s).app.reconnect_swarm(i))
+            .key("swarm-reconnect"),
         );
     }
     if !recovery.is_empty() {
         head = head.child(row().w_full().flex_wrap().gap(6.0).children(recovery));
     }
-    let mut tabs = ui::segmented_track(k);
+    let mut tabs = row().center_y().gap(2.0);
     for (tab, base, count) in [
         (Tab::Workers, "Workers", 0),
         (Tab::Orchestrator, "Orchestrator", 0),
@@ -403,13 +416,8 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
         if tab == Tab::Handoffs && r.setup.pool.is_empty() {
             continue;
         }
-        let label = if count > 0 {
-            format!("{base} ({count})")
-        } else {
-            base.to_owned()
-        };
         tabs = tabs.child(
-            ui::segment(&label, l.swarm.tab == tab, k)
+            board_tab(base, (count > 0).then_some(count), l.swarm.tab == tab, k)
                 .key(format!("swarm-tab-{base}"))
                 .on_press(move |s: &mut Workspace| {
                     let l = live_mut(s);
@@ -425,85 +433,72 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
                 }),
         );
     }
-    let controls = row()
+    let controls = col()
         .w_full()
-        .center_y()
-        .gap(6.0)
-        .child(tabs)
-        .child(el().grow(1.0))
-        .children((!r.workers.is_empty() && !r.active()).then(|| {
-            ui::Button::new("Send findings to lead")
-                .variant(ButtonVariant::Outline)
-                .on_press(move |s: &mut Workspace| {
-                    if live_mut(s).app.send_swarm_findings(i) {
-                        super::chat(s);
-                    }
-                })
-                .build(k)
-                .h(27.0)
-                .self_center()
-                .key("swarm-findings")
-        }))
-        .children(
-            (matches!(r.phase, Phase::Ready { .. }) && r.active()).then(|| {
-                ui::Button::new("Pause")
-                    .variant(ButtonVariant::Outline)
-                    .on_press(move |s: &mut Workspace| live_mut(s).app.pause_swarm(i))
-                    .build(k)
-                    .h(27.0)
-                    .self_center()
-                    .help("Pause scheduling new queued workers while active ones finish")
-                    .key("swarm-pause")
-            }),
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(6.0)
+                .pb(4.0)
+                .child(tabs)
+                .child(el().grow(1.0))
+                .children((!r.workers.is_empty() && !r.active()).then(|| {
+                    action_button("Send findings", None, ActionTone::Neutral, false, k)
+                        .on_press(move |s: &mut Workspace| {
+                            if live_mut(s).app.send_swarm_findings(i) {
+                                super::chat(s);
+                            }
+                        })
+                        .help("Send worker findings to the lead orchestrator")
+                        .key("swarm-findings")
+                }))
+                .children(
+                    (matches!(r.phase, Phase::Ready { .. }) && r.active()).then(|| {
+                        action_button("Pause", Some(&PAUSE), ActionTone::Neutral, false, k)
+                            .on_press(move |s: &mut Workspace| live_mut(s).app.pause_swarm(i))
+                            .help("Pause scheduling new queued workers while active ones finish")
+                            .key("swarm-pause")
+                    }),
+                )
+                .children(matches!(r.phase, Phase::Paused { .. }).then(|| {
+                    action_button("Resume", Some(&PLAY), ActionTone::Accent, false, k)
+                        .on_press(move |s: &mut Workspace| live_mut(s).app.resume_swarm(i))
+                        .help("Resume dispatching queued workers")
+                        .key("swarm-resume-control")
+                }))
+                .child(if r.active() {
+                    action_button("Stop", Some(&STOP), ActionTone::Danger, false, k)
+                        .on_press(move |s: &mut Workspace| live_mut(s).app.stop_swarm(i))
+                        .help("Stop swarm")
+                        .key("swarm-stop")
+                } else {
+                    action_button("New run", Some(&PLUS), ActionTone::Neutral, false, k)
+                        .on_press(move |s: &mut Workspace| {
+                            let l = live_mut(s);
+                            let session = &l.app.sessions[i];
+                            let run = session.swarm.run.clone().unwrap();
+                            let options = session.options.clone();
+                            let next = l.app.new_session(session.scope.clone());
+                            l.app.sessions[next].options = options;
+                            l.sync_editors();
+                            super::open(s, next);
+                            let st = &mut live_mut(s).swarm;
+                            st.setup = run.setup.clone();
+                            st.count.replace_text(run.setup.workers.to_string());
+                            st.writers.replace_text(run.setup.writers.to_string());
+                            st.goal.replace_text(&run.goal);
+                        })
+                        .key("swarm-new")
+                }),
         )
-        .children(matches!(r.phase, Phase::Paused { .. }).then(|| {
-            ui::Button::new("Resume")
-                .variant(ButtonVariant::Contrast)
-                .on_press(move |s: &mut Workspace| live_mut(s).app.resume_swarm(i))
-                .build(k)
-                .h(27.0)
-                .self_center()
-                .help("Resume dispatching queued workers")
-                .key("swarm-resume-control")
-        }))
-        .child(if r.active() {
-            ui::Button::new("Stop swarm")
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(move |s: &mut Workspace| live_mut(s).app.stop_swarm(i))
-                .build(k)
-                .h(27.0)
-                .self_center()
-                .key("swarm-stop")
-        } else {
-            ui::Button::new("New run")
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(move |s: &mut Workspace| {
-                    let l = live_mut(s);
-                    let session = &l.app.sessions[i];
-                    let run = session.swarm.run.clone().unwrap();
-                    let options = session.options.clone();
-                    let next = l.app.new_session(session.scope.clone());
-                    l.app.sessions[next].options = options;
-                    l.sync_editors();
-                    super::open(s, next);
-                    let st = &mut live_mut(s).swarm;
-                    st.setup = run.setup.clone();
-                    st.count.replace_text(run.setup.workers.to_string());
-                    st.writers.replace_text(run.setup.writers.to_string());
-                    st.goal.replace_text(&run.goal);
-                })
-                .build(k)
-                .h(27.0)
-                .self_center()
-                .key("swarm-new")
-        });
+        .child(ui::divider(k));
     col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(12.0)
+        .gap(10.0)
         .child(head)
-        .child(ui::divider(k))
         .child(controls)
         .child(match l.swarm.tab {
             Tab::Workers => super::roster::view(s, i, r, &groups, compact, k),
@@ -512,6 +507,53 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
             Tab::Handoffs => super::handoffs::view(i, r, k),
             Tab::Changes => super::review::changes(s, i, k),
         })
+}
+
+fn board_tab(title: &str, count: Option<usize>, active: bool, k: &Kit) -> El {
+    let body = row()
+        .h(32.0)
+        .px(10.0)
+        .gap(6.0)
+        .center_y()
+        .radius(6.0)
+        .child(
+            text(title)
+                .font(if active { k.ty.ui_medium } else { k.ty.ui })
+                .color(if active {
+                    k.c.text_base
+                } else {
+                    k.c.text_muted
+                }),
+        )
+        .children(count.map(|n| {
+            text(n.to_string())
+                .font(TextStyle::new(10.5, 550.0))
+                .color(if active {
+                    k.c.text_base
+                } else {
+                    k.c.text_muted
+                })
+                .px(5.5)
+                .py(1.0)
+                .radius(9.0)
+                .fill(if active {
+                    k.c.layer_02
+                } else {
+                    k.alpha(k.c.text_muted, 0.12)
+                })
+        }))
+        .children(active.then(|| {
+            el().h(2.0)
+                .radius(1.0)
+                .fill(k.c.text_base)
+                .pin(Some(8.0), None, Some(8.0), Some(0.0))
+        }));
+    k.interactive(body)
+        .role("tab")
+        .label(title)
+        .focusable(true)
+        .focus_selected(active)
+        .focus_ring(1.5, 0.0, k.c.border_focus)
 }
 
 fn orchestrator(s: &Workspace, i: usize, r: &Run, k: &Kit) -> El {
@@ -599,6 +641,7 @@ fn activity(_: &Workspace, i: usize, r: &Run, k: &Kit) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
+        .pb(crate::composer::clearance())
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
