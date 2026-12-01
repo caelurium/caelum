@@ -324,7 +324,8 @@ impl Live {
                     | crate::panels::Screen::RemotePicker
                     | crate::panels::Screen::VmHandoff
             )
-        ) {
+        ) && self.panels.screen != crate::panels::Screen::Swarm
+        {
             self.app.remote.picker = None;
         }
         let secondary = crate::worktree::NewSecondary::capture(self, &event);

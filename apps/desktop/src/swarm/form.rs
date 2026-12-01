@@ -36,6 +36,15 @@ pub(super) fn start(s: &mut Workspace) {
     }
 }
 
+fn set_team(s: &mut Workspace, workers: usize, writers: usize) {
+    let st = &mut live_mut(s).swarm;
+    let workers = workers.clamp(1, MAX_WORKERS);
+    let writers = writers.min(workers);
+    st.count.replace_text(workers.to_string());
+    st.writers.replace_text(writers.to_string());
+    st.balance_setup();
+}
+
 fn role_model(state: &State, target: ModelTarget) -> &Model {
     match target {
         ModelTarget::Default => &state.setup.default_model,
@@ -114,6 +123,24 @@ fn model_row(s: &Workspace, i: usize, target: ModelTarget, title: &str, k: &Kit)
     line
 }
 
+fn stepper(
+    label: &str,
+    disabled: bool,
+    help: &str,
+    on_press: impl Fn(&mut Workspace) + 'static,
+    k: &Kit,
+) -> El {
+    ui::Button::new(label)
+        .variant(ButtonVariant::GhostMuted)
+        .disabled(disabled)
+        .on_press(on_press)
+        .build(k)
+        .size(24.0, 24.0)
+        .px(0.0)
+        .self_center()
+        .help(help)
+}
+
 pub(super) fn view(s: &Workspace, i: usize, k: &Kit) -> El {
     let l = live(s);
     let st = &l.swarm;
@@ -122,11 +149,13 @@ pub(super) fn view(s: &Workspace, i: usize, k: &Kit) -> El {
     let valid = count
         .zip(writers)
         .filter(|(c, w)| (1..=MAX_WORKERS).contains(c) && w <= c);
+    let current_workers = count.unwrap_or(st.setup.workers).clamp(1, MAX_WORKERS);
+    let current_writers = writers.unwrap_or(st.setup.writers).min(current_workers);
     let count_input = ui::field(&st.count, "Total workers", "1–64", k)
-        .w(72.0)
+        .w(56.0)
         .edit_menu("swarm-count", |s| Some(&mut live_mut(s).swarm.count));
     let writer_input = ui::field(&st.writers, "Writers", "0", k)
-        .w(72.0)
+        .w(56.0)
         .edit_menu("swarm-writers", |s| Some(&mut live_mut(s).swarm.writers));
     let goal = rune::text_input(&st.goal, k.ty.ui)
         .label("Swarm goal")
@@ -137,7 +166,7 @@ pub(super) fn view(s: &Workspace, i: usize, k: &Kit) -> El {
         .color(k.c.text_base)
         .selection_color(k.selection())
         .padding(12.0)
-        .h(80.0)
+        .h(92.0)
         .w_full()
         .radius(7.0)
         .fill(k.c.bg_base)
@@ -150,81 +179,150 @@ pub(super) fn view(s: &Workspace, i: usize, k: &Kit) -> El {
             },
         )
         .edit_menu("swarm-goal", |s| Some(&mut live_mut(s).swarm.goal));
-    let mut settings = ui::card(k)
-        .gap(12.0)
-        .child(eyebrow("WORKER MODELS", k))
-        .child(model_row(s, i, ModelTarget::Default, "Swarm default", k))
-        .child(
-            ui::caption(
-                "Automatic uses each runner’s agent profile and remote model default.",
-                k,
-            )
-            .wrap(),
-        )
-        .child(
-            ui::Button::new(if st.advanced {
-                "Hide role overrides"
-            } else {
-                "Override by role"
-            })
-            .variant(ButtonVariant::GhostMuted)
-            .on_press(|s: &mut Workspace| {
-                let st = &mut live_mut(s).swarm;
-                st.advanced = !st.advanced;
-            })
-            .build(k)
-            .h(25.0)
-            .px(3.0)
-            .key("swarm-roles"),
+    let mut presets = row().center_y().gap(4.0);
+    for (n, w) in [(4, 0), (8, 2), (12, 4), (16, 4)] {
+        let active = count == Some(n) && writers == Some(w);
+        presets = presets.child(
+            ui::Button::new(format!("{n}"))
+                .variant(if active {
+                    ButtonVariant::Outline
+                } else {
+                    ButtonVariant::GhostMuted
+                })
+                .on_press(move |s: &mut Workspace| set_team(s, n, w))
+                .build(k)
+                .h(22.0)
+                .px(7.0)
+                .self_center()
+                .help(format!("{n} workers ({} explorers, {w} writers)", n - w)),
         );
-    if st.advanced {
-        settings = settings
-            .child(ui::divider(k))
-            .child(model_row(s, i, ModelTarget::Explorers, "Explorers", k))
-            .child(model_row(s, i, ModelTarget::Writers, "Writers", k));
     }
     let team = ui::card(k)
-        .gap(11.0)
-        .child(eyebrow("TEAM", k))
+        .gap(10.0)
         .child(
             row()
                 .w_full()
                 .center_y()
-                .gap(10.0)
+                .gap(8.0)
+                .child(eyebrow("TEAM", k).grow(1.0))
+                .child(ui::caption("Presets", k))
+                .child(presets),
+        )
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .center_y()
+                .gap(8.0)
+                .child(text("Workers").font(k.ty.ui_medium).color(k.c.text_base))
                 .child(
-                    text("Total workers")
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_base),
+                    row()
+                        .center_y()
+                        .gap(3.0)
+                        .child(stepper(
+                            "−",
+                            current_workers <= 1,
+                            "Fewer workers",
+                            move |s| {
+                                set_team(s, current_workers.saturating_sub(1), current_writers)
+                            },
+                            k,
+                        ))
+                        .child(count_input)
+                        .child(stepper(
+                            "+",
+                            current_workers >= MAX_WORKERS,
+                            "More workers",
+                            move |s| set_team(s, current_workers + 1, current_writers),
+                            k,
+                        )),
                 )
-                .child(count_input)
                 .child(
                     text("Writers")
                         .font(k.ty.ui_medium)
                         .color(k.c.text_base)
-                        .ml(12.0),
+                        .ml(10.0),
                 )
-                .child(writer_input),
+                .child(
+                    row()
+                        .center_y()
+                        .gap(3.0)
+                        .child(stepper(
+                            "−",
+                            current_writers == 0,
+                            "Fewer writers",
+                            move |s| {
+                                set_team(s, current_workers, current_writers.saturating_sub(1))
+                            },
+                            k,
+                        ))
+                        .child(writer_input)
+                        .child(stepper(
+                            "+",
+                            current_writers >= current_workers,
+                            "More writers",
+                            move |s| set_team(s, current_workers, current_writers + 1),
+                            k,
+                        )),
+                ),
         )
         .child(
             ui::caption(
                 valid.map_or_else(
                     || format!("Choose 1–{MAX_WORKERS} workers and no more writers than workers."),
                     |(c, w)| {
-                        format!(
-                            "{} read-only explorers · {w} writers with individual Git worktrees",
-                            c - w
-                        )
+                        if w == 0 {
+                            format!("{c} read-only explorers")
+                        } else {
+                            format!(
+                                "{} read-only explorers · {w} writers with isolated Git worktrees",
+                                c - w
+                            )
+                        }
                     },
                 ),
                 k,
             )
             .wrap(),
         );
+    let mut settings = ui::card(k)
+        .gap(10.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(eyebrow("WORKER MODELS", k).grow(1.0))
+                .child(
+                    ui::Button::new(if st.advanced {
+                        "Hide role overrides"
+                    } else {
+                        "Override by role"
+                    })
+                    .variant(ButtonVariant::GhostMuted)
+                    .on_press(|s: &mut Workspace| {
+                        let st = &mut live_mut(s).swarm;
+                        st.advanced = !st.advanced;
+                    })
+                    .build(k)
+                    .h(24.0)
+                    .px(6.0)
+                    .self_center()
+                    .key("swarm-roles"),
+                ),
+        )
+        .child(model_row(s, i, ModelTarget::Default, "Swarm default", k));
+    if st.advanced {
+        settings = settings
+            .child(ui::divider(k))
+            .child(model_row(s, i, ModelTarget::Explorers, "Explorers", k))
+            .child(model_row(s, i, ModelTarget::Writers, "Writers", k));
+    }
     let mut setup = st.setup.clone();
     setup.workers = count.unwrap_or(0);
     setup.writers = writers.unwrap_or(0);
     let blocker = if st.goal.text.trim().is_empty() {
-        Some("Enter a shared goal first.".to_owned())
+        Some("Enter a shared goal to launch.".to_owned())
     } else if valid.is_none() {
         Some(format!(
             "Choose 1–{MAX_WORKERS} workers and no more writers than workers."
@@ -242,25 +340,33 @@ pub(super) fn view(s: &Workspace, i: usize, k: &Kit) -> El {
         .disabled(blocker.is_some())
         .on_press(start)
         .build(k)
-        .help(blocker.unwrap_or_else(|| "Launch swarm · ⌘↵".to_owned()))
+        .help(
+            blocker
+                .clone()
+                .unwrap_or_else(|| "Launch swarm · ⌘↵".to_owned()),
+        )
         .key("swarm-launch");
     let body = col()
         .w_full()
         .max_w(760.0)
-        .gap(14.0)
+        .gap(12.0)
         .child(
-            text("Start a swarm")
-                .font(TextStyle::new(25.0, 610.0))
-                .color(k.c.text_base),
+            col()
+                .gap(4.0)
+                .child(
+                    text("Start a swarm")
+                        .font(TextStyle::new(23.0, 610.0))
+                        .color(k.c.text_base),
+                )
+                .child(
+                    ui::caption(
+                        "Give the lead one goal. It assigns each OpenCode worker a distinct task on your remote runners.",
+                        k,
+                    )
+                    .wrap(),
+                ),
         )
-        .child(
-            ui::caption(
-                "Give the lead one goal. It assigns each OpenCode worker a distinct task.",
-                k,
-            )
-            .wrap(),
-        )
-        .child(ui::card(k).child(eyebrow("SHARED GOAL", k)).child(goal))
+        .child(ui::card(k).gap(8.0).child(eyebrow("SHARED GOAL", k)).child(goal))
         .child(team)
         .child(super::pool::picker(s, i, &setup, k))
         .child(settings)
@@ -268,23 +374,42 @@ pub(super) fn view(s: &Workspace, i: usize, k: &Kit) -> El {
             st.error
                 .as_ref()
                 .map(|e| ui::notice("Couldn’t launch swarm", e, k)),
+        );
+    let footer = row()
+        .w_full()
+        .max_w(760.0)
+        .center_y()
+        .gap(8.0)
+        .child(button)
+        .child(
+            ui::Button::new("Cancel")
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(chat)
+                .build(k),
         )
         .child(
-            row().gap(8.0).child(button).child(
-                ui::Button::new("Cancel")
-                    .variant(ButtonVariant::GhostMuted)
-                    .on_press(chat)
-                    .build(k),
-            ),
+            ui::caption(blocker.unwrap_or_else(|| "⌘↵ to launch".to_owned()), k)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
         );
     col()
-        .key("swarm-setup")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(body)
-        .scroll_bar(k)
+        .gap(10.0)
+        .child(
+            col()
+                .key("swarm-setup")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(body)
+                .scroll_bar(k),
+        )
+        .child(ui::divider(k))
+        .child(footer)
 }

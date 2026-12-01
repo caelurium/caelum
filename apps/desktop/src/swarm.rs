@@ -250,6 +250,7 @@ pub(crate) fn open(s: &mut Workspace, lead: usize) {
             l.app.refresh_choices_for(scope);
         }
         pool::warm_provisioning(l, lead);
+        l.schedule();
     } else {
         l.app.reconnect_swarm(lead);
         sync(l);

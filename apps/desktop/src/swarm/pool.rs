@@ -297,15 +297,25 @@ pub(super) fn picker(s: &Workspace, i: usize, setup: &Setup, k: &Kit) -> El {
         panel = panel
             .child(ui::caption("Select at least one VM above, or provision more below.", k).wrap());
     }
-    panel = panel.child(ui::divider(k)).child(provision_bar(
+    if !ready.is_empty() || !pending.is_empty() {
+        panel = panel.child(ui::divider(k));
+    } else {
+        panel = panel.child(
+            ui::caption(
+                "No runner VMs are ready for this project yet. Provision VMs below to run workers remotely.",
+                k,
+            )
+            .wrap(),
+        );
+    }
+    panel.child(provision_bar(
         s,
         i,
         ready.is_empty(),
         recommended_add,
         provision_count,
         k,
-    ));
-    panel
+    ))
 }
 
 fn provision_bar(

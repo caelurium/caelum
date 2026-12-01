@@ -146,3 +146,57 @@ fn swarm_orchestrator_composer_submits_on_enter_and_inspect_steps_between_worker
         caelum_core::application::Command::Send(key, ..) if key.id == "ses_swarm_lead"
     )));
 }
+
+#[test]
+fn swarm_launcher_completes_boat_repository_discovery_without_clearing_picker() {
+    use caelum_core::{
+        application::{Command, Event, Reply},
+        remote::{Inventory, Operation, Outcome, Picker, Source},
+    };
+    let mut rt = live_runtime();
+    rt.update(|s, _| {
+        crate::swarm::scene(s, false);
+        let l = crate::live::live_mut(s);
+        l.app.remote.saved.checkouts.clear();
+        l.app.remote.inventory = Some(Inventory {
+            account: "acct".into(),
+            machines: Vec::new(),
+        });
+        let project = l.app.swarm_runner_source(0).unwrap();
+        l.app.remote_picker(project);
+    });
+    advance(&mut rt, 0.1);
+    let (request, project) = {
+        let l = crate::live::live_mut(&mut rt.state);
+        let project = l.app.swarm_runner_source(0).unwrap();
+        let req = l
+            .app
+            .commands()
+            .into_iter()
+            .find_map(|(id, cmd)| {
+                matches!(cmd, Command::Remote(Operation::Discover(_))).then_some(id)
+            })
+            .expect("expected remote discovery command");
+        (req, project)
+    };
+    rt.update(|s, _| {
+        crate::live::live_mut(s).apply(Event::Completed(
+            request,
+            Ok(Reply::Remote(Outcome::Source(Source {
+                account: "acct".into(),
+                project: project.clone(),
+                repository: "example/caelum".into(),
+                base: "main".into(),
+                published_tip: Some("a".repeat(40)),
+                publish: None,
+                environment: None,
+            }))),
+        ));
+    });
+    advance(&mut rt, 0.1);
+    assert!(matches!(
+        live(&rt.state).app.remote.picker,
+        Some(Picker::Ready(_))
+    ));
+    assert!(rt.find("swarm-provision-runners").is_some());
+}
