@@ -11,11 +11,18 @@ use std::sync::Arc;
 
 mod evidence;
 mod lifecycle;
+mod mail;
 mod notebook;
 mod pool;
 mod workers;
 
 pub(super) enum Step {
+    MailSent(usize, String),
+    MailRead {
+        slot: usize,
+        message: String,
+        again: bool,
+    },
     Evidence(usize, u32),
     Lead,
     Plan,
@@ -26,7 +33,7 @@ pub(super) enum Step {
     Reconnect(usize, u32),
     Review,
     Verify(usize),
-    Handoff(usize, bool),
+    LegacyHandoff(usize),
 }
 
 pub(super) struct Request {
@@ -97,6 +104,7 @@ impl Workspace {
                 .collect();
         }
         let mut run = Run {
+            mailbox: Default::default(),
             notebook: None,
             paused_runners: Default::default(),
             retired_runners: Default::default(),
@@ -151,6 +159,15 @@ impl Workspace {
     }
 
     pub(super) fn dispatch_swarm(&mut self, index: usize) {
+        if self.sessions[index]
+            .swarm
+            .run
+            .as_ref()
+            .unwrap()
+            .queued_mail()
+        {
+            self.sessions[index].run_mut().settle_offers();
+        }
         self.request_group_report(index);
         let s = &self.sessions[index];
         let Some(lead) = s.key() else { return };
@@ -222,6 +239,7 @@ impl Workspace {
             self.sessions[index].run_mut().workers[slot].state = WorkerState::Preparing;
             self.swarm_request(index, Step::Worker(slot), Command::Swarm(Box::new(op)));
         }
+        self.dispatch_mail(index, &lead);
     }
 
     pub(super) fn request_stage_confirmation(&mut self, index: usize, stage: Role) {
@@ -383,11 +401,17 @@ impl Workspace {
             return;
         }
         match req.step {
+            Step::MailSent(slot, message) => self.finish_mail_send(i, slot, &message, result),
+            Step::MailRead {
+                slot,
+                message,
+                again,
+            } => self.finish_mail_read(i, slot, &message, again, result),
             Step::Evidence(slot, attempt) => self.finish_evidence(i, slot, attempt, result),
             Step::Notebook(page) => self.finish_notebook_page(i, page, result),
             Step::GroupReport(slot, round) => self.finish_group_report(i, slot, round, result),
             Step::Verify(index) => self.finish_runner(i, index, result),
-            Step::Handoff(index, lookup) => self.finish_handoff(i, index, lookup, result),
+            Step::LegacyHandoff(index) => self.finish_handoff(i, index, result),
             Step::Reconnect(slot, attempt) => {
                 if session
                     .swarm

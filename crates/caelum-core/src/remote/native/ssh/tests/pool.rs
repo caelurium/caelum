@@ -287,7 +287,11 @@ fn two_runner_pool_with_local_lead() {
                         }
                     )
                 })
-                && run.workers[3].report.contains("POOL-RECEIVED")
+                && run.handoffs.iter().any(|h| {
+                    h.followup
+                        .as_ref()
+                        .is_some_and(|(_, s)| s.contains("POOL-RECEIVED"))
+                })
             {
                 reviewed = true;
                 app.review_swarm(lead);
@@ -305,6 +309,8 @@ fn two_runner_pool_with_local_lead() {
                                 == Some("read pool-A.txt and verified CHECKED-A"))
                     {
                         if !live {
+                            assert!(run.workers[1].report.starts_with("ACCEPTED #2.1"));
+                            assert!(run.workers[3].report.starts_with("ACCEPTED #4.1"));
                             let reports: Vec<_> = app.sessions[lead]
                                 .conversation
                                 .entries

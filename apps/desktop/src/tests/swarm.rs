@@ -7,6 +7,33 @@ use crate::{
 use caelum_core::application::swarm::Phase;
 
 #[test]
+fn an_accepted_worker_can_be_handling_mail_while_its_assignment_stays_complete() {
+    let mut rt = live_runtime_size((1150., 880.));
+    rt.update(|s, _| swarm::scene(s, Scene::Messages));
+    advance(&mut rt, 0.2);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Handling follow-up"))
+    );
+    click(&mut rt, "swarm-metric-Running");
+    assert!(rt.find("swarm-open-1").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Handling messages"))
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("11 of 50 assignments complete"))
+    );
+    click(&mut rt, "swarm-metric-Done");
+    assert!(rt.find("swarm-open-1").is_none());
+    assert!(rt.find("swarm-open-5").is_some());
+}
+
+#[test]
 fn missing_evidence_action_queues_visibly_behind_the_concurrency_limit() {
     let mut rt = live_runtime_size((1000., 760.));
     rt.update(|s,_| {

@@ -534,6 +534,9 @@ impl Workspace {
         if let Some((i, model)) = swarm_model {
             self.observe_swarm_model(i, model);
         }
+        if disconnected && provider == Provider::OpenCode {
+            self.disconnect_worker_mail(path);
+        }
         if let Some((i, text)) = notebook_text {
             self.observe_explorer_notes(i, text);
         }

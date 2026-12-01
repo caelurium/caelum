@@ -4,7 +4,7 @@ use super::{
 use crate::ui;
 use caelum_core::application::{
     presentation::{duration, excerpt, now},
-    swarm::{Phase, Recovery, Review, Run, Turn, Worker, WorkerState},
+    swarm::{MailState, Phase, Recovery, Review, Run, Turn, Worker, WorkerState},
 };
 use rune::{Color, El, ScrollSpec, TextStyle, col, el, icon, row, text};
 use rune_kit::{Kit, ScrollBar, glyphs};
@@ -134,6 +134,23 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
                 }
                 _ => {}
             }
+            if w.assignment_complete()
+                && !r.worker_retired(slot)
+                && matches!(r.phase, Phase::Ready { .. } | Phase::Paused { .. })
+                && g != Group::Input
+            {
+                (g, label) = match r.mail_state(slot) {
+                    Some(MailState::Claimed) => (Group::Running, "Handling messages"),
+                    Some(MailState::Unconfirmed) => (Group::Attention, "Follow-up unconfirmed"),
+                    Some(MailState::Queued) => (
+                        Group::Queued,
+                        l.app
+                            .swarm_followup_wait(i, slot)
+                            .unwrap_or("Messages queued"),
+                    ),
+                    _ => (Group::Done, "Available"),
+                };
+            }
             if g == Group::Running
                 && child.is_some_and(|c| l.app.sessions[c].conversation.retrying())
             {
@@ -144,7 +161,7 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
         })
         .collect();
     let total = r.setup.workers;
-    let done = groups.iter().filter(|(_, g, _)| *g == Group::Done).count();
+    let done = r.workers.iter().filter(|w| w.assignment_complete()).count();
     let phase = match &r.phase {
         Phase::Planning => "Planning",
         Phase::Verifying { .. } => "Verifying runners",
@@ -156,6 +173,13 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
     };
     let mut counts = row().w_full().gap(if compact { 3.0 } else { 8.0 });
     for group in Group::ALL {
+        let group_name = if group == Group::Done
+            && matches!(r.phase, Phase::Ready { .. } | Phase::Paused { .. })
+        {
+            "Available"
+        } else {
+            group.name()
+        };
         let n = groups.iter().filter(|(_, g, _)| *g == group).count();
         let active = l.swarm.filter == Some(group);
         let tone = group.ink(k);
@@ -178,7 +202,7 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
                     .gap(5.0)
                     .child(el().size(5.0, 5.0).radius(3.0).fill(tone))
                     .child(
-                        text(group.name())
+                        text(group_name)
                             .font(k.ty.small)
                             .color(k.c.text_muted)
                             .truncate(),
@@ -193,7 +217,7 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
             k.interactive(card)
                 .role("button")
                 .focusable(true)
-                .label(format!("Filter {} workers: {n}", group.name()))
+                .label(format!("Filter {group_name} workers: {n}"))
                 .key(format!("swarm-metric-{group:?}"))
                 .on_press(move |s: &mut Workspace| {
                     let st = &mut live_mut(s).swarm;
@@ -390,14 +414,15 @@ pub(super) fn view(s: &Workspace, i: usize, width: f32, k: &Kit) -> El {
     if r.handoffs
         .iter()
         .any(|h| h.delivery == caelum_core::application::swarm::Delivery::Unconfirmed)
-        || r.workers.iter().any(|w| {
-            matches!(
-                w.state,
-                WorkerState::Child {
-                    turn: Turn::Unconfirmed,
-                    ..
-                }
-            )
+        || r.workers.iter().enumerate().any(|(slot, w)| {
+            r.mail_state(slot) == Some(MailState::Unconfirmed)
+                || matches!(
+                    w.state,
+                    WorkerState::Child {
+                        turn: Turn::Unconfirmed,
+                        ..
+                    }
+                )
         })
     {
         recovery.push(

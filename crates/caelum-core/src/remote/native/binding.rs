@@ -213,6 +213,8 @@ impl Binding {
                 crate::application::swarm::Outcome::Changes(_) => {}
                 crate::application::swarm::Outcome::Verified { .. }
                 | crate::application::swarm::Outcome::Evidence(_)
+                | crate::application::swarm::Outcome::QuestionsSent
+                | crate::application::swarm::Outcome::Mail(_)
                 | crate::application::swarm::Outcome::NotebookSent
                 | crate::application::swarm::Outcome::Handoff(_)
                 | crate::application::swarm::Outcome::Confirmation(..) => {}

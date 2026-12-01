@@ -65,7 +65,7 @@ impl Workspace {
         let mut keep = |(id, cmd): &(u64, Command)| {
             let retire = ids.contains(id);
             if retire
-                && matches!(cmd,Command::Swarm(op) if matches!(op.as_ref(),crate::application::swarm::Operation::Handoff{lookup:false,..}))
+                && matches!(cmd,Command::Swarm(op) if matches!(op.as_ref(),crate::application::swarm::Operation::Handoff{lookup:false,..} | crate::application::swarm::Operation::DeliverQuestions{..}))
             {
                 unsent.push(*id);
             }
@@ -75,7 +75,7 @@ impl Workspace {
         self.ready_outgoing.retain(&mut keep);
         self.durable_outgoing.retain(&mut keep);
         self.persistence.retain_saving_commands(keep);
-        self.requeue_unsent_handoffs(&unsent);
+        self.requeue_unsent_mail(&unsent);
         let error = "VM connection closed. Delivery is unconfirmed; check the session history before retrying.";
         ids.into_iter()
             .map(|r| Event::Completed(r, Err(error.into())))

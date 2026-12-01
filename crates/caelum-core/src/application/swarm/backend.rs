@@ -8,6 +8,8 @@ impl Operation {
         match self {
             Self::Verify { project, .. } => project,
             Self::Evidence { child, .. }
+            | Self::DeliverQuestions { child, .. }
+            | Self::InspectMail { child, .. }
             | Self::Handoff { child, .. }
             | Self::Notebook { child, .. }
             | Self::GroupReport { child, .. } => &mut child.scope.project,
@@ -25,6 +27,8 @@ impl Operation {
     ) -> Result<(), String> {
         match self {
             Self::Verify { .. }
+            | Self::DeliverQuestions { .. }
+            | Self::InspectMail { .. }
             | Self::Evidence { .. }
             | Self::Handoff { .. }
             | Self::Confirm { .. }
@@ -50,6 +54,29 @@ impl Operation {
     }
     pub(crate) fn execute(&self, rt: &ProviderRuntime) -> Result<Outcome, String> {
         match self {
+            Self::DeliverQuestions {
+                child,
+                parent,
+                attempt,
+                revision,
+                text,
+            } => {
+                let message = format!("msg_{}_mail{attempt}v{revision}", child.id);
+                rt.opencode
+                    .route_handoff(child, parent, Role::Explore, &message, text, false)
+                    .map(|_| Outcome::QuestionsSent)
+                    .map_err(|e| e.to_string())
+            }
+            Self::InspectMail {
+                child,
+                parent,
+                role,
+                message,
+            } => rt
+                .opencode
+                .inspect_worker_mail(child, parent, *role, message)
+                .map(Outcome::Mail)
+                .map_err(|e| e.to_string()),
             Self::Evidence {
                 child,
                 parent,

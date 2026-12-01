@@ -8,6 +8,7 @@ mod backend;
 mod changes;
 mod evidence;
 mod lifecycle;
+mod mail;
 mod messages;
 mod notebook;
 mod pool;
@@ -16,6 +17,11 @@ mod task;
 pub use evidence::FinalReport;
 pub use evidence::Recovery;
 pub use evidence::WorkerAction;
+pub(crate) use mail::BatchState;
+pub(crate) use mail::Items;
+pub use mail::MailRead;
+pub use mail::MailState;
+pub use mail::Mailbox;
 pub(crate) use messages::Assignment;
 pub(crate) use messages::AssignmentContents;
 pub use messages::Message;
@@ -219,6 +225,8 @@ pub struct Activity {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
+    #[serde(default, skip_serializing_if = "Mailbox::is_empty")]
+    pub mailbox: Mailbox,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notebook: Option<Notebook>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -344,9 +352,10 @@ impl Run {
     }
 
     pub fn explorers_pending(&self) -> bool {
-        self.workers.iter().any(|w| {
+        self.workers.iter().enumerate().any(|(slot, w)| {
             w.role == Role::Explore
-                && (w.recovering()
+                && (self.mail_state(slot).is_some()
+                    || w.recovering()
                     || matches!(
                         w.state,
                         WorkerState::Queued
@@ -363,9 +372,11 @@ impl Run {
         match self.phase {
             Phase::Planning | Phase::Verifying { .. } => true,
             Phase::Ready { .. } | Phase::Paused { .. } => {
-                self.workers
-                    .iter()
-                    .any(|w| !w.state.settled() || w.recovering())
+                self.mail_pending()
+                    || self
+                        .workers
+                        .iter()
+                        .any(|w| !w.state.settled() || w.recovering())
                     || self.group_report_due()
                     || self
                         .handoffs
@@ -397,6 +408,13 @@ impl Run {
     }
 
     pub(crate) fn restore(&mut self) {
+        if !self.valid_mailbox() {
+            self.mailbox = Mailbox::default();
+            self.phase = Phase::Failed(
+                "Saved follow-up mail does not match its worker or assignment.".into(),
+            );
+            return;
+        }
         if matches!(self.phase, Phase::Stopped { .. }) {
             self.stop_scheduling();
             return;
@@ -409,9 +427,12 @@ impl Run {
             self.phase = Phase::Failed("The saved runner pool is invalid.".into());
             return;
         }
+        self.pause_mail();
         for h in &mut self.handoffs {
             h.detach();
-            if matches!(h.delivery, Delivery::Unconfirmed | Delivery::Delivered)
+            if self.mailbox.get(h.to).is_none()
+                && h.followup.is_none()
+                && matches!(h.delivery, Delivery::Unconfirmed | Delivery::Delivered)
                 && !self
                     .setup
                     .placement(h.to)
@@ -435,10 +456,16 @@ impl Run {
                 Phase::Failed("Planning was interrupted. Start a new run to try again.".into());
         }
         if let Phase::Ready { base, reader } = &self.phase {
-            if self.workers.iter().any(|w| {
-                matches!(w.state, WorkerState::Queued | WorkerState::Preparing)
-                    || w.recovery() == Some(&Recovery::Queued)
-            }) {
+            if self.notebook.as_ref().is_some_and(|b| b.queued_questions())
+                || self
+                    .handoffs
+                    .iter()
+                    .any(|h| h.delivery == Delivery::Pending)
+                || self.workers.iter().any(|w| {
+                    matches!(w.state, WorkerState::Queued | WorkerState::Preparing)
+                        || w.recovery() == Some(&Recovery::Queued)
+                })
+            {
                 self.phase = Phase::Paused {
                     base: base.clone(),
                     reader: reader.clone(),
@@ -517,6 +544,19 @@ pub struct RunnerDiff {
 
 #[derive(Debug, Clone)]
 pub enum Operation {
+    DeliverQuestions {
+        child: SessionKey,
+        parent: String,
+        attempt: u32,
+        revision: u64,
+        text: String,
+    },
+    InspectMail {
+        child: SessionKey,
+        parent: String,
+        role: Role,
+        message: String,
+    },
     Evidence {
         child: SessionKey,
         parent: String,
@@ -588,6 +628,8 @@ pub enum Operation {
 
 #[derive(Debug)]
 pub enum Outcome {
+    QuestionsSent,
+    Mail(MailRead),
     Evidence(String),
     NotebookSent,
     Verified {

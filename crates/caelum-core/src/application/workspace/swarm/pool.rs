@@ -3,21 +3,21 @@ use crate::application::swarm::{Changes, Delivery, Handoff, PendingRunner, Runne
 use crate::remote::{self, native};
 
 impl Workspace {
-    pub(in crate::application::workspace) fn requeue_unsent_handoffs(&mut self, ids: &[u64]) {
+    pub(in crate::application::workspace) fn requeue_unsent_mail(&mut self, ids: &[u64]) {
         for id in ids {
             if let Some(Pending::Swarm(Request {
                 index,
                 id: run,
-                step: Step::Handoff(n, false),
+                step: Step::MailSent(slot, message),
                 ..
             })) = self.pending.get(id)
             {
                 if let Some(r) = self.sessions[*index].swarm.run.as_mut().filter(|r| {
                     &r.id == run
                         && !matches!(r.phase, Phase::Stopped { .. })
-                        && !r.worker_retired(r.handoffs[*n].to)
+                        && r.mailbox.get(*slot).is_some_and(|b| &b.message == message)
                 }) {
-                    Arc::make_mut(r).handoffs[*n].delivery = Delivery::Pending;
+                    Arc::make_mut(r).unsent_mail(*slot);
                 }
             }
         }
@@ -249,6 +249,15 @@ impl Workspace {
             };
             let r = Arc::make_mut(run);
             r.paused_runners.insert(project.into());
+            let detached: Vec<_> = (0..r.workers.len())
+                .filter(|&s| {
+                    r.mailbox.get(s).is_some()
+                        && r.setup.placement(s).is_some_and(|p| p.project == project)
+                })
+                .collect();
+            for s in detached {
+                r.mark_mail(s, crate::application::swarm::BatchState::Unconfirmed);
+            }
             for (slot, w) in r.workers.iter_mut().enumerate() {
                 if r.setup.placement(slot).is_none_or(|p| p.project != project) {
                     continue;
@@ -274,7 +283,10 @@ impl Workspace {
                     .is_some_and(|p| p.project == project)
                 {
                     h.detach();
-                    if matches!(h.delivery, Delivery::Unconfirmed | Delivery::Delivered) {
+                    if r.mailbox.get(h.to).is_none()
+                        && h.followup.is_none()
+                        && matches!(h.delivery, Delivery::Unconfirmed | Delivery::Delivered)
+                    {
                         if let Some(crate::application::swarm::Worker {
                             state:
                                 WorkerState::Child {
@@ -301,7 +313,8 @@ impl Workspace {
         }
         self.sessions[i].run_mut().paused_runners.remove(project);
         self.reconnect_swarm_on(i, Some(project));
-        self.route_handoffs(i, Some(project));
+        self.reconcile_mail(i, Some(project));
+        self.lookup_legacy_handoffs(i, project);
         self.dispatch_swarm(i);
     }
 
@@ -415,7 +428,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn route_handoffs(&mut self, i: usize, reconnect: Option<&str>) {
+    pub(super) fn lookup_legacy_handoffs(&mut self, i: usize, project: &str) {
         let Some(r) = self.sessions[i].swarm.run.as_ref() else {
             return;
         };
@@ -430,25 +443,22 @@ impl Workspace {
             };
             if r.paused_runners.contains(&runner.project)
                 || r.retired_runners.contains(&runner.project)
-                || reconnect.is_some_and(|p| p != runner.project)
+                || project != runner.project
             {
                 continue;
             }
-            let lookup = match h.delivery {
-                Delivery::Pending => false,
-                Delivery::Unconfirmed if reconnect.is_some() => true,
-                _ => continue,
-            };
-            let WorkerState::Child { key, turn } = &r.workers[h.to].state else {
-                continue;
-            };
-            if !lookup && !matches!(turn, Turn::Running | Turn::Complete) {
+            if h.delivery != Delivery::Unconfirmed
+                || r.mailbox.get(h.to).is_some()
+                || h.followup.is_some()
+            {
                 continue;
             }
-            if self.pending.values().any(|p|matches!(p,Pending::Swarm(req) if req.index==i && req.id==r.id && matches!(req.step,Step::Handoff(x,_) if x==n))){continue;}
+            let WorkerState::Child { key, .. } = &r.workers[h.to].state else {
+                continue;
+            };
+            if self.pending.values().any(|p|matches!(p,Pending::Swarm(req) if req.index==i && req.id==r.id && matches!(req.step,Step::LegacyHandoff(x) if x==n))){continue;}
             jobs.push((
                 n,
-                lookup,
                 Operation::Handoff {
                     child: key.clone(),
                     parent: runner.parent(&r.id).id,
@@ -460,25 +470,16 @@ impl Workspace {
                         r.base().unwrap_or_default(),
                         h.text
                     ),
-                    lookup,
+                    lookup: true,
                 },
             ));
         }
-        for (n, lookup, op) in jobs {
-            if !lookup {
-                self.sessions[i].run_mut().handoffs[n].delivery = Delivery::Sending;
-            }
-            self.swarm_request(i, Step::Handoff(n, lookup), Command::Swarm(Box::new(op)));
+        for (n, op) in jobs {
+            self.swarm_request(i, Step::LegacyHandoff(n), Command::Swarm(Box::new(op)));
         }
     }
 
-    pub(super) fn finish_handoff(
-        &mut self,
-        i: usize,
-        n: usize,
-        lookup: bool,
-        result: Result<Reply, String>,
-    ) {
+    pub(super) fn finish_handoff(&mut self, i: usize, n: usize, result: Result<Reply, String>) {
         let r = self.sessions[i].run_mut();
         if r.handoffs.get(n).is_some_and(|h| r.worker_retired(h.to)) {
             return;
@@ -486,7 +487,7 @@ impl Workspace {
         let Some(h) = r.handoffs.get_mut(n) else {
             return;
         };
-        if !lookup && h.delivery == Delivery::Pending {
+        if h.delivery != Delivery::Unconfirmed {
             return;
         }
         let delivered =
@@ -500,10 +501,8 @@ impl Workspace {
         let from = h.from;
         let state = if delivered {
             "delivered"
-        } else if lookup {
-            "not confirmed in the destination inbox/history"
         } else {
-            "delivery unconfirmed"
+            "not confirmed in the destination inbox/history"
         };
         r.record(Some(from), format!("Finding for #{:02}: {state}", to + 1));
     }

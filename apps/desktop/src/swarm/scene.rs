@@ -180,6 +180,7 @@ pub(crate) fn scene(s: &mut Workspace, scene: Scene) {
         }
         l.app.questions = questions;
         let mut run = Run {
+            mailbox: Default::default(),
             notebook: None,
             paused_runners: Default::default(),
             retired_runners: Default::default(),
@@ -241,13 +242,15 @@ pub(crate) fn scene(s: &mut Workspace, scene: Scene) {
 fn shared_messages(run: &mut Run) {
     let at = run.started;
     run.notebook = Some(serde_json::from_value(json!({
-        "round":0, "revision":4, "readers":{}, "notes":[
+        "round":0, "revision":5, "readers":{}, "notes":[
             {"revision":1,"at":at+18000,"from":0,"attempt":1,"kind":"Claim","text":"I’ll trace how the workspace chooses a profile."},
             {"revision":2,"at":at+25000,"from":0,"attempt":1,"kind":{"Ask":[1,1]},"receipt":"Service","text":"Does an explicit --profile flag override the workspace default?"},
             {"revision":3,"at":at+49000,"from":1,"attempt":1,"kind":{"Answer":[0,1]},"reply_to":2,"receipt":"Service","text":"Yes. cli.rs:31 checks the flag before consulting workspace.profile."},
-            {"revision":4,"at":at+65000,"from":2,"attempt":1,"kind":"Finding","text":"settings.rs:84 still reads the legacy profile key as a fallback."}
+            {"revision":4,"at":at+65000,"from":2,"attempt":1,"kind":"Finding","text":"settings.rs:84 still reads the legacy profile key as a fallback."},
+            {"revision":5,"at":at+93000,"from":2,"attempt":1,"kind":{"Open":[1,1]},"work":"Claimed","text":"Which integration test covers the explicit profile flag?"}
         ]
     })).unwrap());
+    run.mailbox=serde_json::from_value(json!({"1":{"attempt":1,"items":{"Questions":[5]},"message":"msg_ses_swarm_worker_1_mail1v5","state":"Sending"}})).unwrap();
     for (n, w) in run.workers.iter_mut().enumerate() {
         let mut task = json!({"attempt":1, "acceptance":"Verify the settings caller", "prerequisites":[], "result":"Pending"});
         if w.state.settled() {

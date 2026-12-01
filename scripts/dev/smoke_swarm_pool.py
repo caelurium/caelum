@@ -42,6 +42,14 @@ class PoolModel(Model):
             assert self.path.startswith("/A/") and "CHECKED-A" in prompt
             self.server.recoveries += 1
             return {"content": "ACCEPTED #3.1: read pool-A.txt and verified CHECKED-A"}
+        if "Swarm follow-up for explorer #2.1" in prompt:
+            assert self.path.startswith("/B/")
+            ticket = re.search(r"@(\d+) from #1\.1: Which file contains the heading\?", prompt)
+            assert ticket, "Follow-up was missing its original question ID"
+            with self.ready:
+                self.server.late_replies += 1
+                self.ready.notify_all()
+            return {"content": f"NOTE #2.1 ANSWER #1.1 @{ticket[1]}: The heading is in README.md:1"}
         match = re.search(r"Your assignment: (Read|Write) ([AB])", prompt)
         if not match:
             return {"content": "Example orchestrator"}
@@ -84,7 +92,13 @@ class PoolModel(Model):
                         self.server.answer_read = True
                         self.ready.notify_all()
                         assert self.ready.wait_for(lambda: ("Write", "A") in self.server.started, timeout=45)
-                        return {"content": "ACCEPTED #1.1: README.md:1 Pool demo\nHANDOFF #4: README.md:1 verified"}
+                        if not self.server.late_asked:
+                            note = "NOTE #1.1 ASK #2.1: Which file contains the heading?"
+                            self.server.late_asked = True
+                        elif "Answer for #1.1: The heading is in README.md:1" in prompt:
+                            return {"content": "ACCEPTED #1.1: README.md:1 Pool demo\nHANDOFF #4: README.md:1 verified"}
+                        else:
+                            assert self.ready.wait_for(lambda: self.server.late_replies, timeout=45)
                     assert self.ready.wait_for(lambda: self.server.answered, timeout=45)
                 elif node == "B":
                     assert self.ready.wait_for(lambda: self.server.asked, timeout=45)
@@ -174,6 +188,7 @@ async def exercise(base, server):
             assert server.receipts == 1, "Remote handoff replayed"
             assert server.answer_read and server.reports == 1
             assert server.recoveries == 1
+            assert server.late_asked and server.late_replies == 1
 
 
 if __name__ == "__main__":
@@ -181,6 +196,7 @@ if __name__ == "__main__":
         server.plans, server.receipts, server.started = 0, 0, []
         server.asked = server.answered = server.answer_read = False
         server.reports = server.recoveries = 0
+        server.late_asked, server.late_replies = False, 0
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             asyncio.run(exercise(Path(tmp).resolve(), server))

@@ -185,15 +185,18 @@ impl Run {
         let active = self
             .workers
             .iter()
-            .filter(|w| {
-                matches!(
-                    w.state,
-                    WorkerState::Preparing
-                        | WorkerState::Child {
-                            turn: Turn::Assigned | Turn::Running,
-                            ..
-                        }
-                ) || w.recovery() == Some(&Recovery::Checking)
+            .enumerate()
+            .filter(|(slot, w)| {
+                self.mailbox.get(*slot).is_some()
+                    || matches!(
+                        w.state,
+                        WorkerState::Preparing
+                            | WorkerState::Child {
+                                turn: Turn::Assigned | Turn::Running,
+                                ..
+                            }
+                    )
+                    || w.recovery() == Some(&Recovery::Checking)
             })
             .count();
         self.setup.effective_concurrency().saturating_sub(active)

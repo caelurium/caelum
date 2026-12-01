@@ -12,6 +12,11 @@ impl Run {
     pub(crate) fn retire_runner(&mut self, project: &str) {
         self.paused_runners.remove(project);
         self.retired_runners.insert(project.into());
+        for slot in 0..self.workers.len() {
+            if self.worker_retired(slot) {
+                self.abandon_mail(slot);
+            }
+        }
         let assigned = |slot| {
             self.setup
                 .placement(slot)
@@ -70,6 +75,12 @@ impl Run {
             base: self.base().map(str::to_owned),
         };
         self.paused_runners.clear();
+        for slot in 0..self.workers.len() {
+            self.abandon_mail(slot);
+        }
+        if let Some(book) = &mut self.notebook {
+            book.stop_offers();
+        }
         for w in &mut self.workers {
             w.interrupt_recovery("Swarm stopped during evidence recovery.");
             if !w.state.settled() {

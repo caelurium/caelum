@@ -1,6 +1,8 @@
 use super::{ActionTone, Tab, Workspace, action_button, live, live_mut};
 use crate::{context::EditMenu, ui};
-use caelum_core::application::swarm::{Message, MessageId, MessageKind, MessageStatus, Peer, Run};
+use caelum_core::application::swarm::{
+    MailState, Message, MessageId, MessageKind, MessageStatus, Peer, Run,
+};
 use rune::{El, GrowthSpec, ScrollSpec, TextEdit, col, el, row, text};
 use rune_kit::{Kit, ScrollBar};
 use std::{
@@ -293,7 +295,16 @@ fn message_row(
         .child(participant(s, lead, run, m.from, compact, k))
         .child(ui::caption("→", k))
         .child(m.to.map_or_else(
-            || ui::caption("Shared notebook", k),
+            || {
+                ui::caption(
+                    if m.kind == MessageKind::Question {
+                        "Any available explorer"
+                    } else {
+                        "Shared notebook"
+                    },
+                    k,
+                )
+            },
             |p| participant(s, lead, run, p, compact, k),
         ));
     let mut body = col().w_full().gap(4.).py(8.).child(meta).child(route);
@@ -346,6 +357,20 @@ fn message_row(
             format!("Also included in #{}.{a}’s assignment", to.slot + 1),
             k,
         ));
+    }
+    if let Some(work) = m.work {
+        let state = match work {
+            MailState::Queued => "Queued for follow-up",
+            MailState::Claimed => "Handling follow-up",
+            MailState::Handled => "Follow-up complete",
+            MailState::NoReply => "No confirmed answer",
+            MailState::Unconfirmed => "Follow-up unconfirmed",
+            MailState::Unavailable => "No available recipient",
+        };
+        body = body.child(ui::caption(state, k));
+        if let Some(reply) = &m.followup_reply {
+            body = body.child(ui::caption(format!("Reply: {reply}"), k).wrap());
+        }
     }
     col().w_full().child(body).child(ui::divider(k))
 }

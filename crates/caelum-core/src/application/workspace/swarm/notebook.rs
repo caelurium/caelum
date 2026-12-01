@@ -13,6 +13,9 @@ impl Workspace {
         for to in self.sessions[i].run_mut().observe_notes(slot, text) {
             self.send_notebook_page(i, to);
         }
+        if self.sessions[i].swarm.run.as_ref().unwrap().mail_pending() {
+            self.dispatch_swarm(i);
+        }
     }
 
     pub(super) fn send_notebook_page(&mut self, i: usize, slot: usize) {
@@ -61,6 +64,7 @@ impl Workspace {
                 "Notebook delivery unconfirmed; notes remain in the shared notebook",
             );
         }
+        self.dispatch_swarm(i);
     }
 
     pub(super) fn request_group_report(&mut self, i: usize) {

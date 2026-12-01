@@ -128,6 +128,27 @@ impl Workspace {
         };
         let run = self.sessions[lead].run_mut();
         let stopped = matches!(run.phase, Phase::Stopped { .. } | Phase::Failed(_));
+        if run.mailbox.get(slot).is_some() {
+            if !stopped && matches!(turn, Turn::Complete | Turn::Interrupted | Turn::Failed(_)) {
+                self.inspect_mail(lead, slot);
+            }
+            return;
+        }
+        if run.workers[slot].assignment_complete()
+            && (run.workers[slot].task.is_some()
+                || run
+                    .handoffs
+                    .iter()
+                    .any(|h| h.to == slot && h.followup.is_some()))
+        {
+            if !stopped
+                && run.mail_waiting(slot)
+                && matches!(turn, Turn::Complete | Turn::Interrupted | Turn::Failed(_))
+            {
+                self.dispatch_swarm(lead);
+            }
+            return;
+        }
         if run.worker_retired(slot)
             || stopped
                 && (run.workers[slot].state.settled()
@@ -183,9 +204,11 @@ impl Workspace {
         }
         if turn == Turn::Complete {
             self.sessions[lead].run_mut().queue_evidence(slot);
+            self.sessions[lead]
+                .run_mut()
+                .queue_undelivered_questions(slot);
             self.collect_handoffs(lead, slot);
         }
-        self.route_handoffs(lead, None);
         if matches!(
             turn,
             Turn::Complete | Turn::Failed(_) | Turn::Interrupted | Turn::Undelivered
@@ -213,8 +236,9 @@ impl Workspace {
             .flat_map(|r| r.setup.pool.iter().map(|p| p.project.clone()))
             .collect();
         for project in projects {
-            self.route_handoffs(lead, Some(&project));
+            self.lookup_legacy_handoffs(lead, &project);
         }
+        self.reconcile_mail(lead, None);
     }
 
     pub(super) fn reconnect_swarm_on(&mut self, lead: usize, project: Option<&str>) {
@@ -232,13 +256,18 @@ impl Workspace {
             .iter()
             .enumerate()
             .filter_map(|(slot, w)| {
-                let WorkerState::Child {
-                    key,
-                    turn: Turn::Unconfirmed,
-                } = &w.state
-                else {
+                let WorkerState::Child { key, turn } = &w.state else {
                     return None;
                 };
+                if run.mailbox.get(slot).is_some()
+                    || (*turn != Turn::Unconfirmed
+                        && !(w.assignment_complete()
+                            && self
+                                .swarm_child(lead, slot)
+                                .is_some_and(|c| self.sessions[c].disconnected)))
+                {
+                    return None;
+                }
                 let attempt = w.attempt();
                 if project.is_some_and(|p| run.setup.placement(slot).is_none_or(|r| r.project != p))
                     || self.pending.values().any(|p| {
@@ -280,13 +309,16 @@ impl Workspace {
             return;
         };
         let r = self.sessions[i].swarm.run.as_ref().unwrap();
-        if !matches!(
-            r.workers[slot].state,
-            WorkerState::Child {
-                turn: Turn::Unconfirmed,
-                ..
-            }
-        ) {
+        let available = r.workers[slot].assignment_complete() && self.sessions[c].disconnected;
+        if !available
+            && !matches!(
+                r.workers[slot].state,
+                WorkerState::Child {
+                    turn: Turn::Unconfirmed,
+                    ..
+                }
+            )
+        {
             return;
         }
         match result {
@@ -302,6 +334,10 @@ impl Workspace {
                     self.sessions[c]
                         .conversation
                         .set_working(turn == Turn::Running);
+                    if available {
+                        self.dispatch_swarm(i);
+                        return;
+                    }
                     self.apply_worker_turn(c, turn, report);
                     if self.sessions[i].swarm.run.as_ref().unwrap().workers[slot].retryable()
                         && !self.sessions[c].loaded()

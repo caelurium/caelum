@@ -54,6 +54,8 @@ pub struct Message {
     pub earlier_attempt: bool,
     /// The latest accepted assignment that also carried this inbox handoff.
     pub also_in_assignment: Option<u32>,
+    pub work: Option<super::MailState>,
+    pub followup_reply: Option<Arc<str>>,
 }
 
 #[derive(Default)]
@@ -154,6 +156,16 @@ impl Run {
             reply_to: None,
             earlier_attempt: false,
             also_in_assignment: h.in_assignment,
+            followup_reply: h
+                .followup
+                .as_ref()
+                .filter(|(_, s)| !s.is_empty())
+                .map(|(_, s)| s.clone()),
+            work: h
+                .followup
+                .as_ref()
+                .map(|(w, _)| *w)
+                .or_else(|| self.mail_state_for_handoff(h.from, h.to)),
         });
         let evidence = self
             .workers
@@ -188,6 +200,8 @@ impl Run {
                             reply_to: None,
                             earlier_attempt: a.attempt != task.attempt,
                             also_in_assignment: None,
+                            work: None,
+                            followup_reply: None,
                         })
                     })
                 })

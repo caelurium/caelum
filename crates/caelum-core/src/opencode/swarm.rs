@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{atomic::Ordering, Arc, Mutex, Weak},
 };
+mod mail;
 
 #[derive(Default)]
 pub(super) struct Routes(Mutex<HashMap<PathBuf, Weak<OpenCodeServer>>>);

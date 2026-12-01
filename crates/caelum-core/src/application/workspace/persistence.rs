@@ -55,7 +55,7 @@ impl Workspace {
         let mut immediate = std::mem::take(&mut self.ready_outgoing);
         for request in std::mem::take(&mut self.outgoing) {
             if self.restored()
-                && matches!(&request.1, Command::Swarm(op) if matches!(**op,crate::application::swarm::Operation::Reconnect{..} | crate::application::swarm::Operation::Review{..}))
+                && matches!(&request.1, Command::Swarm(op) if matches!(**op,crate::application::swarm::Operation::Reconnect{..} | crate::application::swarm::Operation::InspectMail{..} | crate::application::swarm::Operation::Review{..}))
             {
                 immediate.push(request);
                 continue;

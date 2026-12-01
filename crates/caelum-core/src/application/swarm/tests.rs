@@ -2,6 +2,7 @@ use super::*;
 mod evidence;
 mod lifecycle;
 mod live;
+mod mail;
 mod messages;
 mod notebook;
 mod pool;

@@ -130,6 +130,49 @@ fn swarm(op: &crate::application::swarm::Operation, root: &str) -> bool {
     };
     let owns = |k: &SessionKey| k.scope.project == root && k.scope.provider == Provider::OpenCode;
     match op {
+        Operation::DeliverQuestions {
+            child,
+            attempt,
+            revision,
+            text,
+            ..
+        } => {
+            paths::assigned(root, child) == Some(crate::application::swarm::Role::Explore)
+                && *attempt > 0
+                && *revision > 0
+                && !text.is_empty()
+                && text.len() <= 16 * 1024
+        }
+        Operation::InspectMail {
+            child,
+            role,
+            message,
+            ..
+        } => {
+            if paths::assigned(root, child) != Some(*role) {
+                return false;
+            }
+            if let Some((attempt, rev)) = message
+                .strip_prefix(&format!("msg_{}_mail", child.id))
+                .and_then(|v| v.split_once('v'))
+            {
+                return *role == crate::application::swarm::Role::Explore
+                    && attempt.parse::<u32>().is_ok_and(|n| n > 0)
+                    && rev.parse::<u64>().is_ok_and(|n| n > 0);
+            }
+            let Some((run, _)) =
+                paths::worker_suffix(root, &child.scope.project).and_then(|s| s.split_once('/'))
+            else {
+                return false;
+            };
+            message
+                .strip_prefix(&format!("msg_swarm{run}h"))
+                .and_then(|v| v.split_once('w'))
+                .is_some_and(|(f, t)| {
+                    f.parse::<usize>().is_ok_and(|n| n < MAX_WORKERS)
+                        && child.id == format!("ses_swarm{run}w{t}")
+                })
+        }
         Operation::Evidence {
             child,
             role,

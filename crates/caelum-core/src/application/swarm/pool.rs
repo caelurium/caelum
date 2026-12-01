@@ -413,6 +413,8 @@ pub(super) fn verify(
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Handoff {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) followup: Option<(super::MailState, Arc<str>)>,
     pub from: usize,
     pub to: usize,
     pub text: Arc<str>,
@@ -447,6 +449,7 @@ impl Handoff {
         delivery: Delivery,
     ) -> Self {
         Self {
+            followup: None,
             from,
             to,
             text,

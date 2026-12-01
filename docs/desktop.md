@@ -198,6 +198,19 @@ Only #2 gets a live notification; its answer goes back to #1 before either needs
 to finish. Any explorer can read the notebook, and later explorers get it with
 their assignment. Notes do not release writers.
 
+An accepted worker becomes **Available**. A later question addressed to that
+explorer can wake it for a read-only follow-up in the same checkout. Use
+`NOTE #1.1 ASK ANY: Which caller sets the default?` to let one other available
+explorer claim the question. Up to six questions can share a turn. Public
+findings and incoming answers do not wake idle workers. Recovery takes priority
+for workers missing evidence.
+
+Follow-ups share the run’s concurrency limit. **Messages** shows which worker
+claimed a question, its linked answer, or whether no answer was confirmed.
+Pausing holds new turns. Reconnection looks up the original inbox message
+instead of resending it. A worker’s assignment report and accepted evidence
+stay in place throughout the exchange.
+
 When exploration settles, one explorer writes the **Explorer group report** for
 the orchestrator, including confirmed findings, disagreements and coverage gaps.
 This also works for explorer-only runs. If the reporter is unavailable, Caelum
@@ -225,7 +238,9 @@ posting times or receipts; a dash in the time column means the time is unknown.
 ![Swarm messages with a notebook exchange, assignment evidence and an unconfirmed handoff](design/previews/rune-dark-swarm-messages.png)
 
 A worker can address one finding per peer using `HANDOFF #4: file:line — finding`
-in its final report. Caelum delivers it to that worker's remote inbox.
+in its final report. Caelum delivers it to that worker's remote inbox for a
+follow-up once its assignment is accepted and a slot is free. Its reply appears
+on the handoff in **Messages**.
 **Changes** shows each runner's writer patches and flags overlapping paths
 between runners for integration. No merge is applied to the lead checkout.
 When the run settles, **Send findings to lead** asks for a summary in lead chat.

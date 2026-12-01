@@ -142,6 +142,9 @@ impl Workspace {
 
     fn end_swarm(&mut self, i: usize, reason: &str) {
         let run = self.sessions[i].run_mut();
+        let mail: Vec<_> = (0..run.workers.len())
+            .filter(|&slot| run.mailbox.get(slot).is_some())
+            .collect();
         run.stop_scheduling();
         run.record(None, reason);
         if run.group_needs_report() {
@@ -160,7 +163,7 @@ impl Workspace {
             }
             if s.working() {
                 self.cancel(child);
-            } else if !run.workers[slot].state.settled() {
+            } else if mail.contains(&slot) || !run.workers[slot].state.settled() {
                 if let Some(key) = s.key() {
                     self.stop_provider(child, key);
                 }

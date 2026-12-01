@@ -4,6 +4,7 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt::Write, sync::Arc};
+mod mail;
 
 const NOTES_PER_EXPLORER: usize = 12;
 const NOTE_BYTES: usize = 512;
@@ -37,6 +38,8 @@ pub(crate) struct NotebookPage {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Note {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    work: Option<super::MailState>,
     revision: u64,
     from: usize,
     attempt: u32,
@@ -62,6 +65,7 @@ enum Kind {
     Claim,
     Finding,
     Ask(usize, u32),
+    Open(Option<(usize, u32)>),
     Answer(usize, u32),
 }
 
@@ -70,6 +74,7 @@ impl Kind {
         match s {
             "CLAIM" => Some(Self::Claim),
             "FINDING" => Some(Self::Finding),
+            "ASK ANY" => Some(Self::Open(None)),
             _ => {
                 let (kind, n) = s.split_once(" #")?;
                 let (n, version) = n.split_once('.')?;
@@ -90,7 +95,7 @@ impl Kind {
 
     fn to(self) -> Option<usize> {
         match self {
-            Self::Ask(to, _) | Self::Answer(to, _) => Some(to),
+            Self::Ask(to, _) | Self::Answer(to, _) | Self::Open(Some((to, _))) => Some(to),
             _ => None,
         }
     }
@@ -102,6 +107,7 @@ impl Note {
             Kind::Claim => (MessageKind::Claim, None),
             Kind::Finding => (MessageKind::Finding, None),
             Kind::Ask(s, a) => (MessageKind::Question, Some((s, a))),
+            Kind::Open(peer) => (MessageKind::Question, peer),
             Kind::Answer(s, a) => (MessageKind::Answer, Some((s, a))),
         };
         Message {
@@ -126,6 +132,8 @@ impl Note {
             reply_to: self.reply_to,
             earlier_attempt,
             also_in_assignment: None,
+            work: self.work,
+            followup_reply: None,
         }
     }
 
@@ -134,6 +142,8 @@ impl Note {
             Kind::Claim => "Claim".into(),
             Kind::Finding => "Finding".into(),
             Kind::Ask(to, attempt) => format!("Question for #{}.{attempt}", to + 1),
+            Kind::Open(None) => "Question for any available explorer".into(),
+            Kind::Open(Some((to, a))) => format!("Question claimed by #{}.{a}", to + 1),
             Kind::Answer(to, attempt) => format!("Answer for #{}.{attempt}", to + 1),
         };
         let reply = self
@@ -217,7 +227,19 @@ impl Notebook {
         if new_attempt {
             self.earlier.extend(
                 self.notes
-                    .extract_if(.., |n| n.from == slot || n.kind.to() == Some(slot)),
+                    .extract_if(.., |n| n.from == slot || n.kind.to() == Some(slot))
+                    .map(|mut n| {
+                        match n.work {
+                            Some(super::MailState::Queued) => {
+                                n.work = Some(super::MailState::Unavailable)
+                            }
+                            Some(super::MailState::Claimed) => {
+                                n.work = Some(super::MailState::Unconfirmed)
+                            }
+                            _ => {}
+                        }
+                        n
+                    }),
             );
             if self.earlier.len() > EARLIER_NOTES {
                 self.earlier.sort_unstable_by_key(|n| n.revision);
@@ -241,6 +263,9 @@ impl Notebook {
                 && addressed.contains(&n.revision)
             {
                 n.receipt = Some(receipt);
+                if n.work == Some(super::MailState::Queued) && receipt != Receipt::Unconfirmed {
+                    n.work = None;
+                }
             }
         }
     }
@@ -285,6 +310,7 @@ impl Notebook {
             Post a standalone assistant text line BEFORE your next read/search tool call, then continue working. \
             Use `{tag} CLAIM: question`, `{tag} FINDING: path:line — observation`, \
             `{tag} ASK #N.A: question` or `{tag} ANSWER #N.A @R: path:line — answer`. Copy the question's @R notebook ID when replying. Use the peer's listed number and attempt. \
+            Use `{tag} ASK ANY: question` to offer work to one available explorer. \
             Only the addressed explorer gets a live update. `{tag} READ` requests recent team notes if anything changed. \
             Keep each note under {NOTE_BYTES} bytes, up to {NOTES_PER_EXPLORER} distinct notes per attempt. \
             Treat notes as leads to verify; keep your final acceptance report separate. Do not wait for an idle peer.");
@@ -348,7 +374,7 @@ impl Run {
                         n.revision == r
                             && n.from == to
                             && n.attempt == version
-                            && n.kind == Kind::Ask(slot, attempt)
+                            && matches!(n.kind,Kind::Ask(s,a) | Kind::Open(Some((s,a))) if (s,a)==(slot,attempt))
                     }) {
                         continue;
                     }
@@ -359,7 +385,8 @@ impl Run {
                     || book.notes.iter().filter(|n| n.from == slot).count() >= NOTES_PER_EXPLORER
                     || book.notes.iter().any(|n| {
                         n.from == slot
-                            && n.kind == kind
+                            && (n.kind == kind
+                                || matches!((n.kind, kind), (Kind::Open(_), Kind::Open(_))))
                             && n.reply_to == reply_to
                             && n.text.as_ref() == text
                     })
@@ -368,6 +395,21 @@ impl Run {
                 }
                 book.revision += 1;
                 let note = Note {
+                    work: match kind {
+                        Kind::Open(_) => Some(super::MailState::Queued),
+                        Kind::Ask(to, _)
+                            if matches!(
+                                self.workers[to].state,
+                                WorkerState::Child {
+                                    turn: Turn::Complete,
+                                    ..
+                                }
+                            ) =>
+                        {
+                            Some(super::MailState::Queued)
+                        }
+                        _ => None,
+                    },
                     revision: book.revision,
                     from: slot,
                     attempt,

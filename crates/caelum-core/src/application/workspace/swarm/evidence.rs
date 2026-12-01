@@ -57,6 +57,8 @@ impl Workspace {
             Some("Waiting for queued messages")
         } else if s.working() || s.submitting() || s.stopping() {
             Some("Waiting for worker")
+        } else if self.pending.values().any(|p|matches!(p,Pending::Swarm(r) if r.index==lead && r.id==run.id && matches!(&r.step,Step::Notebook(page) if page.slot==slot))) {
+            Some("Finishing notebook delivery")
         } else {
             None
         }
@@ -143,6 +145,7 @@ impl Workspace {
         let detail = w.evidence_detail().unwrap_or_default();
         let message = format!("{status}: {detail}");
         r.record(Some(slot), message);
+        r.queue_undelivered_questions(slot);
         self.dispatch_swarm(i);
         self.review_settled_swarm(i);
     }
@@ -152,9 +155,10 @@ impl Workspace {
             if !self.sessions[i].forgotten()
                 && self.sessions[i].swarm.run.as_ref().is_some_and(|r| {
                     matches!(r.phase, Phase::Ready { .. })
-                        && r.workers
-                            .iter()
-                            .any(|w| w.recovery() == Some(&Recovery::Queued))
+                        && (r.queued_mail()
+                            || r.workers
+                                .iter()
+                                .any(|w| w.recovery() == Some(&Recovery::Queued)))
                 })
             {
                 self.dispatch_swarm(i);
