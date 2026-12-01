@@ -1,11 +1,15 @@
 use super::*;
-use crate::{live::live, panels::Screen};
+use crate::{
+    live::live,
+    panels::Screen,
+    swarm::{self, Scene},
+};
 use caelum_core::application::swarm::Phase;
 
 #[test]
 fn swarm_launcher_captures_count_role_model_and_goal_without_editing_the_lead() {
     let mut rt = live_runtime();
-    rt.update(|s, _| crate::swarm::scene(s, false));
+    rt.update(|s, _| swarm::scene(s, Scene::Launcher));
     advance(&mut rt, 0.2);
     fill(&mut rt, "swarm-count", "7");
     fill(&mut rt, "swarm-writers", "2");
@@ -27,7 +31,7 @@ fn swarm_launcher_captures_count_role_model_and_goal_without_editing_the_lead() 
 #[test]
 fn swarm_worker_inspection_keeps_the_orchestrator_as_the_chat_recipient() {
     let mut rt = live_runtime_size((800.0, 620.0));
-    rt.update(|s, _| crate::swarm::scene(s, true));
+    rt.update(|s, _| swarm::scene(s, Scene::Board));
     advance(&mut rt, 0.2);
     click(&mut rt, "swarm-metric-Input");
     assert!(rt.find("swarm-open-1").is_none());
@@ -58,9 +62,69 @@ fn swarm_worker_inspection_keeps_the_orchestrator_as_the_chat_recipient() {
 }
 
 #[test]
+fn long_orchestrator_reports_scroll_to_the_last_line_without_displacing_chat() {
+    use std::sync::Arc;
+
+    let mut rt = live_runtime_size((800.0, 620.0));
+    rt.update(|s, _| {
+        swarm::scene(s, Scene::Board);
+        let l = crate::live::live_mut(s);
+        l.drafts[0].replace_text("Which change should land first?");
+        let run = Arc::make_mut(l.app.sessions[0].swarm.run.as_mut().unwrap());
+        run.explorer_confirmation = Some(format!(
+            "### Explorer findings\n\n{}\nVerify the migration last.",
+            "- Update the **settings loader** before migrating callers.\n".repeat(75)
+        ));
+        run.writer_confirmation = Some(" \n".into());
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "swarm-tab-Orchestrator");
+    assert!(rt.find("swarm-writer-review").is_none());
+    let transcript = element(&rt, "split-transcript-0").rect;
+    let composer = element(&rt, "composer-overlay").rect;
+    assert!(
+        transcript[1] + 80.0 < composer[1],
+        "{transcript:?} {composer:?}"
+    );
+
+    click(&mut rt, "swarm-writer-brief");
+    assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::SwarmReport));
+    let report_text = |rt: &Runtime<Workspace>, text: &str| {
+        rt.elements().into_iter().find(|e| {
+            !e.exiting && e.path.contains("swarm-report-scroll") && e.text.as_deref() == Some(text)
+        })
+    };
+    assert!(report_text(&rt, "Explorer findings").unwrap().visible[3] > 0.0);
+    assert_eq!(rt.scroll_at_bottom("swarm-report-scroll"), Some(false));
+    let (x, y) = rt.find("swarm-report-scroll").unwrap();
+    rt.wheel(x, y, -10000.0);
+    advance(&mut rt, 0.3);
+    assert_eq!(rt.scroll_at_bottom("swarm-report-scroll"), Some(true));
+    let last = report_text(&rt, "Verify the migration last.").unwrap();
+    assert!(last.visible[3] >= last.rect[3] - 1.0);
+
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(live(&rt.state).panels.overlay().is_none());
+    assert!(rt.find("swarm-orchestrator").is_some());
+    assert_eq!(
+        live(&rt.state).drafts[0].text,
+        "Which change should land first?"
+    );
+    rt.update(|s, _| {
+        let run = &mut crate::live::live_mut(s).app.sessions[0].swarm.run;
+        Arc::make_mut(run.as_mut().unwrap()).writer_confirmation =
+            Some("Both checks passed.".into());
+    });
+    advance(&mut rt, 0.1);
+    click(&mut rt, "swarm-writer-review");
+    assert!(report_text(&rt, "Both checks passed.").unwrap().visible[3] > 0.0);
+}
+
+#[test]
 fn bulk_model_selection_keeps_the_current_turn_and_unselected_workers_intact() {
     let mut rt = live_runtime();
-    rt.update(|s, _| crate::swarm::scene(s, true));
+    rt.update(|s, _| swarm::scene(s, Scene::Board));
     advance(&mut rt, 0.2);
     click(&mut rt, "swarm-select-0");
     click(&mut rt, "swarm-select-1");
@@ -87,7 +151,7 @@ fn swarm_launcher_suggests_and_provisions_runner_vms_without_dead_end() {
     use caelum_core::remote::{Inventory, Picker, Source};
     let mut rt = live_runtime();
     rt.update(|s, _| {
-        crate::swarm::scene(s, false);
+        swarm::scene(s, Scene::Launcher);
         let l = crate::live::live_mut(s);
         l.app.remote.saved.checkouts.clear();
         l.app.remote.inventory = Some(Inventory {
@@ -127,7 +191,7 @@ fn swarm_launcher_suggests_and_provisions_runner_vms_without_dead_end() {
 #[test]
 fn swarm_orchestrator_composer_submits_on_enter_and_inspect_steps_between_workers() {
     let mut rt = live_runtime_size((800.0, 620.0));
-    rt.update(|s, _| crate::swarm::scene(s, true));
+    rt.update(|s, _| swarm::scene(s, Scene::Board));
     advance(&mut rt, 0.2);
     click(&mut rt, "swarm-open-0");
     click(&mut rt, "swarm-inspect-next");
@@ -163,7 +227,7 @@ fn swarm_launcher_completes_boat_repository_discovery_without_clearing_picker() 
     };
     let mut rt = live_runtime();
     rt.update(|s, _| {
-        crate::swarm::scene(s, false);
+        swarm::scene(s, Scene::Launcher);
         let l = crate::live::live_mut(s);
         l.app.remote.saved.checkouts.clear();
         l.app.remote.inventory = Some(Inventory {
@@ -234,7 +298,7 @@ fn swarm_can_be_launched_from_sidebar_even_from_a_codex_session() {
 #[test]
 fn swarm_can_pause_resume_and_change_orchestrator_model() {
     let mut rt = live_runtime_size((900.0, 660.0));
-    rt.update(|s, _| crate::swarm::scene(s, true));
+    rt.update(|s, _| swarm::scene(s, Scene::Board));
     advance(&mut rt, 0.2);
     click(&mut rt, "swarm-pause");
     assert!(matches!(

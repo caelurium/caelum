@@ -4,12 +4,15 @@ mod form;
 mod handoffs;
 mod inspect;
 mod pool;
+mod reports;
 mod review;
 mod roster;
 mod scene;
 
 pub(crate) use board::summary;
 pub(crate) use pool::catalogue;
+pub(crate) use reports::Report;
+pub(crate) use scene::Scene;
 pub(crate) use scene::scene;
 
 use crate::{

@@ -14,6 +14,7 @@ pub(super) enum Overlay {
     Image(crate::media::Preview),
     Palette(Box<crate::palette::State>),
     RemoveVm(Removal),
+    SwarmReport(crate::swarm::Report),
     VmStats(crate::remote::Inspection),
 }
 
@@ -75,6 +76,7 @@ impl Overlay {
             Self::CreateWorktree(_) => Screen::CreateWorktree,
             Self::Palette(_) => Screen::Palette,
             Self::RemoveVm(_) => Screen::RemoveVm,
+            Self::SwarmReport(_) => Screen::SwarmReport,
             Self::VmStats(_) => Screen::VmStats,
         }
     }
@@ -111,6 +113,10 @@ impl Panels {
 
     pub(crate) fn take_attachment_restore(&mut self) -> Option<crate::composer::Restore> {
         self.attachment_restore.take()
+    }
+
+    pub(crate) fn open_swarm_report(&mut self, report: crate::swarm::Report) {
+        self.overlay = Some(Overlay::SwarmReport(report));
     }
 
     pub(crate) fn open_image(
@@ -247,6 +253,12 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
             "Live output from this session.",
             crate::shells::panel(s, k),
         ),
+        Screen::SwarmReport => {
+            let Some(Overlay::SwarmReport(report)) = &live(s).panels.overlay else {
+                return;
+            };
+            report.reader(k)
+        }
         Screen::Runner => (
             "Run checkout command",
             "Run a command in this checkout and attach its output to your prompt.",
@@ -378,6 +390,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         }
         Screen::Rename => (460.0, 155.0),
         Screen::Stats => (720.0, 620.0),
+        Screen::SwarmReport => (760.0, 560.0),
         Screen::Image => (760.0, 480.0),
         Screen::Attachment => (
             760.0,
@@ -404,29 +417,29 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     } else {
         dialog.description(description)
     };
+    let padding = if screen == Screen::Attachment {
+        16.0
+    } else {
+        24.0
+    };
+    let body = col()
+        .w_full()
+        .min_h(0.0)
+        .px(padding)
+        .pb(padding)
+        .child(body);
+    let body = if screen == Screen::SwarmReport {
+        body.max_h(height.min(available))
+    } else {
+        body.h(height.min(available))
+    };
     dialog
         .open(true)
         .click_outside(false)
         .width(width)
         .fit()
         .on_close(close)
-        .child(
-            col()
-                .w_full()
-                .h(height.min(available))
-                .min_h(0.0)
-                .px(if screen == Screen::Attachment {
-                    16.0
-                } else {
-                    24.0
-                })
-                .pb(if screen == Screen::Attachment {
-                    16.0
-                } else {
-                    24.0
-                })
-                .child(body),
-        )
+        .child(body)
         .build(k, layers);
     layers.extend(menus);
 }

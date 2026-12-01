@@ -1,12 +1,16 @@
 //! Native preview registrations, shared by the app and interaction harness.
 use super::scene;
+use crate::swarm::{self, Scene as SwarmScene};
 use crate::{Workspace, panels};
 
 type Scene = (&'static str, fn(&mut Workspace));
 
 pub(crate) const SCENES: &[Scene] = &[
-    ("swarm-board", |s| crate::swarm::scene(s, true)),
-    ("swarm-launch", |s| crate::swarm::scene(s, false)),
+    ("swarm-board", |s| swarm::scene(s, SwarmScene::Board)),
+    ("swarm-launch", |s| swarm::scene(s, SwarmScene::Launcher)),
+    ("swarm-orchestrator", |s| {
+        swarm::scene(s, SwarmScene::Orchestrator)
+    }),
     ("native-connected", |s| {
         crate::remote::scene(s, "native-connected")
     }),

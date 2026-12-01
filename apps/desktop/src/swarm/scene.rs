@@ -1,6 +1,6 @@
 use super::{Workspace, live_mut, open};
 use caelum_core::application::{
-    Provider, Scope, SessionKey,
+    Entry, EntryKind, Provider, Scope, SessionKey,
     presentation::now,
     swarm::{Activity, Model, Phase, Role, Run, Setup, Turn, Worker, WorkerState},
 };
@@ -8,7 +8,28 @@ use caelum_protocol::{QuestionPrompt, SessionOrigin};
 use serde_json::json;
 use std::sync::Arc;
 
-pub(crate) fn scene(s: &mut Workspace, board: bool) {
+const WRITER_BRIEF: &str = "\
+### Update the settings loader first
+
+The CLI and desktop read the same workspace setting. Make the shared loader the source of truth before changing either caller.
+
+- Prefer `workspace.profile` when both keys exist.
+- Keep `profile` as a fallback for older checkouts.
+
+### Migrate the callers
+
+**Desktop:** read the active profile from the shared loader and keep the current selection on refresh.
+
+**CLI:** preserve the `--profile` override. Cover both an explicit flag and a workspace default in the migration tests.";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scene {
+    Launcher,
+    Board,
+    Orchestrator,
+}
+
+pub(crate) fn scene(s: &mut Workspace, scene: Scene) {
     let l = live_mut(s);
     let lead = 0;
     l.app.sessions[lead].scope.provider = Provider::OpenCode;
@@ -53,7 +74,8 @@ pub(crate) fn scene(s: &mut Workspace, board: bool) {
         writer_model: writer.clone(),
         ..Default::default()
     };
-    if board {
+    if scene != Scene::Launcher {
+        let finished = scene == Scene::Orchestrator;
         let topics = [
             "Config loader",
             "CLI flags",
@@ -91,7 +113,7 @@ pub(crate) fn scene(s: &mut Workspace, board: bool) {
             };
             let title = format!("{} {}", areas[n / 10], topics[n % 10].to_lowercase());
             let brief = details[n % details.len()].to_owned();
-            let state = if n >= 43 {
+            let state = if n >= 43 && !finished {
                 WorkerState::Queued
             } else {
                 let key = SessionKey {
@@ -119,13 +141,13 @@ pub(crate) fn scene(s: &mut Workspace, board: bool) {
                 session.title = title.clone();
                 session.options.model = model.id.clone();
                 session.options.effort = model.effort.clone();
-                let turn = if n % 4 == 1 {
+                let turn = if finished || n % 4 == 1 {
                     Turn::Complete
                 } else {
                     Turn::Running
                 };
                 session.conversation.set_working(turn == Turn::Running);
-                if n == 0 || n == 8 {
+                if !finished && (n == 0 || n == 8) {
                     questions.push(QuestionPrompt{provider:"opencode".into(),project_path:key.scope.project.clone(),session_id:key.id.clone(),request_id:format!("swarm-question-{n}"),title:"Keep the legacy settings key as a fallback?".into(),fields:vec![json!({"key":"fallback","type":"boolean","title":"Keep legacy fallback","required":true})]});
                 }
                 activity.push(Activity {
@@ -169,9 +191,17 @@ pub(crate) fn scene(s: &mut Workspace, board: bool) {
             },
             workers,
             activity,
-            explorer_confirmation: None,
-            writer_confirmation: None,
+            explorer_confirmation: finished.then(|| WRITER_BRIEF.into()),
+            writer_confirmation: finished.then(|| {
+                "Both callers now use the shared loader. **One decision remains:** when to retire the legacy `profile` key.".into()
+            }),
         }));
+        if finished {
+            l.app.sessions[lead].conversation.entries.extend([
+                Entry::new("question".into(), EntryKind::User, "What still needs a decision?".into(), true),
+                Entry::new("answer".into(), EntryKind::Assistant, "When to retire the old `profile` key. The writers kept it as a fallback so existing checkouts still work.".into(), true),
+            ]);
+        }
     }
     l.app.select(lead);
     l.sync_editors();
@@ -182,4 +212,7 @@ pub(crate) fn scene(s: &mut Workspace, board: bool) {
     ui.writers.replace_text("18");
     ui.setup = setup;
     ui.advanced = true;
+    if scene == Scene::Orchestrator {
+        ui.show_orchestrator();
+    }
 }

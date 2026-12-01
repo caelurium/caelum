@@ -171,9 +171,16 @@ levels. The lead keeps its own model.
 
 Open the lead’s **Swarm** board from chat, the sidebar or Overview. Click a
 status to filter, search assignments or worktrees, or open a worker to read its
-conversation, answer a scoped question or stop its turn. **Send to orchestrator**
-always addresses the original lead, including while inspecting a worker.
-**Back to board** returns to the previous tab. Select worker numbers to set a model for their **next** turn.
+conversation, answer a scoped question or stop its turn. The board composer
+addresses the lead, including while inspecting a worker. Replies appear in the
+**Orchestrator** tab. Select worker numbers to set a model for their **next** turn.
+
+The **Orchestrator** tab also collects two automatic reports. **Brief for writers**
+explains which explorer findings the lead wants writers to act on. **Review of
+writer changes** summarizes the writers’ results and any remaining work.
+Open either in the [report reader](design/previews/rune-dark-swarm-writer-brief-small.png)
+to scroll the full text; press Escape to return to chat.
+
 **Activity** records assignments and outcomes; **Handoffs** shows the source,
 destination, finding and delivery status.
 A worker can address one finding per peer using `HANDOFF #4: file:line — finding`
