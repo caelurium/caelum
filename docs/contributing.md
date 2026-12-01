@@ -68,6 +68,16 @@ Caelum, run `nix develop -c cargo test -p caelum-core live_boat_runner_provision
 This uses a temporary installation and service registration on the selected VM
 and checks checksum rejection and reopening without submitting a prompt.
 
+`nix develop -c python3 scripts/dev/smoke_runner_swarm.py` exercises a real
+OpenCode 2.4.2 service behind loopback OpenSSH with fixture models. It drops
+SSH while a reader is active and a writer needs permission, then checks the
+recovered permission, worker reports and combined diff.
+
+To run the reader/writer check on a real VM, set the three `CAELUM_TEST_BOAT_*`
+checkout variables above and `CAELUM_TEST_BOAT_MODEL` to a model available on
+that VM. Run `nix develop -c cargo test -p caelum-core live_boat_runner_swarm -- --ignored`.
+This submits model turns and leaves the two VM worktrees available for review.
+
 Build the signed macOS Dev bundle with:
 
 ```sh

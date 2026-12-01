@@ -80,7 +80,7 @@ pub(crate) fn path(el: El, project: String, path: String, directory: bool, origi
                 }
                 "relative" => tx.copy(path),
                 "full" => tx.copy(
-                    std::path::Path::new(live(s).app.checkout_directory(&project))
+                    std::path::Path::new(live(s).app.checkout_directory(&project).as_ref())
                         .join(path)
                         .to_string_lossy(),
                 ),

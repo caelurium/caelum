@@ -68,8 +68,22 @@ the service again without downloading a compatible installation.
 If setup reports an incompatible live service, finish any active turns and
 stop that service on the VM, then choose **Refresh checkout**. This retries
 on the same machine. A ready runner confirms API compatibility; provider
-credentials and model access are configured on the VM. Desktop dispatch of
-swarm assignments is tracked in [#407](https://github.com/caelurium/caelum/issues/407).
+credentials and model access are configured on the VM.
+
+When the checkout says **OpenCode runner ready**, click **Open OpenCode session**.
+Choose a model configured on the VM for the lead, then click **Start swarm**.
+Set the workers, writers and role-specific models in the launcher. One VM
+hosts the whole run: readers share one checkout at the lead's starting commit,
+and each writer has a separate Git worktree on that VM. **Changes** reads the
+combined diff over SSH. The lead checkout and laptop do not receive the edits.
+
+![Ready Boat runner with the Open OpenCode session action](design/previews/rune-dark-remote-runner-small.png)
+
+You can disconnect while the VM is running and return to the same board;
+Caelum reconciles the existing children, their reports and pending input.
+Undispatched work stays paused. **Stop swarm** interrupts workers, while
+**Stop machine** stops the VM. While Caelum is connected, active worker turns
+renew the checkout's auto-stop timer; detaching does not extend it.
 
 ## Open a VM session
 

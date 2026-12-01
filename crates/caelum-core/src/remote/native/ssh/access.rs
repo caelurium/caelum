@@ -56,13 +56,31 @@ pub(crate) struct Access {
     forwards: tokio::sync::mpsc::Sender<ForwardMsg>,
     pub(crate) root: String,
     pub(crate) io: Handle,
-    pub(crate) metadata: Option<Metadata>,
+    pub(crate) metadata: Option<std::sync::Arc<Metadata>>,
     pub(crate) codex_used: std::sync::atomic::AtomicBool,
+    pub(crate) opencode_used: std::sync::atomic::AtomicBool,
+    pub(crate) runner: bool,
     pub(crate) live: std::sync::Arc<std::sync::atomic::AtomicBool>,
     shutdown: tokio::sync::watch::Sender<bool>,
 }
 
 impl Access {
+    pub(in crate::remote::native) fn worker_files(&self, path: &str) -> Result<Self, String> {
+        self.verify_runner_path(path)?;
+        Ok(Self {
+            socket: self.socket.clone(),
+            host: self.host.clone(),
+            forwards: self.forwards.clone(),
+            root: path.into(),
+            io: self.io.clone(),
+            metadata: self.metadata.clone(),
+            codex_used: Default::default(),
+            opencode_used: Default::default(),
+            runner: true,
+            live: self.live.clone(),
+            shutdown: self.shutdown.clone(),
+        })
+    }
     pub(crate) fn side_codex(&self, root: &str) -> Result<std::process::Command, String> {
         if root != self.root || !self.live.load(std::sync::atomic::Ordering::Acquire) {
             return Err("The side question belongs to a disconnected VM checkout.".into());
@@ -96,6 +114,8 @@ impl Access {
             io,
             metadata: None,
             codex_used: Default::default(),
+            opencode_used: Default::default(),
+            runner: false,
             live,
             shutdown,
         }

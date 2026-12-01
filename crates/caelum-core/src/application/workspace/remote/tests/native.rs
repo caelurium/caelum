@@ -4,6 +4,47 @@ use crate::remote::native::{project_key, Binding};
 use caelum_protocol::{ApprovalDecision, ApprovalPrompt, QuestionPrompt};
 
 #[test]
+fn runner_question_snapshot_replaces_only_its_own_lead_and_workers() {
+    let mut app = Workspace::default();
+    let run = "1234567890abcdef1234567890abcdef";
+    let prompt = |project: String, provider: &str| QuestionPrompt {
+        project_path: project,
+        provider: provider.into(),
+        session_id: "ses_same".into(),
+        request_id: "frm_same".into(),
+        title: "Choose".into(),
+        fields: vec![],
+    };
+    let first = project_key("a/opencode");
+    let second = project_key("b/opencode");
+    app.questions = vec![
+        prompt("/vm/project".into(), "opencode"),
+        prompt(project_key("a"), "codex"),
+        prompt(format!("{first}/{run}/explore"), "opencode"),
+        prompt(format!("{second}/{run}/explore"), "opencode"),
+    ];
+    let worker = format!("{first}/{run}/worker-02");
+    let mut event = Event::Questions(vec![prompt(worker.clone(), "opencode")]);
+    app.merge_broker_event(Some(&first), &mut event);
+    app.apply(event);
+    let owners: std::collections::BTreeSet<_> = app
+        .questions
+        .iter()
+        .map(|q| q.project_path.clone())
+        .collect();
+    assert_eq!(
+        owners,
+        [
+            "/vm/project".into(),
+            project_key("a"),
+            format!("{second}/{run}/explore"),
+            worker
+        ]
+        .into()
+    );
+}
+
+#[test]
 fn colliding_machine_paths_and_session_ids_keep_independent_editors_brokers_and_commands() {
     let mut app = Workspace::default();
     let path = "/workspace/checkout";

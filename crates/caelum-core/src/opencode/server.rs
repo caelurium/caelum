@@ -139,6 +139,12 @@ impl ServerSlot {
 
 impl OpenCodeProvider {
     pub(super) fn server(&self, project: &Project) -> Result<Arc<OpenCodeServer>, OpenCodeError> {
+        if let Some(vm) = &self.inner.remote {
+            if project.path() != Path::new(&vm.root) {
+                let lead = self.server(&Project::vm_path(Path::new(&vm.root)))?;
+                return self.swarm_connection(&lead, project);
+            }
+        }
         let slot = self.server_slot(project)?;
         slot.connect(&self.inner.processes, |alive| self.connect(project, alive))
     }
@@ -163,6 +169,7 @@ impl OpenCodeProvider {
         self.server_slot(project)?
             .connect(&self.inner.processes, |alive| {
                 let server = Arc::new(OpenCodeServer {
+                    attachment: lead.attachment.clone(),
                     process_id: None,
                     base_url: lead.base_url.clone(),
                     password: lead.password.clone(),
@@ -174,7 +181,7 @@ impl OpenCodeProvider {
                     swarm_routes: Arc::clone(&lead.swarm_routes),
                 });
                 lead.swarm_routes.insert(project.path(), &server);
-                let _ = sync_questions(&server, &self.inner.questions, project.path());
+                self.sync_input(&server, project)?;
                 if !lead.alive.load(Ordering::Acquire) {
                     return Err(OpenCodeError::Closed);
                 }
@@ -190,6 +197,17 @@ impl OpenCodeProvider {
         let _trace = crate::diagnostics::next("connection", "checkout", 0).map(|mark| mark.span());
         if !alive.load(Ordering::Acquire) {
             return Err(OpenCodeError::Closed);
+        }
+        if let Some(vm) = &self.inner.remote {
+            let (port, password) = vm.opencode_endpoint().map_err(OpenCodeError::Protocol)?;
+            let mut server =
+                OpenCodeServer::new(None, format!("http://127.0.0.1:{port}"), Some(password))?;
+            server.attachment = Some(vm.live.clone());
+            server.alive = alive;
+            let server = Arc::new(server);
+            self.listen(&server, project)?;
+            vm.opencode_used.store(true, Ordering::Release);
+            return Ok(server);
         }
         if let Some(mut server) = self
             .inner
@@ -317,12 +335,24 @@ impl OpenCodeProvider {
                 Arc::clone(&self.inner.subscribers),
             )
         };
+        let result = result.and_then(|()| self.sync_input(server, project));
         if result.is_err() {
             server.close(&self.inner.processes);
-        } else {
-            let _ = sync_questions(server, &self.inner.questions, project.path());
         }
         result
+    }
+
+    fn sync_input(
+        &self,
+        server: &Arc<OpenCodeServer>,
+        project: &Project,
+    ) -> Result<(), OpenCodeError> {
+        let forms = sync_questions(server, &self.inner.questions, project.path());
+        if project.is_remote() {
+            forms?;
+            self.recover_runner_permissions(server, project)?;
+        }
+        Ok(())
     }
 }
 
@@ -334,10 +364,12 @@ impl OpenCodeServer {
     ) -> Result<Self, OpenCodeError> {
         let builder = || {
             Client::builder()
+                .no_proxy()
                 .connect_timeout(Duration::from_secs(1))
                 .redirect(reqwest::redirect::Policy::none())
         };
         Ok(Self {
+            attachment: None,
             swarm_routes: Default::default(),
             process_id,
             base_url,
@@ -379,6 +411,11 @@ impl OpenCodeServer {
         query: &[(&str, String)],
         body: Option<Value>,
     ) -> Result<Value, OpenCodeError> {
+        if self.attachment.as_ref().is_some_and(|live| {
+            !live.load(Ordering::Acquire) || !self.alive.load(Ordering::Acquire)
+        }) {
+            return Err(OpenCodeError::Closed);
+        }
         let trace = crate::diagnostics::http(&method, path);
         let url = api_url(&self.base_url, path, query)?;
         let mut request = self.authenticate(self.client.request(method, url));

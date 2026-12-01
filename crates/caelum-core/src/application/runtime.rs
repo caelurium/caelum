@@ -36,7 +36,7 @@ pub use messages::Reply;
 pub struct ProviderRuntime {
     side_output: crate::side_questions::Output,
     pub(super) usage: crate::telemetry::Store,
-    vm: Option<Arc<crate::remote::native::Access>>,
+    pub(super) vm: Option<Arc<crate::remote::native::Access>>,
     pub codex: CodexProvider,
     pub opencode: OpenCodeProvider,
     pub antigravity: AntigravityProvider,
@@ -129,18 +129,17 @@ impl ProviderRuntime {
             }
         }
         let result = match command {
-            Command::SwarmAssignment(key, text, role) => {
-                let checkpoint = (*role == super::swarm::Role::Write)
+            Command::SwarmAssignment(key, text, role, parent) => {
+                let checkpoint = (self.vm.is_none() && *role == super::swarm::Role::Write)
                     .then(|| {
                         crate::checkpoints::capture(&key.scope.project, text)
                             .ok()
                             .flatten()
                     })
                     .flatten();
-                let id = format!("msg_{}_assignment", key.id);
-                if let Err(e) =
-                    self.opencode
-                        .send_prompt_with_id(&key.scope.project, &key.id, text, Some(&id))
+                if let Err(e) = self
+                    .opencode
+                    .send_swarm_assignment(key, parent, *role, text)
                 {
                     if let Some(cp) = checkpoint {
                         crate::checkpoints::prune_ref(&key.scope.project, &cp.ref_name);
@@ -632,7 +631,7 @@ impl Runtime {
                 .chain(update.map(Event::Branch))
                 .collect()
         });
-        if local {
+        {
             let branches = providers.branches.clone();
             runtime.forward(providers.opencode.subscribe(), move |event| {
                 let update = branches.opencode_event(&event);
@@ -640,6 +639,8 @@ impl Runtime {
                     .chain(update.map(Event::Branch))
                     .collect()
             });
+        }
+        if local {
             let branches = providers.branches.clone();
             runtime.forward(providers.antigravity.subscribe(), move |event| {
                 let update = branches.antigravity_event(&event);

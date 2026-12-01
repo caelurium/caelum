@@ -3,6 +3,27 @@ use crate::live::{live, live_mut};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
+fn runner_session_and_next_draft_use_the_remote_opencode_lane() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| crate::remote::scene(s, "remote-runner"));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "open-runner-lead");
+    let i = live(&rt.state).app.selected.unwrap();
+    rt.update(|s, _| live_mut(s).app.sessions[i].remote_id = Some("ses_example".into()));
+    click(&mut rt, "new-session");
+    let app = &live(&rt.state).app;
+    let next = app.selected.unwrap();
+    assert_ne!(i, next);
+    assert_eq!(app.sessions[next].scope, app.sessions[i].scope);
+    assert_eq!(
+        app.sessions[next].scope.project,
+        "boat://checkout/checkout-example/opencode"
+    );
+    assert_eq!(app.sessions[next].scope.provider, Provider::OpenCode);
+    assert!(app.can_start_swarm(next));
+}
+
+#[test]
 fn save_as_default_on_a_vm_keeps_its_model_effort_and_favorites_off_the_laptop_and_other_vms() {
     use caelum_core::application::Options;
     let mut rt = design_runtime("", (800., 620.));

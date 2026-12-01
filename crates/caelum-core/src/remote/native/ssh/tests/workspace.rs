@@ -120,6 +120,7 @@ fn attach() -> (Desktop, PathBuf) {
     let mut attempts = 0;
     let client = Client::with_tunnel(
         root.clone(),
+        false,
         move || {
             let _ = wake.send(());
         },

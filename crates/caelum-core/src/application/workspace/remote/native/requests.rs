@@ -26,11 +26,14 @@ impl Workspace {
     /// History and the new broker snapshots decide what actually happened on the VM.
     #[must_use = "deliver the retired request completions before applying reconnect events"]
     pub fn native_connection_lost(&mut self, project: &str) -> Vec<Event> {
-        for session in self
-            .sessions
-            .iter_mut()
-            .filter(|s| s.scope.project == project)
-        {
+        let owns = |p: &str| {
+            crate::remote::native::lane(project)
+                .is_some_and(|l| Some(l) == crate::remote::native::lane(p))
+        };
+        for session in self.sessions.iter_mut().filter(|s| owns(&s.scope.project)) {
+            if let Some(run) = session.swarm.run.as_mut() {
+                std::sync::Arc::make_mut(run).restore();
+            }
             session.revision += 1;
             session.queue_paused = true;
             session.usage = Default::default();
@@ -38,17 +41,16 @@ impl Workspace {
             session.disconnected = session.remote_id.is_some();
             session.conversation.set_working(false);
         }
-        self.deferred_lists
-            .retain(|scope, _| scope.project != project);
+        self.deferred_lists.retain(|scope, _| !owns(&scope.project));
         self.detail_queue
-            .retain(|i| self.sessions[*i].scope.project != project);
-        self.dirty_checkouts.remove(project);
-        self.refresh_after.retain(|_, t| t.project() != project);
+            .retain(|i| !owns(&self.sessions[*i].scope.project));
+        self.dirty_checkouts.retain(|p| !owns(p));
+        self.refresh_after.retain(|_, t| !owns(t.project()));
         let ids: BTreeSet<_> = self
             .remote
             .native_requests
             .iter()
-            .filter_map(|(&id, owner)| (owner == project).then_some(id))
+            .filter_map(|(&id, owner)| owns(owner).then_some(id))
             .collect();
         if ids.is_empty() {
             return Vec::new();

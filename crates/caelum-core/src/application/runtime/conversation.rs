@@ -9,8 +9,14 @@ impl ProviderRuntime {
         options: &Options,
     ) -> Result<Reply, String> {
         let excerpt = crate::application::split_context(prompt).0;
-        let checkpoint = crate::checkpoints::capture(&key.scope.project, excerpt)
-            .ok()
+        let checkpoint = self
+            .vm
+            .is_none()
+            .then(|| {
+                crate::checkpoints::capture(&key.scope.project, excerpt)
+                    .ok()
+                    .flatten()
+            })
             .flatten();
         let sent = match key.scope.provider {
             Provider::Codex => self

@@ -187,7 +187,7 @@ impl Live {
                 .set_overlay(Some(crate::panels::Screen::Launcher));
             return;
         };
-        if let Some(id) = caelum_core::remote::native::checkout_id(&project) {
+        if let Some(id) = caelum_core::remote::native::lane(&project) {
             crate::remote::native::open(self, id, caelum_core::remote::native::SessionIntent::New);
             return;
         }

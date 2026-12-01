@@ -394,7 +394,17 @@ impl Workspace {
                     }
                 }
                 let turn = match method {
-                    "session.execution.started" => Some(Turn::Running),
+                    "session.step.started" => Some(Turn::Running),
+                    "session.inbox.delivered"
+                        if data["inboxID"].as_str().is_some_and(|msg| {
+                            session
+                                .remote_id
+                                .as_ref()
+                                .is_some_and(|id| msg == format!("msg_{id}_assignment"))
+                        }) =>
+                    {
+                        Some(Turn::Running)
+                    }
                     "session.execution.succeeded" => Some(Turn::Complete),
                     "session.execution.interrupted" => Some(Turn::Interrupted),
                     "session.execution.failed" => Some(Turn::Failed(
