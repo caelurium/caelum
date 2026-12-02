@@ -263,8 +263,15 @@ fn subagent_drawer_filters_searches_stops_and_opens_children() {
     let families = spec().families;
     let _fonts = rune::text::with_families(families.0, families.1);
     let mut rt = fixture((900.0, 680.0), "running");
-    assert!(rt.find("subagents-trigger").is_some());
-    click(&mut rt, "subagents-trigger");
+    assert!(rt.find("subagents-composer-strip").is_some());
+    click(&mut rt, "subagents-composer-toggle");
+    assert!(
+        live::live(&rt.state)
+            .subagents
+            .composer_expanded
+            .contains(&0)
+    );
+    click(&mut rt, "subagents-composer-inspect");
     assert_eq!(
         live::live(&rt.state).panels.overlay(),
         Some(crate::panels::Screen::Subagents)

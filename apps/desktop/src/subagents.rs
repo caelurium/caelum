@@ -1,7 +1,9 @@
 //! Named, session-linked tasks using the transcript's existing disclosure state.
 mod drawer;
+mod strip;
 
-pub use drawer::{State, batch_view, panel, trigger};
+pub use drawer::{State, panel};
+pub use strip::{batch_view, composer_expanded, composer_strip};
 
 use crate::{
     Workspace,
