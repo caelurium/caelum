@@ -68,6 +68,7 @@ pub enum Screen {
     Worktrees,
     CreateWorktree,
     Shells,
+    Subagents,
     Runner,
     Review,
     Remote,

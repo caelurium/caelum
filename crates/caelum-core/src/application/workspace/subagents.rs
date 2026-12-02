@@ -19,6 +19,62 @@ impl Workspace {
         Some(index)
     }
 
+    /// Interrupt a running child subagent without switching away from the parent session.
+    pub fn stop_subagent(&mut self, parent: usize, entry_id: &str) -> bool {
+        let Some(index) = self.resolve_subagent(parent, entry_id) else {
+            return false;
+        };
+        let Some(key) = self.sessions[index].key() else {
+            return false;
+        };
+        self.request(
+            crate::application::Command::Cancel(key),
+            super::Pending::Cancel(index),
+        );
+        true
+    }
+
+    pub fn subagent_session(&self, parent: usize, child_id: &str) -> Option<usize> {
+        let owner = self.sessions.get(parent)?;
+        self.sessions.iter().position(|s| {
+            !s.forgotten()
+                && !s.archived()
+                && s.scope == owner.scope
+                && s.remote_id.as_deref() == Some(child_id)
+        })
+    }
+
+    pub fn subagent_needs_input(&self, parent: usize, child_id: &str) -> bool {
+        let Some(owner) = self.sessions.get(parent) else {
+            return false;
+        };
+        let provider = owner.scope.provider.as_str();
+        self.approvals.iter().any(|p| {
+            p.provider == provider
+                && p.project_path == owner.scope.project
+                && p.session_id.as_deref() == Some(child_id)
+        }) || self.questions.iter().any(|p| {
+            p.provider == provider
+                && p.project_path == owner.scope.project
+                && p.session_id == child_id
+        })
+    }
+
+    pub fn subagent_input_count(&self, parent: usize) -> usize {
+        let Some(owner) = self.sessions.get(parent) else {
+            return 0;
+        };
+        owner
+            .conversation
+            .entries
+            .iter()
+            .filter_map(crate::application::subagents::child_id)
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .filter(|id| self.subagent_needs_input(parent, id))
+            .count()
+    }
+
     fn resolve_subagent(&mut self, parent: usize, entry_id: &str) -> Option<usize> {
         let owner = self.sessions.get(parent)?;
         if owner.forgotten() {

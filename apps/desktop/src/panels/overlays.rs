@@ -54,6 +54,7 @@ standard_overlays!(
     Settings,
     Shells,
     Stats,
+    Subagents,
     Timeline,
     Usage,
     VmHandoff,
@@ -247,6 +248,11 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
             "Live output from this session.",
             crate::shells::panel(s, k),
         ),
+        Screen::Subagents => (
+            "Subagents",
+            "Inspect, filter, and control subagents spawned by this session.",
+            crate::subagents::panel(s, k),
+        ),
         Screen::Runner => (
             "Run checkout command",
             "Run a command in this checkout and attach its output to your prompt.",
@@ -365,6 +371,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         Screen::CreateWorktree => (500.0, 330.0),
         Screen::CreateVm | Screen::RemotePicker => (556.0, crate::remote::create_height(s)),
         Screen::Timeline => (620.0, 480.0),
+        Screen::Subagents => (680.0, 520.0),
         Screen::Checkpoints => (760.0, 520.0),
         Screen::Sessions | Screen::Fork => (580.0, 420.0),
         Screen::VmThreads => {

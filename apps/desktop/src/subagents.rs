@@ -1,4 +1,8 @@
 //! Named, session-linked tasks using the transcript's existing disclosure state.
+mod drawer;
+
+pub use drawer::{State, panel, trigger};
+
 use crate::{
     Workspace,
     live::{live, live_mut},

@@ -257,3 +257,44 @@ fn failed_results_and_long_text_stay_readable_and_bounded_in_compact_layouts() {
     click(&mut rt, "subagent-Result-0-opencode-tool-explore-copy");
     assert_eq!(clipboard.text().unwrap().as_str(), output);
 }
+
+#[test]
+fn subagent_drawer_filters_searches_stops_and_opens_children() {
+    let families = spec().families;
+    let _fonts = rune::text::with_families(families.0, families.1);
+    let mut rt = fixture((900.0, 680.0), "running");
+    assert!(rt.find("subagents-trigger").is_some());
+    click(&mut rt, "subagents-trigger");
+    assert_eq!(
+        live::live(&rt.state).panels.overlay(),
+        Some(crate::panels::Screen::Subagents)
+    );
+    assert!(
+        rt.find("subagent-drawer-row-opencode-tool-explore")
+            .is_some()
+    );
+    rt.update(|s, _| {
+        let _ = s.live.as_mut().unwrap().app.commands();
+    });
+    click(&mut rt, "subagent-drawer-stop-opencode-tool-explore");
+    let commands = rt.state.live.as_mut().unwrap().app.commands();
+    assert!(commands.iter().any(|(_, cmd)| matches!(
+        cmd,
+        Command::Cancel(key) if key.id == "ses_explore"
+    )));
+    click(&mut rt, "subagent-filter-completed");
+    assert!(
+        rt.find("subagent-drawer-row-opencode-tool-explore")
+            .is_none()
+    );
+    click(&mut rt, "subagent-filter-all");
+    fill(&mut rt, "subagent-search", "no-match-xyz");
+    assert!(
+        rt.find("subagent-drawer-row-opencode-tool-explore")
+            .is_none()
+    );
+    fill(&mut rt, "subagent-search", "");
+    click(&mut rt, "subagent-drawer-open-opencode-tool-explore");
+    assert!(live::live(&rt.state).panels.overlay().is_none());
+    assert_ne!(live::live(&rt.state).app.selected, Some(0));
+}
