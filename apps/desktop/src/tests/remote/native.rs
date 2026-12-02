@@ -144,6 +144,7 @@ fn first_send_keeps_its_vm_and_options_when_the_user_switches_back_to_a_boat_cha
                 title: "Native session".into(),
                 updated_at: None,
                 working: false,
+                parent_id: None,
                 options: options.clone(),
             })),
         ))

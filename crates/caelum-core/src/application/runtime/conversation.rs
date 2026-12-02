@@ -230,6 +230,7 @@ impl ProviderRuntime {
             updated_at,
             options,
             working: false,
+            parent_id: None,
         })
     }
 }

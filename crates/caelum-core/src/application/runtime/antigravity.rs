@@ -36,6 +36,7 @@ impl ProviderRuntime {
                 title: s.session.title,
                 updated_at: s.session.updated_at,
                 working: s.session.is_working,
+                parent_id: None,
                 options: Options {
                     model: s.session.model,
                     effort: s.session.effort,
@@ -56,6 +57,7 @@ impl ProviderRuntime {
                         title: info.session.title,
                         updated_at: info.session.updated_at,
                         working: info.session.is_working,
+                        parent_id: None,
                         options: Options {
                             model: info.session.model,
                             effort: info.session.effort,
@@ -84,6 +86,7 @@ fn antigravity_summaries(
             title: s.title,
             updated_at: s.updated_at,
             working: s.is_working,
+            parent_id: None,
             options: Options {
                 model: s.model,
                 effort: s.effort,

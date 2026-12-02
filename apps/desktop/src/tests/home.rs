@@ -171,6 +171,7 @@ fn general_chat_starts_from_home_and_attaches_to_a_project_from_heading() {
                 title: "Quick general question".into(),
                 updated_at: None,
                 working: false,
+                parent_id: None,
                 options: Default::default(),
             })),
         ));

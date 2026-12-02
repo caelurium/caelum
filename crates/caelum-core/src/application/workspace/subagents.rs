@@ -122,15 +122,23 @@ impl Workspace {
         let existing = self.sessions.iter().position(|s| {
             (s.scope == scope && s.remote_id.as_deref() == Some(&child)) || s.has_previous_key(&key)
         });
+        let origin = caelum_protocol::SessionOrigin::Subagent {
+            parent_remote_id: owner.remote_id.clone().unwrap_or_default(),
+            entry_id: entry_id.to_owned(),
+        };
         let index = if let Some(index) = existing {
             if self.sessions[index].forgotten() || self.sessions[index].archived() {
                 return None;
+            }
+            if self.sessions[index].origin.is_none() {
+                self.sessions[index].origin = Some(origin);
             }
             index
         } else {
             let mut session = Session::new(scope);
             session.remote_id = Some(child);
             session.title = task.description;
+            session.origin = Some(origin);
             session.invalidate_history();
             let index = self.sessions.len();
             self.sessions.push(session);
@@ -141,6 +149,19 @@ impl Workspace {
 
     pub fn subagent_parent(&self, child: usize) -> Option<usize> {
         let child = self.sessions.get(child)?;
+        if let Some(caelum_protocol::SessionOrigin::Subagent {
+            parent_remote_id, ..
+        }) = &child.origin
+        {
+            if let Some(parent) = self.sessions.iter().position(|parent| {
+                !parent.forgotten()
+                    && !parent.archived()
+                    && parent.scope == child.scope
+                    && parent.remote_id.as_deref() == Some(parent_remote_id.as_str())
+            }) {
+                return Some(parent);
+            }
+        }
         let id = child.remote_id.as_deref()?;
         self.sessions.iter().position(|parent| {
             !parent.forgotten()

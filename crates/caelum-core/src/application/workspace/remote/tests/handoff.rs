@@ -121,6 +121,7 @@ fn inline_handoff_checks_the_published_base_then_sends_bounded_context_on_first_
             title: "VM".into(),
             updated_at: None,
             working: false,
+            parent_id: None,
             options: Options::default(),
         })),
     ));

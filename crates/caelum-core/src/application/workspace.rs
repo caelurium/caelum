@@ -473,6 +473,17 @@ impl Workspace {
 }
 
 fn update_summary(session: &mut Session, summary: Summary, request: u64) {
+    if let Some(parent_remote_id) = summary.parent_id {
+        if !matches!(
+            session.origin,
+            Some(caelum_protocol::SessionOrigin::Subagent { .. })
+        ) {
+            session.origin = Some(caelum_protocol::SessionOrigin::Subagent {
+                parent_remote_id,
+                entry_id: String::new(),
+            });
+        }
+    }
     if !session.working() || session.last_activity.is_none() || session.revision == 0 {
         if let Some(at) = summary.updated_at {
             session.record_activity(at);

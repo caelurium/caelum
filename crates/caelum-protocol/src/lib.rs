@@ -523,6 +523,8 @@ pub struct CodexEvent {
 #[serde(rename_all = "camelCase")]
 pub struct OpenCodeSession {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]

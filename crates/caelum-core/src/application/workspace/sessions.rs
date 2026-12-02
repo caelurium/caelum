@@ -294,6 +294,24 @@ impl Workspace {
                     continue;
                 }
             }
+            if let Some(parent_remote_id) = summary.parent_id {
+                if let Some(session) = self
+                    .sessions
+                    .iter_mut()
+                    .find(|session| session.key().as_ref() == Some(&summary.key))
+                {
+                    if !matches!(
+                        session.origin,
+                        Some(caelum_protocol::SessionOrigin::Subagent { .. })
+                    ) {
+                        session.origin = Some(caelum_protocol::SessionOrigin::Subagent {
+                            parent_remote_id,
+                            entry_id: String::new(),
+                        });
+                    }
+                }
+                continue;
+            }
             if let Some(session) = self
                 .sessions
                 .iter_mut()

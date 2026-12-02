@@ -148,6 +148,10 @@ impl Workspace {
             .enumerate()
             .filter(move |(index, session)| {
                 !session.forgotten()
+                    && !matches!(
+                        session.origin,
+                        Some(caelum_protocol::SessionOrigin::Subagent { .. })
+                    )
                     && self.subagent_parent(*index).is_none()
                     && session.archived() == archived
                     && ((session.unbound && include_unbound) || includes(&session.scope.project))

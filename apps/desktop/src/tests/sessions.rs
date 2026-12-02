@@ -49,6 +49,7 @@ fn fork_slash_command_uses_the_chosen_turn_and_preserves_the_parent_editor() {
                     options: Default::default(),
                     updated_at: None,
                     working: false,
+                    parent_id: None,
                 },
             }),
         ));
@@ -604,6 +605,7 @@ fn live_creation_streaming_and_failed_submissions_preserve_independent_editors()
                 },
                 title: "Created".into(),
                 working: false,
+                parent_id: None,
                 options: Options::default(),
             })),
         ))

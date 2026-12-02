@@ -277,3 +277,130 @@ fn opening_a_subagent_reuses_its_scoped_session_without_changing_parent_drafts()
     assert!(app.open_subagent(0, "opencode-tool-task").is_none());
     assert!(app.open_subagent(0, "missing").is_none());
 }
+
+#[test]
+fn discovery_skips_new_subagent_sessions_and_hides_saved_subagents_from_sidebar() {
+    let mut app = workspace();
+    let scope = Scope {
+        project: "/project".into(),
+        provider: Provider::OpenCode,
+    };
+    app.projects.push(caelum_protocol::ProjectInfo {
+        path: "/project".into(),
+        name: "Project".into(),
+    });
+    app.sessions[0].scope = scope.clone();
+    app.sessions[0].remote_id = Some("ses_parent".into());
+    app.sessions[1].scope = scope.clone();
+    app.sessions[1].remote_id = Some("ses_saved_child".into());
+    app.sessions[1].conversation.set_working(true);
+    assert_eq!(app.sidebar_sessions(Some("/project"), "", false).len(), 2);
+
+    app.discover_sessions(scope.clone());
+    let list_req = app
+        .commands()
+        .into_iter()
+        .find(|(_, cmd)| matches!(cmd, Command::List(s) if s == &scope))
+        .unwrap()
+        .0;
+    app.apply(Event::Completed(
+        list_req,
+        Ok(Reply::Sessions(vec![
+            Summary {
+                key: SessionKey {
+                    scope: scope.clone(),
+                    id: "ses_saved_child".into(),
+                },
+                title: "Explore persistence".into(),
+                updated_at: Some(2000),
+                working: true,
+                parent_id: Some("ses_parent".into()),
+                options: Options::default(),
+            },
+            Summary {
+                key: SessionKey {
+                    scope: scope.clone(),
+                    id: "ses_new_child".into(),
+                },
+                title: "Explore runtime".into(),
+                updated_at: Some(2001),
+                working: true,
+                parent_id: Some("ses_parent".into()),
+                options: Options::default(),
+            },
+        ])),
+    ));
+
+    assert_eq!(app.sessions.len(), 2);
+    assert!(matches!(
+        &app.sessions[1].origin,
+        Some(caelum_protocol::SessionOrigin::Subagent {
+            parent_remote_id,
+            ..
+        }) if parent_remote_id == "ses_parent"
+    ));
+    assert_eq!(app.subagent_parent(1), Some(0));
+    assert_eq!(
+        app.sidebar_sessions(Some("/project"), "", false),
+        vec![crate::application::FeedSession::Local(0)]
+    );
+    assert!(app.overview_sessions("").is_empty());
+}
+
+#[test]
+fn peeking_or_resuming_a_subagent_keeps_it_hidden_from_sidebar() {
+    let mut app = workspace();
+    let scope = Scope {
+        project: "/project".into(),
+        provider: Provider::OpenCode,
+    };
+    app.projects.push(caelum_protocol::ProjectInfo {
+        path: "/project".into(),
+        name: "Project".into(),
+    });
+    app.sessions[0].scope = scope.clone();
+    app.sessions[0].remote_id = Some("ses_parent".into());
+    app.sessions[0]
+        .conversation
+        .history(Provider::OpenCode, &[launch("task", 1000)], false);
+    app.sessions[1].scope = scope.clone();
+    app.sessions[1].remote_id = Some("ses_resumed_child".into());
+
+    let child = app.peek_subagent(0, "opencode-tool-task").unwrap();
+    assert!(matches!(
+        &app.sessions[child].origin,
+        Some(caelum_protocol::SessionOrigin::Subagent {
+            parent_remote_id,
+            entry_id,
+        }) if parent_remote_id == "ses_parent" && entry_id == "opencode-tool-task"
+    ));
+    app.sessions[0].conversation.entries.clear();
+    assert_eq!(app.subagent_parent(child), Some(0));
+
+    app.refresh_session(1);
+    let resume_req = app
+        .commands()
+        .into_iter()
+        .find(|(_, cmd)| matches!(cmd, Command::Resume(k) if k.id == "ses_resumed_child"))
+        .unwrap()
+        .0;
+    app.apply(Event::Completed(
+        resume_req,
+        Ok(Reply::Session(Summary {
+            key: SessionKey {
+                scope,
+                id: "ses_resumed_child".into(),
+            },
+            title: "Explore CLI".into(),
+            updated_at: Some(3000),
+            working: false,
+            parent_id: Some("ses_parent".into()),
+            options: Options::default(),
+        })),
+    ));
+
+    assert_eq!(
+        app.sidebar_sessions(Some("/project"), "", false),
+        vec![crate::application::FeedSession::Local(0)]
+    );
+}
