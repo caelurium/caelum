@@ -129,26 +129,6 @@ impl ProviderRuntime {
             }
         }
         let result = match command {
-            Command::SwarmAssignment(key, text, role, parent) => {
-                let checkpoint = (self.vm.is_none() && *role == super::swarm::Role::Write)
-                    .then(|| {
-                        crate::checkpoints::capture(&key.scope.project, text)
-                            .ok()
-                            .flatten()
-                    })
-                    .flatten();
-                if let Err(e) = self
-                    .opencode
-                    .send_swarm_assignment(key, parent, *role, text)
-                {
-                    if let Some(cp) = checkpoint {
-                        crate::checkpoints::prune_ref(&key.scope.project, &cp.ref_name);
-                    }
-                    return Err(e.to_string());
-                }
-                return Ok(Reply::Sent(checkpoint));
-            }
-            Command::Swarm(op) => return op.execute(self).map(|out| Reply::Swarm(Box::new(out))),
             Command::RunCommand {
                 project,
                 run_id,

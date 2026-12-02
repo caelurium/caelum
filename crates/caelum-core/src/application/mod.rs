@@ -15,7 +15,6 @@ pub mod presentation;
 mod runtime;
 mod services;
 pub mod subagents;
-pub mod swarm;
 mod workspace;
 
 pub(crate) use composer::provider_prompt;

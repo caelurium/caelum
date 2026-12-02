@@ -61,7 +61,6 @@ use std::{
 pub enum Screen {
     Home,
     Overview,
-    Swarm,
     #[default]
     Conversation,
     Files,

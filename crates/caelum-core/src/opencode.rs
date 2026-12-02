@@ -27,7 +27,6 @@ mod server;
 mod sessions;
 mod shells;
 mod stats;
-mod swarm;
 #[cfg(test)]
 mod tests;
 mod transport;
@@ -73,7 +72,6 @@ struct ProviderInner {
 
 struct OpenCodeServer {
     attachment: Option<Arc<AtomicBool>>,
-    swarm_routes: Arc<swarm::Routes>,
     process_id: Option<ProcessId>,
     base_url: String,
     client: Client,
@@ -93,8 +91,9 @@ impl OpenCodeProvider {
     fn project(&self, path: impl AsRef<Path>) -> Result<Project, OpenCodeError> {
         let path = path.as_ref();
         if let Some(vm) = &self.inner.remote {
-            vm.verify_runner_path(path.to_str().ok_or(OpenCodeError::SessionNotInProject)?)
-                .map_err(OpenCodeError::Protocol)?;
+            if path != Path::new(&vm.root) {
+                return Err(OpenCodeError::SessionNotInProject);
+            }
             Ok(Project::vm_path(path))
         } else {
             Ok(Project::open(path)?)

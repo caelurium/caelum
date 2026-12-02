@@ -231,7 +231,6 @@ impl Workspace {
     pub(super) fn creating(&self, scope: &Scope) -> bool {
         self.pending.values().any(|pending| {
             matches!(pending, Pending::Start(index) if self.sessions[*index].scope == *scope)
-                || matches!(pending,Pending::Swarm(r) if r.creating_lead(scope))
         })
     }
 

@@ -136,9 +136,6 @@ impl Connections {
         let command = lane.binding.outgoing(command)?;
         let queueable = matches!(
             &command,
-            Command::Swarm(op) if matches!(op.as_ref(),caelum_core::application::swarm::Operation::Reconnect{..}|caelum_core::application::swarm::Operation::Verify{..}|caelum_core::application::swarm::Operation::Handoff{lookup:true,..})
-        ) || matches!(
-            &command,
             Command::Choices(_)
                 | Command::Start(_, _)
                 | Command::Details(_)

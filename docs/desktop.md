@@ -150,47 +150,6 @@ retry, input, background-waiting and stopping states, including between output e
 The same shimmer appears on running background commands, PR checks and update
 checks. These indicators follow reduced-motion preferences.
 
-## OpenCode swarms
-
-In an idle OpenCode conversation in a local Git project or on a [prepared Boat runner](remote-machines.md#prepare-an-opencode-runner), choose **Start swarm** in
-the heading. Enter a goal, choose **1–64 workers**, and set how many can write.
-Select the prepared VMs under **Remote runners** and set the reader and writer
-capacity of each. Capacity is per run. The launcher shows any shortfall.
-Publish the orchestrator's HEAD on origin and check out that same
-commit on each runner. Caelum verifies all runners before dispatch. Workers are
-assigned round-robin within each role's capacity. Explorers on a VM share a
-reading checkout; writers each get a separate worktree on their assigned VM.
-No worker or worktree is created on the laptop.
-
-**Swarm default** opens the searchable OpenCode model picker. **Automatic**
-uses the agent profile's reported model, then the runner's default. **Override by
-role** sets separate explorer and writer choices, including supported effort
-levels. The lead keeps its own model.
-
-![OpenCode swarm launcher with worker counts and model overrides](design/previews/rune-light-swarm-launch.png)
-
-Open the lead’s **Swarm** board from chat, the sidebar or Overview. Click a
-status to filter, search assignments or worktrees, or open a worker to read its
-conversation, answer a scoped question or stop its turn. **Send to orchestrator**
-always addresses the original lead, including while inspecting a worker.
-**Back to board** returns to the previous tab. Select worker numbers to set a model for their **next** turn.
-**Activity** records assignments and outcomes; **Handoffs** shows the source,
-destination, finding and delivery status.
-A worker can address one finding per peer using `HANDOFF #4: file:line — finding`
-in its final report. Caelum delivers it to that worker's remote inbox. Follow-up
-questions and scope decisions stay with the orchestrator.
-**Changes** shows each runner's writer patches and flags overlapping paths
-between runners for integration. No merge is applied to the lead checkout.
-When the run settles, **Send findings to lead** asks for a summary in lead chat.
-
-![OpenCode swarm board with 50 workers and two requests for input](design/previews/rune-dark-swarm-board.png)
-
-Reopening the board reconnects known workers by their OpenCode IDs. After a
-restart, use **Resume queued assignments** to continue provisioning. Reconnection
-does not resend accepted prompts. If OpenCode confirms a worker never received
-its assignment, the board offers **Retry**. **Stop swarm** stops scheduling and interrupts
-active workers. Actual concurrency depends on the selected model service.
-
 ## Drafts, queues and requests
 
 Enter and the primary button send when idle or queue behind earlier work;

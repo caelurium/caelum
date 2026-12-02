@@ -2,7 +2,6 @@
 //! provider activity and history reconciliation live in caelum-core.
 
 mod approval_rules;
-pub(crate) use approval_rules::actions as approval_actions;
 mod attention;
 mod composer;
 mod events;
@@ -60,7 +59,6 @@ pub struct Live {
     pub remote: crate::remote::State,
     pub runner: crate::runner::State,
     pub split: crate::split::SplitLayout,
-    pub swarm: crate::swarm::State,
     pub window_width: Cell<f32>,
     pub commands: crate::commands::State,
     pub models: crate::models::Picker,
@@ -124,7 +122,6 @@ impl Live {
             remote: Default::default(),
             runner: Default::default(),
             split: Default::default(),
-            swarm: Default::default(),
             window_width: Cell::new(1280.0),
             commands: Default::default(),
             models: Default::default(),
@@ -329,9 +326,6 @@ impl Live {
         }
         let secondary = crate::worktree::NewSecondary::capture(self, &event);
         self.app.apply(event);
-        if self.panels.screen == crate::panels::Screen::Swarm {
-            crate::swarm::sync(self);
-        }
         self.sync_editors();
         if let Some(pane) = secondary {
             pane.reveal(self);

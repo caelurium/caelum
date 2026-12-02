@@ -22,15 +22,7 @@ pub fn runner_project(project: &str) -> bool {
     lane(project).is_some_and(|p| p.ends_with("/opencode"))
 }
 
-pub(crate) fn worker_directory(root: &str, project: &str) -> Option<String> {
-    let (_, suffix) = project
-        .strip_prefix("boat://checkout/")?
-        .split_once("/opencode/")?;
-    super::runner::paths::worker_path(root, suffix).ok()
-}
-
 pub struct Binding {
-    machine: crate::remote::MachineId,
     pub project: String,
     root: String,
 }
@@ -42,7 +34,6 @@ impl Binding {
             return Err("Invalid VM attachment identity.".into());
         }
         Ok(Self {
-            machine: target.machine.clone(),
             project: project_key(checkout),
             root: target.root()?,
         })
@@ -59,7 +50,6 @@ impl Binding {
             | Command::Start(s, _)
             | Command::Commands(s) => Some(&mut s.project),
             Command::Inbox(k)
-            | Command::SwarmAssignment(k, ..)
             | Command::Enqueue(k, ..)
             | Command::RemoveQueued(k, _)
             | Command::Generate(k, _)
@@ -92,7 +82,6 @@ impl Binding {
                 | crate::remote::Operation::DiscoverHandoff(p)
                 | crate::remote::Operation::MatchCheckout(p, ..),
             ) => Some(p),
-            Command::Swarm(op) => Some(op.owner_mut()),
             Command::RunCommand { project, .. } | Command::StopCommand { project, .. } => {
                 Some(project)
             }
@@ -105,21 +94,7 @@ impl Binding {
     }
 
     pub fn outgoing(&self, mut command: Command) -> Result<Command, String> {
-        if let Command::Swarm(op) = &command {
-            if let crate::application::swarm::Operation::Verify { setup, index, .. } = op.as_ref() {
-                if !setup
-                    .pool
-                    .get(*index)
-                    .is_some_and(|r| r.project == self.project && r.machine == self.machine)
-                {
-                    return Err("Pool verification belongs to another VM.".into());
-                }
-            }
-        }
         self.unbind(Self::owner(&mut command).ok_or("Missing VM command owner.")?)?;
-        if let Command::Swarm(op) = &mut command {
-            op.map_related(|p| self.unbind(p))?;
-        }
         if !commands::admitted(&command, &self.root, runner_project(&self.project)) {
             return Err("This action is not available on the VM checkout.".into());
         }
@@ -134,15 +109,6 @@ impl Binding {
             path.clone_from(&self.root);
             return Ok(());
         }
-        if runner_project(&self.project) {
-            if let Some(suffix) = path
-                .strip_prefix(&self.project)
-                .and_then(|p| p.strip_prefix('/'))
-            {
-                *path = super::runner::paths::worker_path(&self.root, suffix)?;
-                return Ok(());
-            }
-        }
         Err("This command belongs to another checkout.".into())
     }
 
@@ -150,12 +116,6 @@ impl Binding {
         if path == &self.root {
             path.clone_from(&self.project);
             return Ok(());
-        }
-        if runner_project(&self.project) {
-            if let Some(s) = super::runner::paths::worker_suffix(&self.root, path) {
-                *path = format!("{}/{s}", self.project);
-                return Ok(());
-            }
         }
         Err("The VM returned a different checkout.".into())
     }
@@ -197,23 +157,6 @@ impl Binding {
 
     fn reply(&self, reply: &mut Reply) -> Result<(), String> {
         match reply {
-            Reply::Swarm(out) => match &mut **out {
-                crate::application::swarm::Outcome::Created { project, key, .. } => {
-                    self.bind(&mut project.path)?;
-                    self.bind(&mut key.scope.project)?;
-                }
-                crate::application::swarm::Outcome::Reconnected { key, .. } => {
-                    self.bind(&mut key.scope.project)?
-                }
-                crate::application::swarm::Outcome::Plan { reader, .. } => {
-                    if let Some(p) = reader {
-                        self.bind(&mut p.path)?;
-                    }
-                }
-                crate::application::swarm::Outcome::Changes(_) => {}
-                crate::application::swarm::Outcome::Verified { .. }
-                | crate::application::swarm::Outcome::Handoff(_) => {}
-            },
             Reply::Project(p) => self.bind(&mut p.path)?,
             Reply::Sessions(list) => {
                 for s in list {

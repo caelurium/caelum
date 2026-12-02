@@ -2,10 +2,8 @@ use super::{ssh, Access, NativeTarget};
 use crate::remote::{boat::Boat, checkout::valid_root};
 use std::time::Duration;
 
-pub(in crate::remote::native) mod paths;
 mod release;
 mod service;
-mod worktrees;
 
 const VERSION: &str = "2.4.2";
 

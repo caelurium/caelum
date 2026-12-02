@@ -70,20 +70,15 @@ stop that service on the VM, then choose **Refresh checkout**. This retries
 on the same machine. A ready runner confirms API compatibility; provider
 credentials and model access are configured on the VM.
 
-When the checkout says **OpenCode runner ready**, it can host workers. Start
-from a local OpenCode conversation in the project, choose **Start swarm**, and
-select one or more prepared VMs. To run the orchestrator on a VM too, use
-**Open OpenCode session** on that VM. The lead's location is independent of
-worker placement. See [OpenCode swarms](desktop.md#opencode-swarms) for capacity,
-models, worker inspection, handoffs, and patch review.
+When the checkout says **OpenCode runner ready**, use **Open OpenCode session**
+on that VM to run OpenCode conversations directly on the remote checkout.
 
 ![Ready Boat runner with the Open OpenCode session action](design/previews/rune-dark-remote-runner-small.png)
 
-You can disconnect while the VM is running and return to the same board;
-Caelum reconciles the existing children, their reports and pending input.
-Undispatched work stays paused. **Stop swarm** interrupts workers, while
-**Stop machine** stops the VM. While Caelum is connected, active worker turns
-renew the checkout's auto-stop timer; detaching does not extend it.
+You can disconnect while the VM is running and return to the same session;
+Caelum reconciles existing history and pending input. **Stop machine** stops
+the VM. While Caelum is connected, active turns renew the checkout's auto-stop
+timer; detaching does not extend it.
 
 ## Open a VM session
 

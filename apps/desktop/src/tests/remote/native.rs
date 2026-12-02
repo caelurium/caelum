@@ -20,7 +20,6 @@ fn runner_session_and_next_draft_use_the_remote_opencode_lane() {
         "boat://checkout/checkout-example/opencode"
     );
     assert_eq!(app.sessions[next].scope.provider, Provider::OpenCode);
-    assert!(app.can_start_swarm(next));
 }
 
 #[test]

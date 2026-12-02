@@ -101,14 +101,6 @@ pub fn open(s: &mut Workspace, settings: Option<Provider>) {
     open_owner(s, owner);
 }
 
-pub(crate) fn open_swarm(s: &mut Workspace, index: usize, target: crate::swarm::ModelTarget) {
-    let scope = crate::swarm::catalogue(live(s), index, target);
-    let owner = Owner::Swarm(index, scope, target);
-    if owner.active(live(s)) {
-        open_owner(s, owner);
-    }
-}
-
 fn open_owner(s: &mut Workspace, owner: Owner) {
     let l = live_mut(s);
     blur(l, &owner);
@@ -128,7 +120,7 @@ pub fn close(s: &mut Workspace) {
     l.models.query.focused = false;
     l.models.reveal = None;
     match l.models.menu.take() {
-        Some(Menu::Models(Owner::Defaults(_) | Owner::Swarm(..), _)) | None => {}
+        Some(Menu::Models(Owner::Defaults(_), _)) | None => {}
         _ => l.focus(),
     }
 }

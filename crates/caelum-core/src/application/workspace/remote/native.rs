@@ -27,7 +27,7 @@ impl Workspace {
         if let Some(i) = self
             .sessions
             .iter()
-            .rposition(|s| s.scope == scope && !s.archived() && !s.forgotten() && !s.swarm_worker())
+            .rposition(|s| s.scope == scope && !s.archived() && !s.forgotten())
         {
             self.select(i);
             Some(i)
@@ -36,14 +36,10 @@ impl Workspace {
         }
     }
     pub fn checkout_directory<'a>(&'a self, project: &'a str) -> std::borrow::Cow<'a, str> {
-        let Some(root) = self
-            .native_checkout(project)
+        self.native_checkout(project)
             .and_then(|c| c.root.as_deref())
-        else {
-            return project.into();
-        };
-        crate::remote::native::worker_directory(root, project)
-            .map_or_else(|| root.into(), Into::into)
+            .unwrap_or(project)
+            .into()
     }
     pub fn native_checkout(&self, project: &str) -> Option<&crate::remote::Checkout> {
         self.remote.saved.checkouts.get(checkout_id(project)?)
@@ -226,26 +222,6 @@ impl Workspace {
             project: project.to_owned(),
             provider: Provider::for_project(Some(project))[0],
         };
-        if crate::remote::native::runner_project(project) {
-            for i in 0..self.sessions.len() {
-                if self.sessions[i]
-                    .swarm
-                    .run
-                    .as_ref()
-                    .is_some_and(|r| r.setup.pool.iter().any(|p| p.project == project))
-                    && !self.sessions[i].forgotten()
-                {
-                    self.connected_pool(i, project);
-                    continue;
-                }
-                if self.sessions[i].scope.project == project
-                    && self.sessions[i].swarm.run.is_some()
-                    && !self.sessions[i].forgotten()
-                {
-                    self.reconnect_swarm(i);
-                }
-            }
-        }
         self.discover_sessions(scope.clone());
         self.refresh_choices_for(scope.clone());
         if let Some(i) = self.selected.filter(|&i| self.sessions[i].scope == scope) {

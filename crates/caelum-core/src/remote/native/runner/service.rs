@@ -160,7 +160,7 @@ async fn verify(client: &Client, port: u16, reg: &Registration) -> Result<(), St
     if !fields.iter().all(|k| create.get(k).is_some())
         || !methods.iter().all(|(m, p)| paths[p][m].is_object())
     {
-        return Err("The running OpenCode service lacks the required swarm session API.".into());
+        return Err("The running OpenCode service lacks the required session API.".into());
     }
     if !read(client, port, &reg.password, "/api/session?limit=1").await?["data"].is_array() {
         return Err("OpenCode did not return a session list.".into());
