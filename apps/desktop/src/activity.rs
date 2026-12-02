@@ -95,6 +95,9 @@ pub fn shells(s: &Workspace, k: &Kit, index: usize) -> El {
 
 pub fn tool(s: &Workspace, k: &Kit, reduced: bool, index: usize, entry: &Entry) -> El {
     if let Some(task) = caelum_core::application::subagents::Subagent::from_entry(entry) {
+        if let Some(grouped) = crate::subagents::batch_view(s, k, index, entry) {
+            return grouped;
+        }
         return crate::subagents::view(s, k, index, entry, &task);
     }
     let presentation = Tool::from_entry(entry, now());

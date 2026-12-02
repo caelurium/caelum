@@ -371,7 +371,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         Screen::CreateWorktree => (500.0, 330.0),
         Screen::CreateVm | Screen::RemotePicker => (556.0, crate::remote::create_height(s)),
         Screen::Timeline => (620.0, 480.0),
-        Screen::Subagents => (680.0, 520.0),
+        Screen::Subagents => (740.0, 560.0),
         Screen::Checkpoints => (760.0, 520.0),
         Screen::Sessions | Screen::Fork => (580.0, 420.0),
         Screen::VmThreads => {

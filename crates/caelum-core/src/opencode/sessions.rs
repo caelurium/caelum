@@ -115,6 +115,13 @@ impl OpenCodeProvider {
 
         let mut sessions = Vec::with_capacity(values.len());
         for value in values {
+            if value
+                .get("parentID")
+                .and_then(Value::as_str)
+                .is_some_and(|parent| !parent.is_empty())
+            {
+                continue;
+            }
             if session_directory(value).is_some_and(|directory| project.matches(directory)) {
                 if let Some(mut session) = session_info(value) {
                     if project.is_remote()

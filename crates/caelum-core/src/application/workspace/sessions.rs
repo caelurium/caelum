@@ -117,6 +117,12 @@ impl Workspace {
         if scope.provider != Provider::OpenCode || !scope.provider_available() {
             return;
         }
+        if let Some(choices) = self.choices.get_mut(&scope) {
+            if let Some(subagent) = choices.subagents.iter_mut().find(|a| a.id == agent) {
+                subagent.model = model.clone();
+                subagent.effort = effort.clone();
+            }
+        }
         self.notices.remove(&scope);
         self.request(
             Command::SetSubagentModel {

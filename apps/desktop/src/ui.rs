@@ -571,6 +571,11 @@ pub static AGENT: Icon = Icon {
     view: 16.0,
     body: r#"<rect x="3" y="5" width="10" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 2v3M1 8v2M15 8v2M6 11h4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="6" cy="8" r=".7" fill="currentColor"/><circle cx="10" cy="8" r=".7" fill="currentColor"/>"#,
 };
+pub static SUBAGENTS: Icon = Icon {
+    name: "subagents",
+    view: 16.0,
+    body: r#"<path d="M8 2 2 5.5 8 9l6-3.5L8 2ZM2 8.5 8 12l6-3.5M2 11.5 8 15l6-3.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
 pub static QUEUE: Icon = Icon {
     name: "queue",
     view: 16.0,

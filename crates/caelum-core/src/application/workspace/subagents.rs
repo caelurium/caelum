@@ -34,6 +34,27 @@ impl Workspace {
         true
     }
 
+    /// Interrupt every running child subagent spawned by `parent`.
+    pub fn stop_all_subagents(&mut self, parent: usize) -> usize {
+        let Some(owner) = self.sessions.get(parent) else {
+            return 0;
+        };
+        let ids: Vec<String> = owner
+            .conversation
+            .entries
+            .iter()
+            .filter(|e| e.name == "subagent" && !e.complete())
+            .map(|e| e.id.clone())
+            .collect();
+        let mut stopped = 0;
+        for id in ids {
+            if self.stop_subagent(parent, &id) {
+                stopped += 1;
+            }
+        }
+        stopped
+    }
+
     pub fn subagent_session(&self, parent: usize, child_id: &str) -> Option<usize> {
         let owner = self.sessions.get(parent)?;
         self.sessions.iter().position(|s| {

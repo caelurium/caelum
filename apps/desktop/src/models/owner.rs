@@ -231,6 +231,7 @@ impl Owner {
                 if let Self::Subagent(_, agent) = self {
                     l.app
                         .set_subagent_model(scope.clone(), agent.clone(), model, effort);
+                    l.schedule();
                     return;
                 }
                 let update = |o: &mut Options| {

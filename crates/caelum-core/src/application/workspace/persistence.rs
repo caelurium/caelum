@@ -63,6 +63,7 @@ impl Workspace {
                         | Command::List(..)
                         | Command::ListArchived(..)
                         | Command::Choices(..)
+                        | Command::SetSubagentModel { .. }
                         | Command::Details(..)
                         | Command::Commands(..)
                         | Command::Shells(..)
