@@ -108,7 +108,7 @@ fn apply(s: &mut Workspace, level: Option<&str>) {
         } => {
             l.app.set_vm_effort(checkout, thread, *provider, id, level);
         }
-        Owner::Defaults(_) => {}
+        Owner::Defaults(_) | Owner::Subagent(..) => {}
     }
 }
 

@@ -426,6 +426,21 @@ impl ProviderRuntime {
                 }
                 .map(Reply::Choices);
             }
+            Command::SetSubagentModel {
+                scope,
+                agent,
+                model,
+                effort,
+            } => {
+                if scope.provider != Provider::OpenCode {
+                    return Err("Subagent model routing is only supported for OpenCode.".into());
+                }
+                return self
+                    .opencode
+                    .set_subagent_model(&scope.project, agent, model.as_deref(), effort.as_deref())
+                    .map(Reply::Choices)
+                    .map_err(|e| e.to_string());
+            }
             Command::Fork(key, boundary) => return self.fork(key, boundary),
             Command::EditBranch(key, boundary, text, attachments) => {
                 return self.edit_branch(key, boundary, text, attachments);

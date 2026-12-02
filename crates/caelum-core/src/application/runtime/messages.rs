@@ -64,6 +64,12 @@ pub enum Command {
     List(Scope),
     ListArchived(Scope),
     Choices(Scope),
+    SetSubagentModel {
+        scope: Scope,
+        agent: String,
+        model: Option<String>,
+        effort: Option<String>,
+    },
     Start(Scope, Options),
     Fork(SessionKey, ForkBoundary),
     EditBranch(

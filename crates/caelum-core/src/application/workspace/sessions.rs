@@ -107,6 +107,28 @@ impl Workspace {
         }
     }
 
+    pub fn set_subagent_model(
+        &mut self,
+        scope: Scope,
+        agent: String,
+        model: Option<String>,
+        effort: Option<String>,
+    ) {
+        if scope.provider != Provider::OpenCode || !scope.provider_available() {
+            return;
+        }
+        self.notices.remove(&scope);
+        self.request(
+            Command::SetSubagentModel {
+                scope: scope.clone(),
+                agent,
+                model,
+                effort,
+            },
+            Pending::Choices(scope),
+        );
+    }
+
     pub fn test_sound(&mut self) {
         self.request(
             Command::Sound(self.preferences.sound_volume),

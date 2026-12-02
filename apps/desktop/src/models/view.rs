@@ -346,7 +346,10 @@ fn view(s: &Workspace, k: &Kit, owner: &Owner, source: &Source) -> (El, f32) {
         .grow(1.0)
         .min_h(0.0)
         .gap(6.0)
-        .children((!matches!(owner, Owner::Defaults(_))).then(|| tabs(s, owner, source, k)))
+        .children(
+            (!matches!(owner, Owner::Defaults(_) | Owner::Subagent(..)))
+                .then(|| tabs(s, owner, source, k)),
+        )
         .child(
             ui::field(&l.models.query, "Search models", "Search models…", k)
                 .edit_menu_changed(
@@ -465,7 +468,7 @@ pub(super) fn overlay(
     owner: &Owner,
     source: &Source,
 ) {
-    let defaults = matches!(owner, Owner::Defaults(_));
+    let defaults = matches!(owner, Owner::Defaults(_) | Owner::Subagent(..));
     let anchor = owner.model_trigger();
     let window = rune::memo::window_layout("shell");
     let (body, preferred_height) = view(s, k, owner, source);
@@ -479,7 +482,7 @@ pub(super) fn overlay(
 
     if defaults
         && let Some(window) = window
-        && let Some(trigger) = rune::memo::window_layout(anchor)
+        && let Some(trigger) = rune::memo::window_layout(&anchor)
         && trigger[1].max(window[3] - trigger[1] - trigger[3]) < MAX_HEIGHT + 16.0
         && trigger[0] >= MAX_WIDTH + 16.0
     {
@@ -501,7 +504,7 @@ pub(super) fn overlay(
     layers.push(rune_kit::popover::anchored(
         k,
         rune_kit::popover::raised(k, content, ui::POPUP_RADIUS),
-        anchor,
+        &anchor,
         placement,
         ui::POPUP_OFFSET,
     ));

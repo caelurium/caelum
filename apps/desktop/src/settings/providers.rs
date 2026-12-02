@@ -17,7 +17,8 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let destination = project.as_deref().and_then(|p| app.native_checkout(p));
     let detail = destination.map(|c| {
         format!(
-            "Codex defaults for new sessions on {}. Adjust each session in the composer.",
+            "{} defaults for new sessions on {}. Adjust each session in the composer.",
+            ui::provider_name(provider),
             c.title()
         )
     });
@@ -139,7 +140,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .current(options.model.as_deref())
         .placeholder("Provider default")
         .label("Default model")
-        .open(live(s).models.is_open())
+        .open(live(s).models.is_open_for_defaults())
         .on_toggle(move |s: &mut Workspace| crate::models::open(s, Some(provider)));
     if let Some(model) = model.filter(|_| options.model.is_some()) {
         model_picker = model_picker.display(&model.name);
@@ -229,6 +230,47 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             ),
             k,
         ));
+        if let Some(choices) = choices.filter(|c| !c.subagents.is_empty()) {
+            panel = panel.child(ui::divider(k)).child(
+                col()
+                    .w_full()
+                    .gap(2.0)
+                    .child(
+                        text("Subagent models")
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base),
+                    )
+                    .child(ui::caption(
+                        "Route OpenCode subagents to a separate model (saved in OpenCode config).",
+                        k,
+                    )),
+            );
+            for subagent in &choices.subagents {
+                let subagent_scope = scope.clone();
+                let subagent_id = subagent.id.clone();
+                let mut select =
+                    Select::new::<&str>(format!("settings-subagent-{}", subagent.id), &[])
+                        .appearance(SelectAppearance::Field)
+                        .width(232.0)
+                        .current(subagent.model.as_deref())
+                        .placeholder("Inherit parent model")
+                        .label(format!("{} subagent model", subagent.name))
+                        .open(live(s).models.is_open_for_subagent(&scope, &subagent.id))
+                        .on_toggle(move |s: &mut Workspace| {
+                            crate::models::open_subagent(
+                                s,
+                                subagent_scope.clone(),
+                                subagent_id.clone(),
+                            );
+                        });
+                if let Some(model_id) = subagent.model.as_deref()
+                    && let Some(model) = choices.models.iter().find(|m| m.id == model_id)
+                {
+                    select = select.display(&model.name);
+                }
+                panel = panel.child(setting_row(&subagent.name, "", select.trigger(k), k));
+            }
+        }
     }
     let mut actions = row().w_full().gap(6.0).justify_end();
     if let Some(model) = &options.model {

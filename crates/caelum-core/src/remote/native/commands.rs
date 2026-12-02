@@ -79,6 +79,7 @@ fn runner_owner(command: &Command) -> Option<&str> {
         Command::List(s)
         | Command::ListArchived(s)
         | Command::Choices(s)
+        | Command::SetSubagentModel { scope: s, .. }
         | Command::Start(s, _)
         | Command::Commands(s)
             if s.provider == Provider::OpenCode =>

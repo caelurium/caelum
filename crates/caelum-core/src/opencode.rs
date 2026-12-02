@@ -13,12 +13,13 @@ use std::{
 
 use caelum_protocol::{
     OpenCodeCommandInfo, OpenCodeCommandInput, OpenCodeEvent, OpenCodeSession, ProviderChoice,
-    ProviderChoices, ProviderModelChoice,
+    ProviderChoices, ProviderModelChoice, SubagentChoice,
 };
 use reqwest::{blocking::Client, Method};
 use serde_json::{json, Value};
 use thiserror::Error;
 
+mod config;
 mod events;
 mod generate;
 mod permissions;
@@ -246,10 +247,11 @@ impl OpenCodeProvider {
                 })
             })
             .collect();
-        let agents = agents
+        let agent_entries = agents
             .get("data")
             .and_then(Value::as_array)
-            .ok_or_else(|| OpenCodeError::Protocol("agent list has no data array".into()))?
+            .ok_or_else(|| OpenCodeError::Protocol("agent list has no data array".into()))?;
+        let primary_agents = agent_entries
             .iter()
             .filter(|agent| {
                 agent.get("hidden").and_then(Value::as_bool) != Some(true)
@@ -262,9 +264,29 @@ impl OpenCodeProvider {
                 })
             })
             .collect();
+        let subagents = agent_entries
+            .iter()
+            .filter(|agent| {
+                agent.get("hidden").and_then(Value::as_bool) != Some(true)
+                    && agent.get("mode").and_then(Value::as_str) == Some("subagent")
+            })
+            .filter_map(|agent| {
+                let model_ref = agent.get("model");
+                Some(SubagentChoice {
+                    id: agent.get("id")?.as_str()?.to_owned(),
+                    name: agent.get("name")?.as_str()?.to_owned(),
+                    model: model_ref.and_then(model_id),
+                    effort: model_ref
+                        .and_then(|m| m.get("variant"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                })
+            })
+            .collect();
         Ok(ProviderChoices {
             models,
-            agents,
+            agents: primary_agents,
+            subagents,
             default_model,
         })
     }

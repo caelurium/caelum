@@ -117,6 +117,10 @@ pub(super) fn all(s: &Workspace) -> Vec<Model> {
         )
     });
     let (default_name, default_detail) = match owner {
+        Owner::Subagent(..) => (
+            "Inherit parent model",
+            "Use the orchestrator session’s model",
+        ),
         Owner::Boat { .. } => ("Boat default", "Use the provider’s recommended model"),
         _ => ("Provider default", "Use the provider’s recommended model"),
     };

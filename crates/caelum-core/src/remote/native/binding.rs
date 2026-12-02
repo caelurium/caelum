@@ -47,6 +47,7 @@ impl Binding {
             Command::List(s)
             | Command::ListArchived(s)
             | Command::Choices(s)
+            | Command::SetSubagentModel { scope: s, .. }
             | Command::Start(s, _)
             | Command::Commands(s) => Some(&mut s.project),
             Command::Inbox(k)

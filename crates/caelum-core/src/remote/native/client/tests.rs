@@ -34,6 +34,28 @@ fn runner_dispatch_rejects_codex_commands_on_opencode_runner() {
             Options::default()
         ))
         .is_ok());
+    assert!(runner
+        .outgoing(Command::SetSubagentModel {
+            scope: Scope {
+                project: runner.project.clone(),
+                provider: Provider::OpenCode,
+            },
+            agent: "explore".into(),
+            model: Some("deepseek/deepseek-chat".into()),
+            effort: None,
+        })
+        .is_ok());
+    assert!(runner
+        .outgoing(Command::SetSubagentModel {
+            scope: Scope {
+                project: runner.project.clone(),
+                provider: Provider::Codex,
+            },
+            agent: "explore".into(),
+            model: Some("deepseek/deepseek-chat".into()),
+            effort: None,
+        })
+        .is_err());
 }
 
 #[test]
