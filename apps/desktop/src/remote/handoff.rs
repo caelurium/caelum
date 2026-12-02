@@ -29,7 +29,7 @@ pub(super) fn begin(s: &mut Workspace, source: HandoffSource) {
     } else {
         l.app.home.draft.text.clone_from(&l.home.editor.text);
     }
-    l.remote.form = Default::default();
+    l.remote.form = super::picker::Form::for_entry(l);
     l.panels.set_overlay(Some(Screen::VmHandoff));
     l.app.begin_vm_handoff(source);
     l.schedule();

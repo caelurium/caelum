@@ -23,6 +23,23 @@ fn runner_session_and_next_draft_use_the_remote_opencode_lane() {
 }
 
 #[test]
+fn selecting_ready_opencode_vm_opens_opencode_session_directly() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| crate::remote::scene(s, "remote-runner"));
+    advance(&mut rt, 0.2);
+    rt.update(|s, _| crate::remote::select(s, "checkout-example"));
+    advance(&mut rt, 0.2);
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, crate::panels::Screen::Conversation);
+    let slot = l.app.selected.expect("opencode session opened");
+    assert_eq!(
+        l.app.sessions[slot].scope.project,
+        "boat://checkout/checkout-example/opencode"
+    );
+    assert_eq!(l.app.sessions[slot].scope.provider, Provider::OpenCode);
+}
+
+#[test]
 fn save_as_default_on_a_vm_keeps_its_model_effort_and_favorites_off_the_laptop_and_other_vms() {
     use caelum_core::application::Options;
     let mut rt = design_runtime("", (800., 620.));

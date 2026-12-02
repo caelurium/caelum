@@ -238,7 +238,7 @@ impl Workspace {
         let Some(Picker::Ready(source)) = &self.remote.picker else {
             return;
         };
-        if !VmProvider::CHOICES.contains(&provider)
+        if (!VmProvider::CHOICES.contains(&provider) && provider != VmProvider::OpenCode)
             || !matches!(h.phase, HandoffPhase::Ready(_))
             || source.project != h.project
             || source.published_tip.is_none()
@@ -308,7 +308,7 @@ impl Workspace {
         h.phase = HandoffPhase::Ready(chat);
         if let Some(id) = self.finish_vm_handoff(destination) {
             let thread = &mut self.remote.saved.checkouts.get_mut(&id).unwrap().thread;
-            if thread.provider == VmProvider::Codex {
+            if matches!(thread.provider, VmProvider::Codex | VmProvider::OpenCode) {
                 thread.await_native();
             }
             return true;
@@ -365,6 +365,10 @@ impl Workspace {
             });
         }
         let c = self.remote.saved.checkouts.get_mut(&id).unwrap();
+        let needs_runner_setup = h.provider == VmProvider::OpenCode && !c.opencode_runner;
+        if h.provider == VmProvider::OpenCode {
+            c.opencode_runner = true;
+        }
         c.open_thread(Thread::with_continuation(
             h.provider,
             Continuation {
@@ -377,6 +381,14 @@ impl Workspace {
         ));
         self.remote.feeds.remove(&id);
         self.select_remote(&id);
+        if needs_runner_setup
+            && matches!(
+                self.remote.saved.checkouts[&id].phase,
+                crate::remote::Phase::Ready { .. }
+            )
+        {
+            self.refresh_remote(&id);
+        }
         Some(id)
     }
 }

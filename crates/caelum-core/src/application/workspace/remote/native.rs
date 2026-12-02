@@ -21,6 +21,23 @@ impl Workspace {
             project: project_key(&format!("{id}/opencode")),
             provider: Provider::OpenCode,
         };
+        if intent == SessionIntent::Reopen && c.thread.awaiting_native() {
+            let c = self.remote.saved.checkouts.get_mut(id)?;
+            let h = c.thread.take_native_continuation()?;
+            let previous = c.other_threads.pop().unwrap_or_default();
+            let thread = std::mem::replace(&mut c.thread, previous);
+            let i = self.new_session_slot(scope);
+            let s = &mut self.sessions[i];
+            if thread.model.is_some() {
+                s.options.model = thread.model;
+                s.options.effort = thread.effort;
+            }
+            s.title.clone_from(&h.title);
+            s.draft = thread.draft;
+            s.conversation.handoff(&h.chat);
+            s.native_handoff = Some(h);
+            return Some(i);
+        }
         if intent == SessionIntent::New {
             return Some(self.project_draft(scope));
         }

@@ -70,8 +70,10 @@ stop that service on the VM, then choose **Refresh checkout**. This retries
 on the same machine. A ready runner confirms API compatibility; provider
 credentials and model access are configured on the VM.
 
-When the checkout says **OpenCode runner ready**, use **Open OpenCode session**
-on that VM to run OpenCode conversations directly on the remote checkout.
+When the checkout says **OpenCode runner ready**, Caelum opens an OpenCode
+session directly on the remote checkout (and selecting the VM from the sidebar
+or **New session** opens straight into that OpenCode lane). **Local → Remote VM…**
+also supports handing off a local conversation to an OpenCode VM.
 
 ![Ready Boat runner with the Open OpenCode session action](design/previews/rune-dark-remote-runner-small.png)
 
