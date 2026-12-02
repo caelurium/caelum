@@ -844,7 +844,16 @@ fn opencode_provider_settings_routes_subagent_models() {
                         name: "DeepSeek Chat".into(),
                         provider: None,
                         context_window: None,
-                        efforts: vec![],
+                        efforts: vec![
+                            ProviderChoice {
+                                id: "low".into(),
+                                name: "Low".into(),
+                            },
+                            ProviderChoice {
+                                id: "high".into(),
+                                name: "High".into(),
+                            },
+                        ],
                         default_effort: None,
                     },
                 ],
@@ -894,5 +903,26 @@ fn opencode_provider_settings_routes_subagent_models() {
         } if s == &scope
             && agent == "explore"
             && model.as_deref() == Some("deepseek/deepseek-chat")
+    )));
+    assert!(
+        rt.find("settings-subagent-effort-general-trigger")
+            .is_some()
+    );
+    rt.update(|_, tx| tx.scroll_to_y("settings-scroll", 600.0));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "settings-subagent-effort-general-trigger");
+    click(&mut rt, "option2");
+    let commands = rt.state.live.as_mut().unwrap().app.commands();
+    assert!(commands.iter().any(|(_, cmd)| matches!(
+        cmd,
+        Command::SetSubagentModel {
+            scope: s,
+            agent,
+            model,
+            effort,
+        } if s == &scope
+            && agent == "general"
+            && model.as_deref() == Some("deepseek/deepseek-chat")
+            && effort.as_deref() == Some("high")
     )));
 }

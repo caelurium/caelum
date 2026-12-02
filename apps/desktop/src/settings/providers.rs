@@ -248,6 +248,20 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             for subagent in &choices.subagents {
                 let subagent_scope = scope.clone();
                 let subagent_id = subagent.id.clone();
+                let chosen_model = subagent
+                    .model
+                    .as_deref()
+                    .and_then(|id| choices.models.iter().find(|m| m.id == id));
+                let mut efforts = vec!["Model default".into()];
+                if let Some(model) = chosen_model {
+                    efforts.extend(model.efforts.iter().map(|e| e.id.clone()));
+                }
+                if let Some(saved) = &subagent.effort
+                    && !efforts.contains(saved)
+                {
+                    efforts.push(saved.clone());
+                }
+                let has_effort = subagent.model.is_some() && efforts.len() > 1;
                 let mut select =
                     Select::new::<&str>(format!("settings-subagent-{}", subagent.id), &[])
                         .appearance(SelectAppearance::Field)
@@ -263,12 +277,39 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                                 subagent_id.clone(),
                             );
                         });
-                if let Some(model_id) = subagent.model.as_deref()
-                    && let Some(model) = choices.models.iter().find(|m| m.id == model_id)
-                {
+                if let Some(model) = chosen_model {
                     select = select.display(&model.name);
                 }
                 panel = panel.child(setting_row(&subagent.name, "", select.trigger(k), k));
+                if has_effort {
+                    let effort_scope = scope.clone();
+                    let effort_agent = subagent.id.clone();
+                    let effort_model = subagent.model.clone().unwrap_or_default();
+                    let effort_key = format!("settings-subagent-effort-{}", subagent.id);
+                    panel = panel.child(setting_row(
+                        &format!("{} effort", subagent.name),
+                        "",
+                        picker(
+                            s,
+                            k,
+                            layers,
+                            &effort_key,
+                            &efforts,
+                            subagent.effort.as_deref().unwrap_or("Model default"),
+                            move |s, value| {
+                                let l = live_mut(s);
+                                l.app.set_subagent_model(
+                                    effort_scope.clone(),
+                                    effort_agent.clone(),
+                                    Some(effort_model.clone()),
+                                    (value != "Model default").then(|| value.to_owned()),
+                                );
+                                l.schedule();
+                            },
+                        ),
+                        k,
+                    ));
+                }
             }
         }
     }

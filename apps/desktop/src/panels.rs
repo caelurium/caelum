@@ -120,7 +120,7 @@ enum Find {
 pub struct Panels {
     pub settings_page: crate::settings::Page,
     pub settings_provider: caelum_core::application::Provider,
-    pub settings_menu: Option<&'static str>,
+    pub settings_menu: Option<String>,
     pub screen: Screen,
     pub inspector: Screen,
     overlay: Option<Overlay>,
