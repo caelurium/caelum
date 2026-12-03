@@ -476,12 +476,23 @@ impl Workspace {
             self.record_usage(row);
         }
         for index in completed {
-            if self.preferences.should_notify(
-                self.selected == Some(index)
-                    && !self.window_background
-                    && !self.conversation_hidden
-                    && self.sessions[index].reading < 0.0,
-            ) && !self.sessions[index].disconnected
+            let is_subagent = matches!(
+                self.sessions[index].origin,
+                Some(caelum_protocol::SessionOrigin::Subagent { .. })
+            );
+            let waiting_on_subagents = self.sessions[index].scope.provider == Provider::OpenCode
+                && crate::application::subagents::running(
+                    &self.sessions[index].conversation.entries,
+                ) > 0;
+            if !is_subagent
+                && !waiting_on_subagents
+                && self.preferences.should_notify(
+                    self.selected == Some(index)
+                        && !self.window_background
+                        && !self.conversation_hidden
+                        && self.sessions[index].reading < 0.0,
+                )
+                && !self.sessions[index].disconnected
             {
                 self.request(
                     Command::Notify(Notification {

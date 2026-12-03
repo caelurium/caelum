@@ -491,3 +491,162 @@ fn stop_all_and_input_count_traverse_nested_orchestrator_workers() {
     assert!(cancelled.contains(&"ses_orch".to_string()));
     assert!(cancelled.contains(&"ses_worker".to_string()));
 }
+
+#[test]
+fn background_orchestrator_keeps_main_session_nonblocking_with_single_final_notification() {
+    let mut app = workspace();
+    let scope = Scope {
+        project: "/project".into(),
+        provider: Provider::OpenCode,
+    };
+    app.window_background = true;
+    app.sessions[0].scope = scope.clone();
+    app.sessions[0].remote_id = Some("ses_main".into());
+    app.sessions[0].title = "Main session".into();
+    app.sessions[0].conversation.set_working(true);
+
+    let event = |session_id: &str, kind: &str, mut data: serde_json::Value| {
+        data["sessionID"] = session_id.into();
+        opencode(kind, data)
+    };
+
+    app.apply(event(
+        "ses_main",
+        "session.tool.input.started",
+        json!({"id": "orch", "name": "subagent", "_created": 1000}),
+    ));
+    app.apply(event(
+        "ses_main",
+        "session.tool.called",
+        json!({
+            "id": "orch",
+            "input": {
+                "agent": "orchestrator",
+                "description": "Build calculator",
+                "prompt": "Coordinate build",
+                "background": true
+            }
+        }),
+    ));
+    app.apply(event(
+        "ses_main",
+        "session.tool.success",
+        json!({
+            "id": "orch",
+            "metadata": {"sessionID": "ses_orch", "status": "running"},
+            "content": [{"type": "text", "text": "Running"}],
+            "_created": 1100
+        }),
+    ));
+    let _ = app.commands();
+    app.apply(event(
+        "ses_main",
+        "session.execution.succeeded",
+        json!({"_created": 1200}),
+    ));
+
+    assert!(!app.sessions[0].working());
+    assert_eq!(app.turn_preview(&app.sessions[0]).label, "Background");
+    let cmds = app.commands();
+    assert!(!cmds.iter().any(|(_, c)| matches!(c, Command::Notify(_))));
+    for (req, cmd) in cmds {
+        if let Command::Resume(key) = cmd {
+            app.apply(Event::Completed(
+                req,
+                Ok(Reply::Resumed(
+                    Summary {
+                        key,
+                        title: "Main session".into(),
+                        updated_at: Some(1200),
+                        working: false,
+                        parent_id: None,
+                        options: Options::default(),
+                    },
+                    caelum_protocol::SessionHistoryPage {
+                        data: Vec::new(),
+                        next_cursor: None,
+                        is_working: Some(false),
+                        model: None,
+                        effort: None,
+                        agent: None,
+                    },
+                )),
+            ));
+        }
+    }
+    for (req, cmd) in app.commands() {
+        if matches!(cmd, Command::Inbox(_)) {
+            app.apply(Event::Completed(req, Ok(Reply::Inbox(Vec::new()))));
+        }
+    }
+    assert!(!app.will_queue(0));
+    assert!(app.sessions[0].can_send());
+
+    assert!(app.send(0, "Quick unrelated question".into()));
+    let cmds = app.commands();
+    let send_req = cmds
+        .iter()
+        .find_map(|(id, c)| match c {
+            Command::Send(k, text, _)
+                if k.id == "ses_main" && text == "Quick unrelated question" =>
+            {
+                Some(*id)
+            }
+            _ => None,
+        })
+        .expect("expected immediate Send");
+    app.apply(Event::Completed(send_req, Ok(Reply::Done)));
+
+    app.apply(event(
+        "ses_main",
+        "session.execution.succeeded",
+        json!({"_created": 1500}),
+    ));
+    let cmds = app.commands();
+    assert!(!cmds.iter().any(|(_, c)| matches!(c, Command::Notify(_))));
+
+    let orch = app.peek_subagent(0, "opencode-tool-orch").unwrap();
+    app.sessions[orch].conversation.set_working(true);
+    let _ = app.commands();
+    app.apply(event(
+        "ses_orch",
+        "session.execution.succeeded",
+        json!({"_created": 2000}),
+    ));
+    let cmds = app.commands();
+    assert!(!cmds.iter().any(|(_, c)| matches!(c, Command::Notify(_))));
+
+    app.apply(event(
+        "ses_main",
+        "session.synthetic",
+        json!({
+            "id": "msg_done",
+            "type": "synthetic",
+            "time": {"created": 2150},
+            "metadata": {
+                "source": "subagent",
+                "childID": "ses_orch",
+                "agent": "orchestrator",
+                "state": "completed"
+            },
+            "text": "<subagent sessionID=\"ses_orch\" state=\"completed\" description=\"Build calculator\">\nDone.\n</subagent>"
+        }),
+    ));
+    app.apply(event(
+        "ses_main",
+        "session.text.delta",
+        json!({"assistantMessageID": "answer_final", "delta": "Build complete.", "_created": 2180}),
+    ));
+    app.apply(event(
+        "ses_main",
+        "session.execution.succeeded",
+        json!({"_created": 2200}),
+    ));
+    let cmds = app.commands();
+    assert_eq!(
+        cmds.iter()
+            .filter(|(_, c)| matches!(c, Command::Notify(_)))
+            .count(),
+        1
+    );
+}
