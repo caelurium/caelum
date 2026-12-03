@@ -5,9 +5,13 @@ use serde_json::{json, Map, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
+    thread,
+    time::Duration,
 };
 
 pub const ORCHESTRATOR_AGENT_ID: &str = "orchestrator";
+const RELOAD_SETTLE_ATTEMPTS: usize = 20;
+const RELOAD_SETTLE_INTERVAL: Duration = Duration::from_millis(150);
 
 const ORCHESTRATOR_DESCRIPTION: &str = "Coordinates multi-file builds and refactors in a single turn: writes a contract and briefs, fans out parallel workers synchronously, runs checks and parallel reviews, and returns one concise final report.";
 
@@ -31,9 +35,25 @@ impl OpenCodeProvider {
                 "Invalid subagent identifier.".into(),
             ));
         }
-        self.update_config(project_path, |raw| {
-            patch_subagent_model(raw, agent, model, effort)
-        })
+        let expected_model = model.map(str::trim).filter(|m| !m.is_empty());
+        let expected_effort =
+            expected_model.and_then(|_| effort.map(str::trim).filter(|e| !e.is_empty()));
+        self.update_config(
+            project_path,
+            |raw| patch_subagent_model(raw, agent, model, effort),
+            |choices| {
+                choices
+                    .subagents
+                    .iter()
+                    .find(|a| a.id == agent)
+                    .is_some_and(|a| match expected_model {
+                        Some(m) => {
+                            a.model.as_deref() == Some(m) && a.effort.as_deref() == expected_effort
+                        }
+                        None => a.effort.is_none(),
+                    })
+            },
+        )
     }
 
     pub fn set_orchestrator_preset(
@@ -41,15 +61,27 @@ impl OpenCodeProvider {
         project_path: impl AsRef<Path>,
         enabled: bool,
     ) -> Result<ProviderChoices, OpenCodeError> {
-        self.update_config(project_path, |raw| patch_orchestrator_preset(raw, enabled))
+        self.update_config(
+            project_path,
+            |raw| patch_orchestrator_preset(raw, enabled),
+            |choices| {
+                choices
+                    .subagents
+                    .iter()
+                    .any(|a| a.id == ORCHESTRATOR_AGENT_ID)
+                    == enabled
+            },
+        )
     }
 
     fn update_config(
         &self,
         project_path: impl AsRef<Path>,
         patch: impl FnOnce(Option<&str>) -> Result<String, OpenCodeError>,
+        settled: impl Fn(&ProviderChoices) -> bool,
     ) -> Result<ProviderChoices, OpenCodeError> {
-        let project = self.project(project_path.as_ref())?;
+        let project_path = project_path.as_ref();
+        let project = self.project(project_path)?;
         let server = self.server(&project)?;
         let query = [(
             "location[directory]",
@@ -100,8 +132,30 @@ impl OpenCodeProvider {
         }
 
         server.request_json(Method::POST, "/api/location/reload", &[], None)?;
-        self.choices(project_path)
+        wait_for_settled_choices(
+            RELOAD_SETTLE_ATTEMPTS,
+            || self.choices(project_path),
+            settled,
+            || thread::sleep(RELOAD_SETTLE_INTERVAL),
+        )
     }
+}
+
+fn wait_for_settled_choices(
+    attempts: usize,
+    mut fetch: impl FnMut() -> Result<ProviderChoices, OpenCodeError>,
+    settled: impl Fn(&ProviderChoices) -> bool,
+    mut pause: impl FnMut(),
+) -> Result<ProviderChoices, OpenCodeError> {
+    let mut last = fetch()?;
+    for _ in 1..attempts.max(1) {
+        if settled(&last) {
+            return Ok(last);
+        }
+        pause();
+        last = fetch()?;
+    }
+    Ok(last)
 }
 
 fn resolve_config_path(entries: &Value, project_root: &Path) -> Option<PathBuf> {
@@ -504,5 +558,42 @@ mod tests {
             parsed["agents"]["general"]["model"],
             "opencode-go/deepseek-v4.1-flash#max"
         );
+    }
+
+    #[test]
+    fn wait_for_settled_choices_retries_until_reloaded_agent_appears() {
+        let mut calls = 0;
+        let mut pauses = 0;
+        let choices = wait_for_settled_choices(
+            5,
+            || {
+                calls += 1;
+                let subagents = if calls < 3 {
+                    Vec::new()
+                } else {
+                    vec![caelum_protocol::SubagentChoice {
+                        id: ORCHESTRATOR_AGENT_ID.into(),
+                        name: "orchestrator".into(),
+                        model: None,
+                        effort: None,
+                    }]
+                };
+                Ok(ProviderChoices {
+                    models: Vec::new(),
+                    agents: Vec::new(),
+                    subagents,
+                    default_model: None,
+                })
+            },
+            |c| c.subagents.iter().any(|a| a.id == ORCHESTRATOR_AGENT_ID),
+            || pauses += 1,
+        )
+        .unwrap();
+        assert_eq!(calls, 3);
+        assert_eq!(pauses, 2);
+        assert!(choices
+            .subagents
+            .iter()
+            .any(|a| a.id == ORCHESTRATOR_AGENT_ID));
     }
 }
