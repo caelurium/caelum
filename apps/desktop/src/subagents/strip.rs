@@ -1,5 +1,6 @@
 use super::drawer::{
-    Counts, RowItem, build_item, open, progress_bar, short_model, status_color, status_label,
+    Counts, RowItem, build_item, collect_items, open, progress_bar, short_model, status_color,
+    status_label,
 };
 use crate::{
     Workspace,
@@ -21,22 +22,14 @@ pub fn composer_expanded(l: &Live, index: usize) -> bool {
 /// Docked above the composer while subagents are running or waiting for input.
 pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
     let l = live(s);
-    let session = l.app.sessions.get(index)?;
+    l.app.sessions.get(index)?;
     let current_now = now();
-    let mut items: Vec<RowItem> = session
-        .conversation
-        .entries
-        .iter()
-        .filter(|e| e.kind() == EntryKind::Tool && e.name == "subagent")
-        .enumerate()
-        .filter_map(|(order, entry)| build_item(s, index, order, entry, current_now))
-        .collect();
+    let items = collect_items(s, index, current_now);
     let counts = Counts::from_items(&items);
     if counts.running == 0 && counts.waiting == 0 {
         return None;
     }
 
-    items.sort_by_key(RowItem::sort_rank);
     let expanded = l.subagents.composer_expanded.contains(&index);
     let accent = if counts.waiting > 0 {
         k.c.warning.fg
@@ -44,6 +37,7 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
         k.c.text_accent
     };
     let summary = summary_text(&counts);
+    let heading = strip_heading(&items, &counts);
 
     let toggle = k
         .interactive(
@@ -54,20 +48,12 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
                 .gap(7.0)
                 .py(2.0)
                 .child(icon(&ui::SUBAGENTS, 14.0).color(accent).a11y_hidden())
-                .child(
-                    text(format!(
-                        "{} subagent{}",
-                        counts.total,
-                        if counts.total == 1 { "" } else { "s" }
-                    ))
-                    .font(k.ty.small_medium)
-                    .color(k.c.text_base),
-                )
+                .child(text(&heading).font(k.ty.small_medium).color(k.c.text_base))
                 .child(ui::caption(&summary, k).truncate().min_w(0.0).grow(1.0))
                 .child(ui::disclosure(expanded, k)),
         )
         .role("button")
-        .label(format!("{} subagents, {}", counts.total, summary))
+        .label(format!("{heading}, {summary}"))
         .expanded(expanded)
         .focusable(true)
         .focus_ring(1.5, 0.0, k.c.border_focus)
@@ -129,7 +115,7 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
             if i > 0 {
                 list = list.child(ui::divider(k));
             }
-            list = list.child(compact_row(k, index, item));
+            list = list.child(compact_row(k, item));
         }
         card = card.child(
             col()
@@ -175,7 +161,7 @@ pub fn batch_view(s: &Workspace, k: &Kit, index: usize, entry: &Entry) -> Option
     let mut items: Vec<RowItem> = entries[start..end]
         .iter()
         .enumerate()
-        .filter_map(|(order, e)| build_item(s, index, order, e, current_now))
+        .filter_map(|(order, e)| build_item(s, index, 0, order, e, current_now))
         .collect();
     let counts = Counts::from_items(&items);
     items.sort_by_key(RowItem::sort_rank);
@@ -250,7 +236,7 @@ pub fn batch_view(s: &Workspace, k: &Kit, index: usize, entry: &Entry) -> Option
         if i > 0 {
             list = list.child(ui::divider(k));
         }
-        list = list.child(compact_row(k, index, item));
+        list = list.child(compact_row(k, item));
     }
     card = card.child(list);
 
@@ -296,7 +282,40 @@ fn more_footer(hidden: usize, k: &Kit) -> El {
     )
 }
 
-fn compact_row(k: &Kit, parent: usize, item: RowItem) -> El {
+fn strip_heading(items: &[RowItem], counts: &Counts) -> String {
+    let nested = items.iter().filter(|i| i.depth > 0).count();
+    if nested > 0 {
+        let top = items.len().saturating_sub(nested);
+        let orchestrators = items
+            .iter()
+            .filter(|i| {
+                i.depth == 0
+                    && i.agent
+                        .eq_ignore_ascii_case(caelum_core::opencode::ORCHESTRATOR_AGENT_ID)
+            })
+            .count();
+        if orchestrators == top && top > 0 {
+            return format!(
+                "{top} orchestrator{} · {nested} worker{}",
+                if top == 1 { "" } else { "s" },
+                if nested == 1 { "" } else { "s" }
+            );
+        }
+        return format!(
+            "{top} subagent{} · {nested} nested",
+            if top == 1 { "" } else { "s" }
+        );
+    }
+    format!(
+        "{} subagent{}",
+        counts.total,
+        if counts.total == 1 { "" } else { "s" }
+    )
+}
+
+fn compact_row(k: &Kit, item: RowItem) -> El {
+    let parent = item.owner_index;
+    let indent = 12.0 + 14.0 * item.depth as f32;
     let ink = status_color(&item, k);
     let open_id = item.entry_id.clone();
     let has_child = item.session_id.is_some();
@@ -310,7 +329,8 @@ fn compact_row(k: &Kit, parent: usize, item: RowItem) -> El {
         .w_full()
         .center_y()
         .gap(8.0)
-        .px(12.0)
+        .pl(indent)
+        .pr(12.0)
         .py(7.0)
         .child(
             rune::el()

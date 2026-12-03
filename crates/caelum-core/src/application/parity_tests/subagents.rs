@@ -404,3 +404,90 @@ fn peeking_or_resuming_a_subagent_keeps_it_hidden_from_sidebar() {
         vec![crate::application::FeedSession::Local(0)]
     );
 }
+
+#[test]
+fn stop_all_and_input_count_traverse_nested_orchestrator_workers() {
+    let mut app = workspace();
+    let scope = Scope {
+        project: "/project".into(),
+        provider: Provider::OpenCode,
+    };
+    app.sessions[0].scope = scope.clone();
+    app.sessions[0].remote_id = Some("ses_main".into());
+    app.sessions[0].conversation.history(
+        Provider::OpenCode,
+        &[json!({
+            "id": "msg_orch",
+            "type": "assistant",
+            "time": {"created": 1000, "completed": 1100},
+            "content": [{
+                "type": "tool",
+                "id": "orch_task",
+                "name": "subagent",
+                "time": {"created": 1000, "completed": 1100},
+                "state": {
+                    "status": "completed",
+                    "input": {
+                        "agent": "orchestrator",
+                        "description": "Coordinate build",
+                        "prompt": "Build calculator",
+                        "background": true
+                    },
+                    "metadata": {"sessionID": "ses_orch", "status": "running"},
+                    "content": [{"type": "text", "text": "Running"}]
+                }
+            }]
+        })],
+        false,
+    );
+    app.sessions[1].scope = scope.clone();
+    app.sessions[1].remote_id = Some("ses_orch".into());
+    app.sessions[1].conversation.history(
+        Provider::OpenCode,
+        &[json!({
+            "id": "msg_worker",
+            "type": "assistant",
+            "time": {"created": 1200, "completed": 1300},
+            "content": [{
+                "type": "tool",
+                "id": "worker_task",
+                "name": "subagent",
+                "time": {"created": 1200, "completed": 1300},
+                "state": {
+                    "status": "completed",
+                    "input": {
+                        "agent": "general",
+                        "description": "Write engine.js",
+                        "prompt": "Implement engine.js",
+                        "background": true
+                    },
+                    "metadata": {"sessionID": "ses_worker", "status": "running"},
+                    "content": [{"type": "text", "text": "Running"}]
+                }
+            }]
+        })],
+        false,
+    );
+    app.questions.push(caelum_protocol::QuestionPrompt {
+        provider: "opencode".into(),
+        project_path: "/project".into(),
+        session_id: "ses_worker".into(),
+        request_id: "q_worker".into(),
+        title: "Confirm choice".into(),
+        fields: Vec::new(),
+    });
+    assert_eq!(app.subagent_input_count(0), 1);
+
+    let _ = app.commands();
+    assert_eq!(app.stop_all_subagents(0), 2);
+    let cancelled: Vec<String> = app
+        .commands()
+        .into_iter()
+        .filter_map(|(_, cmd)| match cmd {
+            Command::Cancel(key) => Some(key.id),
+            _ => None,
+        })
+        .collect();
+    assert!(cancelled.contains(&"ses_orch".to_string()));
+    assert!(cancelled.contains(&"ses_worker".to_string()));
+}

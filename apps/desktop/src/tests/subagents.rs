@@ -305,3 +305,87 @@ fn subagent_drawer_filters_searches_stops_and_opens_children() {
     assert!(live::live(&rt.state).panels.overlay().is_none());
     assert_ne!(live::live(&rt.state).app.selected, Some(0));
 }
+
+#[test]
+fn nested_orchestrator_workers_appear_in_composer_strip_and_drawer() {
+    let families = spec().families;
+    let _fonts = rune::text::with_families(families.0, families.1);
+    let mut rt = fixture((900.0, 680.0), "running");
+    rt.update(|s, _| {
+        let l = live::live_mut(s);
+        let scope = l.app.sessions[0].scope.clone();
+        l.app.sessions[0].conversation.entries.clear();
+        l.app.sessions[0].conversation.history(
+            Provider::OpenCode,
+            &[json!({
+                "id": "msg_orch",
+                "type": "assistant",
+                "time": {"created": 1000, "completed": 1100},
+                "content": [{
+                    "type": "tool",
+                    "id": "orch",
+                    "name": "subagent",
+                    "time": {"created": 1000, "completed": 1100},
+                    "state": {
+                        "status": "completed",
+                        "input": {
+                            "agent": "orchestrator",
+                            "description": "Coordinate calculator build",
+                            "prompt": "Build calculator",
+                            "background": true
+                        },
+                        "metadata": {"sessionID": "ses_orch", "status": "running"},
+                        "content": [{"type": "text", "text": "Running"}]
+                    }
+                }]
+            })],
+            false,
+        );
+        let orch = l.app.peek_subagent(0, "opencode-tool-orch").unwrap();
+        l.app.sessions[orch].scope = scope;
+        l.app.sessions[orch].conversation.history(
+            Provider::OpenCode,
+            &[json!({
+                "id": "msg_w1",
+                "type": "assistant",
+                "time": {"created": 1200, "completed": 1300},
+                "content": [{
+                    "type": "tool",
+                    "id": "w1",
+                    "name": "subagent",
+                    "time": {"created": 1200, "completed": 1300},
+                    "state": {
+                        "status": "completed",
+                        "input": {
+                            "agent": "general",
+                            "description": "Build engine.js",
+                            "prompt": "Write engine.js",
+                            "background": true
+                        },
+                        "metadata": {"sessionID": "ses_w1", "status": "running"},
+                        "content": [{"type": "text", "text": "Running"}]
+                    }
+                }]
+            })],
+            false,
+        );
+        l.sync_editors();
+    });
+    advance(&mut rt, 0.2);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.text.as_deref() == Some("1 orchestrator · 1 worker"))
+    );
+    click(&mut rt, "subagents-composer-inspect");
+    assert!(rt.find("subagent-drawer-row-opencode-tool-orch").is_some());
+    assert!(rt.find("subagent-drawer-row-opencode-tool-w1").is_some());
+    click(&mut rt, "subagent-drawer-open-opencode-tool-w1");
+    let selected = live::live(&rt.state).app.selected.unwrap();
+    assert_eq!(
+        live::live(&rt.state).app.sessions[selected]
+            .remote_id
+            .as_deref(),
+        Some("ses_w1")
+    );
+}

@@ -70,6 +70,8 @@ impl Counts {
 }
 
 pub(super) struct RowItem {
+    pub owner_index: usize,
+    pub depth: usize,
     pub order: usize,
     pub entry_id: String,
     pub agent: String,
@@ -123,9 +125,53 @@ impl RowItem {
     }
 }
 
+pub(super) fn collect_items(s: &Workspace, root_index: usize, current_now: u64) -> Vec<RowItem> {
+    let mut visited = HashSet::new();
+    let mut out = Vec::new();
+    collect_tree(s, root_index, 0, current_now, &mut visited, &mut out);
+    out
+}
+
+fn collect_tree(
+    s: &Workspace,
+    owner_index: usize,
+    depth: usize,
+    current_now: u64,
+    visited: &mut HashSet<usize>,
+    out: &mut Vec<RowItem>,
+) {
+    if depth > 3 || !visited.insert(owner_index) {
+        return;
+    }
+    let l = live(s);
+    let Some(session) = l.app.sessions.get(owner_index) else {
+        return;
+    };
+    let mut siblings: Vec<RowItem> = session
+        .conversation
+        .entries
+        .iter()
+        .filter(|e| e.kind() == EntryKind::Tool && e.name == "subagent")
+        .enumerate()
+        .filter_map(|(order, entry)| build_item(s, owner_index, depth, order, entry, current_now))
+        .collect();
+    siblings.sort_by_key(RowItem::sort_rank);
+    for item in siblings {
+        let child_idx = item
+            .session_id
+            .as_deref()
+            .and_then(|id| l.app.subagent_session(owner_index, id));
+        out.push(item);
+        if let Some(child_idx) = child_idx {
+            collect_tree(s, child_idx, depth + 1, current_now, visited, out);
+        }
+    }
+}
+
 pub(super) fn build_item(
     s: &Workspace,
     index: usize,
+    depth: usize,
     order: usize,
     entry: &Entry,
     current_now: u64,
@@ -149,6 +195,8 @@ pub(super) fn build_item(
         child.error.as_deref().map(excerpt)
     });
     Some(RowItem {
+        owner_index: index,
+        depth,
         order,
         entry_id: entry.id.clone(),
         agent: task.agent,
@@ -217,23 +265,14 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
     let Some(index) = l.app.selected else {
         return ui::caption("Select a session to inspect its subagents.", k);
     };
-    let session = &l.app.sessions[index];
     let current_now = now();
-    let mut items: Vec<RowItem> = session
-        .conversation
-        .entries
-        .iter()
-        .filter(|e| e.kind() == EntryKind::Tool && e.name == "subagent")
-        .enumerate()
-        .filter_map(|(order, entry)| build_item(s, index, order, entry, current_now))
-        .collect();
+    let items = collect_items(s, index, current_now);
 
     if items.is_empty() {
         return ui::caption("This session has not spawned any subagents yet.", k);
     }
 
     let counts = Counts::from_items(&items);
-    items.sort_by_key(RowItem::sort_rank);
     let filter = l.subagents.filter;
     let query = l.subagents.search.text.trim().to_lowercase();
     let visible: Vec<_> = items
@@ -330,7 +369,7 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
             if i > 0 {
                 list = list.child(ui::divider(k));
             }
-            list = list.child(render_row(s, k, index, item));
+            list = list.child(render_row(s, k, item));
         }
     }
 
@@ -356,7 +395,9 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         )
 }
 
-fn render_row(s: &Workspace, k: &Kit, parent: usize, item: RowItem) -> El {
+fn render_row(s: &Workspace, k: &Kit, item: RowItem) -> El {
+    let parent = item.owner_index;
+    let indent = 12.0 + 16.0 * item.depth as f32;
     let l = live(s);
     let expanded = l.subagents.expanded.contains(&item.entry_id);
     let ink = status_color(&item, k);
@@ -426,7 +467,8 @@ fn render_row(s: &Workspace, k: &Kit, parent: usize, item: RowItem) -> El {
     let mut container = col()
         .w_full()
         .gap(4.0)
-        .px(12.0)
+        .pl(indent)
+        .pr(12.0)
         .py(8.0)
         .key(format!("subagent-drawer-row-{}", item.entry_id))
         .child(

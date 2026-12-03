@@ -34,20 +34,47 @@ impl Workspace {
         true
     }
 
-    /// Interrupt every running child subagent spawned by `parent`.
+    /// Interrupt every running child and nested subagent spawned under `parent`.
     pub fn stop_all_subagents(&mut self, parent: usize) -> usize {
+        let mut visited = std::collections::HashSet::new();
+        self.stop_subagents_tree(parent, &mut visited)
+    }
+
+    fn stop_subagents_tree(
+        &mut self,
+        parent: usize,
+        visited: &mut std::collections::HashSet<usize>,
+    ) -> usize {
+        if !visited.insert(parent) {
+            return 0;
+        }
         let Some(owner) = self.sessions.get(parent) else {
             return 0;
         };
-        let ids: Vec<String> = owner
+        let running: Vec<(String, Option<String>)> = owner
             .conversation
             .entries
             .iter()
             .filter(|e| e.name == "subagent" && !e.complete())
-            .map(|e| e.id.clone())
+            .map(|e| {
+                (
+                    e.id.clone(),
+                    crate::application::subagents::child_id(e).map(str::to_owned),
+                )
+            })
+            .collect();
+        let loaded_children: Vec<usize> = owner
+            .conversation
+            .entries
+            .iter()
+            .filter_map(crate::application::subagents::child_id)
+            .filter_map(|id| self.subagent_session(parent, id))
             .collect();
         let mut stopped = 0;
-        for id in ids {
+        for child_idx in loaded_children {
+            stopped += self.stop_subagents_tree(child_idx, visited);
+        }
+        for (id, _) in running {
             if self.stop_subagent(parent, &id) {
                 stopped += 1;
             }
@@ -82,18 +109,37 @@ impl Workspace {
     }
 
     pub fn subagent_input_count(&self, parent: usize) -> usize {
+        let mut visited = std::collections::HashSet::new();
+        let mut waiting = std::collections::HashSet::new();
+        self.collect_waiting_subagents(parent, &mut visited, &mut waiting);
+        waiting.len()
+    }
+
+    fn collect_waiting_subagents(
+        &self,
+        parent: usize,
+        visited: &mut std::collections::HashSet<usize>,
+        waiting: &mut std::collections::HashSet<String>,
+    ) {
+        if !visited.insert(parent) {
+            return;
+        }
         let Some(owner) = self.sessions.get(parent) else {
-            return 0;
+            return;
         };
-        owner
+        for child_id in owner
             .conversation
             .entries
             .iter()
             .filter_map(crate::application::subagents::child_id)
-            .collect::<std::collections::HashSet<_>>()
-            .into_iter()
-            .filter(|id| self.subagent_needs_input(parent, id))
-            .count()
+        {
+            if self.subagent_needs_input(parent, child_id) {
+                waiting.insert(child_id.to_owned());
+            }
+            if let Some(child_idx) = self.subagent_session(parent, child_id) {
+                self.collect_waiting_subagents(child_idx, visited, waiting);
+            }
+        }
     }
 
     fn resolve_subagent(&mut self, parent: usize, entry_id: &str) -> Option<usize> {
