@@ -346,6 +346,7 @@ impl OpenCodeServer {
                 .map_err(|error| OpenCodeError::Request(error.to_string()))?,
             password,
             alive: Arc::new(AtomicBool::new(true)),
+            orchestrator_checked: AtomicBool::new(false),
             session_ids: Mutex::new(HashSet::new()),
             pending_permission_ids: Arc::new(Mutex::new(HashSet::new())),
         })

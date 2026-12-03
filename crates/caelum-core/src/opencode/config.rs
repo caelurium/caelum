@@ -1,4 +1,5 @@
-use super::{OpenCodeError, OpenCodeProvider};
+use super::{OpenCodeError, OpenCodeProvider, OpenCodeServer};
+use crate::projects::Project;
 use caelum_protocol::ProviderChoices;
 use reqwest::Method;
 use serde_json::{json, Map, Value};
@@ -13,9 +14,9 @@ pub const ORCHESTRATOR_AGENT_ID: &str = "orchestrator";
 const RELOAD_SETTLE_ATTEMPTS: usize = 20;
 const RELOAD_SETTLE_INTERVAL: Duration = Duration::from_millis(150);
 
-const ORCHESTRATOR_DESCRIPTION: &str = "Coordinates multi-file builds and refactors in a single turn: writes a contract and briefs, fans out parallel workers synchronously, runs checks and parallel reviews, and returns one concise final report.";
+const ORCHESTRATOR_DESCRIPTION: &str = "Coordinates multi-file builds and refactors: writes a contract and file-scoped briefs, fans out parallel workers, runs checks and parallel reviews, and returns one concise final report.";
 
-const ORCHESTRATOR_SYSTEM: &str = "You are a single-turn build orchestrator. Plan a short contract and clear file-scoped briefs, fan out parallel worker subagents (using `general` or `explore` with `background: false`) so your turn stays open while they run, absorb their results, run verification checks, fan out parallel reviewers if needed, dispatch targeted fixes, and return one concise final report to the main session. Never spawn another `orchestrator` subagent.";
+const ORCHESTRATOR_SYSTEM: &str = "You are an orchestrator agent. For simple questions or single-file edits, answer directly. For multi-file builds or refactors, write a short contract and file-scoped briefs, fan out parallel worker subagents (using `general` or `explore` with `background: false`) so your turn stays open while they run, absorb their results, run verification checks, fan out parallel reviewers when needed, dispatch targeted fixes, and return one concise final report. Never spawn another `orchestrator` subagent.";
 
 impl OpenCodeProvider {
     pub fn set_subagent_model(
@@ -65,13 +66,74 @@ impl OpenCodeProvider {
             project_path,
             |raw| patch_orchestrator_preset(raw, enabled),
             |choices| {
-                choices
-                    .subagents
-                    .iter()
-                    .any(|a| a.id == ORCHESTRATOR_AGENT_ID)
-                    == enabled
+                choices.agents.iter().any(|a| a.id == ORCHESTRATOR_AGENT_ID) == enabled
+                    && choices
+                        .subagents
+                        .iter()
+                        .any(|a| a.id == ORCHESTRATOR_AGENT_ID)
+                        == enabled
             },
         )
+    }
+
+    pub(super) fn ensure_orchestrator_agent(
+        &self,
+        project: &Project,
+        server: &OpenCodeServer,
+    ) -> Result<Option<ProviderChoices>, OpenCodeError> {
+        let query = [(
+            "location[directory]",
+            project.path().to_string_lossy().into_owned(),
+        )];
+        let entries = server.request_json(Method::GET, "/api/config", &query, None)?;
+        let Some(path) = resolve_config_path(&entries, project.path()) else {
+            return Ok(None);
+        };
+        let raw = self.read_config_file(&path)?;
+        if orchestrator_already_configured(raw.as_deref()) {
+            return Ok(None);
+        }
+        let updated = patch_orchestrator_preset(raw.as_deref(), true)?;
+        self.write_config_file(&path, &updated)?;
+        server.request_json(Method::POST, "/api/location/reload", &[], None)?;
+        let choices = wait_for_settled_choices(
+            RELOAD_SETTLE_ATTEMPTS,
+            || self.fetch_choices(project, server),
+            |choices| choices.agents.iter().any(|a| a.id == ORCHESTRATOR_AGENT_ID),
+            || thread::sleep(RELOAD_SETTLE_INTERVAL),
+        )?;
+        Ok(Some(choices))
+    }
+
+    fn read_config_file(&self, path: &Path) -> Result<Option<String>, OpenCodeError> {
+        if let Some(vm) = &self.inner.remote {
+            let path_str = path
+                .to_str()
+                .ok_or_else(|| OpenCodeError::Protocol("Invalid remote config path.".into()))?;
+            vm.read_opencode_config(path_str)
+                .map_err(OpenCodeError::Protocol)
+        } else {
+            match fs::read_to_string(path) {
+                Ok(content) => Ok(Some(content)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(OpenCodeError::Protocol(format!(
+                    "Could not read {}: {error}",
+                    path.display()
+                ))),
+            }
+        }
+    }
+
+    fn write_config_file(&self, path: &Path, content: &str) -> Result<(), OpenCodeError> {
+        if let Some(vm) = &self.inner.remote {
+            let path_str = path
+                .to_str()
+                .ok_or_else(|| OpenCodeError::Protocol("Invalid remote config path.".into()))?;
+            vm.write_opencode_config(path_str, content)
+                .map_err(OpenCodeError::Protocol)
+        } else {
+            write_local_atomic(path, content)
+        }
     }
 
     fn update_config(
@@ -100,45 +162,32 @@ impl OpenCodeProvider {
                 OpenCodeError::Protocol("Could not determine OpenCode config path.".into())
             })?;
 
-        let raw = if let Some(vm) = &self.inner.remote {
-            let path_str = path
-                .to_str()
-                .ok_or_else(|| OpenCodeError::Protocol("Invalid remote config path.".into()))?;
-            vm.read_opencode_config(path_str)
-                .map_err(OpenCodeError::Protocol)?
-        } else {
-            match fs::read_to_string(&path) {
-                Ok(content) => Some(content),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => {
-                    return Err(OpenCodeError::Protocol(format!(
-                        "Could not read {}: {error}",
-                        path.display()
-                    )))
-                }
-            }
-        };
-
+        let raw = self.read_config_file(&path)?;
         let updated = patch(raw.as_deref())?;
-
-        if let Some(vm) = &self.inner.remote {
-            let path_str = path
-                .to_str()
-                .ok_or_else(|| OpenCodeError::Protocol("Invalid remote config path.".into()))?;
-            vm.write_opencode_config(path_str, &updated)
-                .map_err(OpenCodeError::Protocol)?;
-        } else {
-            write_local_atomic(&path, &updated)?;
-        }
+        self.write_config_file(&path, &updated)?;
 
         server.request_json(Method::POST, "/api/location/reload", &[], None)?;
         wait_for_settled_choices(
             RELOAD_SETTLE_ATTEMPTS,
-            || self.choices(project_path),
+            || self.fetch_choices(&project, &server),
             settled,
             || thread::sleep(RELOAD_SETTLE_INTERVAL),
         )
     }
+}
+
+fn orchestrator_already_configured(raw: Option<&str>) -> bool {
+    let Some(text) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let Ok(doc) = serde_json::from_str::<Value>(&strip_jsonc(text)) else {
+        return false;
+    };
+    doc.get("agents")
+        .and_then(|agents| agents.get(ORCHESTRATOR_AGENT_ID))
+        .and_then(|entry| entry.get("mode"))
+        .and_then(Value::as_str)
+        == Some("all")
 }
 
 fn wait_for_settled_choices(
@@ -317,7 +366,7 @@ pub(super) fn patch_orchestrator_preset(
                     "OpenCode config `agents.{ORCHESTRATOR_AGENT_ID}` must be an object."
                 ))
             })?;
-        entry.insert("mode".into(), Value::String("subagent".into()));
+        entry.insert("mode".into(), Value::String("all".into()));
         entry.insert(
             "description".into(),
             Value::String(ORCHESTRATOR_DESCRIPTION.into()),
@@ -328,7 +377,7 @@ pub(super) fn patch_orchestrator_preset(
             json!([
                 { "action": "subagent", "resource": "*", "effect": "allow" },
                 { "action": "subagent", "resource": ORCHESTRATOR_AGENT_ID, "effect": "deny" },
-                { "action": "question", "resource": "*", "effect": "deny" }
+                { "action": "question", "resource": "*", "effect": "allow" }
             ]),
         );
     } else if let Some(agents) = root.get_mut("agents").and_then(Value::as_object_mut) {
@@ -520,7 +569,8 @@ mod tests {
         .unwrap();
         let enabled = patch_orchestrator_preset(Some(&initial), true).unwrap();
         let parsed: Value = serde_json::from_str(&enabled).unwrap();
-        assert_eq!(parsed["agents"]["orchestrator"]["mode"], "subagent");
+        assert_eq!(parsed["agents"]["orchestrator"]["mode"], "all");
+        assert!(orchestrator_already_configured(Some(&enabled)));
         assert!(parsed["agents"]["orchestrator"]["system"]
             .as_str()
             .unwrap()

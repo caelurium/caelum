@@ -4,7 +4,7 @@ use std::{
     net::TcpListener,
     path::{Path, PathBuf},
     sync::{
-        atomic::AtomicBool,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
         Arc, Mutex, MutexGuard,
     },
@@ -81,6 +81,7 @@ struct OpenCodeServer {
     event_client: Client,
     password: Option<String>,
     alive: Arc<AtomicBool>,
+    orchestrator_checked: AtomicBool,
     session_ids: Mutex<HashSet<String>>,
     pending_permission_ids: Arc<Mutex<HashSet<String>>>,
 }
@@ -163,8 +164,28 @@ impl OpenCodeProvider {
         &self,
         project_path: impl AsRef<Path>,
     ) -> Result<ProviderChoices, OpenCodeError> {
+        let project_path = project_path.as_ref();
         let project = self.project(project_path)?;
         let server = self.server(&project)?;
+        let choices = self.fetch_choices(&project, &server)?;
+        if !server.orchestrator_checked.swap(true, Ordering::AcqRel)
+            && !choices
+                .agents
+                .iter()
+                .any(|a| a.id == config::ORCHESTRATOR_AGENT_ID)
+        {
+            if let Ok(Some(updated)) = self.ensure_orchestrator_agent(&project, &server) {
+                return Ok(updated);
+            }
+        }
+        Ok(choices)
+    }
+
+    fn fetch_choices(
+        &self,
+        project: &crate::projects::Project,
+        server: &OpenCodeServer,
+    ) -> Result<ProviderChoices, OpenCodeError> {
         let query = [(
             "location[directory]",
             project.path().to_string_lossy().into_owned(),
@@ -270,7 +291,10 @@ impl OpenCodeProvider {
             .iter()
             .filter(|agent| {
                 agent.get("hidden").and_then(Value::as_bool) != Some(true)
-                    && agent.get("mode").and_then(Value::as_str) == Some("subagent")
+                    && matches!(
+                        agent.get("mode").and_then(Value::as_str),
+                        Some("subagent" | "all")
+                    )
             })
             .filter_map(|agent| {
                 let model_ref = agent.get("model");
