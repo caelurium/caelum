@@ -7,6 +7,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub const ORCHESTRATOR_AGENT_ID: &str = "orchestrator";
+
+const ORCHESTRATOR_DESCRIPTION: &str = "Coordinates multi-file builds and refactors in a single turn: writes a contract and briefs, fans out parallel workers synchronously, runs checks and parallel reviews, and returns one concise final report.";
+
+const ORCHESTRATOR_SYSTEM: &str = "You are a single-turn build orchestrator. Plan a short contract and clear file-scoped briefs, fan out parallel worker subagents (using `general` or `explore` with `background: false`) so your turn stays open while they run, absorb their results, run verification checks, fan out parallel reviewers if needed, dispatch targeted fixes, and return one concise final report to the main session. Never spawn another `orchestrator` subagent.";
+
 impl OpenCodeProvider {
     pub fn set_subagent_model(
         &self,
@@ -25,6 +31,24 @@ impl OpenCodeProvider {
                 "Invalid subagent identifier.".into(),
             ));
         }
+        self.update_config(project_path, |raw| {
+            patch_subagent_model(raw, agent, model, effort)
+        })
+    }
+
+    pub fn set_orchestrator_preset(
+        &self,
+        project_path: impl AsRef<Path>,
+        enabled: bool,
+    ) -> Result<ProviderChoices, OpenCodeError> {
+        self.update_config(project_path, |raw| patch_orchestrator_preset(raw, enabled))
+    }
+
+    fn update_config(
+        &self,
+        project_path: impl AsRef<Path>,
+        patch: impl FnOnce(Option<&str>) -> Result<String, OpenCodeError>,
+    ) -> Result<ProviderChoices, OpenCodeError> {
         let project = self.project(project_path.as_ref())?;
         let server = self.server(&project)?;
         let query = [(
@@ -63,7 +87,7 @@ impl OpenCodeProvider {
             }
         };
 
-        let updated = patch_subagent_model(raw.as_deref(), agent, model, effort)?;
+        let updated = patch(raw.as_deref())?;
 
         if let Some(vm) = &self.inner.remote {
             let path_str = path
@@ -194,6 +218,69 @@ pub(super) fn patch_subagent_model(
                     root.remove("agents");
                 }
             }
+        }
+    }
+
+    let mut out = serde_json::to_string_pretty(&doc).map_err(|error| {
+        OpenCodeError::Protocol(format!("Could not serialize OpenCode config: {error}"))
+    })?;
+    out.push('\n');
+    Ok(out)
+}
+
+pub(super) fn patch_orchestrator_preset(
+    raw: Option<&str>,
+    enabled: bool,
+) -> Result<String, OpenCodeError> {
+    let mut doc = match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(text) => {
+            let stripped = strip_jsonc(text);
+            serde_json::from_str::<Value>(&stripped).map_err(|error| {
+                OpenCodeError::Protocol(format!("Invalid OpenCode config JSON: {error}"))
+            })?
+        }
+        None => json!({ "$schema": "https://opencode.ai/config.json" }),
+    };
+
+    let root = doc.as_object_mut().ok_or_else(|| {
+        OpenCodeError::Protocol("OpenCode config root must be a JSON object.".into())
+    })?;
+
+    if enabled {
+        let agents = root
+            .entry("agents")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .ok_or_else(|| {
+                OpenCodeError::Protocol("OpenCode config `agents` must be an object.".into())
+            })?;
+        let entry = agents
+            .entry(ORCHESTRATOR_AGENT_ID.to_owned())
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .ok_or_else(|| {
+                OpenCodeError::Protocol(format!(
+                    "OpenCode config `agents.{ORCHESTRATOR_AGENT_ID}` must be an object."
+                ))
+            })?;
+        entry.insert("mode".into(), Value::String("subagent".into()));
+        entry.insert(
+            "description".into(),
+            Value::String(ORCHESTRATOR_DESCRIPTION.into()),
+        );
+        entry.insert("system".into(), Value::String(ORCHESTRATOR_SYSTEM.into()));
+        entry.insert(
+            "permissions".into(),
+            json!([
+                { "action": "subagent", "resource": "*", "effect": "allow" },
+                { "action": "subagent", "resource": ORCHESTRATOR_AGENT_ID, "effect": "deny" },
+                { "action": "question", "resource": "*", "effect": "deny" }
+            ]),
+        );
+    } else if let Some(agents) = root.get_mut("agents").and_then(Value::as_object_mut) {
+        agents.remove(ORCHESTRATOR_AGENT_ID);
+        if agents.is_empty() {
+            root.remove("agents");
         }
     }
 
@@ -365,6 +452,57 @@ mod tests {
         assert_eq!(
             resolve_config_path(&entries, Path::new("/repo")),
             Some(PathBuf::from("/home/user/.config/opencode/opencode.json"))
+        );
+    }
+
+    #[test]
+    fn patches_orchestrator_preset_and_preserves_existing_model_and_siblings() {
+        let initial = patch_subagent_model(
+            None,
+            "general",
+            Some("opencode-go/deepseek-v4.1-flash"),
+            Some("max"),
+        )
+        .unwrap();
+        let enabled = patch_orchestrator_preset(Some(&initial), true).unwrap();
+        let parsed: Value = serde_json::from_str(&enabled).unwrap();
+        assert_eq!(parsed["agents"]["orchestrator"]["mode"], "subagent");
+        assert!(parsed["agents"]["orchestrator"]["system"]
+            .as_str()
+            .unwrap()
+            .contains("background: false"));
+        assert_eq!(
+            parsed["agents"]["orchestrator"]["permissions"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(
+            parsed["agents"]["general"]["model"],
+            "opencode-go/deepseek-v4.1-flash#max"
+        );
+
+        let with_model = patch_subagent_model(
+            Some(&enabled),
+            "orchestrator",
+            Some("openai/gpt-5.2"),
+            Some("high"),
+        )
+        .unwrap();
+        let re_enabled = patch_orchestrator_preset(Some(&with_model), true).unwrap();
+        let parsed: Value = serde_json::from_str(&re_enabled).unwrap();
+        assert_eq!(
+            parsed["agents"]["orchestrator"]["model"],
+            "openai/gpt-5.2#high"
+        );
+
+        let disabled = patch_orchestrator_preset(Some(&re_enabled), false).unwrap();
+        let parsed: Value = serde_json::from_str(&disabled).unwrap();
+        assert!(parsed["agents"].get("orchestrator").is_none());
+        assert_eq!(
+            parsed["agents"]["general"]["model"],
+            "opencode-go/deepseek-v4.1-flash#max"
         );
     }
 }

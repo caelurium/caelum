@@ -231,20 +231,55 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             k,
         ));
         if let Some(choices) = choices.filter(|c| !c.subagents.is_empty()) {
-            panel = panel.child(ui::divider(k)).child(
-                col()
-                    .w_full()
-                    .gap(2.0)
-                    .child(
-                        text("Subagent models")
-                            .font(k.ty.ui_medium)
-                            .color(k.c.text_base),
-                    )
-                    .child(ui::caption(
-                        "Route OpenCode subagents to a separate model (saved in OpenCode config).",
-                        k,
-                    )),
-            );
+            let orchestrator_enabled = choices
+                .subagents
+                .iter()
+                .any(|a| a.id == caelum_core::opencode::ORCHESTRATOR_AGENT_ID);
+            let off_scope = scope.clone();
+            let on_scope = scope.clone();
+            let orchestrator_toggle = ui::segmented_track(k)
+                .child(
+                    ui::segment("Off", !orchestrator_enabled, k)
+                        .on_press(move |s: &mut Workspace| {
+                            let l = live_mut(s);
+                            l.app.set_orchestrator_preset(off_scope.clone(), false);
+                            l.schedule();
+                        })
+                        .grow(1.0)
+                        .key("settings-orchestrator-off"),
+                )
+                .child(
+                    ui::segment("On", orchestrator_enabled, k)
+                        .on_press(move |s: &mut Workspace| {
+                            let l = live_mut(s);
+                            l.app.set_orchestrator_preset(on_scope.clone(), true);
+                            l.schedule();
+                        })
+                        .grow(1.0)
+                        .key("settings-orchestrator-on"),
+                );
+            panel = panel
+                .child(ui::divider(k))
+                .child(
+                    col()
+                        .w_full()
+                        .gap(2.0)
+                        .child(
+                            text("Subagent models")
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_base),
+                        )
+                        .child(ui::caption(
+                            "Route OpenCode subagents to a separate model (saved in OpenCode config).",
+                            k,
+                        )),
+                )
+                .child(setting_row(
+                    "Orchestrator subagent",
+                    "Fans out parallel workers in one turn so the main session gets one wake-up.",
+                    orchestrator_toggle,
+                    k,
+                ));
             for subagent in &choices.subagents {
                 let subagent_scope = scope.clone();
                 let subagent_id = subagent.id.clone();

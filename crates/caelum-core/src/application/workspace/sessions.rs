@@ -135,6 +135,43 @@ impl Workspace {
         );
     }
 
+    pub fn set_orchestrator_preset(&mut self, scope: Scope, enabled: bool) {
+        if scope.provider != Provider::OpenCode || !scope.provider_available() {
+            return;
+        }
+        if let Some(choices) = self.choices.get_mut(&scope) {
+            if enabled {
+                if !choices
+                    .subagents
+                    .iter()
+                    .any(|a| a.id == crate::opencode::config::ORCHESTRATOR_AGENT_ID)
+                {
+                    choices.subagents.insert(
+                        0,
+                        caelum_protocol::SubagentChoice {
+                            id: crate::opencode::config::ORCHESTRATOR_AGENT_ID.into(),
+                            name: "Orchestrator".into(),
+                            model: None,
+                            effort: None,
+                        },
+                    );
+                }
+            } else {
+                choices
+                    .subagents
+                    .retain(|a| a.id != crate::opencode::config::ORCHESTRATOR_AGENT_ID);
+            }
+        }
+        self.notices.remove(&scope);
+        self.request(
+            Command::SetOrchestratorPreset {
+                scope: scope.clone(),
+                enabled,
+            },
+            Pending::Choices(scope),
+        );
+    }
+
     pub fn test_sound(&mut self) {
         self.request(
             Command::Sound(self.preferences.sound_volume),

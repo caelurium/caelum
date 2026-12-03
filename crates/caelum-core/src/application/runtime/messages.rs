@@ -70,6 +70,10 @@ pub enum Command {
         model: Option<String>,
         effort: Option<String>,
     },
+    SetOrchestratorPreset {
+        scope: Scope,
+        enabled: bool,
+    },
     Start(Scope, Options),
     Fork(SessionKey, ForkBoundary),
     EditBranch(

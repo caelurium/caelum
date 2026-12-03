@@ -37,6 +37,7 @@ pub(crate) fn command(phase: &'static str, id: u64, command: &Command) {
         Command::ListArchived(_) => ("archived", None),
         Command::Choices(_) => ("choices", None),
         Command::SetSubagentModel { .. } => ("subagent-model", None),
+        Command::SetOrchestratorPreset { .. } => ("orchestrator-preset", None),
         Command::Commands(_) => ("commands", None),
         Command::Task(_) => ("task", None),
         _ => ("other", None),

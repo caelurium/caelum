@@ -48,6 +48,7 @@ impl Binding {
             | Command::ListArchived(s)
             | Command::Choices(s)
             | Command::SetSubagentModel { scope: s, .. }
+            | Command::SetOrchestratorPreset { scope: s, .. }
             | Command::Start(s, _)
             | Command::Commands(s) => Some(&mut s.project),
             Command::Inbox(k)

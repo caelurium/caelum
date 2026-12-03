@@ -19,7 +19,7 @@ use reqwest::{blocking::Client, Method};
 use serde_json::{json, Value};
 use thiserror::Error;
 
-mod config;
+pub(crate) mod config;
 mod events;
 mod generate;
 mod permissions;
@@ -31,6 +31,8 @@ mod stats;
 #[cfg(test)]
 mod tests;
 mod transport;
+
+pub use config::ORCHESTRATOR_AGENT_ID;
 
 use permissions::deny_pending_approvals;
 #[cfg(test)]

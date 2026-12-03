@@ -445,6 +445,16 @@ impl ProviderRuntime {
                     .map(Reply::Choices)
                     .map_err(|e| e.to_string());
             }
+            Command::SetOrchestratorPreset { scope, enabled } => {
+                if scope.provider != Provider::OpenCode {
+                    return Err("Orchestrator preset is only supported for OpenCode.".into());
+                }
+                return self
+                    .opencode
+                    .set_orchestrator_preset(&scope.project, *enabled)
+                    .map(Reply::Choices)
+                    .map_err(|e| e.to_string());
+            }
             Command::Fork(key, boundary) => return self.fork(key, boundary),
             Command::EditBranch(key, boundary, text, attachments) => {
                 return self.edit_branch(key, boundary, text, attachments);
