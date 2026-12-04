@@ -5,6 +5,28 @@ use crate::{
 };
 use caelum_core::application::{Attachment, Command, Event, Provider, Reply};
 
+const DESTINATION: &str = "home-destination-trigger";
+
+fn assert_destination(rt: &Runtime<Workspace>, name: &str) {
+    let trigger = element(rt, DESTINATION);
+    assert!(trigger.focusable);
+    assert!(
+        rt.elements().iter().any(|e| {
+            !e.exiting
+                && e.path.starts_with(&trigger.path)
+                && e.visible[2] > 0.0
+                && e.visible[3] > 0.0
+                && e.text.as_deref() == Some(name)
+        }),
+        "missing visible destination {name}"
+    );
+}
+
+fn choose_destination(rt: &mut Runtime<Workspace>, key: &str) {
+    click(rt, DESTINATION);
+    click(rt, key);
+}
+
 #[test]
 fn home_keeps_native_selection_undo_and_both_drafts_across_navigation() {
     let mut rt = live_runtime();
@@ -91,7 +113,8 @@ fn choosing_a_folder_from_home_preserves_input_and_creates_no_session() {
     let mut rt = design_runtime("home-empty", (800.0, 620.0));
     let count = live(&rt.state).app.sessions.len();
     fill(&mut rt, "home-draft", "An idea before choosing a project");
-    click(&mut rt, "open-project");
+    assert_destination(&rt, "General");
+    choose_destination(&mut rt, "launch-open-folder");
     assert!(rt.file_dialog().is_some());
     rt.resolve_file_dialog(None).unwrap();
     advance(&mut rt, 0.2);
@@ -101,8 +124,7 @@ fn choosing_a_folder_from_home_preserves_input_and_creates_no_session() {
     );
     assert_eq!(live(&rt.state).app.sessions.len(), count);
     assert_eq!(live(&rt.state).panels.screen, Screen::Home);
-    rt.update(|s, _| crate::panels::open_launcher(s));
-    advance(&mut rt, 0.2);
+    assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::Launcher));
     click(&mut rt, "launch-open-folder");
     rt.resolve_file_dialog(Some("/chosen".into())).unwrap();
     advance(&mut rt, 0.2);
@@ -134,10 +156,54 @@ fn choosing_a_folder_from_home_preserves_input_and_creates_no_session() {
         Some("/chosen")
     );
     assert_eq!(live(&rt.state).app.sessions.len(), count);
+    assert_destination(&rt, "Chosen");
     assert_eq!(
         live(&rt.state).home.editor.text,
         "An idea before choosing a project"
     );
+}
+
+#[test]
+fn late_folder_results_cannot_replace_the_chosen_destination() {
+    let mut rt = design_runtime("home", (800.0, 620.0));
+    fill(&mut rt, "home-draft", "Keep this draft");
+    choose_destination(&mut rt, "launch-open-folder");
+    click(
+        &mut rt,
+        &crate::code_view::source_key("/projects/caelum", "launch"),
+    );
+    rt.resolve_file_dialog(Some("/late-dialog".into())).unwrap();
+    advance(&mut rt, 0.2);
+    assert_destination(&rt, "caelum");
+    assert!(!live(&rt.state).app.home.opening());
+
+    choose_destination(&mut rt, "launch-open-folder");
+    rt.resolve_file_dialog(Some("/late-open".into())).unwrap();
+    advance(&mut rt, 0.2);
+    assert!(live(&rt.state).app.home.opening());
+    choose_destination(&mut rt, "launch-general");
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        let id = l
+            .app
+            .commands()
+            .into_iter()
+            .find_map(|(id, c)| {
+                matches!(c, Command::Open(ref path) if path == "/late-open").then_some(id)
+            })
+            .unwrap();
+        l.apply(Event::Completed(
+            id,
+            Ok(Reply::Project(caelum_protocol::ProjectInfo {
+                name: "Late".into(),
+                path: "/late-open".into(),
+            })),
+        ));
+    });
+    advance(&mut rt, 0.2);
+    assert_destination(&rt, "General");
+    assert_eq!(live(&rt.state).home.editor.text, "Keep this draft");
+    assert!(element(&rt, "home-draft").focused);
 }
 
 #[test]
@@ -151,7 +217,9 @@ fn home_error_notice_prioritizes_draft_then_persistence_then_workspace_errors() 
             .filter(|e| e.path.contains("home-content") && e.role == "alert")
             .collect();
         assert_eq!(alerts.len(), 1);
-        assert!(elements.iter().any(|e| e.path.starts_with(&alerts[0].path) && e.text.as_deref() == Some(expected)));
+        assert!(elements.iter().any(|e| {
+            e.path.starts_with(&alerts[0].path) && e.text.as_deref() == Some(expected)
+        }));
     };
     rt.update(|s, _| live_mut(s).app.error = Some("Workspace unavailable".into()));
     assert_notice(&mut rt, "Workspace unavailable");
@@ -183,14 +251,15 @@ fn home_background_uses_the_selected_theme_base_in_both_modes() {
 #[test]
 fn general_chat_starts_from_home_and_attaches_to_a_project_from_heading() {
     let mut rt = design_runtime("home", (1280.0, 900.0));
-    rt.update(|s, _| crate::panels::open_launcher(s));
-    advance(&mut rt, 0.2);
-    click(&mut rt, "launch-general");
     fill(&mut rt, "home-draft", "Quick general question");
-    key(&mut rt, Key::Enter, Mods::default());
+    assert_destination(&rt, "caelum");
+    choose_destination(&mut rt, "launch-general");
+    assert_destination(&rt, "General");
+    click(&mut rt, "home-send");
     advance(&mut rt, 0.2);
 
     let index = live(&rt.state).app.selected.unwrap();
+    assert_eq!(live(&rt.state).panels.screen, Screen::Conversation);
     assert!(live(&rt.state).app.sessions[index].unbound);
     assert!(rt.find("attach-project").is_some());
 
@@ -245,12 +314,11 @@ fn general_chat_starts_from_home_and_attaches_to_a_project_from_heading() {
     // Returning to Home with General selected shows only General chats in the sidebar;
     // selecting the attached project shows that project's sessions in the sidebar.
     click(&mut rt, "nav-home");
-    rt.update(|s, _| live_mut(s).app.home_select_general());
-    advance(&mut rt, 0.2);
+    assert_destination(&rt, "General");
     assert!(rt.find(&format!("live-session-{index}")).is_none());
 
-    rt.update(|s, _| live_mut(s).app.home_select_project(target.clone()));
-    advance(&mut rt, 0.2);
+    choose_destination(&mut rt, &crate::code_view::source_key(&target, "launch"));
+    assert_destination(&rt, "caelum");
     assert!(rt.find(&format!("live-session-{index}")).is_some());
     click(&mut rt, &format!("live-session-{index}"));
     advance(&mut rt, 0.2);
@@ -264,13 +332,16 @@ fn the_sidebar_and_launcher_can_target_a_home_draft_to_an_exact_worktree() {
     click(&mut rt, "nav-home");
     fill(&mut rt, "home-draft", "A draft for the worktree");
     let count = live(&rt.state).app.sessions.len();
-    for (path, from_launcher) in [
-        ("/projects/caelum-native", false),
-        ("/worktrees/rune/key-navigation", true),
+    for (path, name, from_launcher) in [
+        ("/projects/caelum-native", "caelum / caelum-native", false),
+        (
+            "/worktrees/rune/key-navigation",
+            "rune / key-navigation",
+            true,
+        ),
     ] {
         if from_launcher {
-            rt.update(|s, _| crate::panels::open_launcher(s));
-            advance(&mut rt, 0.2);
+            click(&mut rt, DESTINATION);
             fill(&mut rt, "launch-search", "key-navigation");
         }
         let key =
@@ -283,6 +354,7 @@ fn the_sidebar_and_launcher_can_target_a_home_draft_to_an_exact_worktree() {
         }
         reveal(&mut rt, &key);
         click(&mut rt, &key);
+        assert_destination(&rt, name);
         let l = live(&rt.state);
         assert_eq!(l.app.home.draft.project.as_deref(), Some(path));
         assert_eq!(l.panels.screen, Screen::Home);
@@ -291,6 +363,59 @@ fn the_sidebar_and_launcher_can_target_a_home_draft_to_an_exact_worktree() {
         assert_eq!(l.home.editor.text, "A draft for the worktree");
         assert!(element(&rt, "home-draft").focused);
     }
+}
+
+#[test]
+fn an_open_worktree_without_a_managed_marker_remains_a_destination_after_discovery() {
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
+    click(&mut rt, "nav-home");
+    let path = "/scratch/external-review";
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        app.projects.push(caelum_protocol::ProjectInfo {
+            path: path.into(),
+            name: "external-review".into(),
+        });
+        app.project_roots
+            .insert(path.into(), "/projects/caelum".into());
+    });
+    click(&mut rt, DESTINATION);
+    fill(&mut rt, "launch-search", "external-review");
+    click(&mut rt, &crate::code_view::source_key(path, "launch"));
+    assert_destination(&rt, "caelum / external-review");
+    assert_eq!(
+        live(&rt.state).app.home.draft.project.as_deref(),
+        Some(path)
+    );
+}
+
+#[test]
+fn a_saved_worktree_can_be_selected_before_discovery_and_replaced_after_closing_it() {
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
+    click(&mut rt, "nav-home");
+    let path = "/worktrees/rune/key-navigation";
+    rt.update(|s, _| {
+        live_mut(s)
+            .app
+            .services
+            .checkouts
+            .get_mut("/projects/rune")
+            .unwrap()
+            .worktrees = None;
+    });
+    click(&mut rt, DESTINATION);
+    fill(&mut rt, "launch-search", "key-navigation");
+    click(&mut rt, &crate::code_view::source_key(path, "launch"));
+    fill(&mut rt, "home-draft", "Save my work");
+    assert_destination(&rt, "rune / key-navigation");
+    let close = crate::code_view::source_key("/projects/rune", "close-project");
+    reveal(&mut rt, &close);
+    click(&mut rt, &close);
+    assert_destination(&rt, "Unavailable: rune / key-navigation");
+    choose_destination(&mut rt, "launch-general");
+    assert_destination(&rt, "General");
+    assert_eq!(live(&rt.state).home.editor.text, "Save my work");
+    assert!(element(&rt, "home-draft").focused);
 }
 
 #[test]
@@ -361,7 +486,7 @@ fn home_layout_fits_compact_and_large_windows_and_settles_when_idle() {
             }
             advance(&mut rt, 1.0);
             for key in [
-                "home-heading",
+                DESTINATION,
                 "home-composer",
                 "home-editor",
                 "home-send",
@@ -437,8 +562,7 @@ fn home_editor_restores_long_draft_scroll_after_navigation() {
     let offset = element(&rt, "home-editor").rect[1] - element(&rt, "home-draft").rect[1];
     assert!(offset > 200.0);
     let project = live(&rt.state).app.sessions[0].scope.project.clone();
-    rt.update(|s, _| live_mut(s).app.home_select_project(project.clone()));
-    advance(&mut rt, 0.1);
+    choose_destination(&mut rt, &crate::code_view::source_key(&project, "launch"));
     click(&mut rt, "live-session-0");
     click(&mut rt, "nav-home");
     advance(&mut rt, 0.3);
