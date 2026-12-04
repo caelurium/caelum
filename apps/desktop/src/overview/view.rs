@@ -39,14 +39,13 @@ pub fn view(s: &Workspace, k: &Kit, _layers: &mut Vec<El>) -> El {
     let header = row()
         .w_full()
         .center_y()
+        .justify_between()
         .flex_wrap()
         .gap(12.0)
         .child(
             text("Overview")
                 .font(TextStyle::new(if compact { 19.0 } else { 22.0 }, 580.0))
-                .color(k.c.text_base)
-                .grow(1.0)
-                .min_w(0.0),
+                .color(k.c.text_base),
         )
         .child(
             row()
@@ -97,6 +96,31 @@ pub fn view(s: &Workspace, k: &Kit, _layers: &mut Vec<El>) -> El {
         Tab::PullRequests => pull_requests::view(s, k),
         Tab::Worktrees => worktrees::view(s, k),
     };
+    let gap = if compact { 12.0 } else { 18.0 };
+    let mut page = col()
+        .w_full()
+        .max_w(1120.0)
+        .h_full()
+        .min_h(0.0)
+        .px(if compact { 16.0 } else { 28.0 })
+        .pt(if compact { 14.0 } else { 24.0 })
+        .pb(if compact { 10.0 } else { 18.0 })
+        .gap(gap)
+        .child(header);
+    let mut scroll = col()
+        .key("overview-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        });
+    let cards = cards::view(s, pane_width, compact, k);
+    if pane_width < cards::SINGLE_ROW_WIDTH {
+        scroll = scroll.gap(gap).child(cards).child(tabs);
+    } else {
+        page = page.child(cards).child(tabs);
+    }
     col()
         .key("conversation-overview")
         .role("region")
@@ -105,32 +129,7 @@ pub fn view(s: &Workspace, k: &Kit, _layers: &mut Vec<El>) -> El {
         .h_full()
         .min_h(0.0)
         .items_center()
-        .child(
-            col()
-                .w_full()
-                .max_w(1120.0)
-                .h_full()
-                .min_h(0.0)
-                .px(if compact { 16.0 } else { 28.0 })
-                .pt(if compact { 14.0 } else { 24.0 })
-                .pb(if compact { 10.0 } else { 18.0 })
-                .gap(if compact { 12.0 } else { 18.0 })
-                .child(header)
-                .child(cards::view(s, pane_width, compact, k))
-                .child(tabs)
-                .child(
-                    col()
-                        .key("overview-scroll")
-                        .w_full()
-                        .grow(1.0)
-                        .min_h(120.0)
-                        .scroll(ScrollSpec {
-                            stick_bottom: false,
-                        })
-                        .child(body)
-                        .scroll_bar(k),
-                ),
-        )
+        .child(page.child(scroll.child(body).scroll_bar(k)))
 }
 
 fn status_counter(

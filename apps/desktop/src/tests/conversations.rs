@@ -156,6 +156,36 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
 }
 
 #[test]
+fn narrow_overview_keeps_its_title_counters_and_feed_in_view() {
+    let mut rt = design_runtime("conversation-overview", (610.0, 620.0));
+    let title = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path.contains("conversation-overview") && e.text.as_deref() == Some("Overview"))
+        .unwrap();
+    let [x, y, ..] = title.rect;
+    let [width, height] = title.text_size.unwrap();
+    for key in [
+        "overview-requests",
+        "overview-filter-running",
+        "overview-filter-settled",
+    ] {
+        let [left, top, ..] = element(&rt, key).rect;
+        assert!(
+            x + width <= left || y + height <= top,
+            "title overlaps {key}"
+        );
+    }
+    let scroll = element(&rt, "overview-scroll");
+    assert!(
+        scroll.visible[3] >= 120.0,
+        "feed viewport: {:?}",
+        scroll.visible
+    );
+    reveal(&mut rt, "overview-session-2");
+}
+
+#[test]
 fn overview_excerpts_wrap_within_their_rows_and_settled_rows_stay_compact() {
     let mut rt = design_runtime("conversation-overview", (800.0, 620.0));
     let summary = "Allow the agent to read the build configuration, start the local preview server, and check the new keyboard shortcuts in both themes before continuing with the review?";

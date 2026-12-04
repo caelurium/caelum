@@ -15,15 +15,17 @@ use rune_kit::Kit;
 #[cfg(test)]
 mod tests;
 
+pub(super) const SINGLE_ROW_WIDTH: f32 = 520.0;
+
 pub(super) fn view(s: &Workspace, pane_width: f32, compact: bool, k: &Kit) -> El {
     let narrow_card = pane_width < 900.0;
     let activity = section_card("Sessions", activity_card(s, compact, k), k);
     let machines = section_card("Machines", machines_card(s, narrow_card, k), k);
     let usage = section_card("Usage", usage::card(s, narrow_card, k), k);
     let gap = if compact { 8.0 } else { 12.0 };
-    let cards = if pane_width >= 520.0 {
+    let cards = if pane_width >= SINGLE_ROW_WIDTH {
         row().equal_columns(3).children([activity, machines, usage])
-    } else if pane_width >= 390.0 {
+    } else if pane_width >= 356.0 {
         col().child(activity).child(
             row()
                 .w_full()
