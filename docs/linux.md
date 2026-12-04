@@ -52,32 +52,26 @@ desktop session's `PATH`, which can differ from an interactive shell's `PATH`.
 
 ## Build and verify
 
-The Linux workflow lists the Ubuntu development packages. Install Rust 1.95.0,
-Python 3.11+ and those packages, or use `nix develop` for development:
-
-```sh
-make dev PROJECT=.
-make check
-```
+Install the Ubuntu packages listed by the
+[Linux workflow](../.github/workflows/linux-desktop.yml), or use `nix develop`.
+The [development commands](development.md#commands) cover running and checking the
+app; `make check` wraps desktop tests in `dbus-run-session`.
 
 AppImages are packaged on native Ubuntu 22.04 runners with locked Cargo
-dependencies. `make app` on that baseline runs the same packaging script locally.
-The package audit rejects newer glibc requirements and Nix store linkage.
-AppImage libraries use relative ELF RUNPATHs, leaving provider subprocesses'
-library environment intact. The host supplies glibc and its Vulkan/graphics stack.
-The packager includes distribution copyright/source notices for bundled libraries.
+dependencies. `make app` on that baseline runs the same
+[packaging script](../scripts/release/package_linux_assets.sh) locally. The
+[AppImage tooling](../scripts/release/linux_appimage.py) audits glibc and Nix-store
+linkage, gives bundled libraries relative ELF RUNPATHs, includes distribution
+notices and pins its appimagetool download by checksum with inherited update and
+signature metadata cleared. The host supplies glibc and its Vulkan/graphics stack.
 
-`appimagetool` 1.9.1 is SHA-256 pinned for each architecture. Its embedded runtime
-is reused with inherited update/signature metadata cleared, so packaging does not
-fetch a mutable runtime release. Source: [AppImage/appimagetool](https://github.com/AppImage/appimagetool/tree/1.9.1).
+CI runs desktop Clippy and tests on both architectures, packages and launches each
+AppImage under Xvfb/Openbox and headless Weston with Mesa software Vulkan; see
+[linux-desktop.yml](../.github/workflows/linux-desktop.yml), the
+[X11/Wayland smoke](../scripts/release/smoke_linux_app.py) and the
+[update smoke](../scripts/release/smoke_update.py) for the matrix and evidence.
+Hardware-driver behaviour still depends on the host GPU.
 
-CI runs desktop Clippy and tests on both architectures, then packages and launches
-each AppImage under Xvfb/Openbox and headless Weston with Mesa software Vulkan.
-Evidence artifacts include light/dark Home and Settings captures, native frame
-traces and logs. The X11 smoke exercises cold/warm project links, clipboard paste,
-the real portal folder picker, draft restoration, window close and installed
-desktop-entry relaunch. Hardware-driver behaviour still depends on the host GPU.
-
-The update smoke check also downloads a real AppImage from a local server, verifies
-its checksum, atomically replaces an isolated installation, relaunches the native
-app and checks startup acknowledgment, drafts, attachments and queued prompts.
+The update smoke check downloads a real AppImage from a local server, verifies its
+checksum, atomically replaces an isolated installation, relaunches the native app
+and checks startup acknowledgment, drafts, attachments and queued prompts.

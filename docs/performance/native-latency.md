@@ -16,8 +16,8 @@ are useful only within one process. Keep raw captures under the ignored
 
 ## Repeatable packaged workload
 
-Build before measuring, then stop other builds/tests and keep the same power mode,
-window size, display, theme and foreground visibility across runs:
+Build before measuring. Keep the same power mode, window size, display, theme and
+foreground visibility across runs under the shared [measurement controls](README.md):
 
 ```sh
 nix develop -c make app
@@ -103,7 +103,7 @@ nix develop -c cargo test --locked --release -p caelum-desktop \
 
 It uses the same content at 800 × 948 points and 2× scale, on a 120 Hz virtual
 clock. It measures wheel dispatch, background event application and runtime frame
-work, excluding native encoding, OS delivery and presentation. Run it alone.
+work, excluding native encoding, OS delivery and presentation.
 
 ## Actual workspace and provider timings
 

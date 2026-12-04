@@ -1,5 +1,10 @@
 # Native desktop evaluation record
 
+> Historical record. Dates, revisions, test counts, captures and commands below
+> describe the recorded runs at that time. Current checks and measurement
+> instructions live in [contributing](../contributing.md) and
+> [performance](../performance/README.md).
+
 ## Sidebar space and project closing — 7 November 2026
 
 This follow-up continues in #95 above #94, following `c62c0b8`.
@@ -258,7 +263,7 @@ The follow-up remains in #95, stacked on #94. It uses the same historical
 - **188 captures** rendered successfully: 39 scenes plus eight interaction replays,
   each in both themes and both window sizes. Contact sheets and individual renders
   were inspected; **20 representative images** are checked in. The pass covers
-  shared controls, command panels, five Settings pages, dropdowns, models, launcher,
+  shared controls, command panels, the five Settings pages then in use, dropdowns, models, launcher,
   session/worktree dialogs, shells, code/patches, PRs, questions and images, including
   populated/empty/loading/error, hover/focus and disabled states. Populated fixtures
   release pending reads so refresh/retry actions have the correct enabled state.
@@ -414,8 +419,9 @@ automated checks and a synthetic native workload. Cutover was subsequently
 approved; [the migration record](rune-migration.md) tracks remaining acceptance.
 
 Environment: Apple M5 Pro, 24 GiB RAM, Mac17,9, macOS 26.5.1 (25F80), arm64.
-Rune is pinned to `ddf14140253bd1b963993895e3fa025d1ec58537`; the candidate uses
-Rust 1.95 and a release build with thin LTO.
+At the time of this record Rune was pinned to
+`ddf14140253bd1b963993895e3fa025d1ec58537`; the candidate used Rust 1.95 and a
+release build with thin LTO.
 
 ## Functional evidence
 
@@ -478,7 +484,7 @@ evidence of hitch-free rendering. The headless test's CPU p95 ranged from 1.21 t
 2.19 ms across checks, including runs concurrent with compilation; those values
 are not native GPU presentation times. The native table is the useful baseline.
 
-## Reproduce
+## Historical reproduction
 
 Run from the repository root. These commands use the promoted desktop paths for
 the historical workload. Choose a fresh output directory:

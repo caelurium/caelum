@@ -22,12 +22,12 @@ This models the workspace compilation that remains after a dependency-cache
 hit, rather than comparing an initially cold dependency build against a warm one.
 
 Alternate the original separate-build asset script with the combined-build
-script. Include the complete packaging/verification pipeline in elapsed time;
-record Cargo durations separately from signing, DMG creation and smoke checks.
-Retain logs and timing JSON in ignored `apps/desktop/profile-results/`. Stop other
-builds and tests during measurement. Inspect compilation logs to confirm that
-only workspace crates were rebuilt in the matched runs. macOS release packaging
-supports only Apple Silicon; Linux uses its separate asset pipeline.
+script under the shared [measurement controls](README.md). Include the complete
+packaging/verification pipeline in elapsed time; record Cargo durations separately
+from signing, DMG creation and smoke checks. Retain logs and timing JSON in ignored
+`apps/desktop/profile-results/`. Inspect compilation logs to confirm that only
+workspace crates were rebuilt in the matched runs. macOS release packaging supports
+only Apple Silicon; Linux uses its separate asset pipeline.
 
 ## Local result, 15 November 2026
 
