@@ -101,8 +101,7 @@ fn choosing_a_folder_from_home_preserves_input_and_creates_no_session() {
     );
     assert_eq!(live(&rt.state).app.sessions.len(), count);
     assert_eq!(live(&rt.state).panels.screen, Screen::Home);
-    rt.update(|s, _| crate::panels::open_launcher(s));
-    advance(&mut rt, 0.2);
+    click(&mut rt, "nav-worktrees");
     click(&mut rt, "launch-open-folder");
     rt.resolve_file_dialog(Some("/chosen".into())).unwrap();
     advance(&mut rt, 0.2);
@@ -112,7 +111,7 @@ fn choosing_a_folder_from_home_preserves_input_and_creates_no_session() {
             .app
             .commands()
             .into_iter()
-            .find(|(_, c)| matches!(c, Command::Open(_)))
+            .find(|(_, c)| matches!(c, Command::Open(path) if path == "/chosen"))
             .unwrap()
             .0;
         l.apply(Event::Completed(
@@ -128,6 +127,8 @@ fn choosing_a_folder_from_home_preserves_input_and_creates_no_session() {
         live(&rt.state).app.home.draft.project.as_deref(),
         Some("/chosen")
     );
+    assert_eq!(live(&rt.state).panels.screen, Screen::Home);
+    assert!(live(&rt.state).panels.overlay().is_none());
     assert_eq!(live(&rt.state).app.sessions.len(), count);
     assert_eq!(
         live(&rt.state).home.editor.text,
@@ -138,9 +139,10 @@ fn choosing_a_folder_from_home_preserves_input_and_creates_no_session() {
 #[test]
 fn general_chat_starts_from_home_and_attaches_to_a_project_from_heading() {
     let mut rt = design_runtime("home", (1280.0, 900.0));
-    rt.update(|s, _| crate::panels::open_launcher(s));
-    advance(&mut rt, 0.2);
+    click(&mut rt, "nav-worktrees");
     click(&mut rt, "launch-general");
+    assert!(live(&rt.state).app.home.draft.project.is_none());
+    assert!(element(&rt, "home-draft").focused);
     fill(&mut rt, "home-draft", "Quick general question");
     key(&mut rt, Key::Enter, Mods::default());
     advance(&mut rt, 0.2);
@@ -200,12 +202,16 @@ fn general_chat_starts_from_home_and_attaches_to_a_project_from_heading() {
     // Returning to Home with General selected shows only General chats in the sidebar;
     // selecting the attached project shows that project's sessions in the sidebar.
     click(&mut rt, "nav-home");
-    rt.update(|s, _| live_mut(s).app.home_select_general());
-    advance(&mut rt, 0.2);
+    click(&mut rt, "nav-worktrees");
+    click(&mut rt, "launch-general");
     assert!(rt.find(&format!("live-session-{index}")).is_none());
 
-    rt.update(|s, _| live_mut(s).app.home_select_project(target.clone()));
-    advance(&mut rt, 0.2);
+    click(&mut rt, "nav-worktrees");
+    click(&mut rt, &crate::code_view::source_key(&target, "launch"));
+    assert_eq!(
+        live(&rt.state).app.home.draft.project.as_deref(),
+        Some(target.as_str())
+    );
     assert!(rt.find(&format!("live-session-{index}")).is_some());
     click(&mut rt, &format!("live-session-{index}"));
     advance(&mut rt, 0.2);
@@ -224,8 +230,7 @@ fn the_sidebar_and_launcher_can_target_a_home_draft_to_an_exact_worktree() {
         ("/worktrees/rune/key-navigation", true),
     ] {
         if from_launcher {
-            rt.update(|s, _| crate::panels::open_launcher(s));
-            advance(&mut rt, 0.2);
+            click(&mut rt, "nav-worktrees");
             fill(&mut rt, "launch-search", "key-navigation");
         }
         let key =
@@ -392,8 +397,7 @@ fn home_editor_restores_long_draft_scroll_after_navigation() {
     let offset = element(&rt, "home-editor").rect[1] - element(&rt, "home-draft").rect[1];
     assert!(offset > 200.0);
     let project = live(&rt.state).app.sessions[0].scope.project.clone();
-    rt.update(|s, _| live_mut(s).app.home_select_project(project.clone()));
-    advance(&mut rt, 0.1);
+    click(&mut rt, &crate::code_view::source_key(&project, "project"));
     click(&mut rt, "live-session-0");
     click(&mut rt, "nav-home");
     advance(&mut rt, 0.3);
