@@ -15,22 +15,16 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let provider = settings_provider(s);
     let available = app.selectable_providers(project.as_deref());
     let destination = project.as_deref().and_then(|p| app.native_checkout(p));
-    let detail = destination.map(|c| {
-        format!(
-            "{} defaults for new sessions on {}. Adjust each session in the composer.",
-            ui::provider_name(provider),
-            c.title()
-        )
-    });
+    let detail = destination.map(|c| format!("Defaults for new sessions on {}", c.title()));
     let mut body = col().w_full().child(heading(
         "Providers",
-        detail
-            .as_deref()
-            .unwrap_or("Defaults for new sessions. Adjust each session in the composer."),
+        detail.as_deref().unwrap_or("Defaults for new sessions"),
         k,
     ));
     if available.len() > 1 {
-        let mut defaults = ui::segmented_track(k);
+        let mut defaults = ui::segmented_track(k)
+            .role("tablist")
+            .label("Default provider");
         for &p in &available {
             let destination = project.clone();
             defaults = defaults.child(
@@ -49,84 +43,76 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             );
         }
         body = body
-            .child(setting_row(
-                "Default provider",
-                "Start new sessions with",
-                defaults,
-                k,
-            ))
+            .child(setting_row("Default provider", "", defaults, k))
             .child(ui::divider(k));
     }
-    let mut tabs = ui::segmented_track(k);
+    let Some(project) = project else {
+        return body.child(ui::empty(
+            "No project open",
+            "Open a project to configure models and agents.",
+            k,
+        ));
+    };
+    let mut tabs = ui::segmented_track(k)
+        .role("tablist")
+        .label("Provider settings");
     for &p in &available {
+        let scope = Scope {
+            provider: p,
+            project: project.clone(),
+        };
         tabs = tabs.child(
             ui::segment(ui::provider_name(p), p == provider, k)
                 .on_press(move |s: &mut Workspace| {
-                    let scope = settings_project(s).map(|project| Scope {
-                        provider: p,
-                        project,
-                    });
-                    live_mut(s).panels.settings_provider = p;
-                    live_mut(s).panels.settings_menu = None;
-                    if let Some(scope) = scope {
-                        live_mut(s).app.refresh_choices_for(scope);
-                    } else {
-                        live_mut(s).app.refresh_choices(p);
-                    }
+                    let l = live_mut(s);
+                    l.panels.settings_provider = p;
+                    l.panels.settings_menu = None;
+                    l.app.refresh_choices_for(scope.clone());
                 })
                 .key(format!("settings-provider-{}", p.as_str())),
         );
     }
-    let Some(project) = &project else {
-        return body.child(tabs.py(10.0)).child(ui::caption(
-            "Open a project to discover available models and agents.",
-            k,
-        ));
-    };
-    let scope = Scope {
-        provider,
-        project: project.clone(),
-    };
+    let scope = Scope { provider, project };
     let choices = app.choices.get(&scope);
-    let (status_label, status_color) = if app.notices.contains_key(&scope) {
-        ("Unavailable", k.c.danger.fg)
-    } else if choices.is_some() {
-        ("Available", k.c.success.fg)
-    } else {
-        ("Not connected", k.c.text_muted)
-    };
-    let status_pill = row()
-        .center_y()
-        .gap(5.0)
-        .px(7.0)
-        .py(2.0)
-        .radius(5.0)
-        .fill(k.alpha(status_color, 0.12))
-        .child(
-            rune::el()
-                .size(6.0, 6.0)
-                .radius(3.0)
-                .fill(status_color)
-                .a11y_hidden(),
-        )
-        .child(text(status_label).font(k.ty.small).color(status_color));
-    let mut panel = ui::card(k).gap(8.0).child(
+    let error = app.notices.get(&scope);
+    let mut status = row().center_y().gap(5.0);
+    if error.is_none() {
+        let (label, color) = if choices.is_some() {
+            ("Available", k.c.success.fg)
+        } else {
+            ("Not connected", k.c.text_muted)
+        };
+        status = status
+            .child(
+                rune::el()
+                    .size(6.0, 6.0)
+                    .radius(3.0)
+                    .fill(color)
+                    .a11y_hidden(),
+            )
+            .child(text(label).font(k.ty.small).color(k.c.text_muted));
+    }
+    let refresh_scope = scope.clone();
+    status = status.child(
+        crate::quiet_button(&ui::REFRESH, "Refresh provider status")
+            .on_press(move |s: &mut Workspace| {
+                live_mut(s).app.refresh_choices_for(refresh_scope.clone())
+            })
+            .build(k)
+            .key("settings-provider-refresh"),
+    );
+    let mut panel = col().w_full().pt(12.0).gap(8.0).child(
         row()
             .w_full()
-            .gap(8.0)
             .center_y()
+            .justify_between()
+            .flex_wrap()
+            .gap(8.0)
             .child(tabs)
-            .child(rune::el().grow(1.0))
-            .child(status_pill)
-            .child(
-                crate::quiet_button(&ui::REFRESH, "Refresh provider status")
-                    .on_press(move |s: &mut Workspace| live_mut(s).app.refresh_choices(provider))
-                    .build(k)
-                    .key("settings-provider-refresh"),
-            ),
+            .child(status),
     );
-    if let Some(error) = app.notices.get(&scope) {
-        panel = panel.child(ui::notice("Connection unavailable", error, k));
+    if let Some(error) = error {
+        panel = panel.child(ui::notice("Connection unavailable", error, k).role("alert"));
     }
     let options = app.provider_options(&scope).cloned().unwrap_or_default();
     let model = choices.and_then(|c| {
@@ -348,7 +334,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             }
         }
     }
-    let mut actions = row().w_full().gap(6.0).justify_end();
+    let mut actions = row().w_full().flex_wrap().gap(6.0).justify_end();
     if let Some(model) = &options.model {
         let id = model.clone();
         let favorite = app
@@ -378,16 +364,5 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .build(k),
         ),
     );
-    body.child(
-        col()
-            .w_full()
-            .gap(8.0)
-            .pt(12.0)
-            .child(
-                text("Provider defaults")
-                    .font(k.ty.ui_medium)
-                    .color(k.c.text_base),
-            )
-            .child(panel),
-    )
+    body.child(panel)
 }
