@@ -229,6 +229,19 @@ provide copy, reuse and attachment actions. Up in an empty composer recalls the
 last prompt; Shift+Tab cycles available OpenCode agents. The context meter shows
 reported token usage and model capacity when available.
 
+Use a `mermaid` fenced code block to show a diagram in a conversation or a
+Markdown file preview. An unlabelled fence can also start with a diagram
+declaration such as `flowchart LR`. Fences labelled as another language stay
+code. Flowcharts, sequence, state, class and entity-relationship diagrams render
+locally in the current theme. Wide or tall diagrams scale to fit the image
+budget; **Actual size** in the expanded viewer uses the original layout size.
+Open fences and malformed, unsupported or overly complex definitions stay
+readable as code. Use **Source** to inspect the definition,
+the copy buttons to copy text or an image, or click the diagram to zoom and pan.
+For an opt-in `/diagram` shortcut, save “Draw $ARGUMENTS in a fenced Mermaid
+code block, not ASCII art.” in `.caelum/commands/diagram.md` (see
+[prompt templates](#prompt-templates)).
+
 Type **/** to discover local and provider commands. `/new`, `/sessions`, `/models`, `/timeline`,
 `/files`, `/changes` and `/settings` open native workflows. `/models` opens the
 searchable model picker for the current session. `/variants` or bare `/effort`
@@ -361,10 +374,12 @@ The toolbar’s **…** workspace menu offers **Find a file…** (**⌘P**) and
 the active checkout. Use **Files** to search by filename or content and attach
 context; use **Changes** for edits not yet committed. For PR feedback, open the
 pull request in the main review screen. Directories and results are paged,
-previews are read-only with syntax highlighting, virtualized lines and **⌘F**
-source search. Filename tabs use an active underline and reveal their close button
-on hover or keyboard focus. Arrow keys switch tabs; Tab reaches the focused tab's
-close button, and closing it returns focus to a remaining tab. Tabs, folders and
+source previews are read-only with syntax highlighting, virtualized lines and
+**⌘F** search. Markdown files also offer a rendered preview; switch back to
+source to select lines for the prompt. Filename tabs use an active underline
+and reveal their close button on hover or keyboard focus. Arrow keys switch
+tabs; Tab reaches the focused tab's close button, and closing it returns focus
+to a remaining tab. Tabs, folders and
 reading positions persist. Native checkout watches,
 provider/tool events, **Refresh** and foreground activation reload files and Changes
 while preserving position. Repeated edits and staging coalesce; an edit during an

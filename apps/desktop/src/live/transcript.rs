@@ -6,7 +6,7 @@ use std::{
 
 use caelum_core::application::EntryKind;
 use rune::{El, ScrollSpec, TextEdit, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, Markdown, glyphs};
+use rune_kit::{ButtonVariant, Kit, glyphs};
 
 use crate::ui::Button;
 use crate::{Workspace, quiet_button, theme, ui};
@@ -307,7 +307,7 @@ pub(super) fn timeline_row(
                 .key(format!("user-bubble-{index}-{row_id}"));
                 if !message.trim().is_empty() {
                     bubble = bubble.child(
-                        Markdown::new(&message)
+                        crate::diagrams::transcript(s, k, prefix, index, &row_id, &message)
                             .selectable(true)
                             .on_link_tx(move |s: &mut Workspace, url, tx| {
                                 crate::panels::open_link(s, index, url, tx)
@@ -469,18 +469,25 @@ pub(super) fn timeline_row(
                             ),
                     )
                     .child(
-                        Markdown::new(caelum_core::application::presentation::entry_text(entry))
-                            .selectable(true)
-                            .streaming(!entry.complete() && session.working())
-                            .reveal(if reduced { 0.0 } else { 0.12 })
-                            .on_link_tx(move |s: &mut Workspace, url, tx| {
-                                crate::panels::open_link(s, index, url, tx)
-                            })
-                            .on_link_secondary(move |s: &mut Workspace, url, at, tx| {
-                                crate::context::link(s, index, url, at, tx)
-                            })
-                            .render(&theme::markdown(k))
-                            .key(format!("response-md-{index}-{row_id}")),
+                        crate::diagrams::transcript(
+                            s,
+                            k,
+                            prefix,
+                            index,
+                            &row_id,
+                            caelum_core::application::presentation::entry_text(entry),
+                        )
+                        .selectable(true)
+                        .streaming(!entry.complete() && session.working())
+                        .reveal(if reduced { 0.0 } else { 0.12 })
+                        .on_link_tx(move |s: &mut Workspace, url, tx| {
+                            crate::panels::open_link(s, index, url, tx)
+                        })
+                        .on_link_secondary(move |s: &mut Workspace, url, at, tx| {
+                            crate::context::link(s, index, url, at, tx)
+                        })
+                        .render(&theme::markdown(k))
+                        .key(format!("response-md-{index}-{row_id}")),
                     );
                 if entry.complete() {
                     let agent = entry.metadata["agent"].as_str().map(|id| {
@@ -513,10 +520,12 @@ pub(super) fn timeline_row(
                 }
             }
             EntryKind::Tool | EntryKind::Reasoning => {
-                item = item.child(crate::activity::tool(s, k, reduced, index, entry));
+                item = item.child(crate::activity::tool(s, k, reduced, index, entry, prefix));
             }
             EntryKind::Compaction => {
-                item = item.child(crate::activity::compaction(s, k, reduced, index, entry));
+                item = item.child(crate::activity::compaction(
+                    s, k, reduced, index, entry, prefix,
+                ));
             }
             EntryKind::Status => {
                 if entry.name == "session-approval" {

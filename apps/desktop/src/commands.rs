@@ -30,7 +30,7 @@ use crate::{
 use caelum_core::application::{Provider, Scope, Task};
 use caelum_protocol::{OpenCodeStatsFilter, StatsProvider};
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
-use rune_kit::{ButtonVariant, Kit, Markdown, ScrollBar, glyphs};
+use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 
 pub struct State {
     rename: Option<controls::RenameForm>,
@@ -166,9 +166,14 @@ pub fn side_view(s: &Workspace, k: &Kit, padding: f32) -> El {
                         stick_bottom: false,
                     })
                     .child(
-                        Markdown::new(caelum_core::application::presentation::visible_text(answer))
-                            .selectable(true)
-                            .render(&theme::markdown(k)),
+                        crate::diagrams::markdown(
+                            s,
+                            k,
+                            ("side-question", session.key(), question),
+                            caelum_core::application::presentation::visible_text(answer),
+                        )
+                        .selectable(true)
+                        .render(&theme::markdown(k)),
                     ),
             );
         }

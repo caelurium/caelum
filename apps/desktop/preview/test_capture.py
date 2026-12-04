@@ -7,7 +7,18 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from capture import capture_all, capture_plan
+from capture import EXPECTATIONS, READINESS_AT, Expect, capture_all, capture_plan, check_expectations
+
+MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
+FALLBACK_SOURCE = "flowchart LR\n  A -->"
+
+
+def fixture_plan(output, scene="mermaid"):
+    return [(scene, [
+        "fixture", "--scene", scene, "--at", READINESS_AT[0],
+        "--snap", str(output / f"{scene}.png"),
+        "--tree", str(output / f"{scene}.json"),
+    ], None)]
 
 
 class CaptureTests(unittest.TestCase):
@@ -48,7 +59,7 @@ class CaptureTests(unittest.TestCase):
                 ("timeout", [sys.executable, "-c", "import time; print('waiting', flush=True); time.sleep(30)"], None),
                 ("missing", [sys.executable, "-c", "pass"], None),
             ]
-            for name, _, _ in plan:
+            for name, *_ in plan:
                 (output / f"{name}.png").write_bytes(b"\x89PNG\r\n\x1a\nold")
                 (output / f"{name}.json").write_text('{}')
             with self.assertRaisesRegex(RuntimeError, "3 captures failed"):
@@ -82,6 +93,157 @@ class CaptureTests(unittest.TestCase):
                 self.assertEqual(command[command.index("--at") + 1], "1.8")
                 self.assertEqual(command[command.index("--script") + 1], str(output / f"{name}-input.json"))
                 self.assertTrue(events)
+        _, command, _ = next(item for item in plan if item[0] == "rune-dark-files")
+        self.assertEqual(command[command.index("--at") + 1], "1")
+        self.assertNotIn("--realtime", command)
+        for label, expect in (
+            ("mermaid", Expect(MERMAID)),
+            ("mermaid-architecture", Expect(MERMAID)),
+            ("mermaid-sequence", Expect(MERMAID)),
+            ("markdown-preview", Expect(MERMAID)),
+            ("mermaid-fallback", Expect(source=FALLBACK_SOURCE)),
+        ):
+            self.assertEqual(EXPECTATIONS[label], expect)
+            for theme in ("dark", "light"):
+                for suffix in ("", "-small"):
+                    name = f"rune-{theme}-{label}{suffix}"
+                    _, command, _ = next(item for item in plan if item[0] == name)
+                    self.assertIn("--realtime", command)
+                    self.assertIn("--settle", command)
+                    self.assertEqual(command[command.index("--at") + 1], "1.6")
+
+    def test_only_captures_named_labels_or_rejects_unknown_ones(self):
+        output = Path("preview-results")
+        plan = capture_plan(Path("caelum-desktop"), output, only=("mermaid", "markdown-preview"))
+        self.assertEqual(len(plan), 8)
+        self.assertTrue(all("-mermaid" in item[0] or "-markdown-preview" in item[0] for item in plan))
+        with self.assertRaisesRegex(ValueError, "Unknown preview labels: missing"):
+            capture_plan(Path("caelum-desktop"), output, only=("missing",))
+
+    def test_mermaid_expectations_need_a_visible_image(self):
+        elements = [
+            {"role": "figure", "label": "Mermaid", "rect": [0, 0, 100, 100]},
+            {"role": "img", "label": "Mermaid diagram", "rect": [0, 0, 0, 100]},
+        ]
+        with self.assertRaisesRegex(ValueError, "no visible img 'Mermaid diagram'"):
+            check_expectations({"elements": elements}, Expect(MERMAID))
+        elements[1]["rect"] = [0, 0, 100, 100]
+        check_expectations({"elements": elements}, Expect(MERMAID))
+
+    def test_malformed_fallback_needs_the_raw_source_block(self):
+        with self.assertRaisesRegex(ValueError, "raw source block is missing"):
+            check_expectations(
+                {"elements": [{"role": "code", "rect": [0, 0, 100, 10]}]},
+                Expect(source=FALLBACK_SOURCE),
+            )
+        check_expectations(
+            {
+                "elements": [
+                    {"role": "code", "rect": [0, 0, 100, 10]},
+                    {"role": "text", "text": FALLBACK_SOURCE, "rect": [0, 0, 100, 10]},
+                ]
+            },
+            Expect(source=FALLBACK_SOURCE),
+        )
+
+    def test_readiness_retries_until_the_visible_figure_mounts_and_keeps_logs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            calls = []
+
+            def child(command, **kwargs):
+                calls.append(list(command))
+                name = Path(command[command.index("--snap") + 1]).stem
+                ready = len(calls) == 2
+                elements = [
+                    {"role": "figure", "label": "Mermaid", "rect": [0, 0, 100, 100]},
+                    {"role": "img", "label": "Mermaid diagram", "rect": [0, 0, 100, 100]},
+                ] if ready else []
+                (output / f"{name}.png").write_bytes(b"\x89PNG\r\n\x1a\nfixture")
+                (output / f"{name}.json").write_text(json.dumps({"elements": elements}))
+                return subprocess.CompletedProcess(command, 0, f"capture {len(calls)}", "")
+
+            with patch("capture.subprocess.run", side_effect=child):
+                capture_all(fixture_plan(output), output, workers=1)
+            manifest = json.loads((output / "manifest.json").read_text())
+            self.assertEqual(manifest["completed"], 1)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(
+                [call[call.index("--at") + 1] for call in calls],
+                list(READINESS_AT[:2]),
+            )
+            log = (output / "mermaid.log").read_text()
+            self.assertIn("attempt 1/3 at 1.6s", log)
+            self.assertIn("attempt 2/3 at 3.2s", log)
+            self.assertIn("capture 1", log)
+            self.assertIn("capture 2", log)
+            self.assertIn("no visible figure 'Mermaid'", log)
+
+    def test_failed_readiness_is_bounded_and_keeps_the_last_capture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            calls = []
+
+            def child(command, **kwargs):
+                calls.append(list(command))
+                name = Path(command[command.index("--snap") + 1]).stem
+                (output / f"{name}.png").write_bytes(b"\x89PNG\r\n\x1a\nfixture")
+                (output / f"{name}.json").write_text('{"elements": []}')
+                return subprocess.CompletedProcess(command, 0, f"raw {len(calls)}", "")
+
+            with patch("capture.subprocess.run", side_effect=child):
+                with self.assertRaisesRegex(RuntimeError, "1 captures failed"):
+                    capture_all(fixture_plan(output), output, workers=1)
+            self.assertEqual(len(calls), len(READINESS_AT))
+            self.assertEqual(
+                [call[call.index("--at") + 1] for call in calls],
+                list(READINESS_AT),
+            )
+            self.assertTrue((output / "mermaid.png").exists())
+            self.assertTrue((output / "mermaid.json").exists())
+            log = (output / "mermaid.log").read_text()
+            for attempt, at in enumerate(READINESS_AT, 1):
+                self.assertIn(f"attempt {attempt}/{len(READINESS_AT)} at {at}s", log)
+                self.assertIn(f"raw {attempt}", log)
+            self.assertIn("no visible figure 'Mermaid'", log)
+
+    def test_process_failures_are_not_retried(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            calls = []
+
+            def child(command, **kwargs):
+                calls.append(list(command))
+                return subprocess.CompletedProcess(command, 3, "child failure", "")
+
+            with patch("capture.subprocess.run", side_effect=child):
+                with self.assertRaisesRegex(RuntimeError, "1 captures failed"):
+                    capture_all(fixture_plan(output), output, workers=1)
+            self.assertEqual(len(calls), 1)
+            log = (output / "mermaid.log").read_text()
+            self.assertIn("child failure", log)
+            self.assertNotIn("attempt 2/", log)
+
+    def test_source_only_expectations_are_not_retried(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            calls = []
+
+            def child(command, **kwargs):
+                calls.append(list(command))
+                name = Path(command[command.index("--snap") + 1]).stem
+                (output / f"{name}.png").write_bytes(b"\x89PNG\r\n\x1a\nfixture")
+                (output / f"{name}.json").write_text('{"elements": []}')
+                return subprocess.CompletedProcess(command, 0, "raw", "")
+
+            with patch("capture.subprocess.run", side_effect=child):
+                with self.assertRaisesRegex(RuntimeError, "1 captures failed"):
+                    capture_all(fixture_plan(output, "mermaid-fallback"), output, workers=1)
+            self.assertEqual(len(calls), 1)
+            self.assertIn(
+                "raw source block is missing",
+                (output / "mermaid-fallback.log").read_text(),
+            )
 
     def test_invalid_worker_counts_and_duplicate_names_fail_before_launch(self):
         with tempfile.TemporaryDirectory() as directory, patch("capture.subprocess.run") as run:

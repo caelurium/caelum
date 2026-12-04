@@ -673,11 +673,11 @@ pub fn selected_row(element: El, selected: bool, k: &Kit) -> El {
 }
 
 pub fn user_message(message: &str, k: &Kit) -> El {
-    user_bubble(message, false, k).child(
-        rune_kit::Markdown::new(message)
-            .selectable(true)
-            .render(&user_markdown(k)),
-    )
+    user_message_markdown(message, rune_kit::Markdown::new(message), k)
+}
+
+pub fn user_message_markdown(message: &str, markdown: rune_kit::Markdown, k: &Kit) -> El {
+    user_bubble(message, false, k).child(markdown.selectable(true).render(&user_markdown(k)))
 }
 
 pub fn user_markdown(k: &Kit) -> rune_kit::MarkdownStyle {
