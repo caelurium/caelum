@@ -9,7 +9,7 @@ use crate::{
     ui,
 };
 use rune::{Color, El, SurfaceFit, TextStyle, col, el, icon, text_input};
-use rune_kit::{ButtonVariant, Kit};
+use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
 pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) -> El {
     let l = live(s);
@@ -18,7 +18,7 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
     let background = el()
         .key("home-background")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(rune::color::hex(if k.dark { "#08090b" } else { "#f8f8f4" }).unwrap())
+        .fill(k.c.bg_base)
         .a11y_hidden();
     let background = if let Some(artwork) = &l.home.background {
         let image = if k.dark {
@@ -52,7 +52,12 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
                 .a11y_hidden(),
         )
         .child(composer(s, k, layers))
-        .children((l.app.home.opening()).then(|| ui::caption("Opening project…", k)))
+        .children(
+            l.app
+                .home
+                .opening()
+                .then(|| ui::busy_text("Opening project…", k.ty.small, k).role("status")),
+        )
         .children(
             l.app
                 .home
@@ -60,7 +65,7 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
                 .as_ref()
                 .or(l.app.persistence_error())
                 .or(l.app.error.as_ref())
-                .map(|error| ui::caption(error, k).color(k.c.danger.fg).w_full()),
+                .map(|error| ui::notice("Workspace error", error, k).role("alert")),
         );
     let scrim = if is_default {
         k.dark.then(|| {
@@ -97,6 +102,7 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
+                .scroll_bar(k)
                 .child(
                     col()
                         .w_full()
