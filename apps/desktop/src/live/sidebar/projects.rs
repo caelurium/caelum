@@ -17,7 +17,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         .w_full()
         .gap(4.0)
         .focus_group();
-    let mut height = (roots.len() as f32 * 36.0 - 4.0).max(32.0);
+    let mut height = (roots.len() as f32 * 36.0 - 4.0).max(0.0);
     for project in &roots {
         let path = project.path.clone();
         let selected =
@@ -161,7 +161,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
             .build(k)
             .key("projects-heading"),
         )
-        .child(
+        .children((!roots.is_empty()).then(|| {
             col()
                 .key("projects-scroll")
                 .w_full()
@@ -170,11 +170,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(if roots.is_empty() {
-                    ui::caption("Open a project to get started", k).padding(8.0)
-                } else {
-                    projects
-                })
-                .scroll_bar(k),
-        )
+                .child(projects)
+                .scroll_bar(k)
+        }))
 }

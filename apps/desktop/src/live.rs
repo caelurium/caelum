@@ -465,13 +465,9 @@ impl Live {
             }
         };
         sync_text(&mut self.app.home.draft.text, &self.home.editor.text);
-        changed |= self.feed.poll(
-            &mut self.app,
-            &self.panels.sessions.text,
-            self.panels.archived,
-            tx,
-            !self.fixture,
-        );
+        changed |= self
+            .feed
+            .poll(&mut self.app, &self.panels, tx, !self.fixture);
         changed |= crate::overview::sync(self, tx);
         changed |= crate::panels::poll_task_rail(self, tx);
         if let Some(panel) = &mut self.shell_panel {

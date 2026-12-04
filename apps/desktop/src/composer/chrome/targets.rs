@@ -47,13 +47,15 @@ fn navigate(s: &mut Workspace, draft: &Draft, path: &str) {
 pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
     let l = live(s);
     let checkout = owner.checkout(l);
-    let local = checkout.map(|v| v.source.project.clone());
+    let local_source = checkout.map(|v| v.source.project.as_str());
+    let local_detail = local_source.or(owner.project(l)).unwrap_or("General");
+    let local = local_source.map(str::to_owned);
     let draft = owner.clone();
     let mut items = vec![
         Item::new(
             "target-local",
             "Local machine",
-            local.as_deref().unwrap_or("Use this checkout").to_owned(),
+            local_detail,
             move |s, _| {
                 if let Some(p) = &local {
                     navigate(s, &draft, p);
@@ -83,14 +85,17 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
             );
         }
     } else {
-        let session = match owner {
-            Draft::Session(i) => Some(*i),
-            _ => None,
+        let source = match owner {
+            Draft::Home(_) => HandoffSource::HomeDraft,
+            Draft::Session(i) => HandoffSource::Composer(*i),
+            Draft::Boat(..) => return items,
         };
-        let linked = session.and_then(|i| l.app.linked_vm(i)).is_some();
-        let blocker = session
-            .filter(|_| !linked)
-            .and_then(|i| l.app.handoff_blocker(HandoffSource::Composer(i)));
+        let linked = source.session().and_then(|i| l.app.linked_vm(i)).is_some();
+        let blocker = if linked {
+            None
+        } else {
+            l.app.handoff_blocker(source)
+        };
         items.push(
             Item::new(
                 "continue-on-vm",
@@ -104,7 +109,7 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
                 } else {
                     "Continue this draft on a VM"
                 }),
-                move |s, _| crate::remote::handoff(s, session),
+                move |s, _| crate::remote::handoff(s, source),
             )
             .enabled(blocker.is_none()),
         );

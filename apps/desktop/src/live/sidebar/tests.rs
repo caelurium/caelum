@@ -1,6 +1,7 @@
-use super::{Recency, State, age};
+use super::{Feed, Recency, State, age};
+use crate::panels::{Panels, Screen};
 use caelum_core::application::{
-    Command, Event, Provider, Reply, Scope, SessionScope, Task, TaskReply, Workspace,
+    Command, Event, FeedSession, Provider, Reply, Scope, SessionScope, Task, TaskReply, Workspace,
 };
 
 #[test]
@@ -64,13 +65,14 @@ fn recency_polling_changes_only_visible_labels_and_hidden_feeds_stop_scheduling(
     });
     let mut state = State::default();
     let mut tx = rune::Tx::default();
-    state.poll(&mut app, "", false, &mut tx, false);
+    let panels = Panels::default();
+    state.poll(&mut app, &panels, &mut tx, false);
     let now = caelum_core::application::presentation::now();
     app.sessions[index].last_activity = Some(now - 90_000);
     state.set_display_clock(now - 60_000);
     state.visible = vec![caelum_core::application::FeedSession::Local(index)];
-    assert!(state.poll(&mut app, "", false, &mut tx, true));
-    assert!(!state.poll(&mut app, "", false, &mut tx, true));
+    assert!(state.poll(&mut app, &panels, &mut tx, true));
+    assert!(!state.poll(&mut app, &panels, &mut tx, true));
     assert!(matches!(
         state.recency,
         Recency::Showing {
@@ -79,7 +81,7 @@ fn recency_polling_changes_only_visible_labels_and_hidden_feeds_stop_scheduling(
         }
     ));
     state.hidden();
-    assert!(!state.poll(&mut app, "", false, &mut tx, true));
+    assert!(!state.poll(&mut app, &panels, &mut tx, true));
     assert!(matches!(
         state.recency,
         Recency::Showing { wake_at: None, .. }
@@ -90,45 +92,38 @@ fn recency_polling_changes_only_visible_labels_and_hidden_feeds_stop_scheduling(
 fn pull_requests_refresh_on_scope_and_navigation_changes_but_not_search_or_idle_frames() {
     let mut app = Workspace::default();
     for path in ["/first", "/second"] {
-        app.projects.push(caelum_protocol::ProjectInfo {
-            path: path.into(),
-            name: path.into(),
-        });
+        add_project(&mut app, path);
         app.new_session(Scope {
             project: path.into(),
             provider: Provider::Codex,
         });
-        app.services.checkouts.entry(path.into()).or_default().git =
-            Some(caelum_protocol::GitRepositoryStatus {
-                project_path: path.into(),
-                repository_root: Some(path.into()),
-                branch: Some("feature".into()),
-                changes: vec![],
-            });
     }
     app.select(0);
     let mut state = State::default();
     let mut tx = rune::Tx::default();
-    state.poll(&mut app, "", false, &mut tx, false);
+    let mut panels = Panels::default();
+    state.poll(&mut app, &panels, &mut tx, false);
     assert_eq!(finish_refreshes(&mut app), ["/first", "/second"]);
     for (query, archived) in [("", false), ("search", false), ("", true)] {
-        state.poll(&mut app, query, archived, &mut tx, false);
+        panels.sessions.replace_text(query);
+        panels.archived = archived;
+        state.poll(&mut app, &panels, &mut tx, false);
         assert!(app.commands().is_empty());
     }
     app.preferences.session_scope = SessionScope::CurrentProject;
-    state.poll(&mut app, "", false, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false);
     assert_eq!(finish_refreshes(&mut app), ["/first"]);
     app.select(1);
-    state.poll(&mut app, "", false, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false);
     assert_eq!(finish_refreshes(&mut app), ["/second"]);
     app.preferences.session_scope = SessionScope::AllProjects;
-    state.poll(&mut app, "", false, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false);
     assert_eq!(finish_refreshes(&mut app), ["/first", "/second"]);
     app.select(0);
-    state.poll(&mut app, "", false, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false);
     assert_eq!(finish_refreshes(&mut app), ["/first"]);
     app.close_project("/second");
-    state.poll(&mut app, "", false, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false);
     assert!(app.commands().is_empty());
 }
 
@@ -137,30 +132,121 @@ fn pull_requests_refresh_when_projects_restore_after_initial_poll() {
     let mut app = Workspace::default();
     let mut state = State::default();
     let mut tx = rune::Tx::default();
+    let panels = Panels::default();
 
     // First poll happens before snapshot restore populates app.projects.
-    state.poll(&mut app, "", false, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false);
     assert!(app.commands().is_empty());
 
     for path in ["/first", "/second"] {
-        app.projects.push(caelum_protocol::ProjectInfo {
-            path: path.into(),
-            name: path.into(),
-        });
-        app.services.checkouts.entry(path.into()).or_default().git =
-            Some(caelum_protocol::GitRepositoryStatus {
-                project_path: path.into(),
-                repository_root: Some(path.into()),
-                branch: Some("feature".into()),
-                changes: vec![],
-            });
+        add_project(&mut app, path);
     }
-    state.poll(&mut app, "", false, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false);
     assert_eq!(finish_refreshes(&mut app), ["/first", "/second"]);
 
     // Subsequent idle polls do not re-trigger refreshes.
-    state.poll(&mut app, "", false, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false);
     assert!(app.commands().is_empty());
+}
+
+#[test]
+fn polling_tracks_the_home_destination_independently_of_the_active_project() {
+    let mut app = Workspace::default();
+    for path in ["/active", "/destination"] {
+        add_project(&mut app, path);
+        app.new_session(Scope {
+            project: path.into(),
+            provider: Provider::Codex,
+        });
+    }
+    let general = app.new_session(Scope {
+        project: "/scratch/chat".into(),
+        provider: Provider::Codex,
+    });
+    app.sessions[general].unbound = true;
+    app.select(0);
+    app.leave_conversation();
+    app.preferences.session_scope = SessionScope::CurrentProject;
+    let mut panels = Panels::default();
+    let mut state = State::default();
+    let mut tx = rune::Tx::default();
+
+    for (screen, destination, expected_row, expected_projects) in [
+        (Screen::Conversation, None, 0, vec!["/active"]),
+        (Screen::Home, None, general, vec![]),
+        (Screen::Home, Some("/destination"), 1, vec!["/destination"]),
+        (
+            Screen::Conversation,
+            Some("/destination"),
+            0,
+            vec!["/active"],
+        ),
+    ] {
+        panels.screen = screen;
+        app.home.draft.project = destination.map(str::to_owned);
+        state.visible = (0..app.sessions.len()).map(FeedSession::Local).collect();
+        state.poll(&mut app, &panels, &mut tx, false);
+        assert_eq!(state.visible, [FeedSession::Local(expected_row)]);
+        assert_eq!(finish_refreshes(&mut app), expected_projects);
+        state.poll(&mut app, &panels, &mut tx, false);
+        assert!(app.commands().is_empty());
+    }
+}
+
+#[test]
+fn home_refresh_discovers_and_reloads_only_the_destination_group() {
+    let mut app = Workspace::default();
+    for path in ["/destination", "/linked", "/other"] {
+        add_project(&mut app, path);
+        let index = app.new_session(Scope {
+            project: path.into(),
+            provider: Provider::Codex,
+        });
+        app.sessions[index].remote_id = Some(path.into());
+    }
+    app.project_roots
+        .insert("/linked".into(), "/destination".into());
+    app.leave_conversation();
+    assert_eq!(app.active_project.as_deref(), Some("/other"));
+    app.home.draft.project = Some("/linked".into());
+    Feed::for_screen(&app, Screen::Home).refresh(&mut app, false);
+    let commands = app.commands();
+    let mut resumed = Vec::new();
+    let mut discovered = Vec::new();
+    let mut worktrees = Vec::new();
+    for (_, command) in commands {
+        match command {
+            Command::Resume(key) => resumed.push(key.scope.project),
+            Command::List(scope) if scope.provider == Provider::Codex => {
+                discovered.push(scope.project)
+            }
+            Command::Task(Task::Git { project } | Task::Discover { project, .. }) => {
+                assert_ne!(project, "/other");
+            }
+            Command::Task(Task::Worktrees { project, .. }) => worktrees.push(project),
+            _ => {}
+        }
+    }
+    resumed.sort();
+    discovered.sort();
+    assert_eq!(resumed, ["/destination", "/linked"]);
+    assert_eq!(discovered, resumed);
+    assert_eq!(worktrees, ["/linked"]);
+    assert!(app.selected.is_none());
+}
+
+fn add_project(app: &mut Workspace, path: &str) {
+    app.projects.push(caelum_protocol::ProjectInfo {
+        path: path.into(),
+        name: path.into(),
+    });
+    app.services.checkouts.entry(path.into()).or_default().git =
+        Some(caelum_protocol::GitRepositoryStatus {
+            project_path: path.into(),
+            repository_root: Some(path.into()),
+            branch: Some("feature".into()),
+            changes: vec![],
+        });
 }
 
 fn finish_refreshes(app: &mut Workspace) -> Vec<String> {
