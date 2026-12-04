@@ -89,6 +89,7 @@ impl Panels {
     }
 
     pub fn set_overlay(&mut self, screen: Option<Screen>) {
+        self.settings_menu = None;
         let overlay = screen
             .and_then(StandardOverlay::from_screen)
             .map(Overlay::Standard);
@@ -349,8 +350,56 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         Screen::Palette => ("Command palette", "", crate::palette::view(s, k)),
         _ => return,
     };
-    let (width, height): (f32, f32) = match screen {
-        Screen::Settings => (740.0, crate::settings::height(s)),
+    let padding = if screen == Screen::Attachment {
+        16.0
+    } else {
+        24.0
+    };
+    let frame = col()
+        .w_full()
+        .min_h(0.0)
+        .px(padding)
+        .pb(padding)
+        .child(body);
+    let shell = rune::memo::window_layout("shell");
+    let (width, frame) = if screen == Screen::Settings {
+        (740.0, frame.shrink())
+    } else {
+        let (width, height) = fixed_dialog_size(s, screen);
+        let available = shell.map_or(height, |r| (r[3] - 170.0).max(220.0));
+        (width, frame.h(height.min(available)))
+    };
+    let width = if matches!(
+        screen,
+        Screen::Settings
+            | Screen::CreateVm
+            | Screen::Diagram
+            | Screen::RemotePicker
+            | Screen::VmThreads
+    ) {
+        shell.map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
+    } else {
+        width
+    };
+    let dialog = Dialog::new("workspace", title);
+    let dialog = if description.is_empty() {
+        dialog
+    } else {
+        dialog.description(description)
+    };
+    dialog
+        .open(true)
+        .click_outside(false)
+        .width(width)
+        .fit()
+        .on_close(close)
+        .child(frame)
+        .build(k, layers);
+    layers.extend(menus);
+}
+
+fn fixed_dialog_size(s: &Workspace, screen: Screen) -> (f32, f32) {
+    match screen {
         Screen::Launcher => (560.0, 380.0),
         Screen::Palette => (580.0, 440.0),
         Screen::Worktrees => (560.0, crate::checkouts::manager_height(s)),
@@ -395,46 +444,5 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 .map_or(120.0, crate::composer::preview_height),
         ),
         _ => (660.0, 420.0),
-    };
-    let available =
-        rune::memo::window_layout("shell").map_or(height, |r| (r[3] - 170.0).max(220.0));
-    let width = if matches!(
-        screen,
-        Screen::CreateVm | Screen::Diagram | Screen::RemotePicker | Screen::VmThreads
-    ) {
-        rune::memo::window_layout("shell").map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
-    } else {
-        width
-    };
-    let dialog = Dialog::new("workspace", title);
-    let dialog = if description.is_empty() {
-        dialog
-    } else {
-        dialog.description(description)
-    };
-    dialog
-        .open(true)
-        .click_outside(false)
-        .width(width)
-        .fit()
-        .on_close(close)
-        .child(
-            col()
-                .w_full()
-                .h(height.min(available))
-                .min_h(0.0)
-                .px(if screen == Screen::Attachment {
-                    16.0
-                } else {
-                    24.0
-                })
-                .pb(if screen == Screen::Attachment {
-                    16.0
-                } else {
-                    24.0
-                })
-                .child(body),
-        )
-        .build(k, layers);
-    layers.extend(menus);
+    }
 }

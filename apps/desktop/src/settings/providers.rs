@@ -38,7 +38,9 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         k,
     ));
     if available.len() > 1 {
-        let mut defaults = ui::segmented_track(k);
+        let mut defaults = ui::segmented_track(k)
+            .role("tablist")
+            .label("Default provider");
         for &p in &available {
             let destination = project.clone();
             defaults = defaults.child(
@@ -65,7 +67,9 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             ))
             .child(ui::divider(k));
     }
-    let mut tabs = ui::segmented_track(k);
+    let mut tabs = ui::segmented_track(k)
+        .role("tablist")
+        .label("Provider settings");
     for &p in &available {
         tabs = tabs.child(
             ui::segment(ui::provider_name(p), p == provider, k)
@@ -78,7 +82,8 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         );
     }
     let Some(project) = &project else {
-        return body.child(tabs.py(10.0)).child(ui::caption(
+        return body.child(tabs.py(10.0)).child(ui::empty(
+            "No project open",
             "Open a project to discover available models and agents.",
             k,
         ));
@@ -126,7 +131,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             ),
     );
     if let Some(error) = app.notices.get(&scope) {
-        panel = panel.child(ui::notice("Connection unavailable", error, k));
+        panel = panel.child(ui::notice("Connection unavailable", error, k).role("alert"));
     }
     let options = app.provider_options(&scope).cloned().unwrap_or_default();
     let model = choices.and_then(|c| {
@@ -348,7 +353,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             }
         }
     }
-    let mut actions = row().w_full().gap(6.0).justify_end();
+    let mut actions = row().w_full().flex_wrap().gap(6.0).justify_end();
     if let Some(model) = &options.model {
         let id = model.clone();
         let favorite = app

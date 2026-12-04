@@ -137,8 +137,18 @@ fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() 
 
 #[test]
 fn settings_pages_keep_controls_visible_and_reset_scrolling_on_navigation() {
-    for size in [(800.0, 620.0), (1280.0, 1000.0)] {
+    for size in [(704.0, 620.0), (800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("vercel-settings", size);
+        let dialog = element(&rt, "workspace-dialog");
+        assert!(dialog.rect[2] <= 740.0 && dialog.rect[2] <= size.0 - 24.0);
+        assert!(dialog.rect[3] <= size.1);
+        if size.1 == 1000.0 {
+            let last = element(&rt, "peaceful-mode-switch");
+            assert!((last.visible[3] - last.rect[3]).abs() < 1.0, "{last:?}");
+        }
+        let remote_tab = element(&rt, "settings-remote machines");
+        assert_eq!(remote_tab.role, "tab");
+        assert_eq!(remote_tab.label.as_deref(), Some("Remote machines"));
         for page in [
             "appearance",
             "providers",
@@ -148,6 +158,9 @@ fn settings_pages_keep_controls_visible_and_reset_scrolling_on_navigation() {
         ] {
             click(&mut rt, &format!("settings-{page}"));
             advance(&mut rt, 0.3);
+            if page == "worktrees" {
+                assert!(element(&rt, "workspace-dialog").rect[3] < dialog.rect[3]);
+            }
             for control in rt
                 .elements()
                 .into_iter()
@@ -181,6 +194,7 @@ fn settings_pages_keep_controls_visible_and_reset_scrolling_on_navigation() {
         assert!(element(&rt, "settings-providers").focused);
         key(&mut rt, Key::Text(" ".into()), Mods::default());
         assert!(element(&rt, "settings-providers").item_selected);
+        assert!((element(&rt, "settings-model-trigger").rect[2] - 232.0).abs() < 1.0);
         rt.update(|s, _| {
             let app = &mut s.live.as_mut().unwrap().app;
             let scope = app.sessions[0].scope.clone();
@@ -191,9 +205,10 @@ fn settings_pages_keep_controls_visible_and_reset_scrolling_on_navigation() {
                 .or_default()
                 .model = Some("Test model".into());
             app.notices
-                .insert(scope, "Provider connection needs attention.\n".repeat(24));
+                .insert(scope, "Provider connection needs attention.\n".repeat(80));
         });
         advance(&mut rt, 0.3);
+        assert!(element(&rt, "workspace-dialog").rect[3] <= size.1);
         assert!(
             rt.elements()
                 .iter()
@@ -202,7 +217,10 @@ fn settings_pages_keep_controls_visible_and_reset_scrolling_on_navigation() {
         );
         rt.update(|_, tx| tx.scroll_to_y("settings-scroll", 240.0));
         advance(&mut rt, 0.4);
-        assert!(element(&rt, "settings-model-trigger").scrolled[1] > 100.0);
+        assert!(
+            element(&rt, "settings-model-trigger").scrolled[1] > 100.0,
+            "{size:?}"
+        );
         click(&mut rt, "settings-appearance");
         click(&mut rt, "settings-providers");
         advance(&mut rt, 0.4);
@@ -217,6 +235,93 @@ fn settings_pages_keep_controls_visible_and_reset_scrolling_on_navigation() {
             .unwrap();
         assert!(heading.scrolled[1].abs() < 1.0 && heading.visible[3] > 0.0);
     }
+}
+
+#[test]
+fn wide_setting_controls_keep_their_width_and_wrap_below_the_label() {
+    for (width, stacked) in [(500.0, false), (400.0, true)] {
+        let mut rt = Runtime::new(
+            (),
+            |_, _| {
+                crate::settings::setting_row(
+                    "Setting",
+                    "",
+                    rune::row().w(296.0).h(32.0).key("control"),
+                    &rune_kit::Kit::neutral(true),
+                )
+            },
+            (width, 160.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let label = elements
+            .iter()
+            .find(|e| e.text.as_deref() == Some("Setting"))
+            .unwrap();
+        let control = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("control"))
+            .unwrap();
+        assert_eq!(control.rect[2], 296.0);
+        if stacked {
+            assert!(control.rect[1] >= label.rect[1] + label.rect[3]);
+        } else {
+            assert!(control.rect[0] >= label.rect[0] + label.rect[2]);
+        }
+    }
+}
+
+#[test]
+fn settings_save_notice_keeps_retry_reachable_in_a_short_window() {
+    use caelum_core::application::{Command, Event, Reply};
+    let mut rt = design_runtime("vercel-settings", (660.0, 480.0));
+    let path =
+        std::env::temp_dir().join(format!("caelum-settings-retry-{}.json", std::process::id()));
+    rt.update(|s, _| {
+        let app = &mut s.live.as_mut().unwrap().app;
+        app.enable_store(path.clone());
+        let (load, _) = app
+            .commands()
+            .into_iter()
+            .find(|(_, c)| matches!(c, Command::Load(_)))
+            .unwrap();
+        app.apply(Event::Completed(load, Ok(Reply::Snapshot(None))));
+        let (save, _) = app
+            .commands()
+            .into_iter()
+            .find(|(_, c)| matches!(c, Command::Save(..)))
+            .unwrap();
+        app.apply(Event::Completed(
+            save,
+            Err("Settings directory is read-only".into()),
+        ));
+    });
+    advance(&mut rt, 0.3);
+    let notice = element(&rt, "settings-save-error");
+    assert_eq!(notice.role, "alert");
+    assert!(rt.elements().iter().any(|e| {
+        e.path.starts_with(&notice.path)
+            && e.text.as_deref() == Some("Settings directory is read-only")
+    }));
+    assert!(
+        element(&rt, "retry-settings-save")
+            .path
+            .starts_with(&notice.path)
+    );
+    reveal(&mut rt, "retry-settings-save");
+    click(&mut rt, "retry-settings-save");
+    assert!(
+        rt.state
+            .live
+            .as_ref()
+            .unwrap()
+            .app
+            .persistence_error()
+            .is_none()
+    );
+    drop(rt);
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]
@@ -404,4 +509,18 @@ fn settings_dropdown_escape_dismisses_only_the_foremost_surface() {
         assert!(rt.state.live.as_ref().unwrap().panels.overlay().is_none());
         assert!(!rt.state.live.as_ref().unwrap().app.sessions[0].stopping());
     }
+}
+
+#[test]
+fn reopening_settings_after_external_dismissal_leaves_the_picker_closed() {
+    let mut rt = design_runtime("providers", (800.0, 620.0));
+    click(&mut rt, "Default effort-trigger");
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "option1").visible[3] > 0.0);
+    rt.update(|s, _| crate::live::live_mut(s).panels.set_overlay(None));
+    advance(&mut rt, 0.3);
+    rt.update(|s, _| crate::panels::show(s, crate::panels::Screen::Settings));
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "Default effort-trigger").visible[3] > 0.0);
+    assert!(rt.find("option1").is_none());
 }
