@@ -79,6 +79,37 @@ fn sessions_sidebar_shows_and_selects_a_new_vm_draft_before_send() {
 }
 
 #[test]
+fn launcher_scrolls_through_all_vm_actions_in_the_project_list() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| {
+        crate::remote::scene(s, "remote-machine");
+        let saved = &mut live_mut(s).app.remote.saved;
+        let template = saved.checkouts["checkout-example"].clone();
+        for i in 0..12 {
+            saved
+                .checkouts
+                .insert(format!("vm-{i:02}"), template.clone());
+        }
+        crate::panels::open_launcher(s);
+    });
+    advance(&mut rt, 0.2);
+    let viewport = element(&rt, "launcher-projects-scroll");
+    assert!(viewport.scroll_axes[1]);
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.path.starts_with(&viewport.path)
+                && e.path != viewport.path
+                && e.scroll_axes[1])
+    );
+    reveal(&mut rt, "launch-vm-row-vm-11");
+    for key in ["launch-vm-vm-11", "launch-pi-vm-11"] {
+        let action = element(&rt, key);
+        assert!(action.focusable && action.visible[3] >= action.rect[3] - 1.);
+    }
+}
+
+#[test]
 fn vm_launcher_opens_pi_without_submitting_or_replacing_the_previous_chat() {
     let mut rt = design_runtime("", (800., 620.));
     let id = "checkout-example";
