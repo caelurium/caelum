@@ -13,6 +13,16 @@ fn fixture(size: (f32, f32), status: &str) -> Runtime<Workspace> {
     rt
 }
 
+fn composer_strip_text(rt: &Runtime<Workspace>) -> String {
+    let strip = element(rt, "subagents-composer-strip").path;
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.path.starts_with(&strip))
+        .filter_map(|e| e.text)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[test]
 fn tasks_show_named_progress_complete_in_place_and_copy_prompt_and_result() {
     let families = spec().families;
@@ -28,10 +38,8 @@ fn tasks_show_named_progress_complete_in_place_and_copy_prompt_and_result() {
         );
         assert!(element(&rt, key).visible[3] > 0.0);
         assert_eq!(element(&rt, key).expanded, Some(true));
-        assert_eq!(
-            element(&rt, "session-activity").label.as_deref(),
-            Some("1 subagent running")
-        );
+        assert!(rt.find("subagents-composer-strip").is_some());
+        assert!(rt.find("session-activity").is_none());
         assert_eq!(
             element(&rt, "session-waiting-0").label.as_deref(),
             Some("1 subagent running")
@@ -54,6 +62,7 @@ fn tasks_show_named_progress_complete_in_place_and_copy_prompt_and_result() {
         })));
         advance(&mut rt, 0.3);
         assert_eq!(element(&rt, key).expanded, Some(false));
+        assert!(rt.find("subagents-composer-strip").is_none());
         assert!(rt.find("session-activity").is_none());
         assert!(rt.find("session-waiting-0").is_none());
         assert!(live::live(&rt.state).app.overview_sessions("").is_empty());
@@ -130,8 +139,14 @@ fn parent_activity_takes_precedence_while_subagents_are_running() {
             &json!({"inputID":"msg_compact", "_created": 1000}),
         );
     assert_eq!(activity(state), Some(ActivityKind::Working));
-    state.live.as_mut().unwrap().app.cancel(0);
-    assert_eq!(activity(state), Some(ActivityKind::Stopping));
+    rt.update(|s, _| {
+        s.live.as_mut().unwrap().app.cancel(0);
+    });
+    advance(&mut rt, 0.2);
+    let stopping = crate::activity::session_activity(&rt.state, 0).unwrap();
+    assert_eq!(stopping.kind, ActivityKind::Stopping);
+    assert_eq!(element(&rt, "session-activity").label, Some(stopping.label));
+    let state = &mut rt.state;
     state.live.as_mut().unwrap().app.sessions[0].disconnected = true;
     assert!(activity(state).is_none());
 }
@@ -182,6 +197,14 @@ fn peeking_loads_the_child_without_navigating_and_shows_its_own_question() {
     assert!(rt.elements().iter().any(
         |e| !e.exiting && e.text.as_deref() == Some("Should a manual disconnect stop retries?")
     ));
+    let summary = composer_strip_text(&rt).to_lowercase();
+    assert!(summary.contains("1 subagent"), "{summary}");
+    assert!(summary.contains("1 waiting"), "{summary}");
+    assert!(!summary.contains("1 running"), "{summary}");
+    click(&mut rt, "subagents-composer-toggle");
+    let rows = composer_strip_text(&rt);
+    assert_eq!(rows.matches("Map request flow").count(), 1, "{rows}");
+    click(&mut rt, "subagents-composer-toggle");
     assert!(rt.accessibility_action(header, rune::accesskit::Action::Focus, None));
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.25);
@@ -190,6 +213,88 @@ fn peeking_loads_the_child_without_navigating_and_shows_its_own_question() {
     let app = &live::live(&rt.state).app;
     assert_eq!(app.selected, Some(0));
     assert!(!app.sessions[0].stopping());
+}
+
+#[test]
+fn finished_launch_only_surfaces_live_input_from_a_resumed_child() {
+    let mut rt = fixture((800.0, 620.0), "completed");
+    click(&mut rt, "subagent-open-0-opencode-tool-explore");
+    let child = live::live(&rt.state).app.selected.unwrap();
+    click(&mut rt, "subagent-parent");
+    let question = caelum_protocol::QuestionPrompt {
+        provider: "opencode".into(),
+        project_path: "/project".into(),
+        session_id: "ses_explore".into(),
+        request_id: "followup-question".into(),
+        title: "Retry this request?".into(),
+        fields: vec![],
+    };
+    let approval = caelum_protocol::ApprovalPrompt {
+        provider: question.provider.clone(),
+        project_path: question.project_path.clone(),
+        session_id: Some(question.session_id.clone()),
+        request_id: "followup-approval".into(),
+        summary: "Read the retry configuration".into(),
+        description: String::new(),
+        repeatable: None,
+        attempt: String::new(),
+    };
+    rt.update(|s, _| {
+        let l = live::live_mut(s);
+        l.apply(Event::Questions(vec![caelum_protocol::QuestionPrompt {
+            request_id: "old-question".into(),
+            ..question.clone()
+        }]));
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find("subagents-composer-strip").is_none());
+    rt.update(|s, _| {
+        let l = live::live_mut(s);
+        l.apply(Event::Questions(vec![]));
+        l.apply(Event::OpenCode(caelum_protocol::OpenCodeEvent {
+            project_path: question.project_path.clone(),
+            event_type: "session.execution.started".into(),
+            id: Some("evt_followup".into()),
+            created: Some(caelum_core::application::presentation::now()),
+            location: None,
+            data: json!({"sessionID": question.session_id}),
+        }));
+        assert!(l.app.sessions[child].working());
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find("subagents-composer-strip").is_none());
+    rt.update(|s, _| {
+        let l = live::live_mut(s);
+        let entries = &mut l.app.sessions[0].conversation.entries;
+        let mut join = entries.last().unwrap().clone();
+        join.id = "opencode-tool-join".into();
+        entries.push(join);
+        l.apply(Event::Questions(vec![question]));
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "subagents-composer-toggle");
+    assert_eq!(
+        element(&rt, "subagents-composer-toggle").label.as_deref(),
+        Some("1 subagent · 1 waiting")
+    );
+    assert_eq!(
+        composer_strip_text(&rt).matches("Map request flow").count(),
+        1
+    );
+    assert!(rt.find("subagents-composer-stop-all").is_none());
+    rt.update(|s, _| {
+        let l = live::live_mut(s);
+        l.apply(Event::Approvals(vec![approval]));
+        l.apply(Event::Questions(vec![]));
+    });
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        element(&rt, "subagents-composer-toggle").label.as_deref(),
+        Some("1 subagent · 1 waiting")
+    );
+    rt.update(|s, _| live::live_mut(s).apply(Event::Approvals(vec![])));
+    advance(&mut rt, 0.2);
+    assert!(rt.find("subagents-composer-strip").is_none());
 }
 
 #[test]
@@ -372,11 +477,40 @@ fn nested_orchestrator_workers_appear_in_composer_strip_and_drawer() {
         l.sync_editors();
     });
     advance(&mut rt, 0.2);
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| !e.exiting && e.text.as_deref() == Some("1 orchestrator · 1 worker"))
-    );
+    click(&mut rt, "subagents-composer-toggle");
+    let strip = composer_strip_text(&rt);
+    assert!(strip.contains("1 orchestrator"), "{strip}");
+    assert!(strip.contains("1 worker"), "{strip}");
+    assert!(strip.contains("Coordinate calculator build"), "{strip}");
+    assert!(strip.contains("Build engine.js"), "{strip}");
+
+    rt.update(|s, _| {
+        live::live_mut(s).apply(Event::OpenCode(caelum_protocol::OpenCodeEvent {
+            project_path: "/project".into(),
+            event_type: "session.synthetic".into(),
+            id: Some("evt_orch_done".into()),
+            created: Some(1400),
+            location: None,
+            data: json!({
+                "sessionID": "ses_parent",
+                "metadata": {"source":"subagent", "childID":"ses_orch", "state":"completed"},
+                "text": "Dispatched the worker."
+            }),
+        }));
+    });
+    advance(&mut rt, 0.2);
+    let strip = composer_strip_text(&rt);
+    assert!(!strip.contains("Coordinate calculator build"), "{strip}");
+    assert!(strip.contains("Build engine.js"), "{strip}");
+    assert!(strip.to_lowercase().contains("1 completed"), "{strip}");
+    click(&mut rt, "subagents-composer-inspect");
+    click(&mut rt, "subagent-filter-completed");
+    assert!(rt.find("subagent-drawer-row-opencode-tool-orch").is_some());
+    assert!(rt.find("subagent-drawer-row-opencode-tool-w1").is_none());
+    fill(&mut rt, "subagent-search", "no-match-xyz");
+    assert!(rt.find("subagent-drawer-row-opencode-tool-orch").is_none());
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
     click(&mut rt, "subagents-composer-inspect");
     assert!(rt.find("subagent-drawer-row-opencode-tool-orch").is_some());
     assert!(rt.find("subagent-drawer-row-opencode-tool-w1").is_some());
