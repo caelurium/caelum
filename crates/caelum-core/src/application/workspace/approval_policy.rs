@@ -86,6 +86,9 @@ impl Workspace {
     }
 
     pub fn allow_similar(&mut self, prompt: ApprovalPrompt) {
+        if self.block_pruned_turn(&prompt.project_path) {
+            return;
+        }
         if self.can_allow_similar(&prompt) {
             self.answer_scoped(&prompt, Decision::Grant);
         }
@@ -105,6 +108,9 @@ impl Workspace {
     }
 
     pub fn approve(&mut self, prompt: ApprovalPrompt, decision: ApprovalDecision) {
+        if self.block_pruned_turn(&prompt.project_path) {
+            return;
+        }
         if self.answer_scoped(&prompt, Decision::Once(decision)) {
             return;
         }
