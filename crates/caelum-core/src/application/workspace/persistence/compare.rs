@@ -89,6 +89,9 @@ impl Workspace {
             worktree_directory,
             worktree_expanded,
             trusted_worktree_setup,
+            worktree_idle_days,
+            weekly_worktree_cleanup,
+            worktree_cleanup_last_run_ms,
             providers,
             favorite_models,
             notifications,
@@ -109,6 +112,9 @@ impl Workspace {
             || *worktree_directory != saved.worktree_directory
             || *worktree_expanded != saved.worktree_expanded
             || *trusted_worktree_setup != saved.trusted_worktree_setup
+            || *worktree_idle_days != saved.worktree_idle_days
+            || *weekly_worktree_cleanup != saved.weekly_worktree_cleanup
+            || *worktree_cleanup_last_run_ms != saved.worktree_cleanup_last_run_ms
             || *providers != saved.providers
             || *favorite_models != saved.favorite_models
             || *notifications != saved.notifications

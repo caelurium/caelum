@@ -391,7 +391,9 @@ Expand **Worktrees** beneath a project to see the worktrees created
 through Caelum. The section is hidden when that project has no Caelum worktrees.
 Indented folder names and a connecting line show which project
 owns each worktree. Rows show the current worktree and working, queued or unread
-activity; hover for the branch and full path. Click a worktree to restore its
+activity; hover for the branch and full path. **Merged**, **Closed** and **Stale**
+badges identify worktrees whose pull request has finished or which have been
+clean and idle beyond the configured threshold. Click a worktree to restore its
 session, draft and reading position. The project row recalls the project's last
 conversation; **Open project folder** in its worktree manager selects the original checkout.
 Arrow keys and Enter also navigate the list. Disclosure choices persist.
@@ -399,8 +401,22 @@ Right-click a worktree in the sidebar, manager or new-session launcher and choos
 **Delete worktree** to remove it.
 Caelum remembers created worktrees across restarts and storage-directory changes,
 and recognises older worktrees in that project's Caelum storage folder.
-Use **Refresh worktrees** to update the list, or **… → Manage worktrees** for a
-compact list with the parent project's name and path, creation and removal actions.
+Use **Refresh worktrees** to update the list and cleanup eligibility, or
+**… → Manage worktrees** for a compact list with the parent project's name and
+path, creation and removal actions.
+
+In the manager, **Prune merged…** captures the current eligible worktrees and
+shows each exact path and branch before anything is removed. **All branches and
+commits are kept**; only the checkout directories are deleted. The preview also
+lists every skipped worktree with its reason, such as uncommitted or ignored
+files, unpushed commits, a running or queued agent turn, a running checkout
+command, a Git lock or an unavailable checkout. Eligibility is checked again
+immediately before deletion, and ignored files stop a checkout from being
+removed. After a manual or automatic cleanup, the manager reports removed and
+skipped worktrees. Clean merged worktrees can also be pruned weekly from
+**Settings → Worktrees**, which explains the same safety rules and keeps the
+results in the manager. Custom worktree storage locations are supported; Caelum
+only prunes checkouts it created and still owns for the project.
 
 Use a project's branch icon or **New worktree** in its manager
 to open the creation form. Replace the selected suggested branch, search the starting
@@ -434,8 +450,11 @@ or Tokyo Night). Use the theme’s default accent or choose one of six colours.
 Settings has keyboard-navigable pages for Appearance, Providers, Remote machines,
 Worktrees, Notifications and About, with compact,
 page-sized panels. Switching sections resets the page's scroll position. Provider
-defaults/favourites, notification visibility and sounds, worktree storage, legacy settings import and persistence
-retry live here. Unread state persists and clears only when the loaded conversation
+defaults/favourites, notification visibility and sounds, worktree storage and
+cleanup policy, legacy settings import and persistence retry live here.
+**Worktrees** sets the stale threshold (7, 14 or 30 idle days) and opts into a
+weekly cleanup that removes only clean worktrees whose pull request was merged;
+it never removes dirty, ignored, unpushed, locked or busy worktrees. Unread state persists and clears only when the loaded conversation
 is visible and following the latest messages.
 About brings together the app version and platform, project links, and a manual
 update check. Available updates open in your browser; the page also offers a
