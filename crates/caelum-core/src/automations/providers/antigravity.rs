@@ -279,8 +279,11 @@ pub(super) fn dangerous_global_customization(home: &Path) -> Result<Option<PathB
             .map_err(|error| format!("could not parse {}: {error}", settings.display()))?;
         for key in [
             "hooks",
+            "mcp",
             "mcpServers",
             "plugins",
+            "extensions",
+            "orchestrator",
             "permissions",
             "toolPermission",
             "agentMode",
