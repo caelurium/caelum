@@ -168,12 +168,7 @@ impl OpenCodeProvider {
         let project = self.project(project_path)?;
         let server = self.server(&project)?;
         let choices = self.fetch_choices(&project, &server)?;
-        if !server.orchestrator_checked.swap(true, Ordering::AcqRel)
-            && !choices
-                .agents
-                .iter()
-                .any(|a| a.id == config::ORCHESTRATOR_AGENT_ID)
-        {
+        if !server.orchestrator_checked.swap(true, Ordering::AcqRel) {
             if let Ok(Some(updated)) = self.ensure_orchestrator_agent(&project, &server) {
                 return Ok(updated);
             }
