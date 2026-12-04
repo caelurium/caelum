@@ -14,9 +14,9 @@ pub const ORCHESTRATOR_AGENT_ID: &str = "orchestrator";
 const RELOAD_SETTLE_ATTEMPTS: usize = 20;
 const RELOAD_SETTLE_INTERVAL: Duration = Duration::from_millis(150);
 
-const ORCHESTRATOR_DESCRIPTION: &str = "Coordinates multi-file builds and refactors: writes a contract and file-scoped briefs, fans out parallel workers, runs checks and parallel reviews, and returns one concise final report.";
+const ORCHESTRATOR_DESCRIPTION: &str = "Thin coordinator for multi-file builds and refactors: writes a contract and briefs, delegates exploration, implementation, testing, and reviews to parallel worker subagents, and returns one concise final report.";
 
-const ORCHESTRATOR_SYSTEM: &str = "You are an orchestrator agent. For simple questions or single-file edits, answer directly. For multi-file builds or refactors, write a short contract and file-scoped briefs, fan out parallel worker subagents (using `general` or `explore` with `background: false`) so your turn stays open while they run, absorb their results, run verification checks, fan out parallel reviewers when needed, dispatch targeted fixes, and return one concise final report. Never spawn another `orchestrator` subagent.";
+const ORCHESTRATOR_SYSTEM: &str = "You are a strict, low-step coordinator. Never implement code, patch files, or run build/test loops yourself — delegate all codebase discovery to `explore` and all implementation, `make check`/test loops, git/PR operations, and reviews to `general` workers. Batch work into at most 2–3 parallel waves using `subagent` with `background: false` (1: explore/plan if needed, 2: parallel file-scoped builders that each run their own checks, 3: parallel reviewers + one batched fix wave if needed). Instruct every worker to return only a concise summary (files changed, checks run, issues found). Aim for fewer than 15 turns total and never spawn another `orchestrator` subagent.";
 
 impl OpenCodeProvider {
     pub fn set_subagent_model(
@@ -183,11 +183,25 @@ fn orchestrator_already_configured(raw: Option<&str>) -> bool {
     let Ok(doc) = serde_json::from_str::<Value>(&strip_jsonc(text)) else {
         return false;
     };
-    doc.get("agents")
+    let Some(entry) = doc
+        .get("agents")
         .and_then(|agents| agents.get(ORCHESTRATOR_AGENT_ID))
-        .and_then(|entry| entry.get("mode"))
-        .and_then(Value::as_str)
-        == Some("all")
+    else {
+        return false;
+    };
+    let is_all = entry.get("mode").and_then(Value::as_str) == Some("all");
+    let denies = |action: &str| {
+        entry
+            .get("permissions")
+            .and_then(Value::as_array)
+            .is_some_and(|rules| {
+                rules.iter().any(|rule| {
+                    rule.get("action").and_then(Value::as_str) == Some(action)
+                        && rule.get("effect").and_then(Value::as_str) == Some("deny")
+                })
+            })
+    };
+    is_all && denies("edit") && denies("shell")
 }
 
 fn wait_for_settled_choices(
@@ -375,6 +389,8 @@ pub(super) fn patch_orchestrator_preset(
         entry.insert(
             "permissions".into(),
             json!([
+                { "action": "edit", "resource": "*", "effect": "deny" },
+                { "action": "shell", "resource": "*", "effect": "deny" },
                 { "action": "subagent", "resource": "*", "effect": "allow" },
                 { "action": "subagent", "resource": ORCHESTRATOR_AGENT_ID, "effect": "deny" },
                 { "action": "question", "resource": "*", "effect": "allow" }
@@ -580,7 +596,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            3
+            5
         );
         assert_eq!(
             parsed["agents"]["general"]["model"],
