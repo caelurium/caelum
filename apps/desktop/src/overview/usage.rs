@@ -373,28 +373,19 @@ pub(super) fn card(s: &Workspace, compact: bool, k: &Kit) -> El {
                     })
                 })
         });
-        return col()
-            .key("overview-card-usage")
-            .w_full()
-            .h_full()
-            .justify_center()
-            .gap(6.0)
-            .child(ui::caption(
-                if loading {
-                    "Checking provider quotas…"
-                } else {
-                    "No provider quotas reported yet."
-                },
-                k,
-            ))
-            .child(ui::caption("Run /usage or refresh to update.", k));
+        return col().key("overview-card-usage").w_full().child(ui::caption(
+            if loading {
+                "Checking provider quotas…"
+            } else {
+                "No provider quotas reported yet."
+            },
+            k,
+        ));
     }
     let any_reset = entries.iter().any(|entry| !entry.reset.is_empty());
     let mut rows = col()
         .key("overview-card-usage")
         .w_full()
-        .h_full()
-        .justify_center()
         .gap(if compact { 4.0 } else { 6.0 });
     for entry in entries {
         let fill = if entry.limited || entry.percent >= 90.0 {
@@ -448,9 +439,10 @@ pub(super) fn card(s: &Workspace, compact: bool, k: &Kit) -> El {
                                     text(&entry.label)
                                         .font(if compact { k.ty.small_medium } else { k.ty.ui })
                                         .color(k.c.text_base)
-                                        .truncate(),
+                                        .truncate()
+                                        .shrink(),
                                 )
-                                .children((!compact && !entry.sublabel.is_empty()).then(|| {
+                                .children((!entry.sublabel.is_empty()).then(|| {
                                     text(&entry.sublabel)
                                         .font(k.ty.small)
                                         .color(k.c.text_faint)
@@ -470,17 +462,17 @@ pub(super) fn card(s: &Workspace, compact: bool, k: &Kit) -> El {
                                     text(&entry.reset).font(k.ty.small).color(k.c.text_faint)
                                 }))
                         }))
-                        .child(
+                        .children((!compact).then(|| {
                             row()
-                                .w(if compact { 24.0 } else { 48.0 })
+                                .w(48.0)
                                 .h(4.0)
                                 .radius(2.0)
                                 .fill(k.alpha(k.c.text_base, 0.12))
                                 .clip_rounded(2.0)
                                 .children((frac > 0.0).then(|| {
                                     el().w_frac(frac).min_w(3.0).h_full().radius(2.0).fill(fill)
-                                })),
-                        )
+                                }))
+                        }))
                         .child(
                             row()
                                 .w(if compact { 26.0 } else { 30.0 })
