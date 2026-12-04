@@ -1,4 +1,66 @@
 use super::*;
+use caelum_core::application::{Command, Event, Provider, Reply, Scope};
+
+fn settings_choices_request(rt: &mut Runtime<Workspace>, expected: &Scope) -> u64 {
+    let app = &mut crate::live::live_mut(&mut rt.state).app;
+    let mut requests = Vec::new();
+    for (id, command) in app.commands() {
+        match command {
+            Command::Choices(scope) => {
+                assert_eq!(&scope, expected);
+                requests.push(id);
+            }
+            Command::Commands(_) => app.apply(Event::Completed(id, Ok(Reply::Commands(vec![])))),
+            _ => {}
+        }
+    }
+    let [id] = requests.as_slice() else {
+        panic!("expected one Choices request for {expected:?}, got {requests:?}");
+    };
+    *id
+}
+
+#[test]
+fn settings_provider_refresh_retries_the_selected_local_or_remote_scope() {
+    for (scene, project, provider) in [
+        (None, "/projects/caelum", Provider::OpenCode),
+        (
+            Some("remote-model-draft"),
+            "boat://checkout/checkout-example",
+            Provider::Codex,
+        ),
+    ] {
+        let mut rt = design_runtime("", (800., 620.));
+        if let Some(scene) = scene {
+            rt.update(|s, _| crate::remote::scene(s, scene));
+            advance(&mut rt, 0.2);
+            let l = crate::live::live(&rt.state);
+            assert_eq!(l.panels.screen, crate::panels::Screen::Remote);
+            assert!(l.app.active_project.is_none());
+        }
+        choose_workspace_action(&mut rt, "Settings…");
+        click(&mut rt, "settings-providers");
+        click(&mut rt, &format!("settings-provider-{}", provider.as_str()));
+        let scope = Scope {
+            project: project.into(),
+            provider,
+        };
+        let first = settings_choices_request(&mut rt, &scope);
+        rt.update(|s, _| {
+            crate::live::live_mut(s).apply(Event::Completed(first, Err("Provider offline".into())))
+        });
+        advance(&mut rt, 0.2);
+        assert!(rt.elements().iter().any(|e| {
+            !e.exiting
+                && e.path.contains("settings-scroll")
+                && e.text.as_deref() == Some("Unavailable")
+        }));
+
+        click(&mut rt, "settings-provider-refresh");
+        let retry = settings_choices_request(&mut rt, &scope);
+        assert_ne!(retry, first);
+    }
+}
 
 #[test]
 fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() {

@@ -319,16 +319,16 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
             Action::Stats,
         ));
     }
-    if active_session.is_some() && provider_available {
-        entries.push(Entry::new(
-            Section::Commands,
+    if crate::models::can_open_composer(l) {
+        entries.push(Entry::cmd(
             "Choose model",
-            "Switch model or reasoning effort for this session",
-            None,
+            "Switch the composer model",
             None,
             "llm reasoning effort variant",
             Action::ChooseModel,
         ));
+    }
+    if active_session.is_some() && provider_available {
         entries.push(Entry::new(
             Section::Commands,
             "Timeline",

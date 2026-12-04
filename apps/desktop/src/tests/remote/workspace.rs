@@ -121,8 +121,7 @@ fn vm_launcher_opens_pi_without_submitting_or_replacing_the_previous_chat() {
         "remote-draft-checkout-example",
         "Keep my old draft",
     );
-    rt.update(|s, _| crate::panels::open_launcher(s));
-    advance(&mut rt, 0.2);
+    click(&mut rt, "nav-worktrees");
     click(&mut rt, "launch-pi-checkout-example");
     let l = live_mut(&mut rt.state);
     assert_eq!(l.panels.screen, Screen::Remote);
@@ -192,23 +191,21 @@ fn new_session_shortcuts_use_codex_on_the_vm_even_with_opencode_selected_for_loc
 
 #[test]
 fn a_vm_launch_from_home_checks_its_chosen_worktree_and_keeps_the_boat_chat_parked_on_mismatch() {
-    let mut rt = design_runtime("", (800., 620.));
+    let mut rt = design_runtime("sidebar-worktrees", (800., 620.));
     let id = "checkout-example";
-    let tree = "/worktrees/selected";
-    rt.update(|s, _| {
-        crate::remote::scene(s, "native-connected");
-        crate::home::open(s);
-        let app = &mut live_mut(s).app;
-        let source = app.remote.saved.checkouts[id].source.project.clone();
-        app.projects.push(caelum_protocol::ProjectInfo {
-            name: "selected".into(),
-            path: tree.into(),
-        });
-        app.project_roots.insert(tree.into(), source);
-        app.home_select_project(tree.into());
-        crate::panels::open_launcher(s);
-    });
+    let tree = "/projects/caelum-native";
+    rt.update(|s, _| crate::remote::scene(s, "native-connected"));
     advance(&mut rt, 0.2);
+    click(&mut rt, "nav-home");
+    click(&mut rt, "nav-worktrees");
+    fill(&mut rt, "launch-search", tree);
+    click(&mut rt, &crate::code_view::source_key(tree, "launch"));
+    assert_eq!(
+        live(&rt.state).app.home.draft.project.as_deref(),
+        Some(tree)
+    );
+    click(&mut rt, "nav-worktrees");
+    fill(&mut rt, "launch-search", "feat/remote-checkout");
     click(&mut rt, "launch-vm-checkout-example");
     assert!(rt.find("remote-setup-composer").is_some());
     let commands = live_mut(&mut rt.state).app.commands();

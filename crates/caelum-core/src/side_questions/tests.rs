@@ -69,6 +69,9 @@ for line in sys.stdin:
         print(json.dumps({"method": "item/agentMessage/delta", "params": {"threadId": "side-thread", "turnId": "t-1", "delta": "world"}}), flush=True)
         print(json.dumps({"method": "item/completed", "params": {"threadId": "side-thread", "turnId": "t-1", "item": {"type": "agentMessage", "text": "Hello world"}}}), flush=True)
         print(json.dumps({"method": "turn/completed", "params": {"threadId": "side-thread", "turnId": "t-1", "turn": {"id": "t-1", "status": "completed"}}}), flush=True)
+        reply = json.loads(sys.stdin.readline())
+        assert reply["id"] == 99
+        assert reply["error"]["code"] == -32601
         break
 "#;
     let (_tx_cancel, until) = watch::channel(());

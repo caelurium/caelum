@@ -9,16 +9,32 @@ use caelum_core::application::{CodexPermissions, Provider, Scope};
 use rune::{El, col, row, text};
 use rune_kit::{ButtonVariant, Kit, SelectAppearance};
 
+fn refresh_choices(s: &mut Workspace, provider: Provider) {
+    if let Some(project) = settings_project(s) {
+        live_mut(s)
+            .app
+            .refresh_choices_for(Scope { project, provider });
+    }
+}
+
 pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let app = &live(s).app;
     let project = settings_project(s);
     let provider = settings_provider(s);
     let available = app.selectable_providers(project.as_deref());
     let destination = project.as_deref().and_then(|p| app.native_checkout(p));
-    let detail = destination.map(|c| format!("Defaults for new sessions on {}", c.title()));
+    let detail = destination.map(|c| {
+        format!(
+            "{} defaults for new sessions on {}. Adjust each session in the composer.",
+            ui::provider_name(provider),
+            c.title()
+        )
+    });
     let mut body = col().w_full().child(heading(
         "Providers",
-        detail.as_deref().unwrap_or("Defaults for new sessions"),
+        detail
+            .as_deref()
+            .unwrap_or("Defaults for new sessions. Adjust each session in the composer."),
         k,
     ));
     if available.len() > 1 {
@@ -43,75 +59,78 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             );
         }
         body = body
-            .child(setting_row("Default provider", "", defaults, k))
+            .child(setting_row(
+                "Default provider",
+                "Start new sessions with",
+                defaults,
+                k,
+            ))
             .child(ui::divider(k));
     }
-    let Some(project) = project else {
-        return body.child(ui::empty(
-            "No project open",
-            "Open a project to configure models and agents.",
-            k,
-        ));
-    };
     let mut tabs = ui::segmented_track(k)
         .role("tablist")
         .label("Provider settings");
     for &p in &available {
-        let scope = Scope {
-            provider: p,
-            project: project.clone(),
-        };
         tabs = tabs.child(
             ui::segment(ui::provider_name(p), p == provider, k)
                 .on_press(move |s: &mut Workspace| {
-                    let l = live_mut(s);
-                    l.panels.settings_provider = p;
-                    l.panels.settings_menu = None;
-                    l.app.refresh_choices_for(scope.clone());
+                    live_mut(s).panels.settings_provider = p;
+                    live_mut(s).panels.settings_menu = None;
+                    refresh_choices(s, p);
                 })
                 .key(format!("settings-provider-{}", p.as_str())),
         );
     }
-    let scope = Scope { provider, project };
+    let Some(project) = &project else {
+        return body.child(tabs.py(10.0)).child(ui::empty(
+            "No project open",
+            "Open a project to discover available models and agents.",
+            k,
+        ));
+    };
+    let scope = Scope {
+        provider,
+        project: project.clone(),
+    };
     let choices = app.choices.get(&scope);
-    let error = app.notices.get(&scope);
-    let mut status = row().center_y().gap(5.0);
-    if error.is_none() {
-        let (label, color) = if choices.is_some() {
-            ("Available", k.c.success.fg)
-        } else {
-            ("Not connected", k.c.text_muted)
-        };
-        status = status
-            .child(
-                rune::el()
-                    .size(6.0, 6.0)
-                    .radius(3.0)
-                    .fill(color)
-                    .a11y_hidden(),
-            )
-            .child(text(label).font(k.ty.small).color(k.c.text_muted));
-    }
-    let refresh_scope = scope.clone();
-    status = status.child(
-        crate::quiet_button(&ui::REFRESH, "Refresh provider status")
-            .on_press(move |s: &mut Workspace| {
-                live_mut(s).app.refresh_choices_for(refresh_scope.clone())
-            })
-            .build(k)
-            .key("settings-provider-refresh"),
-    );
-    let mut panel = col().w_full().pt(12.0).gap(8.0).child(
+    let (status_label, status_color) = if app.notices.contains_key(&scope) {
+        ("Unavailable", k.c.danger.fg)
+    } else if choices.is_some() {
+        ("Available", k.c.success.fg)
+    } else {
+        ("Not connected", k.c.text_muted)
+    };
+    let status_pill = row()
+        .center_y()
+        .gap(5.0)
+        .px(7.0)
+        .py(2.0)
+        .radius(5.0)
+        .fill(k.alpha(status_color, 0.12))
+        .child(
+            rune::el()
+                .size(6.0, 6.0)
+                .radius(3.0)
+                .fill(status_color)
+                .a11y_hidden(),
+        )
+        .child(text(status_label).font(k.ty.small).color(status_color));
+    let mut panel = ui::card(k).gap(8.0).child(
         row()
             .w_full()
-            .center_y()
-            .justify_between()
-            .flex_wrap()
             .gap(8.0)
+            .center_y()
             .child(tabs)
-            .child(status),
+            .child(rune::el().grow(1.0))
+            .child(status_pill)
+            .child(
+                crate::quiet_button(&ui::REFRESH, "Refresh provider status")
+                    .on_press(move |s: &mut Workspace| refresh_choices(s, provider))
+                    .build(k)
+                    .key("settings-provider-refresh"),
+            ),
     );
-    if let Some(error) = error {
+    if let Some(error) = app.notices.get(&scope) {
         panel = panel.child(ui::notice("Connection unavailable", error, k).role("alert"));
     }
     let options = app.provider_options(&scope).cloned().unwrap_or_default();
@@ -364,5 +383,16 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .build(k),
         ),
     );
-    body.child(panel)
+    body.child(
+        col()
+            .w_full()
+            .gap(8.0)
+            .pt(12.0)
+            .child(
+                text("Provider defaults")
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_base),
+            )
+            .child(panel),
+    )
 }

@@ -312,16 +312,10 @@ fn active_native_turns_renew_each_vm_at_its_saved_lifetime() {
 #[test]
 fn remote_provider_settings_use_the_selected_vm_without_mutating_laptop_defaults() {
     let mut rt = design_runtime("", (800., 620.));
-    rt.update(|s, _| {
-        crate::remote::scene(s, "native-connected");
-        let l = live_mut(s);
-        l.panels.screen = crate::panels::Screen::Remote;
-        l.panels.set_overlay(Some(crate::panels::Screen::Settings));
-        l.panels.settings_page = crate::settings::Page::Providers;
-        l.app.active_project = None;
-        l.app.remote.saved.selected = Some("checkout-example".into());
-    });
+    rt.update(|s, _| crate::remote::scene(s, "remote-model-draft"));
     advance(&mut rt, 0.2);
+    choose_workspace_action(&mut rt, "Settings…");
+    click(&mut rt, "settings-providers");
     let preferences = live(&rt.state).app.preferences.clone();
     assert!(rt.find("settings-provider-codex").is_some());
     assert!(rt.find("default-provider-opencode").is_none());
