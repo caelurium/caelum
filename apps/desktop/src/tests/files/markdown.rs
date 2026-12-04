@@ -99,7 +99,7 @@ fn markdown_with_diagrams_renders_by_default_and_keeps_modes_per_file() {
     project_file(
         &mut rt,
         "NOTES.md",
-        "# Notes\n\nPlain Markdown stays source by default.\n",
+        "# Notes\n\nThis is a literal example.\n\n```text\nflowchart LR\n  A-->B\n```\n",
     );
     assert!(!has_key(&rt, &rendered("NOTES.md")));
     click(&mut rt, "file-view-rendered");
@@ -110,6 +110,9 @@ fn markdown_with_diagrams_renders_by_default_and_keeps_modes_per_file() {
     assert!(!has_key(&rt, &rendered("README.md")));
     open_file(&mut rt, "NOTES.md");
     assert!(has_key(&rt, &rendered("NOTES.md")));
+
+    project_file(&mut rt, "MAP.md", "```\nflowchart LR\n  A-->B\n```\n");
+    assert!(has_key(&rt, &rendered("MAP.md")));
 }
 
 #[test]

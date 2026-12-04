@@ -116,7 +116,7 @@ scenes += ("remote-handoff",)
 scenes += ("home", "home-empty", "home-draft", "home-projects")
 scenes += ("approval-rules", "prompt-templates")
 scenes += ("update-downloading", "update-verifying", "update-preparing", "update-cancelling", "update-failed", "update-success")
-scenes += ("mermaid", "mermaid-sequence", "mermaid-fallback", "markdown-preview")
+scenes += ("mermaid", "mermaid-architecture", "mermaid-sequence", "mermaid-fallback", "markdown-preview")
 
 
 class Expect(NamedTuple):
@@ -130,10 +130,17 @@ MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 EXPECTATIONS = {
     "mermaid": Expect(MERMAID),
+    "mermaid-architecture": Expect(MERMAID),
     "mermaid-sequence": Expect(MERMAID),
     "mermaid-fallback": Expect(source=FALLBACK_SOURCE),
     "markdown-preview": Expect(MERMAID),
 }
+# A cold font cache can outlast the first snapshot even with Rune's layout settling.
+READINESS_AT = ("1.6", "3.2", "6.4")
+
+
+class NotReady(ValueError):
+    """The capture succeeded but the expected content was not visible."""
 
 
 def expectation(command):
@@ -167,7 +174,7 @@ def capture_plan(binary, output, only=()):
                 ]
                 if expectation(command):
                     # Diagram rasters finish on the worker, so these need wall time.
-                    command[command.index("--at") + 1] = "1.6"
+                    command[command.index("--at") + 1] = READINESS_AT[0]
                     command += ["--realtime", "--settle"]
                 plan.append((name, command, events))
     return plan
@@ -196,7 +203,7 @@ def check_expectations(tree, expect):
             and visible(element)
             for element in elements
         ):
-            raise ValueError(f"native preview is not settled: no visible {role} {label!r}")
+            raise NotReady(f"native preview is not settled: no visible {role} {label!r}")
     if expect.source and (
         not any(
             element.get("role") == "code" and visible(element)
@@ -204,34 +211,60 @@ def check_expectations(tree, expect):
         )
         or not any(expect.source in (element.get("text") or "") for element in elements)
     ):
-        raise ValueError("native preview is not settled: raw source block is missing")
+        raise NotReady("native preview is not settled: raw source block is missing")
 
 
 def capture_one(item, output, timeout):
     name, command, events = item
     started = time.perf_counter()
-    log = ""
+    logs = []
     error = None
+    expect = expectation(command)
+    schedule = READINESS_AT if expect and expect.roles else (None,)
     try:
-        for suffix in (".png", ".json", ".log", "-input.json"):
+        for suffix in (".log", "-input.json"):
             (output / f"{name}{suffix}").unlink(missing_ok=True)
         if events:
             (output / f"{name}-input.json").write_text(json.dumps(events))
-        result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=timeout)
-        log = result.stdout + result.stderr
-        result.check_returncode()
-        with (output / f"{name}.png").open("rb") as image:
-            if image.read(8) != b"\x89PNG\r\n\x1a\n":
-                raise ValueError("Missing or invalid PNG")
-        check_expectations(
-            json.loads((output / f"{name}.json").read_text()),
-            expectation(command),
-        )
-    except subprocess.TimeoutExpired as failure:
-        log = (failure.stdout or b"").decode(errors="replace") + (failure.stderr or b"").decode(errors="replace")
+        for attempt, at in enumerate(schedule, 1):
+            attempt_command = command.copy()
+            if at is not None:
+                attempt_command[attempt_command.index("--at") + 1] = at
+            # Never let a retry pass on the previous attempt's tree or image.
+            for suffix in (".png", ".json"):
+                (output / f"{name}{suffix}").unlink(missing_ok=True)
+            heading = "" if at is None else f"attempt {attempt}/{len(schedule)} at {at}s\n"
+            try:
+                result = subprocess.run(
+                    attempt_command, cwd=root, capture_output=True, text=True, timeout=timeout
+                )
+            except subprocess.TimeoutExpired as failure:
+                diagnostic = (failure.stdout or b"").decode(errors="replace") + (
+                    failure.stderr or b""
+                ).decode(errors="replace")
+                logs.append(f"{heading}{diagnostic}".rstrip())
+                raise
+            logs.append(f"{heading}{result.stdout}{result.stderr}".rstrip())
+            result.check_returncode()
+            with (output / f"{name}.png").open("rb") as image:
+                if image.read(8) != b"\x89PNG\r\n\x1a\n":
+                    raise ValueError("Missing or invalid PNG")
+            try:
+                check_expectations(
+                    json.loads((output / f"{name}.json").read_text()),
+                    expect,
+                )
+            except NotReady as failure:
+                if attempt == len(schedule):
+                    raise
+                logs[-1] += f"\n{failure}"
+            else:
+                break
+    except subprocess.TimeoutExpired:
         error = f"Capture exceeded {timeout:g}s"
     except (OSError, ValueError, subprocess.CalledProcessError) as failure:
         error = str(failure)
+    log = "\n\n".join(logs)
     (output / f"{name}.log").write_text(log + (f"\n{error}\n" if error else ""))
     return {"name": name, "elapsed_seconds": time.perf_counter() - started, "error": error}
 

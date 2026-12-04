@@ -1,5 +1,5 @@
 use super::*;
-use rune::{Image, ImageCache};
+use rune::ImageCache;
 use rune_kit::Kit;
 use std::{
     sync::{
@@ -24,11 +24,11 @@ fn palette(dark: bool) -> Palette {
     Palette::from_kit(&Kit::neutral(dark))
 }
 
-fn solid(width: u32, height: u32) -> Image {
+fn solid(width: u32, height: u32) -> Rendered {
     let cache = ImageCache::new(Arc::new(|| {}));
     let image = cache.rgba(width, height, vec![255; (width * height * 4) as usize]);
     assert_eq!(image.wait().unwrap(), [width, height]);
-    image
+    Rendered { image, scale: 1.0 }
 }
 
 fn none_images() -> Renderer {
@@ -104,7 +104,7 @@ fn identical_requests_share_one_render_and_one_wake() {
     f.cache.settle();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(
-        f.cache.image_at(source, color, 1).unwrap().size(),
+        f.cache.image_at(source, color, 1).unwrap().image.size(),
         Some([2, 2])
     );
     assert!(f.cache.poll());
@@ -290,7 +290,10 @@ fn a_theme_transition_keeps_the_old_bitmap_until_the_new_palette_is_ready() {
         }
         entered_tx.send(()).unwrap();
         wait(&release_rx);
-        Some(solid(4, 4))
+        Some(Rendered {
+            scale: 2.0,
+            ..solid(4, 4)
+        })
     });
     let f = fixture(renderer, none_plans(), limits(4, 4096, 4));
     let source = "flowchart TD\n  A --> B";
@@ -298,7 +301,7 @@ fn a_theme_transition_keeps_the_old_bitmap_until_the_new_palette_is_ready() {
     assert!(f.cache.image_at(source, dark, 1).is_none());
     f.cache.settle();
     assert_eq!(
-        f.cache.image_at(source, dark, 1).unwrap().size(),
+        f.cache.image_at(source, dark, 1).unwrap().image.size(),
         Some([2, 2])
     );
     assert!(f.cache.poll());
@@ -307,17 +310,17 @@ fn a_theme_transition_keeps_the_old_bitmap_until_the_new_palette_is_ready() {
         .cache
         .image_at(source, light, 2)
         .expect("the old theme stays visible while the new bitmap renders");
-    assert_eq!(fallback.size(), Some([2, 2]));
+    assert_eq!(fallback.image.size(), Some([2, 2]));
+    assert_eq!(fallback.scale, 1.0);
     recv(&entered_rx);
     assert!(!f.cache.poll(), "the transition itself is not a completion");
 
     release_tx.send(()).unwrap();
     f.cache.settle();
     assert!(f.cache.poll());
-    assert_eq!(
-        f.cache.image_at(source, light, 2).unwrap().size(),
-        Some([4, 4])
-    );
+    let ready = f.cache.image_at(source, light, 2).unwrap();
+    assert_eq!(ready.image.size(), Some([4, 4]));
+    assert_eq!(ready.scale, 2.0);
     assert_eq!(f.cache.inner.lock().entries.len(), 2);
 }
 

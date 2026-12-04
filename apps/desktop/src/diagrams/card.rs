@@ -1,6 +1,6 @@
-use super::{Block, Preview, render::RASTER_SCALE};
+use super::{Block, Preview, render::Rendered};
 use crate::{Workspace, live::live_mut, quiet_button, ui};
-use rune::{El, Image, SurfaceFit, col, el, icon, row, text};
+use rune::{El, SurfaceFit, col, el, icon, row, text};
 use rune_kit::{ButtonVariant, Kit, glyphs};
 use std::rc::Rc;
 
@@ -8,10 +8,11 @@ pub(super) fn view(
     k: &Kit,
     block: Block,
     source: &str,
-    image: Image,
+    rendered: Rendered,
     show_source: bool,
     raw: El,
 ) -> El {
+    let Rendered { image, scale } = rendered;
     let source = Rc::<str>::from(source);
     let open = {
         let source = source.clone();
@@ -39,7 +40,7 @@ pub(super) fn view(
             .on_press(open.clone())
             .child(
                 el().w_full()
-                    .max_w(w as f32 / RASTER_SCALE)
+                    .max_w(w as f32 / scale)
                     .max_h(400.0)
                     .aspect_ratio(w as f32 / h as f32)
                     .pixels_fit(image.pixels(), SurfaceFit::Fit)

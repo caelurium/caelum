@@ -6,9 +6,10 @@
 //! process or user-selected files; Mermaid directives are parsed only for layout config, and SVG
 //! image references are refused before rasterization.
 //!
-//! Rasters are [`RASTER_SCALE`] times the logical diagram size, plus [`PADDING`] points of themed
-//! margin on each side. Divide [`rune::Image::size`] by [`RASTER_SCALE`] to recover the logical
-//! size to draw at.
+//! Rasters start at [`RASTER_SCALE`] pixels per logical point, plus [`PADDING`] points of themed
+//! margin on each side. Larger diagrams lower that scale uniformly to fit [`MAX_RASTER_SIDE`] and
+//! [`MAX_RASTER_PIXELS`]. [`Rendered::scale`] records the actual pixels per logical point, so
+//! dividing [`rune::Image::size`] by it recovers the size to draw at.
 
 use std::{
     borrow::Cow,
@@ -40,9 +41,12 @@ const MAX_LAYOUT_ITEMS: usize = 500;
 const MAX_FANOUT: usize = 24;
 const MAX_BLOCKS: usize = 8;
 
+/// Reject absurd layout geometry before scaling. This is a sanity guard, not the render bound:
+/// large but reasonable diagrams lower their raster scale instead of failing.
+const MAX_LOGICAL_SIDE: f32 = 16_384.0;
+
 /// Raster bounds, checked before allocating the pixmap. Four million pixels stays below the
 /// desktop cache's 64 MiB decoded budget once mip levels are included.
-const MAX_LOGICAL_SIDE: f32 = 2_048.0;
 const MAX_RASTER_SIDE: u32 = 4_096;
 const MAX_RASTER_PIXELS: u64 = 4 * 1024 * 1024;
 
@@ -88,6 +92,13 @@ impl Palette {
     }
 }
 
+/// A decoded diagram raster and the scale that maps its pixels to logical points.
+#[derive(Clone)]
+pub(super) struct Rendered {
+    pub(super) image: Image,
+    pub(super) scale: f32,
+}
+
 fn over(top: Color, bottom: Color) -> Color {
     let a = top.a;
     let mix = |top: f32, bottom: f32| top * a + bottom * (1.0 - a);
@@ -102,10 +113,10 @@ fn over(top: Color, bottom: Color) -> Color {
 /// Renders `source` to a fully decoded, theme-matched raster.
 ///
 /// Only flowcharts, sequence, state, class and entity-relationship diagrams are supported.
-/// Returns `None` for other diagram types, malformed or oversized sources, and diagrams whose
-/// raster would exceed the output bounds. Syntax failures are intentionally silent so callers
-/// can keep showing the raw code block.
-pub(super) fn render(source: &str, palette: Palette) -> Option<Image> {
+/// Returns `None` for other diagram types, malformed or oversized sources, and absurd layout
+/// geometry. Syntax failures are intentionally silent so callers can keep showing the raw code
+/// block.
+pub(super) fn render(source: &str, palette: Palette) -> Option<Rendered> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     bounded(source)?;
     let (diagram, _) = mermaid_svg::parse_with_meta(source).ok()?;
@@ -114,10 +125,13 @@ pub(super) fn render(source: &str, palette: Palette) -> Option<Image> {
     }
     let svg = mermaid_svg::render_diagram_with(&diagram, &theme(palette)).ok()?;
     let tree = usvg::Tree::from_str(&svg, &options(palette)).ok()?;
-    let logical = logical_size(&tree)?;
-    let raster = raster_size(logical)?;
+    let raster = raster_size(logical_size(&tree))?;
     let rgba = rasterize(&tree, raster, palette)?;
-    image(raster, rgba)
+    let image = image(raster.size, rgba)?;
+    Some(Rendered {
+        image,
+        scale: raster.scale,
+    })
 }
 
 fn layout_items(diagram: &Diagram) -> Option<usize> {
@@ -221,12 +235,42 @@ fn theme(p: Palette) -> mermaid_svg::Theme {
     }
 }
 
+/// Resolve the generic `sans-serif` family when the platform font database has no default alias.
+/// `fontdb` defaults to Arial, which is absent from many minimal Linux installs.
+const SANS_FALLBACKS: &[&str] = &[
+    "Inter",
+    "Helvetica Neue",
+    "Helvetica",
+    "Arial",
+    "DejaVu Sans",
+    "Liberation Sans",
+    "Noto Sans",
+    "Segoe UI",
+    "SF Pro Text",
+];
+
 fn fonts() -> Arc<usvg::fontdb::Database> {
     static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
     FONTS
         .get_or_init(|| {
             let mut fonts = usvg::fontdb::Database::new();
             fonts.load_system_fonts();
+            if fonts
+                .query(&usvg::fontdb::Query {
+                    families: &[usvg::fontdb::Family::SansSerif],
+                    ..Default::default()
+                })
+                .is_none()
+                && let Some(family) = SANS_FALLBACKS.iter().find_map(|candidate| {
+                    fonts
+                        .faces()
+                        .flat_map(|face| &face.families)
+                        .find(|(family, _)| family.eq_ignore_ascii_case(candidate))
+                        .map(|(family, _)| family.clone())
+                })
+            {
+                fonts.set_sans_serif_family(family);
+            }
             Arc::new(fonts)
         })
         .clone()
@@ -245,41 +289,50 @@ fn options(palette: Palette) -> usvg::Options<'static> {
     }
 }
 
-fn logical_size(tree: &usvg::Tree) -> Option<[f32; 2]> {
+fn logical_size(tree: &usvg::Tree) -> [f32; 2] {
     let size = tree.size();
-    let logical = [
-        (size.width() + PADDING * 2.0).ceil(),
-        (size.height() + PADDING * 2.0).ceil(),
-    ];
-    (logical[0].is_finite()
-        && logical[1].is_finite()
-        && logical[0] >= 1.0
-        && logical[1] >= 1.0
-        && logical[0] <= MAX_LOGICAL_SIDE
-        && logical[1] <= MAX_LOGICAL_SIDE)
-        .then_some(logical)
+    [size.width(), size.height()].map(|side| (side + PADDING * 2.0).ceil())
 }
 
-fn raster_size(logical: [f32; 2]) -> Option<(u32, u32)> {
-    let width = (logical[0] * RASTER_SCALE).round() as u32;
-    let height = (logical[1] * RASTER_SCALE).round() as u32;
-    if width == 0
-        || height == 0
-        || width > MAX_RASTER_SIDE
-        || height > MAX_RASTER_SIDE
-        || u64::from(width) * u64::from(height) > MAX_RASTER_PIXELS
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Raster {
+    size: (u32, u32),
+    scale: f32,
+}
+
+fn raster_size(logical: [f32; 2]) -> Option<Raster> {
+    if !logical
+        .iter()
+        .all(|side| (1.0..=MAX_LOGICAL_SIDE).contains(side))
     {
         return None;
     }
-    Some((width, height))
+    let [width, height] = logical.map(f64::from);
+    let ideal = f64::from(RASTER_SCALE)
+        .min(f64::from(MAX_RASTER_SIDE) / width.max(height))
+        .min((MAX_RASTER_PIXELS as f64 / (width * height)).sqrt());
+    // Fit the transform inside an integer pixel budget, including when f32 rounds upwards.
+    let [max_w, max_h] = [width, height].map(|side| (side * ideal).floor().max(1.0));
+    let target = (max_w / width).min(max_h / height);
+    let mut scale = target as f32;
+    if f64::from(scale) > target {
+        scale = scale.next_down();
+    }
+    let [w, h] = [width, height].map(|side| (side * f64::from(scale)).ceil() as u32);
+    (w.max(h) <= MAX_RASTER_SIDE && u64::from(w) * u64::from(h) <= MAX_RASTER_PIXELS).then_some(
+        Raster {
+            size: (w, h),
+            scale,
+        },
+    )
 }
 
-fn rasterize(tree: &usvg::Tree, raster: (u32, u32), palette: Palette) -> Option<Vec<u8>> {
-    let mut pixmap = tiny_skia::Pixmap::new(raster.0, raster.1)?;
+fn rasterize(tree: &usvg::Tree, raster: Raster, palette: Palette) -> Option<Vec<u8>> {
+    let mut pixmap = tiny_skia::Pixmap::new(raster.size.0, raster.size.1)?;
     let [r, g, b, a] = palette.surface.to_be_bytes();
     pixmap.fill(tiny_skia::Color::from_rgba8(r, g, b, a));
-    let transform = tiny_skia::Transform::from_scale(RASTER_SCALE, RASTER_SCALE)
-        .post_translate(PADDING * RASTER_SCALE, PADDING * RASTER_SCALE);
+    let transform = tiny_skia::Transform::from_scale(raster.scale, raster.scale)
+        .post_translate(PADDING * raster.scale, PADDING * raster.scale);
     resvg::render(tree, transform, &mut pixmap.as_mut());
     Some(pixmap.take())
 }

@@ -107,7 +107,7 @@ pub(crate) fn markdown(
     let palette = Palette::from_kit(k);
     Markdown::new(plan.prepare(source)).code_frame(move |raw, frame| {
         if frame.open
-            || frame.language != Some(fences::FRAME_LANGUAGE)
+            || !matches!(frame.language, None | Some(fences::FRAME_LANGUAGE))
             || !plan.contains(frame.index)
         {
             return raw;
@@ -135,7 +135,7 @@ impl Preview {
     }
 
     pub(crate) fn view(&self, s: &Workspace, k: &Kit) -> El {
-        if let Some(image) = live(s)
+        if let Some(rendered) = live(s)
             .diagrams
             .cache
             .image(&self.source, Palette::from_kit(k))
@@ -143,9 +143,9 @@ impl Preview {
             media::image_view(
                 k,
                 "Mermaid diagram",
-                &image,
+                &rendered.image,
                 &self.viewport,
-                render::RASTER_SCALE,
+                rendered.scale,
             )
         } else {
             crate::ui::skeleton("Rendering diagram", 3, k)

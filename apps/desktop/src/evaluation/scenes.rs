@@ -192,6 +192,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("mermaid", |s| {
         super::mermaid::scene(s, "mermaid");
     }),
+    ("mermaid-architecture", |s| {
+        super::mermaid::scene(s, "mermaid-architecture");
+    }),
     ("mermaid-sequence", |s| {
         super::mermaid::scene(s, "mermaid-sequence");
     }),

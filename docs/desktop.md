@@ -230,9 +230,13 @@ last prompt; Shift+Tab cycles available OpenCode agents. The context meter shows
 reported token usage and model capacity when available.
 
 Use a `mermaid` fenced code block to show a diagram in a conversation or a
-Markdown file preview. Flowcharts, sequence, state, class and entity-relationship
-diagrams render locally in the current theme. Open fences and malformed,
-unsupported or oversized definitions stay readable as code. Use **Source** to inspect the definition,
+Markdown file preview. An unlabelled fence can also start with a diagram
+declaration such as `flowchart LR`. Fences labelled as another language stay
+code. Flowcharts, sequence, state, class and entity-relationship diagrams render
+locally in the current theme. Wide or tall diagrams scale to fit the image
+budget; **Actual size** in the expanded viewer uses the original layout size.
+Open fences and malformed, unsupported or overly complex definitions stay
+readable as code. Use **Source** to inspect the definition,
 the copy buttons to copy text or an image, or click the diagram to zoom and pan.
 For an opt-in `/diagram` shortcut, save “Draw $ARGUMENTS in a fenced Mermaid
 code block, not ASCII art.” in `.caelum/commands/diagram.md` (see

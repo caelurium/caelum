@@ -1,8 +1,8 @@
 //! One bounded worker and shared memory budget for fence detection and diagram rendering.
 
 use super::fences::{Plan, plan};
-use super::render::{Palette, render};
-use rune::{Image, Waker};
+use super::render::{Palette, Rendered, render};
+use rune::Waker;
 use std::{
     collections::HashMap,
     hash::{Hash, Hasher},
@@ -21,7 +21,7 @@ const MAX_DIAGRAM_INPUT_BYTES: usize = 64 * 1024;
 const MAX_JOBS: usize = 16;
 const ENTRY_OVERHEAD: usize = 128;
 
-type Renderer = Arc<dyn Fn(&str, Palette) -> Option<Image> + Send + Sync>;
+type Renderer = Arc<dyn Fn(&str, Palette) -> Option<Rendered> + Send + Sync>;
 type Planner = Arc<dyn Fn(&str) -> Option<Plan> + Send + Sync>;
 
 #[derive(Clone, Copy)]
@@ -84,14 +84,14 @@ impl Key {
 
 #[derive(Clone)]
 enum Ready {
-    Image(Image),
+    Image(Rendered),
     Plan(Plan),
 }
 
 impl Ready {
     fn bytes(&self) -> usize {
         match self {
-            Self::Image(image) => image.size().map_or(0, decoded_bytes),
+            Self::Image(rendered) => rendered.image.size().map_or(0, decoded_bytes),
             Self::Plan(plan) => plan.bytes(),
         }
     }
@@ -397,7 +397,7 @@ impl State {
             .map(|(entry_key, _)| *entry_key)
     }
 
-    fn palette_fallback(&mut self, key: Key, source: &str, now: u64) -> Option<Image> {
+    fn palette_fallback(&mut self, key: Key, source: &str, now: u64) -> Option<Rendered> {
         let fallback = self.other_palette(key, source)?;
         self.touch(fallback, now);
         match self.entries.get(&fallback).map(|entry| &entry.value) {
@@ -467,7 +467,7 @@ impl Cache {
         Self { inner }
     }
 
-    pub(super) fn image(&self, source: &str, palette: Palette) -> Option<Image> {
+    pub(super) fn image(&self, source: &str, palette: Palette) -> Option<Rendered> {
         self.image_at(source, palette, rune::commit_generation())
     }
 
@@ -479,7 +479,7 @@ impl Cache {
         self.inner.changed.swap(false, Ordering::AcqRel)
     }
 
-    fn image_at(&self, source: &str, palette: Palette, now: u64) -> Option<Image> {
+    fn image_at(&self, source: &str, palette: Palette, now: u64) -> Option<Rendered> {
         if source.len() > self.inner.limits.image_input || source.trim().is_empty() {
             return None;
         }

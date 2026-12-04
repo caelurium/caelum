@@ -1,4 +1,5 @@
 use super::*;
+use caelum_core::application::Provider;
 use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},
@@ -9,6 +10,25 @@ fn diagram_count(rt: &Runtime<Workspace>) -> usize {
         .iter()
         .filter(|e| !e.exiting && e.role == "img" && e.label.as_deref() == Some("Mermaid diagram"))
         .count()
+}
+
+fn diagram_runtime() -> (Runtime<Workspace>, mpsc::Receiver<()>) {
+    let mut rt = live_runtime();
+    let (send, done) = mpsc::channel();
+    rt.update(|s, _| {
+        s.live.as_mut().unwrap().diagrams = crate::diagrams::State::new(Arc::new(move || {
+            let _ = send.send(());
+        }));
+    });
+    (rt, done)
+}
+
+fn canvas_image(rt: &Runtime<Workspace>) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.role == "img" && e.path.contains("image-canvas"))
+        .expect("expanded diagram")
+        .rect
 }
 
 fn wait_for_diagrams(rt: &mut Runtime<Workspace>, done: &mpsc::Receiver<()>, count: usize) {
@@ -39,19 +59,64 @@ fn press(rt: &mut Runtime<Workspace>, label: &str) {
 }
 
 #[test]
-fn transcript_diagram_can_show_source_copy_either_form_and_zoom() {
-    use caelum_core::application::Provider;
-    let mut rt = live_runtime();
+fn unlabelled_architecture_flowchart_renders_with_bounded_pixels_and_actual_size_zoom() {
+    let tagged = include_str!("../../preview/fixtures/architecture.md");
+    let markdown = tagged.replacen("```mermaid", "```", 1);
+    let (_, source) = tagged.split_once("```mermaid\n").unwrap();
+    let (source, _) = source.rsplit_once("\n```").unwrap();
+    let (mut rt, done) = diagram_runtime();
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
-    let (send, done) = mpsc::channel();
+    rt.update(|s, _| {
+        let prompt = serde_json::json!({
+            "id": "question", "type": "user", "text": "Show me Caelum's architecture.",
+        });
+        let reply = serde_json::json!({
+            "id": "architecture", "type": "assistant", "finish": "stop",
+            "content": [{"type": "text", "text": markdown}],
+        });
+        let session = &mut s.live.as_mut().unwrap().app.sessions[0];
+        session.scope.provider = Provider::OpenCode;
+        session
+            .conversation
+            .history(Provider::OpenCode, &[prompt, reply], false);
+    });
+    wait_for_diagrams(&mut rt, &done, 1);
+    let card = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.role == "figure" && e.label.as_deref() == Some("Mermaid"))
+        .unwrap()
+        .key
+        .unwrap();
+    reveal(&mut rt, &card);
+    advance(&mut rt, 0.8);
+    press(&mut rt, "Copy diagram source");
+    assert_eq!(
+        clipboard.text().as_deref().map(String::as_str),
+        Some(source)
+    );
+    press(&mut rt, "Copy diagram image");
+    let (w, h) = clipboard.content().unwrap().image().unwrap().size();
+    assert!(w.max(h) <= 4096 && u64::from(w) * u64::from(h) <= 4 * 1024 * 1024);
+    press(&mut rt, "Expand diagram");
+    press(&mut rt, "Actual size");
+    advance(&mut rt, 0.5);
+    let width = canvas_image(&rt)[2];
+    assert!(
+        width > w as f32 / 2.0 + 1.0,
+        "Actual size used a fixed 2× raster scale: {width} points for {w} pixels"
+    );
+}
+
+#[test]
+fn transcript_diagram_can_show_source_copy_either_form_and_zoom() {
+    let (mut rt, done) = diagram_runtime();
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
     let source = "flowchart LR\n  A[Draft] --> B[Ready]";
     rt.update(|s, _| {
-        let live = s.live.as_mut().unwrap();
-        live.diagrams = crate::diagrams::State::new(Arc::new(move || {
-            let _ = send.send(());
-        }));
-        let conversation = &mut live.app.sessions[0].conversation;
+        let conversation = &mut s.live.as_mut().unwrap().app.sessions[0].conversation;
         conversation.history(
             Provider::OpenCode,
             &[serde_json::json!({
@@ -104,13 +169,6 @@ fn transcript_diagram_can_show_source_copy_either_form_and_zoom() {
         Some(crate::panels::Screen::Diagram)
     );
     assert!(rt.find("image-canvas").is_some());
-    let canvas_image = |rt: &Runtime<Workspace>| {
-        rt.elements()
-            .into_iter()
-            .find(|e| !e.exiting && e.role == "img" && e.path.contains("image-canvas"))
-            .unwrap()
-            .rect
-    };
     let fitted = canvas_image(&rt)[2];
     press(&mut rt, "Zoom in");
     assert!(canvas_image(&rt)[2] > fitted + 1.0);

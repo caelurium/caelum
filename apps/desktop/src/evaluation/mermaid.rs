@@ -86,6 +86,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
     }
     let body = match name {
         "mermaid" => FLOWCHART,
+        "mermaid-architecture" => include_str!("../../preview/fixtures/architecture.md"),
         "mermaid-sequence" => SEQUENCE,
         "mermaid-fallback" => FALLBACK,
         _ => return false,
@@ -93,6 +94,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
     let live = state.live.as_mut().unwrap();
     let session = &mut live.app.sessions[0];
     session.title = match name {
+        "mermaid-architecture" => "Workspace architecture",
         "mermaid-sequence" => "Sequence diagram",
         "mermaid-fallback" => "Malformed diagram",
         _ => "Render native diagrams",
@@ -101,10 +103,15 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
     session.scope.provider = Provider::OpenCode;
     session.remote_id = Some(format!("ses-{name}"));
     session.conversation = Default::default();
+    let prompt = if name == "mermaid-architecture" {
+        "Show me Caelum's architecture."
+    } else {
+        "Keep each session's draft and reading position independent while replies stream."
+    };
     session.conversation.history(
         Provider::OpenCode,
         &[
-            json!({"id":"prompt","type":"user","text":"Keep each session's draft and reading position independent while replies stream."}),
+            json!({"id":"prompt","type":"user","text":prompt}),
             json!({"id":"answer","type":"assistant","content":[{"id":"text","type":"text","text":body}],"finish":"stop"}),
         ],
         false,
