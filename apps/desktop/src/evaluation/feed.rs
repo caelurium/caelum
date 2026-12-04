@@ -2,6 +2,8 @@ use crate::{Workspace, live::Live};
 use caelum_core::application::{Provider, Scope, SessionScope};
 use serde_json::json;
 
+mod machines;
+
 const NOW: u64 = 1_800_000_000_000;
 
 pub(super) fn worktree_sessions(l: &mut Live) {
@@ -219,6 +221,7 @@ fn overview(l: &mut Live) {
         });
     }
     l.app.services.host = Some(host);
+    machines::seed(l);
     if let Some(checkout) = l.app.services.checkouts.get_mut("/projects/rune") {
         checkout.usage.insert(
             Provider::Antigravity,
