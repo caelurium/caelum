@@ -405,6 +405,42 @@ fn prune_report_survives_an_intervening_refresh() {
 }
 
 #[test]
+fn weekly_cleanup_starts_before_worktree_listings_are_loaded() {
+    let mut app = Workspace::default();
+    app.projects.push(ProjectInfo {
+        path: "/main".into(),
+        name: "Main".into(),
+    });
+    app.project_roots.insert("/linked".into(), "/main".into());
+    app.managed_worktrees.insert("/linked".into());
+    app.set_weekly_worktree_cleanup(true);
+    let now = 10 * WEEK_MS;
+    app.preferences.worktree_cleanup_last_run_ms = Some(now - WEEK_MS - 1);
+
+    let (changed, next) = app.poll_worktree_cleanup(now);
+    assert!(changed);
+    assert_eq!(next, Some(now));
+    let (changed, next) = app.poll_worktree_cleanup(now);
+    assert!(changed);
+    assert_eq!(next, Some(now + 60_000));
+    assert_eq!(
+        app.preferences.worktree_cleanup_last_run_ms,
+        Some(now - WEEK_MS - 1)
+    );
+    let (_, task) = find_task(&mut app, |task| {
+        matches!(task, Task::WorktreeLifecycle { .. })
+    })
+    .expect("cleanup refreshes eligibility before the first listing loads");
+    let Task::WorktreeLifecycle { managed, .. } = task else {
+        unreachable!()
+    };
+    assert_eq!(
+        managed,
+        std::collections::BTreeSet::from(["/linked".into()])
+    );
+}
+
+#[test]
 fn worktree_cleanup_settings_are_clamped_and_persisted() {
     let mut app = Workspace::default();
     assert_eq!(app.worktree_idle_days(), DEFAULT_WORKTREE_IDLE_DAYS);

@@ -363,7 +363,10 @@ impl Workspace {
             .collect();
         for project in self.project_groups() {
             if self.worktree_lifecycle.projects.contains_key(&project)
-                || self.managed_worktrees(&project).next().is_some()
+                || self
+                    .managed_worktrees
+                    .iter()
+                    .any(|path| self.group_path(path) == project)
             {
                 projects.insert(project);
             }
