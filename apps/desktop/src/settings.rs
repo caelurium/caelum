@@ -9,7 +9,7 @@ use crate::{
 };
 use crate::{select::Select, ui::Button};
 use caelum_core::{
-    application::{Provider, Scope, Task},
+    application::{Provider, Task},
     updates,
 };
 use rune::{El, FileDialogOptions, ScrollSpec, TextStyle, col, icon, row, text};
@@ -57,50 +57,6 @@ pub(crate) fn provider_project(l: &crate::live::Live) -> Option<String> {
     })
 }
 
-pub fn height(s: &Workspace) -> f32 {
-    let l = live(s);
-    let height = match l.panels.settings_page {
-        Page::Appearance => 540.0,
-        Page::Providers => {
-            360.0
-                + if settings_provider(s) == Provider::OpenCode {
-                    56.0
-                } else {
-                    0.0
-                }
-                + if settings_project(s).as_ref().is_some_and(|project| {
-                    l.app.notices.contains_key(&Scope {
-                        project: project.clone(),
-                        provider: settings_provider(s),
-                    })
-                }) {
-                    80.0
-                } else {
-                    0.0
-                }
-        }
-        Page::Worktrees => 236.0,
-        Page::Remote => 400.0,
-        Page::Notifications => 316.0,
-        Page::About => {
-            if matches!(
-                l.app.services.updater.phase,
-                caelum_core::updates::Phase::Idle | caelum_core::updates::Phase::Updated(_)
-            ) {
-                360.0
-            } else {
-                440.0
-            }
-        }
-    };
-    height
-        + if l.app.persistence_error().is_some() {
-            64.0
-        } else {
-            0.0
-        }
-}
-
 pub(crate) fn heading(title: &str, detail: &str, k: &Kit) -> El {
     ui::section(title, detail, k).pb(8.0)
 }
@@ -108,7 +64,7 @@ pub(crate) fn heading(title: &str, detail: &str, k: &Kit) -> El {
 pub(crate) fn setting_row(title: &str, detail: &str, control: El, k: &Kit) -> El {
     let mut label = col()
         .grow(1.0)
-        .min_w(0.0)
+        .min_w(128.0)
         .gap(3.0)
         .child(text(title).font(k.ty.ui_medium).color(k.c.text_base).wrap());
     if !detail.is_empty() {
@@ -118,19 +74,19 @@ pub(crate) fn setting_row(title: &str, detail: &str, control: El, k: &Kit) -> El
         .w_full()
         .min_h(54.0)
         .py(10.0)
-        .gap(16.0)
+        .flex_wrap()
+        .gaps(6.0, 16.0)
         .center_y()
         .child(label)
-        .child(control.w(232.0))
+        .child(control.min_w(232.0))
 }
 
 pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let page = live(s).panels.settings_page;
     let mut nav = col()
-        .w(146.0)
-        .h_full()
+        .w_frac(0.23)
+        .max_w(154.0)
         .gap(4.0)
-        .pr(8.0)
         .role("tablist")
         .label("Settings sections")
         .focus_group()
@@ -162,17 +118,22 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                     } else {
                         k.c.icon_muted
                     }))
-                    .child(text(name).font(k.ty.ui_medium).color(if page == target {
-                        k.c.text_base
-                    } else {
-                        k.c.text_muted
-                    })),
+                    .child(
+                        text(name)
+                            .font(k.ty.ui_medium)
+                            .color(if page == target {
+                                k.c.text_base
+                            } else {
+                                k.c.text_muted
+                            })
+                            .truncate(),
+                    ),
             )
             .role("tab")
             .label(name)
             .focusable(true)
             .focus_selected(page == target)
-            .focus_ring(1.0, 0.0, k.c.border_focus)
+            .focus_ring(1.5, 0.0, k.c.border_focus)
             .on_press_tx(move |s: &mut Workspace, tx| {
                 let p = &mut live_mut(s).panels;
                 p.settings_page = target;
@@ -197,26 +158,32 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     };
     let mut content = col().w_full().gap(12.0).pr(6.0).child(body);
     if let Some(error) = live(s).app.persistence_error() {
-        content = content
-            .child(ui::caption(error, k).color(k.c.danger.fg))
-            .child(
-                Button::new("Retry save")
-                    .on_press(|s: &mut Workspace| live_mut(s).app.retry_save())
-                    .build(k),
-            );
+        content = content.child(
+            ui::notice("Couldn’t save settings", error, k)
+                .key("settings-save-error")
+                .role("alert")
+                .child(
+                    Button::new("Retry save")
+                        .on_press(|s: &mut Workspace| live_mut(s).app.retry_save())
+                        .build(k)
+                        .key("retry-settings-save")
+                        .self_start(),
+                ),
+        );
     }
     row()
         .w_full()
-        .h_full()
+        .shrink()
         .min_h(0.0)
         .gap(16.0)
         .child(nav)
-        .child(rune::el().w(1.0).h_full().fill(k.c.border_muted))
+        .child(rune::el().w(1.0).self_stretch().fill(k.c.border_muted))
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .h_full()
+                .min_h(0.0)
+                .self_stretch()
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
@@ -288,6 +255,7 @@ fn worktrees(s: &Workspace, k: &Kit) -> El {
         .child(
             row()
                 .w_full()
+                .flex_wrap()
                 .gap(8.0)
                 .center_y()
                 .child(
@@ -360,6 +328,7 @@ fn notifications(s: &Workspace, k: &Kit) -> El {
                 k,
             )
             .help(detail)
+            .grow(1.0)
             .on_press(move |s: &mut Workspace| {
                 let p = &mut live_mut(s).app.preferences;
                 p.notification_mode = mode.into();

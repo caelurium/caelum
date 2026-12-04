@@ -649,7 +649,7 @@ pub fn section(title: &str, description: &str, k: &Kit) -> El {
                 .color(k.c.text_base)
                 .wrap(),
         )
-        .child(caption(description, k))
+        .children((!description.is_empty()).then(|| caption(description, k)))
 }
 
 pub fn session_row(title: &str, subtitle: &str, selected: bool, k: &Kit) -> SidebarRow {
