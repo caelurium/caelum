@@ -57,10 +57,9 @@ async fn live_boat_runner_provision_and_reopen() -> Result<(), String> {
             return Err("Runner did not reject the corrupt release archive.".into());
         }
         assert_eq!(files.read(&existing[..]).await.unwrap(), b"previous");
-        let data = format!("{base}/.local/share");
-        prepare_at(access, &base, &state, &data).await?;
+        prepare_at(access, &base, &state).await?;
         let first = files.read(&reg[..]).await.map_err(|e| e.to_string())?;
-        prepare_at(access, &base, &state, &data).await?;
+        prepare_at(access, &base, &state).await?;
         let second = files.read(&reg[..]).await.map_err(|e| e.to_string())?;
         if first != second {
             return Err("Runner registration changed on reopen.".into());

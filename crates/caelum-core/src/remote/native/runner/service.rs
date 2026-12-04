@@ -65,8 +65,8 @@ impl<'a> Service<'a> {
         })
     }
 
-    pub(super) async fn ready(&self) -> Result<bool, String> {
-        self.endpoint().await.map(|v| v.is_some()).map_err(|e| {
+    pub(super) async fn verified_endpoint(&self) -> Result<Option<(u16, String)>, String> {
+        self.endpoint().await.map_err(|e| {
             format!("{e} Stop or repair the registered service on the VM before retrying.")
         })
     }
