@@ -218,10 +218,6 @@ impl Conversation {
                 let id = format!("opencode-tool-{id}");
                 let complete = method.ends_with("success") || method.ends_with("failed");
                 let existing = self.entries.iter().rposition(|entry| entry.id == id);
-                let was_complete = existing.is_some_and(|index| self.entries[index].complete());
-                if was_complete && !complete {
-                    return;
-                }
                 let status = if method.ends_with("failed") {
                     "failed"
                 } else if complete {
@@ -269,40 +265,48 @@ impl Conversation {
                     subagents::tool(entry);
                 };
 
-                let is_subagent = match existing {
-                    Some(index) if !was_complete => {
-                        let entry = &mut self.entries[index];
-                        apply_update(entry);
-                        entry.name == "subagent"
-                            || entry.metadata["source"] == "subagent"
-                            || entry.metadata["subagentReport"].is_string()
-                            || crate::application::subagents::child_id(entry).is_some()
-                    }
-                    Some(index) => {
-                        let mut entry = self.entries[index].clone();
-                        apply_update(&mut entry);
-                        if !entry.complete() {
+                let index = match existing {
+                    Some(index)
+                        if self.entries[index].complete()
+                            || self.entries[index].metadata["subagentReport"].is_string() =>
+                    {
+                        let current = &self.entries[index];
+                        let joined_report = current.metadata["subagentReport"].is_string();
+                        if joined_report && current.complete() {
                             return;
                         }
-                        let is_subagent = entry.name == "subagent"
-                            || entry.metadata["source"] == "subagent"
-                            || entry.metadata["subagentReport"].is_string()
-                            || crate::application::subagents::child_id(&entry).is_some();
-                        self.entries[index] = entry;
-                        is_subagent
+                        let late_launch = current.settled_by_parent()
+                            && (current.name.is_empty() || current.name == "subagent")
+                            && matches!(method, "session.tool.progress" | "session.tool.success")
+                            && data["metadata"]["status"] == "running";
+                        if !complete && !late_launch {
+                            return;
+                        }
+                        let mut updated = current.clone();
+                        if joined_report {
+                            subagents::clear_report(&mut updated);
+                        }
+                        apply_update(&mut updated);
+                        if !(updated.complete() || late_launch && updated.background()) {
+                            return;
+                        }
+                        self.entries[index] = updated;
+                        index
+                    }
+                    Some(index) => {
+                        apply_update(&mut self.entries[index]);
+                        index
                     }
                     None => {
                         let mut entry = Entry::new(id, EntryKind::Tool, String::new(), false);
                         apply_update(&mut entry);
-                        let is_subagent = entry.name == "subagent"
-                            || entry.metadata["source"] == "subagent"
-                            || entry.metadata["subagentReport"].is_string()
-                            || crate::application::subagents::child_id(&entry).is_some();
                         self.entries.push(entry);
-                        is_subagent
+                        self.entries.len() - 1
                     }
                 };
-                if !complete {
+                let entry = &self.entries[index];
+                let is_subagent = super::reconciliation::subagent_relevant(entry);
+                if !complete && !entry.background() {
                     self.set_working(true);
                 }
                 if is_subagent {

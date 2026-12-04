@@ -1,17 +1,21 @@
 mod branches;
+mod lifecycle;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Component, Path, PathBuf},
     process::{Command, Output},
     sync::{
         atomic::{AtomicU64, Ordering},
-        mpsc, OnceLock,
+        mpsc, Arc, OnceLock,
     },
 };
 
-use caelum_protocol::{GitWorktree, GitWorktrees, ProjectInfo};
+use caelum_protocol::{
+    GitWorktree, GitWorktrees, ProjectInfo, WorktreeActivity, WorktreeLifecycle,
+    WorktreeLifecycleSnapshot, WorktreePruneReport,
+};
 use thiserror::Error;
 
 use crate::{
@@ -31,11 +35,29 @@ pub struct WorktreeClient {
 #[derive(Clone)]
 struct WorktreePaths {
     home: PathBuf,
+    #[cfg(test)]
+    github: Option<PathBuf>,
 }
 
 impl WorktreeClient {
     pub fn new(home: PathBuf) -> Self {
-        let paths = WorktreePaths { home };
+        let paths = WorktreePaths {
+            home,
+            #[cfg(test)]
+            github: None,
+        };
+        Self {
+            operations: BlockingActor::spawn("caelum-worktrees", paths.clone()),
+            paths,
+        }
+    }
+
+    #[cfg(test)]
+    fn with_github(home: PathBuf, github: PathBuf) -> Self {
+        let paths = WorktreePaths {
+            home,
+            github: Some(github),
+        };
         Self {
             operations: BlockingActor::spawn("caelum-worktrees", paths.clone()),
             paths,
@@ -99,6 +121,43 @@ impl WorktreeClient {
         let (worktree, name) = (worktree_path.to_owned(), name.to_owned());
         self.operations
             .call(move |paths| paths.rename(project, &worktree, &name))
+            .ok_or(WorktreeError::WorkerStopped)?
+    }
+
+    /// Classify Caelum-managed worktrees for merged/closed PR badges, idle
+    /// cleanup and the safety guards shown before a batch prune.
+    pub fn inspect_lifecycle(
+        &self,
+        project: &str,
+        managed: &BTreeSet<String>,
+        idle_days: u32,
+        activity: &BTreeMap<String, WorktreeActivity>,
+    ) -> Result<WorktreeLifecycleSnapshot, WorktreeError> {
+        let project = project.to_owned();
+        let managed = managed.clone();
+        let activity = activity.clone();
+        self.operations
+            .call(move |paths| lifecycle::inspect(paths, &project, &managed, idle_days, &activity))
+            .ok_or(WorktreeError::WorkerStopped)?
+    }
+
+    /// Remove only targets that still match their merged PR, exact branch and
+    /// HEAD, a clean checkout and an idle live agent state. Branches are kept.
+    pub fn prune_merged(
+        &self,
+        project: &str,
+        managed: &BTreeSet<String>,
+        targets: &[WorktreeLifecycle],
+        automatic: bool,
+        busy: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    ) -> Result<WorktreePruneReport, WorktreeError> {
+        let project = project.to_owned();
+        let managed = managed.clone();
+        let targets = targets.to_vec();
+        self.operations
+            .call(move |paths| {
+                lifecycle::prune(paths, &project, &managed, &targets, automatic, &busy)
+            })
             .ok_or(WorktreeError::WorkerStopped)?
     }
 }
@@ -308,6 +367,34 @@ impl WorktreePaths {
         }
         write_labels(&common, &labels)?;
         Ok(entry)
+    }
+
+    fn pull_request_states(
+        &self,
+        project: &Path,
+        branch: &str,
+    ) -> Result<Vec<crate::github::WorktreePullRequest>, crate::github::GitHubError> {
+        #[cfg(test)]
+        if let Some(github) = &self.github {
+            return crate::github::pull_request_states_with_executable(github, project, branch);
+        }
+        crate::github::pull_request_states(project, branch)
+    }
+
+    fn verify_merged_pull_request(
+        &self,
+        project: &Path,
+        number: u64,
+        branch: &str,
+        head_oid: &str,
+    ) -> Result<(), crate::github::GitHubError> {
+        #[cfg(test)]
+        if let Some(github) = &self.github {
+            return crate::github::verify_merged_pull_request_with_executable(
+                github, project, number, branch, head_oid,
+            );
+        }
+        crate::github::verify_merged_pull_request(project, number, branch, head_oid)
     }
 
     fn base_directory(&self, value: &str) -> Result<PathBuf, WorktreeError> {
@@ -644,8 +731,59 @@ pub enum WorktreeError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use caelum_protocol::{WorktreeActivity, WorktreeLifecycle, WorktreeLifecycleFlag};
+    use serde_json::{json, Value};
+    use std::{
+        sync::{
+            atomic::{AtomicU64, Ordering},
+            Arc,
+        },
+        time::{SystemTime, UNIX_EPOCH},
+    };
     static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    fn pull_request(number: u64, state: &str, branch: &str, head_oid: &str, fork: bool) -> Value {
+        json!({
+            "number": number,
+            "state": state,
+            "headRefName": branch,
+            "headRefOid": head_oid,
+            "isCrossRepository": fork
+        })
+    }
+
+    fn revision(path: &Path) -> String {
+        text(&checked(path, &["rev-parse", "HEAD"]).unwrap())
+    }
+
+    fn commit(path: &Path, message: &str) {
+        fs::write(path.join("committed.txt"), message).unwrap();
+        checked(path, &["add", "."]).unwrap();
+        checked(
+            path,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                message,
+            ],
+        )
+        .unwrap();
+    }
+
+    fn now_ms() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+            .try_into()
+            .unwrap()
+    }
 
     struct Repository {
         directory: PathBuf,
@@ -686,6 +824,24 @@ mod tests {
                 repo: repo.canonicalize().unwrap(),
                 client,
             }
+        }
+
+        fn install_github(&mut self, list: &Value, views: &[(u64, Value)]) -> PathBuf {
+            let directory = self.directory.join("github");
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(directory.join("list.json"), list.to_string()).unwrap();
+            let mut script = String::from(
+                "#!/bin/sh\ncd \"$(dirname \"$0\")\"\ncase \"$*\" in\n  *\"pr list\"*) cat list.json ;;\n  *\"pr view\"*) case \"$3\" in\n",
+            );
+            for (number, view) in views {
+                fs::write(directory.join(format!("{number}.json")), view.to_string()).unwrap();
+                script.push_str(&format!("    {number}) cat {number}.json ;;\n"));
+            }
+            script.push_str("    *) exit 2 ;;\nesac ;;\n  *) exit 1 ;;\nesac\n");
+            let executable = directory.join("gh");
+            crate::test_support::write_executable(&executable, script);
+            self.client = WorktreeClient::with_github(self.directory.join("home"), executable);
+            directory
         }
     }
     impl Drop for Repository {
@@ -1144,5 +1300,413 @@ mod tests {
             .iter()
             .any(|b| b.contains("0de49055-36ee-42b9-9ad0-f7d55624d481")));
         assert_eq!(suggested_branch(&listing), "work/session-2");
+    }
+
+    #[test]
+    fn classifies_only_managed_worktrees_with_lifecycle_safety_flags() {
+        let mut test = Repository::new();
+        let merged = test
+            .client
+            .create(&test.repo, "feature/merged", "main", "")
+            .unwrap();
+        let dirty = test
+            .client
+            .create(&test.repo, "feature/dirty", "main", "")
+            .unwrap();
+        let running = test
+            .client
+            .create(&test.repo, "feature/running", "main", "")
+            .unwrap();
+        let unpushed = test
+            .client
+            .create(&test.repo, "feature/unpushed", "main", "")
+            .unwrap();
+        let locked = test
+            .client
+            .create(&test.repo, "feature/locked", "main", "")
+            .unwrap();
+        let closed = test
+            .client
+            .create(&test.repo, "feature/closed", "main", "")
+            .unwrap();
+        let ignored = test
+            .client
+            .create(&test.repo, "feature/ignored", "main", "")
+            .unwrap();
+        let custom = test
+            .client
+            .create(
+                &test.repo,
+                "feature/custom",
+                "main",
+                &test.directory.join("custom-storage").to_string_lossy(),
+            )
+            .unwrap();
+        let unmanaged = test.directory.join("unmanaged");
+        checked(
+            &test.repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "feature/unmanaged",
+                "--",
+                &unmanaged.to_string_lossy(),
+                "main",
+            ],
+        )
+        .unwrap();
+
+        let managed: BTreeSet<String> = [
+            &merged, &dirty, &running, &unpushed, &locked, &closed, &ignored, &custom,
+        ]
+        .into_iter()
+        .map(|entry| entry.path.clone())
+        .collect();
+
+        let merged_head = revision(Path::new(&merged.path));
+        test.install_github(
+            &json!([
+                pull_request(41, "MERGED", "feature/merged", &merged_head, false),
+                pull_request(
+                    42,
+                    "CLOSED",
+                    "feature/closed",
+                    &revision(Path::new(&closed.path)),
+                    false
+                )
+            ]),
+            &[],
+        );
+        fs::write(Path::new(&dirty.path).join("src/file.txt"), "changed\n").unwrap();
+        fs::write(Path::new(&ignored.path).join(".gitignore"), "ignored.txt\n").unwrap();
+        commit(Path::new(&ignored.path), "ignore local output");
+        fs::write(Path::new(&ignored.path).join("ignored.txt"), "keep\n").unwrap();
+        commit(Path::new(&unpushed.path), "local work");
+        checked(
+            &test.repo,
+            &["worktree", "lock", "--reason", "test", &locked.path],
+        )
+        .unwrap();
+
+        let now = now_ms();
+        let activity = BTreeMap::from([
+            (
+                merged.path.clone(),
+                WorktreeActivity {
+                    last_activity_ms: Some(now - 8 * 86_400_000),
+                    ..Default::default()
+                },
+            ),
+            (
+                running.path.clone(),
+                WorktreeActivity {
+                    last_activity_ms: Some(now),
+                    busy: true,
+                    ..Default::default()
+                },
+            ),
+        ]);
+        let snapshot = test
+            .client
+            .inspect_lifecycle(test.repo.to_str().unwrap(), &managed, 7, &activity)
+            .unwrap();
+        assert_eq!(snapshot.project, test.repo.to_string_lossy());
+        assert_eq!(snapshot.worktrees.len(), managed.len());
+        assert!(!snapshot
+            .worktrees
+            .iter()
+            .any(|tree| tree.path == unmanaged.to_string_lossy()));
+        assert!(!snapshot
+            .worktrees
+            .iter()
+            .any(|tree| tree.path == test.repo.to_string_lossy()));
+
+        let lifecycle = |branch: &str| {
+            snapshot
+                .worktrees
+                .iter()
+                .find(|tree| tree.branch.as_deref() == Some(branch))
+                .unwrap()
+        };
+        let merged = lifecycle("feature/merged");
+        assert_eq!(
+            merged.flags,
+            vec![
+                WorktreeLifecycleFlag::Merged,
+                WorktreeLifecycleFlag::CleanIdle
+            ]
+        );
+        assert_eq!(merged.pr_number, Some(41));
+        assert_eq!(merged.head_oid, merged_head);
+        assert!(merged.eligible());
+
+        let dirty = lifecycle("feature/dirty");
+        assert!(dirty.flags.contains(&WorktreeLifecycleFlag::Dirty));
+        assert!(!dirty.flags.contains(&WorktreeLifecycleFlag::CleanIdle));
+        assert!(!dirty.eligible());
+
+        let ignored = lifecycle("feature/ignored");
+        assert!(ignored.flags.contains(&WorktreeLifecycleFlag::Ignored));
+        assert!(!ignored.flags.contains(&WorktreeLifecycleFlag::Dirty));
+        assert!(!ignored.eligible());
+
+        let custom = lifecycle("feature/custom");
+        assert!(!custom.flags.contains(&WorktreeLifecycleFlag::Unavailable));
+
+        let running = lifecycle("feature/running");
+        assert!(running.flags.contains(&WorktreeLifecycleFlag::Running));
+        assert!(!running.flags.contains(&WorktreeLifecycleFlag::CleanIdle));
+        assert!(!running.eligible());
+
+        let unpushed = lifecycle("feature/unpushed");
+        assert!(unpushed.flags.contains(&WorktreeLifecycleFlag::Unpushed));
+        assert!(!unpushed.flags.contains(&WorktreeLifecycleFlag::Dirty));
+        assert!(!unpushed.eligible());
+
+        let locked = lifecycle("feature/locked");
+        assert!(locked.flags.contains(&WorktreeLifecycleFlag::Locked));
+        assert!(!locked.eligible());
+
+        let closed = lifecycle("feature/closed");
+        assert_eq!(closed.flags, vec![WorktreeLifecycleFlag::Closed]);
+        assert_eq!(closed.pr_number, Some(42));
+        assert!(!closed.eligible());
+    }
+
+    #[test]
+    fn prefers_the_pull_request_for_the_exact_worktree_head() {
+        let mut test = Repository::new();
+        let entry = test
+            .client
+            .create(&test.repo, "feature/mixed", "main", "")
+            .unwrap();
+        let head = revision(Path::new(&entry.path));
+        test.install_github(
+            &json!([
+                pull_request(52, "OPEN", "feature/mixed", &"c".repeat(40), false),
+                pull_request(51, "MERGED", "feature/mixed", &head, false)
+            ]),
+            &[],
+        );
+        let snapshot = test
+            .client
+            .inspect_lifecycle(
+                test.repo.to_str().unwrap(),
+                &BTreeSet::from([entry.path.clone()]),
+                30,
+                &BTreeMap::new(),
+            )
+            .unwrap();
+        let worktree = snapshot.worktrees.first().unwrap();
+        assert_eq!(worktree.branch.as_deref(), Some("feature/mixed"));
+        assert_eq!(worktree.pr_number, Some(51));
+        assert_eq!(worktree.flags, vec![WorktreeLifecycleFlag::Merged]);
+        assert!(worktree.eligible());
+    }
+
+    #[test]
+    fn prune_merged_rechecks_head_branch_pr_cleanliness_lock_and_busy_state() {
+        let mut test = Repository::new();
+        fs::write(test.repo.join(".gitignore"), "ignored.txt\n").unwrap();
+        commit(&test.repo, "ignore local output");
+        let branches = [
+            "merged/ok",
+            "merged/head",
+            "merged/dirty",
+            "merged/untracked",
+            "merged/ignored",
+            "merged/running",
+            "merged/closed",
+            "merged/fork",
+            "merged/locked",
+        ];
+        let entries: Vec<GitWorktree> = branches
+            .iter()
+            .map(|branch| test.client.create(&test.repo, branch, "main", "").unwrap())
+            .collect();
+        let managed: BTreeSet<String> = entries.iter().map(|entry| entry.path.clone()).collect();
+        let numbers: Vec<u64> = (101..).take(branches.len()).collect();
+        let list: Vec<Value> = entries
+            .iter()
+            .zip(&numbers)
+            .map(|(entry, number)| {
+                pull_request(
+                    *number,
+                    "MERGED",
+                    entry.branch.as_deref().unwrap(),
+                    &revision(Path::new(&entry.path)),
+                    false,
+                )
+            })
+            .collect();
+        let views: Vec<(u64, Value)> = list
+            .iter()
+            .map(|value| (value["number"].as_u64().unwrap(), value.clone()))
+            .collect();
+        let github = test.install_github(&json!(list), &views);
+        let snapshot = test
+            .client
+            .inspect_lifecycle(test.repo.to_str().unwrap(), &managed, 30, &BTreeMap::new())
+            .unwrap();
+        assert_eq!(snapshot.worktrees.len(), branches.len());
+        assert!(snapshot.worktrees.iter().all(WorktreeLifecycle::eligible));
+
+        let target = |branch: &str| {
+            snapshot
+                .worktrees
+                .iter()
+                .find(|tree| tree.branch.as_deref() == Some(branch))
+                .unwrap()
+        };
+        let index = |branch: &str| branches.iter().position(|value| *value == branch).unwrap();
+        let path = |branch: &str| PathBuf::from(&target(branch).path);
+
+        commit(&path("merged/head"), "after inspection");
+        fs::write(path("merged/dirty").join("src/file.txt"), "dirty\n").unwrap();
+        fs::write(
+            path("merged/untracked").join("untracked.txt"),
+            "untracked\n",
+        )
+        .unwrap();
+        fs::write(path("merged/ignored").join("ignored.txt"), "ignored\n").unwrap();
+        checked(
+            &test.repo,
+            &[
+                "worktree",
+                "lock",
+                "--reason",
+                "test",
+                &target("merged/locked").path,
+            ],
+        )
+        .unwrap();
+        for branch in ["merged/closed", "merged/fork"] {
+            let entry = target(branch);
+            fs::write(
+                github.join(format!("{}.json", numbers[index(branch)])),
+                pull_request(
+                    entry.pr_number.unwrap(),
+                    if branch == "merged/closed" {
+                        "CLOSED"
+                    } else {
+                        "MERGED"
+                    },
+                    entry.branch.as_deref().unwrap(),
+                    &entry.head_oid,
+                    branch == "merged/fork",
+                )
+                .to_string(),
+            )
+            .unwrap();
+        }
+
+        let running = target("merged/running").path.clone();
+        let busy: Arc<dyn Fn(&str) -> bool + Send + Sync> = Arc::new(move |path| path == running);
+        let report = test
+            .client
+            .prune_merged(
+                test.repo.to_str().unwrap(),
+                &managed,
+                &snapshot.worktrees,
+                true,
+                busy,
+            )
+            .unwrap();
+        assert!(report.automatic);
+        assert_eq!(report.removed, vec![target("merged/ok").path.clone()]);
+        assert_eq!(report.skipped.len(), branches.len() - 1);
+        assert!(!path("merged/ok").exists());
+        for branch in branches.iter().filter(|branch| **branch != "merged/ok") {
+            assert!(path(branch).is_dir(), "{branch}");
+            assert!(report
+                .skipped
+                .iter()
+                .any(|(path, reason)| path == &target(branch).path && !reason.is_empty()));
+        }
+        let reason = |branch: &str| {
+            &report
+                .skipped
+                .iter()
+                .find(|(path, _)| path == &target(branch).path)
+                .unwrap()
+                .1
+        };
+        assert!(reason("merged/head").contains("HEAD"));
+        assert!(reason("merged/dirty").contains("changes"));
+        assert!(reason("merged/untracked").contains("changes"));
+        assert!(reason("merged/ignored").contains("ignored"));
+        assert!(reason("merged/running").contains("running"));
+        assert!(reason("merged/closed").contains("freshly merged"));
+        assert!(reason("merged/fork").contains("freshly merged"));
+        assert!(reason("merged/locked").contains("locked"));
+        for branch in branches {
+            checked(
+                &test.repo,
+                &["show-ref", "--verify", &format!("refs/heads/{branch}")],
+            )
+            .unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prune_rejects_symlinked_and_foreign_targets_without_touching_branches() {
+        let mut test = Repository::new();
+        let entry = test
+            .client
+            .create(&test.repo, "feature/link", "main", "")
+            .unwrap();
+        let head = revision(Path::new(&entry.path));
+        test.install_github(
+            &json!([pull_request(201, "MERGED", "feature/link", &head, false)]),
+            &[],
+        );
+        let snapshot = test
+            .client
+            .inspect_lifecycle(
+                test.repo.to_str().unwrap(),
+                &BTreeSet::from([entry.path.clone()]),
+                30,
+                &BTreeMap::new(),
+            )
+            .unwrap();
+        let target = snapshot.worktrees.first().unwrap().clone();
+        assert!(target.eligible());
+
+        let moved = test.directory.join("moved-worktree");
+        fs::rename(Path::new(&entry.path), &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, Path::new(&entry.path)).unwrap();
+
+        let other = Repository::new();
+        let foreign = WorktreeLifecycle {
+            path: other.repo.to_string_lossy().into_owned(),
+            branch: Some("main".into()),
+            head_oid: revision(&other.repo),
+            pr_number: Some(202),
+            flags: vec![WorktreeLifecycleFlag::Merged],
+        };
+        let busy: Arc<dyn Fn(&str) -> bool + Send + Sync> = Arc::new(|_| false);
+        let managed = BTreeSet::from([target.path.clone()]);
+        let report = test
+            .client
+            .prune_merged(
+                test.repo.to_str().unwrap(),
+                &managed,
+                &[target, foreign],
+                false,
+                busy,
+            )
+            .unwrap();
+        assert!(!report.automatic);
+        assert!(report.removed.is_empty());
+        assert_eq!(report.skipped.len(), 2);
+        assert!(Path::new(&entry.path).is_symlink());
+        assert!(moved.is_dir());
+        assert!(checked(
+            &test.repo,
+            &["show-ref", "--verify", "refs/heads/feature/link"]
+        )
+        .is_ok());
     }
 }

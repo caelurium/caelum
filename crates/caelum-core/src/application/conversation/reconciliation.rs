@@ -36,7 +36,7 @@ pub(super) fn put_single(conversation: &mut Conversation, entry: Entry) {
     merge(conversation, vec![entry], false);
 }
 
-fn subagent_relevant(entry: &Entry) -> bool {
+pub(super) fn subagent_relevant(entry: &Entry) -> bool {
     entry.name == "subagent"
         || entry.metadata["source"] == "subagent"
         || entry.metadata["subagentReport"].is_string()
@@ -335,6 +335,33 @@ fn merge_missing_metadata(target: &mut serde_json::Value, fallback: &serde_json:
 
 fn merge_entry(mut snapshot: Entry, mut current: Entry) -> Entry {
     snapshot.started_at = snapshot.started_at.or(current.started_at);
+    if !current.background()
+        && (!current.complete() || current.settled_by_parent())
+        && snapshot.background()
+        && !snapshot.complete()
+        && crate::application::subagents::child_id(&snapshot).is_some()
+    {
+        if snapshot.input.is_empty() {
+            snapshot.input = current.input;
+        }
+        return snapshot_entry(snapshot);
+    }
+    if snapshot.metadata["source"] == "subagent" && current.metadata["source"] == "subagent" {
+        return if super::subagents::report_order(&current)
+            > super::subagents::report_order(&snapshot)
+        {
+            current
+        } else {
+            snapshot_entry(snapshot)
+        };
+    }
+    if current.metadata["subagentReport"].is_string() && snapshot.complete() {
+        return if current.complete() {
+            current
+        } else {
+            snapshot_entry(snapshot)
+        };
+    }
     if snapshot.background() && snapshot.complete() && !current.complete() {
         merge_missing_metadata(&mut snapshot.metadata, &current.metadata);
     } else {
