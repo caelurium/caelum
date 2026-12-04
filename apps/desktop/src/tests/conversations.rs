@@ -156,6 +156,28 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
 }
 
 #[test]
+fn overview_excerpts_wrap_within_their_rows_and_settled_rows_stay_compact() {
+    let mut rt = design_runtime("conversation-overview", (800.0, 620.0));
+    let summary = "Allow the agent to read the build configuration, start the local preview server, and check the new keyboard shortcuts in both themes before continuing with the review?";
+    rt.update(|s, _| live_mut(s).app.approvals[0].summary = summary.into());
+    reveal(&mut rt, "overview-session-4");
+    let row = element(&rt, "overview-session-4");
+    let expected = format!("Approval needed · {summary}");
+    let snippet = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path.starts_with(&row.path) && e.text.as_deref() == Some(&expected))
+        .expect("complete approval excerpt");
+    assert!(!snippet.text_cut);
+    let [_, height] = snippet.text_size.unwrap();
+    assert!(height > 24.0, "expected a multiline excerpt");
+    assert!(snippet.rect[1] >= row.visible[1]);
+    assert!(snippet.rect[1] + height <= row.visible[1] + row.visible[3] + 1.0);
+    reveal(&mut rt, "overview-session-2");
+    assert!(element(&rt, "overview-session-2").rect[3] + height <= row.rect[3] + 1.0);
+}
+
+#[test]
 fn overview_streams_visible_excerpts_and_keeps_filtered_updates_for_when_the_row_returns() {
     let mut rt = design_runtime("conversation-overview", (1280.0, 1000.0));
     let card = "overview-session-3";
@@ -274,6 +296,22 @@ fn overview_windows_large_projects_and_finds_sessions_outside_the_sidebar_filter
         })
         .count();
     assert!((1..64).contains(&mounted), "{mounted} mounted");
+    let distant = "overview-session-1000";
+    assert!(rt.find(distant).is_none());
+    rt.update(|_, tx| tx.scroll_center_in_instant("overview-scroll", distant));
+    advance(&mut rt, 0.3);
+    let anchor = element(&rt, distant);
+    assert!((anchor.rect[3] - anchor.visible[3]).abs() < 1.0);
+    // Removing and restoring the taller running section must preserve the keyed anchor.
+    for _ in 0..2 {
+        rt.update(|s, _| {
+            live_mut(s)
+                .overview
+                .toggle_bucket(caelum_core::application::SessionBucket::Running);
+        });
+        advance(&mut rt, 0.4);
+        assert!((element(&rt, distant).rect[1] - anchor.rect[1]).abs() < 1.0);
+    }
     fill(&mut rt, "overview-search", "Historical session 1999");
     key(&mut rt, Key::Enter, Mods::default());
     advance(&mut rt, 0.3);
