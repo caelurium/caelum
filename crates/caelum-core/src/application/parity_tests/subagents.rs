@@ -1,3 +1,5 @@
+mod progress;
+
 use super::*;
 use crate::application::subagents::Subagent;
 
@@ -232,6 +234,22 @@ fn foreground_results_keep_output_and_unrelated_markup_stays_literal() {
     conversation.history(Provider::OpenCode, std::slice::from_ref(&literal), false);
     assert_eq!(conversation.entries[1].kind(), EntryKind::Status);
     assert_eq!(conversation.entries[1].text, literal["text"]);
+    assert_eq!(
+        crate::application::subagents::running(&conversation.entries),
+        0
+    );
+    conversation.history(Provider::OpenCode, &[launch("next", 4000)], false);
+    literal["id"] = "msg_shell".into();
+    literal["text"] = "<background-result>Child finished.</background-result>".into();
+    conversation.history(Provider::OpenCode, &[literal], false);
+    assert_eq!(
+        conversation.entries.last().unwrap().kind(),
+        EntryKind::Status
+    );
+    assert_eq!(
+        crate::application::subagents::running(&conversation.entries),
+        1
+    );
 }
 
 #[test]
