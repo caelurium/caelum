@@ -3,6 +3,7 @@
 pub mod antigravity;
 pub mod application;
 pub mod approvals;
+pub mod automations;
 mod blocking_actor;
 pub mod checkpoints;
 pub mod codex;

@@ -63,6 +63,7 @@ enum Action {
     Overview,
     Settings(SettingsPage),
     Worktrees,
+    Automations,
     ToggleSidebar,
     ToggleInspector,
     TogglePeacefulMode,
@@ -220,6 +221,13 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
                 None,
                 "git branch checkout",
                 Action::Worktrees,
+            ),
+            Entry::cmd(
+                "Automations",
+                "Create and inspect project prompts that run automatically",
+                None,
+                "schedule cron event prompt background",
+                Action::Automations,
             ),
             Entry::cmd(
                 "Project files",

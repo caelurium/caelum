@@ -61,6 +61,7 @@ standard_overlays!(
     VmHandoff,
     VmThreads,
     Worktrees,
+    Automations,
 );
 
 pub(crate) struct Removal {
@@ -244,6 +245,11 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
             "Created in Caelum for this project.",
             crate::checkouts::manager(s, k),
         ),
+        Screen::Automations => (
+            "Automations",
+            "Saved prompts that run in isolated checkouts.",
+            crate::automations::view(s, k, &mut menus),
+        ),
         Screen::CreateWorktree => (
             "Create worktree",
             "A fresh checkout for an independent session.",
@@ -367,6 +373,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     };
     let (width, height): (f32, f32) = match screen {
         Screen::Settings => (740.0, crate::settings::height(s)),
+        Screen::Automations => (760.0, crate::automations::height(s)),
         Screen::Launcher => (560.0, 380.0),
         Screen::Palette => (580.0, 440.0),
         Screen::Worktrees => (560.0, crate::checkouts::manager_height(s)),
@@ -416,7 +423,11 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         rune::memo::window_layout("shell").map_or(height, |r| (r[3] - 170.0).max(220.0));
     let width = if matches!(
         screen,
-        Screen::CreateVm | Screen::Diagram | Screen::RemotePicker | Screen::VmThreads
+        Screen::CreateVm
+            | Screen::Diagram
+            | Screen::RemotePicker
+            | Screen::VmThreads
+            | Screen::Automations
     ) {
         rune::memo::window_layout("shell").map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
     } else {

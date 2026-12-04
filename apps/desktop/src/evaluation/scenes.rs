@@ -183,6 +183,24 @@ pub(crate) const SCENES: &[Scene] = &[
     ("worktrees-empty", |s| scene(s, "worktrees-empty")),
     ("worktrees-loading", |s| scene(s, "worktrees-loading")),
     ("worktrees-error", |s| scene(s, "worktrees-error")),
+    ("automations", |s| {
+        crate::automations::scene(s, "automations");
+    }),
+    ("automations-empty", |s| {
+        crate::automations::scene(s, "automations-empty");
+    }),
+    ("automations-editor", |s| {
+        crate::automations::scene(s, "automations-editor");
+    }),
+    ("automations-gate", |s| {
+        crate::automations::scene(s, "automations-gate");
+    }),
+    ("automations-attention", |s| {
+        crate::automations::scene(s, "automations-attention");
+    }),
+    ("automations-artifact", |s| {
+        crate::automations::scene(s, "automations-artifact");
+    }),
     ("provider-error", |s| scene(s, "provider-error")),
     ("provider-timeout", |s| provider_failure(s, false)),
     ("provider-rejection", |s| provider_failure(s, true)),

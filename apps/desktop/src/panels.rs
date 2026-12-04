@@ -68,6 +68,7 @@ pub enum Screen {
     Changes,
     Worktrees,
     CreateWorktree,
+    Automations,
     Shells,
     Subagents,
     Runner,
@@ -165,7 +166,7 @@ pub struct Panels {
     change_hash: u64,
     change_positions: std::collections::HashMap<Target, crate::code_view::Position>,
     selection: Option<Selection>,
-    preview_page: usize,
+    pub(crate) preview_page: usize,
     pub rename_worktree: Option<crate::worktree::RenameForm>,
     pub(crate) directory: TextEdit,
     directory_loaded: bool,
@@ -590,6 +591,7 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         Screen::Files | Screen::Changes => live.panels.inspector = screen,
         Screen::Settings
         | Screen::Worktrees
+        | Screen::Automations
         | Screen::Session
         | Screen::Sessions
         | Screen::Fork

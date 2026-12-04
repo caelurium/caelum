@@ -5,6 +5,7 @@ use super::{Workspace, spec};
 mod approval_rules;
 mod attention;
 mod auto_resume;
+mod automations;
 mod composer;
 mod context;
 mod context_breakdown;

@@ -1,0 +1,254 @@
+//! Synchronous facade and shared view state for the automation actor.
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc, Arc, Mutex, RwLock,
+    },
+    thread,
+};
+
+use super::{
+    engine::{self, Backend, Command, Config, Engine, Inbound},
+    model::{AutomationSpec, AutomationView, RunView},
+    store,
+};
+
+pub(crate) type Waker = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProjectViews {
+    pub definitions: BTreeMap<String, Vec<AutomationView>>,
+    pub runs: BTreeMap<String, Vec<RunView>>,
+}
+
+pub(crate) struct Shared {
+    sender: mpsc::Sender<Inbound>,
+    views: RwLock<ProjectViews>,
+    revision: AtomicU64,
+    error: Mutex<Option<String>>,
+    waker: Mutex<Option<Waker>>,
+}
+
+impl Shared {
+    fn new(sender: mpsc::Sender<Inbound>) -> Self {
+        Self {
+            sender,
+            views: RwLock::new(ProjectViews::default()),
+            revision: AtomicU64::new(0),
+            error: Mutex::new(None),
+            waker: Mutex::new(None),
+        }
+    }
+
+    pub fn publish(&self, views: ProjectViews) {
+        {
+            let mut current = self
+                .views
+                .write()
+                .unwrap_or_else(|error| error.into_inner());
+            if *current == views {
+                return;
+            }
+            *current = views;
+        }
+        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.wake();
+    }
+
+    pub fn fail(&self, error: impl Into<String>) {
+        let error = error.into();
+        {
+            let mut current = self.error.lock().unwrap_or_else(|error| error.into_inner());
+            if current.as_deref() == Some(error.as_str()) {
+                return;
+            }
+            *current = Some(error);
+        }
+        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.wake();
+    }
+
+    pub fn clear_error(&self) {
+        let changed = {
+            let mut current = self.error.lock().unwrap_or_else(|error| error.into_inner());
+            current.take().is_some()
+        };
+        if changed {
+            self.revision.fetch_add(1, Ordering::AcqRel);
+            self.wake();
+        }
+    }
+
+    fn wake(&self) {
+        let waker = self
+            .waker
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        if let Some(waker) = waker {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| waker()));
+        }
+    }
+
+    pub(crate) fn sender(&self) -> mpsc::Sender<Inbound> {
+        self.sender.clone()
+    }
+
+    fn send(&self, command: Command) {
+        let (done, wait) = mpsc::sync_channel(1);
+        if self
+            .sender
+            .send(Inbound::Command(command, Some(done)))
+            .is_err()
+        {
+            self.fail("The automation engine stopped.");
+            return;
+        }
+        if wait
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .is_err()
+        {
+            self.fail("The automation engine is not responding.");
+        }
+    }
+}
+
+/// Durable, off-UI-thread automation controller.
+#[derive(Clone)]
+pub struct AutomationService {
+    shared: Arc<Shared>,
+}
+
+impl Drop for AutomationService {
+    fn drop(&mut self) {
+        if Arc::strong_count(&self.shared) != 2 {
+            return;
+        }
+        let _ = self.shared.sender.send(Inbound::Shutdown);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        while Arc::strong_count(&self.shared) > 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
+impl AutomationService {
+    /// Start the controller without waiting for storage or network work.
+    pub fn open() -> Self {
+        Self::open_at(store::default_path())
+    }
+
+    /// Open storage at an explicit path. The directory is created on the actor
+    /// thread; failures are reported through [`Self::error`].
+    pub fn open_at(path: impl AsRef<Path>) -> Self {
+        Self::start(
+            path.as_ref().to_path_buf(),
+            Config::default(),
+            Arc::new(engine::NativeBackend),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_with(
+        path: impl AsRef<Path>,
+        config: Config,
+        backend: Arc<dyn Backend>,
+    ) -> Self {
+        Self::start(path.as_ref().to_path_buf(), config, backend)
+    }
+
+    fn start(path: PathBuf, config: Config, backend: Arc<dyn Backend>) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        let shared = Arc::new(Shared::new(sender.clone()));
+        let worker_shared = shared.clone();
+        let result = thread::Builder::new()
+            .name("caelum-automations".into())
+            .spawn(move || {
+                Engine::run(path, config, backend, worker_shared, receiver);
+            });
+        if let Err(error) = result {
+            shared.fail(format!("Could not start automation engine: {error}"));
+        }
+        Self { shared }
+    }
+
+    pub fn save(&self, project: &Path, id: Option<&str>, spec: AutomationSpec) {
+        self.shared.send(Command::Save {
+            project: project.to_path_buf(),
+            id: id.map(str::to_owned),
+            spec,
+        });
+    }
+
+    pub fn pause(&self, project: &Path, id: &str, paused: bool) {
+        self.shared.send(Command::Pause {
+            project: project.to_path_buf(),
+            id: id.to_owned(),
+            paused,
+        });
+    }
+
+    pub fn delete(&self, project: &Path, id: &str) {
+        self.shared.send(Command::Delete {
+            project: project.to_path_buf(),
+            id: id.to_owned(),
+        });
+    }
+
+    pub fn run_now(&self, project: &Path, id: &str) {
+        self.shared.send(Command::RunNow {
+            project: project.to_path_buf(),
+            id: id.to_owned(),
+        });
+    }
+
+    pub fn definitions(&self, project: &Path) -> Vec<AutomationView> {
+        let key = store::key_for(project);
+        self.shared
+            .views
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .definitions
+            .get(&key)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn runs(&self, project: &Path) -> Vec<RunView> {
+        let key = store::key_for(project);
+        self.shared
+            .views
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .runs
+            .get(&key)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn error(&self) -> Option<String> {
+        self.shared
+            .error
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.shared.revision.load(Ordering::Acquire)
+    }
+
+    /// Register a UI wake callback. The engine calls it after visible state or
+    /// the current error changes.
+    pub fn set_waker(&self, waker: Arc<dyn Fn() + Send + Sync>) {
+        *self
+            .shared
+            .waker
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(waker);
+        self.shared.wake();
+    }
+}
