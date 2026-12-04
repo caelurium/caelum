@@ -142,6 +142,16 @@ impl Workspace {
         if let Some(choices) = self.choices.get_mut(&scope) {
             if enabled {
                 if !choices
+                    .agents
+                    .iter()
+                    .any(|a| a.id == crate::opencode::config::ORCHESTRATOR_AGENT_ID)
+                {
+                    choices.agents.push(caelum_protocol::ProviderChoice {
+                        id: crate::opencode::config::ORCHESTRATOR_AGENT_ID.into(),
+                        name: "orchestrator".into(),
+                    });
+                }
+                if !choices
                     .subagents
                     .iter()
                     .any(|a| a.id == crate::opencode::config::ORCHESTRATOR_AGENT_ID)
@@ -157,6 +167,9 @@ impl Workspace {
                     );
                 }
             } else {
+                choices
+                    .agents
+                    .retain(|a| a.id != crate::opencode::config::ORCHESTRATOR_AGENT_ID);
                 choices
                     .subagents
                     .retain(|a| a.id != crate::opencode::config::ORCHESTRATOR_AGENT_ID);

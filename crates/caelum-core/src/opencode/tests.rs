@@ -183,6 +183,7 @@ fn shutdown_terminates_and_unregisters_the_owned_server_process() {
         event_client: client,
         password: Some("unused-test-password".to_owned()),
         alive: Arc::new(AtomicBool::new(true)),
+        orchestrator_checked: AtomicBool::new(false),
         session_ids: Mutex::new(HashSet::new()),
         pending_permission_ids: Arc::new(Mutex::new(HashSet::new())),
     });
