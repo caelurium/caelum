@@ -2,6 +2,7 @@ use super::{ssh, Access, NativeTarget};
 use crate::remote::{boat::Boat, checkout::valid_root};
 use std::time::Duration;
 
+mod auth;
 mod release;
 mod service;
 
@@ -93,18 +94,22 @@ async fn variable(access: &Access, name: &str) -> Result<Option<String>, String>
 }
 
 async fn prepare(access: &Access) -> Result<(), String> {
-    let (home, state) =
-        tokio::try_join!(variable(access, "HOME"), variable(access, "XDG_STATE_HOME"))?;
+    let (home, state, data) = tokio::try_join!(
+        variable(access, "HOME"),
+        variable(access, "XDG_STATE_HOME"),
+        variable(access, "XDG_DATA_HOME"),
+    )?;
     let home = home.ok_or("Missing VM home directory.")?;
     prepare_at(
         access,
         &home,
         &state.unwrap_or_else(|| format!("{home}/.local/state")),
+        &data.unwrap_or_else(|| format!("{home}/.local/share")),
     )
     .await
 }
 
-async fn prepare_at(access: &Access, home: &str, state: &str) -> Result<(), String> {
+async fn prepare_at(access: &Access, home: &str, state: &str, data: &str) -> Result<(), String> {
     let registration = format!("{state}/opencode/service.json");
     let directory = format!("{home}/.local/lib/caelum/opencode/{VERSION}");
     let (_channel, files) = access.sftp().await?;
@@ -114,25 +119,32 @@ async fn prepare_at(access: &Access, home: &str, state: &str) -> Result<(), Stri
         .await?
         .text()?;
     let _exclusive = access.lock_file(&format!("{directory}/setup.lock")).await?;
+    let oauth = auth::sync_openai_oauth(access, &files, data).await;
     if service.ready().await? {
-        return Ok(());
+        if !oauth.updated {
+            return Ok(());
+        }
+        let binary = release::ensure(access, &directory).await?;
+        let state_env = format!("XDG_STATE_HOME={state}");
+        let _ = access
+            .exec("env", &[&state_env, &binary, "service", "stop"])
+            .await;
     }
     let binary = release::ensure(access, &directory).await?;
-    if access
-        .exec(
-            "env",
-            &[
-                &format!("XDG_STATE_HOME={state}"),
-                &binary,
-                "service",
-                "start",
-            ],
-        )
-        .await?
-        .code
-        != 0
-        || !service.ready().await?
-    {
+    let state_env = format!("XDG_STATE_HOME={state}");
+    let args: Vec<&str> = if oauth.has_openai_oauth {
+        vec![
+            "-u",
+            "OPENAI_API_KEY",
+            &state_env,
+            &binary,
+            "service",
+            "start",
+        ]
+    } else {
+        vec![&state_env, &binary, "service", "start"]
+    };
+    if access.exec("env", &args).await?.code != 0 || !service.ready().await? {
         return Err(
             "OpenCode did not start a verified service. Check service status on the VM.".into(),
         );
