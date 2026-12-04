@@ -1,0 +1,230 @@
+--- a/crates/caelum-core/src/opencode.rs
++++ b/crates/caelum-core/src/opencode.rs
+@@ -168,12 +168,7 @@
+         let project = self.project(project_path)?;
+         let server = self.server(&project)?;
+         let choices = self.fetch_choices(&project, &server)?;
+-        if !server.orchestrator_checked.swap(true, Ordering::AcqRel)
+-            && !choices
+-                .agents
+-                .iter()
+-                .any(|a| a.id == config::ORCHESTRATOR_AGENT_ID)
+-        {
++        if !server.orchestrator_checked.swap(true, Ordering::AcqRel) {
+             if let Ok(Some(updated)) = self.ensure_orchestrator_agent(&project, &server) {
+                 return Ok(updated);
+             }
+--- a/crates/caelum-core/src/opencode/config.rs
++++ b/crates/caelum-core/src/opencode/config.rs
+@@ -201,7 +201,7 @@
+                 })
+             })
+     };
+-    is_all && denies("edit") && denies("shell")
++    is_all && denies("edit") && denies("shell") && denies("execute")
+ }
+ 
+ fn wait_for_settled_choices(
+@@ -391,6 +391,7 @@
+             json!([
+                 { "action": "edit", "resource": "*", "effect": "deny" },
+                 { "action": "shell", "resource": "*", "effect": "deny" },
++                { "action": "execute", "resource": "*", "effect": "deny" },
+                 { "action": "subagent", "resource": "*", "effect": "allow" },
+                 { "action": "subagent", "resource": ORCHESTRATOR_AGENT_ID, "effect": "deny" },
+                 { "action": "question", "resource": "*", "effect": "allow" }
+@@ -591,13 +592,25 @@
+             .as_str()
+             .unwrap()
+             .contains("<background-result>"));
+-        assert_eq!(
+-            parsed["agents"]["orchestrator"]["permissions"]
+-                .as_array()
+-                .unwrap()
+-                .len(),
+-            5
+-        );
++        let permissions = parsed["agents"]["orchestrator"]["permissions"]
++            .as_array()
++            .unwrap();
++        assert_eq!(permissions.len(), 6);
++        assert!(permissions.iter().any(|rule| {
++            rule.get("action").and_then(Value::as_str) == Some("execute")
++                && rule.get("resource").and_then(Value::as_str) == Some("*")
++                && rule.get("effect").and_then(Value::as_str) == Some("deny")
++        }));
++        assert!(permissions.iter().any(|rule| {
++            rule.get("action").and_then(Value::as_str) == Some("subagent")
++                && rule.get("resource").and_then(Value::as_str) == Some(ORCHESTRATOR_AGENT_ID)
++                && rule.get("effect").and_then(Value::as_str) == Some("deny")
++        }));
++        assert!(permissions.iter().any(|rule| {
++            rule.get("action").and_then(Value::as_str) == Some("question")
++                && rule.get("resource").and_then(Value::as_str) == Some("*")
++                && rule.get("effect").and_then(Value::as_str) == Some("allow")
++        }));
+         assert_eq!(
+             parsed["agents"]["general"]["model"],
+             "opencode-go/deepseek-v4.1-flash#max"
+@@ -620,6 +633,51 @@
+         let disabled = patch_orchestrator_preset(Some(&re_enabled), false).unwrap();
+         let parsed: Value = serde_json::from_str(&disabled).unwrap();
+         assert!(parsed["agents"].get("orchestrator").is_none());
++        assert_eq!(
++            parsed["agents"]["general"]["model"],
++            "opencode-go/deepseek-v4.1-flash#max"
++        );
++    }
++
++    #[test]
++    fn upgrades_legacy_orchestrator_preset_that_lacks_execute_deny() {
++        let legacy = json!({
++            "$schema": "https://opencode.ai/config.json",
++            "agents": {
++                "general": { "model": "opencode-go/deepseek-v4.1-flash#max" },
++                "orchestrator": {
++                    "mode": "all",
++                    "description": "Legacy orchestrator",
++                    "system": "Legacy orchestrator system",
++                    "model": "openai/gpt-5.2#high",
++                    "permissions": [
++                        { "action": "edit", "resource": "*", "effect": "deny" },
++                        { "action": "shell", "resource": "*", "effect": "deny" },
++                        { "action": "subagent", "resource": "*", "effect": "allow" },
++                        { "action": "subagent", "resource": "orchestrator", "effect": "deny" },
++                        { "action": "question", "resource": "*", "effect": "allow" }
++                    ]
++                }
++            }
++        });
++        let legacy = serde_json::to_string_pretty(&legacy).unwrap();
++        assert!(!orchestrator_already_configured(Some(&legacy)));
++
++        let upgraded = patch_orchestrator_preset(Some(&legacy), true).unwrap();
++        assert!(orchestrator_already_configured(Some(&upgraded)));
++
++        let parsed: Value = serde_json::from_str(&upgraded).unwrap();
++        let permissions = parsed["agents"]["orchestrator"]["permissions"]
++            .as_array()
++            .unwrap();
++        assert!(permissions.iter().any(|rule| {
++            rule.get("action").and_then(Value::as_str) == Some("execute")
++                && rule.get("effect").and_then(Value::as_str) == Some("deny")
++        }));
++        assert_eq!(
++            parsed["agents"]["orchestrator"]["model"],
++            "openai/gpt-5.2#high"
++        );
+         assert_eq!(
+             parsed["agents"]["general"]["model"],
+             "opencode-go/deepseek-v4.1-flash#max"
+--- a/crates/caelum-core/src/opencode/tests/fixtures/managed_server.py
++++ b/crates/caelum-core/src/opencode/tests/fixtures/managed_server.py
+@@ -158,8 +158,20 @@
+             self.send_json({"data": [{"id": "local", "name": "Local gateway"}, {"id": "router", "name": "OpenRouter"}]})
+         elif path == "/api/model/default":
+             self.send_json({"data": {"providerID": "local", "id": "model/a"}})
++        elif path == "/api/config":
++            if not os.path.exists(os.path.join(PROJECT, "orchestrator-agent")):
++                self.send_error(404)
++                return
++            config_dir = os.path.dirname(PROJECT)
++            self.send_json([
++                {"type": "directory", "path": config_dir},
++                {"type": "document", "path": os.path.join(config_dir, "opencode.json")},
++            ])
+         elif path == "/api/agent":
+-            self.send_json({"data": [{"id": "build", "name": "Build", "mode": "primary", "hidden": False}, {"id": "plan", "name": "Plan", "mode": "primary", "hidden": False}, {"id": "child", "name": "Child", "mode": "subagent", "hidden": False}, {"id": "hidden", "name": "Hidden", "mode": "primary", "hidden": True}]})
++            agents = [{"id": "build", "name": "Build", "mode": "primary", "hidden": False}, {"id": "plan", "name": "Plan", "mode": "primary", "hidden": False}, {"id": "child", "name": "Child", "mode": "subagent", "hidden": False}, {"id": "hidden", "name": "Hidden", "mode": "primary", "hidden": True}]
++            if os.path.exists(os.path.join(PROJECT, "orchestrator-agent")):
++                agents.append({"id": "orchestrator", "name": "Orchestrator", "mode": "all", "hidden": False})
++            self.send_json({"data": agents})
+         elif path == "/api/project":
+             assert parse_qs(urlsplit(self.path).query) == {"archived": ["true"]}
+             self.send_json([{"id": "project_fake", "canonical": PROJECT, "name": "Fake"}])
+@@ -306,6 +318,9 @@
+             self.end_headers()
+         elif path == "/api/session/ses_fake/interrupt":
+             self.send_json({"interrupted": True})
++        elif path == "/api/location/reload":
++            self.send_response(204)
++            self.end_headers()
+         elif path == "/api/session/ses_fake/permission/per_fake/reply":
+             with open(os.path.join(PROJECT, "approval.json"), "w") as approval:
+                 json.dump(body, approval)
+--- a/crates/caelum-core/src/opencode/tests/managed.rs
++++ b/crates/caelum-core/src/opencode/tests/managed.rs
+@@ -792,3 +792,73 @@
+         Err(crate::processes::ProcessError::UnknownProcess)
+     ));
+ }
++
++#[cfg(unix)]
++#[test]
++fn choices_upgrades_existing_orchestrator_preset_missing_execute_deny() {
++    if Command::new("python3").arg("--version").output().is_err() {
++        return;
++    }
++
++    let directory = TestDirectory::new();
++    let project_path = directory.0.join("project");
++    fs::create_dir_all(&project_path).unwrap();
++    let executable = directory.0.join("fake-opencode");
++    crate::test_support::write_executable(&executable, include_str!("fixtures/managed_server.py"));
++
++    let config_path = directory.0.join("opencode.json");
++    let legacy = json!({
++        "$schema": "https://opencode.ai/config.json",
++        "agents": {
++            "general": { "model": "opencode-go/deepseek-v4.1-flash#max" },
++            "orchestrator": {
++                "mode": "all",
++                "description": "Legacy orchestrator",
++                "system": "Legacy orchestrator system",
++                "model": "openai/gpt-5.2#high",
++                "permissions": [
++                    { "action": "edit", "resource": "*", "effect": "deny" },
++                    { "action": "shell", "resource": "*", "effect": "deny" },
++                    { "action": "subagent", "resource": "*", "effect": "allow" },
++                    { "action": "subagent", "resource": "orchestrator", "effect": "deny" },
++                    { "action": "question", "resource": "*", "effect": "allow" }
++                ]
++            }
++        }
++    });
++    fs::write(&config_path, serde_json::to_string_pretty(&legacy).unwrap()).unwrap();
++    fs::write(project_path.join("orchestrator-agent"), "").unwrap();
++
++    let processes = Arc::new(ProcessRegistry::default());
++    let provider = OpenCodeProvider::with_executable(
++        Arc::clone(&processes),
++        ApprovalBroker::default(),
++        QuestionBroker::default(),
++        &executable,
++    );
++
++    let choices = provider.choices(&project_path).unwrap();
++    assert!(choices
++        .agents
++        .iter()
++        .any(|agent| agent.id == ORCHESTRATOR_AGENT_ID));
++
++    let updated: Value = serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
++    let permissions = updated["agents"]["orchestrator"]["permissions"]
++        .as_array()
++        .unwrap();
++    assert!(permissions.iter().any(|rule| {
++        rule.get("action").and_then(Value::as_str) == Some("execute")
++            && rule.get("effect").and_then(Value::as_str) == Some("deny")
++    }));
++    assert_eq!(
++        updated["agents"]["orchestrator"]["model"],
++        "openai/gpt-5.2#high"
++    );
++    assert_eq!(
++        updated["agents"]["general"]["model"],
++        "opencode-go/deepseek-v4.1-flash#max"
++    );
++
++    provider.shutdown();
++}

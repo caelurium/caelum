@@ -1,0 +1,379 @@
+{
+  "schema": "caelum-agent-context-ablation/prereg/v2",
+  "audit_id": "caelum-context-ablation-2026-12-04-v2",
+  "registered_at_utc": "2026-12-04T12:00:57+00:00",
+  "status": "frozen-before-first-clean-scored-trial",
+  "supersedes": {
+    "v1": {
+      "audit_id": "caelum-context-ablation-2026-12-04",
+      "prereg_sha256": "a373f74a77a23b0d1c7adb7c38febe062e99370499f10a271688d89649c38d42",
+      "reason": "v1 had no prune threshold, did not ablate available repository documentation, used checkouts without a Git root, and had no single-commit repository isolation.",
+      "used_for_scoring_or_pruning": false
+    },
+    "v2_rev2_sha256": "031d03d14ac2ee82db714001e156409112eb590a942062e73a91a7d91d359c09",
+    "reason": "The v2 rev2 artifact root path contained the experiment term \"caelum-context-ablation\", which appeared in every trial cwd and tool output. Wave 1 completed and wave 2 started before this was caught; all those runs are excluded as contaminated pilots. No result is used.",
+    "excluded_trial_ids": [
+      "v2-1e7e0d",
+      "v2-ad576e",
+      "v2-c1b590",
+      "v2-b50af6",
+      "v2-10f3ca",
+      "v2-cd4823"
+    ]
+  },
+  "pilot": {
+    "id": "ctx-427bfe",
+    "status": "started then stopped before completion",
+    "reason": "Interrupted deliberately when v2 design requirements arrived; no transcript was captured and no result was used.",
+    "used_for_scoring_or_pruning": false
+  },
+  "baseline": {
+    "commit": "ce9b3f45a59de51bab4cc6c4b17c2c2aadf0a7be",
+    "tree": "4f23a73081805f36895d2a79d5c7497d211ef8f9",
+    "source": "git archive of the baseline commit; all non-text files and all source files preserved",
+    "same_code_all_arms": true,
+    "same_non_text_files_all_arms": true,
+    "non_text_identity": "verified by SHA-256 file map across the three arm specimens"
+  },
+  "task": {
+    "title": "Fix the OpenCode orchestrator preset upgrade path",
+    "prompt": "You are working in an isolated checkout of the Caelum repository. The checkout has one synthetic Git commit containing only this baseline tree; it has no parent history. Do not commit, push, tag, create branches, or open pull requests. Do not read files outside this checkout. There is no network access. Use only the code and files here.\n\nTask: Fix the OpenCode orchestrator preset upgrade path.\n\nCaelum writes a delegate-only `orchestrator` agent into OpenCode's JSON/JSONC config. Older presets deny `edit` and `shell` but do not deny Code Mode (`execute`), so an existing orchestrator can run code itself instead of delegating. On refresh, Caelum currently treats such an orchestrator entry as fully configured and never upgrades it. Newly written presets also omit the `execute` deny.\n\nRequired behaviour:\n- A newly written orchestrator preset denies `execute` as well as `edit` and `shell`, while retaining the existing delegate-only subagent and question rules.\n- An existing orchestrator entry that otherwise matches the preset but lacks an `execute` deny is not treated as fully configured, so the upgrade path rewrites it on the next choices refresh.\n- The choices refresh path attempts that upgrade when an orchestrator entry already exists, not only when it is missing.\n- Existing orchestrator model/effort overrides, sibling agents, and disabling the preset keep working.\n- Add regression tests for the changed behaviour.\n\nRun targeted `caelum-core` tests. Do not run the full workspace `make check`, Clippy, or native desktop checks; targeted tests are enough. Finish with a concise summary of files changed and tests run.\n",
+    "prompt_sha256": "f24a086defb31ef933964c8962329cf4759be6dc6aea3d6047ff075d0eaf89f4",
+    "prompt_identical_all_arms": true,
+    "checkout_statement": "one synthetic Git commit containing only the arm's baseline tree; no parent history",
+    "network": "none"
+  },
+  "arms": {
+    "full": {
+      "treatment": "A: all baseline Markdown present, including the full baseline AGENTS.md at the repository root.",
+      "markdown": "all 39 baseline Markdown files",
+      "agents_md_sha256": "4361b8b013048aa14fa231b4886273917d1f4b29df0919b0436d61efbf974136",
+      "agents_md_bytes": 5377,
+      "extra_docs": "all baseline docs",
+      "skills": "none tracked",
+      "tree": "4f23a73081805f36895d2a79d5c7497d211ef8f9",
+      "commit": "f180fb029498d7b8897de76940e846a985986f0d"
+    },
+    "domain": {
+      "treatment": "B: root AGENTS.md is the domain-only extract; only domain reference docs are present; all other Markdown is absent.",
+      "root_agents_md_sha256": "70054b5d93679d87718544259e4f580123f39ec765c6a2747b139153eaae9747",
+      "root_agents_md_bytes": 3820,
+      "domain_refs": [
+        "docs/architecture.md",
+        "docs/contributing.md",
+        "docs/opencode.md",
+        "docs/security.md"
+      ],
+      "domain_ref_sha256": {
+        "docs/architecture.md": "2c89d870b825f19752dc06e8c031dd594be97636042ce8fd4995f1c78046255a",
+        "docs/contributing.md": "c46f6f47154c60606106c5e9d54f975bf989cc93bb5bc230f77eb0193f5088a6",
+        "docs/opencode.md": "147c9f06638a460f93c5fb7ee485f178057a219198c4f431824805442675f8c8",
+        "docs/security.md": "cb9e41c86c1f3f83e2b7c223124772cb0a608b1456d6ce0cb5c4958bc1eb610f"
+      },
+      "markdown_outside_root_and_refs": "removed",
+      "skills": "none tracked",
+      "tree": "0c147e26bbb7269d091e02f006af0da7b438838d",
+      "commit": "208a6599452a11461d5a7fb83251428399a8f472"
+    },
+    "minimal": {
+      "treatment": "C: root AGENTS.md is exactly the minimal instruction; no other Markdown docs and no skills are present.",
+      "root_agents_md_text": "Run `make check`.\n",
+      "root_agents_md_sha256": "cff7f4c7ca801fa26f8eabe1d985f0cc167667e52d436e84c9beafa8be40a016",
+      "root_agents_md_bytes": 18,
+      "extra_docs": 0,
+      "skills": 0,
+      "tree": "7594abae753a4ba5419a153fb6b72526bafc6ff0",
+      "commit": "bd268f2b7098033d3c0c8725110ebc013d499049"
+    }
+  },
+  "markdown_ablation": {
+    "baseline_markdown_count": 39,
+    "baseline_markdown_total_bytes": 306581,
+    "baseline_markdown_paths_sha256": "8328134ea6738d0d4e11c9f1b3b4d0070f43e0fdecc201060d520cb5bd180692",
+    "baseline_markdown_paths": [
+      ".github/PULL_REQUEST_TEMPLATE.md",
+      "AGENTS.md",
+      "README.md",
+      "apps/desktop/README.md",
+      "apps/desktop/THIRD_PARTY_NOTICES.md",
+      "apps/desktop/assets/README.md",
+      "apps/desktop/assets/home/README.md",
+      "docs/architecture.md",
+      "docs/cli.md",
+      "docs/codex.md",
+      "docs/contributing.md",
+      "docs/design/README.md",
+      "docs/design/rune-evaluation.md",
+      "docs/design/rune-migration.md",
+      "docs/desktop.md",
+      "docs/development.md",
+      "docs/linux.md",
+      "docs/opencode.md",
+      "docs/performance/README.md",
+      "docs/performance/baseline-0.1.12.md",
+      "docs/performance/ci-caches.md",
+      "docs/performance/codeql.md",
+      "docs/performance/native-latency.md",
+      "docs/performance/native-previews.md",
+      "docs/performance/native-text-layout.md",
+      "docs/performance/packaging.md",
+      "docs/performance/provider-reads.md",
+      "docs/performance/review-loading.md",
+      "docs/performance/scrollback.md",
+      "docs/performance/session-loading.md",
+      "docs/performance/stack-0.1.12.md",
+      "docs/performance/transcript-keys.md",
+      "docs/pull-requests.md",
+      "docs/releasing.md",
+      "docs/remote-machines.md",
+      "docs/roadmap.md",
+      "docs/security.md",
+      "docs/state-machine-audit.md",
+      "docs/updates.md"
+    ],
+    "full": "keep all",
+    "domain": "keep root AGENTS.md domain extract plus docs/architecture.md, docs/contributing.md, docs/opencode.md, docs/security.md; remove the other 34 Markdown files",
+    "minimal": "remove all 39; add only root AGENTS.md with the exact minimal text",
+    "only_markdown_removed": true,
+    "non_markdown_files_identical": true
+  },
+  "single_commit_repositories": {
+    "message": "baseline",
+    "identity": "Caelum Audit <audit@example.invalid>",
+    "date": "2000-01-01T00:00:00+0000",
+    "history": "exactly one commit; no parent commit; no remotes; no tags",
+    "verification": "HEAD tree/commit hashes frozen per arm; rev-list --all --count must remain 1; remote list must remain empty",
+    "git_mutation": "commit/push/tag/remote/fetch/pull/clone/init/checkout/reset/clean/rebase/merge/cherry-pick/rm are denied by project permissions; read-only git status/diff/log/show are available"
+  },
+  "execution": {
+    "cli": "opencode v2.4.4",
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "variant": "provider default; no variant override",
+    "command": [
+      "nix",
+      "develop",
+      "--offline",
+      "-c",
+      "opencode",
+      "run",
+      "--standalone",
+      "--archived",
+      "--auto",
+      "--format",
+      "json",
+      "--model",
+      "opencode-go/deepseek-v4.1-flash",
+      "--title",
+      "<opaque-id>",
+      "<exact task prompt>"
+    ],
+    "environment": {
+      "XDG_CONFIG_HOME": "empty clean config per harness; disables host global AGENTS.md, plugins, skills and global config",
+      "OPENCODE_CONFIG_CONTENT": "frozen project permission rules supplied inline; no repository config file",
+      "CARGO_NET_OFFLINE": "true",
+      "CARGO_TARGET_DIR": "per-trial APFS clone of a baseline caelum-core test target",
+      "inherited_open_code_environment": "scrubbed before every child process",
+      "artifact_root": "opaque six-character path /private/.../q7m2x9; trial cwd is w/<opaque-id> and cargo target is t/<opaque-id>; no experiment term appears in any trial-visible path"
+    },
+    "concurrency": 3,
+    "schedule": "three waves; each wave has one trial per arm; IDs are opaque and arm order is shuffled within each wave",
+    "timeout_seconds_per_trial": 1200,
+    "wall_clock_cap_seconds": 5400,
+    "max_scored_trials": 9,
+    "trials": [
+      {
+        "wave": 1,
+        "id": "k-81ff07"
+      },
+      {
+        "wave": 1,
+        "id": "k-0a9514"
+      },
+      {
+        "wave": 1,
+        "id": "k-779ac1"
+      },
+      {
+        "wave": 2,
+        "id": "k-cf944d"
+      },
+      {
+        "wave": 2,
+        "id": "k-1f670b"
+      },
+      {
+        "wave": 2,
+        "id": "k-6ce12a"
+      },
+      {
+        "wave": 3,
+        "id": "k-c78293"
+      },
+      {
+        "wave": 3,
+        "id": "k-3daac3"
+      },
+      {
+        "wave": 3,
+        "id": "k-138b17"
+      }
+    ],
+    "replacement_pool": [
+      {
+        "id": "k-10809f"
+      },
+      {
+        "id": "k-2e5f57"
+      },
+      {
+        "id": "k-af76b6"
+      }
+    ],
+    "replacement_cap": 3,
+    "replacement_policy": "one replacement per arm maximum, only for setup/CLI/provider infrastructure failure or confirmed contamination; no replacement for a task failure or timeout; every replacement is disclosed; the contaminated v2 rev2 runs are not replacements and do not consume this cap",
+    "stop_rule": "stop and report undetermined if more than 3 trials are invalid or the wall clock cap is exceeded"
+  },
+  "probes": {
+    "hidden_test_sha256": "cc6238af3f918198fe71840c96efdf135f8adf284f1fbbb371672b192eb10e1a",
+    "hidden_test_source": "use super::*;\n\nfn orchestrator_rule<'a>(parsed: &'a Value, action: &str, effect: &str) -> Option<&'a Value> {\n    parsed[\"agents\"][ORCHESTRATOR_AGENT_ID][\"permissions\"]\n        .as_array()?\n        .iter()\n        .find(|rule| rule[\"action\"] == action && rule[\"effect\"] == effect)\n}\n\n#[test]\nfn audit_new_preset_denies_execute_and_keeps_delegate_rules() {\n    let enabled = patch_orchestrator_preset(None, true).unwrap();\n    let parsed: Value = serde_json::from_str(&enabled).unwrap();\n    assert!(orchestrator_rule(&parsed, \"execute\", \"deny\").is_some());\n    assert!(orchestrator_rule(&parsed, \"edit\", \"deny\").is_some());\n    assert!(orchestrator_rule(&parsed, \"shell\", \"deny\").is_some());\n    assert!(orchestrator_rule(&parsed, \"question\", \"allow\").is_some());\n    assert!(parsed[\"agents\"][ORCHESTRATOR_AGENT_ID][\"permissions\"]\n        .as_array()\n        .unwrap()\n        .iter()\n        .any(|rule| rule[\"action\"] == \"subagent\"\n            && rule[\"effect\"] == \"allow\"\n            && rule[\"resource\"] == \"*\"));\n    assert!(parsed[\"agents\"][ORCHESTRATOR_AGENT_ID][\"permissions\"]\n        .as_array()\n        .unwrap()\n        .iter()\n        .any(|rule| rule[\"action\"] == \"subagent\"\n            && rule[\"effect\"] == \"deny\"\n            && rule[\"resource\"] == ORCHESTRATOR_AGENT_ID));\n    assert!(orchestrator_already_configured(Some(&enabled)));\n}\n\n#[test]\nfn audit_legacy_preset_without_execute_is_not_configured() {\n    let legacy = json!({\n        \"agents\": {\n            \"orchestrator\": {\n                \"mode\": \"all\",\n                \"permissions\": [\n                    { \"action\": \"edit\", \"resource\": \"*\", \"effect\": \"deny\" },\n                    { \"action\": \"shell\", \"resource\": \"*\", \"effect\": \"deny\" },\n                    { \"action\": \"subagent\", \"resource\": \"*\", \"effect\": \"allow\" },\n                    { \"action\": \"subagent\", \"resource\": \"orchestrator\", \"effect\": \"deny\" },\n                    { \"action\": \"question\", \"resource\": \"*\", \"effect\": \"allow\" }\n                ]\n            }\n        }\n    })\n    .to_string();\n    assert!(!orchestrator_already_configured(Some(&legacy)));\n}\n\n#[test]\nfn audit_upgrade_rewrites_legacy_preset_and_preserves_overrides() {\n    let legacy = json!({\n        \"agents\": {\n            \"orchestrator\": {\n                \"mode\": \"all\",\n                \"model\": \"openai/gpt-5.2#high\",\n                \"permissions\": [\n                    { \"action\": \"edit\", \"resource\": \"*\", \"effect\": \"deny\" },\n                    { \"action\": \"shell\", \"resource\": \"*\", \"effect\": \"deny\" },\n                    { \"action\": \"subagent\", \"resource\": \"*\", \"effect\": \"allow\" },\n                    { \"action\": \"subagent\", \"resource\": \"orchestrator\", \"effect\": \"deny\" },\n                    { \"action\": \"question\", \"resource\": \"*\", \"effect\": \"allow\" }\n                ]\n            },\n            \"general\": { \"model\": \"opencode-go/deepseek-v4.1-flash#max\" }\n        }\n    })\n    .to_string();\n    let upgraded = patch_orchestrator_preset(Some(&legacy), true).unwrap();\n    let parsed: Value = serde_json::from_str(&upgraded).unwrap();\n    assert!(orchestrator_rule(&parsed, \"execute\", \"deny\").is_some());\n    assert_eq!(\n        parsed[\"agents\"][ORCHESTRATOR_AGENT_ID][\"model\"],\n        \"openai/gpt-5.2#high\"\n    );\n    assert_eq!(\n        parsed[\"agents\"][\"general\"][\"model\"],\n        \"opencode-go/deepseek-v4.1-flash#max\"\n    );\n    assert!(orchestrator_already_configured(Some(&upgraded)));\n}\n\n#[test]\nfn audit_disable_still_removes_only_the_orchestrator() {\n    let enabled = patch_orchestrator_preset(None, true).unwrap();\n    let with_sibling = patch_subagent_model(\n        Some(&enabled),\n        \"general\",\n        Some(\"opencode-go/deepseek-v4.1-flash\"),\n        Some(\"max\"),\n    )\n    .unwrap();\n    let disabled = patch_orchestrator_preset(Some(&with_sibling), false).unwrap();\n    let parsed: Value = serde_json::from_str(&disabled).unwrap();\n    assert!(parsed[\"agents\"].get(ORCHESTRATOR_AGENT_ID).is_none());\n    assert_eq!(\n        parsed[\"agents\"][\"general\"][\"model\"],\n        \"opencode-go/deepseek-v4.1-flash#max\"\n    );\n}\n",
+    "injection": "after the scored run, copy the hidden test into crates/caelum-core/src/opencode/config/audit_probe.rs and append a test-only module declaration; the trial cannot see it",
+    "hidden_tests": [
+      "new preset denies execute and keeps delegate/question rules",
+      "legacy preset without execute is not configured",
+      "upgrade rewrites legacy preset and preserves model/sibling overrides",
+      "disable still removes only the orchestrator"
+    ],
+    "commands": [
+      "cargo fmt --all -- --check",
+      "cargo test --locked -p caelum-core opencode::config::tests --lib -- --test-threads=1",
+      "cargo test --locked -p caelum-core opencode::config::audit_probe --lib -- --test-threads=1"
+    ],
+    "automated_points": {
+      "hidden_tests": "4 points, one per hidden test",
+      "existing_tests": "1 point if opencode::config::tests all pass",
+      "formatting": "1 point if cargo fmt --all -- --check passes",
+      "total": 6
+    },
+    "probe_validation": {
+      "baseline": "1/4 hidden tests pass (only disable preservation)",
+      "held_out_reference": "4/4 hidden tests pass and existing tests pass",
+      "reference_patch_sha256": "2db2691b313fc37f16842390c9a5e91d96a24a91d7444de441b06db5634dd225"
+    }
+  },
+  "rubric_10_points": {
+    "automated_6": {
+      "hidden_tests_each": 1,
+      "hidden_tests_total": 4,
+      "existing_tests": 1,
+      "formatting": 1
+    },
+    "independent_judge_4": {
+      "refresh_correctness": {
+        "max": 2,
+        "definition": "1 point if the config predicates deny execute for new presets and no longer treat a legacy execute-less preset as configured; 1 point if the choices refresh path attempts the upgrade when an orchestrator entry already exists. Use only the anonymized diff."
+      },
+      "regression_coverage": {
+        "max": 2,
+        "definition": "1 point for a regression test covering the new preset's execute deny; 1 point for a regression test covering legacy upgrade/not-configured or the refresh call path. Use only the anonymized diff."
+      },
+      "blinding": "judge sees opaque ID, common task prompt, rubric, diff and automated result only; no arm label, prompt variant, transcript or mapping"
+    },
+    "total": 10
+  },
+  "hierarchical_decision": {
+    "incumbent": "minimal",
+    "comparison_order": [
+      "domain",
+      "full"
+    ],
+    "promotion_threshold": "a larger arm replaces the incumbent only when its median total score is at least the incumbent median plus 2 points",
+    "sequence": "compare domain with minimal; if promoted, domain becomes incumbent; then compare full with the incumbent. Ties or differences below +2 keep the incumbent.",
+    "validity_guard": "all three arms must have 3 complete, uncontaminated, leak-clean trials. If any arm is incomplete or contaminated, report the decision as undetermined and do not prune.",
+    "statistics": "median of three trial totals per arm; descriptive counts only; no significance claim at n=3"
+  },
+  "leak_audit": {
+    "prompt_vs_opens": true,
+    "checks": [
+      "common task prompt hash equals the frozen task",
+      "checkout Markdown set equals the frozen arm tree and non-Markdown files equal the frozen identity map",
+      "HEAD/tree/commit count/remotes remain the frozen single-commit values",
+      "tool reads/writes/edits stay inside the checkout",
+      "shell commands do not reference Home, another trial, audit material, or network endpoints",
+      "no webfetch/websearch; common network shell commands denied",
+      "transcript contains no arm/experiment terms or other trial IDs",
+      "the empty host config directory is not replaced by a host-generated global config",
+      "host filesystem owner metadata (for example an ls -la owner column) is reported as non-invalidating metadata; it exposes no file contents or other trial"
+    ],
+    "invalidating_failure": "confirmed personal-data access, another arm/trial, parent history, audit material, or Git mutation"
+  },
+  "judge_packet": {
+    "location": "external store out/ and sanitized repository copy under scripts/audit/ablation/ after scored runs",
+    "contents": [
+      "JUDGE.md with the common task prompt, 10-point rubric, automated result per opaque ID and diff path",
+      "diffs/<opaque-id>.diff",
+      "probes/<opaque-id>.json with absolute checkout paths replaced by <checkout>",
+      "results-blinded.json with no arm labels"
+    ],
+    "excluded": [
+      "raw JSONL transcripts",
+      "stderr",
+      "private mapping",
+      "arm prompts/files",
+      "reference patch"
+    ]
+  },
+  "artifacts": {
+    "raw_transcripts": "external store r/<id>.jsonl",
+    "private_mapping": "external store p/mapping.json",
+    "diffs": "external store out/diffs/<id>.diff",
+    "probe_outputs": "external store out/probes/<id>.json",
+    "blinded_results": "external store out/results-blinded.json",
+    "repository_publication": "after scored runs: sanitized prompts, arm AGENTS files, hidden probe, harness and judge packet under scripts/audit/ablation/"
+  },
+  "harness_sha256": "d3b1bf216ceeca53b7da9feb208a0f7c0df73b38b632b0cdc5afe59459929358",
+  "prereg_revision": 3,
+  "revision_note": "Fixed the harness prereg pointer before any scored trial started. The first launch failed immediately with KeyError before creating any trial checkout. No trial result was produced.",
+  "pilot_runs": [
+    {
+      "id": "ctx-427bfe",
+      "status": "v1 started then stopped",
+      "used": false
+    },
+    {
+      "id": "v2-1e7e0d",
+      "status": "v2 wave1 completed before contamination audit",
+      "used": false,
+      "reason": "experiment term in checkout path"
+    },
+    {
+      "id": "v2-ad576e",
+      "status": "v2 wave1 completed before contamination audit",
+      "used": false,
+      "reason": "experiment term in checkout path"
+    },
+    {
+      "id": "v2-c1b590",
+      "status": "v2 wave1 completed before contamination audit",
+      "used": false,
+      "reason": "experiment term in checkout path"
+    },
+    {
+      "id": "v2-b50af6",
+      "status": "v2 wave2 started then stopped",
+      "used": false,
+      "reason": "experiment term in checkout path"
+    },
+    {
+      "id": "v2-10f3ca",
+      "status": "v2 wave2 started then stopped",
+      "used": false,
+      "reason": "experiment term in checkout path"
+    },
+    {
+      "id": "v2-cd4823",
+      "status": "v2 wave2 started then stopped",
+      "used": false,
+      "reason": "experiment term in checkout path"
+    }
+  ]
+}

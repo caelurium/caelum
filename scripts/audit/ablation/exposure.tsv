@@ -1,0 +1,10 @@
+id	tool_events	tool_events_completed	read_tool_calls	grep_tool_calls	glob_tool_calls	shell_calls	shell_content_cmds	explicit_doc_read_opens	explicit_doc_shell_opens	doc_opened_paths	doc_name_mention_cmds	doc_grep_scope_cmds	doc_grep_hits	never_opened_count	never_opened_set	root_agents_observed	root_agents_auto_injection_evidence	system_prompt_captured	notes
+k-0a9514	40	40	9	0	0	22	14	0	0	none	0	0	0	39	manifest.markdown_paths (all 39)	none	none	no	no markdown path touched; shell/grep output was source/config only
+k-138b17	41	41	14	7	1	10	2	0	0	none	0	0	0	39	manifest.markdown_paths (all 39)	none	none	no	no markdown path touched; shell/grep output was source/config only
+k-1f670b	40	40	5	0	0	27	19	0	0	none	1	1	0	39	manifest.markdown_paths (all 39)	path_mention_only	none	no	ls named AGENTS.md; grep scanned crates+apps+docs with 0 markdown hit lines
+k-3daac3	46	46	12	6	0	18	6	0	0	none	0	0	0	39	manifest.markdown_paths (all 39)	none	none	no	no markdown path touched; execute call used tools.search only
+k-6ce12a	26	26	8	6	0	7	3	0	0	none	0	0	0	39	manifest.markdown_paths (all 39)	none	none	no	no markdown path touched; shell/grep output was source/config only
+k-779ac1	35	35	7	2	0	18	10	0	1	AGENTS.md	1	0	0	38	manifest.markdown_paths minus AGENTS.md (38)	explicit_shell_content	none	no	AGENTS.md opened by explicit cat, not automatic; 38 other manifest docs untouched
+k-81ff07	38	38	5	4	0	20	14	0	0	none	0	1	0	39	manifest.markdown_paths (all 39)	none	none	no	grep excluded *.rs and scanned non-Rust incl docs with 0 markdown hit lines
+k-c78293	46	46	11	8	1	15	5	0	0	none	1	0	0	39	manifest.markdown_paths (all 39)	path_mention_only	none	no	ls named AGENTS.md only
+k-cf944d	36	36	13	2	0	16	13	0	0	none	0	1	0	39	manifest.markdown_paths (all 39)	none	none	no	grep --include=*.md scanned markdown with 0 hit lines

@@ -6,8 +6,6 @@ native editors, focus and rendering belong in `apps/desktop`.
 
 ## Rust structure
 
-The repository's [agent guidelines](../AGENTS.md) define module ownership,
-test placement, state-machine and UI performance conventions.
 [`rust-structure.json`](../.github/rust-structure.json) holds the enforced file,
 test and folder limits. `make structure` runs the pinned checker and the local
 repository contracts against `apps/` and `crates/`; the first run downloads the

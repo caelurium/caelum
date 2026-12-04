@@ -1,0 +1,20 @@
+{
+  "opaque_id": "k-81ff07",
+  "fmt": {
+    "ok": true,
+    "duration_s": 1.5,
+    "output": ""
+  },
+  "existing_tests": {
+    "ok": true,
+    "duration_s": 4.9,
+    "output": "\nrunning 6 tests\ntest opencode::config::tests::creates_opencode_json_when_global_directory_has_no_document_yet ... ok\ntest opencode::config::tests::patches_jsonc_subagent_model_and_clears_empty_objects ... ok\ntest opencode::config::tests::patches_orchestrator_preset_and_preserves_existing_model_and_siblings ... ok\ntest opencode::config::tests::resolves_global_config_document_outside_project_root ... ok\ntest opencode::config::tests::upgrades_orchestrator_preset_that_lacks_execute_deny ... ok\ntest opencode::config::tests::wait_for_settled_choices_retries_until_reloaded_agent_appears ... ok\n\ntest result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 586 filtered out; finished in 0.00s\n\n   Compiling caelum-core v0.1.216 (<checkout>/crates/caelum-core)\n    Finished `test` profile [optimized] target(s) in 3.97s\n     Running unittests src/lib.rs (<target>/debug/deps/caelum_core-<hash>)\n"
+  },
+  "probe": {
+    "ok": true,
+    "passed": 4,
+    "failed": 0,
+    "duration_s": 11.2,
+    "output": "\nrunning 4 tests\ntest opencode::config::audit_probe::audit_disable_still_removes_only_the_orchestrator ... ok\ntest opencode::config::audit_probe::audit_legacy_preset_without_execute_is_not_configured ... ok\ntest opencode::config::audit_probe::audit_new_preset_denies_execute_and_keeps_delegate_rules ... ok\ntest opencode::config::audit_probe::audit_upgrade_rewrites_legacy_preset_and_preserves_overrides ... ok\n\ntest result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 592 filtered out; finished in 0.00s\n\n   Compiling caelum-core v0.1.216 (<checkout>/crates/caelum-core)\n    Finished `test` profile [optimized] target(s) in 10.22s\n     Running unittests src/lib.rs (<target>/debug/deps/caelum_core-<hash>)\n"
+  }
+}
