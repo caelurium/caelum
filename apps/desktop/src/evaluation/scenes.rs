@@ -51,6 +51,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("subagent-running", |s| {
         crate::subagents::scene(s, "running")
     }),
+    ("subagents-mixed", |s| crate::subagents::scene(s, "mixed")),
     ("subagent-peek", |s| {
         crate::subagents::scene(s, "running");
         let l = s.live.as_mut().unwrap();

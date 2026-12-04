@@ -8,7 +8,7 @@ use crate::{
     select::Select,
     ui,
 };
-use rune::{Color, El, SurfaceFit, TextStyle, col, el, icon, text, text_input};
+use rune::{Color, El, SurfaceFit, TextStyle, col, el, icon, text_input};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
 pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) -> El {
