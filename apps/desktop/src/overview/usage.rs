@@ -422,13 +422,12 @@ pub(super) fn card(s: &Workspace, compact: bool, k: &Kit) -> El {
                         .px(if compact { 2.0 } else { 4.0 })
                         .py(if compact { 3.0 } else { 5.0 })
                         .radius(6.0)
-                        .child(
-                            row().w(if compact { 14.0 } else { 15.0 }).center().child(
-                                icon(entry.glyph, if compact { 12.0 } else { 13.0 })
-                                    .color(k.c.icon_muted)
-                                    .a11y_hidden(),
-                            ),
-                        )
+                        .children((!compact).then(|| {
+                            row()
+                                .w(15.0)
+                                .center()
+                                .child(icon(entry.glyph, 13.0).color(k.c.icon_muted).a11y_hidden())
+                        }))
                         .child(
                             row()
                                 .grow(1.0)
