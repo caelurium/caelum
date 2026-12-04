@@ -28,6 +28,9 @@ mod submission;
 mod tasks;
 mod templates;
 mod titles;
+pub(crate) mod worktree_lifecycle;
+#[cfg(test)]
+mod worktree_lifecycle_tests;
 
 pub use auto_resume::AutoResume;
 pub use auto_resume::AutoResumePoll;
@@ -47,6 +50,7 @@ pub use remote::handoff::HandoffSource;
 pub use remote::handoff::VmDestination;
 pub use remote::handoff::VmHandoff;
 pub use tasks::WorktreeDestination;
+pub use worktree_lifecycle::WorktreePruneGuard;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -369,6 +373,7 @@ pub struct Workspace {
     remembered: HashMap<String, usize>,
     remembered_checkouts: HashMap<String, usize>,
     managed_worktrees: BTreeSet<String>,
+    worktree_lifecycle: worktree_lifecycle::State,
     deferred_lists: HashMap<Scope, (u64, Vec<Summary>)>,
     /// Closing only removes open navigation. Reject earlier discovery/open replies
     /// without invalidating the stable sessions or their in-flight work.
@@ -377,6 +382,10 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn run_checkout_command(&mut self, project: String, command: String) -> Option<u64> {
+        if let Some(blocker) = self.worktree_prune_blocker(&project) {
+            self.services.checkouts.entry(project).or_default().error = Some(blocker.into());
+            return None;
+        }
         let (run_id, command) = self.runner.start(&project, command)?;
         self.next_request += 1;
         let id = self.next_request;

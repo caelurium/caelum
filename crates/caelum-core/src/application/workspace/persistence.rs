@@ -83,6 +83,8 @@ impl Workspace {
                                 | Task::CreateWorktree { .. }
                                 | Task::RemoveWorktree { .. }
                                 | Task::RenameWorktree { .. }
+                                | Task::WorktreeLifecycle { .. }
+                                | Task::PruneMerged { .. }
                                 | Task::Discover { .. }
                                 | Task::Search { .. }
                                 | Task::Completions { .. }

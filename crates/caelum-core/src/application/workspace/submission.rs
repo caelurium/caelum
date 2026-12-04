@@ -135,6 +135,10 @@ impl Workspace {
     }
 
     fn send_draft(&mut self, index: usize, prompt: String) -> bool {
+        if let Some(blocker) = self.worktree_prune_blocker(&self.sessions[index].scope.project) {
+            self.sessions[index].error = Some(blocker.into());
+            return false;
+        }
         let target = crate::templates::Target::Checkout(self.sessions[index].scope.project.clone());
         let expanded = match self.templates.expand(&target, &prompt) {
             Ok(value) => value,
@@ -325,8 +329,12 @@ impl Workspace {
         prompt: QueuedPrompt,
         origin: Origin,
     ) -> bool {
+        let blocked = self.worktree_prune_blocker(&self.sessions[index].scope.project);
         let session = &mut self.sessions[index];
-        if prompt.text.trim().is_empty() || !session.can_send() {
+        if prompt.text.trim().is_empty() || !session.can_send() || blocked.is_some() {
+            if let Some(reason) = blocked {
+                session.error = Some(reason.into());
+            }
             return false;
         }
         session.record_activity(crate::application::presentation::now());
@@ -605,6 +613,9 @@ impl Workspace {
         prompt: QuestionPrompt,
         answer: Option<crate::questions::Answer>,
     ) -> Option<u64> {
+        if self.block_pruned_turn(&prompt.project_path) {
+            return None;
+        }
         if let Some(answer) = &answer {
             let checked = crate::application::forms::validate(&prompt, answer);
             if !checked.errors.is_empty() {
