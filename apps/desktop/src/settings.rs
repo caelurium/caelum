@@ -230,23 +230,25 @@ fn picker(
     s: &Workspace,
     k: &Kit,
     layers: &mut Vec<El>,
-    id: &'static str,
+    id: &str,
     values: &[String],
     current: &str,
     change: impl Fn(&mut Workspace, &str) + Clone + 'static,
 ) -> El {
+    let menu_id = id.to_owned();
+    let toggle_id = menu_id.clone();
     Select::new(id, values)
         .appearance(SelectAppearance::Field)
         .width(232.0)
         .current(Some(current))
         .label(id)
-        .open(live(s).panels.settings_menu == Some(id))
+        .open(live(s).panels.settings_menu.as_deref() == Some(menu_id.as_str()))
         .on_toggle(move |s: &mut Workspace| {
             let p = &mut live_mut(s).panels;
-            p.settings_menu = if p.settings_menu == Some(id) {
+            p.settings_menu = if p.settings_menu.as_deref() == Some(toggle_id.as_str()) {
                 None
             } else {
-                Some(id)
+                Some(toggle_id.clone())
             };
         })
         .on_close(|s: &mut Workspace| live_mut(s).panels.settings_menu = None)

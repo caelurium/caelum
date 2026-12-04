@@ -145,12 +145,17 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
     let context = col()
         .key(format!("composer-context-{index}"))
         .w_full()
-        .max_h(180.0)
+        .max_h(if crate::subagents::composer_expanded(live, index) {
+            280.0
+        } else {
+            180.0
+        })
         .gap(6.0)
         .children(crate::split::composer_target_bar(s, k))
         .children(crate::worktree::setup_banner(s, k, &session.scope.project))
         .children((activity.is_some() || has_queue).then_some(status))
         .children((!session.shells.is_empty()).then(|| crate::activity::shells(s, k, index)))
+        .children(crate::subagents::composer_strip(s, k, index))
         .child(crate::panels::composer_context(s, k, index));
     crate::panels::queue_popover(s, k, index, layers);
     crate::panels::context_popover(s, k, index, layers);

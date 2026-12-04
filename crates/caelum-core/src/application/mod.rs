@@ -15,7 +15,6 @@ pub mod presentation;
 mod runtime;
 mod services;
 pub mod subagents;
-pub mod swarm;
 mod workspace;
 
 pub(crate) use composer::provider_prompt;
@@ -226,6 +225,8 @@ pub struct Summary {
     /// Provider activity time in Unix milliseconds.
     pub updated_at: Option<u64>,
     pub key: SessionKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     pub title: String,
     pub working: bool,
     pub options: Options,

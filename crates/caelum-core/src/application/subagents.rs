@@ -16,6 +16,19 @@ pub fn running(entries: &[Entry]) -> usize {
         .len()
 }
 
+pub fn count(entries: &[Entry]) -> usize {
+    entries
+        .iter()
+        .filter(|entry| entry.kind() == EntryKind::Tool && entry.name == "subagent")
+        .count()
+}
+
+pub fn all(entries: &[Entry]) -> impl Iterator<Item = (&Entry, Subagent)> {
+    entries
+        .iter()
+        .filter_map(|entry| Some((entry, Subagent::from_entry(entry)?)))
+}
+
 pub struct Subagent {
     pub agent: String,
     pub description: String,

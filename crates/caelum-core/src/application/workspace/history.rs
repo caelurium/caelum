@@ -284,34 +284,5 @@ impl Workspace {
         };
         session.history = State::Idle(Availability::Loaded(cursor));
         session.disconnected = false;
-        if !older && session.revision == revision && session.swarm_worker() {
-            use crate::application::swarm::{Turn, WorkerState};
-            let turn = if session.working() {
-                Some(Turn::Running)
-            } else if let Some(n) = session.conversation.failure.notice() {
-                Some(Turn::Failed(n.message.clone()))
-            } else if page
-                .data
-                .iter()
-                .rev()
-                .find(|v| v["type"] == "assistant")
-                .is_some_and(|v| v["finish"] == "stop" || v["finish"] == "end_turn")
-            {
-                Some(Turn::Complete)
-            } else {
-                None
-            };
-            if let (Some(turn), Some((lead, slot))) = (turn, self.swarm_lead(index)) {
-                if matches!(
-                    self.sessions[lead].swarm.run.as_ref().unwrap().workers[slot].state,
-                    WorkerState::Child {
-                        turn: Turn::Unconfirmed | Turn::Assigned | Turn::Running,
-                        ..
-                    }
-                ) {
-                    self.swarm_turn(index, turn);
-                }
-            }
-        }
     }
 }

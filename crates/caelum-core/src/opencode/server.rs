@@ -139,12 +139,6 @@ impl ServerSlot {
 
 impl OpenCodeProvider {
     pub(super) fn server(&self, project: &Project) -> Result<Arc<OpenCodeServer>, OpenCodeError> {
-        if let Some(vm) = &self.inner.remote {
-            if project.path() != Path::new(&vm.root) {
-                let lead = self.server(&Project::vm_path(Path::new(&vm.root)))?;
-                return self.swarm_connection(&lead, project);
-            }
-        }
         let slot = self.server_slot(project)?;
         slot.connect(&self.inner.processes, |alive| self.connect(project, alive))
     }
@@ -158,35 +152,6 @@ impl OpenCodeProvider {
             .entry(project.path().to_path_buf())
             .or_default()
             .clone())
-    }
-
-    /// Worker sessions share a single service stream; approvals and events retain their checkout.
-    pub(super) fn swarm_connection(
-        &self,
-        lead: &OpenCodeServer,
-        project: &Project,
-    ) -> Result<Arc<OpenCodeServer>, OpenCodeError> {
-        self.server_slot(project)?
-            .connect(&self.inner.processes, |alive| {
-                let server = Arc::new(OpenCodeServer {
-                    attachment: lead.attachment.clone(),
-                    process_id: None,
-                    base_url: lead.base_url.clone(),
-                    password: lead.password.clone(),
-                    client: lead.client.clone(),
-                    event_client: lead.event_client.clone(),
-                    alive,
-                    session_ids: Default::default(),
-                    pending_permission_ids: Default::default(),
-                    swarm_routes: Arc::clone(&lead.swarm_routes),
-                });
-                lead.swarm_routes.insert(project.path(), &server);
-                self.sync_input(&server, project)?;
-                if !lead.alive.load(Ordering::Acquire) {
-                    return Err(OpenCodeError::Closed);
-                }
-                Ok(server)
-            })
     }
 
     fn connect(
@@ -370,7 +335,6 @@ impl OpenCodeServer {
         };
         Ok(Self {
             attachment: None,
-            swarm_routes: Default::default(),
             process_id,
             base_url,
             client: builder()

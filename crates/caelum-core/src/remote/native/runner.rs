@@ -2,10 +2,8 @@ use super::{ssh, Access, NativeTarget};
 use crate::remote::{boat::Boat, checkout::valid_root};
 use std::time::Duration;
 
-pub(in crate::remote::native) mod paths;
 mod release;
 mod service;
-mod worktrees;
 
 const VERSION: &str = "2.4.2";
 
@@ -27,6 +25,40 @@ impl Access {
                 .endpoint()
                 .await?
                 .ok_or_else(|| "OpenCode is offline. Refresh the runner checkout.".into())
+        })
+    }
+
+    pub(crate) fn read_opencode_config(&self, path: &str) -> Result<Option<String>, String> {
+        if !valid_root(path) {
+            return Err("Invalid VM OpenCode config path.".into());
+        }
+        self.io.block_on(async {
+            let (_channel, files) = self.sftp().await?;
+            match files.read(path).await {
+                Ok(bytes) => String::from_utf8(bytes)
+                    .map(Some)
+                    .map_err(|e| format!("Invalid UTF-8 in {path}: {e}")),
+                Err(_) if !files.try_exists(path).await.unwrap_or(false) => Ok(None),
+                Err(error) => Err(format!("Could not read {path}: {error}")),
+            }
+        })
+    }
+
+    pub(crate) fn write_opencode_config(&self, path: &str, content: &str) -> Result<(), String> {
+        if !valid_root(path) {
+            return Err("Invalid VM OpenCode config path.".into());
+        }
+        let parent = std::path::Path::new(path)
+            .parent()
+            .and_then(|p| p.to_str())
+            .ok_or("Invalid VM OpenCode config directory.")?;
+        self.io.block_on(async {
+            self.exec("mkdir", &["-p", "--", parent]).await?.text()?;
+            let (_channel, files) = self.sftp().await?;
+            files
+                .write(path, content.as_bytes())
+                .await
+                .map_err(|error| format!("Could not write {path}: {error}"))
         })
     }
 }

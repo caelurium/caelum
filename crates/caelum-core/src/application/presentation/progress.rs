@@ -54,6 +54,11 @@ impl Workspace {
                 "Retrying"
             } else if session.submitting() {
                 "Sending"
+            } else if !c.working()
+                && session.scope.provider == Provider::OpenCode
+                && subagents::running_entries(&c.entries).next_back().is_some()
+            {
+                "Background"
             } else {
                 "Running"
             },

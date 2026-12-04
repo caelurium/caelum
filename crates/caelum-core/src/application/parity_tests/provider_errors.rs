@@ -173,6 +173,7 @@ fn current_history_restores_failures_but_an_obsolete_refresh_cannot_resurrect_th
                 title: "Example".into(),
                 updated_at: None,
                 working: false,
+                parent_id: None,
                 options: Options::default(),
             })),
         ));

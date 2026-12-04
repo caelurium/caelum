@@ -118,30 +118,6 @@ pub(crate) fn open(l: &mut Live, id: &str, intent: SessionIntent) -> bool {
     true
 }
 
-pub(crate) fn reconnect_runner(l: &mut Live, project: &str) {
-    let (Some(id), Some(key)) = (checkout_id(project), lane(project)) else {
-        return;
-    };
-    if unavailable(&l.app, id).is_some() || !l.app.can_open_vm_session(id) {
-        return;
-    }
-    if matches!(l.native.status(key), Some(Status::Disconnected(_))) {
-        l.native.retry(key);
-    }
-    if let (Some(target), Some(wake)) = (
-        l.app
-            .remote
-            .saved
-            .checkouts
-            .get(id)
-            .filter(|c| c.opencode_runner)
-            .and_then(|c| c.native_target()),
-        l.waker(),
-    ) {
-        l.native.ensure(key, target, wake);
-    }
-}
-
 pub(crate) fn poll(l: &mut Live) -> bool {
     if let Some(project) = l.app.active_project.as_deref()
         && let (Some(id), Some(key)) = (checkout_id(project), lane(project))
@@ -193,7 +169,7 @@ pub(crate) fn poll(l: &mut Live) -> bool {
 
 pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
     let l = live(s);
-    if !matches!(l.panels.screen, Screen::Conversation | Screen::Swarm) {
+    if l.panels.screen != Screen::Conversation {
         return None;
     }
     let id = selected(l)?;

@@ -129,26 +129,6 @@ impl ProviderRuntime {
             }
         }
         let result = match command {
-            Command::SwarmAssignment(key, text, role, parent) => {
-                let checkpoint = (self.vm.is_none() && *role == super::swarm::Role::Write)
-                    .then(|| {
-                        crate::checkpoints::capture(&key.scope.project, text)
-                            .ok()
-                            .flatten()
-                    })
-                    .flatten();
-                if let Err(e) = self
-                    .opencode
-                    .send_swarm_assignment(key, parent, *role, text)
-                {
-                    if let Some(cp) = checkpoint {
-                        crate::checkpoints::prune_ref(&key.scope.project, &cp.ref_name);
-                    }
-                    return Err(e.to_string());
-                }
-                return Ok(Reply::Sent(checkpoint));
-            }
-            Command::Swarm(op) => return op.execute(self).map(|out| Reply::Swarm(Box::new(out))),
             Command::RunCommand {
                 project,
                 run_id,
@@ -352,6 +332,7 @@ impl ProviderRuntime {
                                 scope: scope.clone(),
                                 id: s.id,
                             },
+                            parent_id: None,
                             title: s.name.filter(|v| !v.is_empty()).unwrap_or(s.preview),
                             updated_at: s.updated_at.map(|at| at.saturating_mul(1000)),
                             working: s.is_working,
@@ -369,6 +350,7 @@ impl ProviderRuntime {
                                 scope: scope.clone(),
                                 id: s.id,
                             },
+                            parent_id: s.parent_id,
                             title: s.title.unwrap_or_default(),
                             updated_at: s.updated_at,
                             working: s.is_working,
@@ -397,6 +379,7 @@ impl ProviderRuntime {
                                 scope: scope.clone(),
                                 id: s.id,
                             },
+                            parent_id: None,
                             title: s.name.filter(|v| !v.is_empty()).unwrap_or(s.preview),
                             updated_at: s.updated_at.map(|at| at.saturating_mul(1000)),
                             working: s.is_working,
@@ -414,6 +397,7 @@ impl ProviderRuntime {
                                 scope: scope.clone(),
                                 id: s.id,
                             },
+                            parent_id: s.parent_id,
                             title: s.title.unwrap_or_default(),
                             updated_at: s.updated_at,
                             working: s.is_working,
@@ -446,6 +430,31 @@ impl ProviderRuntime {
                 }
                 .map(Reply::Choices);
             }
+            Command::SetSubagentModel {
+                scope,
+                agent,
+                model,
+                effort,
+            } => {
+                if scope.provider != Provider::OpenCode {
+                    return Err("Subagent model routing is only supported for OpenCode.".into());
+                }
+                return self
+                    .opencode
+                    .set_subagent_model(&scope.project, agent, model.as_deref(), effort.as_deref())
+                    .map(Reply::Choices)
+                    .map_err(|e| e.to_string());
+            }
+            Command::SetOrchestratorPreset { scope, enabled } => {
+                if scope.provider != Provider::OpenCode {
+                    return Err("Orchestrator preset is only supported for OpenCode.".into());
+                }
+                return self
+                    .opencode
+                    .set_orchestrator_preset(&scope.project, *enabled)
+                    .map(Reply::Choices)
+                    .map_err(|e| e.to_string());
+            }
             Command::Fork(key, boundary) => return self.fork(key, boundary),
             Command::EditBranch(key, boundary, text, attachments) => {
                 return self.edit_branch(key, boundary, text, attachments);
@@ -464,6 +473,7 @@ impl ProviderRuntime {
                                 scope: scope.clone(),
                                 id: s.thread.id,
                             },
+                            parent_id: None,
                             title: crate::codex::thread_title(s.thread.name, s.thread.preview),
                             updated_at: s.thread.updated_at.map(|at| at.saturating_mul(1000)),
                             working: s.thread.is_working,
@@ -488,6 +498,7 @@ impl ProviderRuntime {
                                 scope: scope.clone(),
                                 id: s.session.id,
                             },
+                            parent_id: s.session.parent_id,
                             title: s.session.title.unwrap_or_default(),
                             updated_at: s.session.updated_at,
                             working: s.session.is_working,
@@ -513,6 +524,7 @@ impl ProviderRuntime {
                         .resume_session(&key.scope.project, &key.id)
                         .map(|s| Summary {
                             key: key.clone(),
+                            parent_id: None,
                             title: crate::codex::thread_title(s.thread.name, s.thread.preview),
                             updated_at: s.thread.updated_at.map(|at| at.saturating_mul(1000)),
                             working: s.thread.is_working,

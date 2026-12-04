@@ -31,11 +31,27 @@ enum Tab {
 
 impl Form {
     pub(super) fn for_entry(l: &Live) -> Self {
+        let preferred = if l.panels.overlay() == Some(Screen::Launcher) {
+            l.panels.launch_provider
+        } else if l.panels.screen == Screen::Home {
+            l.app.home_provider()
+        } else {
+            l.app
+                .selected
+                .and_then(|i| l.app.sessions.get(i))
+                .map(|s| s.scope.provider)
+                .unwrap_or_else(|| l.app.default_provider_for(None))
+        };
         Self {
             intent: if l.panels.overlay() == Some(Screen::Launcher) {
                 SessionIntent::New
             } else {
                 SessionIntent::Reopen
+            },
+            provider: if preferred == caelum_core::application::Provider::OpenCode {
+                VmProvider::OpenCode
+            } else {
+                VmProvider::default()
             },
             ..Self::default()
         }
@@ -132,9 +148,11 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
                     .on_press(|s: &mut Workspace| live_mut(s).remote.form.tab = Tab::New),
             );
         pane =
-            pane.child(row().center_y().gap(8.).child(destinations).children(
-                (existing && handoff).then(|| harness(l.remote.form.provider, false, k)),
-            ));
+            pane.child(
+                row().center_y().gap(8.).child(destinations).children(
+                    (existing && handoff).then(|| harness(l.remote.form.provider, true, k)),
+                ),
+            );
     }
     let mut settings = col()
         .w_full()
@@ -172,7 +190,7 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
             .center_y()
             .child(icon(&ui::AGENT, 14.0).color(k.c.icon_muted).a11y_hidden())
             .child(ui::caption("Harness", k))
-            .child(harness(l.remote.form.provider, !handoff, k))
+            .child(harness(l.remote.form.provider, true, k))
             .child(rune::el().grow(1.0))
             .child(
                 ui::Button::new("Create VM")
@@ -225,7 +243,7 @@ fn submit(s: &mut Workspace, owner: &Source, screen: Option<Screen>) {
         );
         l.schedule();
     } else if let Some(id) = l.app.create_remote(f.size, f.lifetime, f.provider) {
-        if matches!(f.provider, VmProvider::Pi | VmProvider::OpenCode) {
+        if f.provider == VmProvider::Pi {
             super::checkout::enter_new(s);
         } else {
             super::checkout::session(s, &id, SessionIntent::New);

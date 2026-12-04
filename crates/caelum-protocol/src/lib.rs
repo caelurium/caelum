@@ -523,6 +523,8 @@ pub struct CodexEvent {
 #[serde(rename_all = "camelCase")]
 pub struct OpenCodeSession {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
@@ -633,12 +635,25 @@ pub struct ProviderModelChoice {
     pub default_effort: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentChoice {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
 /// Choices reported by the installed provider, rather than hard-coded UI options.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderChoices {
     pub models: Vec<ProviderModelChoice>,
     pub agents: Vec<ProviderChoice>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subagents: Vec<SubagentChoice>,
     pub default_model: Option<String>,
 }
 

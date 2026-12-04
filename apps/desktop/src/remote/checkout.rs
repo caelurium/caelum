@@ -101,22 +101,23 @@ pub(crate) fn select(s: &mut Workspace, id: &str) {
     session(s, id, SessionIntent::Reopen);
 }
 
-pub(super) fn session(s: &mut Workspace, id: &str, intent: SessionIntent) {
-    if intent == SessionIntent::Reopen
-        && live(s)
-            .app
-            .remote
-            .saved
-            .checkouts
-            .get(id)
-            .is_some_and(|c| c.shows_runner_setup())
+fn native_lane(l: &Live, id: &str) -> String {
+    if l.app
+        .remote
+        .saved
+        .checkouts
+        .get(id)
+        .is_some_and(|c| c.opencode_runner)
     {
-        dismiss_wait(live_mut(s));
-        live_mut(s).app.select_remote(id);
-        show(s, false);
-        return;
+        format!("{id}/opencode")
+    } else {
+        id.to_owned()
     }
-    if super::native::open(live_mut(s), id, intent) {
+}
+
+pub(super) fn session(s: &mut Workspace, id: &str, intent: SessionIntent) {
+    let lane = native_lane(live(s), id);
+    if super::native::open(live_mut(s), &lane, intent) {
         return;
     }
     if live(s).app.remote.saved.selected.as_deref() != Some(id) {
@@ -175,8 +176,14 @@ pub(crate) fn sync(l: &mut Live, tx: &mut Tx) -> bool {
         {
             l.app.select_remote(&id);
             l.panels.screen = Screen::Remote;
-            let thread = &l.app.remote.saved.checkouts[&id].thread;
-            if (thread.is_blank() && thread.provider == caelum_core::remote::VmProvider::Codex)
+            let checkout = &l.app.remote.saved.checkouts[&id];
+            let thread = &checkout.thread;
+            if (thread.is_blank()
+                && matches!(
+                    thread.provider,
+                    caelum_core::remote::VmProvider::Codex
+                        | caelum_core::remote::VmProvider::OpenCode
+                ))
                 || thread.awaiting_native()
             {
                 l.remote.open_when_ready = Some((id, Open::Native(SessionIntent::Reopen)));
@@ -195,7 +202,10 @@ pub(crate) fn sync(l: &mut Live, tx: &mut Tx) -> bool {
         } else if l.panels.overlay().is_none()
             && !l.app.remote.jobs.contains_key(&id)
             && match intent {
-                Open::Native(intent) => super::native::open(l, &id, intent),
+                Open::Native(intent) => {
+                    let lane = native_lane(l, &id);
+                    super::native::open(l, &lane, intent)
+                }
                 Open::Pi => {
                     l.app.can_open_vm_session(&id)
                         && l.app

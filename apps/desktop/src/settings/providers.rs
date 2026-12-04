@@ -17,7 +17,8 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let destination = project.as_deref().and_then(|p| app.native_checkout(p));
     let detail = destination.map(|c| {
         format!(
-            "Codex defaults for new sessions on {}. Adjust each session in the composer.",
+            "{} defaults for new sessions on {}. Adjust each session in the composer.",
+            ui::provider_name(provider),
             c.title()
         )
     });
@@ -139,7 +140,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .current(options.model.as_deref())
         .placeholder("Provider default")
         .label("Default model")
-        .open(live(s).models.is_open())
+        .open(live(s).models.is_open_for_defaults())
         .on_toggle(move |s: &mut Workspace| crate::models::open(s, Some(provider)));
     if let Some(model) = model.filter(|_| options.model.is_some()) {
         model_picker = model_picker.display(&model.name);
@@ -229,6 +230,123 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             ),
             k,
         ));
+        if let Some(choices) = choices.filter(|c| !c.subagents.is_empty()) {
+            let orchestrator_enabled = choices
+                .subagents
+                .iter()
+                .any(|a| a.id == caelum_core::opencode::ORCHESTRATOR_AGENT_ID);
+            let off_scope = scope.clone();
+            let on_scope = scope.clone();
+            let orchestrator_toggle = ui::segmented_track(k)
+                .child(
+                    ui::segment("Off", !orchestrator_enabled, k)
+                        .on_press(move |s: &mut Workspace| {
+                            let l = live_mut(s);
+                            l.app.set_orchestrator_preset(off_scope.clone(), false);
+                            l.schedule();
+                        })
+                        .grow(1.0)
+                        .key("settings-orchestrator-off"),
+                )
+                .child(
+                    ui::segment("On", orchestrator_enabled, k)
+                        .on_press(move |s: &mut Workspace| {
+                            let l = live_mut(s);
+                            l.app.set_orchestrator_preset(on_scope.clone(), true);
+                            l.schedule();
+                        })
+                        .grow(1.0)
+                        .key("settings-orchestrator-on"),
+                );
+            panel = panel
+                .child(ui::divider(k))
+                .child(
+                    col()
+                        .w_full()
+                        .gap(2.0)
+                        .child(
+                            text("Subagent models")
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_base),
+                        )
+                        .child(ui::caption(
+                            "Route OpenCode subagents to a separate model (saved in OpenCode config).",
+                            k,
+                        )),
+                )
+                .child(setting_row(
+                    "Orchestrator subagent",
+                    "Fans out parallel workers in one turn so the main session gets one wake-up.",
+                    orchestrator_toggle,
+                    k,
+                ));
+            for subagent in &choices.subagents {
+                let subagent_scope = scope.clone();
+                let subagent_id = subagent.id.clone();
+                let chosen_model = subagent
+                    .model
+                    .as_deref()
+                    .and_then(|id| choices.models.iter().find(|m| m.id == id));
+                let mut efforts = vec!["Model default".into()];
+                if let Some(model) = chosen_model {
+                    efforts.extend(model.efforts.iter().map(|e| e.id.clone()));
+                }
+                if let Some(saved) = &subagent.effort
+                    && !efforts.contains(saved)
+                {
+                    efforts.push(saved.clone());
+                }
+                let has_effort = subagent.model.is_some() && efforts.len() > 1;
+                let mut select =
+                    Select::new::<&str>(format!("settings-subagent-{}", subagent.id), &[])
+                        .appearance(SelectAppearance::Field)
+                        .width(232.0)
+                        .current(subagent.model.as_deref())
+                        .placeholder("Inherit parent model")
+                        .label(format!("{} subagent model", subagent.name))
+                        .open(live(s).models.is_open_for_subagent(&scope, &subagent.id))
+                        .on_toggle(move |s: &mut Workspace| {
+                            crate::models::open_subagent(
+                                s,
+                                subagent_scope.clone(),
+                                subagent_id.clone(),
+                            );
+                        });
+                if let Some(model) = chosen_model {
+                    select = select.display(&model.name);
+                }
+                panel = panel.child(setting_row(&subagent.name, "", select.trigger(k), k));
+                if has_effort {
+                    let effort_scope = scope.clone();
+                    let effort_agent = subagent.id.clone();
+                    let effort_model = subagent.model.clone().unwrap_or_default();
+                    let effort_key = format!("settings-subagent-effort-{}", subagent.id);
+                    panel = panel.child(setting_row(
+                        &format!("{} effort", subagent.name),
+                        "",
+                        picker(
+                            s,
+                            k,
+                            layers,
+                            &effort_key,
+                            &efforts,
+                            subagent.effort.as_deref().unwrap_or("Model default"),
+                            move |s, value| {
+                                let l = live_mut(s);
+                                l.app.set_subagent_model(
+                                    effort_scope.clone(),
+                                    effort_agent.clone(),
+                                    Some(effort_model.clone()),
+                                    (value != "Model default").then(|| value.to_owned()),
+                                );
+                                l.schedule();
+                            },
+                        ),
+                        k,
+                    ));
+                }
+            }
+        }
     }
     let mut actions = row().w_full().gap(6.0).justify_end();
     if let Some(model) = &options.model {

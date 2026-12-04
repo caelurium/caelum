@@ -362,6 +362,7 @@ mod tests {
         let choices = ProviderChoices {
             default_model: Some("gemini-4-neon".into()),
             agents: Vec::new(),
+            subagents: Vec::new(),
             models: vec![
                 ProviderModelChoice {
                     id: "gemini-4-neon".into(),

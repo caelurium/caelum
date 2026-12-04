@@ -1,4 +1,10 @@
 //! Named, session-linked tasks using the transcript's existing disclosure state.
+mod drawer;
+mod strip;
+
+pub use drawer::{State, panel};
+pub use strip::{batch_view, composer_expanded, composer_strip};
+
 use crate::{
     Workspace,
     live::{live, live_mut},
@@ -10,7 +16,7 @@ use caelum_core::application::{
     presentation::{Outcome, Tool, now},
     subagents::Subagent,
 };
-use rune::{El, col, icon, row, text};
+use rune::{El, col, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 
 pub fn view(s: &Workspace, k: &Kit, index: usize, entry: &Entry, task: &Subagent) -> El {
@@ -58,11 +64,11 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, entry: &Entry, task: &Subagent
                 .padding(10.0)
                 .radius(8.0)
                 .child(
-                    icon(&ui::AGENT, 15.0).color(if tool.outcome == Outcome::Running {
-                        k.c.text_accent
-                    } else {
-                        k.c.icon_muted
-                    }),
+                    rune::el()
+                        .size(7.0, 7.0)
+                        .radius(3.5)
+                        .fill(ink)
+                        .a11y_hidden(),
                 )
                 .child(
                     text(&task.description)

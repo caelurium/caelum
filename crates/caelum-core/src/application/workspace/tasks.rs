@@ -70,7 +70,6 @@ impl Workspace {
                 std::path::Path::new(&s.scope.project).starts_with(path)
                     && !s.forgotten()
                     && (s.working()
-                        || s.swarm_active()
                         || s.attaching > 0
                         || s.generating_side_answer()
                         || s.archiving()

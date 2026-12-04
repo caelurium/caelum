@@ -59,14 +59,6 @@ impl Workspace {
         ) else {
             return;
         };
-        if id.starts_with("ses_swarm")
-            && self
-                .pending
-                .values()
-                .any(|p| matches!(p,Pending::Swarm(r) if r.provisioning(id)))
-        {
-            return;
-        }
         let known = self.sessions.iter().position(|s| {
             !s.forgotten()
                 && crate::remote::native::checkout_id(&s.scope.project).is_none()

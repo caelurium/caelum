@@ -20,9 +20,12 @@ impl Access {
         let task = match cmd {
             Command::Open(p) => {
                 if self.runner {
-                    return Some(self.verify_runner_path(p).map(|()| {
-                        Reply::Project(crate::projects::Project::vm_path(p.as_ref()).info())
-                    }));
+                    if p != &self.root {
+                        return Some(Err("Action outside the current VM connection.".into()));
+                    }
+                    return Some(Ok(Reply::Project(
+                        crate::projects::Project::vm_path(p.as_ref()).info(),
+                    )));
                 }
                 return Some(
                     crate::projects::Project::for_provider(p, Some(self))
@@ -33,13 +36,6 @@ impl Access {
             Command::Task(t) => t,
             _ => return None,
         };
-        if self.runner && task.project() != self.root {
-            return Some(self.worker_files(task.project()).and_then(|worker| {
-                worker
-                    .checkout_command(cmd, branches)
-                    .unwrap_or_else(|| Err("Unsupported worker checkout request.".into()))
-            }));
-        }
         let reply = match task {
             Task::Templates { .. } => {
                 let root = crate::remote::boat::checkout_quote(&self.root);

@@ -251,8 +251,6 @@ impl Workspace {
         let mut completed = Vec::new();
         let mut shells_completed = Vec::new();
         let mut titles_completed = Vec::new();
-        let mut swarm_turns = Vec::new();
-        let mut swarm_model = None;
         let mut records = Vec::new();
         for (index, session) in self.sessions.iter_mut().enumerate() {
             if session.forgotten()
@@ -262,9 +260,6 @@ impl Workspace {
                 continue;
             }
             if disconnected {
-                if session.swarm_worker() && session.working() {
-                    swarm_turns.push((index, crate::application::swarm::Turn::Unconfirmed));
-                }
                 session.usage = Default::default();
                 session.interrupt_side_question("Provider disconnected.");
                 let first_disconnect = !session.disconnected;
@@ -377,49 +372,6 @@ impl Workspace {
                 );
             }
             session.conversation.apply(provider, method, data);
-            if session.swarm_worker() {
-                use crate::application::swarm::Turn;
-                if method == "session.step.started" {
-                    if let (Some(provider), Some(id)) = (
-                        data["model"]["providerID"].as_str(),
-                        data["model"]["id"].as_str(),
-                    ) {
-                        swarm_model = Some((
-                            index,
-                            crate::application::swarm::Model {
-                                id: Some(format!("{provider}/{id}")),
-                                effort: data["model"]["variant"].as_str().map(str::to_owned),
-                            },
-                        ));
-                    }
-                }
-                let turn = match method {
-                    "session.step.started" => Some(Turn::Running),
-                    "session.inbox.delivered"
-                        if data["inboxID"].as_str().is_some_and(|msg| {
-                            session
-                                .remote_id
-                                .as_ref()
-                                .is_some_and(|id| msg == format!("msg_{id}_assignment"))
-                        }) =>
-                    {
-                        Some(Turn::Running)
-                    }
-                    "session.execution.succeeded" => Some(Turn::Complete),
-                    "session.execution.interrupted" => Some(Turn::Interrupted),
-                    "session.execution.failed" => Some(Turn::Failed(
-                        session
-                            .conversation
-                            .failure
-                            .notice()
-                            .map_or_else(|| "Execution failed".into(), |n| n.message.clone()),
-                    )),
-                    _ => None,
-                };
-                if let Some(turn) = turn {
-                    swarm_turns.push((index, turn));
-                }
-            }
             let model = match method {
                 "turn/started" | "antigravity/turnStarted" | "session.execution.started" => session
                     .pending_prompt()
@@ -520,29 +472,27 @@ impl Workspace {
                 session.title_state.note_live_rename(self.next_request);
             }
         }
-        if let Some((i, model)) = swarm_model {
-            self.observe_swarm_model(i, model);
-        }
-        for (i, turn) in swarm_turns {
-            self.swarm_turn(i, turn);
-        }
         for row in records {
             self.record_usage(row);
         }
         for index in completed {
-            if self.sessions[index].swarm_worker()
-                && self.selected != Some(index)
+            let is_subagent = matches!(
+                self.sessions[index].origin,
+                Some(caelum_protocol::SessionOrigin::Subagent { .. })
+            );
+            let waiting_on_subagents = self.sessions[index].scope.provider == Provider::OpenCode
+                && crate::application::subagents::running(
+                    &self.sessions[index].conversation.entries,
+                ) > 0;
+            if !is_subagent
+                && !waiting_on_subagents
+                && self.preferences.should_notify(
+                    self.selected == Some(index)
+                        && !self.window_background
+                        && !self.conversation_hidden
+                        && self.sessions[index].reading < 0.0,
+                )
                 && !self.sessions[index].disconnected
-            {
-                continue;
-            }
-            if self.preferences.should_notify(
-                self.selected == Some(index)
-                    && !self.window_background
-                    && !self.conversation_hidden
-                    && self.sessions[index].reading < 0.0,
-            ) && !self.sessions[index].disconnected
-                && !self.sessions[index].swarm_worker()
             {
                 self.request(
                     Command::Notify(Notification {

@@ -20,7 +20,23 @@ fn runner_session_and_next_draft_use_the_remote_opencode_lane() {
         "boat://checkout/checkout-example/opencode"
     );
     assert_eq!(app.sessions[next].scope.provider, Provider::OpenCode);
-    assert!(app.can_start_swarm(next));
+}
+
+#[test]
+fn selecting_ready_opencode_vm_opens_opencode_session_directly() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| crate::remote::scene(s, "remote-runner"));
+    advance(&mut rt, 0.2);
+    rt.update(|s, _| crate::remote::select(s, "checkout-example"));
+    advance(&mut rt, 0.2);
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, crate::panels::Screen::Conversation);
+    let slot = l.app.selected.expect("opencode session opened");
+    assert_eq!(
+        l.app.sessions[slot].scope.project,
+        "boat://checkout/checkout-example/opencode"
+    );
+    assert_eq!(l.app.sessions[slot].scope.provider, Provider::OpenCode);
 }
 
 #[test]
@@ -128,6 +144,7 @@ fn first_send_keeps_its_vm_and_options_when_the_user_switches_back_to_a_boat_cha
                 title: "Native session".into(),
                 updated_at: None,
                 working: false,
+                parent_id: None,
                 options: options.clone(),
             })),
         ))

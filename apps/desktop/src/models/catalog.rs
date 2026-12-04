@@ -117,10 +117,10 @@ pub(super) fn all(s: &Workspace) -> Vec<Model> {
         )
     });
     let (default_name, default_detail) = match owner {
-        Owner::Swarm(_, _, crate::swarm::ModelTarget::Selected) => {
-            ("Keep current models", "Clear next-turn model changes")
-        }
-        Owner::Swarm(..) => ("Automatic", "Use the inherited worker model"),
+        Owner::Subagent(..) => (
+            "Inherit parent model",
+            "Use the orchestrator session’s model",
+        ),
         Owner::Boat { .. } => ("Boat default", "Use the provider’s recommended model"),
         _ => ("Provider default", "Use the provider’s recommended model"),
     };

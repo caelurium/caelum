@@ -9,8 +9,8 @@ use caelum_core::{
 pub(super) enum Owner {
     Home(Scope, u64),
     Session(usize, Scope),
-    Swarm(usize, Scope, crate::swarm::ModelTarget),
     Defaults(Scope),
+    Subagent(Scope, String),
     Boat {
         checkout: String,
         thread: String,
@@ -46,8 +46,7 @@ impl Owner {
 
     pub(super) fn active(&self, l: &Live) -> bool {
         match self {
-            Self::Swarm(..) => l.panels.overlay().is_none() && self.editable(l),
-            Self::Defaults(scope) => {
+            Self::Defaults(scope) | Self::Subagent(scope, _) => {
                 l.panels.overlay() == Some(Screen::Settings)
                     && crate::settings::provider_project(l).as_ref() == Some(&scope.project)
             }
@@ -61,15 +60,6 @@ impl Owner {
 
     pub(super) fn editable(&self, l: &Live) -> bool {
         match self {
-            Self::Swarm(i, scope, target) => {
-                l.panels.screen == Screen::Swarm
-                    && l.app.selected == Some(*i)
-                    && l.app
-                        .sessions
-                        .get(*i)
-                        .is_some_and(|_| &crate::swarm::catalogue(l, *i, *target) == scope)
-                    && l.swarm.accepts_model(*i, *target)
-            }
             Self::Home(..) => l.app.home_project_available(),
             Self::Session(i, _) => l
                 .app
@@ -77,13 +67,13 @@ impl Owner {
                 .get(*i)
                 .is_some_and(|s| !s.archived() && !s.forgotten() && !s.archiving()),
             Self::Boat { checkout, .. } => l.app.can_switch_vm_thread(checkout),
-            Self::Defaults(_) => true,
+            Self::Defaults(_) | Self::Subagent(..) => true,
         }
     }
 
     pub(super) fn source(&self) -> Source {
         match self {
-            Self::Home(s, _) | Self::Session(_, s) | Self::Swarm(_, s, _) | Self::Defaults(s) => {
+            Self::Home(s, _) | Self::Session(_, s) | Self::Defaults(s) | Self::Subagent(s, _) => {
                 Source::Native(s.clone())
             }
             Self::Boat {
@@ -109,7 +99,7 @@ impl Owner {
                 .iter()
                 .map(|&p| Source::Boat(checkout.clone(), p))
                 .collect(),
-            Self::Defaults(_) | Self::Swarm(..) => vec![],
+            Self::Defaults(_) | Self::Subagent(..) => vec![],
         }
     }
 
@@ -127,7 +117,7 @@ impl Owner {
             || (self.tabs(l).contains(source)
                 && match self {
                     Self::Session(i, _) => l.app.can_switch_provider(*i),
-                    Self::Defaults(_) | Self::Swarm(..) => false,
+                    Self::Defaults(_) | Self::Subagent(..) => false,
                     _ => true,
                 })
     }
@@ -135,12 +125,19 @@ impl Owner {
     pub(super) fn options(&self, l: &Live) -> Options {
         match self {
             Self::Home(..) => l.app.home_options(),
-            Self::Swarm(_, _, target) => Options {
-                model: l.swarm.model(*target).cloned(),
-                ..Default::default()
-            },
             Self::Session(i, _) => l.app.sessions[*i].options.clone(),
             Self::Defaults(scope) => l.app.provider_options(scope).cloned().unwrap_or_default(),
+            Self::Subagent(scope, agent) => l
+                .app
+                .choices
+                .get(scope)
+                .and_then(|c| c.subagents.iter().find(|a| a.id == *agent))
+                .map(|a| Options {
+                    model: a.model.clone(),
+                    effort: a.effort.clone(),
+                    ..Default::default()
+                })
+                .unwrap_or_default(),
             Self::Boat { checkout, .. } => {
                 let thread = &l.app.remote.saved.checkouts[checkout].thread;
                 Options {
@@ -152,13 +149,13 @@ impl Owner {
         }
     }
 
-    pub(super) fn model_trigger(&self) -> &'static str {
+    pub(super) fn model_trigger(&self) -> String {
         match self {
-            Self::Home(..) => "home-model-trigger",
-            Self::Session(..) => "model-trigger",
-            Self::Swarm(_, _, target) => target.anchor(),
-            Self::Defaults(_) => "settings-model-trigger",
-            Self::Boat { .. } => "vm-model-trigger",
+            Self::Home(..) => "home-model-trigger".into(),
+            Self::Session(..) => "model-trigger".into(),
+            Self::Defaults(_) => "settings-model-trigger".into(),
+            Self::Subagent(_, agent) => format!("settings-subagent-{agent}-trigger"),
+            Self::Boat { .. } => "vm-model-trigger".into(),
         }
     }
 
@@ -175,7 +172,7 @@ impl Owner {
             Self::Home(..) => "home-draft".into(),
             Self::Session(i, _) => format!("live-draft-{i}"),
             Self::Boat { thread, .. } => format!("remote-draft-{thread}"),
-            Self::Defaults(_) | Self::Swarm(..) => self.model_trigger().into(),
+            Self::Defaults(_) | Self::Subagent(..) => self.model_trigger(),
         }
     }
 
@@ -231,13 +228,10 @@ impl Owner {
                     .iter()
                     .find(|m| Some(&m.id) == model.as_ref())
                     .and_then(|m| m.default_effort.clone());
-                if let Self::Swarm(i, _, target) = self {
-                    crate::swarm::set_model(
-                        l,
-                        *i,
-                        *target,
-                        caelum_core::application::swarm::Model { id: model, effort },
-                    );
+                if let Self::Subagent(_, agent) = self {
+                    l.app
+                        .set_subagent_model(scope.clone(), agent.clone(), model, effort);
+                    l.schedule();
                     return;
                 }
                 let update = |o: &mut Options| {

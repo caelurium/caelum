@@ -250,6 +250,7 @@ mod tests {
                 },
             ],
             agents: vec![],
+            subagents: vec![],
             default_model: Some("gpt-5.4".into()),
         };
         assert_eq!(fast_model(&choices).as_deref(), Some("gpt-5.4-mini"));

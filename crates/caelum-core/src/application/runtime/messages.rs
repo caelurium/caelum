@@ -10,10 +10,6 @@ use caelum_protocol::{
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum Command {
     #[serde(skip)]
-    Swarm(Box<crate::application::swarm::Operation>),
-    #[serde(skip)]
-    SwarmAssignment(SessionKey, String, crate::application::swarm::Role, String),
-    #[serde(skip)]
     RunCommand {
         project: String,
         run_id: u64,
@@ -68,6 +64,16 @@ pub enum Command {
     List(Scope),
     ListArchived(Scope),
     Choices(Scope),
+    SetSubagentModel {
+        scope: Scope,
+        agent: String,
+        model: Option<String>,
+        effort: Option<String>,
+    },
+    SetOrchestratorPreset {
+        scope: Scope,
+        enabled: bool,
+    },
     Start(Scope, Options),
     Fork(SessionKey, ForkBoundary),
     EditBranch(
@@ -102,8 +108,6 @@ pub struct OpenCodeMove {
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Reply {
-    #[serde(skip)]
-    Swarm(Box<crate::application::swarm::Outcome>),
     #[serde(skip)]
     Remote(crate::remote::Outcome),
     CheckpointFiles(Vec<String>),

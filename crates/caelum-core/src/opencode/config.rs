@@ -1,0 +1,508 @@
+use super::{OpenCodeError, OpenCodeProvider};
+use caelum_protocol::ProviderChoices;
+use reqwest::Method;
+use serde_json::{json, Map, Value};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+pub const ORCHESTRATOR_AGENT_ID: &str = "orchestrator";
+
+const ORCHESTRATOR_DESCRIPTION: &str = "Coordinates multi-file builds and refactors in a single turn: writes a contract and briefs, fans out parallel workers synchronously, runs checks and parallel reviews, and returns one concise final report.";
+
+const ORCHESTRATOR_SYSTEM: &str = "You are a single-turn build orchestrator. Plan a short contract and clear file-scoped briefs, fan out parallel worker subagents (using `general` or `explore` with `background: false`) so your turn stays open while they run, absorb their results, run verification checks, fan out parallel reviewers if needed, dispatch targeted fixes, and return one concise final report to the main session. Never spawn another `orchestrator` subagent.";
+
+impl OpenCodeProvider {
+    pub fn set_subagent_model(
+        &self,
+        project_path: impl AsRef<Path>,
+        agent: &str,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Result<ProviderChoices, OpenCodeError> {
+        let agent = agent.trim();
+        if agent.is_empty()
+            || !agent
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        {
+            return Err(OpenCodeError::Protocol(
+                "Invalid subagent identifier.".into(),
+            ));
+        }
+        self.update_config(project_path, |raw| {
+            patch_subagent_model(raw, agent, model, effort)
+        })
+    }
+
+    pub fn set_orchestrator_preset(
+        &self,
+        project_path: impl AsRef<Path>,
+        enabled: bool,
+    ) -> Result<ProviderChoices, OpenCodeError> {
+        self.update_config(project_path, |raw| patch_orchestrator_preset(raw, enabled))
+    }
+
+    fn update_config(
+        &self,
+        project_path: impl AsRef<Path>,
+        patch: impl FnOnce(Option<&str>) -> Result<String, OpenCodeError>,
+    ) -> Result<ProviderChoices, OpenCodeError> {
+        let project = self.project(project_path.as_ref())?;
+        let server = self.server(&project)?;
+        let query = [(
+            "location[directory]",
+            project.path().to_string_lossy().into_owned(),
+        )];
+        let entries = server.request_json(Method::GET, "/api/config", &query, None)?;
+        let path = resolve_config_path(&entries, project.path())
+            .or_else(|| {
+                if self.inner.remote.is_none() {
+                    fallback_local_config_path()
+                } else {
+                    None
+                }
+            })
+            .ok_or_else(|| {
+                OpenCodeError::Protocol("Could not determine OpenCode config path.".into())
+            })?;
+
+        let raw = if let Some(vm) = &self.inner.remote {
+            let path_str = path
+                .to_str()
+                .ok_or_else(|| OpenCodeError::Protocol("Invalid remote config path.".into()))?;
+            vm.read_opencode_config(path_str)
+                .map_err(OpenCodeError::Protocol)?
+        } else {
+            match fs::read_to_string(&path) {
+                Ok(content) => Some(content),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => {
+                    return Err(OpenCodeError::Protocol(format!(
+                        "Could not read {}: {error}",
+                        path.display()
+                    )))
+                }
+            }
+        };
+
+        let updated = patch(raw.as_deref())?;
+
+        if let Some(vm) = &self.inner.remote {
+            let path_str = path
+                .to_str()
+                .ok_or_else(|| OpenCodeError::Protocol("Invalid remote config path.".into()))?;
+            vm.write_opencode_config(path_str, &updated)
+                .map_err(OpenCodeError::Protocol)?;
+        } else {
+            write_local_atomic(&path, &updated)?;
+        }
+
+        server.request_json(Method::POST, "/api/location/reload", &[], None)?;
+        self.choices(project_path)
+    }
+}
+
+fn resolve_config_path(entries: &Value, project_root: &Path) -> Option<PathBuf> {
+    let list = entries.as_array()?;
+    let config_dir = list
+        .iter()
+        .filter(|entry| entry.get("type").and_then(Value::as_str) == Some("directory"))
+        .filter_map(|entry| entry.get("path").and_then(Value::as_str).map(PathBuf::from))
+        .find(|dir| !dir.starts_with(project_root));
+
+    if let Some(dir) = config_dir {
+        let existing = list
+            .iter()
+            .filter(|entry| entry.get("type").and_then(Value::as_str) == Some("document"))
+            .filter_map(|entry| entry.get("path").and_then(Value::as_str).map(PathBuf::from))
+            .rfind(|doc| doc.parent() == Some(dir.as_path()));
+        return Some(existing.unwrap_or_else(|| dir.join("opencode.json")));
+    }
+
+    list.iter()
+        .filter(|entry| entry.get("type").and_then(Value::as_str) == Some("document"))
+        .filter_map(|entry| entry.get("path").and_then(Value::as_str).map(PathBuf::from))
+        .rfind(|doc| !doc.starts_with(project_root))
+}
+
+fn fallback_local_config_path() -> Option<PathBuf> {
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(xdg).join("opencode").join("opencode.json"));
+    }
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(|home| {
+            PathBuf::from(home)
+                .join(".config")
+                .join("opencode")
+                .join("opencode.json")
+        })
+}
+
+fn write_local_atomic(path: &Path, content: &str) -> Result<(), OpenCodeError> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| OpenCodeError::Protocol("Invalid config file path.".into()))?;
+    fs::create_dir_all(parent).map_err(|error| {
+        OpenCodeError::Protocol(format!("Could not create {}: {error}", parent.display()))
+    })?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("opencode.json");
+    let temp = parent.join(format!(".{name}.caelum-{}.tmp", std::process::id()));
+    fs::write(&temp, content).map_err(|error| {
+        OpenCodeError::Protocol(format!("Could not write {}: {error}", temp.display()))
+    })?;
+    fs::rename(&temp, path).map_err(|error| {
+        let _ = fs::remove_file(&temp);
+        OpenCodeError::Protocol(format!("Could not update {}: {error}", path.display()))
+    })
+}
+
+pub(super) fn patch_subagent_model(
+    raw: Option<&str>,
+    agent: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<String, OpenCodeError> {
+    let mut doc = match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(text) => {
+            let stripped = strip_jsonc(text);
+            serde_json::from_str::<Value>(&stripped).map_err(|error| {
+                OpenCodeError::Protocol(format!("Invalid OpenCode config JSON: {error}"))
+            })?
+        }
+        None => json!({ "$schema": "https://opencode.ai/config.json" }),
+    };
+
+    let root = doc.as_object_mut().ok_or_else(|| {
+        OpenCodeError::Protocol("OpenCode config root must be a JSON object.".into())
+    })?;
+
+    match model.map(str::trim).filter(|m| !m.is_empty()) {
+        Some(model_id) => {
+            let value = match effort.map(str::trim).filter(|e| !e.is_empty()) {
+                Some(variant) => format!("{model_id}#{variant}"),
+                None => model_id.to_owned(),
+            };
+            let agents = root
+                .entry("agents")
+                .or_insert_with(|| Value::Object(Map::new()))
+                .as_object_mut()
+                .ok_or_else(|| {
+                    OpenCodeError::Protocol("OpenCode config `agents` must be an object.".into())
+                })?;
+            let entry = agents
+                .entry(agent.to_owned())
+                .or_insert_with(|| Value::Object(Map::new()))
+                .as_object_mut()
+                .ok_or_else(|| {
+                    OpenCodeError::Protocol(format!(
+                        "OpenCode config `agents.{agent}` must be an object."
+                    ))
+                })?;
+            entry.insert("model".into(), Value::String(value));
+        }
+        None => {
+            if let Some(agents) = root.get_mut("agents").and_then(Value::as_object_mut) {
+                if let Some(entry) = agents.get_mut(agent).and_then(Value::as_object_mut) {
+                    entry.remove("model");
+                    if entry.is_empty() {
+                        agents.remove(agent);
+                    }
+                }
+                if agents.is_empty() {
+                    root.remove("agents");
+                }
+            }
+        }
+    }
+
+    let mut out = serde_json::to_string_pretty(&doc).map_err(|error| {
+        OpenCodeError::Protocol(format!("Could not serialize OpenCode config: {error}"))
+    })?;
+    out.push('\n');
+    Ok(out)
+}
+
+pub(super) fn patch_orchestrator_preset(
+    raw: Option<&str>,
+    enabled: bool,
+) -> Result<String, OpenCodeError> {
+    let mut doc = match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(text) => {
+            let stripped = strip_jsonc(text);
+            serde_json::from_str::<Value>(&stripped).map_err(|error| {
+                OpenCodeError::Protocol(format!("Invalid OpenCode config JSON: {error}"))
+            })?
+        }
+        None => json!({ "$schema": "https://opencode.ai/config.json" }),
+    };
+
+    let root = doc.as_object_mut().ok_or_else(|| {
+        OpenCodeError::Protocol("OpenCode config root must be a JSON object.".into())
+    })?;
+
+    if enabled {
+        let agents = root
+            .entry("agents")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .ok_or_else(|| {
+                OpenCodeError::Protocol("OpenCode config `agents` must be an object.".into())
+            })?;
+        let entry = agents
+            .entry(ORCHESTRATOR_AGENT_ID.to_owned())
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .ok_or_else(|| {
+                OpenCodeError::Protocol(format!(
+                    "OpenCode config `agents.{ORCHESTRATOR_AGENT_ID}` must be an object."
+                ))
+            })?;
+        entry.insert("mode".into(), Value::String("subagent".into()));
+        entry.insert(
+            "description".into(),
+            Value::String(ORCHESTRATOR_DESCRIPTION.into()),
+        );
+        entry.insert("system".into(), Value::String(ORCHESTRATOR_SYSTEM.into()));
+        entry.insert(
+            "permissions".into(),
+            json!([
+                { "action": "subagent", "resource": "*", "effect": "allow" },
+                { "action": "subagent", "resource": ORCHESTRATOR_AGENT_ID, "effect": "deny" },
+                { "action": "question", "resource": "*", "effect": "deny" }
+            ]),
+        );
+    } else if let Some(agents) = root.get_mut("agents").and_then(Value::as_object_mut) {
+        agents.remove(ORCHESTRATOR_AGENT_ID);
+        if agents.is_empty() {
+            root.remove("agents");
+        }
+    }
+
+    let mut out = serde_json::to_string_pretty(&doc).map_err(|error| {
+        OpenCodeError::Protocol(format!("Could not serialize OpenCode config: {error}"))
+    })?;
+    out.push('\n');
+    Ok(out)
+}
+
+fn strip_jsonc(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut no_comments = String::with_capacity(input.len());
+    let mut i = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if in_string {
+            no_comments.push(ch as char);
+            if escaped {
+                escaped = false;
+            } else if ch == b'\\' {
+                escaped = true;
+            } else if ch == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == b'"' {
+            in_string = true;
+            no_comments.push('"');
+            i += 1;
+            continue;
+        }
+        if ch == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if ch == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        no_comments.push(ch as char);
+        i += 1;
+    }
+
+    let chars: Vec<char> = no_comments.chars().collect();
+    let mut out = String::with_capacity(no_comments.len());
+    let mut idx = 0;
+    in_string = false;
+    escaped = false;
+    while idx < chars.len() {
+        let ch = chars[idx];
+        if in_string {
+            out.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            idx += 1;
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            out.push(ch);
+            idx += 1;
+            continue;
+        }
+        if ch == ',' {
+            let mut look = idx + 1;
+            while look < chars.len() && chars[look].is_whitespace() {
+                look += 1;
+            }
+            if look < chars.len() && matches!(chars[look], '}' | ']') {
+                idx += 1;
+                continue;
+            }
+        }
+        out.push(ch);
+        idx += 1;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patches_jsonc_subagent_model_and_clears_empty_objects() {
+        let initial = r#"{
+            // User comment
+            "$schema": "https://opencode.ai/config.json",
+            "plugins": [],
+        }"#;
+        let updated = patch_subagent_model(
+            Some(initial),
+            "explore",
+            Some("deepseek/deepseek-chat"),
+            None,
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&updated).unwrap();
+        assert_eq!(
+            parsed["agents"]["explore"]["model"],
+            "deepseek/deepseek-chat"
+        );
+
+        let with_effort = patch_subagent_model(
+            Some(&updated),
+            "general",
+            Some("deepseek/deepseek-reasoner"),
+            Some("high"),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&with_effort).unwrap();
+        assert_eq!(
+            parsed["agents"]["general"]["model"],
+            "deepseek/deepseek-reasoner#high"
+        );
+
+        let cleared_explore =
+            patch_subagent_model(Some(&with_effort), "explore", None, None).unwrap();
+        let parsed: Value = serde_json::from_str(&cleared_explore).unwrap();
+        assert!(parsed["agents"].get("explore").is_none());
+        assert_eq!(
+            parsed["agents"]["general"]["model"],
+            "deepseek/deepseek-reasoner#high"
+        );
+
+        let cleared_all =
+            patch_subagent_model(Some(&cleared_explore), "general", None, None).unwrap();
+        let parsed: Value = serde_json::from_str(&cleared_all).unwrap();
+        assert!(parsed.get("agents").is_none());
+    }
+
+    #[test]
+    fn resolves_global_config_document_outside_project_root() {
+        let entries = json!([
+            { "type": "document", "info": {} },
+            { "type": "document", "path": "/home/user/.config/opencode/opencode.jsonc", "info": {} },
+            { "type": "directory", "path": "/home/user/.config/opencode" },
+            { "type": "document", "path": "/repo/opencode.json", "info": {} },
+        ]);
+        assert_eq!(
+            resolve_config_path(&entries, Path::new("/repo")),
+            Some(PathBuf::from("/home/user/.config/opencode/opencode.jsonc"))
+        );
+    }
+
+    #[test]
+    fn creates_opencode_json_when_global_directory_has_no_document_yet() {
+        let entries = json!([
+            { "type": "directory", "path": "/home/user/.config/opencode" },
+        ]);
+        assert_eq!(
+            resolve_config_path(&entries, Path::new("/repo")),
+            Some(PathBuf::from("/home/user/.config/opencode/opencode.json"))
+        );
+    }
+
+    #[test]
+    fn patches_orchestrator_preset_and_preserves_existing_model_and_siblings() {
+        let initial = patch_subagent_model(
+            None,
+            "general",
+            Some("opencode-go/deepseek-v4.1-flash"),
+            Some("max"),
+        )
+        .unwrap();
+        let enabled = patch_orchestrator_preset(Some(&initial), true).unwrap();
+        let parsed: Value = serde_json::from_str(&enabled).unwrap();
+        assert_eq!(parsed["agents"]["orchestrator"]["mode"], "subagent");
+        assert!(parsed["agents"]["orchestrator"]["system"]
+            .as_str()
+            .unwrap()
+            .contains("background: false"));
+        assert_eq!(
+            parsed["agents"]["orchestrator"]["permissions"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(
+            parsed["agents"]["general"]["model"],
+            "opencode-go/deepseek-v4.1-flash#max"
+        );
+
+        let with_model = patch_subagent_model(
+            Some(&enabled),
+            "orchestrator",
+            Some("openai/gpt-5.2"),
+            Some("high"),
+        )
+        .unwrap();
+        let re_enabled = patch_orchestrator_preset(Some(&with_model), true).unwrap();
+        let parsed: Value = serde_json::from_str(&re_enabled).unwrap();
+        assert_eq!(
+            parsed["agents"]["orchestrator"]["model"],
+            "openai/gpt-5.2#high"
+        );
+
+        let disabled = patch_orchestrator_preset(Some(&re_enabled), false).unwrap();
+        let parsed: Value = serde_json::from_str(&disabled).unwrap();
+        assert!(parsed["agents"].get("orchestrator").is_none());
+        assert_eq!(
+            parsed["agents"]["general"]["model"],
+            "opencode-go/deepseek-v4.1-flash#max"
+        );
+    }
+}

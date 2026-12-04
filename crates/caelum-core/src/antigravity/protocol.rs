@@ -178,6 +178,7 @@ pub(super) fn parse_choices(result: &Value) -> ProviderChoices {
     ProviderChoices {
         models,
         agents,
+        subagents: Vec::new(),
         default_model,
     }
 }

@@ -277,3 +277,376 @@ fn opening_a_subagent_reuses_its_scoped_session_without_changing_parent_drafts()
     assert!(app.open_subagent(0, "opencode-tool-task").is_none());
     assert!(app.open_subagent(0, "missing").is_none());
 }
+
+#[test]
+fn discovery_skips_new_subagent_sessions_and_hides_saved_subagents_from_sidebar() {
+    let mut app = workspace();
+    let scope = Scope {
+        project: "/project".into(),
+        provider: Provider::OpenCode,
+    };
+    app.projects.push(caelum_protocol::ProjectInfo {
+        path: "/project".into(),
+        name: "Project".into(),
+    });
+    app.sessions[0].scope = scope.clone();
+    app.sessions[0].remote_id = Some("ses_parent".into());
+    app.sessions[1].scope = scope.clone();
+    app.sessions[1].remote_id = Some("ses_saved_child".into());
+    app.sessions[1].conversation.set_working(true);
+    assert_eq!(app.sidebar_sessions(Some("/project"), "", false).len(), 2);
+
+    app.discover_sessions(scope.clone());
+    let list_req = app
+        .commands()
+        .into_iter()
+        .find(|(_, cmd)| matches!(cmd, Command::List(s) if s == &scope))
+        .unwrap()
+        .0;
+    app.apply(Event::Completed(
+        list_req,
+        Ok(Reply::Sessions(vec![
+            Summary {
+                key: SessionKey {
+                    scope: scope.clone(),
+                    id: "ses_saved_child".into(),
+                },
+                title: "Explore persistence".into(),
+                updated_at: Some(2000),
+                working: true,
+                parent_id: Some("ses_parent".into()),
+                options: Options::default(),
+            },
+            Summary {
+                key: SessionKey {
+                    scope: scope.clone(),
+                    id: "ses_new_child".into(),
+                },
+                title: "Explore runtime".into(),
+                updated_at: Some(2001),
+                working: true,
+                parent_id: Some("ses_parent".into()),
+                options: Options::default(),
+            },
+        ])),
+    ));
+
+    assert_eq!(app.sessions.len(), 2);
+    assert!(matches!(
+        &app.sessions[1].origin,
+        Some(caelum_protocol::SessionOrigin::Subagent {
+            parent_remote_id,
+            ..
+        }) if parent_remote_id == "ses_parent"
+    ));
+    assert_eq!(app.subagent_parent(1), Some(0));
+    assert_eq!(
+        app.sidebar_sessions(Some("/project"), "", false),
+        vec![crate::application::FeedSession::Local(0)]
+    );
+    assert!(app.overview_sessions("").is_empty());
+}
+
+#[test]
+fn peeking_or_resuming_a_subagent_keeps_it_hidden_from_sidebar() {
+    let mut app = workspace();
+    let scope = Scope {
+        project: "/project".into(),
+        provider: Provider::OpenCode,
+    };
+    app.projects.push(caelum_protocol::ProjectInfo {
+        path: "/project".into(),
+        name: "Project".into(),
+    });
+    app.sessions[0].scope = scope.clone();
+    app.sessions[0].remote_id = Some("ses_parent".into());
+    app.sessions[0]
+        .conversation
+        .history(Provider::OpenCode, &[launch("task", 1000)], false);
+    app.sessions[1].scope = scope.clone();
+    app.sessions[1].remote_id = Some("ses_resumed_child".into());
+
+    let child = app.peek_subagent(0, "opencode-tool-task").unwrap();
+    assert!(matches!(
+        &app.sessions[child].origin,
+        Some(caelum_protocol::SessionOrigin::Subagent {
+            parent_remote_id,
+            entry_id,
+        }) if parent_remote_id == "ses_parent" && entry_id == "opencode-tool-task"
+    ));
+    app.sessions[0].conversation.entries.clear();
+    assert_eq!(app.subagent_parent(child), Some(0));
+
+    app.refresh_session(1);
+    let resume_req = app
+        .commands()
+        .into_iter()
+        .find(|(_, cmd)| matches!(cmd, Command::Resume(k) if k.id == "ses_resumed_child"))
+        .unwrap()
+        .0;
+    app.apply(Event::Completed(
+        resume_req,
+        Ok(Reply::Session(Summary {
+            key: SessionKey {
+                scope,
+                id: "ses_resumed_child".into(),
+            },
+            title: "Explore CLI".into(),
+            updated_at: Some(3000),
+            working: false,
+            parent_id: Some("ses_parent".into()),
+            options: Options::default(),
+        })),
+    ));
+
+    assert_eq!(
+        app.sidebar_sessions(Some("/project"), "", false),
+        vec![crate::application::FeedSession::Local(0)]
+    );
+}
+
+#[test]
+fn stop_all_and_input_count_traverse_nested_orchestrator_workers() {
+    let mut app = workspace();
+    let scope = Scope {
+        project: "/project".into(),
+        provider: Provider::OpenCode,
+    };
+    app.sessions[0].scope = scope.clone();
+    app.sessions[0].remote_id = Some("ses_main".into());
+    app.sessions[0].conversation.history(
+        Provider::OpenCode,
+        &[json!({
+            "id": "msg_orch",
+            "type": "assistant",
+            "time": {"created": 1000, "completed": 1100},
+            "content": [{
+                "type": "tool",
+                "id": "orch_task",
+                "name": "subagent",
+                "time": {"created": 1000, "completed": 1100},
+                "state": {
+                    "status": "completed",
+                    "input": {
+                        "agent": "orchestrator",
+                        "description": "Coordinate build",
+                        "prompt": "Build calculator",
+                        "background": true
+                    },
+                    "metadata": {"sessionID": "ses_orch", "status": "running"},
+                    "content": [{"type": "text", "text": "Running"}]
+                }
+            }]
+        })],
+        false,
+    );
+    app.sessions[1].scope = scope.clone();
+    app.sessions[1].remote_id = Some("ses_orch".into());
+    app.sessions[1].conversation.history(
+        Provider::OpenCode,
+        &[json!({
+            "id": "msg_worker",
+            "type": "assistant",
+            "time": {"created": 1200, "completed": 1300},
+            "content": [{
+                "type": "tool",
+                "id": "worker_task",
+                "name": "subagent",
+                "time": {"created": 1200, "completed": 1300},
+                "state": {
+                    "status": "completed",
+                    "input": {
+                        "agent": "general",
+                        "description": "Write engine.js",
+                        "prompt": "Implement engine.js",
+                        "background": true
+                    },
+                    "metadata": {"sessionID": "ses_worker", "status": "running"},
+                    "content": [{"type": "text", "text": "Running"}]
+                }
+            }]
+        })],
+        false,
+    );
+    app.questions.push(caelum_protocol::QuestionPrompt {
+        provider: "opencode".into(),
+        project_path: "/project".into(),
+        session_id: "ses_worker".into(),
+        request_id: "q_worker".into(),
+        title: "Confirm choice".into(),
+        fields: Vec::new(),
+    });
+    assert_eq!(app.subagent_input_count(0), 1);
+
+    let _ = app.commands();
+    assert_eq!(app.stop_all_subagents(0), 2);
+    let cancelled: Vec<String> = app
+        .commands()
+        .into_iter()
+        .filter_map(|(_, cmd)| match cmd {
+            Command::Cancel(key) => Some(key.id),
+            _ => None,
+        })
+        .collect();
+    assert!(cancelled.contains(&"ses_orch".to_string()));
+    assert!(cancelled.contains(&"ses_worker".to_string()));
+}
+
+#[test]
+fn background_orchestrator_keeps_main_session_nonblocking_with_single_final_notification() {
+    let mut app = workspace();
+    let scope = Scope {
+        project: "/project".into(),
+        provider: Provider::OpenCode,
+    };
+    app.window_background = true;
+    app.sessions[0].scope = scope.clone();
+    app.sessions[0].remote_id = Some("ses_main".into());
+    app.sessions[0].title = "Main session".into();
+    app.sessions[0].conversation.set_working(true);
+
+    let event = |session_id: &str, kind: &str, mut data: serde_json::Value| {
+        data["sessionID"] = session_id.into();
+        opencode(kind, data)
+    };
+
+    app.apply(event(
+        "ses_main",
+        "session.tool.input.started",
+        json!({"id": "orch", "name": "subagent", "_created": 1000}),
+    ));
+    app.apply(event(
+        "ses_main",
+        "session.tool.called",
+        json!({
+            "id": "orch",
+            "input": {
+                "agent": "orchestrator",
+                "description": "Build calculator",
+                "prompt": "Coordinate build",
+                "background": true
+            }
+        }),
+    ));
+    app.apply(event(
+        "ses_main",
+        "session.tool.success",
+        json!({
+            "id": "orch",
+            "metadata": {"sessionID": "ses_orch", "status": "running"},
+            "content": [{"type": "text", "text": "Running"}],
+            "_created": 1100
+        }),
+    ));
+    let _ = app.commands();
+    app.apply(event(
+        "ses_main",
+        "session.execution.succeeded",
+        json!({"_created": 1200}),
+    ));
+
+    assert!(!app.sessions[0].working());
+    assert_eq!(app.turn_preview(&app.sessions[0]).label, "Background");
+    let cmds = app.commands();
+    assert!(!cmds.iter().any(|(_, c)| matches!(c, Command::Notify(_))));
+    for (req, cmd) in cmds {
+        if let Command::Resume(key) = cmd {
+            app.apply(Event::Completed(
+                req,
+                Ok(Reply::Resumed(
+                    Summary {
+                        key,
+                        title: "Main session".into(),
+                        updated_at: Some(1200),
+                        working: false,
+                        parent_id: None,
+                        options: Options::default(),
+                    },
+                    caelum_protocol::SessionHistoryPage {
+                        data: Vec::new(),
+                        next_cursor: None,
+                        is_working: Some(false),
+                        model: None,
+                        effort: None,
+                        agent: None,
+                    },
+                )),
+            ));
+        }
+    }
+    for (req, cmd) in app.commands() {
+        if matches!(cmd, Command::Inbox(_)) {
+            app.apply(Event::Completed(req, Ok(Reply::Inbox(Vec::new()))));
+        }
+    }
+    assert!(!app.will_queue(0));
+    assert!(app.sessions[0].can_send());
+
+    assert!(app.send(0, "Quick unrelated question".into()));
+    let cmds = app.commands();
+    let send_req = cmds
+        .iter()
+        .find_map(|(id, c)| match c {
+            Command::Send(k, text, _)
+                if k.id == "ses_main" && text == "Quick unrelated question" =>
+            {
+                Some(*id)
+            }
+            _ => None,
+        })
+        .expect("expected immediate Send");
+    app.apply(Event::Completed(send_req, Ok(Reply::Done)));
+
+    app.apply(event(
+        "ses_main",
+        "session.execution.succeeded",
+        json!({"_created": 1500}),
+    ));
+    let cmds = app.commands();
+    assert!(!cmds.iter().any(|(_, c)| matches!(c, Command::Notify(_))));
+
+    let orch = app.peek_subagent(0, "opencode-tool-orch").unwrap();
+    app.sessions[orch].conversation.set_working(true);
+    let _ = app.commands();
+    app.apply(event(
+        "ses_orch",
+        "session.execution.succeeded",
+        json!({"_created": 2000}),
+    ));
+    let cmds = app.commands();
+    assert!(!cmds.iter().any(|(_, c)| matches!(c, Command::Notify(_))));
+
+    app.apply(event(
+        "ses_main",
+        "session.synthetic",
+        json!({
+            "id": "msg_done",
+            "type": "synthetic",
+            "time": {"created": 2150},
+            "metadata": {
+                "source": "subagent",
+                "childID": "ses_orch",
+                "agent": "orchestrator",
+                "state": "completed"
+            },
+            "text": "<subagent sessionID=\"ses_orch\" state=\"completed\" description=\"Build calculator\">\nDone.\n</subagent>"
+        }),
+    ));
+    app.apply(event(
+        "ses_main",
+        "session.text.delta",
+        json!({"assistantMessageID": "answer_final", "delta": "Build complete.", "_created": 2180}),
+    ));
+    app.apply(event(
+        "ses_main",
+        "session.execution.succeeded",
+        json!({"_created": 2200}),
+    ));
+    let cmds = app.commands();
+    assert_eq!(
+        cmds.iter()
+            .filter(|(_, c)| matches!(c, Command::Notify(_)))
+            .count(),
+        1
+    );
+}

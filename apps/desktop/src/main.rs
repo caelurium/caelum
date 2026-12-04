@@ -27,7 +27,6 @@ mod shells;
 mod split;
 mod state;
 mod subagents;
-mod swarm;
 mod theme;
 mod ui;
 mod updates;
@@ -518,8 +517,6 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         remote::screen(s, &k, padding, cx.is_reduced_motion(), &mut layers)
     } else if home::is_home(s) {
         home::view(s, &k, cx.is_reduced_motion(), &mut layers)
-    } else if swarm::visible(s) {
-        swarm::view(s, &k, width)
     } else if overview::is_overview(s) {
         let mut pane = col()
             .w_full()
@@ -568,9 +565,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             ))
     };
     let has_composer = s.live.as_ref().is_none_or(|live| {
-        if live.panels.screen == panels::Screen::Swarm {
-            false
-        } else if split_visible {
+        if split_visible {
             split::composer_target(live).is_some()
         } else {
             !matches!(
@@ -749,8 +744,7 @@ fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return runner::on_key(s, ev, tx) || panels::on_key(s, ev, tx);
     }
     if s.live.is_some()
-        && (swarm::on_key(s, ev)
-            || overview::on_key(s, ev, tx)
+        && (overview::on_key(s, ev, tx)
             || questions::on_key(s, ev, tx)
             || split::on_key(s, ev, tx)
             || live::sidebar_key(s, ev, tx)

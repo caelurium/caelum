@@ -13,12 +13,13 @@ use std::{
 
 use caelum_protocol::{
     OpenCodeCommandInfo, OpenCodeCommandInput, OpenCodeEvent, OpenCodeSession, ProviderChoice,
-    ProviderChoices, ProviderModelChoice,
+    ProviderChoices, ProviderModelChoice, SubagentChoice,
 };
 use reqwest::{blocking::Client, Method};
 use serde_json::{json, Value};
 use thiserror::Error;
 
+pub(crate) mod config;
 mod events;
 mod generate;
 mod permissions;
@@ -27,10 +28,11 @@ mod server;
 mod sessions;
 mod shells;
 mod stats;
-mod swarm;
 #[cfg(test)]
 mod tests;
 mod transport;
+
+pub use config::ORCHESTRATOR_AGENT_ID;
 
 use permissions::deny_pending_approvals;
 #[cfg(test)]
@@ -73,7 +75,6 @@ struct ProviderInner {
 
 struct OpenCodeServer {
     attachment: Option<Arc<AtomicBool>>,
-    swarm_routes: Arc<swarm::Routes>,
     process_id: Option<ProcessId>,
     base_url: String,
     client: Client,
@@ -93,8 +94,9 @@ impl OpenCodeProvider {
     fn project(&self, path: impl AsRef<Path>) -> Result<Project, OpenCodeError> {
         let path = path.as_ref();
         if let Some(vm) = &self.inner.remote {
-            vm.verify_runner_path(path.to_str().ok_or(OpenCodeError::SessionNotInProject)?)
-                .map_err(OpenCodeError::Protocol)?;
+            if path != Path::new(&vm.root) {
+                return Err(OpenCodeError::SessionNotInProject);
+            }
             Ok(Project::vm_path(path))
         } else {
             Ok(Project::open(path)?)
@@ -247,10 +249,11 @@ impl OpenCodeProvider {
                 })
             })
             .collect();
-        let agents = agents
+        let agent_entries = agents
             .get("data")
             .and_then(Value::as_array)
-            .ok_or_else(|| OpenCodeError::Protocol("agent list has no data array".into()))?
+            .ok_or_else(|| OpenCodeError::Protocol("agent list has no data array".into()))?;
+        let primary_agents = agent_entries
             .iter()
             .filter(|agent| {
                 agent.get("hidden").and_then(Value::as_bool) != Some(true)
@@ -263,9 +266,29 @@ impl OpenCodeProvider {
                 })
             })
             .collect();
+        let subagents = agent_entries
+            .iter()
+            .filter(|agent| {
+                agent.get("hidden").and_then(Value::as_bool) != Some(true)
+                    && agent.get("mode").and_then(Value::as_str) == Some("subagent")
+            })
+            .filter_map(|agent| {
+                let model_ref = agent.get("model");
+                Some(SubagentChoice {
+                    id: agent.get("id")?.as_str()?.to_owned(),
+                    name: agent.get("name")?.as_str()?.to_owned(),
+                    model: model_ref.and_then(model_id),
+                    effort: model_ref
+                        .and_then(|m| m.get("variant"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                })
+            })
+            .collect();
         Ok(ProviderChoices {
             models,
-            agents,
+            agents: primary_agents,
+            subagents,
             default_model,
         })
     }

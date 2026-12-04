@@ -77,6 +77,7 @@ fn refresh_open_sessions_reloads_catalogues_for_each_open_scope_once() {
         ProviderChoices {
             models: vec![],
             agents: vec![],
+            subagents: vec![],
             default_model: None,
         },
     );

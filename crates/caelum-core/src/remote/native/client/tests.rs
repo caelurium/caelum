@@ -5,8 +5,7 @@ use crate::remote::{Host, MachineId};
 use std::sync::mpsc as blocking;
 
 #[test]
-fn runner_dispatch_requires_the_same_machine_provider_worktree_and_worker_slot() {
-    use crate::application::swarm::{Operation, Role};
+fn runner_dispatch_rejects_codex_commands_on_opencode_runner() {
     let target = NativeTarget {
         machine: MachineId {
             host: Host::Boat,
@@ -17,45 +16,6 @@ fn runner_dispatch_requires_the_same_machine_provider_worktree_and_worker_slot()
         checkout_root: "/vm/project".into(),
     };
     let runner = Binding::new("one/opencode", &target).unwrap();
-    let legacy = Binding::new("one", &target).unwrap();
-    let id = "1234567890abcdef1234567890abcdef";
-    let key = |project: String, id: String| SessionKey {
-        scope: Scope {
-            project,
-            provider: Provider::OpenCode,
-        },
-        id,
-    };
-    let lead = key(runner.project.clone(), "ses_lead".into());
-    let child = key(
-        format!("{}/{id}/worker-02", runner.project),
-        format!("ses_swarm{id}w1"),
-    );
-    let attach = |b: &Binding, child: SessionKey| {
-        b.outgoing(Command::Swarm(Box::new(Operation::Reconnect {
-            lead: lead.clone(),
-            child,
-            role: Role::Write,
-        })))
-    };
-    assert!(attach(&runner, child.clone()).is_ok());
-    assert!(attach(&legacy, child.clone()).is_err());
-    for project in [
-        format!("boat://checkout/two/opencode/{id}/worker-02"),
-        format!("{}/{id}/worker-01", runner.project),
-        format!("{}/{id}/worker-02/..", runner.project),
-        format!("/vm/project.caelum-swarms/{id}/worker-02"),
-    ] {
-        assert!(attach(&runner, key(project, child.id.clone())).is_err());
-    }
-    assert!(runner
-        .outgoing(Command::SwarmAssignment(
-            child,
-            "work".into(),
-            Role::Explore,
-            lead.id
-        ))
-        .is_err());
     assert!(runner
         .outgoing(Command::Start(
             Scope {
@@ -64,6 +24,37 @@ fn runner_dispatch_requires_the_same_machine_provider_worktree_and_worker_slot()
             },
             Options::default()
         ))
+        .is_err());
+    assert!(runner
+        .outgoing(Command::Start(
+            Scope {
+                project: runner.project.clone(),
+                provider: Provider::OpenCode
+            },
+            Options::default()
+        ))
+        .is_ok());
+    assert!(runner
+        .outgoing(Command::SetSubagentModel {
+            scope: Scope {
+                project: runner.project.clone(),
+                provider: Provider::OpenCode,
+            },
+            agent: "explore".into(),
+            model: Some("deepseek/deepseek-chat".into()),
+            effort: None,
+        })
+        .is_ok());
+    assert!(runner
+        .outgoing(Command::SetSubagentModel {
+            scope: Scope {
+                project: runner.project.clone(),
+                provider: Provider::Codex,
+            },
+            agent: "explore".into(),
+            model: Some("deepseek/deepseek-chat".into()),
+            effort: None,
+        })
         .is_err());
 }
 

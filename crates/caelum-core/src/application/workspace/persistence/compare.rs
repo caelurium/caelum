@@ -161,7 +161,6 @@ impl Workspace {
 impl Session {
     fn matches_saved(&self, saved: &SavedSession) -> bool {
         let SavedSession {
-            swarm,
             previous_threads,
             needs_context,
             native_handoff,
@@ -190,10 +189,6 @@ impl Session {
             checkpoints,
         } = saved;
         self.vm_link == *vm_link
-            && match (&self.swarm.run, swarm) {
-                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b) || a == b,
-                (a, b) => a.is_none() && b.is_none(),
-            }
             && (std::sync::Arc::ptr_eq(&self.provider_switch.threads, previous_threads)
                 || self.provider_switch.threads == *previous_threads)
             && self.provider_switch.needs_context == *needs_context

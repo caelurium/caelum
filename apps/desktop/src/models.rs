@@ -55,6 +55,17 @@ impl Picker {
         self.menu.is_some()
     }
 
+    pub fn is_open_for_defaults(&self) -> bool {
+        matches!(&self.menu, Some(Menu::Models(Owner::Defaults(_), _)))
+    }
+
+    pub fn is_open_for_subagent(&self, scope: &Scope, agent: &str) -> bool {
+        matches!(
+            &self.menu,
+            Some(Menu::Models(Owner::Subagent(s, a), _)) if s == scope && a == agent
+        )
+    }
+
     fn browsing(&self) -> Option<(&Owner, &Source)> {
         match &self.menu {
             Some(Menu::Models(owner, source)) => Some((owner, source)),
@@ -101,9 +112,15 @@ pub fn open(s: &mut Workspace, settings: Option<Provider>) {
     open_owner(s, owner);
 }
 
-pub(crate) fn open_swarm(s: &mut Workspace, index: usize, target: crate::swarm::ModelTarget) {
-    let scope = crate::swarm::catalogue(live(s), index, target);
-    let owner = Owner::Swarm(index, scope, target);
+pub fn open_subagent(s: &mut Workspace, scope: Scope, agent: String) {
+    let owner = Owner::Subagent(scope, agent);
+    if matches!(
+        &live(s).models.menu,
+        Some(Menu::Models(current, _)) if current == &owner
+    ) {
+        close(s);
+        return;
+    }
     if owner.active(live(s)) {
         open_owner(s, owner);
     }
@@ -128,7 +145,7 @@ pub fn close(s: &mut Workspace) {
     l.models.query.focused = false;
     l.models.reveal = None;
     match l.models.menu.take() {
-        Some(Menu::Models(Owner::Defaults(_) | Owner::Swarm(..), _)) | None => {}
+        Some(Menu::Models(Owner::Defaults(_) | Owner::Subagent(..), _)) | None => {}
         _ => l.focus(),
     }
 }

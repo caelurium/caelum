@@ -42,6 +42,7 @@ fn summary(scope: Scope, id: &str) -> Summary {
         },
         title: "Saved session".into(),
         working: false,
+        parent_id: None,
         options: Options::default(),
     }
 }

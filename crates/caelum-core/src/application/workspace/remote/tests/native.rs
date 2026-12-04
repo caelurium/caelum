@@ -88,6 +88,7 @@ fn colliding_machine_paths_and_session_ids_keep_independent_editors_brokers_and_
                 },
                 title: vm.into(),
                 working: false,
+                parent_id: None,
                 options: Options::default(),
             }])),
         );
@@ -270,6 +271,7 @@ fn confirmed_deletion_retires_an_inflight_native_start_and_late_discovery() {
         title: "late".into(),
         working: false,
         updated_at: None,
+        parent_id: None,
         options: Options::default(),
     };
     app.apply(Event::Completed(

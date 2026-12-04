@@ -71,37 +71,10 @@ Caelum, run `nix develop -c cargo test -p caelum-core live_boat_runner_provision
 This uses a temporary installation and service registration on the selected VM
 and checks checksum rejection and reopening without submitting a prompt.
 
-`nix develop -c python3 scripts/dev/smoke_runner_swarm.py` exercises a real
-OpenCode 2.4.2 service behind loopback OpenSSH with fixture models. It drops
-SSH while a reader is active and a writer needs permission, then checks the
-recovered permission, worker reports and combined diff.
-
-To run the reader/writer check on a real VM, set the three `CAELUM_TEST_BOAT_*`
-checkout variables above and `CAELUM_TEST_BOAT_MODEL` to a model available on
-that VM. Run `nix develop -c cargo test -p caelum-core live_boat_runner_swarm -- --ignored`.
-This submits model turns and leaves the two VM worktrees available for review.
-
-`nix develop -c python3 scripts/dev/smoke_swarm_pool.py` runs a local lead,
-two independent OpenCode services over OpenSSH, and four model-backed fixture
-workers. It drops the destination link after a handoff is accepted but before
-the board observes the receipt, then verifies both patches and a single delivery.
-To exercise two running Boat machines instead, set `CAELUM_POOL_BOAT_A` and
-`CAELUM_POOL_BOAT_B` to their IDs, `CAELUM_POOL_REMOTE_ROOT` to a dedicated
-checkout at the same absolute path on both, and `CAELUM_POOL_MODEL` to an
-enabled VM model. Use the Caelum repository at the same published HEAD on all
-three hosts. The lead uses the isolated local planner fixture in both cases.
-
 Build the signed macOS Dev bundle with:
 
 ```sh
 nix develop -c python3 scripts/dev/macos_app.py --build-only
-```
-
-With OpenCode V2 installed, exercise a 50-worker swarm against a loopback model
-fixture in an isolated profile:
-
-```sh
-nix develop -c python3 scripts/dev/smoke_opencode_swarm.py
 ```
 
 For visual changes, run `make previews` and inspect light/dark, inspector,
