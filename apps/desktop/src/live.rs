@@ -64,6 +64,7 @@ pub struct Live {
     pub commands: crate::commands::State,
     pub models: crate::models::Picker,
     pub notifications: crate::notifications::State,
+    pub(crate) diagrams: crate::diagrams::State,
     pub media: crate::media::State,
     pub updates: crate::updates::Lifecycle,
     provider_probe: Cell<ProviderProbe>,
@@ -128,6 +129,7 @@ impl Live {
             commands: Default::default(),
             models: Default::default(),
             notifications: Default::default(),
+            diagrams: Default::default(),
             media: Default::default(),
             updates: Default::default(),
             provider_probe: Cell::new(ProviderProbe::Frame),
@@ -454,7 +456,7 @@ impl Live {
         approval_rules::sync(self);
         self.app.conversation_hidden = self.panels.screen != crate::panels::Screen::Conversation
             || self.panels.overlay().is_some();
-        let mut changed = self.media.poll();
+        let mut changed = self.media.poll() | self.diagrams.poll();
         changed |= crate::home::sync(self, tx);
         let sync_text = |dst: &mut String, src: &str| {
             if dst != src {

@@ -1,5 +1,7 @@
 use super::*;
 
+mod markdown;
+
 #[test]
 fn file_tabs_reveal_keyboard_selection_and_restore_focus_after_closing() {
     let mut rt = design_runtime("files-tabs", (800.0, 620.0));

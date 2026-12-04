@@ -4,7 +4,7 @@ use caelum_core::remote::{
     Checkout, Job, Line, Message, Phase, Speaker, Thread, ToolState, Turn, TurnEnd,
 };
 use rune::{El, ScrollSpec, col, icon, row, text};
-use rune_kit::{Kit, Markdown, ScrollBar, glyphs};
+use rune_kit::{Kit, ScrollBar, glyphs};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
@@ -13,8 +13,29 @@ use std::{
 enum Entry<'a> {
     User(&'a str),
     Reply(&'a str, &'static str, bool),
-    Line(&'a Line),
+    Line(&'a Line, usize),
     Boundary,
+}
+
+fn history_owner<'a>(checkout: &'a str, thread: &'a str, index: usize) -> impl Hash + 'a {
+    ("remote-transcript", "history", checkout, thread, index)
+}
+
+fn line_owner<'a>(
+    checkout: &'a str,
+    thread: &'a str,
+    line: &'a Line,
+    index: usize,
+) -> impl Hash + 'a {
+    let key = line.key.as_deref();
+    (
+        "remote-transcript",
+        "line",
+        checkout,
+        thread,
+        key,
+        key.is_none().then_some(index),
+    )
 }
 
 fn entries(t: &Thread) -> &[Message] {
@@ -38,8 +59,7 @@ fn entry<'a>(t: &'a Thread, i: usize, visible_lines: &[usize]) -> Option<Entry<'
     }
     visible_lines
         .get(i - history.len() - usize::from(!history.is_empty()))
-        .and_then(|&index| t.lines.get(index))
-        .map(Entry::Line)
+        .and_then(|&index| t.lines.get(index).map(|line| Entry::Line(line, index)))
 }
 
 pub(super) fn view(
@@ -174,7 +194,7 @@ pub(super) fn view(
                         }
                         if let Some(c) = live(s).app.remote.saved.checkouts.get(&keys)
                             && c.thread.editor_key(&keys) == thread
-                            && let Some(Entry::Line(line)) = entry(&c.thread, i, &key_lines)
+                            && let Some(Entry::Line(line, _)) = entry(&c.thread, i, &key_lines)
                             && let Some(id) = &line.key
                         {
                             return format!("remote-line-{thread}-{id}").into();
@@ -212,12 +232,30 @@ pub(super) fn view(
                         let Some(e) = entry(&c.thread, i, &row_lines) else {
                             return col();
                         };
-                        let answer = |l: &Line, who| {
-                            reply(&l.text, who, l.partial && following, reduced, &kit)
+                        let answer = |l: &Line, line_index, who| {
+                            reply(
+                                s,
+                                &kit,
+                                &l.text,
+                                who,
+                                l.partial && following,
+                                reduced,
+                                line_owner(&builders, &rows_owner, l, line_index),
+                            )
                         };
                         let body = match e {
-                            Entry::User(v) => user(v, &kit),
-                            Entry::Reply(v, who, partial) => reply(v, who, partial, reduced, &kit),
+                            Entry::User(v) => {
+                                user(s, &kit, v, history_owner(&builders, &rows_owner, i))
+                            }
+                            Entry::Reply(v, who, partial) => reply(
+                                s,
+                                &kit,
+                                v,
+                                who,
+                                partial,
+                                reduced,
+                                history_owner(&builders, &rows_owner, i),
+                            ),
                             Entry::Boundary => row()
                                 .w_full()
                                 .center_y()
@@ -225,12 +263,17 @@ pub(super) fn view(
                                 .child(ui::divider(&kit).min_w(0.0).grow(1.0))
                                 .child(ui::caption("Continued on VM", &kit))
                                 .child(ui::divider(&kit).min_w(0.0).grow(1.0)),
-                            Entry::Line(l) => match l.speaker {
-                                Speaker::You => user(&l.text, &kit),
-                                Speaker::Codex => answer(l, "Codex"),
-                                Speaker::Pi => answer(l, "Pi"),
-                                Speaker::Antigravity => answer(l, "Antigravity"),
-                                Speaker::OpenCode => answer(l, "OpenCode"),
+                            Entry::Line(l, line_index) => match l.speaker {
+                                Speaker::You => user(
+                                    s,
+                                    &kit,
+                                    &l.text,
+                                    line_owner(&builders, &rows_owner, l, line_index),
+                                ),
+                                Speaker::Codex => answer(l, line_index, "Codex"),
+                                Speaker::Pi => answer(l, line_index, "Pi"),
+                                Speaker::Antigravity => answer(l, line_index, "Antigravity"),
+                                Speaker::OpenCode => answer(l, line_index, "OpenCode"),
                                 Speaker::Tool(state) => activity::tool(
                                     s,
                                     &kit,
@@ -240,9 +283,15 @@ pub(super) fn view(
                                     state,
                                     following,
                                 ),
-                                Speaker::ReasoningSummary => {
-                                    activity::summary(s, &kit, &builders, &rows_owner, l, following)
-                                }
+                                Speaker::ReasoningSummary => activity::summary(
+                                    s,
+                                    &kit,
+                                    &builders,
+                                    &rows_owner,
+                                    l,
+                                    line_index,
+                                    following,
+                                ),
                                 Speaker::Outcome(end) => row()
                                     .w_full()
                                     .center_y()
@@ -273,14 +322,26 @@ pub(super) fn view(
         .scroll_bar(k)
 }
 
-fn user(message: &str, k: &Kit) -> El {
+fn user(s: &Workspace, k: &Kit, message: &str, owner: impl Hash) -> El {
     row()
         .w_full()
         .justify_end()
-        .child(ui::user_message(message, k))
+        .child(ui::user_message_markdown(
+            message,
+            crate::diagrams::markdown(s, k, owner, message),
+            k,
+        ))
 }
 
-fn reply(message: &str, who: &str, partial: bool, reduced: bool, k: &Kit) -> El {
+fn reply(
+    s: &Workspace,
+    k: &Kit,
+    message: &str,
+    who: &str,
+    partial: bool,
+    reduced: bool,
+    owner: impl Hash,
+) -> El {
     let copy = message.to_owned();
     col()
         .w_full()
@@ -299,7 +360,7 @@ fn reply(message: &str, who: &str, partial: bool, reduced: bool, k: &Kit) -> El 
                 ),
         )
         .child(
-            Markdown::new(message)
+            crate::diagrams::markdown(s, k, owner, message)
                 .selectable(true)
                 .streaming(partial)
                 .reveal(if reduced { 0.0 } else { 0.12 })
