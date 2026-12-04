@@ -431,8 +431,8 @@ while comments are selected. See
 Open **… → Settings…** in the workspace toolbar, or press **⌘,**. In **Appearance**,
 choose System, Light or Dark and a theme family (Caelum, Vercel, Catppuccin, Nord
 or Tokyo Night). Use the theme’s default accent or choose one of six colours.
-Settings has five pages: Appearance, Providers, Worktrees, Notifications and About,
-with keyboard-navigable sections and compact,
+Settings has keyboard-navigable pages for Appearance, Providers, Remote machines,
+Worktrees, Notifications and About, with compact,
 page-sized panels. Switching sections resets the page's scroll position. Provider
 defaults/favourites, notification visibility and sounds, worktree storage, legacy settings import and persistence
 retry live here. Unread state persists and clears only when the loaded conversation

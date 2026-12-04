@@ -40,29 +40,34 @@ impl Dock {
 pub(super) fn view(s: &Workspace, k: &Kit, id: &str, c: &Checkout, padding: f32) -> El {
     let app = &live(s).app;
     let job = app.remote.jobs.get(id);
-    let detail = match job {
-        Some(Job::Failed(e)) => e.as_str(),
-        _ => match &c.phase {
-            Phase::Create(_) if c.opencode_runner => {
-                "Boat is creating the machine for your OpenCode runner."
-            }
-            Phase::Ready { .. } if c.opencode_runner && job.is_none() => {
-                "The OpenCode service on this VM passed the runner API check."
-            }
-            Phase::Create(_) => "The editor will open when your VM and its branch are ready.",
-            Phase::Prepare { machine, .. } if machine.state == "cloning" => {
-                "Boat is fetching the repository from GitHub."
-            }
-            Phase::Prepare { machine, .. }
-                if matches!(machine.state.as_str(), "stopped" | "archived") =>
-            {
-                "Resume the machine to finish opening this checkout."
-            }
-            _ if c.opencode_runner => {
-                "Caelum is verifying the checkout and preparing OpenCode over SSH."
-            }
-            _ => "Caelum is checking the repository and branch before opening the editor.",
-        },
+    let status = super::status::status(&app.remote, id, c);
+    let detail = if let Some(Job::Failed(error)) = job {
+        ui::notice(&status.label, error, k).role("alert")
+    } else {
+        ui::caption(
+            match &c.phase {
+                Phase::Create(_) if c.opencode_runner => {
+                    "Boat is creating the machine for your OpenCode runner."
+                }
+                Phase::Ready { .. } if c.opencode_runner && job.is_none() => {
+                    "The OpenCode service on this VM passed the runner API check."
+                }
+                Phase::Create(_) => "The editor will open when your VM and its branch are ready.",
+                Phase::Prepare { machine, .. } if machine.state == "cloning" => {
+                    "Boat is fetching the repository from GitHub."
+                }
+                Phase::Prepare { machine, .. }
+                    if matches!(machine.state.as_str(), "stopped" | "archived") =>
+                {
+                    "Resume the machine to finish opening this checkout."
+                }
+                _ if c.opencode_runner => {
+                    "Caelum is verifying the checkout and preparing OpenCode over SSH."
+                }
+                _ => "Caelum is checking the repository and branch before opening the editor.",
+            },
+            k,
+        )
     };
     let max_height =
         rune::memo::window_layout("main-pane").map_or(144.0, |r| (r[3] * 0.24).clamp(52.0, 144.0));
@@ -104,10 +109,9 @@ pub(super) fn view(s: &Workspace, k: &Kit, id: &str, c: &Checkout, padding: f32)
                 ),
         )
         .child(ui::divider(k))
-        .child(
-            super::status::status(&app.remote, id, c)
-                .view(k)
-                .key("remote-setup-status"),
+        .children(
+            (!matches!(job, Some(Job::Failed(_))))
+                .then(|| status.view(k).key("remote-setup-status")),
         )
         .child(
             col()
@@ -117,7 +121,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, id: &str, c: &Checkout, padding: f32)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(ui::caption(detail, k).selectable(matches!(job, Some(Job::Failed(_)))))
+                .child(detail)
                 .scroll_bar(k),
         )
         .children(

@@ -120,6 +120,11 @@ fn composer_handoff_can_be_cancelled_then_continued_on_a_vm_without_sending() {
     assert_eq!(button.label.as_deref(), Some("Execution target"));
     assert!(button.visible[3] >= 28. && button.path.contains("composer-bottom-rail"));
     handoff(&mut rt);
+    click(&mut rt, "vm-popover-close");
+    assert!(live(&rt.state).panels.overlay().is_none());
+    assert!(live(&rt.state).app.vm_handoff().is_none());
+    assert!(element(&rt, "live-draft-0").focused);
+    handoff(&mut rt);
     assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::VmHandoff));
     let popup = element(&rt, "vm-popover");
     assert!(popup.rect[1] + popup.rect[3] <= button.rect[1] && popup.rect[2] <= 420.);
@@ -258,6 +263,7 @@ fn vm_setup_occupies_the_composer_until_the_prepared_checkout_restores_the_draft
     handoff(&mut rt);
     prepare(&mut rt, "/project", true);
     click(&mut rt, "handoff-new-vm");
+    super::picker::assert_footer_fits(&rt, "vm-popover");
     reveal(&mut rt, "create-remote");
     click(&mut rt, "create-remote");
     confirm(&mut rt);

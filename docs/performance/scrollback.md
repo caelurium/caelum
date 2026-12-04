@@ -33,12 +33,11 @@ offset to account for virtual-height corrections. Offset movement and all reques
 completions are validated. A separate CPU-only wheel replay uses the same content
 and stays in transcript padding so nested tool scrollers cannot consume the input.
 
-Active-pass `frame.cpu` means elapsed native update + encode, not thread CPU time.
-Draw-callback intervals and observed request steps expose scheduling/coalescing;
-they do not measure physical scanout or hardware dropped frames. The replay omits
-OS input delivery, trackpad momentum, scrolling inside tool output, real providers
-and network/storage work. It does not establish that every source of subtle
-scrollback lag is resolved.
+Active-pass metrics follow the [native latency boundaries](native-latency.md):
+`frame.cpu` is update + encode, and callback intervals expose scheduling, not
+scanout. The replay omits OS input, trackpad momentum, nested tool scrolling,
+providers and storage. It does not establish that every scrollback-lag source is
+resolved.
 
 Native commit counts cover the difference between the first and last observed
 draw callback in each pass. Whole-capture frame metrics retain launch and settling;
@@ -74,7 +73,7 @@ The host was an Apple M5 Pro / 24 GiB, macOS 26.5.1, on AC power in automatic mo
 with dark appearance on the built-in Retina display. Builds/tests were stopped.
 Refresh rate and unrelated desktop activity were not controlled. Both builds used
 the same latency, resource and window observers; their overhead was not remeasured.
-Periodic WindowServer observations do not prove continuous keyboard focus.
+Periodic [window observations](native-latency.md) do not prove continuous keyboard focus.
 
 Values below are medians of per-run percentiles, in **milliseconds**. “Up” visits
 older rows; “return” scrolls back through the visited region.

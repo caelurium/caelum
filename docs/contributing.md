@@ -6,20 +6,10 @@ native editors, focus and rendering belong in `apps/desktop`.
 
 ## Rust structure
 
-The repository's [agent guidelines](../AGENTS.md) define module ownership,
-state-machine and UI performance conventions. Aim for 800 non-test lines per
-Rust file; 1,500 is the hard cap. Test files and inline test modules have a
-1,000-line cap. Split by capability, with tests alongside the feature they cover.
-
-`make structure` runs the shared
-[rust-structure action](https://github.com/caelurium/rust-structure) against
-`apps/` and `crates/`, including new non-ignored Rust files. It excludes inline
-`#[cfg(test)]` items from production counts and measures tests separately. Folder
-checks encourage capability modules: related prefixed siblings belong together,
-and folders warn above 40 source files and fail above 60. Test folders and
-standalone program directories are excluded. The checker is pinned to a revision
-and downloaded into the user cache on first use; it needs Python 3.11+ and Git,
-not Nix.
+[`rust-structure.json`](../.github/rust-structure.json) holds the enforced file,
+test and folder limits. `make structure` runs the pinned checker and the local
+repository contracts against `apps/` and `crates/`; the first run downloads the
+checker into the user cache. It needs Python 3.11+ and Git, not Nix.
 
 Existing oversized files have explicit ceilings in
 `scripts/structure/exceptions.txt`. New exceptions and increases fail against
@@ -30,23 +20,11 @@ remove it. The checker verifies these reductions too.
 
 ## Checks
 
-On macOS, from the repository root:
-
-```sh
-make structure
-cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace -- --test-threads=4
-python3 -m unittest discover -s scripts/structure -p 'test_*.py'
-python3 -m unittest discover -s scripts/release -p 'test_*.py'
-python3 -m unittest discover -s scripts/profile -p 'test_*.py'
-python3 -m unittest discover -s scripts/dev -p 'test_*.py'
-python3 -m unittest discover -s apps/desktop/preview -p 'test_*.py'
-```
-
-On Linux, install the [desktop build prerequisites](linux.md) and run desktop
-tests under `dbus-run-session`. `make check` does this automatically. Portable-only
-checks can select `-p caelum-core -p caelum-protocol -p caelum-cli`.
+Run [`make check`](../Makefile) from the repository root. It runs structure,
+formatting, Clippy, Rust and Python tests. On Linux, install the
+[desktop build prerequisites](linux.md); `make check` wraps desktop tests in
+`dbus-run-session` automatically. Portable-only checks can select
+`-p caelum-core -p caelum-protocol -p caelum-cli`.
 
 The desktop test modules drive Rune's real runtime with keyboard/pointer
 input and injected application events. It covers draft ownership, focus,
@@ -88,49 +66,26 @@ requests. The release workflow calls it against the exact versioned release
 commit and publishes its verified package artifacts. CodeQL analysis and PR
 labeling have their own workflows.
 
-| Area | Runner | Checks |
-| --- | --- | --- |
-| Shared source and tooling | `ubuntu-24.04` | `rust-structure`, `rust-format`, core/protocol/CLI `rust-lint` and `rust-tests`, Python tests and packaging shell syntax in `release-package` |
-| macOS desktop | Apple Silicon `macos-15` | Desktop Clippy/tests, development app build and selected previews in `native-desktop-tests`; app/DMG/CLI packaging and lifecycle/update smoke checks in `desktop-bundle-build` |
-| Linux desktop | Native `ubuntu-22.04` and `ubuntu-22.04-arm` | Desktop Clippy/tests in `linux-desktop-tests-*`; AppImage audits, X11/Wayland and update smoke checks in `linux-appimage-*` |
+Platform details live in [`ci.yml`](../.github/workflows/ci.yml) and the reusable
+[`linux-desktop.yml`](../.github/workflows/linux-desktop.yml), which CI calls for
+both architectures and which also supports manual dispatch. Ubuntu 22.04
+preserves the AppImage's glibc 2.35 compatibility baseline.
 
-Every PR runs shared checks and desktop tests on all three native platforms.
-Linux packaging also runs on every PR. macOS packaging runs when Rust, app,
-packaging or CI/release workflow inputs change; native macOS previews run for
-desktop UI, assets, fixture or CI workflow changes. Release calls always run
-macOS packaging and both Linux architectures, except when recovering a historical
-macOS-only tag. Native macOS previews remain PR-only artifacts.
-
-[`linux-desktop.yml`](../.github/workflows/linux-desktop.yml) is called by CI,
-rather than independently reacting to PRs. It also supports manual dispatch.
-Its tests and packaging run concurrently on both architectures, sharing the
-architecture matrix and dependency installation. Ubuntu 22.04 preserves the
-AppImage's glibc 2.35 compatibility baseline.
-
-Rust CI jobs upload `cargo-timings-*` artifacts for 14 days, including reports
-available after a failed build. Open the timestamped HTML files to inspect each
-Cargo invocation's compilation time and concurrency. Packaging and the macOS
-development helper also leave these reports in `target/cargo-timings/` locally.
-Compare matching revisions, runner architectures, profiles and cache-hit states;
-job queue/setup time, test execution, preview capture and packaging smoke checks
-are separate from Cargo's build timings.
-
-Each Linux architecture has separate development/test and release dependency
-caches, reused by PRs and main through the same workflow. Explicit shared keys
-preserve the cache namespaces and give each cache one writer per run. See
-[CI build caches](performance/ci-caches.md) for measurement guidance.
+Rust CI jobs upload `cargo-timings-*` artifacts for 14 days, including failed
+builds; packaging and the macOS development helper leave matching reports in
+`target/cargo-timings/` locally. See [CI build caches](performance/ci-caches.md)
+for cache layout and measurement guidance.
 
 ## Merging
 
-The `main` ruleset requires an up-to-date PR branch and these seven checks:
-`rust-tests`, `rust-lint`, `rust-format`, `desktop-bundle-build`,
-`native-desktop-tests`, `rust-structure` and `release-package`. Their names remain
-stable because the ruleset refers to them directly. Path-filtered macOS packaging
-is reported as skipped when it is not needed.
+Branch protection is configured separately in GitHub; these workflows do not
+define required checks. The `main` ruleset requires an up-to-date PR branch and
+these seven checks: `rust-tests`, `rust-lint`, `rust-format`,
+`desktop-bundle-build`, `native-desktop-tests`, `rust-structure` and
+`release-package`. Their names remain stable because the ruleset refers to them
+directly.
 
 Update your branch and rerun CI if another PR lands first. Linux checks run on
-every PR but are not required by the current merge ruleset. Release publication
+every PR but are not required by the current ruleset. Release publication
 requires the entire reusable CI run to succeed, including Linux tests and
 packaging for tags that ship Linux assets.
-
-Use Conventional Commits and the repository's pull-request template.
