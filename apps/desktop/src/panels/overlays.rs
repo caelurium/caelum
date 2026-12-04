@@ -11,6 +11,7 @@ pub(super) enum Overlay {
     Standard(StandardOverlay),
     Attachment(Box<crate::composer::Preview>),
     CreateWorktree(Box<crate::worktree::Form>),
+    Diagram(crate::diagrams::Preview),
     Image(crate::media::Preview),
     Palette(Box<crate::palette::State>),
     RemoveVm(Removal),
@@ -72,6 +73,7 @@ impl Overlay {
         match self {
             Self::Standard(screen) => screen.screen(),
             Self::Attachment(_) => Screen::Attachment,
+            Self::Diagram(_) => Screen::Diagram,
             Self::Image(_) => Screen::Image,
             Self::CreateWorktree(_) => Screen::CreateWorktree,
             Self::Palette(_) => Screen::Palette,
@@ -120,6 +122,10 @@ impl Panels {
         media: caelum_core::application::presentation::Media,
     ) {
         self.overlay = Some(Overlay::Image(crate::media::Preview::new(project, media)));
+    }
+
+    pub(crate) fn open_diagram(&mut self, preview: crate::diagrams::Preview) {
+        self.overlay = Some(Overlay::Diagram(preview));
     }
 
     pub(crate) fn open_worktree(&mut self, form: crate::worktree::Form) {
@@ -308,6 +314,16 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
             "Tokens, cost and activity across recorded history.",
             crate::commands::view(s, k, screen, &mut menus),
         ),
+        Screen::Diagram => {
+            let Some(Overlay::Diagram(preview)) = &live(s).panels.overlay else {
+                return;
+            };
+            (
+                "Diagram preview",
+                "Zoom in or drag to pan.",
+                preview.view(s, k),
+            )
+        }
         Screen::Image => {
             let Some(Overlay::Image(preview)) = &live(s).panels.overlay else {
                 return;
@@ -386,6 +402,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         Screen::Rename => (460.0, 155.0),
         Screen::Stats => (720.0, 620.0),
         Screen::Image => (760.0, 480.0),
+        Screen::Diagram => (920.0, 620.0),
         Screen::Attachment => (
             760.0,
             live(s)
@@ -399,7 +416,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         rune::memo::window_layout("shell").map_or(height, |r| (r[3] - 170.0).max(220.0));
     let width = if matches!(
         screen,
-        Screen::CreateVm | Screen::RemotePicker | Screen::VmThreads
+        Screen::CreateVm | Screen::Diagram | Screen::RemotePicker | Screen::VmThreads
     ) {
         rune::memo::window_layout("shell").map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
     } else {

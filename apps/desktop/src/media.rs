@@ -5,7 +5,7 @@ use crate::{
     ui,
 };
 use caelum_core::application::{Attachment, Task, presentation::Media};
-use rune::{El, Image, ImageCache, ScrollSpec, SurfaceFit, Waker, col, row};
+use rune::{El, Image, ImageCache, SurfaceFit, Waker, col, row};
 use rune_kit::{ButtonVariant, Kit};
 use std::{
     cell::Cell,
@@ -322,43 +322,61 @@ pub(crate) fn view(
     if let Some(error) = image.error() {
         return ui::notice("Image unavailable", &error.to_string(), k);
     }
-    let [width, height] = image.size().unwrap_or([640, 400]);
+    image_view(k, name, &image, viewport, 1.0)
+}
+
+pub(crate) fn image_view(
+    k: &Kit,
+    name: &str,
+    image: &Image,
+    viewport: &Viewport,
+    scale: f32,
+) -> El {
+    let [px_w, px_h] = image.size().unwrap_or([640, 400]);
+    let (width, height) = (px_w as f32 / scale, px_h as f32 / scale);
     let canvas = rune::memo::window_layout("image-canvas").unwrap_or([0.0, 0.0, 640.0, 340.0]);
-    let fit = (canvas[2] / width as f32)
-        .min(canvas[3] / height as f32)
-        .min(1.0);
+    let fit = (canvas[2] / width).min(canvas[3] / height).min(1.0);
     let zoom = viewport.0.zoom.get().unwrap_or(fit);
     let mut actions = row().w_full().center_y().gap(6.0);
-    for (name, value) in [
-        ("Fit", None),
-        ("Actual size", Some(1.0)),
-        ("−", Some((zoom / 1.4).max(0.1))),
-        ("+", Some((zoom * 1.4).min(8.0))),
+    for (name, label, value) in [
+        ("Fit", "Fit", None),
+        ("Actual size", "Actual size", Some(1.0)),
+        ("−", "Zoom out", Some((zoom / 1.4).max(fit.min(0.1)))),
+        ("+", "Zoom in", Some((zoom * 1.4).min(8.0))),
     ] {
         let viewport = viewport.clone();
         actions = actions.child(
             Button::new(name)
                 .variant(ButtonVariant::Outline)
                 .on_press(move |_: &mut Workspace| viewport.0.zoom.set(value))
-                .build(k),
+                .build(k)
+                .label(label),
         );
     }
     let scroll = viewport.clone();
     let drag_viewport = viewport.clone();
+    let keyboard = viewport.clone();
+    let picture = rune::el()
+        .size(width * zoom, height * zoom)
+        .pixels(image.pixels())
+        .label(name)
+        .role("img");
     col()
         .w_full()
         .h_full()
         .min_h(0.0)
         .gap(8.0)
         .child(ui::caption(name, k).truncate())
-        .child(actions.child(ui::caption(
-            format!("{:.0}% · {width} × {height}", zoom * 100.0),
-            k,
-        )))
+        .child(actions.child(
+            ui::caption(format!("{:.0}% · {px_w} × {px_h} px", zoom * 100.0), k).role("status"),
+        ))
         .child(
             col()
                 .key("image-canvas")
-                .label("Image canvas")
+                .label(format!("{name} canvas"))
+                .help("Drag or use the arrow keys to pan")
+                .focusable(true)
+                .focus_ring(1.5, -1.5, k.c.border_focus)
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
@@ -366,10 +384,19 @@ pub(crate) fn view(
                 .fill(k.c.bg_deep)
                 .border(1.0, k.c.border_base)
                 .scroll_xy()
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
                 .on_scroll_offset(move |pos| scroll.0.offset.set(pos.offset))
+                .on_key(move |_: &mut Workspace, ev, tx| {
+                    let (dx, dy) = match ev.key {
+                        rune::Key::Left => (-48.0, 0.0),
+                        rune::Key::Right => (48.0, 0.0),
+                        rune::Key::Up => (0.0, -48.0),
+                        rune::Key::Down => (0.0, 48.0),
+                        _ => return false,
+                    };
+                    let [x, y] = keyboard.0.offset.get();
+                    tx.scroll_to("image-canvas", (x + dx).max(0.0), (y + dy).max(0.0));
+                    true
+                })
                 .on_drag(move |_: &mut Workspace, drag, tx| {
                     let state = &drag_viewport.0;
                     if drag.phase == rune::Phase::Down {
@@ -388,14 +415,11 @@ pub(crate) fn view(
                     }
                     tx.scroll_to("image-canvas", at[0], at[1]);
                 })
-                .items_center()
-                .child(
-                    rune::el()
-                        .size(width as f32 * zoom, height as f32 * zoom)
-                        .pixels(image.pixels())
-                        .label(name)
-                        .role("img"),
-                ),
+                .child(if width * zoom <= canvas[2] {
+                    picture.self_center()
+                } else {
+                    picture.self_start()
+                }),
         )
 }
 
