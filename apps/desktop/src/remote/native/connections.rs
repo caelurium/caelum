@@ -137,6 +137,8 @@ impl Connections {
         let queueable = matches!(
             &command,
             Command::Choices(_)
+                | Command::SetSubagentModel { .. }
+                | Command::SetOrchestratorPreset { .. }
                 | Command::Start(_, _)
                 | Command::Details(_)
                 | Command::Resume(_)

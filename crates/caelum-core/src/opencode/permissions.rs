@@ -201,6 +201,7 @@ impl OpenCodeServer {
             event_client: self.event_client.clone(),
             password: self.password.clone(),
             alive: Arc::clone(&self.alive),
+            orchestrator_checked: std::sync::atomic::AtomicBool::new(true),
             session_ids: Mutex::new(
                 self.session_ids
                     .lock()
