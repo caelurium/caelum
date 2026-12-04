@@ -80,8 +80,8 @@ The host was an Apple M5 Pro / 24 GiB, macOS 26.5.1, on battery in automatic pow
 mode, in dark appearance on the built-in Retina display. Refresh rate and other
 desktop activity were not controlled. Builds and tests were stopped. Both builds
 used latency tracing and the same 15-second CPU/RSS sampler; tracing overhead was
-not remeasured here. WindowServer sampling is periodic, not continuous keyboard
-focus tracking.
+not remeasured here. Window observations remain periodic rather than continuous
+focus tracking ([native latency baseline](native-latency.md)).
 
 ### Matched-window results
 
@@ -93,9 +93,10 @@ on timing. Accepted runs observed the same position and **800 × 948-point** siz
 
 Every trace in both batches completed 80 selections, 80 readiness observations and
 80 edits, with matching footers, no drops or anomalies, and all 2,280 deltas in each
-streaming run. The two unfinished fixture requests per capture are intentionally
-unexecuted. The small control has two 100-entry sessions; streaming has six
-2,000-entry sessions. Values below are medians of per-run percentiles, in **ms**:
+streaming run. The two unexecuted fixture requests are expected ([native latency
+baseline](native-latency.md)). The small control has two 100-entry sessions;
+streaming has six 2,000-entry sessions. Values below are medians of per-run
+percentiles, in **ms**:
 
 | Workload / metric | p50 before → after | p95 before → after | Per-run p95 range before → after |
 | --- | --- | --- | --- |
@@ -109,8 +110,8 @@ unexecuted. The small control has two 100-entry sessions; streaming has six
 Streaming frame p95 fell **14.9–15.2% in every accepted pair**, with disjoint ranges.
 The frame tail still exceeds 8.3 ms; this does not establish consistently smooth
 120 Hz. Selection/edit medians improved, but both were worse in pair 2 and their
-ranges overlap. The small frame-time result is modest and also overlaps. With 80
-interactions, nearest-rank p99 equals the maximum and is not a resolved tail estimate.
+ranges overlap. The small frame-time result is modest and also overlaps. The
+80-interaction p99 is not a resolved tail ([native latency baseline](native-latency.md)).
 
 This is a **frame-tail improvement, not a total CPU saving**. Streaming frame p50
 increased, and drawn-frame counts rose from 1,853–1,860 to 1,900–1,911 for the same
@@ -138,11 +139,9 @@ python3 scripts/profile/native_latency.py \
 Repeat with `--workload small` as a control. The
 [native latency baseline](native-latency.md) describes trace validation and the
 window checks. Compare complete pairs with matching observed bounds and retain
-failed captures. The CPU/RSS sampler covers 15 seconds. Native `frame.cpu` is the
-existing report label for Rune's elapsed update + encode durations, not a thread
-CPU clock; interactions
-start at the application handler and end at the native draw callback, excluding
-OS input delivery and physical display scanout. The synthetic fixture omits
+failed captures. The CPU/RSS sampler covers 15 seconds. Native `frame.cpu` is
+elapsed update + encode, not thread CPU; interaction boundaries and exclusions follow
+the [native latency baseline](native-latency.md). The synthetic fixture omits
 provider/network/storage work and real tool execution.
 
 For attribution only, build another bundle with the two Cargo environment

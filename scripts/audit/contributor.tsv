@@ -1,0 +1,128 @@
+path	lines	class	claim	support	action
+.github/PULL_REQUEST_TEMPLATE.md	1	E	Description heading is present in the PR body.	scripts/dev/contribution.py::template_errors requires ordered and populated sections; .github/workflows/contribution.yml runs the check.	keep
+.github/PULL_REQUEST_TEMPLATE.md	3	J	Author explains what changed.	Description quality needs reviewer judgment; the comment is a human prompt, not a checkable contract.	keep
+.github/PULL_REQUEST_TEMPLATE.md	5	E	Changes-in-this-pull-request heading is present.	scripts/dev/contribution.py::template_errors checks the base template.	keep
+.github/PULL_REQUEST_TEMPLATE.md	7	J	Author lists the changes as bullets.	List completeness and structure need reviewer judgment.	keep
+README.md	1-3	H	Public product description and supported platforms.	User-facing landing copy; implementation agents do not need the marketing wording. Platform scope is still bounded by Cargo targets and CI runners.	keep
+README.md	5-9	H	Feature summary for sessions, projects, files, reviews and settings.	Human capability overview; the desktop code is the source of truth for implementation behavior.	keep
+README.md	11-13	H	Download a release, configure a provider, open a project and send a message.	Public onboarding path; provider setup detail lives in docs/codex.md and docs/opencode.md.	keep
+README.md	15	H	Installed apps update from Settings > About.	User operation; docs/updates.md owns the update contract.	keep
+README.md	17	H	Linux installation and runtime requirements link.	Human install navigation; docs/linux.md owns the detail.	keep
+README.md	19-23	R	Install Rust 1.95.0 and platform prerequisites, then run make dev.	Duplicates docs/development.md:5-25 and Makefile:19-20; README intentionally summarises the linked guide.	keep
+README.md	25	R	nix develop shell plus links to development and contributing.	Duplicates flake.nix and the detailed setup/check docs.	keep
+README.md	29-37	E	Documentation index links resolve.	scripts/dev/test_document_references.py checks local inline Markdown targets against tracked files.	keep
+README.md	29-37	H	Documentation index descriptions and grouping.	Human navigation and editorial labels; not derivable from code.	keep
+README.md	39-47	R	Repository directory layout and ownership summary.	Duplicates the Cargo workspace members and directory structure; kept as a human orientation aid.	keep
+README.md	49	H	MIT license.	Legal terms; LICENSE owns the text.	keep
+docs/contributing.md	3	J	Keep changes focused.	Scope judgment has no mechanical definition.	keep
+docs/contributing.md	3-5	R	Application state, providers, filesystem, Git and GitHub belong in core; editors, focus and rendering belong on the desktop.	AGENTS.md baseline 6-16 and the crate layout define the boundary; scripts/structure/checks.py:9-39 now rejects desktop/Rune dependencies in caelum-core.	keep
+docs/contributing.md	9-10	R	Agent guidelines define module ownership, state-machine and UI performance conventions.	Duplicates AGENTS.md:18-71.	keep
+docs/contributing.md	10-11	E	800 non-test source lines, 1500 hard cap and 1000 test lines.	.github/rust-structure.json limits.source, source_hard and tests; scripts/structure/run.py measures them.	dedupe:.github/rust-structure.json
+docs/contributing.md	12	J	Split by capability with tests beside the feature.	Placement and cohesion require review judgment.	dedupe:AGENTS.md:22-23
+docs/contributing.md	14-19	R	make structure runs rust-structure over apps and crates, excluding inline tests.	Makefile:38-39 and scripts/structure/run.py define the invocation; .github/workflows/ci.yml:61-72 runs the same guardrail in CI.	dedupe:Makefile:38-40
+docs/contributing.md	19-20	E	Folders warn above 40 source files and fail above 60.	.github/rust-structure.json limits.folder_soft/folder_hard and scripts/structure/run.py diagnostics.	dedupe:.github/rust-structure.json
+docs/contributing.md	20-22	R	Checker pin/cache and Python/Git rather than Nix requirement.	scripts/structure/run.py:4-19 pins v1.0.0/revision and fetches checksummed files into the XDG cache; scripts/structure/checks.py:7 uses tomllib, so Python 3.11+ is required; Makefile:38-40 invokes both.	keep
+docs/contributing.md	24-26	E	Existing ceilings live in exceptions.txt; new exceptions and increases fail against the PR base.	scripts/structure/exceptions.txt plus ratchet/baseline logic in scripts/structure/run.py.	keep
+docs/contributing.md	26-28	J	Extract an over-cap area before adding behaviour, in a separate structural PR.	Change sequencing and review scope are maintainer judgments.	keep
+docs/contributing.md	28-29	E	update-exceptions lowers or removes ceilings and the checker verifies reductions.	scripts/structure/run.py tighten and ratchet paths.	keep
+docs/contributing.md	35-45	R	Exact macOS check command block.	Baseline duplicate of Makefile:34-46 and the CI jobs; replaced by a make check link.	dedupe:Makefile:47
+docs/contributing.md	47-48	E	Linux desktop tests need prerequisites and dbus-run-session; make check supplies it.	Makefile:6 and Makefile:41 set TEST_SESSION; docs/linux.md owns prerequisites.	keep
+docs/contributing.md	48-49	R	Portable-only checks can select core, protocol and CLI packages.	Cargo workspace package names; CI uses the same portable selection for shared jobs.	keep
+docs/contributing.md	51-56	R	Desktop tests exercise Rune input and lifecycle; core tests use fakes; real-service smoke tests are opt-in.	Test modules under apps/desktop/src/tests and crates/caelum-core; the prose restates existing coverage.	keep
+docs/contributing.md	58-65	R	smoke_native_workspace.py exercises SFTP, Git, fake Codex and loopback fixtures, with flags.	scripts/dev/smoke_native_workspace.py owns the behaviour and flags.	keep
+docs/contributing.md	67-72	H	Boat VM provisioning test needs an existing VM, repository root and connected app.	External infrastructure and credentials are required; not reproducible from the repository alone.	keep
+docs/contributing.md	70-72	R	Ignored live test name and temporary installation behaviour.	crates/caelum-core live_boat_runner_provision_and_reopen test; script owns the provisioning steps.	keep
+docs/contributing.md	74-78	R	Build the signed macOS Dev bundle with the helper.	scripts/dev/macos_app.py --build-only; Makefile dev target uses the same helper.	keep
+docs/contributing.md	80-82	R	make previews captures reference scenes; frame measurement is documented elsewhere.	Makefile:48-49, apps/desktop/preview/capture.py and docs/performance/README.md.	keep
+docs/contributing.md	86-89	E	ci.yml is the PR entry point; release calls it at the release commit; CodeQL and labeling are separate.	.github/workflows/ci.yml, release.yml, codeql.yml and labeler.yml.	keep
+docs/contributing.md	91-95	E	CI area, runner and check table.	Job definitions in .github/workflows/ci.yml:61-237 and linux-desktop.yml.	dedupe:.github/workflows/ci.yml
+docs/contributing.md	97-100	E	Every PR runs shared checks and three-platform desktop tests; Linux packaging every PR.	ci.yml native-desktop and linux-desktop jobs have no path filter.	dedupe:.github/workflows/ci.yml
+docs/contributing.md	100-102	E	macOS packaging and preview path filters; release calls and historical tag exception; previews stay PR-only.	ci.yml:25-40 changes filters and ci.yml:169-171 bundle condition; release.yml linux_desktop input.	dedupe:.github/workflows/ci.yml
+docs/contributing.md	104-108	E	linux-desktop.yml is called by CI and manual dispatch, runs a shared architecture matrix and keeps Ubuntu 22.04 glibc compatibility.	.github/workflows/linux-desktop.yml:1-24 and 83-97; scripts/release/package_linux_assets.sh.	dedupe:.github/workflows/linux-desktop.yml
+docs/contributing.md	104-108	E	Ubuntu 22.04 preserves the AppImage glibc 2.35 compatibility baseline.	linux-desktop.yml:19-24 and scripts/release/package_linux_assets.sh.	keep
+docs/contributing.md	110-116	E	Rust jobs upload cargo-timings artifacts for 14 days; local reports also land in target/cargo-timings.	ci.yml upload-artifact steps set retention-days: 14; scripts/dev and release helpers write the local directory.	dedupe:docs/performance/ci-caches.md:3-12,22-28
+docs/contributing.md	114-116	J	Compare matching revisions, architectures, profiles and cache states separately from queue, test and packaging time.	Measurement method is judgment; docs/performance/ci-caches.md owns the detailed guidance.	dedupe:docs/performance/ci-caches.md:22-28
+docs/contributing.md	118-121	R	Linux architectures use separate development/test and release caches with shared keys.	linux-desktop.yml shared-key values; docs/performance/ci-caches.md owns the broader cache model.	dedupe:docs/performance/ci-caches.md:3-12
+docs/contributing.md	120-121	E	Path-filtered macOS packaging is reported as skipped when not needed.	ci.yml changes.bundle filter and macos-app if condition.	dedupe:.github/workflows/ci.yml
+docs/contributing.md	125-130	E	The main ruleset requires an up-to-date branch and seven named checks.	GitHub ruleset 25993615 requires those seven contexts with strict status checks; ci.yml defines the names.	keep
+docs/contributing.md	131-132	J	Update the branch and rerun CI when another PR lands first.	Strict freshness is enforced, but the timing and rerun procedure are human workflow.	keep
+docs/contributing.md	132-134	E	Linux checks are not required by the ruleset; release publication needs the whole reusable CI run.	Ruleset 25993615 lists the required contexts; release.yml publish depends on checks.result == success.	keep
+docs/contributing.md	136	E	Use Conventional Commits and the repository pull-request template.	scripts/dev/contribution.py::check checks commit subjects and baseline template sections; .github/workflows/contribution.yml runs it.	dedupe:.github/workflows/contribution.yml
+docs/development.md	5	H	macOS 13/Xcode or Linux desktop prerequisites.	Host setup is external; CI sets MACOSX_DEPLOYMENT_TARGET 13.0 in .github/workflows/ci.yml:21.	keep
+docs/development.md	6	R	Rust 1.95.0 with rustfmt and clippy.	rust-toolchain.toml:2-3 pins the channel and components; CI uses the same version.	keep
+docs/development.md	7	R	Python 3.11+ for previews, packaging and release checks.	CI setup-python 3.12 and script imports define the practical floor; no local version file pins it.	keep
+docs/development.md	8	H	Configured Codex or OpenCode installation for live sessions.	External provider login; docs/codex.md and docs/opencode.md own setup.	keep
+docs/development.md	9	H	Authenticated GitHub CLI for pull requests.	External credential and installation requirement.	keep
+docs/development.md	11-14	R	nix supplies tooling; host supplies macOS tools; Rune is revision-pinned; one root lockfile; Linux host libraries.	flake.nix, flake.lock, Cargo.lock and Cargo.toml define these facts.	keep
+docs/development.md	18-25	R	Make command list.	Makefile:9-17 help text and targets define the same commands.	keep
+docs/development.md	27-28	R	cargo run design-fixture and evaluation-workload modes.	apps/desktop/src/lifecycle/launch.rs:23-24 parses both flags.	keep
+docs/development.md	28-31	R	CAELUM_STATE isolates saved data; macOS close keeps sessions, Linux close quits, Ctrl+Q also quits.	crates/caelum-core/src/application/persistence.rs:266-271 and desktop lifecycle code.	keep
+docs/development.md	33-37	R	macOS make dev signed debug bundle identity and notification separation; build-only helper.	Duplicated in apps/desktop/README.md:26-32 and implemented by scripts/dev/macos_app.py; condensed to a pointer during this audit.	dedupe:apps/desktop/README.md:26-32
+docs/development.md	39-40	H	See-also links to contributing, architecture, performance and releasing.	Human navigation; scripts/dev/test_document_references.py checks the targets.	keep
+docs/pull-requests.md	3	H	Caelum uses the installed, authenticated GitHub CLI.	External prerequisite; docs/development.md:9 also states it, but the guide needs it in context.	keep
+docs/pull-requests.md	7-11	H	Sidebar groups PRs by checkout/session branch, deduplicates shared URLs, preserves branch history and leaves ambiguous branches unclaimed.	User-visible discovery workflow; branch attribution code implements the rules.	keep
+docs/pull-requests.md	13-16	H	Review decision is shown, the conversation links to review, current branches win, and pending questions take title precedence.	User-visible discovery behavior; UI code is the implementation source.	keep
+docs/pull-requests.md	18-26	H	Selecting a PR opens review; Back restores the associated session and header controls stay available while loading.	User workflow; session association and draft restoration are UI behavior.	keep
+docs/pull-requests.md	27-32	H	Overview orders readiness before the description; checks summarise and expand; refresh reloads metadata and open reviews poll every 30 seconds.	User-visible review layout and refresh expectation.	keep
+docs/pull-requests.md	36-42	H	Files changed provides a searchable unified/split diff, paging, windowing, preserved position and unavailable-patch fallback.	User-visible review workflow.	keep
+docs/pull-requests.md	44-51	H	Threads preserve author, line, status and context; More pages replies; Address selected comments targets an idle connected session.	User workflow; destination constraints are enforced by the application but need explanation.	keep
+docs/pull-requests.md	53-58	H	Reply, resolve, batch review comments, summaries and submit actions; request changes needs a summary.	User workflow; GitHub enforces the summary requirement.	keep
+docs/pull-requests.md	60-64	H	Drafts survive navigation, same-revision refresh and failed submission; changed head/base clears them; cached reviews stay read-only.	User-visible guarantee backed by review request and draft state.	keep
+docs/pull-requests.md	66-68	E	File and feedback reads are pinned to the displayed head and request generation; refresh failures retain data and expose retry.	Request-generation and review service state enforce these transitions.	keep
+docs/pull-requests.md	72-77	H	Update branch and merge actions, disabled states, head pinning, permission checks, mutation locks and retryable errors.	User workflow; UI state transitions enforce the disabled and locked behavior.	keep
+docs/pull-requests.md	79-81	H	Hash-at-caret attaches PR context; the migration record tracks remaining acceptance.	User shortcut; docs/design/rune-migration.md owns the acceptance record.	keep
+docs/releasing.md	3-6	E	Merges to main create automatic patch releases; deliberate versions are respected; assets are one DMG, one CLI archive, two AppImages and SHA256SUMS.	.github/workflows/release.yml, scripts/release/create_version_tag.py and publish_release.py asset_names.	keep
+docs/releasing.md	10	H	Ad-hoc signing needs no Apple account and the app is not notarized.	Release policy and legal expectation; scripts/release/package_macos_app.sh uses codesign --sign -.	keep
+docs/releasing.md	12	H	First launch may require Open Anyway; release notes link Apple guidance.	User-facing macOS security instruction; scripts/release/publish_release.py:137 generates the same note.	keep
+docs/releasing.md	16	E	Immutable version tag, release version commit and workspace version inheritance.	scripts/release/create_version_tag.py:64-110 and 158-224; Cargo workspace metadata.	keep
+docs/releasing.md	17	E	Release CI runs the PR checks against the release commit; mac previews stay PR-only.	.github/workflows/release.yml:68-76 calls ci.yml; ci.yml preview conditions.	keep
+docs/releasing.md	18	E	Native runner builds app/DMG/CLI and AppImages with locked dependencies; macOS checks tag/version.	ci.yml:169-211 macos-app step and linux-desktop.yml package jobs.	keep
+docs/releasing.md	19	E	Verify signatures, architectures, metadata, CLI startup, mounted DMG and packaged lifecycle.	scripts/release/smoke_macos_app.py, package_macos_assets.sh and smoke_update.py.	keep
+docs/releasing.md	20	E	Linux Clippy/tests, ELF/glibc audit and packaged X11/Wayland lifecycle.	linux-desktop.yml:53-97 and scripts/release/smoke_linux_app.py.	keep
+docs/releasing.md	21	E	Download artifacts, generate checksums, upload a verified draft and publish.	scripts/release/publish_release.py.	keep
+docs/releasing.md	22	E	Open a separate Homebrew tap update PR when configured.	.github/workflows/release.yml:107-161.	keep
+docs/releasing.md	24	E	Release runs serialize, pending runs coalesce, tags are reused and never moved.	release.yml:19-20 concurrency; create_version_tag.py:226-266.	keep
+docs/releasing.md	28	H	The main ruleset requires PRs/status checks and a GitHub App token permits the automated version commit.	External GitHub settings; ruleset 25993615 and repository secrets.	keep
+docs/releasing.md	30-32	H	Create the App, store its ID/key and add it to the ruleset bypass list.	Human account and security setup outside the repository.	keep
+docs/releasing.md	34	E	Token scope is limited to the repository; tags use the Actions token; duplicate bot push exits; manual recovery needs no App credentials.	release.yml permissions/checkout steps and create_version_tag.py:271-290.	keep
+docs/releasing.md	38	J	Ordinary releases merge; minor/major releases update the workspace version in a PR; matching tags are also supported.	Patch automation is mechanical; choosing a minor/major version is maintainer judgment.	keep
+docs/releasing.md	40-44	H	Recovery runbook and CLI command for failed builds, partial uploads or missed tap updates.	Operational recovery procedure for maintainers.	keep
+docs/releasing.md	46	E	Recovery validates the tag and versions, rebuilds unpublished tagged packages, allows draft replacement and handles historical layouts.	create_version_tag.py:230-240 and publish_release.py:28-57.	keep
+docs/releasing.md	48	E	Published releases are reused; checksum mismatch fails; publish a new version; latest/prerelease selection and 14-day artifacts.	publish_release.py verification paths and release.yml artifact retention.	keep
+docs/releasing.md	50-55	E	asset-layout.json and macos-architectures.json govern Linux/Intel support; historical tags retain their recorded layout.	scripts/release/asset-layout.json, macos-architectures.json and publish_release.py:28-57.	keep
+docs/releasing.md	59-64	H	Homebrew tap setup: token permissions, secret, variable and recovery trigger.	External account setup; release.yml:107-116 reads the variable and secret.	keep
+docs/releasing.md	66	E	Tap PRs close superseded versions but preserve equal/newer updates; formula/cask names and prerelease exclusion.	scripts/release/close_superseded_homebrew_prs.py and release.yml:110-161.	keep
+docs/releasing.md	70-75	R	Local macOS packaging commands.	Makefile:21-22 and scripts/release/package_macos_app.sh/package_macos_assets.sh.	keep
+docs/releasing.md	77-80	E	Use the current Cargo version, an Apple Silicon host and a pre-created output directory; target macOS 13; preserve metadata and URL registration; reject external libraries.	scripts/release/package_macos_app.sh and package_macos_assets.sh.	keep
+docs/releasing.md	82-87	E	Asset script builds both binaries in one Cargo invocation, supports --with-cli, validates locked sources, signs, creates and verifies the DMG.	scripts/release/package_macos_assets.sh and package_macos_app.sh.	keep
+docs/releasing.md	89-92	E	Published asset filenames.	scripts/release/publish_release.py:16-25 asset_names.	keep
+docs/releasing.md	94-98	E	Linux packaging runs on Ubuntu 22.04, selects target/output, audits libraries, creates a pinned AppImage and uses free hosted runners.	scripts/release/package_linux_assets.sh and linux_appimage.py; linux-desktop.yml.	keep
+docs/releasing.md	102-107	H	Homebrew installation commands after the tap PR merges.	User install path.	keep
+docs/releasing.md	109	H	Direct Apple Silicon installation; Intel releases are historical only.	User install and release history.	keep
+docs/releasing.md	111	H	Linux AppImage installation and update link.	Human install navigation.	keep
+docs/releasing.md	113-117	H	Download SHA256SUMS and verify the selected asset.	User security procedure.	keep
+apps/desktop/README.md	1-4	H	Shipping app built with Rune and caelum-core; desktop guide link.	Public developer overview and navigation.	keep
+apps/desktop/README.md	6-7	H	Linux AppImage/runtime/development guide link.	Human navigation.	keep
+apps/desktop/README.md	11-18	R	Run/test/clippy/package command block.	rust-toolchain.toml, Makefile targets and scripts/release/package_macos_app.sh.	keep
+apps/desktop/README.md	20-24	R	nix prefix, shared lockfile, packaging output, bundle identity and URL scheme, release tooling.	Cargo.lock, scripts/release/package_macos_app.sh and publish_release.py.	keep
+apps/desktop/README.md	26-32	R	make dev debug bundle, terminal/env preservation, notification identity, URL registration, first-notification prompt and fixture alternative.	scripts/dev/macos_app.py and the release packaging scripts.	keep
+apps/desktop/README.md	34-40	H	Provider/gh setup, command shortcuts, project close semantics, sidebar scope, window/quit behavior.	User-visible desktop workflow.	keep
+apps/desktop/README.md	42-52	H	Home artwork, Reduce Motion, independent draft, target/provider selector and Home fixture scenes.	User-facing UI behavior; implementation code is the source of truth.	keep
+apps/desktop/README.md	56-62	R	Offline fixture modes and their contents.	apps/desktop/src/lifecycle/launch.rs and the evaluation fixture code.	keep
+apps/desktop/README.md	63-72	R	Preview capture command, native limitation, scene count and scene names.	apps/desktop/preview/capture.py.	keep
+apps/desktop/README.md	76-78	R	Snapshot and branch database paths, state overrides and migration isolation.	crates/caelum-core/src/application/persistence.rs:266-271 and persistence/migration.rs.	keep
+apps/desktop/README.md	80-84	R	First-launch migration sources, preservation, invalid/future blocking, export import and migration record link.	persistence/migration.rs and persistence.rs:94-102.	keep
+apps/desktop/README.md	88-102	R	Opt-in discovery/history and workspace service smoke tests, environment variables and no-prompt behavior.	apps/desktop/src/tests/smoke.rs and the named core smoke test.	keep
+apps/desktop/README.md	104-106	H	Codex alternative, compatibility names and evaluation/migration evidence links.	Human operational detail and navigation.	keep
+apps/desktop/assets/README.md	3-6	H	Default Home images, dimensions, derivation and cloud palette.	Artwork provenance and visual design history; shader and asset metadata hold technical values.	keep
+apps/desktop/assets/README.md	8-9	H	Additional selected backgrounds, dimensions and artist credit.	Attribution and curation history.	keep
+apps/desktop/assets/README.md	11-13	R	Active background decode, handle reuse and decoded-pixel bound.	apps/desktop/src/home/art.rs and the image cache implementation.	keep
+apps/desktop/assets/home/README.md	3-7	R	300x100 character grid, padding rules, RGB cell colours, glyph atlas and Menlo source.	scripts/design/home_ascii.py and the generated asset files.	keep
+apps/desktop/assets/home/README.md	9-17	R	Shader motion, silhouette, palette, blending, stars, 48-second clock, Reduce Motion and crop.	apps/desktop/src/home/art/shader.wgsl and home/art.rs.	keep
+apps/desktop/assets/home/README.md	19-23	H	Regeneration procedure with Pillow and a monospace font.	Human maintenance workflow; scripts/design/home_ascii.py owns the actual generation.	keep
+apps/desktop/assets/home/README.md	25-26	R	Metadata records hashes/font and committed data avoids runtime decoding.	apps/desktop/assets/home/metadata.json and home/art.rs.	keep
+apps/desktop/THIRD_PARTY_NOTICES.md	1-3	H	Lucide icons are used in desktop source under the ISC license.	Legal attribution and source paths.	keep
+apps/desktop/THIRD_PARTY_NOTICES.md	5-18	H	ISC license text.	Legal terms.	keep
+apps/desktop/THIRD_PARTY_NOTICES.md	20-25	H	models.dev company logos are used under the MIT license.	Legal attribution.	keep
+apps/desktop/THIRD_PARTY_NOTICES.md	27-33	H	GitHub Octicons are used under the MIT license.	Legal attribution and source paths.	keep
+apps/desktop/THIRD_PARTY_NOTICES.md	35-53	H	MIT license text.	Legal terms.	keep

@@ -1,49 +1,26 @@
 # Caelum
 
-A native Rust desktop and CLI for Codex and OpenCode sessions. See
-`docs/architecture.md` for ownership and `docs/contributing.md` for checks.
+A native Rust desktop and CLI for Codex and OpenCode sessions. Ownership lives
+in `docs/architecture.md`; structure and checks in `docs/contributing.md`.
 
-## Layout and ownership
+## Ownership and structure
 
-- `crates/caelum-core`: renderer-independent application state, providers,
-  persistence, filesystem, Git and GitHub operations.
-- `crates/caelum-protocol`: serializable interface and provider contracts.
-- `apps/desktop`: Rune views, native editors, focus, dialogs and app lifecycle.
-- `apps/cli`: terminal workflows using the shared core.
-- `scripts/`: structure checks, performance tooling and release packaging.
 - A feature owns its state, events, keys and registrations. Keep shared workspace
   structs focused on coordination; put new subsystem state with its owner.
 - Keep `caelum-core` independent of Rune and desktop rendering.
-
-## Rust modules
-
-- Aim for **800 non-test lines per Rust file**; **1,500 is the hard cap**.
-  Inline `#[cfg(test)]` items are excluded from production counts.
-- Put tests in sibling `tests.rs`, `*_tests.rs` or capability-specific `tests/`
-  modules. Keep each test file or inline test module under **1,000 lines**.
-- Existing violations are recorded in `scripts/structure/exceptions.txt`.
-  Ceilings only decrease. After shrinking a file, run
-  `make structure STRUCTURE_ARGS=--update-exceptions`.
-- Before adding behaviour to an over-cap file, extract the area being changed
-  into a focused module in a separate structural PR.
-- Split by capability and responsibility. A base `x.rs` or `x/` with two or more
-  `x_*.rs` siblings, or three such siblings alone, belongs in `x/`.
-  A folder over 40 source files warns; over 60 fails. Tests and standalone
-  programs under `bin/`, `examples/` and `benches/` are excluded.
-- Keep module declarations and re-exports sorted, one item per line.
+- Extract an over-cap area before adding behaviour to it, in a separate
+  structural PR.
+- Put tests beside the feature they cover: sibling `tests.rs`, `*_tests.rs` or a
+  capability-specific `tests/` module.
 - Keep visibility narrow. Prefer private or `pub(super)` implementation details
   over broadening the public API to accommodate a move.
 
 ## Comments and documentation
 
-- Do not add comments that restate nearby code or narrate what it does. Prefer
-  clear names, types and tests to explain behavior.
-- Keep ordinary source comments exceptional: add one only for a non-obvious
-  invariant, constraint or rationale that cannot be made clear in code. Keep it
-  concise and remove it when it is no longer true.
-- Use Rust `///` and `//!` comments for useful public API and module contracts;
-  document behavior and guarantees, not implementation details.
-- Preserve comments required by tools, licenses or generated-file conventions.
+- Keep comments exceptional: explain a non-obvious invariant, constraint or
+  rationale that code cannot. Do not restate nearby code or narrate behavior;
+  prefer clear names, types and tests. Use `///` and `//!` for public contracts.
+  Preserve comments required by tools, licenses or generated files.
 
 ## State and asynchronous work
 
@@ -70,23 +47,18 @@ A native Rust desktop and CLI for Codex and OpenCode sessions. See
 - Use `docs/performance/README.md` for measurements and report the workload and
   what was measured. Keep diagnostics idle unless there is work to record.
 
-## Commands and verification
+## Verification
 
-- `nix develop -c make check`: structure, formatting, Clippy, Rust and Python tests.
-- `make structure`: shared Rust file/folder structure guardrails.
-- `make dev PROJECT=.`: run the desktop. `make cli`: build the standalone CLI.
-- `make previews`: native light/dark references for visual changes.
-- Use the most relevant existing checks while iterating and complete `make check`
-  before reporting a change as finished. Native desktop checks require macOS;
-  portable core, protocol and CLI checks also run on Linux.
-- Keep structural changes behaviour-preserving and verify existing test coverage
-  is still registered. Inspect native previews when rendering/layout changes.
+- Use the documented checks while iterating and complete `make check` before
+  reporting work as finished. macOS is required for native packaging and
+  previews; Linux desktop checks also run under dbus.
+- Keep structural changes behaviour-preserving, verify existing test coverage is
+  still registered, and inspect native previews for rendering/layout changes.
 
 ## Contributions
 
-- Keep changes focused and preserve unrelated work. Use Conventional Commits.
-- Create a PR for completed work and follow `.github/PULL_REQUEST_TEMPLATE.md`.
-  Keep validation results in the user-facing summary rather than the PR body.
+- Keep changes focused and preserve unrelated work. Report validation in the
+  user-facing summary, not the pull request body.
 - Public examples and committed artifacts use repo-relative paths, synthetic
   identifiers and example hosts. Keep credentials, private session content and
   machine-specific diagnostics out of commits; commit references that docs use.

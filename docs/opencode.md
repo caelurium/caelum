@@ -40,7 +40,7 @@ verified staged boundary. If a revert is already staged, or commit is
 interrupted, inspect it in OpenCode and commit or clear it before retrying.
 Export follows the message endpoint's opaque cursors to the oldest record.
 
-Waiting activity uses `/api/shell`, filtering running commands by `metadata.sessionID` after validating session ownership. This works with OpenCode 2.2.1 and does not require the newer experimental job endpoint. The selected session and sessions with known running commands refresh on shell/tool/execution events, focus and every five seconds while the app is visible.
+Waiting activity uses `/api/shell`, filtering running commands by `metadata.sessionID` after validating session ownership. This works with OpenCode 2.2.1 and does not require the newer experimental job endpoint. The selected session and sessions with known running commands refresh on shell/tool/execution events and focus while the app is visible.
 
 The persistent composer strip offers per-command output and Stop. The adapter checks
 ownership with `GET /api/shell/{id}`, reads a tail of at most 12,000 bytes through

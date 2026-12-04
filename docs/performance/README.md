@@ -89,8 +89,7 @@ The narrow query below removes that remaining inspection cost.
 
 ### Preview and persistence polling
 
-Run the isolated UI-thread polling workload in release mode, separately from
-builds and other tests:
+Run the isolated UI-thread polling workload in release mode:
 
 ```sh
 nix develop -c cargo test --locked --release -p caelum-desktop idle_polling_profile \
@@ -175,8 +174,7 @@ time remain unchanged. Selected-session updates, bundled history, ambiguous or
 unknown ownership, permissions, errors and lifecycle events keep the regular
 invalidation path. Navigation immediately reads the accumulated transcript.
 
-Run the background-streaming profile and the navigation profile separately from
-builds and other tests:
+Run the background-streaming profile and the navigation profile:
 
 ```sh
 nix develop -c cargo test --locked --release -p caelum-desktop background_redraw_profile \
