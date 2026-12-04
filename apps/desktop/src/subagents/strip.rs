@@ -4,40 +4,76 @@ use super::drawer::{
 };
 use crate::{
     Workspace,
-    live::{Live, live, live_mut},
+    live::{live, live_mut},
     panels::Screen,
     ui,
 };
-use caelum_core::application::{Entry, EntryKind, presentation::now};
-use rune::{El, ScrollSpec, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, ScrollBar};
+use caelum_core::application::{
+    Entry, EntryKind,
+    presentation::{Outcome, now},
+};
+use rune::{El, col, icon, row, text};
+use rune_kit::{ButtonVariant, Kit};
+use std::collections::HashSet;
 
 const BATCH_THRESHOLD: usize = 3;
 const INLINE_PREVIEW_LIMIT: usize = 6;
 
-pub fn composer_expanded(l: &Live, index: usize) -> bool {
-    l.subagents.composer_expanded.contains(&index)
+fn composer_items(mut items: Vec<RowItem>) -> (Vec<RowItem>, usize) {
+    // Joins can reference the same child as its launch. Give actionable rows
+    // the inline slots and prefer the running launch when both reference it.
+    items.sort_by_key(|item| (!item.needs_input, item.outcome != Outcome::Running));
+    let mut children = HashSet::new();
+    let mut completed = 0;
+    items.retain(|item| {
+        if item
+            .session_id
+            .as_ref()
+            .is_some_and(|id| !children.insert(id.clone()))
+        {
+            return false;
+        }
+        if item.outcome == Outcome::Running || item.needs_input {
+            return true;
+        }
+        completed += usize::from(item.outcome == Outcome::Success);
+        false
+    });
+    (items, completed)
 }
 
-/// Docked above the composer while subagents are running or waiting for input.
+/// Shows running tasks and children waiting on a live request from a resumed turn.
 pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
-    let l = live(s);
-    l.app.sessions.get(index)?;
-    let current_now = now();
-    let items = collect_items(s, index, current_now);
-    let counts = Counts::from_items(&items);
-    if counts.running == 0 && counts.waiting == 0 {
+    let (items, completed) = composer_items(collect_items(s, index, now()));
+    if items.is_empty() {
         return None;
     }
 
-    let expanded = l.subagents.composer_expanded.contains(&index);
-    let accent = if counts.waiting > 0 {
+    let expanded = live(s).subagents.composer_expanded.contains(&index);
+    let waiting = items.iter().filter(|i| i.needs_input).count();
+    let accent = if waiting > 0 {
         k.c.warning.fg
     } else {
         k.c.text_accent
     };
-    let summary = summary_text(&counts);
-    let heading = strip_heading(&items, &counts);
+    let heading = strip_heading(&items, waiting);
+    let mut summary = Vec::new();
+    if waiting > 0 {
+        summary.push(format!("{waiting} waiting"));
+        let running = items.len() - waiting;
+        if running > 0 {
+            summary.push(format!("{running} running"));
+        }
+    }
+    if completed > 0 {
+        summary.push(format!("{completed} completed"));
+    }
+    let summary = summary.join(" · ");
+    let label = if summary.is_empty() {
+        heading.clone()
+    } else {
+        format!("{heading} · {summary}")
+    };
 
     let toggle = k
         .interactive(
@@ -47,13 +83,21 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
                 .center_y()
                 .gap(7.0)
                 .py(2.0)
-                .child(icon(&ui::SUBAGENTS, 14.0).color(accent).a11y_hidden())
-                .child(text(&heading).font(k.ty.small_medium).color(k.c.text_base))
-                .child(ui::caption(&summary, k).truncate().min_w(0.0).grow(1.0))
-                .child(ui::disclosure(expanded, k)),
+                .child(ui::disclosure(expanded, k))
+                .child(
+                    text(&heading)
+                        .font(k.ty.small_medium)
+                        .color(accent)
+                        .truncate()
+                        .min_w(0.0),
+                )
+                .children(
+                    (!summary.is_empty()).then(|| ui::caption(&summary, k).truncate().shrink()),
+                ),
         )
         .role("button")
-        .label(format!("{heading}, {summary}"))
+        .label(&label)
+        .help(&label)
         .expanded(expanded)
         .focusable(true)
         .focus_ring(1.5, 0.0, k.c.border_focus)
@@ -65,9 +109,17 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
             }
         });
 
-    let mut actions = row().center_y().gap(6.0);
-    if counts.running > 0 {
-        actions = actions.child(
+    let hidden = items.len().saturating_sub(INLINE_PREVIEW_LIMIT);
+    let inspect = if expanded && hidden > 0 {
+        format!("Inspect all (+{hidden})")
+    } else {
+        "Inspect all".into()
+    };
+    let can_stop = items.iter().any(|i| i.outcome == Outcome::Running);
+    let actions = row()
+        .center_y()
+        .gap(4.0)
+        .children(can_stop.then(|| {
             ui::Button::new("Stop all")
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(move |s: &mut Workspace| {
@@ -76,64 +128,45 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
                 .build(k)
                 .h(22.0)
                 .px(7.0)
-                .key("subagents-composer-stop-all"),
+                .key("subagents-composer-stop-all")
+        }))
+        .child(
+            ui::Button::new(inspect)
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(open)
+                .build(k)
+                .h(22.0)
+                .px(8.0)
+                .key("subagents-composer-inspect"),
         );
-    }
-    actions = actions.child(
-        ui::Button::new("Inspect all")
-            .variant(ButtonVariant::Outline)
-            .on_press(open)
-            .build(k)
-            .h(22.0)
-            .px(8.0)
-            .key("subagents-composer-inspect"),
-    );
 
-    let mut card = col()
+    let mut strip = col()
         .key("subagents-composer-strip")
         .w_full()
-        .radius(8.0)
         .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
         .child(
             row()
                 .w_full()
                 .center_y()
-                .gap(8.0)
-                .px(10.0)
-                .py(6.0)
+                .gap(4.0)
+                .px(4.0)
+                .min_h(32.0)
                 .child(toggle)
                 .child(actions),
-        )
-        .child(progress_bar(counts.completed, counts.total, accent, k));
+        );
 
     if expanded {
-        let shown = items.len().min(INLINE_PREVIEW_LIMIT);
-        let hidden = items.len().saturating_sub(shown);
-        let mut list = col().w_full();
-        for (i, item) in items.into_iter().take(shown).enumerate() {
-            if i > 0 {
-                list = list.child(ui::divider(k));
-            }
-            list = list.child(compact_row(k, item));
-        }
-        card = card.child(
-            col()
-                .w_full()
-                .max_h(168.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(list)
-                .scroll_bar(k),
-        );
-        if hidden > 0 {
-            card = card.child(more_footer(hidden, k));
+        for item in items.into_iter().take(INLINE_PREVIEW_LIMIT) {
+            let detail = if item.needs_input {
+                ui::caption("Waiting", k).color(k.c.warning.fg)
+            } else {
+                ui::caption(&item.timing, k)
+            };
+            strip = strip.child(ui::divider(k)).child(task_row(k, item, detail));
         }
     }
 
-    Some(card)
+    Some(strip.child(ui::divider(k)))
 }
 
 /// Collapse runs of 3+ consecutive subagent calls in the transcript into one
@@ -282,10 +315,10 @@ fn more_footer(hidden: usize, k: &Kit) -> El {
     )
 }
 
-fn strip_heading(items: &[RowItem], counts: &Counts) -> String {
+fn strip_heading(items: &[RowItem], waiting: usize) -> String {
     let nested = items.iter().filter(|i| i.depth > 0).count();
-    if nested > 0 {
-        let top = items.len().saturating_sub(nested);
+    let top = items.len() - nested;
+    if nested > 0 && top > 0 {
         let orchestrators = items
             .iter()
             .filter(|i| {
@@ -294,7 +327,7 @@ fn strip_heading(items: &[RowItem], counts: &Counts) -> String {
                         .eq_ignore_ascii_case(caelum_core::opencode::ORCHESTRATOR_AGENT_ID)
             })
             .count();
-        if orchestrators == top && top > 0 {
+        if orchestrators == top {
             return format!(
                 "{top} orchestrator{} · {nested} worker{}",
                 if top == 1 { "" } else { "s" },
@@ -307,24 +340,37 @@ fn strip_heading(items: &[RowItem], counts: &Counts) -> String {
         );
     }
     format!(
-        "{} subagent{}",
-        counts.total,
-        if counts.total == 1 { "" } else { "s" }
+        "{} subagent{}{}",
+        items.len(),
+        if items.len() == 1 { "" } else { "s" },
+        if waiting == 0 { " running" } else { "" },
     )
 }
 
 fn compact_row(k: &Kit, item: RowItem) -> El {
-    let parent = item.owner_index;
-    let indent = 12.0 + 14.0 * item.depth as f32;
-    let ink = status_color(&item, k);
-    let open_id = item.entry_id.clone();
-    let has_child = item.session_id.is_some();
     let meta = match (item.model.as_deref(), item.timing.is_empty()) {
         (Some(m), false) => format!("{} · {} · {}", item.agent, short_model(m), item.timing),
         (Some(m), true) => format!("{} · {}", item.agent, short_model(m)),
         (None, false) => format!("{} · {}", item.agent, item.timing),
         (None, true) => item.agent.clone(),
     };
+    let detail = row()
+        .center_y()
+        .gap(8.0)
+        .child(ui::caption(meta, k).truncate())
+        .child(
+            text(status_label(&item))
+                .font(k.ty.small)
+                .color(status_color(&item, k)),
+        );
+    task_row(k, item, detail)
+}
+
+fn task_row(k: &Kit, item: RowItem, detail: El) -> El {
+    let parent = item.owner_index;
+    let indent = 12.0 + 14.0 * item.depth as f32;
+    let ink = status_color(&item, k);
+    let open_id = item.entry_id;
     let inner = row()
         .w_full()
         .center_y()
@@ -347,9 +393,8 @@ fn compact_row(k: &Kit, item: RowItem) -> El {
                 .min_w(0.0)
                 .grow(1.0),
         )
-        .child(ui::caption(meta, k).truncate())
-        .child(text(status_label(&item)).font(k.ty.small).color(ink));
-    if has_child {
+        .child(detail);
+    if item.session_id.is_some() {
         k.interactive(inner)
             .role("button")
             .label(format!("Open subagent {}", item.description))
