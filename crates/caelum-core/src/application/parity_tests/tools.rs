@@ -1,6 +1,100 @@
 use super::*;
 
 #[test]
+fn late_background_launch_metadata_restores_the_child_after_parent_idle() {
+    for update in ["session.tool.progress", "session.tool.success"] {
+        let mut c = Conversation::default();
+        c.apply(
+            Provider::OpenCode,
+            "session.tool.input.started",
+            &json!({"id":"task","name":"subagent","_created":1000}),
+        );
+        c.apply(
+            Provider::OpenCode,
+            "session.tool.called",
+            &json!({"id":"task","input":{"description":"Review the change","background":true}}),
+        );
+        c.apply(
+            Provider::OpenCode,
+            "session.idle",
+            &json!({"_created":1100}),
+        );
+        assert!(c.entries[0].complete());
+        assert!(!c.entries[0].background());
+
+        c.apply(
+            Provider::OpenCode,
+            update,
+            &json!({"id":"task","metadata":{"sessionID":"ses_child","status":"running"},"_created":1050}),
+        );
+        assert_eq!(
+            crate::application::subagents::running(&c.entries),
+            1,
+            "{update}"
+        );
+        assert!(c.entries[0].background());
+        assert_eq!(
+            crate::application::subagents::child_id(&c.entries[0]),
+            Some("ses_child")
+        );
+        assert!(!c.working());
+    }
+}
+
+#[test]
+fn late_background_launch_metadata_cannot_reopen_explicit_tool_results() {
+    for terminal in ["session.tool.success", "session.tool.failed"] {
+        let mut c = Conversation::default();
+        c.apply(
+            Provider::OpenCode,
+            terminal,
+            &json!({"id":"task","name":"subagent","output":"Original result"}),
+        );
+        c.apply(Provider::OpenCode, "session.idle", &json!({}));
+        for update in ["session.tool.progress", "session.tool.success"] {
+            c.apply(
+                Provider::OpenCode,
+                update,
+                &json!({"id":"task","metadata":{"sessionID":"ses_child","status":"running"}}),
+            );
+            assert!(c.entries[0].complete(), "{terminal} then {update}");
+            assert_eq!(c.entries[0].output, "Original result");
+            assert!(!c.entries[0].background());
+            assert!(!c.working());
+        }
+    }
+}
+
+#[test]
+fn settled_tools_ignore_progress_without_a_valid_background_launch() {
+    for (name, metadata) in [
+        ("bash", json!({"sessionID":"ses_child","status":"running"})),
+        (
+            "subagent",
+            json!({"sessionID":"invalid","status":"running"}),
+        ),
+        ("subagent", json!({"sessionID":"ses_child"})),
+    ] {
+        let mut c = Conversation::default();
+        c.apply(
+            Provider::OpenCode,
+            "session.tool.input.started",
+            &json!({"id":"tool","name":name}),
+        );
+        c.apply(Provider::OpenCode, "session.idle", &json!({}));
+        c.apply(
+            Provider::OpenCode,
+            "session.tool.progress",
+            &json!({"id":"tool","metadata":metadata,"output":"Subagent running in the background"}),
+        );
+        assert!(c.entries[0].complete());
+        assert!(!c.entries[0].background());
+        assert!(c.entries[0].output.is_empty());
+        assert!(!c.working());
+    }
+}
+
+#[test]
 fn compaction_without_a_summary_stays_visible_for_both_providers() {
     use presentation::{entry_visible, outcome, Outcome};
     let mut codex = Conversation::default();

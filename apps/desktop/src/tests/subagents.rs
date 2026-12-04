@@ -23,6 +23,178 @@ fn composer_strip_text(rt: &Runtime<Workspace>) -> String {
         .join(" ")
 }
 
+fn provider_event(
+    rt: &mut Runtime<Workspace>,
+    session: &str,
+    method: &str,
+    at: u64,
+    mut data: serde_json::Value,
+) {
+    data["sessionID"] = session.into();
+    let event = Event::OpenCode(caelum_protocol::OpenCodeEvent {
+        project_path: "/project".into(),
+        event_type: method.into(),
+        id: Some(format!("evt_{at}")),
+        created: Some(at),
+        location: None,
+        data,
+    });
+    rt.update(|s, _| {
+        live::live_mut(s).apply_events([event]);
+    });
+    advance(rt, 0.1);
+}
+
+fn report(rt: &mut Runtime<Workspace>, child: &str, state: &str, at: u64) {
+    provider_event(
+        rt,
+        "ses_parent",
+        "session.synthetic",
+        at,
+        json!({"metadata":{"source":"subagent","childID":child,"agent":"general","state":state}}),
+    );
+}
+
+fn assert_parent_composer(rt: &Runtime<Workspace>, running: usize) {
+    let l = live::live(&rt.state);
+    assert!(l.panels.overlay().is_none());
+    let app = &l.app;
+    let parent = &app.sessions[0];
+    assert_eq!(app.selected, Some(0));
+    assert!(parent.can_send());
+    let send = element(rt, "send");
+    assert_eq!(send.label.as_deref(), Some("Send message"));
+    assert!(send.focusable);
+    assert!(parent.shells.is_empty());
+    assert!(rt.find("shell-command-sh_wait").is_none());
+    assert!(
+        !parent
+            .conversation
+            .entries
+            .iter()
+            .any(|e| e.name == "shell" || e.id == "opencode-shell-sh_wait")
+    );
+    if running == 0 {
+        assert!(rt.find("session-activity").is_none());
+        assert!(rt.find("subagents-composer-strip").is_none());
+        return;
+    }
+
+    let label = match running {
+        2 => "2 subagents running",
+        1 => "1 subagent running · 1 completed",
+        _ => unreachable!(),
+    };
+    let toggle = element(rt, "subagents-composer-toggle");
+    assert_eq!(toggle.label.as_deref(), Some(label));
+    assert!(toggle.visible[3] > 0.0);
+}
+
+fn assert_drawer_counts(rt: &Runtime<Workspace>, running: usize, completed: usize) {
+    for (key, label) in [
+        ("all", "All (2)".to_owned()),
+        ("running", format!("Running ({running})")),
+        ("completed", format!("Completed ({completed})")),
+    ] {
+        let tab = element(rt, &format!("subagent-filter-{key}"));
+        assert_eq!(tab.label.as_deref(), Some(label.as_str()));
+    }
+}
+
+#[test]
+fn idle_parent_shows_running_sibling_until_its_own_terminal_report() {
+    let families = spec().families;
+    let _fonts = rune::text::with_families(families.0, families.1);
+    let mut rt = live_runtime();
+    rt.update(|s, _| {
+        let l = live::live_mut(s);
+        l.fixture = true;
+        l.app.sessions[0].scope.provider = Provider::OpenCode;
+        l.app.sessions[0].remote_id = Some("ses_parent".into());
+        l.app.sessions[1].remote_id = Some("ses_b".into());
+    });
+    fill(&mut rt, "live-draft-0", "Follow-up for the parent");
+    for (at, id, child) in [(1000, "a", "ses_a"), (1100, "b", "ses_b")] {
+        provider_event(
+            &mut rt,
+            "ses_parent",
+            "session.tool.success",
+            at,
+            json!({"id":id,"name":"subagent","input":{
+                "agent":"general","description":format!("Task {id}"),"background":true
+            },"metadata":{"sessionID":child,"status":"running"}}),
+        );
+    }
+    provider_event(&mut rt, "ses_parent", "session.idle", 1200, json!({}));
+    provider_event(
+        &mut rt,
+        "ses_b",
+        "session.shell.started",
+        1300,
+        json!({"shell":{"id":"sh_wait","command":"sleep 60","status":"running","time":{"started":1300}}}),
+    );
+    assert_eq!(
+        live::live(&rt.state).app.sessions[1].shells[0].id,
+        "sh_wait"
+    );
+    assert_parent_composer(&rt, 2);
+
+    report(&mut rt, "ses_a", "completed", 1400);
+    assert_parent_composer(&rt, 1);
+    click(&mut rt, "subagents-composer-inspect");
+    assert_drawer_counts(&rt, 1, 1);
+    assert!(rt.find("subagent-drawer-stop-opencode-tool-a").is_none());
+    assert!(rt.find("subagent-drawer-stop-opencode-tool-b").is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+
+    provider_event(
+        &mut rt,
+        "ses_b",
+        "session.shell.ended",
+        61300,
+        json!({"shell":{"id":"sh_wait","command":"sleep 60","status":"exited","exit":0,
+            "time":{"started":1300,"completed":61300}}}),
+    );
+    let child = &live::live(&rt.state).app.sessions[1];
+    assert!(child.shells.is_empty());
+    assert!(
+        child
+            .conversation
+            .entries
+            .iter()
+            .any(|e| e.id == "opencode-shell-sh_wait" && e.complete())
+    );
+    assert_parent_composer(&rt, 1);
+
+    let text = "<background-result>Child B finished sleep 60.</background-result>";
+    provider_event(
+        &mut rt,
+        "ses_parent",
+        "session.synthetic",
+        61400,
+        json!({"text": text}),
+    );
+    assert!(
+        live::live(&rt.state).app.sessions[0]
+            .conversation
+            .entries
+            .iter()
+            .any(|e| e.text == text)
+    );
+    assert_parent_composer(&rt, 1);
+
+    report(&mut rt, "ses_b", "running", 61500);
+    assert_parent_composer(&rt, 1);
+    click(&mut rt, "subagents-composer-inspect");
+    assert_drawer_counts(&rt, 1, 1);
+    report(&mut rt, "ses_b", "completed", 61600);
+    assert_drawer_counts(&rt, 0, 2);
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    assert_parent_composer(&rt, 0);
+}
+
 #[test]
 fn tasks_show_named_progress_complete_in_place_and_copy_prompt_and_result() {
     let families = spec().families;
