@@ -6,7 +6,7 @@ use crate::{
     ui,
 };
 use caelum_core::application::{
-    Entry, EntryKind,
+    Entry, EntryKind, Session,
     presentation::{Outcome, Tool, excerpt, latest_message, now},
     subagents,
 };
@@ -168,6 +168,17 @@ fn collect_tree(
     }
 }
 
+fn resumed_after_launch(child: &Session, launch: &Entry) -> bool {
+    child.working()
+        && !child.disconnected
+        && !child.stopping()
+        && child.last_activity.is_some_and(|active| {
+            launch.metadata["ended"]
+                .as_u64()
+                .is_none_or(|ended| active > ended)
+        })
+}
+
 pub(super) fn build_item(
     s: &Workspace,
     index: usize,
@@ -179,13 +190,23 @@ pub(super) fn build_item(
     let l = live(s);
     let task = subagents::Subagent::from_entry(entry)?;
     let tool = Tool::from_entry(entry, current_now);
-    let needs_input = task
+    let child_index = task
         .session_id
         .as_deref()
-        .is_some_and(|id| l.app.subagent_needs_input(index, id));
-    let preview = task.session_id.as_deref().and_then(|id| {
-        let child_idx = l.app.subagent_session(index, id)?;
-        if let Some(question) = crate::questions::preview(l, child_idx) {
+        .and_then(|id| l.app.subagent_session(index, id));
+    let owner = &l.app.sessions[index];
+    let needs_input = owner
+        .previous_scope(entry)
+        .is_none_or(|scope| scope == &owner.scope)
+        && task
+            .session_id
+            .as_deref()
+            .is_some_and(|id| l.app.subagent_needs_input(index, id))
+        && (tool.outcome == Outcome::Running
+            || child_index
+                .is_some_and(|child| resumed_after_launch(&l.app.sessions[child], entry)));
+    let preview = child_index.and_then(|child_idx| {
+        if needs_input && let Some(question) = crate::questions::preview(l, child_idx) {
             return Some(format!("Question · {question}"));
         }
         let child = &l.app.sessions[child_idx];

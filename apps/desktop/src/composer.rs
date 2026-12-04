@@ -65,19 +65,20 @@ pub struct State {
     menu: Option<chrome::Menu>,
 }
 
-pub fn editor(s: &Workspace, index: usize, input: El) -> El {
+pub fn editor(s: &Workspace, index: usize, input: El, strip_space: f32) -> El {
     let state = &live(s).composer.editors[index];
     let position = state.position.clone();
 
     let restored = live(s).composer.selected == Some(index);
     let pane = rune::memo::window_layout("main-pane").map_or(700.0, |r| r[3]);
     let controls = rune::memo::window_layout("composer-controls").map_or(102.0, |r| r[3]);
-    let support = rune::memo::window_layout(&format!("composer-context-{index}"))
-        .map_or(0.0, |r| r[3].min(180.0));
+    let support =
+        rune::memo::window_layout(&format!("composer-context-{index}")).map_or(0.0, |r| r[3]);
 
     let footer = rune::memo::window_layout("composer-bottom-rail").map_or(28., |r| r[3]);
     let height =
-        (pane - controls - support - footer - 60.0 - (pane * 0.3).max(140.0)).clamp(56.0, 420.0);
+        (pane - controls - support - strip_space - footer - 60.0 - (pane * 0.3).max(140.0))
+            .clamp(56.0, 420.0);
     ui::composer_editor(input, 56.0, height).on_scroll_offset(move |at| {
         if restored {
             position.set(at);

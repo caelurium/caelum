@@ -3,7 +3,7 @@ mod drawer;
 mod strip;
 
 pub use drawer::{State, panel};
-pub use strip::{batch_view, composer_expanded, composer_strip};
+pub use strip::{batch_view, composer_strip};
 
 use crate::{
     Workspace,
@@ -347,6 +347,30 @@ pub(crate) fn scene(s: &mut Workspace, status: &str) {
                 "metadata":{"sessionID":"ses_explore", "status":"running"}, "content":[{"type":"text","text":"Started"}]}}
         ]}),
     ];
+    let status = if status == "mixed" {
+        let tasks = messages[1]["content"].as_array_mut().unwrap();
+        for (i, description) in [
+            "Check router retries",
+            "Inspect persistence tests",
+            "Review timeout handling",
+            "Trace validation errors",
+            "Check cancellation",
+            "Review reconnect handling",
+            "Inspect queue ownership",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut task = tasks[0].clone();
+            task["id"] = json!(format!("review-{i}"));
+            task["state"]["input"]["description"] = json!(description);
+            task["state"]["metadata"]["sessionID"] = json!(format!("ses_review_{i}"));
+            tasks.push(task);
+        }
+        "completed"
+    } else {
+        status
+    };
     if status != "running" {
         messages.push(json!({"id":"msg_report", "type":"synthetic", "time":{"created":start+9000}, "description":"Map request flow",
             "metadata":{"source":"subagent", "childID":"ses_explore", "agent":"explore", "state":status},
