@@ -51,6 +51,21 @@ verify_dmg() {
   done
 }
 
+create_dmg() {
+  local dmg="$1" attempt
+  for attempt in 1 2 3; do
+    rm -f "$dmg"
+    if hdiutil create -ov -volname Caelum -srcfolder "$scratch/image" -format UDZO "$dmg"; then
+      return 0
+    fi
+    if [[ "$attempt" == 3 ]]; then
+      return 1
+    fi
+    echo "DMG creation attempt $attempt failed; retrying" >&2
+    sleep "$attempt"
+  done
+}
+
 app_bundle="target/$TARGET/release/bundle/macos/Caelum.app"
 bash scripts/release/package_macos_app.sh --with-cli
 verify_app "$app_bundle"
@@ -69,7 +84,7 @@ mkdir -p "$scratch/image"
 ditto "$app_bundle" "$scratch/image/Caelum.app"
 ln -s /Applications "$scratch/image/Applications"
 dmg="$dist/Caelum-v${version}-${ARCH}.dmg"
-hdiutil create -ov -volname Caelum -srcfolder "$scratch/image" -format UDZO "$dmg"
+create_dmg "$dmg"
 verify_dmg "$dmg"
 hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$scratch/mount"
 mounted=true
