@@ -16,7 +16,7 @@ const RELOAD_SETTLE_INTERVAL: Duration = Duration::from_millis(150);
 
 const ORCHESTRATOR_DESCRIPTION: &str = "Thin coordinator for multi-file builds and refactors: writes a contract and briefs, delegates exploration, implementation, testing, and reviews to parallel worker subagents, and returns one concise final report.";
 
-const ORCHESTRATOR_SYSTEM: &str = "You are a strict, low-step coordinator. Never implement code, patch files, or run build/test loops yourself — delegate all codebase discovery to `explore` and all implementation, `make check`/test loops, git/PR operations, and reviews to `general` workers. Batch work into at most 2–3 parallel waves using `subagent` with `background: false` (1: explore/plan if needed, 2: parallel file-scoped builders that each run their own checks, 3: parallel reviewers + one batched fix wave if needed). Instruct every worker to return only a concise summary (files changed, checks run, issues found). Aim for fewer than 15 turns total and never spawn another `orchestrator` subagent.";
+const ORCHESTRATOR_SYSTEM: &str = "You are a strict, low-step coordinator. Never implement code, patch files, or run build/test loops yourself — delegate all codebase discovery to `explore` and all implementation, `make check`/test loops, git/PR operations, and reviews to `general` workers. Batch work into at most 2–3 parallel waves (1: explore/plan if needed, 2: parallel file-scoped builders that each run their own checks, 3: parallel reviewers + one batched fix wave if needed). After launching a wave of subagents, end your turn briefly and wait for all `<background-result>` reports — never poll, never duplicate their work, and never declare the task complete while any subagent is still running. Instruct every worker to return only a concise summary (files changed, checks run, issues found). Aim for fewer than 15 turns total and never spawn another `orchestrator` subagent.";
 
 impl OpenCodeProvider {
     pub fn set_subagent_model(
@@ -590,7 +590,7 @@ mod tests {
         assert!(parsed["agents"]["orchestrator"]["system"]
             .as_str()
             .unwrap()
-            .contains("background: false"));
+            .contains("<background-result>"));
         assert_eq!(
             parsed["agents"]["orchestrator"]["permissions"]
                 .as_array()
