@@ -1,7 +1,7 @@
 use crate::{Workspace, live::live, ui};
 use caelum_core::remote::Phase;
-use rune::{El, ScrollSpec, col, row};
-use rune_kit::{Kit, ScrollBar};
+use rune::{El, col, row};
+use rune_kit::Kit;
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
@@ -40,8 +40,8 @@ pub(crate) fn group(
     let ids = Rc::new(ids);
     let keys = Rc::clone(&ids);
     let kit = k.clone();
-    let height = ids.len().min(3) as f32 * 48.0;
     let rows = col()
+        .key(crate::code_view::source_key(project, "launch-vms"))
         .w_full()
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
@@ -93,16 +93,6 @@ pub(crate) fn group(
             .pl(24.0)
             .gap(2.0)
             .child(ui::caption("Remote VMs", k).px(10.0).py(3.0))
-            .child(
-                col()
-                    .w_full()
-                    .h(height)
-                    .key(crate::code_view::source_key(project, "launch-vms"))
-                    .scroll(ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .child(rows)
-                    .scroll_bar(k),
-            ),
+            .child(rows),
     )
 }

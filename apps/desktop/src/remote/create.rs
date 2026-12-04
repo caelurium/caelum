@@ -52,15 +52,7 @@ fn open(s: &mut Workspace) {
 pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     if l.app.remote.inventory.is_none() {
-        return col()
-            .w_full()
-            .gap(10.0)
-            .child(ui::section(
-                "Connect Boat",
-                "Connect your account to choose a project and create a VM.",
-                k,
-            ))
-            .child(super::connection(s, k));
+        return super::connection(s, k);
     }
     if l.app.remote.picker.is_none() {
         return projects(s, k);
@@ -149,7 +141,7 @@ fn projects(s: &Workspace, k: &Kit) -> El {
                 .folders
                 .error
                 .as_ref()
-                .map(|e| ui::caption(e, k).wrap().color(k.c.danger.fg)),
+                .map(|e| ui::notice("Couldn’t open the project folder", e, k).role("alert")),
         )
         .child(ui::divider(k))
         .child(
