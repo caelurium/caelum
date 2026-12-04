@@ -1,6 +1,7 @@
 mod handoff;
 mod models;
 mod native;
+mod picker;
 mod transcript;
 mod workspace;
 

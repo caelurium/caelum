@@ -68,6 +68,13 @@ fn machine_dot_color(state: &str, k: &Kit) -> rune::Color {
     }
 }
 
+fn loading(label: &str, k: &Kit) -> El {
+    col()
+        .w_full()
+        .padding(12.0)
+        .child(ui::busy_text(label, k.ty.ui, k).role("status"))
+}
+
 pub(crate) fn pinned_for_project(s: &Workspace, k: &Kit, project: &str) -> Option<El> {
     let id = caelum_core::remote::native::checkout_id(project)?;
     stats::pinned(s, k, id, live(s).app.remote.saved.checkouts.get(id)?)
@@ -204,10 +211,10 @@ fn connection(s: &Workspace, k: &Kit) -> El {
                 })),
         );
     if busy {
-        view = view.child(ui::caption("Connecting to Boat…", k));
+        view = view.child(loading("Connecting to Boat…", k));
     }
     if let Connection::Failed(error) = &remote.connection {
-        view = view.child(ui::caption(error, k).wrap().color(k.c.danger.fg));
+        view = view.child(ui::notice("Couldn’t connect to Boat", error, k).role("alert"));
     }
     view
 }

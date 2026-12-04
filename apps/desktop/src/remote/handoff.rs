@@ -71,12 +71,12 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
         HandoffPhase::Reading(_) => {
             return body
                 .child(header_row)
-                .child(ui::busy_text("Reading local chat…", k.ty.ui, k).role("status"));
+                .child(super::loading("Reading local chat…", k));
         }
         HandoffPhase::Checking(..) | HandoffPhase::Verified(..) => {
             return body
                 .child(header_row)
-                .child(ui::busy_text("Checking the published branch…", k.ty.ui, k).role("status"));
+                .child(super::loading("Checking the published branch…", k));
         }
         HandoffPhase::Failed(error) => {
             let source = h.source();
@@ -104,30 +104,13 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                     if n == 1 { "message" } else { "messages" }
                 )
             };
-            body = body.child(
-                col()
-                    .w_full()
-                    .gap(4.0)
-                    .px(10.0)
-                    .py(8.0)
-                    .radius(8.0)
-                    .fill(k.c.layer_01)
-                    .border(1.0, k.c.border_base)
-                    .child(header_row)
-                    .child(
-                        ui::caption(format!("{summary} Unpublished Git work stays local."), k)
-                            .wrap(),
-                    ),
-            );
+            body = body.child(ui::card(k).gap(4.0).padding(10.0).child(header_row).child(
+                ui::caption(format!("{summary} Unpublished Git work stays local."), k).wrap(),
+            ));
         }
     }
     if l.app.remote.inventory.is_none() {
-        body.child(ui::section(
-            "Connect Boat",
-            "Connect your account to choose a VM.",
-            k,
-        ))
-        .child(super::connection(s, k))
+        body.child(super::connection(s, k))
     } else {
         body.child(super::picker(s, k).grow(1.0).min_h(0.0))
     }
