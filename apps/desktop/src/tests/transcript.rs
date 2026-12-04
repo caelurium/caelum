@@ -410,3 +410,69 @@ fn restored_response_duration_includes_work_before_the_final_answer() {
         Some("build · 2m 9s")
     );
 }
+
+#[test]
+fn remote_transcript_renders_mermaid_in_user_and_assistant_messages_and_copies_the_source() {
+    use caelum_core::remote::{Line, Speaker};
+    use std::{
+        sync::{Arc, mpsc},
+        time::{Duration, Instant},
+    };
+
+    const SOURCE: &str = "flowchart LR\n  Prompt --> Reply";
+    let message = format!("Before\n\n```mermaid\n{SOURCE}\n```\n\nAfter");
+    let mut rt = design_runtime("", (900.0, 720.0));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let (send, done) = mpsc::channel();
+    rt.update(|s, _| {
+        crate::remote::scene(s, "remote-working");
+        let live = s.live.as_mut().unwrap();
+        live.diagrams = crate::diagrams::State::new(Arc::new(move || {
+            let _ = send.send(());
+        }));
+        live.app
+            .remote
+            .saved
+            .checkouts
+            .get_mut("checkout-example")
+            .unwrap()
+            .thread
+            .lines = vec![
+            Line::new(Speaker::You, message.clone()),
+            Line::new(Speaker::OpenCode, message.clone()),
+        ];
+    });
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        advance(&mut rt, 0.1);
+        let diagrams = rt
+            .elements()
+            .iter()
+            .filter(|e| {
+                !e.exiting && e.role == "img" && e.label.as_deref() == Some("Mermaid diagram")
+            })
+            .count();
+        if diagrams == 2 {
+            break;
+        }
+        done.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("background diagram worker should wake both transcript messages");
+    }
+    let copy = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.label.as_deref() == Some("Copy response"))
+        .expect("assistant copy action");
+    let [x, y, width, height] = copy.visible;
+    assert!(width > 0.0 && height > 0.0, "hidden copy action");
+    let (x, y) = (x + width * 0.5, y + height * 0.5);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    advance(&mut rt, 0.1);
+    assert_eq!(
+        clipboard.text().as_deref().map(String::as_str),
+        Some(message.as_str())
+    );
+}

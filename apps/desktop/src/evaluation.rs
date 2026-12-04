@@ -1,5 +1,6 @@
 //! Deterministic demanding workload, explicitly opt-in and isolated from user data.
 mod feed;
+mod mermaid;
 mod models;
 mod requests;
 mod review;
@@ -701,6 +702,9 @@ pub fn design() -> Workspace {
 /// Populated regression scenes share the production renderer and use no services.
 pub fn scene(state: &mut Workspace, name: &str) {
     if feed::scene(state, name) {
+        return;
+    }
+    if mermaid::scene(state, name) {
         return;
     }
     if polish_scene(state, name) {

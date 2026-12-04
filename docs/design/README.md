@@ -164,6 +164,10 @@ explains which conversations will appear.
 | --- | --- |
 | ![Attached image viewer](previews/rune-light-composer-image-preview-small.png) | ![Separate attachment controls](previews/rune-dark-composer-attachments-small.png) |
 
+| Mermaid in a conversation | Mermaid in a Markdown file |
+| --- | --- |
+| ![Dark transcript with an inline flowchart](previews/rune-dark-mermaid.png) | ![Light Files inspector with a rendered Markdown diagram](previews/rune-light-markdown-preview.png) |
+
 | Compact workspace | Settings |
 | --- | --- |
 | ![Native compact](previews/rune-dark-compact.png) | ![Native settings](previews/rune-dark-settings.png) |
@@ -330,6 +334,7 @@ inside `nix develop`:
 
 ```sh
 python3 apps/desktop/preview/capture.py
+python3 apps/desktop/preview/capture.py --only mermaid --only markdown-preview
 cargo run --locked -p caelum-desktop -- --design-fixture
 
 cargo run --locked -p caelum-desktop -- \
@@ -367,6 +372,10 @@ checking, current, available, missing-download, newer-build and error states.
 Tool activity includes running and failed commands, expanded errors, wrapped search
 results, long-output expansion and Vercel output surfaces. Compaction covers running,
 completed, empty-summary, failed and interrupted events, plus summary expansion.
+Mermaid diagrams render in `mermaid` and `mermaid-sequence` transcript scenes, keep
+a malformed fence as source in `mermaid-fallback`, and render inside the
+`markdown-preview` file scene. Those captures run on the wall clock once and require
+a visible rendered `figure`/`img`, or the raw source block for the fallback.
 PNGs, element-tree JSON and logs go to ignored `apps/desktop/preview-results/`. An optional output
 directory argument is relative to the current directory. With FFmpeg installed,
 replace the replay's `--at 9 --snap …` with `--video /path/to/replay.mp4 --duration auto`.

@@ -8,7 +8,7 @@ use caelum_core::{
     remote::{Line, ToolLoad, ToolOutput, ToolState},
 };
 use rune::{El, ScrollSpec, col, icon, row, text};
-use rune_kit::{Kit, Markdown, ScrollBar, glyphs};
+use rune_kit::{Kit, ScrollBar, glyphs};
 
 pub(super) fn tool(
     s: &Workspace,
@@ -182,6 +182,7 @@ pub(super) fn summary(
     id: &str,
     owner: &str,
     line: &Line,
+    line_index: usize,
     following: bool,
 ) -> El {
     let label = if line.partial && following {
@@ -253,9 +254,14 @@ pub(super) fn summary(
             }
         });
     col().w_full().gap(5.).child(header).children(open.then(|| {
-        Markdown::new(&line.text)
-            .selectable(true)
-            .render(&theme::markdown(k))
-            .pl(27.)
+        crate::diagrams::markdown(
+            s,
+            k,
+            super::line_owner(id, owner, line, line_index),
+            &line.text,
+        )
+        .selectable(true)
+        .render(&theme::markdown(k))
+        .pl(27.)
     }))
 }

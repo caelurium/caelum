@@ -189,6 +189,18 @@ pub(crate) const SCENES: &[Scene] = &[
     ("models-empty", |s| scene(s, "models-empty")),
     ("usage-loading", |s| scene(s, "usage-loading")),
     ("files", |s| scene(s, "files")),
+    ("mermaid", |s| {
+        super::mermaid::scene(s, "mermaid");
+    }),
+    ("mermaid-sequence", |s| {
+        super::mermaid::scene(s, "mermaid-sequence");
+    }),
+    ("mermaid-fallback", |s| {
+        super::mermaid::scene(s, "mermaid-fallback");
+    }),
+    ("markdown-preview", |s| {
+        super::mermaid::scene(s, "markdown-preview");
+    }),
     ("files-loading", |s| scene(s, "files-loading")),
     ("changes-empty", |s| scene(s, "changes-empty")),
     ("approval", |s| scene(s, "approval")),

@@ -6,6 +6,7 @@ mod commands;
 mod completion;
 mod composer;
 mod context;
+mod diagrams;
 mod evaluation;
 mod home;
 mod latency;

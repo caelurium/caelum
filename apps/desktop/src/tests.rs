@@ -10,6 +10,7 @@ mod context;
 mod context_breakdown;
 mod conversation_controls;
 mod conversations;
+mod diagrams;
 mod files;
 mod home;
 mod layout;
