@@ -122,9 +122,7 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
             return col()
                 .w_full()
                 .gap(8.0)
-                .child(
-                    ui::busy_text("Looking up the repository on Boat…", k.ty.ui, k).role("status"),
-                )
+                .child(super::loading("Looking up the repository on Boat…", k))
                 .children(standalone.then(|| super::create::change_button(k)));
         }
     };
@@ -147,12 +145,15 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
                     .key("handoff-new-vm")
                     .on_press(|s: &mut Workspace| live_mut(s).remote.form.tab = Tab::New),
             );
-        pane =
-            pane.child(
-                row().center_y().gap(8.).child(destinations).children(
-                    (existing && handoff).then(|| harness(l.remote.form.provider, true, k)),
-                ),
-            );
+        pane = pane.child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .center_y()
+                .gap(8.)
+                .child(destinations)
+                .children((existing && handoff).then(|| harness(l.remote.form.provider, true, k))),
+        );
     }
     let mut settings = col()
         .w_full()
@@ -186,12 +187,17 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
         row()
             .key("vm-create-footer")
             .w_full()
+            .flex_wrap()
+            .justify_between()
             .gap(8.0)
             .center_y()
-            .child(icon(&ui::AGENT, 14.0).color(k.c.icon_muted).a11y_hidden())
-            .child(ui::caption("Harness", k))
-            .child(harness(l.remote.form.provider, true, k))
-            .child(rune::el().grow(1.0))
+            .child(
+                row()
+                    .center_y()
+                    .gap(6.0)
+                    .child(ui::caption("Harness", k))
+                    .child(harness(l.remote.form.provider, true, k)),
+            )
             .child(
                 ui::Button::new("Create VM")
                     .variant(ButtonVariant::Contrast)
@@ -260,24 +266,16 @@ fn repository(source: &Source, standalone: bool, existing: bool, k: &Kit) -> El 
             |name| format!("Boat environment · {name}"),
         )
     };
-    row()
-        .key("vm-repository")
+    let help = if !existing && source.environment.is_none() {
+        "Creating this repository’s environment requires environment.write on the Boat key."
+    } else {
+        &environment
+    };
+    let summary = row()
         .w_full()
         .center_y()
         .gap(10.0)
-        .px(10.0)
-        .py(8.0)
-        .radius(8.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
-        .child(
-            row()
-                .size(32.0, 32.0)
-                .center()
-                .radius(7.0)
-                .fill(k.c.layer_02)
-                .child(icon(&ui::FOLDER, 16.0).color(k.c.icon_muted)),
-        )
+        .child(icon(&ui::FOLDER, 14.0).color(k.c.icon_muted))
         .child(
             col()
                 .grow(1.0)
@@ -290,11 +288,14 @@ fn repository(source: &Source, standalone: bool, existing: bool, k: &Kit) -> El 
                         .truncate()
                         .help(&source.project),
                 )
-                .child(ui::caption(&environment, k).truncate().help(if !existing && source.environment.is_none() {
-                    "Creating this repository’s environment requires environment.write on the Boat key."
-                } else { &environment })),
+                .child(ui::caption(&environment, k).truncate().help(help)),
         )
-        .children(standalone.then(|| super::create::change_button(k)))
+        .children(standalone.then(|| super::create::change_button(k)));
+    ui::card(k)
+        .key("vm-repository")
+        .px(10.0)
+        .py(8.0)
+        .child(summary)
 }
 
 fn has_machines(s: &Workspace, source: &Source) -> bool {
@@ -342,15 +343,16 @@ fn machines(s: &Workspace, k: &Kit, source: &Source, handoff: bool) -> El {
     let l = live(s);
     let app = &l.app;
     let intent = l.remote.form.intent;
-    let detail = if handoff || intent == SessionIntent::New {
-        format!(
-            "The VM checkout must be on {} with its published commit.",
-            source.base
-        )
-    } else {
-        "Choose a VM to reopen its checkout.".into()
-    };
-    let mut list = col().w_full().gap(6.0).child(ui::caption(detail, k).wrap());
+    let mut list = col().w_full().gap(6.0);
+    if handoff || intent == SessionIntent::New {
+        list = list.child(ui::caption(
+            format!(
+                "The VM checkout must be on {} with its published commit.",
+                source.base
+            ),
+            k,
+        ));
+    }
     for machine in app
         .remote
         .inventory
@@ -386,47 +388,37 @@ fn machines(s: &Workspace, k: &Kit, source: &Source, handoff: bool) -> El {
         let owner = machine.clone();
         list = list.child(
             k.interactive(
-                row()
-                    .w_full()
-                    .min_h(48.0)
-                    .px(10.0)
-                    .py(8.0)
-                    .center_y()
-                    .gap(10.0)
-                    .radius(8.0)
-                    .fill(k.c.layer_01)
-                    .border(1.0, k.c.border_base)
-                    .child(
-                        row()
-                            .size(28.0, 28.0)
-                            .center()
-                            .radius(6.0)
-                            .fill(k.c.layer_02)
-                            .child(icon(&ui::SERVER, 14.0).color(k.c.icon_muted)),
-                    )
-                    .child(
-                        col()
-                            .min_w(0.0)
-                            .grow(1.0)
-                            .gap(2.0)
-                            .child(
-                                text(&machine.name)
-                                    .font(k.ty.ui_medium)
-                                    .color(k.c.text_base)
-                                    .truncate(),
-                            )
-                            .child(
-                                ui::caption(&detail, k)
-                                    .color(if blocker.is_some() {
-                                        k.c.warning.fg
-                                    } else {
-                                        k.c.text_muted
-                                    })
-                                    .wrap(),
-                            ),
-                    )
-                    .child(state_badge)
-                    .child(icon(&glyphs::ARROW_RIGHT, 13.0).color(k.c.icon_muted)),
+                ui::card(k).px(10.0).py(8.0).child(
+                    row()
+                        .w_full()
+                        .min_h(32.0)
+                        .center_y()
+                        .gap(10.0)
+                        .child(icon(&ui::SERVER, 14.0).color(k.c.icon_muted))
+                        .child(
+                            col()
+                                .min_w(0.0)
+                                .grow(1.0)
+                                .gap(2.0)
+                                .child(
+                                    text(&machine.name)
+                                        .font(k.ty.ui_medium)
+                                        .color(k.c.text_base)
+                                        .truncate(),
+                                )
+                                .child(
+                                    ui::caption(&detail, k)
+                                        .color(if blocker.is_some() {
+                                            k.c.warning.fg
+                                        } else {
+                                            k.c.text_muted
+                                        })
+                                        .wrap(),
+                                ),
+                        )
+                        .child(state_badge)
+                        .child(icon(&glyphs::ARROW_RIGHT, 13.0).color(k.c.icon_muted)),
+                ),
             )
             .role("button")
             .label(&machine.name)
