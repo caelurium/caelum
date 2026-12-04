@@ -467,13 +467,9 @@ impl Live {
             }
         };
         sync_text(&mut self.app.home.draft.text, &self.home.editor.text);
-        changed |= self.feed.poll(
-            &mut self.app,
-            &self.panels.sessions.text,
-            self.panels.archived,
-            tx,
-            !self.fixture,
-        );
+        changed |= self
+            .feed
+            .poll(&mut self.app, &self.panels, tx, !self.fixture);
         changed |= crate::overview::sync(self, tx);
         changed |= crate::automations::sync(self);
         changed |= crate::panels::poll_task_rail(self, tx);
@@ -483,6 +479,7 @@ impl Live {
         let now = caelum_core::application::presentation::now();
         changed |= self.tick_archive(now);
         changed |= crate::panels::poll_auto_resume(self, now, tx);
+        changed |= crate::checkouts::poll_cleanup(self, now, tx);
         if self.app.last_archived().is_some() {
             tx.wake_after(std::time::Duration::from_millis(100));
         }

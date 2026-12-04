@@ -1,5 +1,6 @@
 //! Session-first navigation. Feed controls and timers belong to this feature.
 mod badge;
+mod feed;
 mod projects;
 mod row;
 mod session;
@@ -7,12 +8,13 @@ mod vm;
 
 use std::rc::Rc;
 
-use caelum_core::application::{FeedSession, SessionScope, Workspace as Application};
+use caelum_core::application::{FeedSession, Workspace as Application};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, icon, row, text, text_input};
 use rune_kit::{Kit, ScrollBar, glyphs, shell::SidebarHeader};
 
 use super::{live, live_mut};
-use crate::{PLUS, Workspace, context::EditMenu, quiet_button, ui};
+use crate::{PLUS, Workspace, context::EditMenu, panels::Panels, quiet_button, ui};
+use feed::Feed;
 
 enum Recency {
     Paused {
@@ -37,8 +39,7 @@ pub struct State {
     discovered: std::collections::HashSet<caelum_core::application::Scope>,
     recency: Recency,
     visible: Vec<FeedSession>,
-    query: Option<(Option<String>, String, bool)>,
-    request_scope: Option<(SessionScope, Option<String>)>,
+    query: Option<(Feed, String, bool)>,
     refreshed_projects: std::collections::HashSet<String>,
     selected: Option<FeedSession>,
 }
@@ -53,7 +54,6 @@ impl Default for State {
             },
             visible: Vec::new(),
             query: None,
-            request_scope: None,
             refreshed_projects: Default::default(),
             selected: None,
         }
@@ -106,24 +106,27 @@ impl State {
     pub fn poll(
         &mut self,
         app: &mut Application,
-        query: &str,
-        archived: bool,
+        panels: &Panels,
         tx: &mut Tx,
         clock: bool,
     ) -> bool {
         let mut changed = self.badges.sync(app);
-        let project = app.feed_project(None).map(str::to_owned);
+        let feed = Feed::for_screen(app, panels.screen);
+        let query = panels.sessions.text.as_str();
+        let archived = panels.archived;
         let selected = app.selected_feed_session();
         self.refreshed_projects
-            .retain(|path| app.feed_includes_project(path, None));
-        let request_scope = (app.preferences.session_scope, project.clone());
-        if self.request_scope.as_ref() != Some(&request_scope) {
-            app.refresh_feed_pull_requests(None);
-            self.request_scope = Some(request_scope);
+            .retain(|path| feed.includes_project(app, path));
+        if self
+            .query
+            .as_ref()
+            .is_none_or(|(scope, _, _)| *scope != feed)
+        {
+            feed.refresh_pull_requests(app);
             self.refreshed_projects = app
                 .projects
                 .iter()
-                .filter(|p| app.feed_includes_project(&p.path, None))
+                .filter(|p| feed.includes_project(app, &p.path))
                 .map(|p| p.path.clone())
                 .collect();
         } else {
@@ -131,7 +134,7 @@ impl State {
                 .projects
                 .iter()
                 .filter(|p| {
-                    app.feed_includes_project(&p.path, None)
+                    feed.includes_project(app, &p.path)
                         && !self.refreshed_projects.contains(&p.path)
                 })
                 .map(|p| p.path.clone())
@@ -143,17 +146,18 @@ impl State {
                 }
             } else if self.selected != selected
                 && let Some(path) = app.active_project.clone()
-                && app.feed_includes_project(&path, None)
+                && feed.includes_project(app, &path)
             {
                 app.refresh_feed_pull_requests(Some(&path));
             }
         }
-        let query = (project, query.to_owned(), archived);
-        if self.query.as_ref() != Some(&query) {
-            let rows = app.sidebar_sessions(None, &query.1, archived);
+        if self.query.as_ref().is_none_or(|(scope, text, archive)| {
+            *scope != feed || text != query || *archive != archived
+        }) {
+            let rows = feed.rows(app, query, archived);
             self.visible.retain(|i| rows.contains(i));
             tx.scroll_to_y("sidebar-scroll", 0.0);
-            self.query = Some(query);
+            self.query = Some((feed, query.to_owned(), archived));
         }
         if self.selected != selected {
             self.selected = selected;
@@ -225,48 +229,22 @@ fn age(at: Option<u64>, now: u64) -> (String, Option<u64>) {
 
 pub fn sidebar(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
-    let rows = Rc::new(if l.panels.screen == crate::panels::Screen::Home {
-        match l.app.home.draft.project.as_deref() {
-            Some(project) => {
-                l.app
-                    .sidebar_sessions(Some(project), &l.panels.sessions.text, l.panels.archived)
-            }
-            None => l
-                .app
-                .general_sidebar_sessions(&l.panels.sessions.text, l.panels.archived),
-        }
-    } else {
-        l.app
-            .sidebar_sessions(None, &l.panels.sessions.text, l.panels.archived)
-    });
+    let feed = Feed::for_screen(&l.app, l.panels.screen);
+    let rows = Rc::new(feed.rows(&l.app, &l.panels.sessions.text, l.panels.archived));
     let (keys, builders, visible) = (rows.clone(), rows.clone(), rows.clone());
     let kit = k.clone();
     let sessions = if rows.is_empty() {
-        let (title, hint) = if l.panels.screen == crate::panels::Screen::Home
-            && l.app.home.draft.project.is_none()
-        {
-            (
-                "No general chats yet",
-                Some("Start typing on Home to begin one."),
-            )
-        } else if l.app.projects.is_empty() {
-            ("Open a project to get started", None)
-        } else if !l.panels.sessions.text.is_empty() {
-            ("No matching sessions", Some("Try a different search term."))
+        let title = if !l.panels.sessions.text.is_empty() {
+            "No matching sessions"
         } else if l.panels.archived {
-            ("No archived sessions", None)
+            "No archived sessions"
         } else {
-            (
-                "No sessions in this project",
-                Some("Press ⌘N to start one."),
-            )
+            feed.empty_label()
         };
         col()
             .w_full()
             .padding(12.0)
-            .gap(4.0)
             .child(ui::caption(title, k).color(k.c.text_muted))
-            .children(hint.map(|h| ui::caption(h, k).color(k.c.text_faint).wrap()))
     } else {
         col()
             .w_full()
@@ -484,13 +462,11 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
                     )
                     .child(
                         quiet_button(&ui::REFRESH, "Refresh sessions")
-                            .disabled(l.app.projects.is_empty())
+                            .disabled(!feed.can_refresh(&l.app, l.panels.archived))
                             .on_press(|s: &mut Workspace| {
                                 let l = live_mut(s);
-                                l.app.refresh_project();
-                                l.app.refresh_feed_pull_requests(None);
-                                l.app.discover_open_sessions();
-                                l.app.refresh_open_sessions();
+                                Feed::for_screen(&l.app, l.panels.screen)
+                                    .refresh(&mut l.app, l.panels.archived);
                             })
                             .build(k)
                             .key("refresh-sessions"),

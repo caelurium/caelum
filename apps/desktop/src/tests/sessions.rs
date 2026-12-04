@@ -193,6 +193,47 @@ fn refresh_sessions_button_refreshes_every_open_session() {
 }
 
 #[test]
+fn refresh_sessions_reloads_a_general_chat_with_no_projects() {
+    use caelum_core::application::{Command, Provider};
+
+    for archived in [false, true] {
+        let mut rt = design_runtime("home-empty", (800.0, 620.0));
+        rt.update(|s, _| {
+            let l = crate::live::live_mut(s);
+            assert!(l.app.projects.is_empty());
+            let index = l.app.new_general_session(Provider::Codex);
+            l.app.leave_conversation();
+            if archived {
+                l.app.archive(index, true);
+            }
+            l.app.sessions[index].remote_id = Some("unbound-chat".into());
+            l.sync_editors();
+        });
+        advance(&mut rt, 0.2);
+        if archived {
+            click(&mut rt, "toggle-archived");
+        }
+        click(&mut rt, "refresh-sessions");
+        let app = &mut crate::live::live_mut(&mut rt.state).app;
+        let commands = app.commands();
+        let resumed = commands
+            .iter()
+            .any(|(_, c)| matches!(c, Command::Resume(key) if key.id == "unbound-chat"));
+        assert_eq!(resumed, !archived);
+        if archived {
+            let session = app
+                .sessions
+                .iter()
+                .find(|s| s.remote_id.as_deref() == Some("unbound-chat"))
+                .unwrap();
+            assert!(commands.iter().any(|(_, c)| {
+                matches!(c, Command::ListArchived(scope) if scope == &session.scope)
+            }));
+        }
+    }
+}
+
+#[test]
 fn sessions_slash_command_opens_provider_history_and_resumes_a_selected_session() {
     let mut rt = live_runtime_size((800.0, 620.0));
     rt.update(|s, _| {

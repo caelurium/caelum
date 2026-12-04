@@ -206,22 +206,14 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         return;
     };
     if matches!(screen, Screen::VmHandoff | Screen::VmStats) {
-        crate::remote::popup(s, k, layers);
+        crate::remote::popup(s, k, layers, close);
         return;
     }
     let mut menus = Vec::new();
     let (title, description, body) = match screen {
         Screen::Settings => ("Settings", "", crate::settings::view(s, k, &mut menus)),
-        Screen::CreateVm => (
-            "Create VM",
-            "Choose a harness and review the branch for your Boat checkout.",
-            crate::remote::create_view(s, k),
-        ),
-        Screen::RemotePicker => (
-            "Open on remote machine",
-            "Use an existing Boat checkout or create a new one.",
-            crate::remote::picker(s, k),
-        ),
+        Screen::CreateVm => ("Create VM", "", crate::remote::create_view(s, k)),
+        Screen::RemotePicker => ("Open on remote machine", "", crate::remote::picker(s, k)),
         Screen::RemoveVm => (
             if live(s)
                 .panels
@@ -237,7 +229,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         ),
         Screen::VmThreads => (
             "Conversations on this VM",
-            "Each conversation has its own chat and draft.",
+            "",
             crate::remote::threads_view(s, k),
         ),
         Screen::Worktrees => (
@@ -358,16 +350,8 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 crate::composer::preview_view(preview, s, k),
             )
         }
-        Screen::Launcher if crate::home::is_home(s) => (
-            "Choose a destination",
-            "Use a local checkout for this draft, or start a VM session.",
-            launcher(s, k),
-        ),
-        Screen::Launcher => (
-            "New session",
-            "Choose a local checkout or run Codex or Pi on a VM.",
-            launcher(s, k),
-        ),
+        Screen::Launcher if crate::home::is_home(s) => ("Choose a destination", "", launcher(s, k)),
+        Screen::Launcher => ("New session", "", launcher(s, k)),
         Screen::Palette => ("Command palette", "", crate::palette::view(s, k)),
         _ => return,
     };

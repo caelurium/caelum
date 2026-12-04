@@ -22,10 +22,34 @@ mod identity;
 pub(crate) mod paste;
 mod review;
 mod vm_branch;
+mod worktree;
 pub use auto_merge::set_pull_request_auto_merge;
 pub use cache::CachedReview;
 pub use checks::{parse_actions_run, pull_request_check_logs};
 use host::Gh;
+pub(crate) use worktree::{
+    pull_request_states, verify_merged_pull_request, WorktreePullRequest, WorktreePullRequestState,
+};
+
+#[cfg(test)]
+pub(crate) fn pull_request_states_with_executable(
+    executable: &Path,
+    project_path: &Path,
+    branch: &str,
+) -> Result<Vec<WorktreePullRequest>, GitHubError> {
+    worktree::pull_request_states_with(executable, project_path, branch)
+}
+
+#[cfg(test)]
+pub(crate) fn verify_merged_pull_request_with_executable(
+    executable: &Path,
+    project_path: &Path,
+    number: u64,
+    branch: &str,
+    head_oid: &str,
+) -> Result<(), GitHubError> {
+    worktree::verify_merged_pull_request_with(executable, project_path, number, branch, head_oid)
+}
 pub(crate) use review::write::write_review;
 pub use review::{pull_request_feedback, pull_request_files};
 pub(crate) use vm_branch::create_vm_branch;

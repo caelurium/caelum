@@ -332,8 +332,8 @@ headless replays provide deterministic interaction coverage.
 
 ## Capture and replay
 
-Run from the root with Rust 1.95.0, Python 3.11+ and macOS developer tools, or
-inside `nix develop`:
+Run from the repository root in the [development environment](../development.md),
+or inside `nix develop`:
 
 ```sh
 python3 apps/desktop/preview/capture.py
@@ -363,7 +363,7 @@ headless commands above for scripted input and the running app for OS interactio
 
 The capture script writes each scene and headless pointer/keyboard replay in
 light/dark and normal/compact layouts. Coverage
-includes all five Settings pages, models, launcher, session popovers/worktree forms, commands, shells,
+includes all Settings pages, models, launcher, session popovers/worktree forms, commands, shells,
 Files/Changes, populated PR discussion/diffs, statistics/timeline, activity states,
 loading/error/empty views, questions, images, hover and keyboard focus. The latest
 fixtures include long composer options, multiple file tabs, collapsed tools,
@@ -392,9 +392,7 @@ from providers and saved data.
 
 ## Checks and measurements
 
-`cargo test --locked -p caelum-desktop` drives Rune runtime keyboard/pointer interactions,
-including drafts, focus, approvals/questions, compact layout and bounded mounting.
-`make check` also checks the shared Rust core and release scripts.
-
-See [native measurements](rune-evaluation.md), [performance instructions](../performance/README.md),
+Desktop interaction tests and the shared core/release checks are defined by
+[contributing](../contributing.md#checks). See [native measurements](rune-evaluation.md),
+[performance instructions](../performance/README.md),
 [desktop development](../../apps/desktop/README.md) and [migration status](rune-migration.md).

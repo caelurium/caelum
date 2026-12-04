@@ -169,7 +169,9 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn open_project(s: &mut Workspace, tx: &mut Tx) {
-    let generation = live(s).app.home.generation();
+    let l = live(s);
+    let generation = l.app.home.generation();
+    let overlay = l.panels.overlay();
     tx.open_folder(
         FileDialogOptions {
             title: "Choose a project for Home".into(),
@@ -177,7 +179,10 @@ pub(crate) fn open_project(s: &mut Workspace, tx: &mut Tx) {
         },
         move |s: &mut Workspace, result, _| {
             let l = live_mut(s);
-            if l.app.home.generation() != generation || l.panels.screen != Screen::Home {
+            if l.app.home.generation() != generation
+                || l.panels.screen != Screen::Home
+                || l.panels.overlay() != overlay
+            {
                 return;
             }
             match result {

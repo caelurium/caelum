@@ -224,4 +224,27 @@ mod tests {
             assert_eq!(dirty, BTreeSet::from([owner.clone()]));
         }
     }
+
+    #[test]
+    fn overflow_fallback_invalidates_every_registered_checkout() {
+        let mut watch = CheckoutWatch::new().unwrap();
+        watch.roots = BTreeMap::from([
+            (PathBuf::from("/one"), BTreeSet::from(["one".to_owned()])),
+            (
+                PathBuf::from("/two"),
+                BTreeSet::from(["two".to_owned(), "three".to_owned()]),
+            ),
+        ]);
+        let mut dirty = BTreeSet::from(["pending".to_owned()]);
+        watch.invalidate_all(&mut dirty);
+        assert_eq!(
+            dirty,
+            BTreeSet::from([
+                "one".to_owned(),
+                "two".to_owned(),
+                "three".to_owned(),
+                "pending".to_owned(),
+            ])
+        );
+    }
 }

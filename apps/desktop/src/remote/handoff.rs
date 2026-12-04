@@ -8,15 +8,19 @@ use caelum_core::application::{HandoffPhase, HandoffSource};
 use rune::{El, ScrollSpec, col, row};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
-pub(crate) fn open(s: &mut Workspace, session: Option<usize>) {
+pub(crate) fn open(s: &mut Workspace, source: HandoffSource) {
     let l = live_mut(s);
-    if session.is_some_and(|i| super::popup::inspect_local(l, i)) {
+    if source
+        .session()
+        .is_some_and(|i| super::popup::inspect_local(l, i))
+        || l.app.handoff_blocker(source).is_some()
+    {
         return;
     }
     l.app.dismiss_vm_handoff();
     l.panels.set_overlay(Some(Screen::VmHandoff));
-    if let Some(i) = session {
-        begin(s, HandoffSource::Composer(i));
+    if source.session().is_some() {
+        begin(s, source);
     }
 }
 
@@ -71,12 +75,12 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
         HandoffPhase::Reading(_) => {
             return body
                 .child(header_row)
-                .child(ui::busy_text("Reading local chat…", k.ty.ui, k).role("status"));
+                .child(super::loading("Reading local chat…", k));
         }
         HandoffPhase::Checking(..) | HandoffPhase::Verified(..) => {
             return body
                 .child(header_row)
-                .child(ui::busy_text("Checking the published branch…", k.ty.ui, k).role("status"));
+                .child(super::loading("Checking the published branch…", k));
         }
         HandoffPhase::Failed(error) => {
             let source = h.source();
@@ -104,30 +108,13 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                     if n == 1 { "message" } else { "messages" }
                 )
             };
-            body = body.child(
-                col()
-                    .w_full()
-                    .gap(4.0)
-                    .px(10.0)
-                    .py(8.0)
-                    .radius(8.0)
-                    .fill(k.c.layer_01)
-                    .border(1.0, k.c.border_base)
-                    .child(header_row)
-                    .child(
-                        ui::caption(format!("{summary} Unpublished Git work stays local."), k)
-                            .wrap(),
-                    ),
-            );
+            body = body.child(ui::card(k).gap(4.0).padding(10.0).child(header_row).child(
+                ui::caption(format!("{summary} Unpublished Git work stays local."), k).wrap(),
+            ));
         }
     }
     if l.app.remote.inventory.is_none() {
-        body.child(ui::section(
-            "Connect Boat",
-            "Connect your account to choose a VM.",
-            k,
-        ))
-        .child(super::connection(s, k))
+        body.child(super::connection(s, k))
     } else {
         body.child(super::picker(s, k).grow(1.0).min_h(0.0))
     }
@@ -149,9 +136,10 @@ fn sources(s: &Workspace, k: &Kit) -> El {
         .focusable(blocker.is_none())
         .on_press(|s: &mut Workspace| begin(s, HandoffSource::HomeDraft)),
     );
+    let Some(project) = project else { return list };
     list = list.child(ui::caption("Recent sessions", k));
     let mut recent = app
-        .session_feed(project, "", false)
+        .session_feed(Some(project), "", false)
         .into_iter()
         .filter(|&i| app.sessions[i].remote_id.is_some() || !app.sessions[i].draft.is_empty())
         .take(12)

@@ -471,12 +471,15 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
         } else {
             sess.title.as_str()
         };
-        let project_name = sess.scope.project.rsplit('/').next().unwrap_or("Project");
-        let mut meta = vec![project_name.to_owned()];
-        if let Some(branch) = l.app.session_branch(sess) {
-            meta.push(branch.to_owned());
-        }
-        meta.push(sess.scope.provider.name().to_owned());
+        let project = (!sess.unbound).then_some(sess.scope.project.as_str());
+        let mut meta = if let Some(path) = project {
+            let mut labels = vec![path.rsplit('/').next().unwrap_or(path)];
+            labels.extend(l.app.session_branch(sess));
+            labels
+        } else {
+            vec!["General"]
+        };
+        meta.push(sess.scope.provider.name());
         let badge = if sess.working() {
             Some(("Working", BadgeTone::Accent))
         } else if sess.archived() {
@@ -492,7 +495,7 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
             meta.join(" · "),
             None,
             badge,
-            &format!("{} {}", sess.scope.project, sess.scope.provider.as_str()),
+            project.unwrap_or_default(),
             Action::SelectSession(idx),
         ));
     }

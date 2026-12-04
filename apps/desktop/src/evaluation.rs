@@ -7,6 +7,7 @@ mod review;
 #[cfg(test)]
 pub(crate) use review::seed_review_files;
 mod scenes;
+mod worktrees;
 
 use crate::Workspace;
 use caelum_core::application::{Event, Provider, Scope};
@@ -166,10 +167,31 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
                 trees.push(json!({"path":path,"project":{"path":path,"name":format!("task-{i}")},"branch":format!("work/task-{i}"),"main":false,"locked":if i == 10 { Some("Release checkout") } else { None },"prunable":null,"available":i != 11}));
             }
         }
-        seed_worktrees(l, serde_json::from_value(json!({
+        worktrees::seed(l, serde_json::from_value(json!({
             "project":{"path":project,"name":"caelum"},"storageDirectory":"/projects","branches":["main","unused-branch"],"defaultBase":"main","worktrees":trees,
         })).unwrap());
         feed::worktree_sessions(l);
+        worktrees::seed_lifecycle(
+            l,
+            "/projects/caelum",
+            &[
+                (
+                    "/projects/caelum-native",
+                    "feat/native-workspace",
+                    42,
+                    &[
+                        caelum_protocol::WorktreeLifecycleFlag::Merged,
+                        caelum_protocol::WorktreeLifecycleFlag::CleanIdle,
+                    ],
+                ),
+                (
+                    "/projects/caelum-providers",
+                    "fix/provider-reconnect",
+                    41,
+                    &[caelum_protocol::WorktreeLifecycleFlag::Closed],
+                ),
+            ],
+        );
         if matches!(
             name,
             "sidebar-worktrees-projects" | "sidebar-worktrees-vercel"
@@ -178,7 +200,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
                 path: "/projects/rune".into(),
                 name: "rune".into(),
             });
-            seed_worktrees(l, serde_json::from_value(json!({
+            worktrees::seed(l, serde_json::from_value(json!({
                 "project":{"path":"/projects/rune","name":"rune"},"storageDirectory":"/worktrees/rune","branches":["main","fix/key-navigation"],"defaultBase":"main",
                 "worktrees":[
                     {"path":"/projects/rune","project":{"path":"/projects/rune","name":"rune"},"branch":"main","main":true,"locked":null,"prunable":null,"available":true},
@@ -320,7 +342,20 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         if name == "worktrees-empty" {
             listing.worktrees.retain(|tree| tree.main);
         }
-        seed_worktrees(l, listing);
+        worktrees::seed(l, listing);
+        worktrees::seed_lifecycle(
+            l,
+            project,
+            &[(
+                "/Users/oscar/.caelum/worktrees/caelum-7d0420ab/feat-native",
+                "feat/native",
+                42,
+                &[
+                    caelum_protocol::WorktreeLifecycleFlag::Merged,
+                    caelum_protocol::WorktreeLifecycleFlag::CleanIdle,
+                ],
+            )],
+        );
         finish_fixture_reads(l);
         if name == "worktrees-error" {
             l.app.services.checkouts.get_mut(project).unwrap().error = Some(
@@ -622,25 +657,6 @@ fn finish_fixture_reads(live: &mut crate::live::Live) {
     use caelum_core::application::{Command, Reply, TaskReply};
     for (id, command) in live.app.commands() {
         if matches!(command, Command::Task(_)) {
-            live.app
-                .apply(Event::Completed(id, Ok(Reply::Task(TaskReply::Done))));
-        }
-    }
-}
-
-fn seed_worktrees(live: &mut crate::live::Live, listing: caelum_protocol::GitWorktrees) {
-    use caelum_core::application::{Command, Reply, Task, TaskReply};
-    live.app.task(Task::Worktrees {
-        project: listing.project.path.clone(),
-        directory: String::new(),
-    });
-    for (id, command) in live.app.commands() {
-        if matches!(command, Command::Task(Task::Worktrees { .. })) {
-            live.apply(Event::Completed(
-                id,
-                Ok(Reply::Task(TaskReply::Worktrees(Some(listing.clone())))),
-            ));
-        } else if matches!(command, Command::Task(_)) {
             live.app
                 .apply(Event::Completed(id, Ok(Reply::Task(TaskReply::Done))));
         }
