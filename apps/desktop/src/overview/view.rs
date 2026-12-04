@@ -1,6 +1,6 @@
 use caelum_core::application::SessionBucket;
 use rune::{El, Icon, ScrollSpec, TextStyle, col, el, icon, row, text};
-use rune_kit::{Kit, ScrollBar, glyphs};
+use rune_kit::{Kit, ScrollBar};
 
 use super::{
     SETTLED, Tab, WAITING, cards, next_waiting, on_key, pull_requests, refresh_all,
@@ -39,14 +39,13 @@ pub fn view(s: &Workspace, k: &Kit, _layers: &mut Vec<El>) -> El {
     let header = row()
         .w_full()
         .center_y()
+        .justify_between()
         .flex_wrap()
         .gap(12.0)
         .child(
             text("Overview")
                 .font(TextStyle::new(if compact { 19.0 } else { 22.0 }, 580.0))
-                .color(k.c.text_base)
-                .grow(1.0)
-                .min_w(0.0),
+                .color(k.c.text_base),
         )
         .child(
             row()
@@ -97,6 +96,31 @@ pub fn view(s: &Workspace, k: &Kit, _layers: &mut Vec<El>) -> El {
         Tab::PullRequests => pull_requests::view(s, k),
         Tab::Worktrees => worktrees::view(s, k),
     };
+    let gap = if compact { 12.0 } else { 18.0 };
+    let mut page = col()
+        .w_full()
+        .max_w(1120.0)
+        .h_full()
+        .min_h(0.0)
+        .px(if compact { 16.0 } else { 28.0 })
+        .pt(if compact { 14.0 } else { 24.0 })
+        .pb(if compact { 10.0 } else { 18.0 })
+        .gap(gap)
+        .child(header);
+    let mut scroll = col()
+        .key("overview-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        });
+    let cards = cards::view(s, pane_width, compact, k);
+    if pane_width < cards::SINGLE_ROW_WIDTH {
+        scroll = scroll.gap(gap).child(cards).child(tabs);
+    } else {
+        page = page.child(cards).child(tabs);
+    }
     col()
         .key("conversation-overview")
         .role("region")
@@ -105,32 +129,7 @@ pub fn view(s: &Workspace, k: &Kit, _layers: &mut Vec<El>) -> El {
         .h_full()
         .min_h(0.0)
         .items_center()
-        .child(
-            col()
-                .w_full()
-                .max_w(1120.0)
-                .h_full()
-                .min_h(0.0)
-                .px(if compact { 16.0 } else { 28.0 })
-                .pt(if compact { 14.0 } else { 24.0 })
-                .pb(if compact { 10.0 } else { 18.0 })
-                .gap(if compact { 12.0 } else { 18.0 })
-                .child(header)
-                .child(cards::view(s, pane_width, compact, k))
-                .child(tabs)
-                .child(
-                    col()
-                        .key("overview-scroll")
-                        .w_full()
-                        .grow(1.0)
-                        .min_h(120.0)
-                        .scroll(ScrollSpec {
-                            stick_bottom: false,
-                        })
-                        .child(body)
-                        .scroll_bar(k),
-                ),
-        )
+        .child(page.child(scroll.child(body).scroll_bar(k)))
 }
 
 fn status_counter(
@@ -215,65 +214,6 @@ fn status_filter_badge(
     })
 }
 
-fn tab_pill(
-    title: &str,
-    count: Option<usize>,
-    active: bool,
-    tab: Tab,
-    key: &'static str,
-    compact: bool,
-    k: &Kit,
-) -> El {
-    k.interactive(
-        row()
-            .center_y()
-            .gap(5.0)
-            .h(30.0)
-            .px(if compact { 9.0 } else { 12.0 })
-            .radius(15.0)
-            .fill(if active {
-                k.c.layer_02
-            } else {
-                rune::Color::TRANSPARENT
-            })
-            .border(
-                1.0,
-                if active {
-                    k.c.border_strong
-                } else {
-                    k.c.border_base
-                },
-            )
-            .child(
-                text(title)
-                    .font(if active { k.ty.ui_medium } else { k.ty.ui })
-                    .color(if active {
-                        k.c.text_base
-                    } else {
-                        k.c.text_muted
-                    }),
-            )
-            .children(count.map(|n| {
-                text(n.to_string()).font(k.ty.small).color(if active {
-                    k.c.text_muted
-                } else {
-                    k.c.text_faint
-                })
-            })),
-    )
-    .key(key)
-    .role("tab")
-    .label(title)
-    .focusable(true)
-    .focus_selected(active)
-    .focus_ring(1.5, 0.0, k.c.border_focus)
-    .on_press(move |s: &mut Workspace| {
-        let l = live_mut(s);
-        l.overview.tab = tab;
-        l.overview.cursor = None;
-    })
-}
-
 fn tab_bar(
     s: &Workspace,
     session_count: usize,
@@ -288,79 +228,53 @@ fn tab_bar(
         Tab::PullRequests => "Filter pull requests…",
         Tab::Worktrees => "Filter worktrees…",
     };
-    let search = row()
-        .h(30.0)
-        .w(if compact { 128.0 } else { 220.0 })
-        .px(8.0)
-        .gap(5.0)
-        .center_y()
-        .radius(8.0)
-        .fill(k.c.bg_base)
-        .border(
-            1.0,
-            if l.overview.search.focused {
-                k.c.border_focus
-            } else {
-                k.c.border_base
-            },
+    let search = ui::field(&l.overview.search, "Filter overview", placeholder, k)
+        .w(if compact { 152.0 } else { 232.0 })
+        .edit_menu_changed(
+            "overview-search",
+            |s| Some(&mut live_mut(s).overview.search),
+            |s, _| live_mut(s).overview.cursor = None,
         )
-        .child(
-            icon(&glyphs::SEARCH, 12.0)
-                .color(k.c.icon_muted)
-                .a11y_hidden(),
-        )
-        .child(
-            rune::text_input(&l.overview.search, k.ty.small)
-                .single_line()
-                .label("Filter overview")
-                .placeholder(placeholder, k.c.text_muted)
-                .color(k.c.text_base)
-                .selection_color(k.selection())
-                .grow(1.0)
-                .min_w(0.0)
-                .h(28.0)
-                .py(5.0)
-                .edit_menu_changed(
-                    "overview-search",
-                    |s| Some(&mut live_mut(s).overview.search),
-                    |s, _| {
-                        live_mut(s).overview.cursor = None;
-                    },
-                )
-                .on_input_key(on_key),
+        .on_input_key(on_key);
+    let mut tabs = ui::segmented_track(k).role("tablist").label("Overview");
+    for (tab, key, title, count) in [
+        (
+            Tab::Sessions,
+            "overview-tab-sessions",
+            "Sessions",
+            Some(session_count),
+        ),
+        (
+            Tab::PullRequests,
+            "overview-tab-prs",
+            "Pull requests",
+            (pr_count > 0).then_some(pr_count),
+        ),
+        (
+            Tab::Worktrees,
+            "overview-tab-worktrees",
+            "Worktrees",
+            (worktree_count > 0).then_some(worktree_count),
+        ),
+    ] {
+        tabs = tabs.child(
+            ui::segment(title, l.overview.tab == tab, k)
+                .key(key)
+                .gap(5.0)
+                .children(count.map(|n| text(n.to_string()).font(k.ty.small).color(k.c.text_muted)))
+                .on_press(move |s: &mut Workspace| {
+                    let o = &mut live_mut(s).overview;
+                    o.tab = tab;
+                    o.cursor = None;
+                }),
         );
+    }
     row()
         .w_full()
         .center_y()
         .flex_wrap()
         .gap(if compact { 5.0 } else { 8.0 })
-        .child(tab_pill(
-            "Sessions",
-            Some(session_count),
-            l.overview.tab == Tab::Sessions,
-            Tab::Sessions,
-            "overview-tab-sessions",
-            compact,
-            k,
-        ))
-        .child(tab_pill(
-            "Pull requests",
-            (pr_count > 0).then_some(pr_count),
-            l.overview.tab == Tab::PullRequests,
-            Tab::PullRequests,
-            "overview-tab-prs",
-            compact,
-            k,
-        ))
-        .child(tab_pill(
-            "Worktrees",
-            (worktree_count > 0).then_some(worktree_count),
-            l.overview.tab == Tab::Worktrees,
-            Tab::Worktrees,
-            "overview-tab-worktrees",
-            compact,
-            k,
-        ))
+        .child(tabs)
         .child(el().grow(1.0).min_w(0.0))
         .child(search)
         .children((l.overview.tab == Tab::Sessions).then(|| {
