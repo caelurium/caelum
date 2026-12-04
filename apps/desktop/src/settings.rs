@@ -79,7 +79,7 @@ pub fn height(s: &Workspace) -> f32 {
                     0.0
                 }
         }
-        Page::Worktrees => 236.0,
+        Page::Worktrees => 432.0,
         Page::Remote => 400.0,
         Page::Notifications => 316.0,
         Page::About => {
@@ -264,6 +264,18 @@ fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
 }
 
 fn worktrees(s: &Workspace, k: &Kit) -> El {
+    let idle_days = live(s).app.worktree_idle_days();
+    let weekly = live(s).app.weekly_worktree_cleanup();
+    let mut thresholds = ui::segmented_track(k);
+    for days in [7u32, 14, 30] {
+        thresholds = thresholds.child(
+            ui::segment(&format!("{days} days"), idle_days == days, k)
+                .on_press(move |s: &mut Workspace| {
+                    live_mut(s).app.set_worktree_idle_days(days);
+                })
+                .key(format!("worktree-idle-{days}")),
+        );
+    }
     col()
         .w_full()
         .gap(12.0)
@@ -333,6 +345,31 @@ fn worktrees(s: &Workspace, k: &Kit) -> El {
                         .build(k),
                 ),
         )
+        .child(ui::divider(k))
+        .child(setting_row(
+            "Stale threshold",
+            "Clean worktrees with no recent session activity are badged as stale after this many days.",
+            thresholds,
+            k,
+        ))
+        .child(ui::divider(k))
+        .child(setting_row(
+            "Weekly cleanup",
+            "While Caelum is open, remove clean worktrees whose pull request was merged. Branches and commits are kept; dirty, unpushed, ignored or busy worktrees are skipped.",
+            row().justify_end().child(
+                Switch::new(weekly)
+                    .label("Weekly worktree cleanup")
+                    .hide_label()
+                    .on_toggle(|s: &mut Workspace| {
+                        let l = live_mut(s);
+                        let enabled = l.app.weekly_worktree_cleanup();
+                        l.app.set_weekly_worktree_cleanup(!enabled);
+                    })
+                    .build(k)
+                    .key("weekly-worktree-cleanup"),
+            ),
+            k,
+        ))
 }
 
 fn notifications(s: &Workspace, k: &Kit) -> El {

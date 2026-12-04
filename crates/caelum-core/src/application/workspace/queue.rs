@@ -31,6 +31,10 @@ impl Workspace {
     }
 
     pub fn retry_queued(&mut self, index: usize, id: &str) {
+        if let Some(blocker) = self.worktree_prune_blocker(&self.sessions[index].scope.project) {
+            self.sessions[index].error = Some(blocker.into());
+            return;
+        }
         if self.sessions[index]
             .inbox
             .items
@@ -90,6 +94,10 @@ impl Workspace {
             .values()
             .any(|p| matches!(p, Pending::Inbox(i, _) if *i == index))
         {
+            return;
+        }
+        if let Some(blocker) = self.worktree_prune_blocker(&self.sessions[index].scope.project) {
+            self.sessions[index].error = Some(blocker.into());
             return;
         }
         let session = &mut self.sessions[index];

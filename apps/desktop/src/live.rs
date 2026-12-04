@@ -476,6 +476,7 @@ impl Live {
         let now = caelum_core::application::presentation::now();
         changed |= self.tick_archive(now);
         changed |= crate::panels::poll_auto_resume(self, now, tx);
+        changed |= crate::checkouts::poll_cleanup(self, now, tx);
         if self.app.last_archived().is_some() {
             tx.wake_after(std::time::Duration::from_millis(100));
         }
