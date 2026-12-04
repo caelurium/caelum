@@ -201,7 +201,7 @@ fn orchestrator_already_configured(raw: Option<&str>) -> bool {
                 })
             })
     };
-    is_all && denies("edit") && denies("shell")
+    is_all && denies("edit") && denies("shell") && denies("execute")
 }
 
 fn wait_for_settled_choices(
@@ -391,6 +391,7 @@ pub(super) fn patch_orchestrator_preset(
             json!([
                 { "action": "edit", "resource": "*", "effect": "deny" },
                 { "action": "shell", "resource": "*", "effect": "deny" },
+                { "action": "execute", "resource": "*", "effect": "deny" },
                 { "action": "subagent", "resource": "*", "effect": "allow" },
                 { "action": "subagent", "resource": ORCHESTRATOR_AGENT_ID, "effect": "deny" },
                 { "action": "question", "resource": "*", "effect": "allow" }
@@ -596,8 +597,20 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            5
+            6
         );
+        let legacy_all = json!({
+            "agents": {
+                "orchestrator": {
+                    "mode": "all",
+                    "permissions": [
+                        { "action": "subagent", "resource": "*", "effect": "allow" }
+                    ]
+                }
+            }
+        })
+        .to_string();
+        assert!(!orchestrator_already_configured(Some(&legacy_all)));
         assert_eq!(
             parsed["agents"]["general"]["model"],
             "opencode-go/deepseek-v4.1-flash#max"
