@@ -37,6 +37,7 @@ lint:
 	cargo clippy --locked $(PACKAGES) --all-targets -- -D warnings
 structure:
 	python3 scripts/structure/run.py --root . --base HEAD --config .github/rust-structure.json $(STRUCTURE_ARGS)
+	python3 scripts/structure/checks.py --root .
 test:
 	$(TEST_SESSION) cargo test --locked $(PACKAGES) -- --test-threads=4
 	python3 -m unittest discover -s scripts/structure -p 'test_*.py'

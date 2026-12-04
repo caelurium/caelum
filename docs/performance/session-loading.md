@@ -22,7 +22,7 @@ inbox recovery. See [provider read reduction](provider-reads.md) for measurement
 
 ## Reproduction
 
-Build first, then run without simultaneous builds/tests:
+Build first, then follow the shared [measurement controls](README.md):
 
 ```sh
 nix develop -c cargo build --locked --release -p caelum-core --example session_load
