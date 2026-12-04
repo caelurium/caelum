@@ -41,6 +41,7 @@ enum State {
 #[derive(Debug, Clone)]
 enum Progress {
     Running(Cow<'static, str>),
+    Settled(Cow<'static, str>),
     Finished(Cow<'static, str>),
 }
 
@@ -54,12 +55,12 @@ impl Progress {
     }
 
     fn complete(&self) -> bool {
-        matches!(self, Self::Finished(_))
+        !matches!(self, Self::Running(_))
     }
 
     fn label(&self) -> &str {
         match self {
-            Self::Running(label) | Self::Finished(label) => label,
+            Self::Running(label) | Self::Settled(label) | Self::Finished(label) => label,
         }
     }
 }
@@ -133,6 +134,10 @@ impl Entry {
         self.state.progress().is_none_or(Progress::complete)
     }
 
+    pub(super) fn settled_by_parent(&self) -> bool {
+        matches!(self.state.progress(), Some(Progress::Settled(_)))
+    }
+
     pub fn optimistic(&self) -> bool {
         self.previous_thread.is_none() && matches!(self.state, State::User(User::Optimistic))
     }
@@ -183,7 +188,15 @@ impl Entry {
             _ if self.complete() => return,
             (_, label) => Cow::Owned(label.to_owned()),
         };
-        self.set_progress(true, label);
+        if let State::Tool {
+            progress: progress @ Progress::Running(_),
+            ..
+        } = &mut self.state
+        {
+            *progress = Progress::Settled(label);
+        } else {
+            self.set_progress(true, label);
+        }
     }
 
     pub fn new(id: String, kind: EntryKind, text: String, complete: bool) -> Self {
