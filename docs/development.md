@@ -30,11 +30,11 @@ or `--evaluation-workload` for the long-history/concurrent-stream fixture. Use
 separate saved data. On macOS, close the window to keep sessions running; quit
 with ⌘Q. On Linux, closing the window quits; Ctrl+Q also quits.
 
-On macOS, `make dev` runs a signed debug `Caelum Dev.app` with a checkout-specific
-bundle identity, so native notifications belong to the running development app.
-The release app keeps its separate notification permissions and URL registration.
-Use `python3 scripts/dev/macos_app.py --build-only` to prepare the debug bundle,
-or pass application arguments after `--` to build and run it directly.
+On macOS, `make dev` runs a signed debug `Caelum Dev.app`; the [desktop development
+guide](../apps/desktop/README.md#run-and-build) covers its bundle identity and
+notification behavior. Use `python3 scripts/dev/macos_app.py --build-only` to
+prepare the debug bundle, or pass application arguments after `--` to build and
+run it directly.
 
 See [contributing](contributing.md), [architecture](architecture.md),
 [performance](performance/README.md) and [releasing](releasing.md).

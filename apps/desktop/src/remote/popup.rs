@@ -75,13 +75,6 @@ pub(crate) fn clear(l: &mut Live) {
     l.app.remote.monitor = Monitor::Off;
 }
 
-fn close(s: &mut Workspace) {
-    let l = live_mut(s);
-    clear(l);
-    l.panels.set_overlay(None);
-    l.focus();
-}
-
 fn machine(s: &Workspace, k: &Kit, id: &str) -> El {
     let l = live(s);
     let c = &l.app.remote.saved.checkouts[id];
@@ -126,7 +119,7 @@ fn machine(s: &Workspace, k: &Kit, id: &str) -> El {
         body = body.child(super::status::status(&l.app.remote, id, c).view(k));
     }
     if let Some(Job::Failed(error)) = l.app.remote.jobs.get(id) {
-        body = body.child(ui::caption(error, k).wrap().color(k.c.danger.fg));
+        body = body.child(ui::notice("VM operation failed", error, k).role("alert"));
     }
     col()
         .w_full()
@@ -139,7 +132,7 @@ fn machine(s: &Workspace, k: &Kit, id: &str) -> El {
         .scroll_bar(k)
 }
 
-pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
+pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>, close: fn(&mut Workspace)) {
     let l = live(s);
     let (title, body, height) = if l.panels.overlay() == Some(Screen::VmStats) {
         let Some(id) = owner(l) else {
@@ -167,7 +160,17 @@ pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         .min_h(0.0)
         .padding(10.0)
         .gap(8.0)
-        .child(ui::popup_header(title, None, None, k))
+        .child(ui::popup_header(
+            title,
+            None,
+            Some(
+                crate::quiet_button(k.glyph.close, "Close")
+                    .on_press(close)
+                    .build(k)
+                    .key("vm-popover-close"),
+            ),
+            k,
+        ))
         .child(body.px(4.0).min_h(0.0).grow(1.0));
     layers.push(ui::popup_scrim("vm-scrim", close));
     layers.push(popover::anchored(

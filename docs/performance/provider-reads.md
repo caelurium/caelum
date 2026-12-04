@@ -60,8 +60,8 @@ dropped records. Raw traces, outputs and the comparison remain under ignored
 ## Reproduction
 
 Build `session_load` at `2d7d56c` and `b2d23a1`, preserving each executable. Use one
-read-only saved workspace and run the binaries alternately, after builds/checks
-finish. Each traced invocation needs a **new trace path** and exactly one run:
+read-only saved workspace and run the binaries alternately. Each traced invocation
+needs a **new trace path** and exactly one run:
 
 ```sh
 nix develop -c cargo build --locked --release -p caelum-core --example session_load

@@ -61,4 +61,7 @@ changing only the project/worktree reuses the canonical-URL cache entries.
 The native `overview-cached` scene in `make previews` covers the loading display.
 Native regressions cover light/dark compact layouts, an open inspector, failed
 background refreshes, and exact diff reading-position retention when commits match.
-The cache policy and ownership are documented in [architecture](../architecture.md).
+The cache is a best-effort SQLite sidecar at `<state>.pr-cache-v1.sqlite3`.
+Its 128-record/32 MiB bound, 4 MiB per-entry limit, seven-day expiry,
+canonical-URL/commit keying, service-worker I/O and GitHub fallback are
+implemented in [`github/cache.rs`](../../crates/caelum-core/src/github/cache.rs).
