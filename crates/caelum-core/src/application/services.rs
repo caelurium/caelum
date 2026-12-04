@@ -4,222 +4,15 @@ mod completion;
 mod requests;
 mod review;
 mod review_cache;
+mod tasks;
 
 pub use review::Review;
+pub use tasks::{Task, TaskReply};
 
 use super::{Preferences, ProviderRuntime};
 use crate::{files, git::GitClient, github};
 use caelum_protocol::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub enum Task {
-    Shell {
-        project: String,
-        session: String,
-        id: String,
-        stop: bool,
-    },
-    #[serde(skip)]
-    Reveal {
-        project: String,
-        path: String,
-    },
-    EncodeImage {
-        project: String,
-        bytes: Vec<u8>,
-    },
-    #[serde(skip)]
-    Updates,
-    #[serde(skip)]
-    Update(crate::updates::Job),
-    #[serde(skip)]
-    HostStats,
-    #[serde(skip)]
-    InstalledProviders,
-    Image {
-        project: String,
-        source: String,
-    },
-    Usage {
-        project: String,
-        #[serde(default = "default_usage_provider")]
-        provider: super::Provider,
-    },
-    Stats {
-        project: String,
-        filter: OpenCodeStatsFilter,
-    },
-    AttachPullRequest {
-        project: String,
-        url: String,
-    },
-    HydratePaste {
-        project: String,
-        text: String,
-    },
-    Completions {
-        project: String,
-        query: String,
-    },
-    Templates {
-        project: String,
-    },
-    ProjectConfig {
-        project: String,
-    },
-    Directory {
-        project: String,
-        path: String,
-        offset: usize,
-    },
-    File {
-        project: String,
-        path: String,
-    },
-    Search {
-        project: String,
-        query: String,
-        mode: ProjectSearchMode,
-    },
-    Git {
-        project: String,
-    },
-    Diff {
-        project: String,
-        path: String,
-    },
-    CheckpointDiff {
-        project: String,
-        tree_oid: String,
-    },
-    RestoreCheckpoint {
-        project: String,
-        tree_oid: String,
-    },
-    Worktrees {
-        project: String,
-        directory: String,
-    },
-    CreateWorktree {
-        project: String,
-        branch: String,
-        base: String,
-        directory: String,
-    },
-    RemoveWorktree {
-        project: String,
-        path: String,
-    },
-    RenameWorktree {
-        project: String,
-        path: String,
-        name: String,
-        directory: String,
-    },
-    Discover {
-        project: String,
-        branch: String,
-    },
-    Details {
-        project: String,
-        url: String,
-    },
-    ReviewCache {
-        project: String,
-        url: String,
-    },
-    ReviewFiles {
-        project: String,
-        url: String,
-        head: String,
-        base: String,
-        page: u32,
-    },
-    Feedback {
-        project: String,
-        url: String,
-        head: String,
-        kind: GitHubFeedbackKind,
-        cursor: Option<String>,
-        thread: Option<String>,
-    },
-    Merge {
-        project: String,
-        url: String,
-        head: String,
-        method: GitHubMergeMethod,
-    },
-    SetAutoMerge {
-        project: String,
-        url: String,
-        head: String,
-        /// `Some(method)` enables auto-merge; `None` disables it.
-        method: Option<GitHubMergeMethod>,
-    },
-    UpdateBranch {
-        project: String,
-        url: String,
-        head: String,
-    },
-    WriteReview {
-        project: String,
-        url: String,
-        head: String,
-        base: String,
-        action: GitHubReviewWrite,
-    },
-    CheckLogs {
-        project: String,
-        url: String,
-        head: String,
-        check_name: String,
-        details_url: String,
-    },
-    #[serde(skip)]
-    ImportSettings {
-        path: String,
-    },
-}
-
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub enum TaskReply {
-    Templates(Vec<crate::templates::Template>),
-    ProjectConfig(Option<crate::project_config::ProjectConfig>),
-    Shell(String),
-    #[serde(skip)]
-    Updates(UpdateCheck),
-    #[serde(skip)]
-    Update(crate::updates::Reply),
-    #[serde(skip)]
-    HostStats(crate::host_stats::HostSample),
-    #[serde(skip)]
-    InstalledProviders(Vec<super::Provider>),
-    Image(String),
-    Usage(serde_json::Value),
-    Stats(OpenCodeStats, Vec<OpenCodeStatsProject>),
-    Directory(ProjectDirectoryListing),
-    File(ProjectFileContent),
-    Hydrated(super::Attachment),
-    Search(ProjectSearchResults),
-    Git(GitRepositoryStatus, Vec<SessionBranchUpdate>),
-    Diff(GitFileDiff),
-    CheckpointDiff(crate::checkpoints::CheckpointDiff),
-    CheckpointRestored(Vec<String>),
-    Worktrees(Option<GitWorktrees>),
-    Worktree(GitWorktree),
-    Discovered(Option<GitHubPullRequest>),
-    Details(Box<GitHubPullRequestDetails>),
-    ReviewCache(Option<Box<github::CachedReview>>),
-    ReviewFiles(GitHubPullRequestFiles),
-    Feedback(GitHubPullRequestFeedback),
-    AutoMerge(GitHubAutoMergeResult),
-    ReviewWritten(GitHubReviewWriteResult),
-    CheckLogs(GitHubCheckLogs),
-    #[serde(skip)]
-    Preferences(Preferences),
-    Done,
-}
 
 macro_rules! project_field {
     ($task:expr) => {
@@ -246,6 +39,8 @@ macro_rules! project_field {
             | Task::CreateWorktree { project, .. }
             | Task::RemoveWorktree { project, .. }
             | Task::RenameWorktree { project, .. }
+            | Task::WorktreeLifecycle { project, .. }
+            | Task::PruneMerged { project, .. }
             | Task::Discover { project, .. }
             | Task::Details { project, .. }
             | Task::ReviewCache { project, .. }
@@ -324,6 +119,8 @@ impl Task {
             Self::CreateWorktree { .. } => "worktree-create".into(),
             Self::RemoveWorktree { path, .. } => format!("worktree-remove:{path}"),
             Self::RenameWorktree { path, .. } => format!("worktree-rename:{path}"),
+            Self::WorktreeLifecycle { .. } => "worktree-lifecycle".into(),
+            Self::PruneMerged { .. } => "worktree-prune".into(),
             Self::Discover { branch, .. } => format!("discover:{branch}"),
             Self::Details { url, .. } => format!("details:{url}"),
             Self::ReviewCache { url, .. } => format!("review-cache:{url}"),
@@ -534,6 +331,34 @@ impl Task {
                 name,
                 ..
             } => reply!(worktrees.rename(project, path, name), Worktree),
+            Self::WorktreeLifecycle {
+                project,
+                managed,
+                idle_days,
+                activity,
+                ..
+            } => reply!(
+                worktrees.inspect_lifecycle(project, managed, *idle_days, activity),
+                WorktreeLifecycle
+            ),
+            Self::PruneMerged {
+                project,
+                managed,
+                targets,
+                automatic,
+                guard,
+                ..
+            } => {
+                let guard = guard
+                    .clone()
+                    .ok_or_else(|| "Worktree cleanup requires an active workspace".to_string())?;
+                let busy: std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync> =
+                    std::sync::Arc::new(move |path| guard.busy(path));
+                reply!(
+                    worktrees.prune_merged(project, managed, targets, *automatic, busy),
+                    WorktreePruned
+                )
+            }
             Self::Discover { project, branch } => {
                 reply!(github::open_pull_request(project, branch), Discovered)
             }
@@ -619,10 +444,6 @@ impl Task {
             .map(TaskReply::Preferences),
         }
     }
-}
-
-fn default_usage_provider() -> super::Provider {
-    super::Provider::OpenCode
 }
 
 #[derive(Default)]
