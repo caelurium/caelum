@@ -245,6 +245,25 @@ fn session_hover_switch_profile() {
 }
 
 #[test]
+fn palette_shows_general_instead_of_the_scratch_directory() {
+    let mut rt = live_runtime();
+    rt.update(|s, _| {
+        let session = &mut crate::live::live_mut(s).app.sessions[1];
+        session.unbound = true;
+        session.scope.project = "/scratch/general-123".into();
+        session.title = "Quiet question".into();
+        crate::palette::open(s);
+    });
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "palette-search", "General Quiet question");
+    let entry = element(&rt, "palette-item-0");
+    assert_eq!(entry.label.as_deref(), Some("Quiet question"));
+    assert_eq!(entry.description.as_deref(), Some("General · OpenCode"));
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(crate::live::live(&rt.state).app.selected, Some(1));
+}
+
+#[test]
 fn command_palette_opens_filters_executes_and_closes() {
     use crate::panels::Screen;
     let mut rt = live_runtime();

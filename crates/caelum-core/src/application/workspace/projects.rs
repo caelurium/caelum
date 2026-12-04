@@ -386,45 +386,49 @@ impl Workspace {
 
     pub fn refresh_project(&mut self) {
         if let Some(path) = self.active_project.clone() {
-            self.task(Task::Git {
-                project: path.clone(),
-            });
-            if crate::remote::native::checkout_id(&path).is_none() {
-                self.refresh_project_config(&path);
-                self.task(Task::Worktrees {
-                    project: path.clone(),
-                    directory: self.preferences.worktree_directory.clone(),
-                });
-            }
-            if let Some(branch) = self
-                .services
-                .checkouts
-                .get(&path)
-                .and_then(|c| c.git.as_ref())
-                .and_then(|g| g.branch.clone())
-            {
-                self.task(Task::Discover {
-                    project: path.clone(),
-                    branch,
-                });
-            }
-            for &provider in Provider::for_project(Some(&path)) {
-                let scope = Scope {
-                    project: path.clone(),
-                    provider,
-                };
-                self.refresh_choices_for(scope.clone());
+            self.refresh_checkout(&path);
+        }
+    }
 
-                if self
-                    .pending
-                    .values()
-                    .any(|pending| matches!(pending, Pending::List(current) if *current == scope))
-                {
-                    continue;
-                }
-                self.notices.remove(&scope);
-                self.request(Command::List(scope.clone()), Pending::List(scope));
+    pub fn refresh_checkout(&mut self, path: &str) {
+        self.task(Task::Git {
+            project: path.into(),
+        });
+        if crate::remote::native::checkout_id(path).is_none() {
+            self.refresh_project_config(path);
+            self.task(Task::Worktrees {
+                project: path.into(),
+                directory: self.preferences.worktree_directory.clone(),
+            });
+        }
+        if let Some(branch) = self
+            .services
+            .checkouts
+            .get(path)
+            .and_then(|c| c.git.as_ref())
+            .and_then(|g| g.branch.clone())
+        {
+            self.task(Task::Discover {
+                project: path.into(),
+                branch,
+            });
+        }
+        for &provider in Provider::for_project(Some(path)) {
+            let scope = Scope {
+                project: path.into(),
+                provider,
+            };
+            self.refresh_choices_for(scope.clone());
+
+            if self
+                .pending
+                .values()
+                .any(|pending| matches!(pending, Pending::List(current) if *current == scope))
+            {
+                continue;
             }
+            self.notices.remove(&scope);
+            self.request(Command::List(scope.clone()), Pending::List(scope));
         }
     }
 }

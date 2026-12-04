@@ -186,6 +186,7 @@ fn composer_handoff_can_be_cancelled_then_continued_on_a_vm_without_sending() {
     );
     reveal(&mut rt, "live-session-0");
     click(&mut rt, "live-session-0");
+    rt.update(|s, _| live_mut(s).app.sessions[0].disconnected = true);
     handoff(&mut rt);
     assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::VmStats));
     assert_eq!(
@@ -331,6 +332,73 @@ fn vm_setup_occupies_the_composer_until_the_prepared_checkout_restores_the_draft
 }
 
 #[test]
+fn general_drafts_and_sessions_show_the_local_target_without_a_checkout() {
+    let mut rt = live_runtime();
+    click(&mut rt, "nav-home");
+    click(&mut rt, "composer-target");
+    assert_eq!(
+        element(&rt, "target-local").description.as_deref(),
+        Some("General")
+    );
+    assert!(!element(&rt, "continue-on-vm").focusable);
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "home-draft", "General question");
+    click(&mut rt, "home-send");
+    let app = &live(&rt.state).app;
+    assert!(app.sessions[app.selected.unwrap()].unbound);
+    click(&mut rt, "composer-target");
+    assert_eq!(
+        element(&rt, "target-local").description.as_deref(),
+        Some("General")
+    );
+}
+
+#[test]
+fn an_opening_or_unavailable_home_project_disables_remote_handoff() {
+    let mut rt = live_runtime();
+    click(&mut rt, "nav-home");
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        app.home_select_project("/project".into());
+        app.home_open_project("/other".into());
+    });
+    click(&mut rt, "composer-target");
+    assert!(!element(&rt, "continue-on-vm").focusable);
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    rt.update(|s, _| live_mut(s).app.home_select_project("/missing".into()));
+    click(&mut rt, "composer-target");
+    assert!(!element(&rt, "continue-on-vm").focusable);
+}
+
+#[test]
+fn a_home_handoff_source_picker_never_shows_project_sessions_for_general() {
+    use caelum_core::application::SessionScope;
+
+    for scope in [SessionScope::CurrentProject, SessionScope::AllProjects] {
+        let mut rt = live_runtime();
+        click(&mut rt, "nav-home");
+        rt.update(|s, _| {
+            let app = &mut live_mut(s).app;
+            app.preferences.session_scope = scope;
+            app.sessions[0].remote_id = Some("session-a".into());
+            app.home_select_project("/project".into());
+        });
+        handoff(&mut rt);
+        assert!(rt.find("vm-session-0").is_some());
+        rt.update(|s, _| live_mut(s).app.home_select_general());
+        advance(&mut rt, 0.2);
+        assert_eq!(
+            live(&rt.state).app.active_project.as_deref(),
+            Some("/project")
+        );
+        assert!(!element(&rt, "vm-home-draft").focusable);
+        assert!(rt.find("vm-session-0").is_none());
+    }
+}
+
+#[test]
 fn home_handoff_uses_the_selected_drafts_project_after_connecting_and_creates_only_on_confirm() {
     let mut rt = live_runtime();
     click(&mut rt, "nav-home");
@@ -427,6 +495,10 @@ fn choosing_a_recent_session_on_home_loads_its_chat_and_its_own_editor() {
     });
     fill(&mut rt, "live-draft-0", "Session draft");
     click(&mut rt, "nav-home");
+    click(
+        &mut rt,
+        &crate::code_view::source_key("/project", "project"),
+    );
     rt.update(|s, _| live_mut(s).app.select(1));
     fill(&mut rt, "home-draft", "Home draft");
     handoff(&mut rt);
