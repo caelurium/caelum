@@ -106,6 +106,10 @@ fn choosing_a_folder_from_home_preserves_input_and_creates_no_session() {
     click(&mut rt, "launch-open-folder");
     rt.resolve_file_dialog(Some("/chosen".into())).unwrap();
     advance(&mut rt, 0.2);
+    let opening = |e: &ElementInfo| {
+        !e.exiting && e.role == "status" && e.label.as_deref() == Some("Opening project…")
+    };
+    assert!(rt.elements().iter().any(opening));
     rt.update(|s, _| {
         let l = live_mut(s);
         let id = l
@@ -124,6 +128,7 @@ fn choosing_a_folder_from_home_preserves_input_and_creates_no_session() {
         ));
     });
     advance(&mut rt, 0.2);
+    assert!(!rt.elements().iter().any(opening));
     assert_eq!(
         live(&rt.state).app.home.draft.project.as_deref(),
         Some("/chosen")
@@ -133,6 +138,46 @@ fn choosing_a_folder_from_home_preserves_input_and_creates_no_session() {
         live(&rt.state).home.editor.text,
         "An idea before choosing a project"
     );
+}
+
+#[test]
+fn home_error_notice_prioritizes_draft_then_persistence_then_workspace_errors() {
+    let mut rt = design_runtime("home-empty", (800.0, 620.0));
+    let assert_notice = |rt: &mut Runtime<Workspace>, expected: &str| {
+        advance(rt, 0.2);
+        let elements = rt.elements();
+        let alerts: Vec<_> = elements
+            .iter()
+            .filter(|e| e.path.contains("home-content") && e.role == "alert")
+            .collect();
+        assert_eq!(alerts.len(), 1);
+        assert!(elements.iter().any(|e| e.path.starts_with(&alerts[0].path) && e.text.as_deref() == Some(expected)));
+    };
+    rt.update(|s, _| live_mut(s).app.error = Some("Workspace unavailable".into()));
+    assert_notice(&mut rt, "Workspace unavailable");
+    rt.update(|s, _| {
+        live_mut(s)
+            .app
+            .store_unavailable("Store unavailable".into())
+    });
+    assert_notice(&mut rt, "Store unavailable");
+    rt.update(|s, _| live_mut(s).app.home_attach_file("notes.txt".into()));
+    assert_notice(&mut rt, "Choose a project before attaching files");
+}
+
+#[test]
+fn home_background_uses_the_selected_theme_base_in_both_modes() {
+    let mut rt = design_runtime("home", (800.0, 620.0));
+    for mode in ["light", "dark"] {
+        rt.update(|s, _| {
+            let p = &mut live_mut(s).app.preferences;
+            p.theme = mode.into();
+            p.theme_family = "nord".into();
+        });
+        advance(&mut rt, 0.8);
+        let kit = crate::theme::appearance(mode == "dark", "nord", "theme");
+        assert_eq!(element(&rt, "home-background").fill, kit.c.bg_base);
+    }
 }
 
 #[test]
