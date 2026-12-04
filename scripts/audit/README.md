@@ -27,3 +27,20 @@ notices, operations and historical measurements, is not a candidate for
 deletion merely because an implementation agent did not consult it. A test
 of one transition is evidence for that transition, not proof that all future
 transitions are safe.
+
+| Inventory | Baseline claim groups |
+| --- | ---: |
+| `root.tsv` | 45 |
+| `architecture.tsv` | 199 |
+| `contributor.tsv` | 127 |
+| `performance.tsv` | 288 |
+
+Of the 659 groups, 130 are restatements, 189 enforceable or partially
+enforceable, 133 judgment and 207 human reference/history. Read `support` and
+`action` together: identifying an enforceable rule is not the same as
+implementing a check. `safeguards.tsv` names regressions and remaining gaps
+for ten contracts affected by the architecture rewrite.
+
+The static pass reduced the original file set by 25,099 bytes (306,581 to
+281,482), including a 1,875-byte reduction in the root instructions. Those
+numbers exclude the new audit artifacts and are **not** task-performance scores.
