@@ -57,6 +57,24 @@ A native Rust desktop and CLI for Codex and OpenCode sessions. See
 - Treat timers as events with a recorded deadline and attempt identity. Use the
   subsystem clock and schedule a wake rather than repeatedly polling an idle loop.
 
+## UI taste and restraint
+
+- Subtract before adding: never add a second trigger, pill, or header for state
+  already shown elsewhere; dock contextual controls into the surface they belong to.
+- Never add filler copy, subtitles, or explanatory blurbs: let clear labels,
+  status, and layout speak for themselves.
+- Avoid nested cards and heavy chrome: prefer `k.c.layer_01` surfaces separated by
+  `ui::divider(k)` over boxes inside boxes or extra borders.
+- Keep iconography restrained: prefer subtle 6px status dots and 14px line glyphs
+  over loud or literal icons (avoid robot icons and emoji).
+- Reuse `ui::*` primitives and `Kit` tokens strictly: match existing row heights,
+  spacing, and control widths (e.g. `232px` in Settings); verify narrow layouts
+  (~800px) do not clip or overflow.
+- Default to quiet density: collapse 3+ repeated items into one expandable summary
+  instead of stacking identical cards.
+- Keep light and dark themes balanced: verify border contrast, muted text, and
+  accent fills in both themes with `make previews` before reporting UI work done.
+
 ## UI and performance
 
 - Keep blocking filesystem, network, process and persistence work off the UI thread.
