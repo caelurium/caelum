@@ -20,6 +20,7 @@ mod models;
 mod navigation;
 mod paste_hydration;
 mod provider_errors;
+mod providers;
 mod questions;
 mod redraw;
 mod remote;

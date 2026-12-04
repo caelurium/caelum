@@ -410,9 +410,17 @@ fn home_handoff_uses_the_selected_drafts_project_after_connecting_and_creates_on
             name: "Other".into(),
             path: "/other".into(),
         });
-        l.app.home_select_project("/other".into());
-        assert_eq!(l.app.active_project.as_deref(), Some("/project"));
     });
+    click(&mut rt, "nav-worktrees");
+    click(&mut rt, &crate::code_view::source_key("/other", "launch"));
+    assert_eq!(
+        live(&rt.state).app.active_project.as_deref(),
+        Some("/project")
+    );
+    assert_eq!(
+        live(&rt.state).app.home.draft.project.as_deref(),
+        Some("/other")
+    );
     fill(&mut rt, "home-draft", "My Home idea");
     handoff(&mut rt);
     click(&mut rt, "vm-home-draft");

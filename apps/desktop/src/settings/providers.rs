@@ -9,6 +9,14 @@ use caelum_core::application::{CodexPermissions, Provider, Scope};
 use rune::{El, col, row, text};
 use rune_kit::{ButtonVariant, Kit, SelectAppearance};
 
+fn refresh_choices(s: &mut Workspace, provider: Provider) {
+    if let Some(project) = settings_project(s) {
+        live_mut(s)
+            .app
+            .refresh_choices_for(Scope { project, provider });
+    }
+}
+
 pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let app = &live(s).app;
     let project = settings_project(s);
@@ -30,7 +38,9 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         k,
     ));
     if available.len() > 1 {
-        let mut defaults = ui::segmented_track(k);
+        let mut defaults = ui::segmented_track(k)
+            .role("tablist")
+            .label("Default provider");
         for &p in &available {
             let destination = project.clone();
             defaults = defaults.child(
@@ -57,28 +67,23 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             ))
             .child(ui::divider(k));
     }
-    let mut tabs = ui::segmented_track(k);
+    let mut tabs = ui::segmented_track(k)
+        .role("tablist")
+        .label("Provider settings");
     for &p in &available {
         tabs = tabs.child(
             ui::segment(ui::provider_name(p), p == provider, k)
                 .on_press(move |s: &mut Workspace| {
-                    let scope = settings_project(s).map(|project| Scope {
-                        provider: p,
-                        project,
-                    });
                     live_mut(s).panels.settings_provider = p;
                     live_mut(s).panels.settings_menu = None;
-                    if let Some(scope) = scope {
-                        live_mut(s).app.refresh_choices_for(scope);
-                    } else {
-                        live_mut(s).app.refresh_choices(p);
-                    }
+                    refresh_choices(s, p);
                 })
                 .key(format!("settings-provider-{}", p.as_str())),
         );
     }
     let Some(project) = &project else {
-        return body.child(tabs.py(10.0)).child(ui::caption(
+        return body.child(tabs.py(10.0)).child(ui::empty(
+            "No project open",
             "Open a project to discover available models and agents.",
             k,
         ));
@@ -120,13 +125,13 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .child(status_pill)
             .child(
                 crate::quiet_button(&ui::REFRESH, "Refresh provider status")
-                    .on_press(move |s: &mut Workspace| live_mut(s).app.refresh_choices(provider))
+                    .on_press(move |s: &mut Workspace| refresh_choices(s, provider))
                     .build(k)
                     .key("settings-provider-refresh"),
             ),
     );
     if let Some(error) = app.notices.get(&scope) {
-        panel = panel.child(ui::notice("Connection unavailable", error, k));
+        panel = panel.child(ui::notice("Connection unavailable", error, k).role("alert"));
     }
     let options = app.provider_options(&scope).cloned().unwrap_or_default();
     let model = choices.and_then(|c| {
@@ -348,7 +353,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             }
         }
     }
-    let mut actions = row().w_full().gap(6.0).justify_end();
+    let mut actions = row().w_full().flex_wrap().gap(6.0).justify_end();
     if let Some(model) = &options.model {
         let id = model.clone();
         let favorite = app

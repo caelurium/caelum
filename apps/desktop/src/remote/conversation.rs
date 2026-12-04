@@ -350,20 +350,6 @@ pub(super) fn view(
     let stopped = c
         .machine()
         .is_some_and(|m| matches!(m.state.as_str(), "archived" | "stopped"));
-    let stats_owner = id.to_owned();
-    let label = format!(
-        "Machine stats · {}{}",
-        c.title(),
-        if stopped { " · Stopped" } else { "" }
-    );
-    let stats = crate::quiet_button(&ui::SERVER, &label)
-        .variant(rune_kit::IconButtonVariant::Ghost)
-        .expanded(l.panels.overlay() == Some(crate::panels::Screen::VmStats))
-        .on_press(move |s: &mut Workspace| super::popup::inspect_remote(live_mut(s), &stats_owner))
-        .build(k)
-        .size(32.0, 32.0)
-        .key("remote-badge")
-        .help(label);
     let mut controls = row().center_y();
     if stopped {
         let owner = id.to_owned();
@@ -436,7 +422,7 @@ pub(super) fn view(
         k,
         card,
         Some(padding),
-        Some(stats),
+        None,
         layers,
     )))
 }
