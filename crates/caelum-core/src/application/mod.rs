@@ -60,6 +60,8 @@ pub use workspace::VmHandoff;
 pub use workspace::WaitingResume;
 pub use workspace::Workspace;
 pub use workspace::WorktreeDestination;
+#[doc(hidden)]
+pub use workspace::WorktreePruneGuard;
 
 use serde::{Deserialize, Serialize};
 
