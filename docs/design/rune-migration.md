@@ -28,8 +28,9 @@ now use the production app.
 - Rune: rendering, native editing/focus/dialogs, panes and view-local state.
 - `caelum-protocol`: renderer-independent boundary types.
 
-The desktop, CLI, core and protocol use one Cargo workspace and lockfile, pinned
-to Rust 1.95.0 and Rune `ddf14140253bd1b963993895e3fa025d1ec58537`.
+The desktop, CLI, core and protocol use one Cargo workspace and lockfile.
+[Cargo.toml](../../Cargo.toml) pins Rune and
+[rust-toolchain.toml](../../rust-toolchain.toml) pins Rust.
 
 ## Implemented workflows
 
@@ -45,7 +46,7 @@ to Rust 1.95.0 and Rune `ddf14140253bd1b963993895e3fa025d1ec58537`.
 | Workspace | Content-aware, independently scrolling Projects/Sessions/PR sections; close/reopen checkout groups with retained drafts/work; persisted projects, remembered sessions/reading/unread, row-owned action popovers, open-project session search, expiring/pausable archive Undo, project/provider launcher and a dedicated worktree form with searchable base, suggested branch, location preview and navigation-aware handoff |
 | Files and Git | Paged directories, filename/content/source search, underlined filename tabs with hover/keyboard close, Add to prompt / Add selection actions, persisted tabs/folders/position, live refresh, shared virtualized source/diff views and native context actions |
 | GitHub | Branch/stack discovery, centred Markdown Overview / Files changed, expandable checks, review/branch-readiness rows and a joined green merge control, continuous paginated review, searchable file/thread navigation, inline/resolved feedback, conditional targeted-comment submission preserving drafts/attachments, head-pinned update/merge and exact reading-position restoration after refresh/pagination |
-| Settings | Workspace menu → Settings… or ⌘, opens five native pages; saved appearance/provider/worktree defaults, notification visibility and sounds, favourites; explicit legacy v1 JSON import |
+| Settings | Workspace menu → Settings… or ⌘, opens native Settings pages, including Remote machines; saved appearance/provider/worktree defaults, notification visibility and sounds, favourites; explicit legacy v1 JSON import |
 | Production lifecycle | Standard menus, close/reopen, cold/running project URLs, lifetime state lock and shutdown flush |
 | Distribution | Native app, architecture-specific DMGs/CLI archives, ad-hoc signatures, checksums, release/version and Homebrew automation |
 

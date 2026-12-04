@@ -67,3 +67,6 @@ impl RecentChat {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
