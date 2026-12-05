@@ -17,19 +17,41 @@ pub struct Panel {
     pub index: usize,
     scope: Scope,
     remote: String,
+    title: String,
     commands: Vec<OpenCodeBackgroundShell>,
     selected: String,
     output: std::collections::HashMap<String, String>,
     revision: u64,
 }
 impl Panel {
+    fn running(&self, app: &Application, id: &str) -> bool {
+        app.sessions.get(self.index).is_some_and(|session| {
+            session.scope == self.scope
+                && session.remote_id.as_deref() == Some(&self.remote)
+                && session.shells.iter().any(|command| command.id == id)
+        })
+    }
+
     pub fn sync(&mut self, app: &Application) {
+        if let Some(session) = app
+            .sessions
+            .get(self.index)
+            .filter(|s| s.scope == self.scope && s.remote_id.as_deref() == Some(&self.remote))
+        {
+            for command in &session.shells {
+                if !self.commands.iter().any(|c| c.id == command.id) {
+                    self.commands.push(command.clone());
+                }
+            }
+        }
         if self.revision == app.services.revision {
             return;
         }
         self.revision = app.services.revision;
         for shell in &self.commands {
-            if let Some(output) = output(app, &self.scope.project, &self.remote, &shell.id) {
+            if let Some(output) =
+                output(app, &self.scope.project, &self.remote, &shell.id).filter(|v| !v.is_empty())
+            {
                 self.output.insert(shell.id.clone(), output.into());
             }
         }
@@ -76,6 +98,7 @@ pub fn open(s: &mut Workspace, index: usize, id: String) {
         index,
         scope: session.scope.clone(),
         remote,
+        title: session.title.clone(),
         commands: session.shells.clone(),
         selected: id,
         output: Default::default(),
@@ -148,6 +171,7 @@ fn header(
         .children(copy_output.map(|value| {
             let copy = value.to_owned();
             quiet_button(&glyphs::COPY, "Copy command output")
+                .disabled(value.is_empty())
                 .on_press_tx(move |_: &mut Workspace, tx| tx.copy(copy.clone()))
                 .build(k)
                 .key(format!("{prefix}copy-shell-{}", shell.id))
@@ -322,23 +346,26 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         .h_full()
         .min_h(0.0)
         .gap(10.0)
-        .child(ui::caption(&l.app.sessions[panel.index].title, k));
+        .child(ui::caption(&panel.title, k).truncate().help(&panel.title));
     if panel.commands.len() > 1 {
         let mut list = col().w_full().gap(2.0).focus_group();
         for command in &panel.commands {
             let id = command.id.clone();
+            let route = l.panels.route_id();
             list = list.child(
                 ui::choice(&excerpt(&command.command), "", panel.selected == id, k)
                     .help(&command.command)
                     .on_press(move |s: &mut Workspace| {
                         let l = live_mut(s);
-                        let panel = l.shell_panel.as_mut().unwrap();
+                        let Some(panel) = l
+                            .shell_panel
+                            .as_mut()
+                            .filter(|_| l.panels.route_id() == route)
+                        else {
+                            return;
+                        };
                         panel.selected.clone_from(&id);
-                        if l.app.sessions[panel.index]
-                            .shells
-                            .iter()
-                            .any(|c| c.id == id)
-                        {
+                        if panel.running(&l.app, &id) {
                             l.app
                                 .task(task(&panel.scope.project, &panel.remote, &id, false));
                         }
@@ -359,14 +386,11 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
     let Some(command) = panel.commands.iter().find(|c| c.id == panel.selected) else {
         return body;
     };
-    let running = l.app.sessions[panel.index].scope == panel.scope
-        && l.app.sessions[panel.index]
-            .shells
-            .iter()
-            .any(|c| c.id == command.id);
+    let running = panel.running(&l.app, &command.id);
     let output = output(&l.app, &panel.scope.project, &panel.remote, &command.id)
+        .filter(|value| !value.is_empty())
         .or_else(|| panel.output.get(&command.id).map(String::as_str))
-        .unwrap_or("Waiting for output…");
+        .unwrap_or_default();
     body = body.child(header(
         &l.app,
         command,
@@ -402,18 +426,21 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .radius(8.0)
-            .fill(k.c.bg_deep)
-            .border(1.0, k.c.border_base)
-            .clip_rounded(8.0)
+            .fill(k.c.layer_01)
             .scroll(rune::ScrollSpec { stick_bottom: true })
             .child(
-                text(output)
-                    .font(k.ty.mono)
-                    .color(k.c.text_base)
-                    .wrap()
-                    .selectable(true)
-                    .padding(12.0),
+                text(if !output.is_empty() {
+                    output
+                } else if running {
+                    "Waiting for output…"
+                } else {
+                    "(no output)"
+                })
+                .font(k.ty.mono)
+                .color(k.c.text_base)
+                .wrap_anywhere()
+                .selectable(true)
+                .padding(12.0),
             )
             .scroll_bar(k),
     )

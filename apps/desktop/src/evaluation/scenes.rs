@@ -144,6 +144,21 @@ pub(crate) const SCENES: &[Scene] = &[
     ("merge-auto-error", |s| scene(s, "merge-auto-error")),
     ("worktree-create", |s| scene(s, "worktree-create")),
     ("shell-output", |s| scene(s, "shell-output")),
+    ("checkout-output", |s| {
+        crate::runner::open(s);
+        let l = crate::live::live_mut(s);
+        let project = l.runner.project.clone().unwrap();
+        l.runner.command.replace_text("cargo test --workspace");
+        let run_id = l
+            .app
+            .run_checkout_command(project.clone(), l.runner.command.text.clone())
+            .unwrap();
+        l.apply_events([caelum_core::application::Event::Runner(caelum_core::runner::RunnerEvent::Finished {
+            project, run_id, code: Some(0), duration_ms: 3120,
+            output: "test workspace::drafts ... ok\ntest workspace::queue ... ok\n\ntest result: ok. 2 passed; 0 failed".into(),
+            truncated: false, cancelled: false
+        })]);
+    }),
     ("shell-completed", |s| completed_shell(s, false)),
     ("shell-output-completed", |s| completed_shell(s, true)),
     ("shells-many", |s| scene(s, "shells-many")),

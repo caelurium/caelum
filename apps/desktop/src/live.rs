@@ -304,7 +304,9 @@ impl Live {
         crate::commands::rename::apply(self, &event);
         self.forms.apply(&event);
         let questions_changed = matches!(&event, Event::Questions(_));
-        if let Some(panel) = &mut self.shell_panel {
+        if self.panels.overlay() == Some(crate::panels::Screen::Shells)
+            && let Some(panel) = &mut self.shell_panel
+        {
             panel.sync(&self.app);
         }
         let selected = self.app.selected;
@@ -473,7 +475,9 @@ impl Live {
             .poll(&mut self.app, &self.panels, tx, !self.fixture);
         changed |= crate::overview::sync(self, tx);
         changed |= crate::panels::poll_task_rail(self, tx);
-        if let Some(panel) = &mut self.shell_panel {
+        if self.panels.overlay() == Some(crate::panels::Screen::Shells)
+            && let Some(panel) = &mut self.shell_panel
+        {
             panel.sync(&self.app);
         }
         let now = caelum_core::application::presentation::now();
@@ -575,7 +579,7 @@ impl Live {
                 .as_ref()
                 .filter(|_| self.panels.overlay() == Some(crate::panels::Screen::Shells))
                 .map(|p| p.index)
-                .or(self.app.selected)
+                .or_else(|| crate::split::composer_target(self))
                 && connected
                 && !self.app.sessions[index].shells.is_empty()
                 && self
