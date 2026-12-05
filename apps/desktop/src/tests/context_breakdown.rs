@@ -3,7 +3,7 @@ use caelum_core::application::{Entry, EntryKind, Provider};
 use serde_json::json;
 
 #[test]
-fn context_meter_opens_breakdown_popover_jumps_to_item_and_starts_fresh_with_summary() {
+fn context_inspector_preserves_the_composer_jumps_to_item_and_starts_fresh_with_summary() {
     let mut rt = design_runtime("composer-long", (1280.0, 900.0));
     rt.update(|s, _| {
         let l = s.live.as_mut().unwrap();
@@ -33,17 +33,19 @@ fn context_meter_opens_breakdown_popover_jumps_to_item_and_starts_fresh_with_sum
     advance(&mut rt, 0.2);
 
     assert!(rt.find("context-usage").is_some());
-    assert!(rt.find("context-breakdown-popover").is_none());
+    assert!(rt.find("context-breakdown").is_none());
 
     click(&mut rt, "context-usage");
     advance(&mut rt, 0.2);
-    assert!(rt.find("context-breakdown-popover").is_some());
+    assert!(rt.find("context-breakdown").is_some());
+    assert!(rt.state.live.as_ref().unwrap().panels.modal().is_none());
+    fill(&mut rt, "live-draft-0", "Keep drafting");
     assert!(rt.find("context-item-0-big-tool").is_some());
     assert!(rt.find("context-action-fresh").is_some());
 
     click(&mut rt, "context-item-0-big-tool");
     advance(&mut rt, 0.2);
-    assert!(rt.find("context-breakdown-popover").is_none());
+    assert!(rt.find("context-breakdown").is_none());
     assert!(
         rt.state
             .live

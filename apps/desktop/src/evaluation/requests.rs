@@ -46,7 +46,7 @@ pub(super) fn scene(l: &mut Live, project: &str, name: &str) -> bool {
             prompt.attempt = "example-match".into();
             l.app.apply(Event::Approvals(vec![prompt]));
             settle(l);
-            l.approval_menu = l.app.sessions[0].key();
+            crate::live::open_rules(l, l.app.sessions[0].key().unwrap());
         }
     }
     true

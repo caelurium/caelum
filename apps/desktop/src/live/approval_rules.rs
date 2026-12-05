@@ -4,9 +4,10 @@ use crate::{
     panels::Screen,
     ui::{self, Button},
 };
+use caelum_core::application::SessionKey;
 use caelum_protocol::{ApprovalDecision, ApprovalPrompt};
 use rune::{El, ScrollSpec, col, row};
-use rune_kit::{ButtonVariant, Kit, Placement, ScrollBar};
+use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
 const TRIGGER: &str = "session-approval-rules";
 
@@ -20,36 +21,38 @@ pub(super) fn trigger(l: &Live, index: usize, k: &Kit) -> Option<El> {
         ))
         .variant(ButtonVariant::Outline)
         .on_press(move |s: &mut Workspace| {
-            live_mut(s).approval_menu = Some(owner.clone());
+            open(live_mut(s), owner.clone());
         })
         .build(k)
         .h(24.0)
         .px(7.0)
-        .key(TRIGGER)
+        .key(if l.app.selected == Some(index) {
+            TRIGGER.to_owned()
+        } else {
+            format!("{TRIGGER}-{index}")
+        })
     })
 }
 
-pub(super) fn sync(l: &mut Live) {
-    if l.approval_menu.as_ref().is_some_and(|owner| {
-        l.panels.screen != Screen::Conversation
-            || l.base_obscured()
-            || l.app
-                .selected
-                .and_then(|i| l.app.sessions[i].key())
-                .as_ref()
-                != Some(owner)
-            || l.app.approval_rules(owner).is_empty()
-    }) {
-        l.approval_menu = None;
-    }
+pub(crate) fn open(l: &mut Live, owner: SessionKey) {
+    l.rules_owner = Some(owner);
+    crate::panels::open_detail(l, Screen::ApprovalRules);
 }
 
-pub(super) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
+pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
-    let Some(owner) = l.approval_menu.as_ref() else {
-        return;
+    let Some(owner) = l.rules_owner.as_ref() else {
+        return col();
     };
-    let mut list = col().w_full().gap(4.0);
+    let mut list = col()
+        .key("approval-rules")
+        .w_full()
+        .gap(6.0)
+        .child(ui::caption(format!("{} · {}", owner.scope.provider.name(), owner.id), k).wrap())
+        .child(ui::divider(k));
+    if l.app.approval_rules(owner).is_empty() {
+        return list.child(ui::caption("No remembered rules", k));
+    }
     for (i, rule) in l.app.approval_rules(owner).iter().enumerate() {
         let key = owner.clone();
         let remove = rule.clone();
@@ -71,45 +74,22 @@ pub(super) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         );
     }
     let key = owner.clone();
-    let body = col()
-        .w(316.0)
-        .gap(6.0)
-        .child(ui::popup_header(
-            "Session approval rules",
-            Some("Applies only to this conversation until Caelum restarts."),
-            None,
-            k,
-        ))
-        .child(
-            col()
-                .w_full()
-                .max_h(200.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(list)
-                .scroll_bar(k),
-        )
-        .child(
-            Button::new("Clear rules")
-                .variant(ButtonVariant::Outline)
-                .on_press(move |s: &mut Workspace| {
-                    let l = live_mut(s);
-                    l.app.revoke_approval_rules(&key, None);
-                    l.approval_menu = None;
-                })
-                .build(k)
-                .key("clear-approval-rules"),
-        );
-    ui::popup(
-        "approval-rules-popover",
-        TRIGGER,
-        body,
-        Placement::BottomEnd,
-        |s: &mut Workspace| live_mut(s).approval_menu = None,
-        k,
-        layers,
-    );
+    list.child(
+        Button::new("Clear rules")
+            .variant(ButtonVariant::Outline)
+            .on_press(move |s: &mut Workspace| {
+                let l = live_mut(s);
+                l.app.revoke_approval_rules(&key, None);
+            })
+            .build(k)
+            .key("clear-approval-rules"),
+    )
+    .h_full()
+    .min_h(0.0)
+    .scroll(ScrollSpec {
+        stick_bottom: false,
+    })
+    .scroll_bar(k)
 }
 
 pub(crate) fn actions(l: &Live, prompt: &ApprovalPrompt, k: &Kit) -> El {

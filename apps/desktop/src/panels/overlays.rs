@@ -46,6 +46,8 @@ macro_rules! standard_overlays {
 
 standard_overlays!(
     Checkpoints,
+    Context,
+    ApprovalRules,
     RestoreCheckpoint,
     CreateVm,
     Fork,
@@ -278,6 +280,8 @@ pub(super) fn body<'a>(
             "Inspect per-turn working-tree diffs and restore files to any pre-turn snapshot.",
             crate::commands::checkpoints_view(s, k),
         ),
+        Screen::Context => ("Context usage", "", super::context_breakdown::view(s, k)),
+        Screen::ApprovalRules => ("Session approval rules", "", crate::live::rules_view(s, k)),
         Screen::RestoreCheckpoint => (
             "Restore checkpoint files?",
             "",

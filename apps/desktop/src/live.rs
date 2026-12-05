@@ -2,6 +2,7 @@
 //! provider activity and history reconciliation live in caelum-core.
 
 mod approval_rules;
+pub(crate) use approval_rules::{open as open_rules, view as rules_view};
 mod attention;
 mod composer;
 mod events;
@@ -88,7 +89,7 @@ pub struct Live {
     pub(crate) menu: Option<(&'static str, usize)>,
     pub session_menu: Option<usize>,
     pub attach_menu: Option<usize>,
-    pub(crate) approval_menu: Option<caelum_core::application::SessionKey>,
+    rules_owner: Option<caelum_core::application::SessionKey>,
     delete_confirmation: Option<usize>,
     pub shell_panel: Option<crate::shells::Panel>,
     pub(crate) collapsed_shells: HashSet<usize>,
@@ -153,7 +154,7 @@ impl Live {
             menu: None,
             session_menu: None,
             attach_menu: None,
-            approval_menu: None,
+            rules_owner: None,
             delete_confirmation: None,
             shell_panel: None,
             collapsed_shells: Default::default(),
@@ -457,7 +458,6 @@ impl Live {
 
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
         let stream = self.stream_snapshot();
-        approval_rules::sync(self);
         let routes_changed = crate::panels::sync_routes(self, tx);
         self.app.conversation_hidden =
             self.panels.screen != crate::panels::Screen::Conversation || self.base_obscured();

@@ -275,6 +275,8 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
     ui::composer_dock(
         col()
             .key("question-composer")
+            .focusable(pending || matches!(draft.status, Status::Failed(_)))
+            .tab_index(-1)
             .role("form")
             .label("Answer agent question")
             .focus_return(if l.commands.side_owner == Some(index) {

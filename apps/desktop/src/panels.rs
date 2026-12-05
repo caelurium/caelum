@@ -26,7 +26,6 @@ use changes::changes;
 pub use changes::select_change;
 pub use context_breakdown::context_meter;
 pub use context_breakdown::context_pill;
-pub use context_breakdown::context_popover;
 use files::files;
 use files::find_next;
 pub use launcher::open_launcher;
@@ -88,6 +87,8 @@ pub enum Screen {
     Fork,
     Timeline,
     Checkpoints,
+    Context,
+    ApprovalRules,
     RestoreCheckpoint,
     Usage,
     Stats,
@@ -133,6 +134,7 @@ pub struct Panels {
     overlay: Option<Overlay>,
     navigation: navigation::Navigation,
     auto_resume_tick: Option<u64>,
+    context_owner: Option<(usize, caelum_core::application::Scope, Option<String>)>,
     expanded_queues: HashSet<usize>,
     expanded_timings: HashSet<(usize, String)>,
     pub searching_sessions: bool,
@@ -195,6 +197,7 @@ impl Default for Panels {
             overlay: None,
             navigation: Default::default(),
             auto_resume_tick: None,
+            context_owner: None,
             expanded_queues: Default::default(),
             expanded_timings: Default::default(),
             searching_sessions: false,
