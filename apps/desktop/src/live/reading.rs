@@ -29,6 +29,27 @@ impl Place {
 }
 
 impl Live {
+    pub(crate) fn reveal_entry(&mut self, index: usize, id: &str, tx: &mut Tx) {
+        self.panels.clear_routes();
+        self.panels.screen = crate::panels::Screen::Conversation;
+        let secondary = self.app.selected != Some(index)
+            && self.split.is_visible(self.window_width.get())
+            && self.split.visible_secondary() == Some(&crate::split::SecondaryPane::Session(index));
+        let prefix = if secondary {
+            self.split.active = crate::split::ActivePane::Secondary;
+            "split"
+        } else {
+            self.app.select(index);
+            self.split.active = crate::split::ActivePane::Primary;
+            "live"
+        };
+        self.focus();
+        tx.scroll_center_in_instant(
+            format!("{prefix}-transcript-{index}"),
+            format!("{prefix}-entry-{index}-{id}"),
+        );
+    }
+
     pub(crate) fn reading_position(&self, index: usize) -> ScrollPos {
         self.reading[index].position.get()
     }

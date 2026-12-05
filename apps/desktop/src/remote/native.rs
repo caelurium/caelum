@@ -98,6 +98,7 @@ pub(crate) fn open(l: &mut Live, id: &str, intent: SessionIntent) -> bool {
     if opened.is_none() {
         return false;
     }
+    l.panels.clear_routes();
     if l.fixture && l.native.status(id).is_none() {
         l.native.fixture(
             id,

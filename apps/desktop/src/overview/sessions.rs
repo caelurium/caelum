@@ -448,6 +448,14 @@ fn session_row(
     ) = match id {
         FeedSession::Local(index) => {
             let session = &app.sessions[*index];
+            if let Some(editor) = crate::commands::rename::view(
+                s,
+                *index,
+                crate::commands::rename::Place::Overview,
+                k,
+            ) {
+                return editor.pb(ROW_SPACING);
+            }
             let project = checkouts::project_name(app, app.group_path(&session.scope.project));
             let branch = app.session_branch(session);
             let worktree = app.session_worktree(session);
@@ -658,7 +666,9 @@ fn session_row(
         .on_press_tx(move |s: &mut Workspace, tx| choose(s, &owner, tx));
     let item = col().w_full().pb(ROW_SPACING).child(item);
     match local_index {
-        Some(index) => crate::context::session(item, index),
+        Some(index) => {
+            crate::context::session(item, index, crate::commands::rename::Place::Overview)
+        }
         None => item,
     }
 }

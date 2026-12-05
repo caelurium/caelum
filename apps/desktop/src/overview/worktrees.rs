@@ -3,8 +3,8 @@ use crate::{
     live::{Live, live},
     ui,
 };
-use rune::{Color, El, col, icon, row, text};
-use rune_kit::Kit;
+use rune::{El, col};
+use rune_kit::{Kit, ScrollBar};
 
 pub(super) fn count(l: &Live) -> usize {
     l.app
@@ -16,181 +16,89 @@ pub(super) fn count(l: &Live) -> usize {
         .sum()
 }
 
-pub(super) fn view(s: &Workspace, k: &Kit) -> El {
-    let l = live(s);
-    let app = &l.app;
-    let query = l.overview.search.text.trim().to_lowercase();
-    let roots: Vec<_> = app
+pub(crate) fn scoped(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
+    let rows = project_list(s, k, layers, live(s).checkouts.project.as_deref(), "");
+    crate::panels::scroll(rows)
+        .key("worktrees-scroll")
+        .scroll_bar(k)
+}
+
+pub(super) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
+    project_list(
+        s,
+        k,
+        layers,
+        None,
+        &live(s).overview.search.text.trim().to_lowercase(),
+    )
+}
+
+fn project_list(
+    s: &Workspace,
+    k: &Kit,
+    layers: &mut Vec<El>,
+    owner: Option<&str>,
+    query: &str,
+) -> El {
+    let app = &live(s).app;
+    let mut list = col()
+        .w_full()
+        .gap(12.)
+        .label("Worktrees")
+        .role("list")
+        .key("overview-worktrees");
+    let mut empty = true;
+    for root in app
         .projects
         .iter()
-        .filter(|p| app.group_path(&p.path) == p.path)
-        .collect();
-    if roots.is_empty() {
-        return ui::empty(
-            "No open projects",
-            "Open a Git repository to inspect and create worktrees here.",
-            k,
-        );
-    }
-    let mut rows = col()
-        .key("overview-worktrees")
-        .role("list")
-        .label("Worktrees")
-        .w_full()
-        .gap(12.0);
-    let mut total_matched = 0usize;
-    for root in roots {
-        let Some(listing) = app.services.worktrees(&root.path) else {
-            continue;
-        };
-        let matched: Vec<_> = listing
-            .worktrees
-            .iter()
-            .filter(|tree| {
-                if query.is_empty() {
-                    return true;
-                }
-                let name = checkouts::name(tree);
-                let branch = tree.branch.as_deref().unwrap_or("");
-                format!("{} {name} {branch} {}", root.name, tree.path)
-                    .to_lowercase()
-                    .contains(&query)
+        .filter(|p| app.group_path(&p.path) == p.path && owner.is_none_or(|path| path == p.path))
+    {
+        let project_matches = format!("{} {}", root.name, root.path)
+            .to_lowercase()
+            .contains(query);
+        let trees: Vec<_> = app
+            .services
+            .worktrees(&root.path)
+            .into_iter()
+            .flat_map(|l| &l.worktrees)
+            .filter(|t| {
+                !t.main
+                    && (project_matches
+                        || format!(
+                            "{} {} {}",
+                            checkouts::name(t),
+                            t.path,
+                            t.branch.as_deref().unwrap_or_default()
+                        )
+                        .to_lowercase()
+                        .contains(query))
             })
             .collect();
-        if matched.is_empty() {
-            continue;
+        if project_matches || !trees.is_empty() {
+            list = list.child(checkouts::section(
+                s,
+                k,
+                &root.path,
+                &trees,
+                layers,
+                owner.is_some(),
+            ));
+            empty = false;
         }
-        total_matched += matched.len();
-        let create_path = root.path.clone();
-        let manage_path = root.path.clone();
-        let mut section = col().w_full().gap(4.0).child(
-            row()
-                .w_full()
-                .min_h(38.0)
-                .px(10.0)
-                .py(5.0)
-                .gap(8.0)
-                .center_y()
-                .radius(8.0)
-                .fill(k.c.layer_01)
-                .border(1.0, k.alpha(k.c.border_base, 0.7))
-                .child(l.feed.project_badge(app, &root.path, k))
-                .child(
-                    text(&root.name)
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_base)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .truncate(),
-                )
-                .child(
-                    ui::Button::new("Manage")
-                        .variant(rune_kit::ButtonVariant::GhostMuted)
-                        .on_press(move |s: &mut Workspace| {
-                            checkouts::manage(s, manage_path.clone());
-                        })
-                        .build(k)
-                        .label(format!("Manage worktrees for {}", root.name)),
-                )
-                .child(
-                    ui::Button::new("New worktree")
-                        .icon(&crate::PLUS)
-                        .on_press(move |s: &mut Workspace| {
-                            crate::worktree::open(
-                                s,
-                                create_path.clone(),
-                                live(s).app.preferences.default_provider,
-                            );
-                        })
-                        .build(k)
-                        .label(format!("New worktree in {}", root.name)),
-                ),
-        );
-        for tree in matched {
-            let title = checkouts::name(tree);
-            let branch = tree.branch.as_deref().unwrap_or("Detached HEAD");
-            let status = checkouts::status(app, tree);
-            let path = tree.project.path.clone();
-            let active = app.active_project.as_deref() == Some(path.as_str());
-            section = section.child(
-                k.interactive(
-                    row()
-                        .w_full()
-                        .px(12.0)
-                        .py(9.0)
-                        .gap(10.0)
-                        .center_y()
-                        .radius(8.0)
-                        .fill(if active {
-                            k.c.hover
-                        } else {
-                            Color::TRANSPARENT
-                        })
-                        .child(icon(&ui::BRANCH, 13.0).color(k.c.icon_muted).a11y_hidden())
-                        .child(
-                            row()
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .center_y()
-                                .gap(8.0)
-                                .child(
-                                    text(title)
-                                        .font(k.ty.ui_medium)
-                                        .color(k.c.text_base)
-                                        .truncate()
-                                        .shrink()
-                                        .min_w(0.0),
-                                )
-                                .child(
-                                    text(branch)
-                                        .font(k.ty.small)
-                                        .color(k.c.text_muted)
-                                        .truncate()
-                                        .shrink()
-                                        .min_w(0.0),
-                                ),
-                        )
-                        .child(
-                            text(status)
-                                .font(k.ty.small)
-                                .color(k.c.text_muted)
-                                .px(8.0)
-                                .py(2.0)
-                                .radius(10.0)
-                                .fill(k.c.layer_01)
-                                .border(1.0, k.c.border_base),
-                        ),
-                )
-                .key(crate::code_view::source_key(
-                    &tree.path,
-                    "overview-worktree",
-                ))
-                .role("button")
-                .label(format!("{title} ({branch})"))
-                .help(&tree.path)
-                .focusable(true)
-                .focus_ring(1.5, 0.0, k.c.border_focus)
-                .on_press(move |s: &mut Workspace| {
-                    checkouts::select(s, &path);
-                }),
-            );
-        }
-        rows = rows.child(section);
     }
-    if total_matched == 0 {
-        return ui::empty(
-            if query.is_empty() {
-                "No worktrees loaded"
-            } else {
-                "No matching worktrees"
-            },
-            if query.is_empty() {
-                "Worktrees across your open projects appear here once discovered."
-            } else {
-                "Try a different worktree label, branch, or project name."
-            },
+    if !empty {
+        list
+    } else if query.is_empty() {
+        ui::empty(
+            "No open projects",
+            "Open a Git repository to create a worktree.",
             k,
-        );
+        )
+    } else {
+        ui::empty(
+            "No matching worktrees",
+            "Try another project, branch, or worktree name.",
+            k,
+        )
     }
-    rows
 }

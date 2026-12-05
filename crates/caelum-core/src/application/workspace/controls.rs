@@ -35,27 +35,30 @@ impl super::Session {
 
 impl Workspace {
     pub fn rename_session(&mut self, index: usize, owner: &SessionKey, title: &str) -> bool {
+        self.request_rename(index, owner, title).is_some()
+    }
+
+    pub fn request_rename(&mut self, index: usize, owner: &SessionKey, title: &str) -> Option<u64> {
         let title = title.trim();
         if !self.control_owner(index, owner) {
-            return false;
+            return None;
         }
         if title.is_empty() || title.chars().count() > 200 || title.chars().any(char::is_control) {
             self.sessions[index].error =
                 Some("Use a single-line title of 1–200 characters.".into());
-            return false;
+            return None;
         }
         if self.sessions[index].title_state.updating(owner) {
             self.sessions[index].error = Some(
                 "An automatic title update is finishing. Retry the rename in a moment.".into(),
             );
-            return false;
+            return None;
         }
         self.sessions[index].controls = Status::Running("Saving session title…");
-        self.request(
+        Some(self.request(
             Command::Rename(owner.clone(), title.into()),
             Pending::ConversationControl(index, owner.clone(), Operation::Rename(title.into())),
-        );
-        true
+        ))
     }
 
     pub fn export_session(

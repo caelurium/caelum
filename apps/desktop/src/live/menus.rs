@@ -49,7 +49,7 @@ fn session_action_row(
                     .min_w(0.0)
                     .gap(2.0)
                     .child(text(title).font(k.ty.ui_medium).color(ink).truncate())
-                    .child(ui::caption(detail, k).truncate()),
+                    .children((!detail.is_empty()).then(|| ui::caption(detail, k).truncate())),
             ),
     )
     .role("menuitem")
@@ -69,6 +69,7 @@ fn session_actions(s: &Workspace, k: &Kit) -> El {
     };
     let session = &live.app.sessions[index];
     let refresh_disabled = session.remote_id.is_none() || session.loading() || session.submitting();
+    let owner = session.key();
     let mut content = col()
         .w_full()
         .gap(4.0)
@@ -95,6 +96,21 @@ fn session_actions(s: &Workspace, k: &Kit) -> El {
                 close_session_menu(s);
             })
             .key("pin-session")
+        }))
+        .children(owner.map(|owner| {
+            session_action_row("Rename session…", "", &ui::EDIT, false, false, k)
+                .on_press_tx(move |s, tx| {
+                    close_session_menu(s);
+                    if super::live(s).app.sessions[index].key().as_ref() == Some(&owner) {
+                        crate::commands::rename::from_row(
+                            s,
+                            index,
+                            crate::commands::rename::Place::Row,
+                            tx,
+                        );
+                    }
+                })
+                .key("rename-session")
         }))
         .child(
             session_action_row(
@@ -260,7 +276,6 @@ pub fn close_session_menu(s: &mut Workspace) {
 }
 
 pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
-    super::approval_rules::overlay(s, k, layers);
     super::sidebar::overlays(s, k, layers);
     let l = live(s);
     if let Some(index) = l.app.last_archived() {

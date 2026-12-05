@@ -126,6 +126,13 @@ pub(crate) struct Preview {
     viewport: media::Viewport,
 }
 
+pub(crate) fn inspect(s: &mut Workspace, source: Rc<str>) {
+    let l = crate::live::live_mut(s);
+    crate::panels::visit(l, crate::panels::Placement::Detail, |p| {
+        p.open_diagram(Preview::new(source))
+    });
+}
+
 impl Preview {
     fn new(source: Rc<str>) -> Self {
         Self {
@@ -140,13 +147,14 @@ impl Preview {
             .cache
             .image(&self.source, Palette::from_kit(k))
         {
-            media::image_view(
-                k,
+            media::Picture::new(
                 "Mermaid diagram",
-                &rendered.image,
-                &self.viewport,
+                rendered.image,
+                self.viewport.clone(),
                 rendered.scale,
+                Some(self.source.clone()),
             )
+            .view(k, false)
         } else {
             crate::ui::skeleton("Rendering diagram", 3, k)
         }

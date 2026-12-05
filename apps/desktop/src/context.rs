@@ -46,6 +46,7 @@ struct Scope {
     screen: panels::Screen,
     inspector: panels::Screen,
     overlay: Option<panels::Screen>,
+    route: Option<u64>,
     settings: crate::settings::Page,
     models: bool,
     side: Option<usize>,
@@ -71,6 +72,7 @@ impl Scope {
             screen: l.panels.screen,
             inspector: l.panels.inspector,
             overlay: l.panels.overlay(),
+            route: l.panels.route_id(),
             settings: l.panels.settings_page,
             models: l.models.is_open(),
             side: l.commands.side_owner,
@@ -457,12 +459,6 @@ pub fn worktree(el: El, project: String, path: String, origin: String) -> El {
         let project = project.clone();
         let path = path.clone();
         let current_name = crate::checkouts::name(tree).to_owned();
-        let rename = Task::RenameWorktree {
-            project: project.clone(),
-            path: path.clone(),
-            name: current_name.clone(),
-            directory: app.preferences.worktree_directory.clone(),
-        };
         let menu = Menu::new()
             .item(
                 Item::new("split-vertical", "Open in split right")
@@ -484,13 +480,7 @@ pub fn worktree(el: El, project: String, path: String, origin: String) -> El {
             .item(
                 Item::new("rename", "Rename worktree")
                     .icon(&ui::EDIT)
-                    .enabled(
-                        !app.services.busy(&rename)
-                            && !app.services.busy(&Task::RemoveWorktree {
-                                project: project.clone(),
-                                path: path.clone(),
-                            }),
-                    ),
+                    .enabled(crate::worktree::rename_allowed(app, &project, &path)),
             )
             .separator()
             .item(
@@ -581,7 +571,7 @@ pub fn pull_request(el: El, project: String, url: String) -> El {
     })
 }
 
-pub fn session(el: El, index: usize) -> El {
+pub fn session(el: El, index: usize, place: crate::commands::rename::Place) -> El {
     el.on_secondary_press(move |s: &mut Workspace, at, _| {
         let session = &live(s).app.sessions[index];
         let archived = session.archived();
@@ -651,7 +641,7 @@ pub fn session(el: El, index: usize) -> El {
                 }
                 "copy" => tx.copy(title.clone()),
                 "rename" if live(s).app.sessions[index].key() == owner => {
-                    crate::commands::rename(s, index);
+                    crate::commands::rename::from_row(s, index, place, tx);
                 }
                 "export-md" | "export-json" if live(s).app.sessions[index].key() == owner => {
                     use caelum_core::application::ExportFormat;

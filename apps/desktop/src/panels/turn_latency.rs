@@ -1,15 +1,15 @@
 use caelum_core::application::TurnLatencyBreakdown;
 use rune::{Color, El, col, row, text};
-use rune_kit::{Kit, Placement};
+use rune_kit::Kit;
 
 use crate::live::{live, live_mut};
 use crate::{Workspace, ui};
 
-pub fn trigger(
+pub fn disclosure(
     s: &Workspace,
     k: &Kit,
     index: usize,
-    entry_id: &str,
+    position: usize,
     row_id: &str,
     details: &str,
     has_duration: bool,
@@ -21,68 +21,66 @@ pub fn trigger(
             .font(k.ty.small)
             .color(k.c.text_muted);
     }
-    let open = live(s)
-        .panels
-        .latency_entry
-        .as_ref()
-        .is_some_and(|(i, id, _)| *i == index && id == entry_id);
-    let entry_id = entry_id.to_owned();
-    let anchor = key.clone();
-    k.interactive(
-        text(details)
-            .font(k.ty.small)
-            .color(k.c.text_muted)
-            .px(4.0)
-            .py(1.0)
-            .radius(4.0)
-            .fill(if open { k.c.hover } else { Color::TRANSPARENT }),
-    )
-    .key(key)
-    .self_start()
-    .role("button")
-    .label(details)
-    .help("Click to inspect turn latency breakdown")
-    .expanded(open)
-    .focusable(true)
-    .focus_ring(1.5, 0.0, k.c.border_focus)
-    .on_press(move |s: &mut Workspace| {
-        let l = live_mut(s);
-        let next = Some((index, entry_id.clone(), anchor.clone()));
-        l.panels.latency_entry = if l.panels.latency_entry == next {
-            None
-        } else {
-            next
-        };
-    })
+    let target = (index, row_id.to_owned());
+    let close_target = target.clone();
+    let open = live(s).panels.expanded_timings.contains(&target);
+    let trigger = k
+        .interactive(
+            text(details)
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .px(4.0)
+                .py(1.0)
+                .radius(4.0)
+                .fill(if open { k.c.hover } else { Color::TRANSPARENT }),
+        )
+        .key(key.clone())
+        .self_start()
+        .role("button")
+        .label(details)
+        .help("Toggle turn timing")
+        .expanded(open)
+        .focusable(true)
+        .focus_ring(1.5, 0.0, k.c.border_focus)
+        .on_key(move |s: &mut Workspace, ev, _| {
+            ev.key == rune::Key::Escape && live_mut(s).panels.expanded_timings.remove(&close_target)
+        })
+        .on_press_tx(move |s: &mut Workspace, tx| {
+            let l = live_mut(s);
+            let prefix = if l.app.selected == Some(index) {
+                "live"
+            } else {
+                "split"
+            };
+            if let (Some(row), Some(viewport)) = (
+                rune::memo::window_layout(&key),
+                rune::memo::window_layout(&format!("{prefix}-transcript-{index}")),
+            ) {
+                tx.scroll_key_to(key.clone(), row[1] - viewport[1]);
+            }
+            let expanded = &mut l.panels.expanded_timings;
+            if !expanded.remove(&target) {
+                expanded.insert(target.clone());
+            }
+        });
+    if !open {
+        return trigger;
+    }
+    let timing = live(s).app.sessions[index]
+        .conversation
+        .turn_latency_at(position)
+        .map_or_else(
+            || ui::caption("Phase timing unavailable", k),
+            |measured| breakdown_view(&measured, k),
+        );
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(trigger)
+        .child(timing.key(format!("turn-timing-{index}-{row_id}")))
 }
 
-pub fn popover(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
-    let l = live(s);
-    let Some((index, entry_id, anchor)) = l.panels.latency_entry.as_ref() else {
-        return;
-    };
-    let Some(session) = l.app.sessions.get(*index) else {
-        return;
-    };
-    let Some(breakdown) = session.conversation.turn_latency_for_entry(entry_id) else {
-        return;
-    };
-
-    ui::popup(
-        "turn-latency-popover",
-        anchor,
-        popover_body(&breakdown, k).w(320.0),
-        Placement::TopStart,
-        |s: &mut Workspace| {
-            live_mut(s).panels.latency_entry = None;
-        },
-        k,
-        layers,
-    );
-}
-
-fn popover_body(breakdown: &TurnLatencyBreakdown, k: &Kit) -> El {
-    let total_label = caelum_core::application::presentation::duration(breakdown.total_ms);
+fn breakdown_view(breakdown: &TurnLatencyBreakdown, k: &Kit) -> El {
     let active_label = caelum_core::application::presentation::duration(breakdown.active_ms);
     let subtitle = if breakdown.user_wait_ms > 0 {
         format!(
@@ -90,22 +88,14 @@ fn popover_body(breakdown: &TurnLatencyBreakdown, k: &Kit) -> El {
             caelum_core::application::presentation::duration(breakdown.user_wait_ms)
         )
     } else {
-        format!("{total_label} active execution")
+        format!("{active_label} active")
     };
-    let badge = Some(
-        text(total_label)
-            .font(k.ty.mono)
-            .color(k.c.text_muted)
-            .px(6.0)
-            .py(1.0)
-            .radius(4.0)
-            .fill(k.c.layer_03),
-    );
-
     let mut content = col()
         .w_full()
+        .max_w(360.0)
+        .min_w(0.0)
         .gap(8.0)
-        .child(ui::popup_header("Turn latency", Some(&subtitle), badge, k))
+        .child(ui::caption(subtitle, k).px(8.0))
         .child(
             col()
                 .w_full()

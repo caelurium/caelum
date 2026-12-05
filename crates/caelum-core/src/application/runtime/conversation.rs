@@ -9,7 +9,7 @@ impl ProviderRuntime {
         options: &Options,
     ) -> Result<Reply, String> {
         let excerpt = crate::application::split_context(prompt).0;
-        let checkpoint = self
+        let mut checkpoint = self
             .vm
             .is_none()
             .then(|| {
@@ -21,7 +21,7 @@ impl ProviderRuntime {
         let sent = match key.scope.provider {
             Provider::Codex => self
                 .codex
-                .send_prompt_with_permissions(
+                .start_prompt(
                     &key.scope.project,
                     &key.id,
                     prompt,
@@ -29,6 +29,11 @@ impl ProviderRuntime {
                     options.effort.as_deref(),
                     options.permissions,
                 )
+                .map(|turn_id| {
+                    if let Some(cp) = checkpoint.as_mut() {
+                        cp.turn_id = turn_id;
+                    }
+                })
                 .map_err(|e| e.to_string()),
             Provider::OpenCode => {
                 if let Some(agent) = &options.agent {
@@ -77,8 +82,12 @@ impl ProviderRuntime {
         to: &str,
     ) -> Result<Reply, String> {
         if key.scope.provider == Provider::Codex {
-            return crate::checkpoints::diff_since(&key.scope.project, from)
-                .map(|diff| Reply::CheckpointFiles(diff.paths));
+            return crate::checkpoints::diff_since(&key.scope.project, from).map(|diff| {
+                Reply::ReviewedCheckpointFiles {
+                    paths: diff.paths,
+                    working_tree: diff.working_tree,
+                }
+            });
         }
         if key.scope.provider != Provider::OpenCode {
             return Err("File restoration is unavailable for this provider.".into());

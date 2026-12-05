@@ -12,15 +12,16 @@ pub(crate) fn open(s: &mut Workspace, source: HandoffSource) {
     let l = live_mut(s);
     if source
         .session()
-        .is_some_and(|i| super::popup::inspect_local(l, i))
+        .is_some_and(|i| super::inspection::inspect_local(l, i))
         || l.app.handoff_blocker(source).is_some()
     {
         return;
     }
     l.app.dismiss_vm_handoff();
-    l.panels.set_overlay(Some(Screen::VmHandoff));
     if source.session().is_some() {
         begin(s, source);
+    } else {
+        super::Setup::Handoff.open(l);
     }
 }
 
@@ -34,7 +35,9 @@ pub(super) fn begin(s: &mut Workspace, source: HandoffSource) {
         l.app.home.draft.text.clone_from(&l.home.editor.text);
     }
     l.remote.form = super::picker::Form::for_entry(l);
-    l.panels.set_overlay(Some(Screen::VmHandoff));
+    if l.panels.overlay() != Some(Screen::VmSetup) || l.remote.setup != super::Setup::Handoff {
+        super::Setup::Handoff.open(l);
+    }
     l.app.begin_vm_handoff(source);
     l.schedule();
 }
@@ -175,7 +178,7 @@ fn sources(s: &Workspace, k: &Kit) -> El {
             .disabled(blocker.is_some())
             .focusable(blocker.is_none())
             .on_press(move |s: &mut Workspace| {
-                if !super::popup::inspect_local(live_mut(s), i) {
+                if !super::inspection::inspect_local(live_mut(s), i) {
                     begin(s, HandoffSource::Recent(i));
                 }
             }),

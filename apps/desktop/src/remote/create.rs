@@ -4,7 +4,7 @@ use crate::{
     panels::Screen,
     ui,
 };
-use caelum_core::remote::{Connection, Picker};
+use caelum_core::remote::Connection;
 use rune::{El, FileDialogOptions, ScrollSpec, Tx, col};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
@@ -12,6 +12,7 @@ use rune_kit::{ButtonVariant, Kit, ScrollBar};
 pub(super) struct Folders {
     generation: u64,
     error: Option<String>,
+    source_after_connect: Option<String>,
 }
 
 impl Folders {
@@ -19,6 +20,7 @@ impl Folders {
     fn reset(&mut self) -> u64 {
         self.generation += 1;
         self.error = None;
+        self.source_after_connect = None;
         self.generation
     }
 }
@@ -32,21 +34,38 @@ pub(crate) fn button(k: &Kit) -> El {
         .key("open-create-vm")
 }
 
-fn open(s: &mut Workspace) {
+pub(crate) fn open(s: &mut Workspace) {
     let l = live_mut(s);
     l.app.dismiss_vm_handoff();
     l.remote.form = super::picker::Form::for_entry(l);
-    l.panels.set_overlay(Some(Screen::CreateVm));
+    super::Setup::Create.open(l);
     l.remote.folders.reset();
     l.app.remote.picker = None;
     if l.app.remote.inventory.is_some() {
         if let Some(path) = super::checkout::launch_source(l) {
             l.app.remote_picker(path.to_owned());
         }
-    } else if matches!(l.app.remote.connection, Connection::Idle) {
-        // A saved credential can be used even before Settings has been visited.
-        l.app.list_machines();
+    } else {
+        l.remote.folders.source_after_connect =
+            super::checkout::launch_source(l).map(str::to_owned);
+        if matches!(l.app.remote.connection, Connection::Idle) {
+            // A saved credential can be used even before Settings has been visited.
+            l.app.list_machines();
+        }
     }
+}
+
+pub(super) fn connected(l: &mut crate::live::Live) -> bool {
+    if l.panels.overlay() == Some(Screen::VmSetup)
+        && l.remote.setup == super::Setup::Create
+        && l.app.remote.inventory.is_some()
+        && l.app.remote.picker.is_none()
+        && let Some(path) = l.remote.folders.source_after_connect.take()
+    {
+        l.app.remote_picker(path);
+        return true;
+    }
+    false
 }
 
 pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
@@ -71,26 +90,6 @@ pub(super) fn change_button(k: &Kit) -> El {
         })
         .build(k)
         .key("change-vm-project")
-}
-
-pub(crate) fn height(s: &Workspace) -> f32 {
-    let l = live(s);
-    if l.app.remote.inventory.is_none() {
-        return 236.0;
-    }
-    match &l.app.remote.picker {
-        None => 310.0,
-        Some(Picker::Ready(source)) => {
-            super::picker::existing_height(s, source).unwrap_or_else(|| {
-                if rune::memo::window_layout("shell").is_some_and(|r| r[2] < 520.) {
-                    456.0
-                } else {
-                    392.0
-                }
-            })
-        }
-        _ => 196.0,
-    }
 }
 
 fn projects(s: &Workspace, k: &Kit) -> El {
@@ -166,7 +165,8 @@ fn browse(s: &mut Workspace, tx: &mut Tx) {
         move |s: &mut Workspace, result, _| {
             let l = live_mut(s);
             if l.remote.folders.generation != generation
-                || l.panels.overlay() != Some(Screen::CreateVm)
+                || l.panels.overlay() != Some(Screen::VmSetup)
+                || l.remote.setup != super::Setup::Create
                 || l.app.remote.picker.is_some()
             {
                 return;

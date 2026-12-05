@@ -7,36 +7,14 @@ use std::{
     rc::Rc,
 };
 
-pub(crate) fn group(
-    s: &Workspace,
-    k: &Kit,
-    project: &str,
-    query: &str,
-    matches_project: bool,
-) -> Option<El> {
-    let app = &live(s).app;
-    let ids: Vec<_> = app
-        .remote
-        .saved
-        .checkouts
-        .iter()
-        .filter_map(|(id, c)| {
-            let Phase::Ready { machine, branch } = &c.phase else {
-                return None;
-            };
-            (app.group_path(&c.source.project) == project
-                && (matches_project
-                    || format!("{} {branch} {}", machine.name, c.source.repository)
-                        .to_lowercase()
-                        .contains(query)))
-            .then(|| id.clone())
-        })
-        .collect();
+pub(crate) fn group(k: &Kit, project: &str, ids: Vec<String>, focused: Option<&str>) -> Option<El> {
+    let focused = focused.map(str::to_owned);
     if ids.is_empty() {
         return None;
     }
     let mut version = DefaultHasher::new();
     ids.hash(&mut version);
+    focused.hash(&mut version);
     let ids = Rc::new(ids);
     let keys = Rc::clone(&ids);
     let kit = k.clone();
@@ -51,10 +29,16 @@ pub(crate) fn group(
             move |s: &Workspace, i| {
                 let app = &live(s).app;
                 let id = &ids[i];
-                let Some(Phase::Ready { machine, branch }) =
-                    app.remote.saved.checkouts.get(id).map(|c| &c.phase)
-                else {
+                let Some(checkout) = app.remote.saved.checkouts.get(id) else {
                     return col();
+                };
+                let Phase::Ready { machine, branch } = &checkout.phase else {
+                    return col();
+                };
+                let provider = if checkout.opencode_runner {
+                    "OpenCode"
+                } else {
+                    "Codex"
                 };
                 let ready = !matches!(
                     app.remote.jobs.get(id),
@@ -67,14 +51,24 @@ pub(crate) fn group(
                     .center_y()
                     .gap(4.)
                     .child(
-                        ui::choice(&machine.name, &format!("Codex · {branch}"), false, &kit)
-                            .grow(1.)
-                            .min_w(0.)
-                            .disabled(!ready)
-                            .focusable(ready)
-                            .label(format!("New Codex session on VM {}", machine.name))
-                            .on_press(move |s: &mut Workspace| super::new_session(s, &owner))
-                            .key(format!("launch-vm-{id}")),
+                        ui::choice(
+                            &machine.name,
+                            &format!("{provider} · {branch}"),
+                            false,
+                            &kit,
+                        )
+                        .fill(if focused.as_ref() == Some(id) {
+                            kit.c.hover
+                        } else {
+                            rune::Color::TRANSPARENT
+                        })
+                        .grow(1.)
+                        .min_w(0.)
+                        .disabled(!ready)
+                        .focusable(ready)
+                        .label(format!("New {provider} session on VM {}", machine.name))
+                        .on_press(move |s: &mut Workspace| super::new_session(s, &owner))
+                        .key(format!("launch-vm-{id}")),
                     )
                     .child(
                         ui::Button::new("Pi")

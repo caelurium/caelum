@@ -32,6 +32,36 @@ fn replies(rt: &mut Runtime<Workspace>) -> Vec<(u64, Command)> {
 }
 
 #[test]
+fn keyboard_answers_go_to_the_question_shown_in_the_secondary_composer() {
+    let mut rt = live_runtime_size((1440., 960.));
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        l.app.sessions[0].remote_id = Some("primary".into());
+        l.app.sessions[1].remote_id = Some("secondary".into());
+        crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical);
+    });
+    questions(
+        &mut rt,
+        vec![
+            prompt("codex", "primary", "first"),
+            prompt("opencode", "secondary", "second"),
+        ],
+    );
+    fill(&mut rt, "question-input-second-answer", "Secondary answer");
+    key(
+        &mut rt,
+        Key::Enter,
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        matches!(replies(&mut rt).as_slice(), [(_, Command::Answer(p, Some(answer)))] if p.session_id == "secondary" && answer["answer"] == "Secondary answer")
+    );
+}
+
+#[test]
 fn question_dock_restores_the_exact_draft_after_a_failed_answer_and_retry() {
     let mut rt = live_runtime();
     let original = "Keep café ☁️ and its selection.\n".repeat(60);
@@ -513,4 +543,10 @@ fn codex_side_questions_and_stats_provider_filters_dispatch_expected_commands() 
             .iter()
             .any(|(_, c)| matches!(c, Command::Task(Task::Stats { filter, .. }) if filter.provider == Some(StatsProvider::Boat)))
     );
+    assert!(rt.state.live.as_ref().unwrap().panels.modal().is_none());
+    key(&mut rt, Key::Escape, Mods::default());
+    let l = rt.state.live.as_ref().unwrap();
+    assert_eq!(l.panels.overlay(), None);
+    assert_eq!(l.commands.stats_provider, Some(StatsProvider::Boat));
+    assert_eq!(l.drafts[0].text, "Main Codex draft");
 }

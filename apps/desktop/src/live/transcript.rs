@@ -48,7 +48,6 @@ pub fn transcript(s: &Workspace, k: &Kit, reduced: bool, padding: f32, layers: &
             )
             .grow(1.0);
     };
-    crate::panels::turn_latency_popover(s, k, layers);
     transcript_for(s, k, index, reduced, padding, false)
 }
 
@@ -96,9 +95,9 @@ pub fn transcript_for(
     let count = visible.len();
     let keys = visible.clone();
     let rows = visible.clone();
-    let reading = (!split).then(|| live.reading[index].position.clone());
+    let reading = live.reading[index].position.clone();
     let kit = k.clone();
-    let mut container = col()
+    let container = col()
         .key(format!("{prefix}-transcript-{index}"))
         .role("region")
         .label(if split {
@@ -110,10 +109,8 @@ pub fn transcript_for(
         .grow(1.0)
         .min_h(0.0)
         .items_center()
-        .scroll(ScrollSpec { stick_bottom: true });
-    if let Some(reading) = reading {
-        container = container.on_scroll_offset(move |position| reading.set(position));
-    }
+        .scroll(ScrollSpec { stick_bottom: true })
+        .on_scroll_offset(move |position| reading.set(position));
     let container = container.child(
         col()
             .key(format!("{prefix}-rows-{index}"))
@@ -155,9 +152,6 @@ pub fn transcript_for(
             )
             .virtual_rows_version(version.finish())
             .on_visible_rows(move |s: &mut Workspace, range| {
-                if split {
-                    return false;
-                }
                 let positions: Vec<_> = range
                     .filter_map(|row| {
                         row.checked_sub(1)
@@ -167,24 +161,29 @@ pub fn transcript_for(
                     .collect();
                 let l = s.live.as_mut().unwrap();
                 let entries = &l.app.sessions[index].conversation.entries;
-                let next: HashSet<_> = positions
-                    .iter()
-                    .filter_map(|i| {
-                        entries
-                            .get(*i)
-                            .map(|e| (index, l.app.sessions[index].transcript_id(e).into_owned()))
-                    })
-                    .collect();
-                l.visible_entries = next;
-                if let Some(first) = positions.first().filter(|i| **i < entries.len()) {
-                    l.current_prompt = entries[..=*first]
-                        .iter()
-                        .rev()
-                        .find(|e| {
+                let current = positions
+                    .first()
+                    .and_then(|i| entries.get(..=*i))
+                    .and_then(|loaded| {
+                        loaded.iter().rev().find(|e| {
                             e.kind() == EntryKind::User
                                 && caelum_core::application::presentation::entry_visible(e)
                         })
-                        .map(|e| e.id.clone());
+                    })
+                    .map(|e| l.app.sessions[index].transcript_id(e).into_owned());
+                if split {
+                    l.secondary_prompt = current.map(|id| (index, id));
+                } else {
+                    let next: HashSet<_> = positions
+                        .iter()
+                        .filter_map(|i| {
+                            entries.get(*i).map(|e| {
+                                (index, l.app.sessions[index].transcript_id(e).into_owned())
+                            })
+                        })
+                        .collect();
+                    l.visible_entries = next;
+                    l.current_prompt = current;
                 }
 
                 let requested = crate::media::request(s, index, &positions);
@@ -326,7 +325,8 @@ pub(super) fn timeline_row(
                 }
                 let mut attachments = col().w_full().gap(6.0);
                 let has_files = !files.is_empty() || !entry.media.is_empty();
-                for file in files {
+                for (i, file) in files.into_iter().enumerate() {
+                    let key = format!("{prefix}-attachment-{index}-{row_id}-{i}");
                     if file.kind == caelum_core::application::AttachmentKind::Image {
                         attachments = attachments.child(crate::media::thumbnail(
                             s,
@@ -336,10 +336,10 @@ pub(super) fn timeline_row(
                                 name: file.path,
                                 source: file.content,
                             },
+                            key,
                         ));
                         continue;
                     }
-                    let path = file.path.clone();
                     attachments = attachments.child(
                         k.interactive(
                             row()
@@ -355,7 +355,7 @@ pub(super) fn timeline_row(
                                     text(format!(
                                         "{}{}",
                                         file.label(),
-                                        if file.truncated { " · truncated" } else { "" }
+                                        if file.truncated { " · Partial" } else { "" }
                                     ))
                                     .font(k.ty.small)
                                     .color(k.c.text_muted)
@@ -364,20 +364,27 @@ pub(super) fn timeline_row(
                                 ),
                         )
                         .role("button")
+                        .key(key.clone())
                         .label(file.label())
                         .focusable(true)
                         .focus_ring(1.0, 0.0, k.c.border_focus)
-                        .on_press_tx(move |s: &mut Workspace, tx| {
-                            crate::panels::open_link(s, index, &path, tx)
+                        .on_press(move |s: &mut Workspace| {
+                            crate::composer::open_snapshot(
+                                crate::live::live_mut(s),
+                                index,
+                                file.clone(),
+                                key.clone(),
+                            );
                         }),
                     );
                 }
-                for media in &entry.media {
+                for (i, media) in entry.media.iter().enumerate() {
                     attachments = attachments.child(crate::media::thumbnail(
                         s,
                         k,
                         &session.scope.project,
                         media,
+                        format!("{prefix}-image-{index}-{row_id}-{i}"),
                     ));
                 }
                 if has_files {
@@ -513,11 +520,11 @@ pub(super) fn timeline_row(
                         (None, None) => None,
                     };
                     if let Some(details) = details {
-                        item = item.child(crate::panels::turn_latency_trigger(
+                        item = item.child(crate::panels::turn_latency(
                             s,
                             k,
                             index,
-                            &entry.id,
+                            start,
                             &row_id,
                             &details,
                             duration.is_some(),
@@ -552,12 +559,19 @@ pub(super) fn timeline_row(
                 );
             }
         }
-        for media in entry
+        for (i, media) in entry
             .media
             .iter()
             .filter(|_| entry.kind() != EntryKind::User)
+            .enumerate()
         {
-            item = item.child(crate::media::thumbnail(s, k, &session.scope.project, media));
+            item = item.child(crate::media::thumbnail(
+                s,
+                k,
+                &session.scope.project,
+                media,
+                format!("{prefix}-image-{index}-{row_id}-{i}"),
+            ));
         }
         return content.child(crate::context::message(
             item,

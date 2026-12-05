@@ -86,7 +86,7 @@ impl Live {
                         && mark.owner()
                             == caelum_core::diagnostics::session_owner(&self.app.sessions[i])
                 }) && self.panels.screen == crate::panels::Screen::Conversation
-                    && self.panels.overlay().is_none()
+                    && !self.base_obscured()
             });
             let before = (!changed).then(|| self.background_delta(&event)).flatten();
             self.apply(event);
@@ -160,16 +160,19 @@ impl Live {
                 && s.remote_id.as_deref() == Some(id)
         });
         let (index, session) = owners.next()?;
-        if (self.app.selected == Some(index)
-            && self.panels.screen != Screen::Home
-            && self.panels.screen != Screen::Overview)
+        if (self.split.is_visible(self.window_width.get())
+            && !self.base_obscured()
+            && self.split.visible_secondary() == Some(&crate::split::SecondaryPane::Session(index)))
+            || (self.app.selected == Some(index)
+                && self.panels.screen != Screen::Home
+                && self.panels.screen != Screen::Overview)
             || owners.next().is_some()
         {
             return None;
         }
         let peek = provider == Provider::OpenCode
             && self.panels.screen == crate::panels::Screen::Conversation
-            && self.panels.overlay().is_none()
+            && !self.base_obscured()
             && !self.expanded.is_disjoint(&self.visible_entries)
             && self.app.selected.is_some_and(|i| {
                 let parent = &self.app.sessions[i];
@@ -191,7 +194,9 @@ impl Live {
             && crate::questions::active(self, index).is_none();
         let preview = if self.overview.shows_turn(index) {
             Preview::Overview(self.app.turn_preview(session))
-        } else if peek {
+        } else if peek
+            || (self.panels.overlay() == Some(Screen::Subagents) && self.subagents.peeking(index))
+        {
             Preview::Child(peek_text(session))
         } else {
             Preview::Hidden
@@ -200,7 +205,7 @@ impl Live {
     }
 
     pub(crate) fn stream_snapshot(&self) -> StreamSnapshot {
-        let overlay = self.panels.overlay().is_some();
+        let overlay = self.base_obscured();
         let mut sessions = Vec::with_capacity(2);
         if self.panels.screen == Screen::Conversation && !overlay {
             let mut push = |index: usize| {
@@ -244,7 +249,7 @@ impl Live {
     pub(crate) fn stream_progressed(&self, before: &StreamSnapshot, history_loaded: bool) -> bool {
         if history_loaded
             || before.overlay
-            || self.panels.overlay().is_some()
+            || self.base_obscured()
             || before.screen != self.panels.screen
             || self.last_screen != self.panels.screen
         {

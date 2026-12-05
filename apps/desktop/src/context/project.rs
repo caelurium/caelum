@@ -116,7 +116,7 @@ pub(crate) fn project(el: El, project: String) -> El {
                 l.new_session();
             }
             "worktree" => {
-                let provider = live(s).app.preferences.default_provider;
+                let provider = crate::worktree::provider(live(s), &project);
                 crate::worktree::open(s, project.clone(), provider);
             }
             _ => {}

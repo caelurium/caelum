@@ -1,6 +1,36 @@
 use super::*;
 use caelum_core::application::{Command, Event, Provider, Reply, Scope};
 
+#[test]
+fn import_file_picker_belongs_to_the_settings_visit_that_opened_it() {
+    use crate::{live::live_mut, panels};
+    use caelum_core::application::Task;
+
+    for reopen in [false, true] {
+        let mut rt = design_runtime("about", (800., 620.));
+        reveal(&mut rt, "import-settings");
+        click(&mut rt, "import-settings");
+        if reopen {
+            rt.update(|s, tx| {
+                panels::back(s, tx);
+                panels::show(s, panels::Screen::Settings);
+            });
+        }
+        rt.resolve_file_dialog(Some("/fixture/settings.json".into()))
+            .unwrap();
+        advance(&mut rt, 0.1);
+        assert_eq!(
+            live_mut(&mut rt.state)
+                .app
+                .commands()
+                .iter()
+                .any(|(_, cmd)| matches!(cmd,
+                Command::Task(Task::ImportSettings { path }) if path == "/fixture/settings.json")),
+            !reopen
+        );
+    }
+}
+
 fn settings_choices_request(rt: &mut Runtime<Workspace>, expected: &Scope) -> u64 {
     let app = &mut crate::live::live_mut(&mut rt.state).app;
     let mut requests = Vec::new();
@@ -139,9 +169,9 @@ fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() 
 fn settings_pages_keep_controls_visible_and_reset_scrolling_on_navigation() {
     for size in [(704.0, 620.0), (800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("vercel-settings", size);
-        let dialog = element(&rt, "workspace-dialog");
-        assert!(dialog.rect[2] <= 740.0 && dialog.rect[2] <= size.0 - 24.0);
-        assert!(dialog.rect[3] <= size.1);
+        assert!(rt.find("workspace-dialog").is_none());
+        let surface = element(&rt, "settings-page");
+        assert!(surface.rect[2] <= size.0 && surface.rect[3] <= size.1);
         if size.1 == 1000.0 {
             let last = element(&rt, "peaceful-mode-switch");
             assert!((last.visible[3] - last.rect[3]).abs() < 1.0, "{last:?}");
@@ -158,9 +188,6 @@ fn settings_pages_keep_controls_visible_and_reset_scrolling_on_navigation() {
         ] {
             click(&mut rt, &format!("settings-{page}"));
             advance(&mut rt, 0.3);
-            if page == "worktrees" {
-                assert!(element(&rt, "workspace-dialog").rect[3] < dialog.rect[3]);
-            }
             for control in rt
                 .elements()
                 .into_iter()
@@ -208,7 +235,7 @@ fn settings_pages_keep_controls_visible_and_reset_scrolling_on_navigation() {
                 .insert(scope, "Provider connection needs attention.\n".repeat(80));
         });
         advance(&mut rt, 0.3);
-        assert!(element(&rt, "workspace-dialog").rect[3] <= size.1);
+        assert!(element(&rt, "settings-page").rect[3] <= size.1);
         assert!(
             rt.elements()
                 .iter()
@@ -224,16 +251,8 @@ fn settings_pages_keep_controls_visible_and_reset_scrolling_on_navigation() {
         click(&mut rt, "settings-appearance");
         click(&mut rt, "settings-providers");
         advance(&mut rt, 0.4);
-        let heading = rt
-            .elements()
-            .into_iter()
-            .find(|e| {
-                !e.exiting
-                    && e.path.contains("settings-scroll")
-                    && e.text.as_deref() == Some("Providers")
-            })
-            .unwrap();
-        assert!(heading.scrolled[1].abs() < 1.0 && heading.visible[3] > 0.0);
+        let control = element(&rt, "settings-model-trigger");
+        assert!(control.scrolled[1].abs() < 1.0);
     }
 }
 

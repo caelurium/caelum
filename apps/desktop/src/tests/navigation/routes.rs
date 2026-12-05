@@ -1,0 +1,103 @@
+use super::*;
+use crate::{
+    live::{live, live_mut},
+    panels::{self, Screen},
+    split::{ActivePane, SplitOrientation},
+};
+
+#[test]
+fn page_back_keeps_its_home_vm_or_review_origin() {
+    for (scene, base) in [
+        ("home", Screen::Home),
+        ("remote-working", Screen::Remote),
+        ("review", Screen::Review),
+    ] {
+        let mut rt = design_runtime(scene, (800., 620.));
+        if base == Screen::Remote {
+            rt.update(|s, _| crate::remote::scene(s, scene));
+        }
+        let l = live(&rt.state);
+        assert_eq!(l.panels.screen, base);
+        let selected = l.app.selected;
+        let remote = l.app.remote.saved.selected.clone();
+        let review = l.panels.review.clone();
+        rt.update(|s, _| panels::open_page(live_mut(s), Screen::Settings));
+        advance(&mut rt, 0.3);
+        click(&mut rt, "workspace-back");
+        let l = live(&rt.state);
+        assert!(l.panels.route_id().is_none());
+        assert_eq!((l.panels.screen, l.app.selected), (base, selected));
+        assert_eq!(l.app.remote.saved.selected, remote);
+        assert_eq!(l.panels.review, review);
+    }
+}
+
+#[test]
+fn temporary_reader_keeps_draft_and_open_or_closed_inspector_across_resize() {
+    for previous in [None, Some(Screen::Files), Some(Screen::Changes)] {
+        let mut rt = design_runtime("shells", (1280., 900.));
+        if let Some(previous) = previous {
+            rt.update(|s, _| panels::show(s, previous));
+        }
+        rt.update(|s, _| {
+            let l = live_mut(s);
+            l.drafts[0].replace_text("Continue drafting");
+            l.drafts[0].set_selection(2, 7);
+        });
+        click(&mut rt, "view-shell-output");
+        let initial = live(&rt.state).panels.route_id();
+        assert!(initial.is_some());
+        assert_eq!(element(&rt, "workspace-route").role, "region");
+        assert!(!live(&rt.state).app.conversation_hidden);
+        assert!(rt.find("live-draft-0").is_some());
+        rt.set_viewport((800., 620.), 1.);
+        advance(&mut rt, 0.4);
+        assert_eq!(initial, live(&rt.state).panels.route_id());
+        assert!(live(&rt.state).app.conversation_hidden);
+        assert!(rt.find("live-draft-0").is_none());
+        assert_eq!(
+            element(&rt, "workspace-back").label.as_deref(),
+            Some("Back")
+        );
+        rt.update(|s, _| crate::shells::open(s, 0, "shell_fixture".into()));
+        advance(&mut rt, 0.3);
+        click(&mut rt, "workspace-back");
+        assert!(live(&rt.state).panels.route_id().is_none());
+        assert_eq!(rt.state.inspector.is_open(), previous.is_some());
+        if let Some(previous) = previous {
+            assert_eq!(live(&rt.state).panels.inspector, previous);
+        }
+        if previous == Some(Screen::Changes) {
+            assert!(rt.find("changes-diff").is_some());
+        }
+        let editor = &live(&rt.state).drafts[0];
+        assert_eq!(editor.text, "Continue drafting");
+        assert_eq!((editor.anchor, editor.focus), (2, 7));
+    }
+}
+
+#[test]
+fn a_page_can_return_to_a_split_owned_detail_and_a_picker_closes_first() {
+    let mut rt = design_runtime("shells", (1280., 900.));
+    rt.update(|s, _| crate::split::open_session(s, 1, SplitOrientation::Horizontal));
+    advance(&mut rt, 0.3);
+    fill(&mut rt, "live-draft-1", "Secondary draft");
+    rt.update(|s, _| crate::shells::open(s, 0, "shell_fixture".into()));
+    advance(&mut rt, 0.2);
+    let reader = live(&rt.state).panels.route_id();
+    assert!(element(&rt, "split-secondary-pane").visible[2] > 0.);
+    rt.update(|s, _| panels::open_page(live_mut(s), Screen::Settings));
+    advance(&mut rt, 0.2);
+    assert!(rt.find("live-draft-1").is_none());
+    rt.update(|s, _| crate::palette::open(s));
+    key(&mut rt, Key::Escape, Mods::default());
+    assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::Settings));
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    assert_eq!(live(&rt.state).panels.route_id(), reader);
+    click(&mut rt, "workspace-back");
+    let l = live(&rt.state);
+    assert_eq!(l.split.active, ActivePane::Secondary);
+    assert_eq!(l.drafts[1].text, "Secondary draft");
+    assert!(element(&rt, "live-draft-1").focused);
+}

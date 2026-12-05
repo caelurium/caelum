@@ -34,6 +34,8 @@ pub struct TurnCheckpoint {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckpointDiff {
+    #[serde(default)]
+    pub working_tree: String,
     pub paths: Vec<String>,
     pub diff: String,
     pub truncated: bool,
@@ -132,6 +134,7 @@ pub fn diff_since(project: &str, tree_oid: &str) -> Result<CheckpointDiff, Strin
     }
     let (diff, truncated) = truncate_utf8(&patch.stdout, DIFF_LIMIT);
     Ok(CheckpointDiff {
+        working_tree: current,
         paths,
         diff,
         truncated,
@@ -141,10 +144,21 @@ pub fn diff_since(project: &str, tree_oid: &str) -> Result<CheckpointDiff, Strin
 /// Restores working-tree files to match `tree_oid` without modifying the real Git index or HEAD.
 /// Files added since the checkpoint are removed; modified or deleted files are restored.
 pub fn restore(project: &str, tree_oid: &str) -> Result<Vec<String>, String> {
+    restore_reviewed(project, tree_oid, None)
+}
+
+pub(crate) fn restore_reviewed(
+    project: &str,
+    tree_oid: &str,
+    expected: Option<&str>,
+) -> Result<Vec<String>, String> {
     validate_oid(tree_oid)?;
     let root = require_repo_root(Path::new(project))?;
     verify_tree(&root, tree_oid)?;
     let current = write_working_tree(&root)?;
+    if expected.is_some_and(|tree| tree != current) {
+        return Err("The checkout changed after the diff was computed. Refresh the diff before restoring files.".into());
+    }
     if current == tree_oid {
         return Ok(Vec::new());
     }
@@ -171,11 +185,22 @@ pub fn restore(project: &str, tree_oid: &str) -> Result<Vec<String>, String> {
         let Some(path_bytes) = tokens.next() else {
             break;
         };
-        let path = String::from_utf8_lossy(path_bytes).into_owned();
+        let path = std::str::from_utf8(path_bytes)
+            .map_err(|_| "Cannot restore a path that cannot be displayed as UTF-8".to_owned())?
+            .to_owned();
         if !safe_relative(&path) {
-            continue;
+            return Err("Cannot restore an invalid checkpoint path".into());
         }
         if code.starts_with(b"A") {
+            if root
+                .join(&path)
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir())
+            {
+                return Err(format!(
+                    "Cannot restore {path}: the checkout contains a nested directory at this path."
+                ));
+            }
             added.push(path);
         } else {
             to_restore.push(path);
@@ -184,9 +209,7 @@ pub fn restore(project: &str, tree_oid: &str) -> Result<Vec<String>, String> {
 
     for rel in &added {
         let target = root.join(rel);
-        if target.is_dir() {
-            let _ = fs::remove_dir_all(&target);
-        } else if target.exists() || target.symlink_metadata().is_ok() {
+        if target.symlink_metadata().is_ok() {
             fs::remove_file(&target)
                 .map_err(|e| format!("Failed to remove added file {rel}: {e}"))?;
         }
@@ -204,6 +227,7 @@ pub fn restore(project: &str, tree_oid: &str) -> Result<Vec<String>, String> {
 
     if !to_restore.is_empty() {
         let mut args: Vec<String> = vec![
+            "--literal-pathspecs".into(),
             "restore".into(),
             format!("--source={tree_oid}"),
             "--worktree".into(),

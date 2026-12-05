@@ -21,6 +21,7 @@ pub(super) struct Panel {
 
 pub(crate) fn open(s: &mut Workspace) {
     let l = live_mut(s);
+    l.panels.clear_routes();
     if let Some(id) = l.app.remote.saved.selected.clone() {
         l.app.review_remote(&id);
     }
