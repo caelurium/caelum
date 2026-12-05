@@ -245,10 +245,10 @@ pub(crate) const SCENES: &[Scene] = &[
         history(s, caelum_core::application::HistoryAction::Rewind)
     }),
     ("rename-session", |s| {
-        history(s, caelum_core::application::HistoryAction::Fork);
-        if let Some(index) = s.live.as_ref().and_then(|l| l.app.selected) {
-            crate::commands::rename(s, index);
-        }
+        let l = crate::live::live_mut(s);
+        let index = l.app.selected.unwrap();
+        l.app.sessions[index].remote_id = Some("preview-title".into());
+        crate::commands::rename::heading(s, index, &mut rune::Tx::default());
     }),
     ("timeline", |s| scene(s, "timeline")),
     ("usage", |s| scene(s, "usage")),

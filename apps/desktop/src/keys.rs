@@ -34,6 +34,9 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.live.is_some() && live::live(s).panels.modal().is_some() {
         return runner::on_key(s, ev, tx) || panels::on_key(s, ev, tx);
     }
+    if s.live.is_some() && tx.focus_within("rename-title") {
+        return commands::rename::key(s, ev, tx);
+    }
     if s.live.is_some() && commands::sessions::key(s, ev, tx) {
         return true;
     }

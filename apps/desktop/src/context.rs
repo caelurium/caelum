@@ -583,7 +583,7 @@ pub fn pull_request(el: El, project: String, url: String) -> El {
     })
 }
 
-pub fn session(el: El, index: usize) -> El {
+pub fn session(el: El, index: usize, place: crate::commands::rename::Place) -> El {
     el.on_secondary_press(move |s: &mut Workspace, at, _| {
         let session = &live(s).app.sessions[index];
         let archived = session.archived();
@@ -653,7 +653,7 @@ pub fn session(el: El, index: usize) -> El {
                 }
                 "copy" => tx.copy(title.clone()),
                 "rename" if live(s).app.sessions[index].key() == owner => {
-                    crate::commands::rename(s, index);
+                    crate::commands::rename::from_row(s, index, place, tx);
                 }
                 "export-md" | "export-json" if live(s).app.sessions[index].key() == owner => {
                     use caelum_core::application::ExportFormat;

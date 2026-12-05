@@ -162,7 +162,11 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
                     (!split).then(|| icon(&glyphs::CHEVRON_DOWN, 11.0).color(k.c.icon_muted)),
                 ),
         );
-    let title = if split {
+    let title = if let Some(editor) =
+        crate::commands::rename::view(s, index, crate::commands::rename::Place::Heading, k)
+    {
+        editor
+    } else if split {
         title_body.key(format!("split-heading-{index}"))
     } else {
         k.interactive(title_body)

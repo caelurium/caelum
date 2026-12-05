@@ -3,6 +3,7 @@ mod checkpoints;
 mod controls;
 mod dispatch;
 mod fork;
+pub(crate) mod rename;
 pub(crate) mod sessions;
 mod timeline;
 mod usage;
@@ -13,7 +14,7 @@ pub(crate) use usage::{
 
 pub(crate) use checkpoints::open as open_checkpoints;
 pub(crate) use checkpoints::view as checkpoints_view;
-pub(crate) use controls::{export, history, rename};
+pub(crate) use controls::{export, history};
 pub use dispatch::dispatch;
 pub use fork::fork_key;
 pub(crate) use fork::header as history_header;
@@ -35,7 +36,8 @@ use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_inp
 use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 
 pub struct State {
-    rename: Option<controls::RenameForm>,
+    rename: Option<rename::Form>,
+    rename_title: TextEdit,
     fork_selected: Option<caelum_core::application::ForkBoundary>,
     pub owner: Option<usize>,
     pub stats_search: TextEdit,
@@ -59,6 +61,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             rename: None,
+            rename_title: TextEdit::default(),
             fork_selected: None,
             owner: None,
             stats_search: TextEdit::new(""),
@@ -281,7 +284,6 @@ pub fn view(s: &Workspace, k: &Kit, screen: Screen, layers: &mut Vec<El>) -> El 
         return col();
     };
     match screen {
-        Screen::Rename => controls::rename_view(s, k),
         Screen::Fork => fork::view(s, k),
         Screen::Timeline => timeline(s, k, index),
         _ => col(),

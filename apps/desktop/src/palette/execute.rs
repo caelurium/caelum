@@ -88,8 +88,8 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
             }
         }
         Action::Rename => {
-            if let Some(index) = live(s).app.selected {
-                crate::commands::rename(s, index);
+            if let Some(index) = crate::split::composer_target(live(s)) {
+                crate::commands::rename::heading(s, index, tx);
             }
         }
         Action::SideQuestion => {

@@ -87,7 +87,6 @@ pub enum Screen {
     Settings,
     Session,
     Fork,
-    Rename,
     Timeline,
     Checkpoints,
     Usage,
@@ -609,7 +608,6 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         | Screen::Worktrees
         | Screen::Session
         | Screen::Fork
-        | Screen::Rename
         | Screen::Timeline => live.panels.set_overlay(Some(screen)),
         _ => live.panels.screen = screen,
     }
