@@ -345,7 +345,10 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>, rule: run
         .truncate()
         .grow(1.0);
     let header = row().w_full().h(42.).center_y().px(10.).gap(8.);
-    col()
+    // Vercel docks routes flush on the shell like Files/Changes. Caelum and the
+    // other families keep the raised layer that separates a temporary reader.
+    let vercel = l.app.preferences.theme_family == "vercel";
+    let mut view = col()
         .key("workspace-route")
         .role("region")
         .label(title)
@@ -353,12 +356,22 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>, rule: run
         .h_full()
         .min_w(0.)
         .min_h(0.)
-        .fill(if page { k.c.page } else { k.c.layer_01 })
+        .fill(if page {
+            k.c.page
+        } else if vercel {
+            super::inspector_surface(k)
+        } else {
+            k.c.layer_01
+        })
         .child(if page {
             header.child(button).child(heading)
         } else {
             header.child(heading).child(button)
         })
         .child(ui::divider(k).key("workspace-route-rule").fill(rule))
-        .child(col().w_full().grow(1.).min_h(0.).padding(12.).child(body))
+        .child(col().w_full().grow(1.).min_h(0.).padding(12.).child(body));
+    if !page && vercel {
+        view = view.border(1.0, rule);
+    }
+    view
 }
