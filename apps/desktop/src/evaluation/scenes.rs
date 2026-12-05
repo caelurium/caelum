@@ -458,13 +458,9 @@ pub(super) fn activity(l: &mut crate::live::Live, name: &str) {
     }
 }
 
-pub(super) fn command_overlay(l: &mut crate::live::Live, name: &str) {
+pub(super) fn command_overlay(l: &mut crate::live::Live) {
     l.commands.owner = Some(0);
-    l.panels.set_overlay(Some(match name {
-        "timeline" | "timeline-empty" => crate::panels::Screen::Timeline,
-        "usage" | "usage-loading" => crate::panels::Screen::Usage,
-        _ => crate::panels::Screen::Stats,
-    }));
+    l.panels.set_overlay(Some(crate::panels::Screen::Timeline));
 }
 
 pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
@@ -548,6 +544,35 @@ pub(super) fn composer_queue(session: &mut caelum_core::application::Session, na
             session.queue_paused = true;
             session.error = Some("The provider is unavailable. Resume when it reconnects.".into());
         }
+    }
+}
+
+pub(super) fn apply_stats(l: &mut crate::live::Live, project: &str, name: &str) {
+    use serde_json::json;
+    let tokens = json!({"input":420000,"output":120000,"reasoning":80000,"cache":{"read":920000,"write":12000}});
+    l.app.services.checkouts.get_mut(project).unwrap().stats = Some(serde_json::from_value(json!({
+        "range":{"from":0,"to":1800000000000_u64},"sessions":24,"subagents":8,"prompts":126,"steps":372,
+        "tokens":tokens,
+        "cost":14.28,"durationMs":7382000,"activeDays":12,"streak":4,
+        "activity":(1..=30).map(|i| json!({"date":format!("2026-10-{i:02}"),"steps":if i%6==0 {0} else {(i*17)%35+2}})).collect::<Vec<_>>(),
+        "models":[{"model":{"providerID":"openai","id":"gpt-5.3-codex"},"steps":242,"tokens":tokens,"cost":10.14},
+            {"model":{"providerID":"anthropic","id":"claude-sonnet-4-6"},"steps":130,"tokens":tokens,"cost":4.14}]
+    })).unwrap());
+    let checkout = l.app.services.checkouts.get_mut(project).unwrap();
+    checkout.stats_projects = vec![
+        caelum_protocol::OpenCodeStatsProject {
+            id: project.into(),
+            name: Some("Caelum".into()),
+            canonical: project.into(),
+        },
+        caelum_protocol::OpenCodeStatsProject {
+            id: "/projects/website".into(),
+            name: Some("Website".into()),
+            canonical: "/projects/website".into(),
+        },
+    ];
+    if name == "stats-empty" {
+        *checkout.stats.as_mut().unwrap() = caelum_protocol::OpenCodeStats::default();
     }
 }
 

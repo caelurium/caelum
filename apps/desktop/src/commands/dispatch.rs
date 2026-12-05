@@ -4,11 +4,11 @@ use crate::{
     live::{live, live_mut},
     panels::{self, Screen},
 };
-use caelum_core::application::{Task, commands::LocalCommand};
+use caelum_core::application::commands::LocalCommand;
 use rune::{TextEdit, Tx};
 
 pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
-    let Some(index) = live(s).app.selected else {
+    let Some(index) = crate::split::composer_target(live(s)) else {
         return false;
     };
     if !live(s).app.sessions[index].scope.provider_available() {
@@ -36,8 +36,14 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
         return true;
     }
     l.app.sessions[index].error = None;
-    l.drafts[index].clear();
-    l.app.sessions[index].draft.clear();
+    if matches!(command, LocalCommand::Usage | LocalCommand::Stats) {
+        let draft = l.commands.previous_drafts[index].clone();
+        l.drafts[index].replace_text(&draft);
+        l.app.sessions[index].draft = draft;
+    } else {
+        l.drafts[index].clear();
+        l.app.sessions[index].draft.clear();
+    }
     l.commands.owner = Some(index);
     l.commands.search.clear();
     match command {
@@ -69,15 +75,7 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
         LocalCommand::Settings => panels::show(s, Screen::Settings),
         LocalCommand::Timeline => super::open_timeline(s),
         LocalCommand::Checkpoints => super::open_checkpoints(s),
-        LocalCommand::Usage => {
-            l.commands.usage_target = None;
-            l.panels.set_overlay(Some(Screen::Usage));
-            let scope = l.app.sessions[index].scope.clone();
-            l.app.task(Task::Usage {
-                project: scope.project,
-                provider: scope.provider,
-            });
-        }
+        LocalCommand::Usage => super::open_session_usage(s, index),
         LocalCommand::Stats => open_stats(s),
         LocalCommand::SideQuestion => {
             l.app.dismiss_side_question(index);

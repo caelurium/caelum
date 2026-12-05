@@ -38,6 +38,13 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         && l.panels.route_id().is_some()
     {
         if ev.key == Key::Escape {
+            if l.panels.overlay() == Some(panels::Screen::Stats) && l.commands.stats_projects_open {
+                let c = &mut live::live_mut(s).commands;
+                c.stats_projects_open = false;
+                c.stats_search.focused = false;
+                tx.focus_when_shown("stats-project-trigger", true);
+                return true;
+            }
             if !l.base_obscured()
                 && !tx.focus_within("workspace-route")
                 && completion::on_key(s, ev, tx)

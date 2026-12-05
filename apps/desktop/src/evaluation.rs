@@ -379,48 +379,30 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "stats-error"
             | "stats-empty"
     ) {
-        scenes::command_overlay(l, name);
-        scenes::apply_timeline(l, name);
-        scenes::apply_usage(&mut l.app, project, name);
-        if matches!(name, "stats" | "stats-empty") {
-            let tokens = json!({"input":420000,"output":120000,"reasoning":80000,"cache":{"read":920000,"write":12000}});
-            l.app.services.checkouts.get_mut(project).unwrap().stats = Some(serde_json::from_value(json!({
-                "range":{"from":0,"to":1800000000000_u64},"sessions":24,"subagents":8,"prompts":126,"steps":372,
-                "tokens":tokens,
-                "cost":14.28,"durationMs":7382000,"activeDays":12,"streak":4,
-                "activity":(1..=30).map(|i| json!({"date":format!("2026-10-{i:02}"),"steps":if i%6==0 {0} else {(i*17)%35+2}})).collect::<Vec<_>>(),
-                "models":[{"model":{"providerID":"openai","id":"gpt-5.3-codex"},"steps":242,"tokens":tokens,"cost":10.14},
-                    {"model":{"providerID":"anthropic","id":"claude-sonnet-4-6"},"steps":130,"tokens":tokens,"cost":4.14}]
-            })).unwrap());
-            let checkout = l.app.services.checkouts.get_mut(project).unwrap();
-            checkout.stats_projects = vec![
-                caelum_protocol::OpenCodeStatsProject {
-                    id: project.into(),
-                    name: Some("Caelum".into()),
-                    canonical: project.into(),
-                },
-                caelum_protocol::OpenCodeStatsProject {
-                    id: "/projects/website".into(),
-                    name: Some("Website".into()),
-                    canonical: "/projects/website".into(),
-                },
-            ];
-            if name == "stats-empty" {
-                *checkout.stats.as_mut().unwrap() = caelum_protocol::OpenCodeStats::default();
-            }
+        if name.starts_with("timeline") {
+            scenes::command_overlay(l);
+            scenes::apply_timeline(l, name);
+            return true;
         }
-        if matches!(name, "stats-loading" | "stats-error") {
-            l.app.task(caelum_core::application::Task::Stats {
-                project: project.into(),
-                filter: Default::default(),
-            });
-            if name == "stats-error" {
-                for (id, _) in l.app.commands() {
-                    l.app.apply(Event::Completed(
-                        id,
-                        Err("Statistics service is unavailable. Try again in a moment.".into()),
-                    ));
-                }
+        if name.starts_with("usage") {
+            scenes::apply_usage(&mut l.app, project, name);
+            crate::commands::open_session_usage(state, 0);
+        } else {
+            crate::commands::open_stats(state);
+        }
+        let l = crate::live::live_mut(state);
+        if matches!(name, "stats" | "stats-empty" | "usage") {
+            finish_fixture_reads(l);
+        }
+        if matches!(name, "stats" | "stats-empty") {
+            scenes::apply_stats(l, project, name);
+        }
+        if name == "stats-error" {
+            for (id, _) in l.app.commands() {
+                l.app.apply(Event::Completed(
+                    id,
+                    Err("Statistics service is unavailable. Try again in a moment.".into()),
+                ));
             }
         }
         return true;

@@ -513,4 +513,10 @@ fn codex_side_questions_and_stats_provider_filters_dispatch_expected_commands() 
             .iter()
             .any(|(_, c)| matches!(c, Command::Task(Task::Stats { filter, .. }) if filter.provider == Some(StatsProvider::Boat)))
     );
+    assert!(rt.state.live.as_ref().unwrap().panels.modal().is_none());
+    key(&mut rt, Key::Escape, Mods::default());
+    let l = rt.state.live.as_ref().unwrap();
+    assert_eq!(l.panels.overlay(), None);
+    assert_eq!(l.commands.stats_provider, Some(StatsProvider::Boat));
+    assert_eq!(l.drafts[0].text, "Main Codex draft");
 }

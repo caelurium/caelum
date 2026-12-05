@@ -194,7 +194,7 @@ pub fn changed(s: &mut Workspace, _: &mut Tx) {
     if matches!(l.completion.phase, Phase::Dismissed(_)) {
         l.completion.phase = Phase::Available;
     }
-    if let Some(index) = l.app.selected {
+    if let Some(index) = crate::split::composer_target(l) {
         l.app.sessions[index].completion_generation += 1;
         if l.commands.side_owner == Some(index) {
             l.app.sessions[index]

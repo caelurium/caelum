@@ -27,6 +27,24 @@ fn tile_shows(rt: &Runtime<Workspace>, key: &str, content: &str) -> bool {
 }
 
 #[test]
+fn overview_allowance_uses_the_clicked_provider_scope_and_returns_to_its_filter() {
+    use caelum_core::application::{Provider, Task};
+    let mut rt = design_runtime("conversation-overview", (800., 620.));
+    fill(&mut rt, "overview-search", "unchanged");
+    click(&mut rt, "overview-allowance-antigravity-Gemini-5h");
+    let l = live_mut(&mut rt.state);
+    assert_eq!(l.panels.overlay(), Some(Screen::Usage));
+    assert_eq!(l.panels.modal(), None);
+    assert!(l.app.commands().iter().any(|(_, c)| matches!(c,
+        Command::Task(Task::Usage { project, provider: Provider::Antigravity }) if project == "/projects/rune"
+    )));
+    click(&mut rt, "workspace-back");
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, Screen::Overview);
+    assert_eq!(l.overview.search.text, "unchanged");
+}
+
+#[test]
 fn overview_preserves_the_reading_place_and_native_draft_through_escape_and_switches() {
     let mut rt = design_runtime("session-feed", (800.0, 620.0));
     rt.update(|s, _| {

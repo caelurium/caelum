@@ -13,6 +13,7 @@ use std::{cell::Cell, rc::Rc};
 #[derive(Default)]
 pub(super) struct Editors {
     template_error: Option<String>,
+    before_command: String,
     draft: TextEdit,
     recovery: TextEdit,
     pub(super) reading: Rc<Cell<ScrollPos>>,
@@ -88,6 +89,9 @@ pub(super) fn sync_editor(l: &mut Live) {
         .or_default();
     if editors.draft.text != c.thread.draft {
         editors.draft.replace_text(&c.thread.draft);
+        if !c.thread.draft.starts_with('/') {
+            editors.before_command.clone_from(&c.thread.draft);
+        }
     }
 }
 
@@ -96,6 +100,9 @@ fn changed(s: &mut Workspace, owner: &str) {
     l.completion.active = 0;
     if let Some(e) = l.remote.editors.get_mut(owner) {
         e.template_error = None;
+        if !e.draft.text.starts_with('/') {
+            e.before_command.clone_from(&e.draft.text);
+        }
     }
     if let Some(id) = &l.app.remote.saved.selected
         && let Some(c) = l.app.remote.saved.checkouts.get_mut(id)
@@ -123,7 +130,7 @@ pub(crate) fn send(s: &mut Workspace, tx: &mut Tx, owner: &str) {
     }
     if l.remote.editors.get(owner).unwrap().draft.text.trim() == "/stats" {
         let editors = l.remote.editors.get_mut(owner).unwrap();
-        editors.draft.clear();
+        editors.draft.replace_text(&editors.before_command);
         editors.template_error = None;
         l.app
             .remote
@@ -133,7 +140,7 @@ pub(crate) fn send(s: &mut Workspace, tx: &mut Tx, owner: &str) {
             .unwrap()
             .thread
             .draft
-            .clear();
+            .clone_from(&editors.before_command);
         crate::commands::open_stats(s);
         return;
     }
@@ -141,6 +148,7 @@ pub(crate) fn send(s: &mut Workspace, tx: &mut Tx, owner: &str) {
     match l.app.send_remote_draft(&id, &editors.draft.text) {
         Ok(true) => {
             editors.draft.clear();
+            editors.before_command.clear();
             editors.draft.focused = true;
             editors.template_error = None;
             tx.scroll_to_bottom(format!("remote-transcript-{owner}"));

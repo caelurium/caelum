@@ -2,7 +2,9 @@
 mod cards;
 mod pull_requests;
 mod sessions;
+pub(crate) mod statistics;
 mod usage;
+pub(crate) use usage::antigravity_reset;
 mod view;
 mod worktrees;
 
