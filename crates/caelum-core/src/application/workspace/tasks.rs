@@ -98,7 +98,10 @@ impl Workspace {
         if self.services.busy(&task)
             && !matches!(
                 task,
-                Task::Search { .. } | Task::Completions { .. } | Task::Stats { .. }
+                Task::Search { .. }
+                    | Task::Completions { .. }
+                    | Task::Stats { .. }
+                    | Task::CheckpointDiff { .. }
             )
         {
             if matches!(

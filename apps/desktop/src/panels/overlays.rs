@@ -46,6 +46,7 @@ macro_rules! standard_overlays {
 
 standard_overlays!(
     Checkpoints,
+    RestoreCheckpoint,
     CreateVm,
     Fork,
     Launcher,
@@ -277,6 +278,11 @@ pub(super) fn body<'a>(
             "Inspect per-turn working-tree diffs and restore files to any pre-turn snapshot.",
             crate::commands::checkpoints_view(s, k),
         ),
+        Screen::RestoreCheckpoint => (
+            "Restore checkpoint files?",
+            "",
+            crate::commands::restore_confirmation(s, k),
+        ),
         Screen::Fork => {
             let (title, description) = crate::commands::history_header(s);
             (
@@ -369,6 +375,8 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     let shell = rune::memo::window_layout("shell");
     let (width, frame) = if screen == Screen::Settings {
         (740.0, frame.shrink())
+    } else if screen == Screen::RestoreCheckpoint {
+        (520.0, frame.shrink())
     } else {
         let (width, height) = fixed_dialog_size(s, screen);
         let available = shell.map_or(height, |r| (r[3] - 170.0).max(220.0));
@@ -376,7 +384,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     };
     let width = if matches!(
         screen,
-        Screen::Settings | Screen::CreateVm | Screen::RemotePicker
+        Screen::Settings | Screen::RestoreCheckpoint | Screen::CreateVm | Screen::RemotePicker
     ) {
         shell.map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
     } else {

@@ -591,6 +591,7 @@ impl Workspace {
                             self.task(crate::application::Task::RestoreCheckpoint {
                                 project: source.scope.project.clone(),
                                 tree_oid,
+                                expected_worktree: None,
                             });
                         }
                         self.refresh(index);

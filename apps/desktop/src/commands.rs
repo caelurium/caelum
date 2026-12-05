@@ -12,6 +12,7 @@ pub(crate) use usage::{
     open as open_usage, open_session as open_session_usage, view as usage_view,
 };
 
+pub(crate) use checkpoints::confirmation as restore_confirmation;
 pub(crate) use checkpoints::open as open_checkpoints;
 pub(crate) use checkpoints::view as checkpoints_view;
 pub(crate) use controls::{export, history};
@@ -55,7 +56,7 @@ pub struct State {
     pub side_owner: Option<usize>,
     pub side_editor: TextEdit,
     pub previous_drafts: Vec<String>,
-    pub checkpoint_selected: Option<String>,
+    checkpoints: Option<checkpoints::Browser>,
 }
 impl Default for State {
     fn default() -> Self {
@@ -79,7 +80,7 @@ impl Default for State {
             side_owner: None,
             side_editor: TextEdit::new(""),
             previous_drafts: Vec::new(),
-            checkpoint_selected: None,
+            checkpoints: None,
         }
     }
 }

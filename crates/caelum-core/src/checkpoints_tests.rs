@@ -66,9 +66,17 @@ fn captures_diffs_and_restores_modified_deleted_and_untracked_files_without_touc
     );
     assert!(diff.diff.contains("edited-by-agent"));
     assert!(!diff.truncated);
+    fs::write(dir.path().join("draft.txt"), "newer local edit\n").unwrap();
+    assert!(restore_reviewed(root, &cp.tree_oid, Some(&diff.working_tree)).is_err());
+    assert!(dir.path().join("new_dir_file.txt").is_file());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("draft.txt")).unwrap(),
+        "newer local edit\n"
+    );
 
     // Restore to the checkpoint.
-    let restored = restore(root, &cp.tree_oid).unwrap();
+    let updated = diff_since(root, &cp.tree_oid).unwrap();
+    let restored = restore_reviewed(root, &cp.tree_oid, Some(&updated.working_tree)).unwrap();
     assert_eq!(restored.len(), 3);
     assert_eq!(
         fs::read_to_string(dir.path().join("README.md")).unwrap(),
