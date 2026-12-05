@@ -25,7 +25,7 @@ impl CodexConnection {
             .push_back(thread_id.to_owned());
     }
 
-    pub(super) fn complete_turn_start(&self, thread_id: &str, result: &Value) {
+    pub(super) fn complete_turn_start(&self, thread_id: &str, result: &Value) -> Option<String> {
         let turn_id = result
             .get("turn")
             .and_then(|turn| turn.get("id"))
@@ -43,6 +43,7 @@ impl CodexConnection {
                 .unwrap_or_else(|p| p.into_inner())
                 .insert(turn_id.to_owned(), thread_id.to_owned());
         }
+        turn_id.map(str::to_owned)
     }
 
     pub(super) fn remove_pending_turn(&self, thread_id: &str) {

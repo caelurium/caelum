@@ -73,6 +73,15 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
                 .and_then(caelum_core::remote::native::checkout_id),
         };
         if let Some(id) = id {
+            if matches!(owner, Draft::Session(_)) {
+                let machine = id.to_owned();
+                items.push(Item::new(
+                    "target-machine-conversations",
+                    "Conversations…",
+                    vm.title(),
+                    move |s, tx| crate::commands::sessions::open_machine(s, machine.clone(), tx),
+                ));
+            }
             let id = id.to_owned();
             items.push(
                 Item::new(

@@ -12,6 +12,8 @@ from typing import NamedTuple
 root = Path(__file__).resolve().parents[3]
 scenes = ("", "inspector", "compact", "settings", "providers", "provider-error", "notifications", "storage", "about", "models", "models-empty", "launcher", "session", "timeline", "timeline-empty", "usage", "usage-loading", "stats", "stats-empty", "stats-loading", "stats-error", "commands", "shells", "working", "thinking", "retrying", "stopping", "empty", "error", "review-loading", "review-error", "discussion", "tools", "review", "checks", "mentions", "images", "image-preview", "files", "files-loading", "changes-empty", "approval", "questions", "crowded", "worktrees", "worktrees-loading", "worktrees-error")
 interactions = {
+    "checkpoint-restore": ("checkpoints", [{"t": 0.25, "key": "checkpoint-restore"}]),
+    "context-usage-details": ("messages", [{"t": 0.25, "key": "context-usage"}]),
     "vm-tool-output": ("remote-trace", []),
     "vm-reasoning-summary": ("remote-trace", [{"t": 0.2, "key": "vm-tool-checkout-example-test-call"}, {"t": 0.45, "key": "vm-summary-checkout-example-summary"}]),
     "vm-first-effort": ("remote-model-draft", [{"t": 0.1, "key": "vm-model-trigger"}, {"t": 0.24, "key": "model-tab-codex"}, {"t": 0.42, "key": "vm-model-item-example/reasoner"}, {"t": 0.58, "key": "vm-effort-trigger"}, {"t": 0.76, "key": "effort-stop-high"}]),
@@ -28,6 +30,7 @@ interactions = {
     "question-pending": ("questions", [{"t": 0.25, "key": "question-submit-fixture"}]),
     "conversation-overview-idle": ("session-feed", [{"t": 0.25, "key": "nav-overview"}]),
     "session-feed-search": ("session-feed", [{"t": 0.25, "key": "session-search"}, {"t": 0.4, "paste": "focus"}]),
+    "provider-history": ("session-feed", [{"t": 0.15, "key": "live-session-3"}, {"t": 0.3, "key": "live-draft-3"}, {"t": 0.4, "paste": "/sessions"}, {"t": 0.55, "type": "key", "name": "Enter"}]),
     "composer-focus": ("", [{"t": 0.25, "key": "live-draft-0"}]),
     "check-details": ("merge-ready", [{"t": 0.25, "key": "review-checks-toggle"}]),
     "worktree-base": ("worktree-create", [{"t": 0.25, "key": "worktree-base-trigger"}]),
@@ -52,10 +55,13 @@ interactions = {
     "composer-agent": ("composer-options", [{"t": 0.25, "key": "agent-trigger"}]),
     "composer-effort": ("composer-options", [{"t": 0.25, "key": "effort-trigger"}]),
     "composer-queue-expanded": ("composer-queued", [{"t": 0.25, "key": "toggle-queued-messages"}]),
+    "turn-timing-expanded": ("turn-timing", [{"t": 0.25, "key": "output-details-0-reply"}]),
     "subagents-expanded": ("subagents-mixed", [{"t": 0.25, "key": "subagents-composer-toggle"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
     "subagents-transcript-expanded": ("subagents-mixed", [{"t": 0.25, "key": "subagent-0-batch-opencode-tool-explore"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
+    "subagents-inspector": ("subagents-mixed", [{"t": 0.25, "key": "subagents-composer-inspect"}]),
     "composer-grow": ("composer-empty", [{"t": 0.15, "key": "live-draft-0"}, {"t": 0.25, "paste": "Keep the conversation visible above the editor.\nLet the draft grow naturally as I write.\nPreserve selection and undo history.\n\nReview the captured file snapshots before sending.\nUse the same syntax colours as the file viewer.\nKeep the toolbar quiet and compact.\n"}]),
     "composer-preview": ("composer-attachment-status", [{"t": 0.25, "key": "composer-attachment-source"}]),
+    "expanded-image": ("composer-image-preview", [{"t": 0.25, "key": "media-expand"}]),
     "composer-paste-loading": ("composer-empty", [
         {"t": 0.15, "key": "live-draft-0"}, {"t": 0.3, "paste": "https://github.com/example/project/issues/42"},
         {"t": 0.4, "type": "move", "x": 0, "y": 0},
@@ -97,6 +103,7 @@ scenes += ("overview-cached",)
 scenes += ("provider-timeout", "provider-rejection")
 scenes += ("shells-collapsed", "vercel", "vercel-settings", "sidebar-projects")
 scenes += ("shell-completed", "shell-output-completed")
+scenes += ("checkout-output",)
 scenes += ("subagent-running", "subagent-completed", "subagent-failed", "subagent-peek", "subagents-mixed")
 scenes += ("session-feed", "session-feed-current", "session-feed-empty", "session-feed-many", "session-feed-colours", "session-review-feedback")
 scenes += ("conversation-overview",)
@@ -110,6 +117,7 @@ scenes += ("composer-long", "composer-attachment-status", "composer-attachment-p
 scenes += ("composer-paste",)
 scenes += ("models-settings",)
 scenes += ("fork",)
+scenes += ("checkpoints",)
 scenes += ("remote-working", "remote-creating", "remote-setup-failed", "remote-stopped")
 scenes += ("remote-machine", "remote-changes", "remote-picker", "remote-settings", "remote-create")
 scenes += ("native-connected", "native-offline")
@@ -120,6 +128,7 @@ scenes += ("home", "home-empty", "home-draft", "home-projects")
 scenes += ("approval-rules", "prompt-templates")
 scenes += ("update-downloading", "update-verifying", "update-preparing", "update-cancelling", "update-failed", "update-success")
 scenes += ("mermaid", "mermaid-architecture", "mermaid-sequence", "mermaid-fallback", "markdown-preview")
+scenes += ("diagram-inspector",)
 
 
 class Expect(NamedTuple):
@@ -132,6 +141,7 @@ class Expect(NamedTuple):
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 EXPECTATIONS = {
+    "diagram-inspector": Expect((("region", "Mermaid diagram"), ("img", "Mermaid diagram"))),
     "mermaid": Expect(MERMAID),
     "mermaid-architecture": Expect(MERMAID),
     "mermaid-sequence": Expect(MERMAID),

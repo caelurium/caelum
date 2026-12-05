@@ -476,6 +476,13 @@ fn visible_split_pane_streaming_requests_animated_commits() {
     let before = l.stream_snapshot();
     assert!(l.apply_events([delta(Provider::Codex, "background", "Split chunk ")]));
     assert!(l.stream_progressed(&before, false));
+
+    crate::panels::open_detail(l, crate::panels::Screen::Shells);
+    l.poll(&mut tx);
+    assert!(!l.app.conversation_hidden);
+    let before = l.stream_snapshot();
+    assert!(l.apply_events([delta(Provider::Codex, "background", "Still visible ")]));
+    assert!(l.stream_progressed(&before, false));
 }
 
 #[test]

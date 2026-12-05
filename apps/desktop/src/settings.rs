@@ -43,18 +43,37 @@ fn settings_project(s: &Workspace) -> Option<String> {
 }
 
 pub(crate) fn provider_project(l: &crate::live::Live) -> Option<String> {
-    l.app.active_project.clone().or_else(|| {
-        (l.panels.screen == panels::Screen::Remote)
-            .then(|| {
-                l.app
-                    .remote
-                    .saved
-                    .selected
-                    .as_deref()
-                    .map(caelum_core::remote::native::project_key)
-            })
-            .flatten()
-    })
+    l.panels.settings_project.clone()
+}
+
+fn picker_owner(s: &Workspace, route: Option<u64>, page: Page) -> bool {
+    let p = &live(s).panels;
+    p.route_id() == route
+        && p.overlay() == Some(panels::Screen::Settings)
+        && p.settings_page == page
+}
+
+pub(crate) fn open(l: &mut crate::live::Live) {
+    if l.panels.overlay() != Some(panels::Screen::Settings) {
+        l.panels.settings_project = match l.panels.screen {
+            panels::Screen::Home => l.app.home.draft.project.clone(),
+            panels::Screen::Remote => l
+                .app
+                .remote
+                .saved
+                .selected
+                .as_deref()
+                .map(caelum_core::remote::native::project_key),
+            _ => crate::split::composer_target(l)
+                .and_then(|i| l.app.sessions.get(i))
+                .map(|s| s.scope.project.clone())
+                .or_else(|| l.app.active_project.clone()),
+        };
+        panels::open_page(l, panels::Screen::Settings);
+    }
+    if l.panels.settings_page == Page::Remote && !l.fixture {
+        l.app.list_machines();
+    }
 }
 
 pub(crate) fn heading(title: &str, detail: &str, k: &Kit) -> El {
@@ -83,14 +102,17 @@ pub(crate) fn setting_row(title: &str, detail: &str, control: El, k: &Kit) -> El
 
 pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let page = live(s).panels.settings_page;
-    let mut nav = col()
-        .w_frac(0.23)
-        .max_w(154.0)
-        .gap(4.0)
-        .role("tablist")
-        .label("Settings sections")
-        .focus_group()
-        .key("settings-navigation");
+    let compact = rune::memo::window_layout("main-pane").is_some_and(|r| r[2] < 680.);
+    let mut nav = if compact {
+        row().w_full().flex_wrap()
+    } else {
+        col().w(154.)
+    }
+    .gap(4.0)
+    .role("tablist")
+    .label("Settings sections")
+    .focus_group()
+    .key("settings-navigation");
     for (name, target, glyph) in [
         ("Appearance", Page::Appearance, &crate::APPEARANCE),
         ("Providers", Page::Providers, &ui::AGENT),
@@ -102,7 +124,6 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         nav = nav.child(
             k.interactive(
                 row()
-                    .w_full()
                     .h(34.0)
                     .px(8.0)
                     .gap(8.0)
@@ -118,7 +139,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                     } else {
                         k.c.icon_muted
                     }))
-                    .child(
+                    .children((!compact || page == target).then(|| {
                         text(name)
                             .font(k.ty.ui_medium)
                             .color(if page == target {
@@ -126,11 +147,12 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                             } else {
                                 k.c.text_muted
                             })
-                            .truncate(),
-                    ),
+                            .truncate()
+                    })),
             )
             .role("tab")
             .label(name)
+            .help(name)
             .focusable(true)
             .focus_selected(page == target)
             .focus_ring(1.5, 0.0, k.c.border_focus)
@@ -144,7 +166,6 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 }
                 tx.scroll_to_y("settings-scroll", 0.0);
             })
-            .w_full()
             .key(format!("settings-{}", name.to_lowercase())),
         );
     }
@@ -171,13 +192,19 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 ),
         );
     }
-    row()
+    let surface = if compact { col() } else { row() };
+    surface
+        .key("settings-page")
         .w_full()
-        .shrink()
+        .h_full()
         .min_h(0.0)
-        .gap(16.0)
+        .gap(12.0)
         .child(nav)
-        .child(rune::el().w(1.0).self_stretch().fill(k.c.border_muted))
+        .child(if compact {
+            ui::divider(k)
+        } else {
+            rune::el().w(1.0).self_stretch().fill(k.c.border_muted)
+        })
         .child(
             col()
                 .grow(1.0)
@@ -188,6 +215,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                     stick_bottom: false,
                 })
                 .child(content)
+                .max_w(860.)
                 .key("settings-scroll")
                 .scroll_bar(k),
         )
@@ -273,16 +301,22 @@ fn worktrees(s: &Workspace, k: &Kit) -> El {
                 .child(
                     Button::new("Choose folder…")
                         .variant(ButtonVariant::Outline)
-                        .on_press_tx(|_: &mut Workspace, tx| {
+                        .on_press_tx(|s: &mut Workspace, tx| {
+                            let route = live(s).panels.route_id();
                             tx.open_folder(
                                 FileDialogOptions::default(),
-                                |s: &mut Workspace, result, _| match result {
-                                    Ok(Some(path)) => live_mut(s)
-                                        .panels
-                                        .directory
-                                        .replace_text(path.to_string_lossy().into_owned()),
-                                    Err(error) => live_mut(s).app.error = Some(error.to_string()),
-                                    _ => {}
+                                move |s: &mut Workspace, result, _| {
+                                    if !picker_owner(s, route, Page::Worktrees) {
+                                        return;
+                                    }
+                                    match result {
+                                        Ok(Some(path)) => live_mut(s)
+                                            .panels
+                                            .directory
+                                            .replace_text(path.to_string_lossy().into_owned()),
+                                        Err(error) => live_mut(s).app.error = Some(error.to_string()),
+                                        _ => {}
+                                    }
                                 },
                             )
                         })
@@ -555,15 +589,21 @@ fn about(s: &Workspace, k: &Kit) -> El {
         row().justify_end().child(
             Button::new("Import JSON…")
                 .variant(ButtonVariant::Outline)
-                .on_press_tx(|_: &mut Workspace, tx| {
+                .on_press_tx(|s: &mut Workspace, tx| {
+                    let route = live(s).panels.route_id();
                     tx.open_file(
                         FileDialogOptions::default(),
-                        |s: &mut Workspace, result, _| match result {
-                            Ok(Some(path)) => live_mut(s).app.task(Task::ImportSettings {
-                                path: path.to_string_lossy().into_owned(),
-                            }),
-                            Err(error) => live_mut(s).app.error = Some(error.to_string()),
-                            _ => {}
+                        move |s: &mut Workspace, result, _| {
+                            if !picker_owner(s, route, Page::About) {
+                                return;
+                            }
+                            match result {
+                                Ok(Some(path)) => live_mut(s).app.task(Task::ImportSettings {
+                                    path: path.to_string_lossy().into_owned(),
+                                }),
+                                Err(error) => live_mut(s).app.error = Some(error.to_string()),
+                                _ => {}
+                            }
                         },
                     )
                 })

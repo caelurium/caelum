@@ -9,6 +9,8 @@ mod context;
 mod diagrams;
 mod evaluation;
 mod home;
+mod keys;
+use keys::on_key;
 mod latency;
 mod lifecycle;
 mod live;
@@ -477,8 +479,19 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
 
     let mut sidebar_pane = s.sidebar;
     let mut inspector_pane = s.inspector;
+    let route = s
+        .live
+        .as_ref()
+        .and_then(|l| l.panels.placement(window_width));
+    if let Some(place) = route {
+        inspector_pane = s.detail_inspector;
+        inspector_pane.set_open(place == panels::Placement::Detail);
+        if place == panels::Placement::Page && window_width - sidebar_pane.shown_width() < 320.0 {
+            sidebar_pane.set_open(false);
+        }
+    }
     inspector_pane.set_width(
-        s.inspector
+        inspector_pane
             .width()
             .min(window_width - s.sidebar.shown_width() - 280.0),
     );
@@ -514,7 +527,10 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .live
         .as_ref()
         .is_some_and(|l| l.panels.screen == panels::Screen::Remote);
-    let main = if remote {
+    let page = route == Some(panels::Placement::Page);
+    let main = if page {
+        panels::route_view(s, &k, &mut layers)
+    } else if remote {
         remote::screen(s, &k, padding, cx.is_reduced_motion(), &mut layers)
     } else if home::is_home(s) {
         home::view(s, &k, cx.is_reduced_motion(), &mut layers)
@@ -578,7 +594,9 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             )
         }
     });
-    let main = if split_visible {
+    let main = if page {
+        main
+    } else if split_visible {
         let panes = split::wrap_main(
             s,
             &k,
@@ -674,8 +692,16 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         )
         .inspector(
             &inspector_pane,
-            |s: &mut Workspace| &mut s.inspector,
-            if inspector_pane.is_open() {
+            move |s: &mut Workspace| {
+                if route.is_some() {
+                    &mut s.detail_inspector
+                } else {
+                    &mut s.inspector
+                }
+            },
+            if route == Some(panels::Placement::Detail) {
+                panels::route_view(s, &k, &mut layers)
+            } else if inspector_pane.is_open() {
                 inspector(s, &k)
             } else {
                 rune::el()
@@ -708,70 +734,6 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .on_secondary_press(context::workspace)
         .child(shell)
         .children(layers)
-}
-
-fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if lifecycle::on_key(s, ev, tx) {
-        return true;
-    }
-    if context::is_open(s) {
-        return context::key(s, ev);
-    }
-    if let Some(l) = s.live.as_mut().filter(|l| l.attach_menu.is_some()) {
-        if ev.key == Key::Escape {
-            l.attach_menu = None;
-            return true;
-        }
-        return false;
-    }
-    if let Some(l) = s.live.as_mut().filter(|l| l.approval_menu.is_some()) {
-        if ev.key == Key::Escape {
-            l.approval_menu = None;
-            return true;
-        }
-        return false;
-    }
-    if s.live.as_ref().is_some_and(|l| l.session_menu.is_some()) {
-        if ev.key == Key::Escape {
-            live::close_session_menu(s);
-            return true;
-        }
-        return false;
-    }
-    if s.live.as_ref().is_some_and(|l| l.models.is_open()) {
-        return models::key(s, ev, tx);
-    }
-    if s.live.is_some() && live::live(s).panels.overlay().is_some() {
-        return runner::on_key(s, ev, tx) || panels::on_key(s, ev, tx);
-    }
-    if s.live.is_some()
-        && (overview::on_key(s, ev, tx)
-            || questions::on_key(s, ev, tx)
-            || split::on_key(s, ev, tx)
-            || live::sidebar_key(s, ev, tx)
-            || completion::on_key(s, ev, tx)
-            || panels::on_key(s, ev, tx)
-            || commands::side_key(s, ev, tx))
-    {
-        return true;
-    } else if shell::is_sidebar_toggle(ev) || ev.is_command('\\') {
-        s.sidebar.toggle();
-    } else if ev.is_command('i') && ev.mods.alt {
-        s.inspector.toggle();
-    } else if ev.is_command('n') && ev.mods.shift && s.live.is_some() {
-        panels::open_launcher(s);
-    } else if ev.is_command('n') {
-        s.new_session();
-    } else if ev.is_command('o') && s.live.is_some() {
-        live::open_project(s, tx);
-    } else if ev.is_command('l') {
-        s.focus();
-    } else if ev.key == Key::Escape && s.working() {
-        s.stop();
-    } else {
-        return false;
-    }
-    true
 }
 
 fn spec() -> rune::AppSpec<Workspace> {

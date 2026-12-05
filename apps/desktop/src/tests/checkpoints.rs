@@ -1,0 +1,64 @@
+use super::*;
+use crate::live::{live, live_mut};
+use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
+use caelum_core::checkpoints::CheckpointDiff;
+
+#[test]
+fn checkpoint_restore_requires_the_reviewed_selection_and_an_idle_checkout() {
+    let mut rt = design_runtime("checkpoints", (800., 620.));
+    click(&mut rt, "checkpoint-restore");
+    click(&mut rt, "cancel-checkpoint-restore");
+    assert!(rt.find("checkpoint-diff-body").is_some());
+    click(&mut rt, "checkpoint-restore");
+    rt.update(|s, _| live_mut(s).app.sessions[0].conversation.set_working(true));
+    advance(&mut rt, 0.2);
+    assert!(!element(&rt, "confirm-checkpoint-restore").focusable);
+    assert!(
+        !live_mut(&mut rt.state)
+            .app
+            .commands()
+            .iter()
+            .any(|(_, c)| matches!(c, Command::Task(Task::RestoreCheckpoint { .. })))
+    );
+    rt.update(|s, _| live_mut(s).app.sessions[0].conversation.set_working(false));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "confirm-checkpoint-restore");
+    let expected = live(&rt.state).app.sessions[0].checkpoints[1]
+        .tree_oid
+        .clone();
+    assert!(live_mut(&mut rt.state).app.commands().iter().any(|(_, c)| matches!(c, Command::Task(Task::RestoreCheckpoint { tree_oid, expected_worktree: Some(tree), .. }) if tree_oid == &expected && tree == "reviewed")));
+}
+
+#[test]
+fn late_checkpoint_diff_cannot_replace_the_new_selection() {
+    let mut rt = design_runtime("checkpoints", (1280., 900.));
+    click(&mut rt, "checkpoint-item-snapshot-0");
+    click(&mut rt, "checkpoint-item-snapshot-1");
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        let requests: Vec<_> = l
+            .app
+            .commands()
+            .into_iter()
+            .filter_map(|(id, c)| {
+                matches!(c, Command::Task(Task::CheckpointDiff { .. })).then_some(id)
+            })
+            .collect();
+        assert_eq!(requests.len(), 2);
+        for (&id, name) in requests.iter().rev().zip(["selected", "stale"]) {
+            l.apply(Event::Completed(
+                id,
+                Ok(Reply::Task(TaskReply::CheckpointDiff(CheckpointDiff {
+                    paths: vec![name.into()],
+                    diff: name.into(),
+                    working_tree: name.into(),
+                    truncated: false,
+                }))),
+            ));
+        }
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "checkpoint-restore");
+    click(&mut rt, "confirm-checkpoint-restore");
+    assert!(live_mut(&mut rt.state).app.commands().iter().any(|(_, c)| matches!(c, Command::Task(Task::RestoreCheckpoint { expected_worktree: Some(tree), .. }) if tree == "selected")));
+}

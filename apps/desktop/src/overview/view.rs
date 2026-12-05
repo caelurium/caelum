@@ -13,7 +13,7 @@ use crate::{
     quiet_button, ui,
 };
 
-pub fn view(s: &Workspace, k: &Kit, _layers: &mut Vec<El>) -> El {
+pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let l = live(s);
     l.overview.frame.borrow_mut().reset();
     if let Some(owner) = l.overview.pending_bookmark.get()
@@ -94,7 +94,7 @@ pub fn view(s: &Workspace, k: &Kit, _layers: &mut Vec<El>) -> El {
     let body = match l.overview.tab {
         Tab::Sessions => sessions::view(s, compact, k),
         Tab::PullRequests => pull_requests::view(s, k),
-        Tab::Worktrees => worktrees::view(s, k),
+        Tab::Worktrees => worktrees::view(s, k, layers),
     };
     let gap = if compact { 12.0 } else { 18.0 };
     let mut page = col()

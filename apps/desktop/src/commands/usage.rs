@@ -1,21 +1,36 @@
 use crate::{
     Workspace,
-    live::live,
+    live::{live, live_mut},
     ui::{self, Button},
 };
-use caelum_core::application::Task;
+use caelum_core::application::{Scope, Task};
 use rune::{El, col, row, text};
 use rune_kit::{ButtonVariant, Kit};
 
-pub(super) fn view(s: &Workspace, k: &Kit) -> El {
-    let l = live(s);
-    let (scope, session_index) = if let Some(scope) = &l.commands.usage_target {
-        (scope, None)
-    } else if let Some(index) = l.commands.owner.filter(|&i| i < l.app.sessions.len()) {
-        (&l.app.sessions[index].scope, Some(index))
-    } else {
-        return col();
+pub(crate) fn open(s: &mut Workspace, scope: Scope) {
+    show(s, scope, None);
+}
+
+pub(crate) fn open_session(s: &mut Workspace, index: usize) {
+    show(s, live(s).app.sessions[index].scope.clone(), Some(index));
+}
+
+fn show(s: &mut Workspace, scope: Scope, session: Option<usize>) {
+    let l = live_mut(s);
+    let task = Task::Usage {
+        project: scope.project.clone(),
+        provider: scope.provider,
     };
+    crate::panels::visit(l, crate::panels::Placement::Page, |p| {
+        p.allowances(scope, session)
+    });
+    if !l.app.services.busy(&task) {
+        l.app.task(task);
+    }
+}
+
+pub(crate) fn view(s: &Workspace, k: &Kit, scope: &Scope, session_index: Option<usize>) -> El {
+    let l = live(s);
     let project = &scope.project;
     let provider = scope.provider;
     let task = Task::Usage {
@@ -29,9 +44,21 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         .checkouts
         .get(project)
         .and_then(|c| c.usage.get(&provider));
-    let mut body = col().w_full().gap(12.0);
+    let mut body = col().w_full().gap(12.0).child(
+        ui::caption(
+            format!(
+                "{} · {}",
+                provider.name(),
+                l.app.checkout_directory(project)
+            ),
+            k,
+        )
+        .wrap(),
+    );
     if let Some(index) = session_index
-        && l.app.sessions[index].conversation.used_tokens.is_some()
+        && l.app.sessions.get(index).is_some_and(|session| {
+            session.scope == *scope && session.conversation.used_tokens.is_some()
+        })
     {
         body = body.child(
             ui::card(k).child(
@@ -55,7 +82,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         } else {
             body = opencode_usage_body(body, value, k);
         }
-    } else {
+    } else if l.app.services.error(&task).is_none() {
         let label = if provider == caelum_core::application::Provider::Antigravity {
             "Loading Antigravity usage"
         } else {
@@ -218,12 +245,23 @@ fn antigravity_usage_body(mut body: El, value: &serde_json::Value, k: &Kit) -> E
                 .as_str()
                 .or(bucket["window"].as_str())
                 .unwrap_or("Quota");
+            let detail = bucket["description"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    let reset = crate::overview::antigravity_reset(
+                        bucket,
+                        caelum_core::application::presentation::now(),
+                    );
+                    (!reset.is_empty()).then(|| format!("Resets in {reset}"))
+                });
             section = section.child(usage_bucket(
                 label,
                 used_pct,
                 format!("{remaining_pct:.0}% remaining"),
                 remaining_pct <= 0.0,
-                bucket["description"].as_str().map(str::to_owned),
+                detail,
                 k,
             ));
         }

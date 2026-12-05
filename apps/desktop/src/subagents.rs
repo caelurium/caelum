@@ -76,14 +76,7 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, entry: &Entry, task: &Subagent
         let id = entry.id.clone();
         heading = heading.child(
             quiet_button(&ui::EXTERNAL, "Open session")
-                .on_press(move |s: &mut Workspace| {
-                    let l = live_mut(s);
-                    if l.app.open_subagent(index, &id).is_some() {
-                        l.sync_editors();
-                        l.panels.screen = Screen::Conversation;
-                        l.panels.set_overlay(None);
-                    }
-                })
+                .on_press_tx(move |s: &mut Workspace, tx| open_child(s, index, index, &id, tx))
                 .build(k)
                 .key(format!("subagent-open-{index}-{row_id}")),
         );
@@ -268,13 +261,75 @@ fn section(s: &Workspace, k: &Kit, index: usize, id: &str, name: &str, value: &s
     body
 }
 
+fn open_child(s: &mut Workspace, origin: usize, parent: usize, entry_id: &str, tx: &mut rune::Tx) {
+    let l = live_mut(s);
+    let Some(child) = l.app.peek_subagent(parent, entry_id) else {
+        return;
+    };
+    l.sync_editors();
+    l.subagents.return_to.insert(child, origin);
+    show_in_pane(s, origin, child, tx);
+}
+
+fn show_in_pane(s: &mut Workspace, origin: usize, target: usize, tx: &mut rune::Tx) {
+    use crate::split::{ActivePane, SecondaryPane, focus_pane};
+    let l = live_mut(s);
+    l.panels.set_overlay(None);
+    l.panels.clear_routes();
+    l.panels.screen = Screen::Conversation;
+    let secondary = l
+        .split
+        .visible_secondary()
+        .filter(|_| l.split.is_visible(l.window_width.get()));
+    let pane = if l.app.selected == Some(target) {
+        ActivePane::Primary
+    } else if secondary == Some(&SecondaryPane::Session(target)) {
+        ActivePane::Secondary
+    } else if secondary == Some(&SecondaryPane::Session(origin)) {
+        l.split
+            .deck
+            .retain(|p| p != &SecondaryPane::Session(target));
+        l.split.deck[0] = SecondaryPane::Session(target);
+        let position = l.reading_position(target);
+        let key = format!("split-transcript-{target}");
+        if position.offset[1] >= position.max[1] - 1.0 {
+            tx.scroll_to_bottom_instant(key);
+        } else {
+            tx.scroll_to_instant(key, position.offset[0], position.offset[1]);
+        }
+        ActivePane::Secondary
+    } else {
+        l.split
+            .deck
+            .retain(|p| p != &SecondaryPane::Session(target));
+        l.app.select(target);
+        ActivePane::Primary
+    };
+    focus_pane(s, pane);
+}
+
 pub fn parent(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
     let l = live(s);
-    if let Some(parent) = l.app.subagent_parent(index) {
+    if let Some(parent) = l
+        .subagents
+        .return_to
+        .get(&index)
+        .copied()
+        .filter(|&i| {
+            l.app
+                .sessions
+                .get(i)
+                .is_some_and(|s| !s.archived() && !s.forgotten())
+        })
+        .or_else(|| l.app.subagent_parent(index))
+    {
         return Some(
             ui::Button::new("Back to parent session")
                 .variant(ButtonVariant::GhostMuted)
-                .on_press(move |s: &mut Workspace| live_mut(s).app.select(parent))
+                .on_press_tx(move |s: &mut Workspace, tx| {
+                    live_mut(s).subagents.return_to.remove(&index);
+                    show_in_pane(s, index, parent, tx);
+                })
                 .build(k)
                 .help(&l.app.sessions[parent].title)
                 .key("subagent-parent")

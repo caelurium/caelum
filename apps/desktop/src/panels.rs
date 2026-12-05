@@ -4,9 +4,14 @@ mod changes;
 mod context_breakdown;
 mod feedback;
 mod files;
-mod launcher;
+mod keys;
+pub(crate) use keys::{on_key, route_key};
 mod links;
+mod navigation;
 mod overlays;
+pub(crate) use navigation::{
+    Placement, back, open_detail, open_page, route_current, route_view, sync_routes, visit,
+};
 use overlays::Overlay;
 pub(crate) use overlays::Removal;
 
@@ -15,20 +20,19 @@ mod review;
 mod task_rail;
 mod turn_latency;
 
+pub use crate::palette::destinations::open_launcher;
 pub(crate) use appearance::appearance_settings;
 use changes::changes;
 pub use changes::select_change;
 pub use context_breakdown::context_meter;
 pub use context_breakdown::context_pill;
-pub use context_breakdown::context_popover;
 use files::files;
 use files::find_next;
-pub use launcher::open_launcher;
 pub use links::open_link;
 pub use overlays::overlays;
 pub use queue::composer_context;
 pub use queue::poll_auto_resume;
-pub use queue::queue_popover;
+pub use queue::queue_details;
 pub use queue::queue_summary;
 pub(crate) use queue::queued_preview;
 pub use review::open_review;
@@ -36,8 +40,7 @@ use review::review;
 pub use task_rail::State as TaskRailState;
 pub use task_rail::poll as poll_task_rail;
 pub use task_rail::task_rail;
-pub use turn_latency::popover as turn_latency_popover;
-pub use turn_latency::trigger as turn_latency_trigger;
+pub use turn_latency::disclosure as turn_latency;
 
 use crate::code_view::FileView;
 use crate::ui::Button;
@@ -67,31 +70,28 @@ pub enum Screen {
     Files,
     Changes,
     Worktrees,
-    CreateWorktree,
     Shells,
     Subagents,
     Runner,
     Review,
     Remote,
-    CreateVm,
-    RemotePicker,
+    VmSetup,
     RemoveVm,
-    VmHandoff,
     VmStats,
-    VmThreads,
     Settings,
     Session,
-    Sessions,
     Fork,
-    Rename,
     Timeline,
     Checkpoints,
+    Context,
+    ApprovalRules,
+    RestoreCheckpoint,
     Usage,
     Stats,
     Image,
     Diagram,
     Attachment,
-    Launcher,
+    ExpandedMedia,
     Palette,
 }
 
@@ -101,6 +101,7 @@ type CachedReview = (DiffState, u64, u64, Option<String>);
 
 enum ScrollTarget {
     Document(Target),
+    Rendered(Target),
     Review(Target),
     Change(Target),
 }
@@ -123,16 +124,20 @@ pub struct Panels {
     pub settings_page: crate::settings::Page,
     pub settings_provider: caelum_core::application::Provider,
     pub settings_menu: Option<String>,
+    pub(crate) settings_project: Option<String>,
     pub screen: Screen,
     pub inspector: Screen,
     overlay: Option<Overlay>,
-    attachment_restore: Option<crate::composer::Restore>,
+    navigation: navigation::Navigation,
     auto_resume_tick: Option<u64>,
-    latency_entry: Option<(usize, String, String)>,
+    context_owner: Option<(usize, caelum_core::application::Scope, Option<String>)>,
+    expanded_queues: HashSet<usize>,
+    expanded_timings: HashSet<(usize, String)>,
     pub searching_sessions: bool,
     pub sessions: TextEdit,
     pub archived: bool,
     pub launch_provider: caelum_core::application::Provider,
+    palette_generation: u64,
     documents: std::collections::BTreeMap<(String, String), crate::code_view::Document>,
     source_selections: std::collections::HashMap<Target, Selection>,
     pub review_tab: usize,
@@ -167,6 +172,7 @@ pub struct Panels {
     selection: Option<Selection>,
     preview_page: usize,
     pub rename_worktree: Option<crate::worktree::RenameForm>,
+    pub(crate) worktree_form: Option<Box<crate::worktree::Form>>,
     pub(crate) directory: TextEdit,
     directory_loaded: bool,
 }
@@ -184,16 +190,20 @@ impl Default for Panels {
             settings_page: Default::default(),
             settings_provider: Default::default(),
             settings_menu: None,
+            settings_project: None,
             screen: Screen::Conversation,
             inspector: Screen::Files,
             overlay: None,
-            attachment_restore: None,
+            navigation: Default::default(),
             auto_resume_tick: None,
-            latency_entry: None,
+            context_owner: None,
+            expanded_queues: Default::default(),
+            expanded_timings: Default::default(),
             searching_sessions: false,
             sessions: TextEdit::new(""),
             archived: false,
             launch_provider: Default::default(),
+            palette_generation: 0,
             documents: Default::default(),
             source_selections: Default::default(),
             review_tab: 0,
@@ -228,6 +238,7 @@ impl Default for Panels {
             selection: None,
             preview_page: 0,
             rename_worktree: None,
+            worktree_form: None,
             directory: TextEdit::new(""),
             directory_loaded: false,
         }
@@ -273,6 +284,14 @@ impl Panels {
     pub fn reveal_line(&mut self, tx: &mut Tx) {
         if let Some(restore) = self.pending_scroll.take() {
             let key = match restore.target {
+                ScrollTarget::Rendered(target)
+                    if self.active_document.as_ref() == Some(&target) =>
+                {
+                    Some(format!(
+                        "{}/rendered/scroll",
+                        crate::code_view::source_key(&target.0, &target.1)
+                    ))
+                }
                 ScrollTarget::Document(target)
                     if self.active_document.as_ref() == Some(&target) =>
                 {
@@ -306,7 +325,9 @@ impl Panels {
             .worktree()
             .is_some_and(crate::worktree::Form::selected_home_checkout)
         {
+            self.clear_routes();
             self.set_overlay(None);
+            self.worktree_form = None;
             form_changed = true;
         }
         if self
@@ -555,7 +576,7 @@ fn action(label: &str, task: Task, s: &Workspace, k: &Kit) -> El {
         .on_press(move |s: &mut Workspace| live_mut(s).app.task(task.clone()))
         .build(k)
 }
-fn scroll(content: El) -> El {
+pub(crate) fn scroll(content: El) -> El {
     col()
         .w_full()
         .grow(1.0)
@@ -567,15 +588,38 @@ fn scroll(content: El) -> El {
 }
 
 pub fn show(s: &mut Workspace, screen: Screen) {
+    if screen == Screen::Stats {
+        crate::commands::open_stats(s);
+        return;
+    }
+    if screen == Screen::Usage {
+        if let Some(i) = crate::split::composer_target(live(s)).or(live(s).app.selected) {
+            crate::commands::open_session_usage(s, i);
+        }
+        return;
+    }
+    if screen == Screen::Settings {
+        let l = live_mut(s);
+        if !l.panels.directory_loaded {
+            l.panels.directory = TextEdit::new(&l.app.preferences.worktree_directory);
+            l.panels.directory_loaded = true;
+        }
+        crate::settings::open(l);
+        return;
+    }
     if live(s).panels.screen == Screen::Remote && matches!(screen, Screen::Changes | Screen::Files)
     {
         crate::remote::open_changes(s);
         return;
     }
-    if screen == Screen::Worktrees
-        && let Some(project) = live(s).app.active_project.clone()
-    {
-        crate::checkouts::manage(s, project);
+    if screen == Screen::Worktrees {
+        if let Some(project) = crate::checkouts::navigation_path(live(s)).map(str::to_owned) {
+            crate::checkouts::manage(s, project);
+        } else {
+            let l = live_mut(s);
+            l.checkouts.project = None;
+            open_page(l, screen);
+        }
         return;
     }
     if screen == Screen::Session {
@@ -583,25 +627,14 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         return;
     }
     if matches!(screen, Screen::Files | Screen::Changes) {
+        live_mut(s).panels.clear_routes();
         s.inspector.set_open(true);
     }
     let live = live_mut(s);
     match screen {
         Screen::Files | Screen::Changes => live.panels.inspector = screen,
-        Screen::Settings
-        | Screen::Worktrees
-        | Screen::Session
-        | Screen::Sessions
-        | Screen::Fork
-        | Screen::Rename
-        | Screen::Timeline
-        | Screen::Usage
-        | Screen::Stats => live.panels.set_overlay(Some(screen)),
+        Screen::Session | Screen::Fork | Screen::Timeline => live.panels.set_overlay(Some(screen)),
         _ => live.panels.screen = screen,
-    }
-    if screen == Screen::Settings && !live.panels.directory_loaded {
-        live.panels.directory = TextEdit::new(&live.app.preferences.worktree_directory);
-        live.panels.directory_loaded = true;
     }
     let Some(project) = live.app.active_project.clone() else {
         return;
@@ -627,10 +660,6 @@ pub fn show(s: &mut Workspace, screen: Screen) {
             }
         }
         Screen::Changes => live.app.task(Task::Git { project }),
-        Screen::Worktrees => live.app.task(Task::Worktrees {
-            project,
-            directory: live.app.preferences.worktree_directory.clone(),
-        }),
         _ => {}
     }
 }
@@ -650,74 +679,6 @@ pub(crate) fn find_files(s: &mut Workspace, content: bool) {
     let panels = &mut live_mut(s).panels;
     panels.content_search = content;
     panels.search.focused = true;
-}
-
-pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if live(s).panels.overlay() == Some(Screen::Palette) {
-        if ev.key == Key::Escape || ev.is_command('k') {
-            overlays::close(s);
-            return true;
-        }
-        if matches!(ev.key, Key::Up | Key::Down | Key::Enter) {
-            return crate::palette::on_key(s, ev, tx);
-        }
-        return ['n', 'p', 'o', 'l', ',', 'i']
-            .iter()
-            .any(|c| ev.is_command(*c));
-    }
-    if live(s).panels.overlay().is_some() {
-        if live(s).panels.overlay() == Some(Screen::Fork) && matches!(ev.key, Key::Up | Key::Down) {
-            return crate::commands::fork_key(s, ev, tx);
-        }
-        if live(s).panels.overlay() == Some(Screen::Timeline)
-            && matches!(ev.key, Key::Up | Key::Down)
-        {
-            return crate::commands::timeline_key(s, ev, tx);
-        }
-        if live(s).panels.overlay() == Some(Screen::Sessions)
-            && matches!(ev.key, Key::Up | Key::Down | Key::Enter)
-        {
-            return crate::commands::sessions_key(s, ev, tx);
-        }
-        if ev.key == Key::Escape {
-            overlays::close(s);
-        }
-        return ['n', 'p', 'o', 'l', 'k', ',', 'i']
-            .iter()
-            .any(|c| ev.is_command(*c))
-            || ev.key == Key::Escape;
-    }
-    if ev.is_command('f')
-        && !ev.mods.shift
-        && s.inspector.is_open()
-        && live(s).panels.inspector == Screen::Files
-    {
-        let l = live_mut(s);
-        l.panels.open_find();
-    } else if ev.is_command('g') && matches!(live(s).panels.finding, Find::Open { .. }) {
-        find_next(s, ev.mods.shift, tx);
-    } else if ev.is_command('k') {
-        crate::palette::open(s);
-    } else if ev.is_command('p') || (ev.is_command('f') && ev.mods.shift) {
-        find_files(s, ev.is_command('f'));
-    } else if ev.is_command(',') {
-        show(s, Screen::Settings);
-    } else if ev.key == Key::Escape && matches!(live(s).panels.finding, Find::Open { .. }) {
-        live_mut(s).panels.close_find();
-        live_mut(s).focus();
-    } else if ev.key == Key::Escape && live(s).panels.searching_sessions {
-        live_mut(s).panels.sessions.clear();
-        live_mut(s).panels.sessions.focused = false;
-        live_mut(s).panels.searching_sessions = false;
-    } else if ev.key == Key::Escape && live(s).panels.screen == Screen::Review {
-        let panels = &mut live_mut(s).panels;
-        if panels.review_editor.take().is_none() {
-            panels.screen = Screen::Conversation;
-        }
-    } else {
-        return false;
-    }
-    true
 }
 
 pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {

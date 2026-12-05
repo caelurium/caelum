@@ -3,13 +3,31 @@ use crate::live::{live, live_mut};
 use caelum_core::remote::{Job, Lifetime, Monitor};
 
 #[test]
+fn connection_settings_return_to_the_same_failed_setup() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| {
+        crate::remote::scene(s, "remote-picker");
+        live_mut(s).app.remote.picker = Some(caelum_core::remote::Picker::Failed {
+            project: "/projects/caelum".into(),
+            error: "No Boat key".into(),
+        });
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "vm-connection-settings");
+    assert!(rt.find("boat-api-key").is_some());
+    click(&mut rt, "workspace-back");
+    assert!(rt.find("vm-connection-settings").is_some());
+    assert!(live(&rt.state).app.remote.saved.checkouts.is_empty());
+}
+
+#[test]
 fn narrow_create_footer_wraps_the_action_below_the_harness() {
-    let mut rt = design_runtime("", (360., 540.));
+    let mut rt = design_runtime("", (300., 540.));
     rt.update(|s, _| crate::remote::scene(s, "remote-picker"));
     advance(&mut rt, 0.2);
     click(&mut rt, "handoff-new-vm");
     advance(&mut rt, 0.3);
-    assert_footer_fits(&rt, "workspace-dialog");
+    assert_footer_fits(&rt, "workspace-route");
     let harness = element(&rt, "vm-harness-opencode");
     assert!(element(&rt, "create-remote").rect[1] >= harness.rect[1] + harness.rect[3]);
 }
@@ -43,10 +61,10 @@ fn stats_close_clears_the_monitor_and_lifetime_segments_respect_pending_jobs() {
     let mut rt = design_runtime("", (800., 620.));
     rt.update(|s, _| crate::remote::scene(s, "remote-machine"));
     advance(&mut rt, 0.2);
-    let close = element(&rt, "vm-popover-close");
+    let close = element(&rt, "workspace-back");
     assert_eq!(
         (close.role, close.label.as_deref()),
-        ("button", Some("Close"))
+        ("button", Some("Back"))
     );
     assert!(close.focusable);
     let id = "checkout-example";
@@ -59,7 +77,7 @@ fn stats_close_clears_the_monitor_and_lifetime_segments_respect_pending_jobs() {
     let selected = element(&rt, "set-vm-lifetime-2 h");
     assert_eq!(selected.role, "radio");
     assert!(selected.item_selected && !selected.focusable);
-    click(&mut rt, "vm-popover-close");
+    click(&mut rt, "workspace-back");
     assert!(live(&rt.state).panels.overlay().is_none());
     assert!(matches!(live(&rt.state).app.remote.monitor, Monitor::Off));
     assert!(element(&rt, "remote-draft-checkout-example").focused);

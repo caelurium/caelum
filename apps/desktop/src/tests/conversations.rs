@@ -27,6 +27,39 @@ fn tile_shows(rt: &Runtime<Workspace>, key: &str, content: &str) -> bool {
 }
 
 #[test]
+fn overview_allowance_uses_the_clicked_provider_scope_and_returns_to_its_filter() {
+    use caelum_core::application::{Provider, Task};
+    let mut rt = design_runtime("conversation-overview", (800., 620.));
+    fill(&mut rt, "overview-search", "unchanged");
+    click(&mut rt, "overview-allowance-antigravity-Gemini-5h");
+    let l = live_mut(&mut rt.state);
+    assert_eq!(l.panels.overlay(), Some(Screen::Usage));
+    assert_eq!(l.panels.modal(), None);
+    assert!(l.app.commands().iter().any(|(_, c)| matches!(c,
+        Command::Task(Task::Usage { project, provider: Provider::Antigravity }) if project == "/projects/rune"
+    )));
+    click(&mut rt, "workspace-back");
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, Screen::Overview);
+    assert_eq!(l.overview.search.text, "unchanged");
+}
+
+#[test]
+fn settings_slash_command_restores_the_original_editor_history() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    fill(&mut rt, "live-draft-0", "First revision");
+    fill(&mut rt, "live-draft-0", "Second revision");
+    fill(&mut rt, "live-draft-0", "/settings");
+    rt.update(|s, tx| assert!(crate::commands::dispatch(s, tx)));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "workspace-back");
+    let draft = &mut live_mut(&mut rt.state).drafts[0];
+    assert_eq!(draft.text, "Second revision");
+    draft.undo();
+    assert_eq!(draft.text, "First revision");
+}
+
+#[test]
 fn overview_preserves_the_reading_place_and_native_draft_through_escape_and_switches() {
     let mut rt = design_runtime("session-feed", (800.0, 620.0));
     rt.update(|s, _| {
@@ -422,7 +455,7 @@ fn request_shortcut_leads_to_the_actual_input_and_the_title_browses_prompts() {
     let before = live(&rt.state).drafts[0].text.clone();
     click(&mut rt, "conversation-heading");
     assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::Timeline));
-    assert_eq!(live(&rt.state).commands.owner, Some(0));
+    assert_eq!(live(&rt.state).commands.turns.as_ref().unwrap().index, 0);
     assert_eq!(live(&rt.state).drafts[0].text, before);
 }
 

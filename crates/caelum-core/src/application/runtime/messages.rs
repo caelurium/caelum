@@ -111,6 +111,10 @@ pub enum Reply {
     #[serde(skip)]
     Remote(crate::remote::Outcome),
     CheckpointFiles(Vec<String>),
+    ReviewedCheckpointFiles {
+        paths: Vec<String>,
+        working_tree: String,
+    },
     Inbox(Vec<serde_json::Value>),
     Generated(String),
     Task(TaskReply),
