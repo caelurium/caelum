@@ -19,9 +19,17 @@ pub(super) const SINGLE_ROW_WIDTH: f32 = 520.0;
 
 pub(super) fn view(s: &Workspace, pane_width: f32, compact: bool, k: &Kit) -> El {
     let narrow_card = pane_width < 900.0;
-    let activity = section_card("Sessions", activity_card(s, compact, k), k);
+    let activity = k
+        .interactive(section_card("Sessions", activity_card(s, compact, k), k))
+        .key("overview-statistics")
+        .role("button")
+        .label("Session statistics")
+        .help("Open statistics")
+        .focusable(true)
+        .focus_ring(1.5, 0.0, k.c.border_focus)
+        .on_press(crate::commands::open_stats);
     let machines = section_card("Machines", machines_card(s, narrow_card, k), k);
-    let usage = section_card("Usage", usage::card(s, narrow_card, k), k);
+    let usage = section_card("Allowances", usage::card(s, narrow_card, k), k);
     let gap = if compact { 8.0 } else { 12.0 };
     let cards = if pane_width >= SINGLE_ROW_WIDTH {
         row().equal_columns(3).children([activity, machines, usage])

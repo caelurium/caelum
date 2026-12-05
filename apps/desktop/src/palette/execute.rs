@@ -1,4 +1,4 @@
-use caelum_core::application::{HistoryAction, Task};
+use caelum_core::application::HistoryAction;
 use rune::{TextEdit, Tx};
 
 use crate::{
@@ -72,15 +72,8 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
         }
         Action::Checkpoints => crate::commands::open_checkpoints(s),
         Action::Usage => {
-            if let Some(index) = live(s).app.selected {
-                let l = live_mut(s);
-                l.commands.owner = Some(index);
-                l.panels.set_overlay(Some(Screen::Usage));
-                let scope = l.app.sessions[index].scope.clone();
-                l.app.task(Task::Usage {
-                    project: scope.project,
-                    provider: scope.provider,
-                });
+            if let Some(index) = crate::split::composer_target(live(s)).or(live(s).app.selected) {
+                crate::commands::open_session_usage(s, index);
             }
         }
         Action::Stats => crate::commands::open_stats(s),

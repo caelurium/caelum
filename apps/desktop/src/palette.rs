@@ -157,7 +157,9 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
     let filtering = !tokens.is_empty();
     let mut entries = Vec::new();
 
-    let active_session = l.app.selected.and_then(|i| l.app.sessions.get(i));
+    let active_session = crate::split::composer_target(l)
+        .or(l.app.selected)
+        .and_then(|i| l.app.sessions.get(i));
     let has_project = l.app.active_project.is_some();
     let provider = active_session.map(|sess| sess.scope.provider);
     let provider_available = active_session.is_some_and(|sess| sess.scope.provider_available());
@@ -308,17 +310,15 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
             ),
         ]);
     }
-    if (active_session.is_some() && provider_available) || l.app.remote.saved.selected.is_some() {
-        entries.push(Entry::new(
-            Section::Commands,
-            "Statistics",
-            "Inspect token usage, cost, and activity history",
-            None,
-            None,
-            "tokens cost metrics stats",
-            Action::Stats,
-        ));
-    }
+    entries.push(Entry::new(
+        Section::Commands,
+        "Statistics",
+        "Inspect token usage, cost, and activity history",
+        None,
+        None,
+        "tokens cost metrics stats",
+        Action::Stats,
+    ));
     if crate::models::can_open_composer(l) {
         entries.push(Entry::cmd(
             "Choose model",

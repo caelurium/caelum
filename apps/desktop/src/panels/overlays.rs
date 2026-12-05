@@ -9,6 +9,7 @@ use super::{Panels, Screen};
 
 pub(super) enum Overlay {
     Standard(StandardOverlay),
+    Allowances(caelum_core::application::Scope, Option<usize>),
     Attachment(Box<crate::composer::Preview>),
     CreateWorktree(Box<crate::worktree::Form>),
     Diagram(crate::diagrams::Preview),
@@ -57,7 +58,6 @@ standard_overlays!(
     Stats,
     Subagents,
     Timeline,
-    Usage,
     VmHandoff,
     VmThreads,
     Worktrees,
@@ -72,6 +72,7 @@ impl Overlay {
     pub(super) fn screen(&self) -> Screen {
         match self {
             Self::Standard(screen) => screen.screen(),
+            Self::Allowances(..) => Screen::Usage,
             Self::Attachment(_) => Screen::Attachment,
             Self::Diagram(_) => Screen::Diagram,
             Self::Image(_) => Screen::Image,
@@ -84,6 +85,14 @@ impl Overlay {
 }
 
 impl Panels {
+    pub(crate) fn allowances(
+        &mut self,
+        scope: caelum_core::application::Scope,
+        session: Option<usize>,
+    ) {
+        self.overlay = Some(Overlay::Allowances(scope, session));
+    }
+
     fn payload(&self) -> Option<&Overlay> {
         self.overlay
             .as_ref()
@@ -220,7 +229,6 @@ pub(super) fn close(s: &mut Workspace) {
 pub(super) fn dismiss(l: &mut crate::live::Live, overlay: Option<Screen>) {
     match overlay {
         Some(Screen::Fork) => l.app.dismiss_fork(),
-        Some(Screen::Usage) => l.commands.usage_target = None,
         Some(Screen::VmHandoff | Screen::VmStats) => crate::remote::close_popup(l),
         _ => {}
     }
@@ -309,25 +317,18 @@ pub(super) fn body<'a>(
             crate::commands::view(s, k, screen, menus),
         ),
         Screen::Usage => {
-            let antigravity = crate::commands::usage_provider(s)
-                == caelum_core::application::Provider::Antigravity;
+            let Overlay::Allowances(scope, index) = payload else {
+                return None;
+            };
             (
-                if antigravity {
-                    "Antigravity usage"
-                } else {
-                    "OpenCode Go usage"
-                },
-                if antigravity {
-                    "Quota and reset windows."
-                } else {
-                    "Subscription allowances."
-                },
-                crate::commands::view(s, k, screen, menus),
+                "Overview / Allowances",
+                "",
+                crate::commands::usage_view(s, k, scope, *index),
             )
         }
         Screen::Stats => (
-            "Statistics",
-            "Tokens, cost and activity across recorded history.",
+            "Overview / Statistics",
+            "",
             crate::commands::view(s, k, screen, menus),
         ),
         Screen::Diagram => {

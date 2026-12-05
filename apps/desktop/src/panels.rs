@@ -575,6 +575,16 @@ fn scroll(content: El) -> El {
 }
 
 pub fn show(s: &mut Workspace, screen: Screen) {
+    if screen == Screen::Stats {
+        crate::commands::open_stats(s);
+        return;
+    }
+    if screen == Screen::Usage {
+        if let Some(i) = crate::split::composer_target(live(s)).or(live(s).app.selected) {
+            crate::commands::open_session_usage(s, i);
+        }
+        return;
+    }
     if live(s).panels.screen == Screen::Remote && matches!(screen, Screen::Changes | Screen::Files)
     {
         crate::remote::open_changes(s);
@@ -603,9 +613,7 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         | Screen::Sessions
         | Screen::Fork
         | Screen::Rename
-        | Screen::Timeline
-        | Screen::Usage
-        | Screen::Stats => live.panels.set_overlay(Some(screen)),
+        | Screen::Timeline => live.panels.set_overlay(Some(screen)),
         _ => live.panels.screen = screen,
     }
     if screen == Screen::Settings && !live.panels.directory_loaded {
