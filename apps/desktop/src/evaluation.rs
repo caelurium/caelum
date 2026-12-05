@@ -377,6 +377,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         name,
         "timeline"
             | "timeline-empty"
+            | "vercel-timeline"
             | "usage"
             | "usage-loading"
             | "stats"
@@ -384,7 +385,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "stats-error"
             | "stats-empty"
     ) {
-        if name.starts_with("timeline") {
+        if matches!(name, "timeline" | "timeline-empty" | "vercel-timeline") {
             scenes::apply_timeline(l, name);
             return true;
         }

@@ -703,6 +703,12 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     surface.child(review(s, k, layers))
 }
 
+/// The surface behind a docked Files/Changes inspector. Docked routes use the
+/// same fill so a Vercel detail pane sits on the shell instead of a raised card.
+pub(crate) fn inspector_surface(k: &Kit) -> rune::Color {
+    k.c.bg_base.mix(k.c.bg_deep, 0.55)
+}
+
 pub fn inspector(s: &Workspace, k: &Kit) -> El {
     if live(s).panels.screen == Screen::Remote {
         return crate::remote::inspector(s, k);
@@ -720,7 +726,7 @@ pub fn inspector(s: &Workspace, k: &Kit) -> El {
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base.mix(k.c.bg_deep, 0.55))
+        .fill(inspector_surface(k))
         .border(1.0, k.c.border_base)
         .child(
             tabs.child(rune::el().grow(1.0)).child(

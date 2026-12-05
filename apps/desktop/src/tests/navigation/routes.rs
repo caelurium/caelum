@@ -103,13 +103,59 @@ fn routed_pages_and_details_use_theme_surfaces_rules_and_ink() {
             });
             advance(&mut detail, 1.2);
             let panel = element(&detail, "workspace-route");
-            assert_eq!(panel.fill, k.c.layer_01, "{family} {mode} detail surface");
+            let expected = if family == "vercel" {
+                crate::panels::inspector_surface(&k)
+            } else {
+                k.c.layer_01
+            };
+            assert_eq!(panel.fill, expected, "{family} {mode} detail surface");
             assert_eq!(
                 element(&detail, "workspace-route-rule").fill,
                 rule,
                 "{family} {mode} detail rule"
             );
+            assert_eq!(
+                panel.border_color,
+                (family == "vercel").then_some(rule),
+                "{family} {mode} detail seam"
+            );
+            let main = element(&detail, "main-pane");
+            let inspector = element(&detail, "inspector-pane");
+            assert!(
+                (panel.rect[0] - (main.rect[0] + main.rect[2])).abs() <= 1.0,
+                "{family} {mode} detail is not flush with the main pane: {panel:?} vs {main:?}"
+            );
+            assert!(
+                (panel.rect[2] - inspector.rect[2]).abs() <= 1.0
+                    && (panel.rect[3] - inspector.rect[3]).abs() <= 1.0,
+                "{family} {mode} detail does not fill the inspector: {panel:?} vs {inspector:?}"
+            );
         }
+    }
+}
+
+#[test]
+fn vercel_timeline_docks_on_the_shell_and_becomes_a_page_when_narrow() {
+    for (size, page) in [((1280., 1000.), false), ((800., 620.), true)] {
+        let rt = design_runtime("vercel-timeline", size);
+        let k = crate::theme::appearance(true, "vercel", "theme");
+        let rule = k.alpha(k.c.text_base, 0.12);
+        let route = element(&rt, "workspace-route");
+        assert_eq!(
+            route.fill,
+            if page {
+                k.c.page
+            } else {
+                crate::panels::inspector_surface(&k)
+            },
+            "timeline surface at {size:?}"
+        );
+        assert_eq!(
+            route.border_color,
+            (!page).then_some(rule),
+            "timeline seam at {size:?}"
+        );
+        assert!(route.visible[2] > 0.0 && route.visible[3] > 0.0);
     }
 }
 
