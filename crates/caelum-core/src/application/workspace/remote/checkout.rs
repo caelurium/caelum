@@ -199,16 +199,11 @@ impl Workspace {
         let Some(Picker::Ready(mut source)) = self.remote.picker.clone() else {
             return None;
         };
-        if machine.key.account != source.account {
+        if self.reopen_machine_blocker(&machine).is_some() {
             return None;
         }
         let existing = self.registered_checkout(&machine.key);
-        let id = if let Some((id, c)) = existing {
-            if matches!(self.remote.jobs.get(id), Some(Job::Deleting(_)))
-                || !c.source.repository.eq_ignore_ascii_case(&source.repository)
-            {
-                return None;
-            }
+        let id = if let Some((id, _)) = existing {
             id.clone()
         } else {
             let id = uuid::Uuid::new_v4().to_string();

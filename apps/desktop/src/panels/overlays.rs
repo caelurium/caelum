@@ -48,9 +48,8 @@ standard_overlays!(
     Context,
     ApprovalRules,
     RestoreCheckpoint,
-    CreateVm,
+    VmSetup,
     Fork,
-    RemotePicker,
     Runner,
     Session,
     Settings,
@@ -58,7 +57,6 @@ standard_overlays!(
     Stats,
     Subagents,
     Timeline,
-    VmHandoff,
     Worktrees,
 );
 
@@ -97,6 +95,13 @@ impl Panels {
         self.overlay
             .as_ref()
             .or_else(|| self.route().map(|r| &r.content))
+    }
+
+    pub(crate) fn has_route(&self, screen: Screen) -> bool {
+        self.navigation
+            .stack
+            .iter()
+            .any(|route| route.content.screen() == screen)
     }
 
     pub(crate) fn modal(&self) -> Option<Screen> {
@@ -232,7 +237,8 @@ pub(super) fn dismiss(l: &mut crate::live::Live, overlay: Option<Screen>) {
         Some(Screen::Shells) => l.shell_panel = None,
         Some(Screen::Fork) => l.app.cancel_rewind_confirmation(),
         Some(Screen::Timeline) => l.app.dismiss_fork(),
-        Some(Screen::VmHandoff | Screen::VmStats) => crate::remote::close_popup(l),
+        Some(Screen::VmSetup) => crate::remote::close_setup(l),
+        Some(Screen::VmStats) => crate::remote::close_inspection(l),
         _ => {}
     }
 }
@@ -245,9 +251,13 @@ pub(super) fn body<'a>(
 ) -> Option<(&'a str, &'a str, El)> {
     let screen = payload.screen();
     Some(match screen {
+        Screen::VmStats => ("Machine stats", "", crate::remote::machine(s, k)),
         Screen::Settings => ("Settings", "", crate::settings::view(s, k, menus)),
-        Screen::CreateVm => ("Create VM", "", crate::remote::create_view(s, k)),
-        Screen::RemotePicker => ("Open on remote machine", "", crate::remote::picker(s, k)),
+        Screen::VmSetup => (
+            live(s).remote.setup.title(),
+            "",
+            crate::remote::setup_page(s, k),
+        ),
         Screen::RemoveVm => (
             if live(s)
                 .panels
@@ -369,10 +379,6 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         return;
     };
     let screen = payload.screen();
-    if matches!(screen, Screen::VmHandoff | Screen::VmStats) {
-        crate::remote::popup(s, k, layers, close);
-        return;
-    }
     let mut menus = Vec::new();
     let Some((title, description, body)) = body(s, k, payload, &mut menus) else {
         return;
@@ -392,10 +398,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         let available = shell.map_or(height, |r| (r[3] - 170.0).max(220.0));
         (width, frame.h(height.min(available)))
     };
-    let width = if matches!(
-        screen,
-        Screen::RestoreCheckpoint | Screen::CreateVm | Screen::RemotePicker | Screen::Palette
-    ) {
+    let width = if matches!(screen, Screen::RestoreCheckpoint | Screen::Palette) {
         shell.map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
     } else {
         width
@@ -436,7 +439,6 @@ fn fixed_dialog_size(s: &Workspace, screen: Screen) -> (f32, f32) {
             },
         ),
         Screen::CreateWorktree => (500.0, 330.0),
-        Screen::CreateVm | Screen::RemotePicker => (556.0, crate::remote::create_height(s)),
         Screen::Timeline => (620.0, 480.0),
         Screen::Checkpoints => (760.0, 520.0),
         Screen::Fork => (580.0, 420.0),

@@ -120,14 +120,13 @@ fn composer_handoff_can_be_cancelled_then_continued_on_a_vm_without_sending() {
     assert_eq!(button.label.as_deref(), Some("Execution target"));
     assert!(button.visible[3] >= 28. && button.path.contains("composer-bottom-rail"));
     handoff(&mut rt);
-    click(&mut rt, "vm-popover-close");
+    click(&mut rt, "workspace-back");
     assert!(live(&rt.state).panels.overlay().is_none());
     assert!(live(&rt.state).app.vm_handoff().is_none());
     assert!(element(&rt, "live-draft-0").focused);
     handoff(&mut rt);
-    assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::VmHandoff));
-    let popup = element(&rt, "vm-popover");
-    assert!(popup.rect[1] + popup.rect[3] <= button.rect[1] && popup.rect[2] <= 420.);
+    assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::VmSetup));
+    assert!(live(&rt.state).panels.modal().is_none());
     let old = live_mut(&mut rt.state)
         .app
         .commands()
@@ -190,7 +189,7 @@ fn composer_handoff_can_be_cancelled_then_continued_on_a_vm_without_sending() {
     handoff(&mut rt);
     assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::VmStats));
     assert_eq!(
-        element(&rt, "vm-popover").label.as_deref(),
+        element(&rt, "workspace-route").label.as_deref(),
         Some("Machine stats")
     );
     let l = live_mut(&mut rt.state);
@@ -263,7 +262,7 @@ fn vm_setup_occupies_the_composer_until_the_prepared_checkout_restores_the_draft
     handoff(&mut rt);
     prepare(&mut rt, "/project", true);
     click(&mut rt, "handoff-new-vm");
-    super::picker::assert_footer_fits(&rt, "vm-popover");
+    super::picker::assert_footer_fits(&rt, "workspace-route");
     reveal(&mut rt, "create-remote");
     click(&mut rt, "create-remote");
     confirm(&mut rt);
@@ -393,7 +392,8 @@ fn a_home_handoff_source_picker_never_shows_project_sessions_for_general() {
             live(&rt.state).app.active_project.as_deref(),
             Some("/project")
         );
-        assert!(!element(&rt, "vm-home-draft").focusable);
+        assert!(live(&rt.state).panels.overlay().is_none());
+        assert!(rt.find("vm-home-draft").is_none());
         assert!(rt.find("vm-session-0").is_none());
     }
 }

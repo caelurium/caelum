@@ -321,7 +321,9 @@ impl Live {
         );
 
         let branch = crate::commands::before_history_result(self, &event);
-        crate::remote::dismiss_inactive_picker(self);
+        if !self.panels.has_route(crate::panels::Screen::VmSetup) {
+            crate::remote::close_setup(self);
+        }
         let secondary = crate::worktree::NewSecondary::capture(self, &event);
         self.app.apply(event);
         self.sync_editors();

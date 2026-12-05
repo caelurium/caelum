@@ -28,7 +28,7 @@ impl Workspace {
             && matches!(self.remote.saved.checkouts[id].phase, Phase::Ready { .. })
     }
 
-    pub fn vm_session_machine_blocker(&self, machine: &Machine) -> Option<&'static str> {
+    pub fn reopen_machine_blocker(&self, machine: &Machine) -> Option<&'static str> {
         let Some(crate::remote::Picker::Ready(source)) = &self.remote.picker else {
             return Some("Choose a project first.");
         };
@@ -41,9 +41,16 @@ impl Workspace {
         } else if matches!(self.remote.jobs.get(id), Some(Job::Deleting(_))) {
             Some("This VM is being deleted.")
         } else {
-            (!matches!(c.phase, Phase::Ready { .. }))
-                .then_some("Prepare or resume this VM before starting a session.")
+            None
         }
+    }
+
+    pub fn vm_session_machine_blocker(&self, machine: &Machine) -> Option<&'static str> {
+        self.reopen_machine_blocker(machine).or_else(|| {
+            let (_, checkout) = self.registered_checkout(&machine.key)?;
+            (!matches!(checkout.phase, Phase::Ready { .. }))
+                .then_some("Prepare or resume this VM before starting a session.")
+        })
     }
 
     /// Opening a blank editor never submits a prompt or changes the VM branch.

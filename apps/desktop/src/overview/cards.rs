@@ -1,10 +1,5 @@
 use super::{LAPTOP, usage};
-use crate::{
-    Workspace,
-    live::{live, live_mut},
-    panels::Screen,
-    ui,
-};
+use crate::{Workspace, live::live, ui};
 use caelum_core::{
     application::Task,
     remote::{Activity, Checkout, Monitor},
@@ -244,9 +239,7 @@ fn machines_card(s: &Workspace, compact: bool, k: &Kit) -> El {
             .label("Add remote VM")
             .focusable(true)
             .focus_ring(1.5, 0.0, k.c.border_focus)
-            .on_press(|s: &mut Workspace| {
-                live_mut(s).panels.set_overlay(Some(Screen::CreateVm));
-            }),
+            .on_press(crate::remote::open_create),
         );
     }
     rows

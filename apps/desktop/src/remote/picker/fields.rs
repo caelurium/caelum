@@ -20,7 +20,14 @@ pub(super) fn checkout(k: &Kit, source: &Source) -> El {
             _ => "a new origin/caelum/<session-id> branch".into(),
         };
         return ui::caption(
-            format!("Create {destination} from origin/main, then start the VM."),
+            format!(
+                "Create {destination} from origin/main ({}), then start the VM.",
+                source
+                    .published_tip
+                    .as_deref()
+                    .and_then(|tip| tip.get(..8))
+                    .unwrap_or("published tip")
+            ),
             k,
         )
         .wrap()

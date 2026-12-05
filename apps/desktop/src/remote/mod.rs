@@ -3,10 +3,10 @@ mod checkout;
 mod conversation;
 mod create;
 mod handoff;
+mod inspection;
 mod launcher;
 pub(crate) mod native;
 mod picker;
-mod popup;
 mod scene;
 mod setup;
 mod sidebar;
@@ -23,15 +23,14 @@ pub(crate) use checkout::{screen, select, sync};
 pub(crate) use conversation::focus;
 pub(crate) use conversation::{draft_editor, draft_editor_mut, send as send_draft};
 pub(crate) use create::button as create_button;
-pub(crate) use create::height as create_height;
-pub(crate) use create::view as create_view;
+pub(crate) use create::open as open_create;
 pub(crate) use handoff::open as handoff;
+pub(crate) use inspection::Inspection;
+pub(crate) use inspection::clear as close_inspection;
+pub(crate) use inspection::inspect_remote as inspect_machine;
+pub(crate) use inspection::machine;
 pub(crate) use launcher::group as launcher_group;
 pub(crate) use picker::{open, picker};
-pub(crate) use popup::Inspection;
-pub(crate) use popup::clear as close_popup;
-pub(crate) use popup::inspect_remote as inspect_machine;
-pub(crate) use popup::view as popup;
 pub(crate) use scene::scene;
 pub(crate) use sidebar::{finish_removals, removal, request_removal, section as sidebar};
 pub(crate) use threads::new_boat_conversation;
@@ -52,12 +51,55 @@ pub(crate) struct State {
     open_when_ready: Option<(String, checkout::Open)>,
     key: TextEdit,
     form: picker::Form,
+    pub(crate) setup: Setup,
     folders: create::Folders,
     restored: bool,
     editors: std::collections::HashMap<String, conversation::Editors>,
     mounted: Option<(String, setup::Dock)>,
     review: changes::Panel,
     checked_deadlines: std::collections::HashSet<(caelum_core::remote::MachineId, i64)>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Setup {
+    Create,
+    #[default]
+    Pick,
+    Handoff,
+}
+
+impl Setup {
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Create => "Create VM",
+            Self::Pick => "Open on remote machine",
+            Self::Handoff => "Continue on VM",
+        }
+    }
+
+    fn open(self, l: &mut crate::live::Live) {
+        l.remote.setup = self;
+        crate::panels::open_page(l, crate::panels::Screen::VmSetup);
+    }
+}
+
+pub(crate) fn close_setup(l: &mut crate::live::Live) {
+    l.app.dismiss_vm_handoff();
+    l.app.remote.picker = None;
+}
+
+pub(crate) fn setup_page(s: &Workspace, k: &Kit) -> El {
+    let body = match live(s).remote.setup {
+        Setup::Create => create::view(s, k),
+        Setup::Pick => picker(s, k),
+        Setup::Handoff => handoff::view(s, k),
+    };
+    col()
+        .w_full()
+        .h_full()
+        .min_w(0.)
+        .min_h(0.)
+        .child(body.max_w(780.))
 }
 
 fn machine_dot_color(state: &str, k: &Kit) -> rune::Color {
@@ -73,21 +115,6 @@ fn loading(label: &str, k: &Kit) -> El {
         .w_full()
         .padding(12.0)
         .child(ui::busy_text(label, k.ty.ui, k).role("status"))
-}
-
-pub(crate) fn dismiss_inactive_picker(l: &mut crate::live::Live) {
-    use crate::panels::Screen;
-
-    let screen = l.panels.overlay();
-    if screen != Some(Screen::VmHandoff) {
-        l.app.dismiss_vm_handoff();
-    }
-    if !matches!(
-        screen,
-        Some(Screen::CreateVm | Screen::RemotePicker | Screen::VmHandoff)
-    ) {
-        l.app.remote.picker = None;
-    }
 }
 
 pub(crate) fn pinned_for_project(s: &Workspace, k: &Kit, project: &str) -> Option<El> {
@@ -109,7 +136,10 @@ pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
                         .grow(1.0)
                         .min_w(0.0),
                 )
-                .child(create_button(k).key("settings-create-vm")),
+                .children(
+                    (!live(s).panels.has_route(crate::panels::Screen::VmSetup))
+                        .then(|| create_button(k).key("settings-create-vm")),
+                ),
         )
         .child(connection(s, k));
     if let Some(list) = &live(s).app.remote.inventory {
