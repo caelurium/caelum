@@ -70,7 +70,6 @@ pub enum Screen {
     Files,
     Changes,
     Worktrees,
-    CreateWorktree,
     Shells,
     Subagents,
     Runner,
@@ -173,6 +172,7 @@ pub struct Panels {
     selection: Option<Selection>,
     preview_page: usize,
     pub rename_worktree: Option<crate::worktree::RenameForm>,
+    pub(crate) worktree_form: Option<Box<crate::worktree::Form>>,
     pub(crate) directory: TextEdit,
     directory_loaded: bool,
 }
@@ -238,6 +238,7 @@ impl Default for Panels {
             selection: None,
             preview_page: 0,
             rename_worktree: None,
+            worktree_form: None,
             directory: TextEdit::new(""),
             directory_loaded: false,
         }
@@ -324,7 +325,9 @@ impl Panels {
             .worktree()
             .is_some_and(crate::worktree::Form::selected_home_checkout)
         {
+            self.clear_routes();
             self.set_overlay(None);
+            self.worktree_form = None;
             form_changed = true;
         }
         if self
@@ -609,10 +612,14 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         crate::remote::open_changes(s);
         return;
     }
-    if screen == Screen::Worktrees
-        && let Some(project) = live(s).app.active_project.clone()
-    {
-        crate::checkouts::manage(s, project);
+    if screen == Screen::Worktrees {
+        if let Some(project) = crate::checkouts::navigation_path(live(s)).map(str::to_owned) {
+            crate::checkouts::manage(s, project);
+        } else {
+            let l = live_mut(s);
+            l.checkouts.project = None;
+            open_page(l, screen);
+        }
         return;
     }
     if screen == Screen::Session {
@@ -626,9 +633,7 @@ pub fn show(s: &mut Workspace, screen: Screen) {
     let live = live_mut(s);
     match screen {
         Screen::Files | Screen::Changes => live.panels.inspector = screen,
-        Screen::Worktrees | Screen::Session | Screen::Fork | Screen::Timeline => {
-            live.panels.set_overlay(Some(screen))
-        }
+        Screen::Session | Screen::Fork | Screen::Timeline => live.panels.set_overlay(Some(screen)),
         _ => live.panels.screen = screen,
     }
     let Some(project) = live.app.active_project.clone() else {
@@ -655,10 +660,6 @@ pub fn show(s: &mut Workspace, screen: Screen) {
             }
         }
         Screen::Changes => live.app.task(Task::Git { project }),
-        Screen::Worktrees => live.app.task(Task::Worktrees {
-            project,
-            directory: live.app.preferences.worktree_directory.clone(),
-        }),
         _ => {}
     }
 }

@@ -324,11 +324,12 @@ impl Live {
         if !self.panels.has_route(crate::panels::Screen::VmSetup) {
             crate::remote::close_setup(self);
         }
-        let secondary = crate::worktree::NewSecondary::capture(self, &event);
+        crate::worktree::discard_stale(self);
+        let worktree = crate::worktree::Completion::capture(self, &event);
         self.app.apply(event);
         self.sync_editors();
-        if let Some(pane) = secondary {
-            pane.reveal(self);
+        if let Some(worktree) = worktree {
+            worktree.reveal(self);
         }
         crate::commands::after_history_result(self, branch);
         if restoring && self.home.editor.text != self.app.home.draft.text {
@@ -371,10 +372,12 @@ impl Live {
             if crate::palette::destinations::shown(self)
                 || matches!(
                     self.panels.overlay(),
-                    Some(crate::panels::Screen::Worktrees | crate::panels::Screen::CreateWorktree)
+                    Some(crate::panels::Screen::Worktrees)
                 )
             {
+                self.panels.clear_routes();
                 self.panels.set_overlay(None);
+                self.panels.worktree_form = None;
             }
             self.panels.archived = false;
             self.panels.screen = crate::panels::Screen::Conversation;
@@ -640,6 +643,7 @@ impl Live {
         changed |= crate::composer::sync(self, tx);
         changed |= crate::models::sync(self);
         self.panels.remember(&mut self.app);
+        crate::worktree::discard_stale(self);
         changed |= self.panels.sync(&self.app);
         if let Some((key, review)) = self
             .panels

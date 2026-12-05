@@ -459,12 +459,6 @@ pub fn worktree(el: El, project: String, path: String, origin: String) -> El {
         let project = project.clone();
         let path = path.clone();
         let current_name = crate::checkouts::name(tree).to_owned();
-        let rename = Task::RenameWorktree {
-            project: project.clone(),
-            path: path.clone(),
-            name: current_name.clone(),
-            directory: app.preferences.worktree_directory.clone(),
-        };
         let menu = Menu::new()
             .item(
                 Item::new("split-vertical", "Open in split right")
@@ -486,13 +480,7 @@ pub fn worktree(el: El, project: String, path: String, origin: String) -> El {
             .item(
                 Item::new("rename", "Rename worktree")
                     .icon(&ui::EDIT)
-                    .enabled(
-                        !app.services.busy(&rename)
-                            && !app.services.busy(&Task::RemoveWorktree {
-                                project: project.clone(),
-                                path: path.clone(),
-                            }),
-                    ),
+                    .enabled(crate::worktree::rename_allowed(app, &project, &path)),
             )
             .separator()
             .item(

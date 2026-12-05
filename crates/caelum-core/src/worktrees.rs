@@ -323,7 +323,11 @@ impl WorktreePaths {
             return Err(WorktreeError::Locked);
         }
 
-        if !try_fast_remove(project.path(), Path::new(&entry.path))? {
+        let path = Path::new(&entry.path);
+        if path.is_dir() && lifecycle::checkout_changes(path)? != (false, false) {
+            return Err(WorktreeError::LocalFiles);
+        }
+        if !try_fast_remove(project.path(), path)? {
             checked(project.path(), &["worktree", "remove", "--", &entry.path])?;
         }
         if let Ok(mut labels) = read_labels(&common) {
@@ -535,16 +539,9 @@ fn trash_cleanup_sender() -> &'static mpsc::Sender<(PathBuf, PathBuf)> {
 
 /// Stage a clean worktree into a same-filesystem sibling trash folder so
 /// `git worktree prune` finishes immediately and recursive deletion runs off
-/// the worktree actor. Dirty checkouts and submodules fall back to Git.
+/// the worktree actor. The caller has checked local files; submodules fall back to Git.
 fn try_fast_remove(project: &Path, worktree: &Path) -> Result<bool, WorktreeError> {
     if !worktree.is_dir() || worktree.join(".gitmodules").exists() {
-        return Ok(false);
-    }
-    let status = git(
-        worktree,
-        &["status", "--porcelain", "--untracked-files=normal"],
-    )?;
-    if !status.status.success() || !status.stdout.is_empty() {
         return Ok(false);
     }
     let Some(parent) = worktree.parent() else {
@@ -720,6 +717,8 @@ pub enum WorktreeError {
     MainWorktree,
     #[error("This worktree is locked. Unlock it in Git before removing it.")]
     Locked,
+    #[error("The worktree has changed or ignored files. Move or commit them before removing it.")]
+    LocalFiles,
     #[error("The selected base does not contain this project's directory.")]
     MissingProjectDirectory,
     #[error("Enter a worktree name of 1–100 characters without control characters.")]
@@ -935,6 +934,14 @@ mod tests {
         fs::write(path.join("unsaved.txt"), "keep").unwrap();
         assert!(test.client.remove(&test.repo, &entry.path).is_err());
         fs::remove_file(path.join("unsaved.txt")).unwrap();
+        fs::write(path.join(".gitignore"), "private.tmp\n").unwrap();
+        commit(path, "Ignore local scratch file");
+        fs::write(path.join("private.tmp"), "keep").unwrap();
+        assert!(matches!(
+            test.client.remove(&test.repo, &entry.path),
+            Err(WorktreeError::LocalFiles)
+        ));
+        assert_eq!(fs::read(path.join("private.tmp")).unwrap(), b"keep");
         checked(
             &test.repo,
             &["worktree", "lock", "--reason", "in use", &entry.path],

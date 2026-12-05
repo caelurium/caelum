@@ -41,6 +41,16 @@ impl Workspace {
         self.project_open.is_some()
     }
 
+    pub fn project_open_request(&self) -> Option<u64> {
+        self.project_open
+    }
+
+    pub fn dismiss_project_open(&mut self, request: u64) {
+        if self.project_open == Some(request) {
+            self.project_open = None;
+        }
+    }
+
     pub fn open_project(&mut self, path: String) {
         self.begin_project_open(path, None);
     }
