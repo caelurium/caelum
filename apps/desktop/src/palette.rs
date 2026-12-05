@@ -356,15 +356,17 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
             "branch split",
             Action::Fork,
         ));
-        entries.push(Entry::new(
-            Section::Commands,
-            "Rename session",
-            "Set a custom title saved with the provider",
-            None,
-            None,
-            "title label",
-            Action::Rename,
-        ));
+        if has_remote_session && crate::split::composer_target(l).is_some() {
+            entries.push(Entry::new(
+                Section::Commands,
+                "Rename session",
+                "Set a custom title saved with the provider",
+                None,
+                None,
+                "title label",
+                Action::Rename,
+            ));
+        }
         if matches!(provider, Some(Provider::OpenCode | Provider::Antigravity)) {
             entries.push(Entry::new(
                 Section::Commands,

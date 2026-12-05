@@ -36,7 +36,10 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
         return true;
     }
     l.app.sessions[index].error = None;
-    if matches!(command, LocalCommand::Usage | LocalCommand::Stats) {
+    if matches!(
+        command,
+        LocalCommand::Usage | LocalCommand::Stats | LocalCommand::Sessions
+    ) {
         let draft = l.commands.previous_drafts[index].clone();
         l.drafts[index].replace_text(&draft);
         l.app.sessions[index].draft = draft;
@@ -53,14 +56,7 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
         | LocalCommand::Export
         | LocalCommand::Rename
         | LocalCommand::Rewind => unreachable!("conversation control dispatched above"),
-        LocalCommand::Sessions => {
-            let scope = l.app.sessions[index].scope.clone();
-            l.commands.sessions_search.clear();
-            l.commands.sessions_selected = None;
-            l.commands.sessions_search.focused = true;
-            l.panels.set_overlay(Some(Screen::Sessions));
-            l.app.discover_sessions(scope);
-        }
+        LocalCommand::Sessions => super::sessions::open_history(s, index, tx),
         LocalCommand::Models => crate::models::open(s, None),
         LocalCommand::Variants => open_variants(s, index),
         LocalCommand::Effort => {

@@ -66,9 +66,6 @@ pub(crate) fn route_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Some(Screen::Timeline) if matches!(ev.key, Key::Up | Key::Down) => {
             crate::commands::timeline_key(s, ev, tx)
         }
-        Some(Screen::Sessions) if matches!(ev.key, Key::Up | Key::Down | Key::Enter) => {
-            crate::commands::sessions_key(s, ev, tx)
-        }
         _ if ev.is_command('k') && live(s).panels.modal().is_none() => {
             crate::palette::open(s);
             true

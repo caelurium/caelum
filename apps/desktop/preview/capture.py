@@ -28,6 +28,7 @@ interactions = {
     "question-pending": ("questions", [{"t": 0.25, "key": "question-submit-fixture"}]),
     "conversation-overview-idle": ("session-feed", [{"t": 0.25, "key": "nav-overview"}]),
     "session-feed-search": ("session-feed", [{"t": 0.25, "key": "session-search"}, {"t": 0.4, "paste": "focus"}]),
+    "provider-history": ("session-feed", [{"t": 0.15, "key": "live-session-3"}, {"t": 0.3, "key": "live-draft-3"}, {"t": 0.4, "paste": "/sessions"}, {"t": 0.55, "type": "key", "name": "Enter"}]),
     "composer-focus": ("", [{"t": 0.25, "key": "live-draft-0"}]),
     "check-details": ("merge-ready", [{"t": 0.25, "key": "review-checks-toggle"}]),
     "worktree-base": ("worktree-create", [{"t": 0.25, "key": "worktree-base-trigger"}]),

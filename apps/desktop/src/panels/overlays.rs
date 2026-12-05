@@ -49,17 +49,14 @@ standard_overlays!(
     Fork,
     Launcher,
     RemotePicker,
-    Rename,
     Runner,
     Session,
-    Sessions,
     Settings,
     Shells,
     Stats,
     Subagents,
     Timeline,
     VmHandoff,
-    VmThreads,
     Worktrees,
 );
 
@@ -258,11 +255,6 @@ pub(super) fn body<'a>(
             "",
             crate::remote::removal(s, k),
         ),
-        Screen::VmThreads => (
-            "Conversations on this VM",
-            "",
-            crate::remote::threads_view(s, k),
-        ),
         Screen::Worktrees => (
             "Caelum worktrees",
             "Created in Caelum for this project.",
@@ -306,16 +298,6 @@ pub(super) fn body<'a>(
                 crate::commands::view(s, k, screen, menus),
             )
         }
-        Screen::Rename => (
-            "Rename session",
-            "This title is saved with the provider and stops automatic naming in Caelum.",
-            crate::commands::view(s, k, screen, menus),
-        ),
-        Screen::Sessions => (
-            "Sessions",
-            "Browse earlier conversations from this provider.",
-            crate::commands::view(s, k, screen, menus),
-        ),
         Screen::Usage => {
             let Overlay::Allowances(scope, index) = payload else {
                 return None;
@@ -410,11 +392,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     };
     let width = if matches!(
         screen,
-        Screen::Settings
-            | Screen::CreateVm
-            | Screen::Diagram
-            | Screen::RemotePicker
-            | Screen::VmThreads
+        Screen::Settings | Screen::CreateVm | Screen::Diagram | Screen::RemotePicker
     ) {
         shell.map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
     } else {
@@ -461,17 +439,7 @@ fn fixed_dialog_size(s: &Workspace, screen: Screen) -> (f32, f32) {
         Screen::Timeline => (620.0, 480.0),
         Screen::Subagents => (740.0, 560.0),
         Screen::Checkpoints => (760.0, 520.0),
-        Screen::Sessions | Screen::Fork => (580.0, 420.0),
-        Screen::VmThreads => {
-            let saved = &live(s).app.remote.saved;
-            let parked = saved
-                .selected
-                .as_ref()
-                .and_then(|id| saved.checkouts.get(id))
-                .map_or(0, |c| c.other_threads.len());
-            (460.0, 100.0 + 48.0 * parked.min(6) as f32)
-        }
-        Screen::Rename => (460.0, 155.0),
+        Screen::Fork => (580.0, 420.0),
         Screen::Stats => (720.0, 620.0),
         Screen::Image => (760.0, 480.0),
         Screen::Diagram => (920.0, 620.0),

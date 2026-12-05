@@ -25,6 +25,7 @@ pub use menus::new_general_session;
 pub use menus::overlays;
 pub(crate) use reading::Bookmark;
 pub use runtime::setup;
+pub(crate) use sidebar::SESSION_ROW_HEIGHT;
 pub use sidebar::on_key as sidebar_key;
 pub(crate) use sidebar::select as select_session;
 pub use sidebar::sidebar;
@@ -300,6 +301,7 @@ impl Live {
     }
 
     pub(crate) fn apply(&mut self, event: Event) {
+        crate::commands::rename::apply(self, &event);
         self.forms.apply(&event);
         let questions_changed = matches!(&event, Event::Questions(_));
         if let Some(panel) = &mut self.shell_panel {
@@ -643,6 +645,7 @@ impl Live {
             self.menu = None;
             changed = true;
         }
+        changed |= crate::commands::rename::sync(self, tx);
         changed |= crate::composer::sync(self, tx);
         changed |= crate::models::sync(self);
         self.panels.remember(&mut self.app);

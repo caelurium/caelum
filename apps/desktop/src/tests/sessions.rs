@@ -246,10 +246,8 @@ fn sessions_slash_command_opens_provider_history_and_resumes_a_selected_session(
     key(&mut rt, Key::Enter, Mods::default());
     advance(&mut rt, 0.2);
 
-    assert_eq!(
-        rt.state.live.as_ref().unwrap().panels.overlay(),
-        Some(crate::panels::Screen::Sessions)
-    );
+    assert!(rt.state.live.as_ref().unwrap().panels.overlay().is_none());
+    assert!(element(&rt, "scoped-session-search").focused);
     assert!(rt.find("provider-session-0").is_some());
     let commands = rt.state.live.as_mut().unwrap().app.commands();
     assert!(commands.iter().any(|(_, command)| {
@@ -261,7 +259,9 @@ fn sessions_slash_command_opens_provider_history_and_resumes_a_selected_session(
         )
     }));
 
-    click(&mut rt, "provider-session-0");
+    key(&mut rt, Key::Down, Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.state.live.as_ref().unwrap().commands.sessions.is_none());
     assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(0));
     assert_eq!(rt.state.live.as_ref().unwrap().panels.overlay(), None);
     assert!(
@@ -278,6 +278,30 @@ fn sessions_slash_command_opens_provider_history_and_resumes_a_selected_session(
                     if key.id == "old-codex-session"
             ))
     );
+}
+
+#[test]
+fn dismissing_provider_history_restores_sidebar_filters_visibility_and_draft() {
+    let mut rt = live_runtime_size((800., 620.));
+    rt.update(|s, _| {
+        s.sidebar.set_open(false);
+        let l = crate::live::live_mut(s);
+        l.panels.archived = true;
+        l.panels.sessions.replace_text("original filter");
+    });
+    fill(&mut rt, "live-draft-0", "Unsent work");
+    fill(&mut rt, "live-draft-0", "/sessions");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(rt.state.sidebar.is_open());
+    fill(&mut rt, "scoped-session-search", "other filter");
+    key(&mut rt, Key::Escape, Mods::default());
+    let l = crate::live::live(&rt.state);
+    assert!(l.commands.sessions.is_none());
+    assert!(!rt.state.sidebar.is_open());
+    assert_eq!(l.panels.sessions.text, "original filter");
+    assert!(l.panels.archived);
+    assert_eq!(l.drafts[0].text, "Unsent work");
 }
 
 #[test]
