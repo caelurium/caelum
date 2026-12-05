@@ -3,7 +3,7 @@ mod drawer;
 mod strip;
 
 pub use drawer::{State, panel};
-pub use strip::{batch_view, composer_strip};
+pub use strip::{batch_view, composer_strip, transcript_rows};
 
 use crate::{
     Workspace,
@@ -16,15 +16,13 @@ use caelum_core::application::{
     presentation::{Outcome, Tool, now},
     subagents::Subagent,
 };
-use rune::{El, col, row, text};
+use rune::{El, col, icon, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 
 pub fn view(s: &Workspace, k: &Kit, index: usize, entry: &Entry, task: &Subagent) -> El {
     let tool = Tool::from_entry(entry, now());
     let row_id = live(s).app.sessions[index].transcript_id(entry);
-    let id = entry.id.clone();
     let disclosure = row_id.to_string();
-    let escape_disclosure = disclosure.clone();
     let expanded = live(s).expanded.contains(&(index, disclosure.clone()));
     let state = match tool.outcome {
         Outcome::Running => "Running",
@@ -40,110 +38,44 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, entry: &Entry, task: &Subagent
         Outcome::Interrupted => k.c.warning.fg,
         _ => k.c.text_muted,
     };
-    let status_pill = row()
-        .center_y()
-        .gap(5.0)
-        .px(6.0)
-        .py(2.0)
-        .radius(5.0)
-        .fill(k.alpha(ink, 0.12))
-        .children((tool.outcome == Outcome::Running).then(|| {
-            rune::el()
-                .size(5.0, 5.0)
-                .radius(2.5)
-                .fill(ink)
-                .a11y_hidden()
-        }))
-        .child(text(state).font(k.ty.small).color(ink));
-    let heading = k
-        .interactive(
-            row()
-                .w_full()
-                .center_y()
-                .gap(7.0)
-                .padding(10.0)
-                .radius(8.0)
-                .child(
-                    rune::el()
-                        .size(7.0, 7.0)
-                        .radius(3.5)
-                        .fill(ink)
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(&task.description)
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_base)
-                        .truncate()
-                        .min_w(0.0)
-                        .grow(1.0),
-                )
-                .child(status_pill)
-                .children((tool.outcome != Outcome::Running).then(|| ui::outcome(tool.outcome, k)))
-                .child(ui::disclosure(expanded, k)),
+    let header = disclosure_row(k)
+        .child(
+            text(&task.description)
+                .font(k.ty.small_medium)
+                .color(k.c.text_base)
+                .help(&task.description)
+                .truncate()
+                .min_w(0.0)
+                .grow(1.0),
         )
-        .role("button")
+        .children(expanded.then(|| {
+            let meta = match &task.model {
+                Some(model) => format!("{} · {model}", task.agent),
+                None => task.agent.clone(),
+            };
+            ui::caption(&meta, k)
+                .help(&meta)
+                .truncate()
+                .max_w(140.0)
+                .min_w(0.0)
+        }))
+        .child(ui::caption(state, k).color(ink))
+        .children((!tool.timing.is_empty()).then(|| ui::caption(&tool.timing, k)))
+        .child(ui::disclosure(expanded, k))
         .label(format!("{}: {}", task.agent, task.description))
-        .description(state)
-        .expanded(expanded)
-        .focusable(true)
-        .focus_ring(1.5, 0.0, k.c.border_focus)
-        .key(format!("subagent-{index}-{row_id}"))
-        .on_key(move |s: &mut Workspace, ev, tx| {
-            if ev.key == rune::Key::Escape
-                && live_mut(s)
-                    .expanded
-                    .remove(&(index, escape_disclosure.clone()))
-            {
-                tx.keep_on_screen(format!("subagent-{index}-{escape_disclosure}"));
-                return true;
-            }
-            false
-        })
-        .on_press_tx(move |s: &mut Workspace, tx| {
-            tx.keep_on_screen(format!("subagent-{index}-{disclosure}"));
-            let l = live_mut(s);
-            if !l.expanded.remove(&(index, disclosure.clone())) {
-                l.expanded.insert((index, disclosure.clone()));
-                l.app.peek_subagent(index, &id);
-                l.sync_editors();
-            }
-        });
-    let mut content = col()
-        .w_full()
-        .radius(9.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
-        .child(heading);
-    if !tool.error.is_empty() {
-        content = content.child(
-            ui::caption(&tool.error, k)
-                .color(k.c.danger.fg)
-                .px(10.0)
-                .pb(8.0),
-        );
-    }
-    if !expanded {
-        return content;
-    }
-    content = content.child(ui::divider(k));
-    let mut footer = row()
-        .w_full()
-        .center_y()
-        .gap(6.0)
-        .px(10.0)
-        .pt(8.0)
-        .child(ui::caption(format!("Subagent · {}", task.agent), k))
-        .child(ui::caption(&tool.timing, k).grow(1.0));
-    if let Some(child) = task.session_id.as_deref() {
-        if let Some(preview) = child_preview(s, k, index, child) {
-            content = content.child(preview);
-        }
+        .description(state);
+    let mut heading = row().w_full().center_y().gap(4.0).child(disclosure_button(
+        header,
+        k,
+        index,
+        disclosure,
+        expanded,
+        Some(entry.id.clone()),
+    ));
+    if expanded && task.session_id.is_some() {
         let id = entry.id.clone();
-        footer = footer.child(
-            ui::Button::new("Open session")
-                .icon(&ui::EXTERNAL)
-                .variant(ButtonVariant::Outline)
+        heading = heading.child(
+            quiet_button(&ui::EXTERNAL, "Open session")
                 .on_press(move |s: &mut Workspace| {
                     let l = live_mut(s);
                     if l.app.open_subagent(index, &id).is_some() {
@@ -153,15 +85,19 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, entry: &Entry, task: &Subagent
                     }
                 })
                 .build(k)
-                .h(26.0)
-                .px(8.0)
                 .key(format!("subagent-open-{index}-{row_id}")),
         );
     }
-    content = content.child(footer);
-    let mut details = col().w_full().gap(10.0).padding(10.0);
-    if let Some(model) = &task.model {
-        details = details.child(ui::caption(format!("Model · {model}"), k));
+    let mut content = col().w_full().gap(4.0).child(heading);
+    if !tool.error.is_empty() {
+        content = content.child(ui::caption(&tool.error, k).color(k.c.danger.fg).pl(27.0));
+    }
+    if !expanded {
+        return content;
+    }
+    let mut details = col().w_full().gap(6.0).pl(27.0).pr(6.0);
+    if let Some(preview) = child_preview(s, k, index, task, &tool.output) {
+        details = details.child(preview);
     }
     for (name, value) in [("Result", &tool.output), ("Prompt", &task.prompt)] {
         if !value.is_empty() {
@@ -171,47 +107,107 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, entry: &Entry, task: &Subagent
     content.child(details)
 }
 
-fn child_preview(s: &Workspace, k: &Kit, parent: usize, child: &str) -> Option<El> {
-    use caelum_core::application::presentation::{excerpt, latest_message};
-    let l = live(s);
-    let owner = &l.app.sessions[parent];
-    let (index, session) = l.app.sessions.iter().enumerate().find(|(i, v)| {
-        *i != parent
-            && !v.forgotten()
-            && !v.archived()
-            && v.scope == owner.scope
-            && v.remote_id.as_deref() == Some(child)
-    })?;
-    let (label, detail, ink) = if let Some(question) = crate::questions::preview(l, index) {
-        ("Needs your input", question, k.c.warning.fg)
-    } else if let Some((_, text)) = latest_message(&session.conversation.entries) {
-        ("From the child conversation", text, k.c.text_accent)
-    } else if let Some(error) = &session.error {
-        ("Child conversation", excerpt(error), k.c.danger.fg)
-    } else if session.loading() {
-        (
-            "Child conversation",
-            "Loading messages…".into(),
-            k.c.text_muted,
+fn disclosure_row(k: &Kit) -> El {
+    row()
+        .grow(1.0)
+        .min_w(0.0)
+        .center_y()
+        .gap(7.0)
+        .py(7.0)
+        .px(6.0)
+        .radius(7.0)
+        .child(
+            icon(&ui::SUBAGENTS, 14.0)
+                .color(k.c.icon_muted)
+                .a11y_hidden(),
         )
-    } else {
-        return None;
-    };
-    Some(
-        col()
-            .w_full()
-            .px(10.0)
-            .pb(8.0)
-            .gap(3.0)
-            .child(ui::caption(label, k).color(ink))
-            .child(
-                text(detail)
-                    .font(k.ty.ui)
-                    .color(k.c.text_base)
-                    .wrap_anywhere()
-                    .max_lines(3),
-            ),
-    )
+}
+
+fn disclosure_button(
+    header: El,
+    k: &Kit,
+    index: usize,
+    disclosure: String,
+    expanded: bool,
+    peek: Option<String>,
+) -> El {
+    let key = format!("subagent-{index}-{disclosure}");
+    let escape = disclosure.clone();
+    let anchor = key.clone();
+    k.interactive(header)
+        .role("button")
+        .expanded(expanded)
+        .focusable(true)
+        .focus_ring(1.5, 0.0, k.c.border_focus)
+        .key(&key)
+        .on_key(move |s: &mut Workspace, ev, tx| {
+            if ev.key == rune::Key::Escape && live_mut(s).expanded.remove(&(index, escape.clone()))
+            {
+                tx.keep_on_screen(&anchor);
+                return true;
+            }
+            false
+        })
+        .on_press_tx(move |s: &mut Workspace, tx| {
+            tx.keep_on_screen(&key);
+            let l = live_mut(s);
+            if !l.expanded.remove(&(index, disclosure.clone())) {
+                l.expanded.insert((index, disclosure.clone()));
+                if let Some(id) = &peek {
+                    l.app.peek_subagent(index, id);
+                    l.sync_editors();
+                }
+            }
+        })
+}
+
+fn child_preview(
+    s: &Workspace,
+    k: &Kit,
+    parent: usize,
+    task: &Subagent,
+    result: &str,
+) -> Option<El> {
+    use caelum_core::application::presentation::{excerpt, latest_assistant_message};
+    let l = live(s);
+    let index = l
+        .app
+        .subagent_session(parent, task.session_id.as_deref()?)
+        .filter(|i| *i != parent)?;
+    let session = &l.app.sessions[index];
+    if let Some(question) = crate::questions::preview(l, index) {
+        return Some(
+            col()
+                .w_full()
+                .gap(3.0)
+                .child(ui::caption("Needs your input", k).color(k.c.warning.fg))
+                .child(
+                    text(question)
+                        .font(k.ty.small)
+                        .color(k.c.text_base)
+                        .wrap_anywhere()
+                        .max_lines(3),
+                ),
+        );
+    }
+    if let Some(snippet) = latest_assistant_message(&session.conversation.entries)
+        && snippet != excerpt(result)
+        && snippet != excerpt(&task.prompt)
+    {
+        return Some(
+            text(snippet)
+                .font(k.ty.small)
+                .color(k.c.text_base)
+                .wrap_anywhere()
+                .max_lines(3),
+        );
+    }
+    if let Some(error) = &session.error {
+        return Some(ui::caption(excerpt(error), k).color(k.c.danger.fg));
+    }
+    session
+        .loading()
+        .then(|| ui::caption("Loading messages…", k))
 }
 
 fn section(s: &Workspace, k: &Kit, index: usize, id: &str, name: &str, value: &str) -> El {
@@ -356,7 +352,7 @@ pub(crate) fn scene(s: &mut Workspace, status: &str) {
             "Trace validation errors",
             "Check cancellation",
             "Review reconnect handling",
-            "Inspect queue ownership",
+            "Inspect queue ownership while new requests arrive and the previous worker is still draining its pending retries",
         ]
         .into_iter()
         .enumerate()

@@ -23,6 +23,25 @@ fn composer_strip_text(rt: &Runtime<Workspace>) -> String {
         .join(" ")
 }
 
+#[test]
+fn grouped_calls_take_one_transcript_row_above_the_expanded_composer() {
+    let mut rt = fixture((800.0, 620.0), "mixed");
+    let batch = "subagent-0-batch-opencode-tool-explore";
+    assert_eq!(element(&rt, batch).expanded, Some(false));
+    assert!(rt.find("live-entry-0-opencode-tool-review-0").is_none());
+    click(&mut rt, batch);
+    assert_eq!(element(&rt, batch).expanded, Some(true));
+    assert!(
+        rt.find("subagent-batch-open-0-opencode-tool-explore")
+            .is_some()
+    );
+    click(&mut rt, batch);
+    click(&mut rt, "subagents-composer-toggle");
+    let row = element(&rt, batch).visible;
+    assert!(row[3] > 0.0);
+    assert!(row[1] + row[3] <= element(&rt, "message-composer").rect[1]);
+}
+
 fn provider_event(
     rt: &mut Runtime<Workspace>,
     session: &str,
@@ -216,13 +235,14 @@ fn tasks_show_named_progress_complete_in_place_and_copy_prompt_and_result() {
             element(&rt, "session-waiting-0").label.as_deref(),
             Some("1 subagent running")
         );
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|e| !e.exiting && e.text.as_deref() == Some("Subagent · explore"))
+        assert_eq!(
+            element(&rt, key).label.as_deref(),
+            Some("explore: Map request flow")
         );
         click(&mut rt, "subagent-Prompt-0-opencode-tool-explore-copy");
-        assert!(clipboard.text().unwrap().starts_with("Trace the request"));
+        let launch = &live::live(&rt.state).app.sessions[0].conversation.entries[1];
+        let task = caelum_core::application::subagents::Subagent::from_entry(launch).unwrap();
+        assert_eq!(clipboard.text().unwrap().as_str(), task.prompt);
         click(&mut rt, key);
         assert_eq!(element(&rt, key).expanded, Some(false));
         rt.update(|s, _| s.live.as_mut().unwrap().apply(Event::OpenCode(caelum_protocol::OpenCodeEvent {
@@ -335,6 +355,26 @@ fn peeking_loads_the_child_without_navigating_and_shows_its_own_question() {
         .iter()
         .position(|session| session.remote_id.as_deref() == Some("ses_explore"))
         .unwrap();
+    let delegation = "You are a subagent spawned by another session. Trace the request.";
+    rt.update(|s, _| {
+        live::live_mut(s).app.sessions[child].conversation.history(
+            Provider::OpenCode,
+            &[json!({"id":"delegation", "type":"user", "text":delegation})],
+            false,
+        );
+    });
+    advance(&mut rt, 0.1);
+    let shows = |rt: &Runtime<Workspace>, value: &str| {
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.text.as_deref() == Some(value))
+    };
+    assert!(!shows(&rt, delegation));
+    click(&mut rt, "subagents-composer-inspect");
+    click(&mut rt, "subagent-drawer-peek-opencode-tool-explore");
+    assert!(!shows(&rt, delegation));
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
     let delta = || {
         Event::OpenCode(caelum_protocol::OpenCodeEvent {
             project_path: "/project".into(),
@@ -351,7 +391,8 @@ fn peeking_loads_the_child_without_navigating_and_shows_its_own_question() {
         assert!(l.apply_events([delta()]), "visible child text changed");
     });
     advance(&mut rt, 0.1);
-    assert!(rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("Checking retries. Checking retries.")));
+    let progress = "Checking retries. Checking retries.";
+    assert!(shows(&rt, progress));
     rt.update(|s, _| {
         let l = s.live.as_mut().unwrap();
         let session = &l.app.sessions[child];
@@ -366,9 +407,8 @@ fn peeking_loads_the_child_without_navigating_and_shows_its_own_question() {
     });
     advance(&mut rt, 0.2);
     assert_eq!(live::live(&rt.state).app.selected, Some(0));
-    assert!(rt.elements().iter().any(
-        |e| !e.exiting && e.text.as_deref() == Some("Should a manual disconnect stop retries?")
-    ));
+    assert!(shows(&rt, "Should a manual disconnect stop retries?"));
+    assert!(!shows(&rt, progress));
     let summary = composer_strip_text(&rt).to_lowercase();
     assert!(summary.contains("1 subagent"), "{summary}");
     assert!(summary.contains("1 waiting"), "{summary}");

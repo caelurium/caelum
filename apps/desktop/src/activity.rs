@@ -98,12 +98,13 @@ pub fn tool(
     k: &Kit,
     reduced: bool,
     index: usize,
-    entry: &Entry,
+    entries: &[Entry],
     prefix: &str,
 ) -> El {
+    let entry = &entries[0];
     if let Some(task) = caelum_core::application::subagents::Subagent::from_entry(entry) {
-        if let Some(grouped) = crate::subagents::batch_view(s, k, index, entry) {
-            return grouped;
+        if entries.len() > 1 {
+            return crate::subagents::batch_view(s, k, index, entries);
         }
         return crate::subagents::view(s, k, index, entry, &task);
     }

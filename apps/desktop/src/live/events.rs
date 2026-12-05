@@ -58,8 +58,8 @@ impl Summary {
 }
 
 fn peek_text(session: &Session) -> String {
-    caelum_core::application::presentation::latest_message(&session.conversation.entries)
-        .map_or_else(String::new, |(_, text)| text)
+    caelum_core::application::presentation::latest_assistant_message(&session.conversation.entries)
+        .unwrap_or_default()
 }
 
 impl Live {
