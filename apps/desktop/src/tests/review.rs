@@ -246,6 +246,28 @@ fn review_refresh_and_tab_navigation_preserve_exact_patch_reading_position() {
     };
     let before = offset(&rt);
     assert!(before > 900.0);
+    let top = element(&rt, "diff").rect[1];
+    let gutter = rt
+        .elements()
+        .into_iter()
+        .find(|e| {
+            e.key.as_deref() == Some("plus") && e.rect[1] > top + 90. && e.rect[1] < top + 200.
+        })
+        .unwrap()
+        .path;
+    let (x, y) = rt.find(&gutter).unwrap();
+    rt.pointer_move(x, y);
+    advance(&mut rt, 0.2);
+    click(&mut rt, &gutter);
+    assert!(element(&rt, "review-line-input").focused);
+    click(&mut rt, "review-composer-close");
+    assert!(element(&rt, "diff").focused);
+    assert!((offset(&rt) - before).abs() < 1.0);
+    click(&mut rt, "review-composer-toggle");
+    assert!(element(&rt, "review-summary-input").focused);
+    assert!((offset(&rt) - before).abs() < 1.0);
+    click(&mut rt, "review-composer-toggle");
+    assert!((offset(&rt) - before).abs() < 1.0);
     rt.update(|s, _| {
         let l = s.live.as_mut().unwrap();
         let r = l.app.services.reviews.values_mut().next().unwrap();

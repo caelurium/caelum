@@ -75,6 +75,11 @@ interactions = {
     "stats-projects": ("stats", [{"t": 0.25, "key": "stats-project-trigger"}]),
     "timeline-search": ("timeline", [{"t": 0.25, "key": "timeline-search"}, {"t": 0.3, "paste": "draft"}]),
     "review-navigation": ("review", [{"t": 0.25, "key": "review-nav-toggle"}]),
+    "review-line-comment": ("review", [
+        {"t": 0.16, "type": "move", "key": "df0.o2/gutter/plus"},
+        {"t": 0.3, "key": "df0.o2/gutter/plus"},
+        {"t": 0.6, "paste": "Keep the fallback for a missing draft."},
+    ]),
     "review-composer": ("review", [
         {"t": 0.08, "type": "move", "key": "df0.o2/gutter/plus"},
         {"t": 0.22, "key": "df0.o2/gutter/plus"},
