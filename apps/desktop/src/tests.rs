@@ -34,6 +34,7 @@ mod subagents;
 mod task_rail;
 mod tools;
 mod transcript;
+mod turn_browser;
 mod turn_latency;
 #[cfg(target_os = "macos")]
 mod typography;

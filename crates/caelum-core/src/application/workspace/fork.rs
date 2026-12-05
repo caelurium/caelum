@@ -51,6 +51,7 @@ pub struct ForkPicker {
     navigation: u64,
     context_prefix: Option<String>,
     phase: Phase,
+    git_checkpoint: Option<String>,
     pub points: Vec<ForkPoint>,
     seen_turns: usize,
     pub error: Option<String>,
@@ -85,6 +86,9 @@ impl ForkPicker {
     pub fn creating(&self) -> bool {
         matches!(self.phase, Phase::Creating(_))
     }
+    pub fn creating_request(&self, id: u64) -> bool {
+        matches!(self.phase, Phase::Creating(request) if request == id)
+    }
     pub fn has_older(&self) -> bool {
         self.cursor.is_some()
     }
@@ -101,7 +105,6 @@ impl ForkPicker {
             return;
         }
         self.cursor = page.next_cursor;
-        self.points.clear();
         for record in page.data.iter().rev() {
             let Some(id) = record["id"].as_str().filter(|s| !s.is_empty()) else {
                 continue;
@@ -216,8 +219,7 @@ pub(super) enum Request {
 impl Workspace {
     pub fn fork_picker(&self) -> Option<&ForkPicker> {
         self.fork.as_ref().filter(|p| {
-            self.selected == Some(p.index)
-                && self.navigation == p.navigation
+            self.navigation == p.navigation
                 && self.sessions[p.index].key().as_ref() == Some(&p.source)
         })
     }
@@ -226,23 +228,35 @@ impl Workspace {
         self.fork = None;
     }
 
-    fn matching_git_checkpoint(&self, index: usize, prompt_label: &str) -> Option<String> {
-        let session = self.sessions.get(index)?;
-        let needle = prompt_label.trim();
-        if needle.is_empty() {
-            return None;
+    pub fn cancel_rewind_confirmation(&mut self) {
+        if let Some(picker) = self.fork.as_mut() {
+            if matches!(picker.phase, Phase::Confirm(..)) {
+                picker.phase = Phase::Ready;
+                picker.error = None;
+            }
         }
-        session
+    }
+
+    fn matching_git_checkpoint(
+        &self,
+        index: usize,
+        turn: &str,
+        prompt_label: &str,
+    ) -> Option<String> {
+        let session = self.sessions.get(index)?;
+        if let Some(cp) = session
             .checkpoints
             .iter()
-            .rev()
-            .find(|cp| {
-                !cp.prompt_excerpt.is_empty()
-                    && (cp.prompt_excerpt == needle
-                        || needle.starts_with(&cp.prompt_excerpt)
-                        || cp.prompt_excerpt.starts_with(needle))
-            })
-            .map(|cp| cp.tree_oid.clone())
+            .find(|cp| cp.turn_id.as_deref() == Some(turn))
+        {
+            return Some(cp.tree_oid.clone());
+        }
+        let excerpt: String = prompt_label.trim().chars().take(140).collect();
+        let mut candidates = session.checkpoints.iter().filter(|cp| {
+            cp.turn_id.is_none() && !excerpt.is_empty() && cp.prompt_excerpt == excerpt
+        });
+        let cp = candidates.next()?;
+        candidates.next().is_none().then(|| cp.tree_oid.clone())
     }
 
     pub fn reload_history_action(&mut self, index: usize) {
@@ -259,8 +273,7 @@ impl Workspace {
         let key = s
             .key()
             .ok_or("Send a message before choosing a conversation boundary.")?;
-        if self.selected != Some(index)
-            || s.archived()
+        if s.archived()
             || s.forgotten()
             || s.deleting()
             || s.archiving()
@@ -329,6 +342,7 @@ impl Workspace {
                 .last()
                 .map(|t| t.context.prompt("")),
             phase: Phase::Reading(request),
+            git_checkpoint: None,
             points: vec![],
             seen_turns: 0,
             error: None,
@@ -399,8 +413,10 @@ impl Workspace {
                         Pending::Fork(Request::Files),
                     ))
                 }
-                ForkBoundary::CodexBefore(_) => {
-                    if let Some(tree_oid) = self.matching_git_checkpoint(index, &point_label) {
+                ForkBoundary::CodexBefore(turn) => {
+                    if let Some(tree_oid) = self.matching_git_checkpoint(index, turn, &point_label)
+                    {
+                        self.fork.as_mut().unwrap().git_checkpoint = Some(tree_oid.clone());
                         FilePreview::Loading(self.request(
                             Command::CheckpointFiles(source, tree_oid, String::new()),
                             Pending::Fork(Request::Files),
@@ -457,7 +473,8 @@ impl Workspace {
         let (before, provider_files, restore_tree) = match &point.boundary {
             ForkBoundary::CodexBefore(id) => {
                 let tree = if files {
-                    self.matching_git_checkpoint(p.index, &point.label)
+                    self.matching_git_checkpoint(p.index, id, &point.label)
+                        .filter(|tree| Some(tree) == p.git_checkpoint.as_ref())
                 } else {
                     None
                 };
@@ -694,7 +711,8 @@ impl Workspace {
                 }
                 if foreground {
                     self.dismiss_fork();
-                    if !self.closed_since(&source.scope.project, request)
+                    if self.selected == Some(index)
+                        && !self.closed_since(&source.scope.project, request)
                         && !self.sessions[child_index].archived()
                         && !self.sessions[child_index].forgotten()
                     {

@@ -84,6 +84,7 @@ pub struct Live {
     pub(crate) collapsed_patches: HashSet<(usize, String)>,
     visible_entries: HashSet<(usize, String)>,
     pub current_prompt: Option<String>,
+    pub(crate) secondary_prompt: Option<(usize, String)>,
     pub(crate) patches: std::collections::HashMap<(usize, String), crate::code_view::Document>,
     patch_inputs: patches::Inputs,
     pub(crate) menu: Option<(&'static str, usize)>,
@@ -149,6 +150,7 @@ impl Live {
             collapsed_patches: Default::default(),
             visible_entries: Default::default(),
             current_prompt: None,
+            secondary_prompt: None,
             patches: Default::default(),
             patch_inputs: Default::default(),
             menu: None,
@@ -317,9 +319,7 @@ impl Live {
             Event::Completed(_, Ok(caelum_core::application::Reply::Snapshot(_)))
         );
 
-        if self.panels.overlay() != Some(crate::panels::Screen::Fork) {
-            self.app.dismiss_fork();
-        }
+        let branch = crate::commands::before_history_result(self, &event);
         if self.panels.overlay() != Some(crate::panels::Screen::VmHandoff) {
             self.app.dismiss_vm_handoff();
         }
@@ -339,19 +339,14 @@ impl Live {
         if let Some(pane) = secondary {
             pane.reveal(self);
         }
-        if self.panels.overlay() == Some(crate::panels::Screen::Fork)
-            && self.app.fork_picker().is_none()
-        {
-            self.panels.set_overlay(None);
-            self.commands.search.focused = false;
-            self.focus();
-        }
+        crate::commands::after_history_result(self, branch);
         if restoring && self.home.editor.text != self.app.home.draft.text {
             self.home.editor.replace_text(&self.app.home.draft.text);
         }
         if questions_changed {
             self.forms.sync(&self.app.questions);
         }
+        let composer_owner = crate::split::composer_target(self);
         for (index, session) in self.app.sessions.iter_mut().enumerate() {
             if let Some(range) = session.take_replaced_paste() {
                 crate::composer::edit_span(&mut self.drafts[index], range, "");
@@ -360,7 +355,7 @@ impl Live {
             if let Some(caret) = session.completion_caret.take() {
                 self.drafts[index].replace_text(&session.draft);
                 self.drafts[index].set_caret(caret);
-                self.drafts[index].focused = self.app.selected == Some(index);
+                self.drafts[index].focused = composer_owner == Some(index);
             }
             if let Some(caret) = session.side_completion_caret.take()
                 && self.commands.side_owner == Some(index)

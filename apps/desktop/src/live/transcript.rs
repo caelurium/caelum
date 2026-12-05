@@ -152,9 +152,6 @@ pub fn transcript_for(
             )
             .virtual_rows_version(version.finish())
             .on_visible_rows(move |s: &mut Workspace, range| {
-                if split {
-                    return false;
-                }
                 let positions: Vec<_> = range
                     .filter_map(|row| {
                         row.checked_sub(1)
@@ -164,24 +161,29 @@ pub fn transcript_for(
                     .collect();
                 let l = s.live.as_mut().unwrap();
                 let entries = &l.app.sessions[index].conversation.entries;
-                let next: HashSet<_> = positions
-                    .iter()
-                    .filter_map(|i| {
-                        entries
-                            .get(*i)
-                            .map(|e| (index, l.app.sessions[index].transcript_id(e).into_owned()))
-                    })
-                    .collect();
-                l.visible_entries = next;
-                if let Some(first) = positions.first().filter(|i| **i < entries.len()) {
-                    l.current_prompt = entries[..=*first]
-                        .iter()
-                        .rev()
-                        .find(|e| {
+                let current = positions
+                    .first()
+                    .and_then(|i| entries.get(..=*i))
+                    .and_then(|loaded| {
+                        loaded.iter().rev().find(|e| {
                             e.kind() == EntryKind::User
                                 && caelum_core::application::presentation::entry_visible(e)
                         })
-                        .map(|e| e.id.clone());
+                    })
+                    .map(|e| l.app.sessions[index].transcript_id(e).into_owned());
+                if split {
+                    l.secondary_prompt = current.map(|id| (index, id));
+                } else {
+                    let next: HashSet<_> = positions
+                        .iter()
+                        .filter_map(|i| {
+                            entries.get(*i).map(|e| {
+                                (index, l.app.sessions[index].transcript_id(e).into_owned())
+                            })
+                        })
+                        .collect();
+                    l.visible_entries = next;
+                    l.current_prompt = current;
                 }
 
                 let requested = crate::media::request(s, index, &positions);

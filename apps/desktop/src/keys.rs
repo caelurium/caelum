@@ -1,6 +1,9 @@
 use super::*;
 
 pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.key == Key::Escape && tx.key_repeat() {
+        return true;
+    }
     if lifecycle::on_key(s, ev, tx) {
         return true;
     }

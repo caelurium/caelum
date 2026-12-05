@@ -11,7 +11,7 @@ fn fork_slash_command_uses_the_chosen_turn_and_preserves_the_parent_editor() {
     advance(&mut rt, 0.2);
     assert_eq!(
         rt.state.live.as_ref().unwrap().panels.overlay(),
-        Some(crate::panels::Screen::Fork)
+        Some(crate::panels::Screen::Timeline)
     );
     rt.update(|s,_| {
         let live=s.live.as_mut().unwrap();

@@ -64,12 +64,7 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
         Action::CloseSplit => crate::split::close(s),
         Action::OpenProject => crate::live::open_project(s, tx),
         Action::ChooseModel => crate::models::open(s, None),
-        Action::Timeline => {
-            if let Some(index) = live(s).app.selected {
-                live_mut(s).commands.owner = Some(index);
-                crate::commands::open_timeline(s);
-            }
-        }
+        Action::Timeline => crate::commands::open_timeline(s),
         Action::Checkpoints => crate::commands::open_checkpoints(s),
         Action::Usage => {
             if let Some(index) = crate::split::composer_target(live(s)).or(live(s).app.selected) {
@@ -83,7 +78,7 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
             }
         }
         Action::Fork => {
-            if let Some(index) = live(s).app.selected {
+            if let Some(index) = crate::split::composer_target(live(s)).or(live(s).app.selected) {
                 crate::commands::history(s, index, HistoryAction::Fork, None);
             }
         }

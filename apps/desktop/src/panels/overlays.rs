@@ -227,7 +227,8 @@ pub(super) fn close(s: &mut Workspace) {
 pub(super) fn dismiss(l: &mut crate::live::Live, overlay: Option<Screen>) {
     match overlay {
         Some(Screen::Shells) => l.shell_panel = None,
-        Some(Screen::Fork) => l.app.dismiss_fork(),
+        Some(Screen::Fork) => l.app.cancel_rewind_confirmation(),
+        Some(Screen::Timeline) => l.app.dismiss_fork(),
         Some(Screen::VmHandoff | Screen::VmStats) => crate::remote::close_popup(l),
         _ => {}
     }
@@ -271,8 +272,8 @@ pub(super) fn body<'a>(
         Screen::Subagents => ("Subagents", "", crate::subagents::panel(s, k)),
         Screen::Runner => ("Run checkout command", "", crate::runner::panel(s, k)),
         Screen::Timeline => (
-            "Timeline",
-            "Find and reveal an earlier prompt.",
+            crate::commands::timeline_title(live(s)),
+            "",
             crate::commands::view(s, k, screen, menus),
         ),
         Screen::Checkpoints => (
@@ -287,14 +288,11 @@ pub(super) fn body<'a>(
             "",
             crate::commands::restore_confirmation(s, k),
         ),
-        Screen::Fork => {
-            let (title, description) = crate::commands::history_header(s);
-            (
-                title,
-                description,
-                crate::commands::view(s, k, screen, menus),
-            )
-        }
+        Screen::Fork => (
+            "Confirm rewind",
+            "",
+            crate::commands::rewind_confirmation(s, k),
+        ),
         Screen::Usage => {
             let Overlay::Allowances(scope, index) = payload else {
                 return None;

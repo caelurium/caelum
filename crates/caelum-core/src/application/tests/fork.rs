@@ -74,7 +74,12 @@ fn opencode_fork_across_a_page_break_keeps_the_full_selected_exchange_and_does_n
         vec![json!({"id":"msg_1","type":"user","text":"First"})],
         None,
     );
-    let point = &app.fork_picker().unwrap().points[0];
+    let points = &app.fork_picker().unwrap().points;
+    assert_eq!(
+        points[0].boundary,
+        ForkBoundary::OpenCodeTip("msg_tail".into())
+    );
+    let point = &points[1];
     assert_eq!(point.label, "First");
     assert_eq!(point.boundary, ForkBoundary::OpenCodeBefore("msg_2".into()));
     let id = create(

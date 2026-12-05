@@ -69,12 +69,7 @@ pub(crate) fn history(
     if !l.app.open_history_action(index, action, entry) {
         return false;
     }
-    l.drafts[index].focused = false;
-    l.commands.owner = Some(index);
-    l.commands.search.clear();
-    l.commands.search.focused = true;
-    l.commands.fork_selected = None;
-    l.panels.set_overlay(Some(Screen::Fork));
+    super::browse_turns(l, index, Some(action));
     true
 }
 
