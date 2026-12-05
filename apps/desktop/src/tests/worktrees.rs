@@ -448,6 +448,275 @@ fn worktree_labels_can_be_edited_from_the_checkout_list() {
 }
 
 #[test]
+fn sidebar_badges_preview_and_report_follow_the_workspace_snapshot() {
+    use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
+    use caelum_protocol::{
+        WorktreeLifecycle, WorktreeLifecycleFlag, WorktreeLifecycleSnapshot, WorktreePruneReport,
+    };
+    let path = "/projects/caelum-native";
+    let snapshot = WorktreeLifecycleSnapshot {
+        project: "/projects/caelum".into(),
+        worktrees: vec![
+            WorktreeLifecycle {
+                path: path.into(),
+                branch: Some("feat/native-workspace".into()),
+                head_oid: "0123456789abcdef".into(),
+                pr_number: Some(42),
+                flags: vec![WorktreeLifecycleFlag::Merged],
+            },
+            WorktreeLifecycle {
+                path: "/projects/caelum-providers".into(),
+                branch: Some("fix/provider-reconnect".into()),
+                head_oid: "fedcba9876543210".into(),
+                pr_number: Some(43),
+                flags: vec![WorktreeLifecycleFlag::Closed],
+            },
+        ],
+    };
+    let mut rt = design_runtime("sidebar-worktrees", (1280.0, 1000.0));
+    rt.update(|s, _| {
+        let app = &mut s.live.as_mut().unwrap().app;
+        app.refresh_worktree_lifecycle("/projects/caelum");
+        let (request, _) = app
+            .commands()
+            .into_iter()
+            .find(|(_, command)| {
+                matches!(
+                    command,
+                    Command::Task(Task::WorktreeLifecycle { project, .. })
+                        if project == "/projects/caelum"
+                )
+            })
+            .expect("lifecycle refresh request");
+        app.apply(Event::Completed(
+            request,
+            Ok(Reply::Task(TaskReply::WorktreeLifecycle(snapshot))),
+        ));
+    });
+    advance(&mut rt, 0.3);
+    let merged = format!("{}-merged", crate::code_view::source_key(path, "lifecycle"));
+    let closed = format!(
+        "{}-closed",
+        crate::code_view::source_key("/projects/caelum-providers", "lifecycle")
+    );
+    assert!(element(&rt, &merged).visible[3] > 0.0);
+    assert!(element(&rt, &closed).visible[3] > 0.0);
+
+    let manage = crate::code_view::source_key("/projects/caelum", "manage-worktrees");
+    reveal(&mut rt, &manage);
+    click(&mut rt, &manage);
+    click(&mut rt, "prune-worktrees");
+    assert!(element(&rt, "prune-preview-confirm").visible[3] > 0.0);
+    click(&mut rt, "prune-preview-confirm");
+    let request = rt
+        .state
+        .live
+        .as_mut()
+        .unwrap()
+        .app
+        .commands()
+        .into_iter()
+        .find_map(|(request, command)| {
+            matches!(
+                command,
+                Command::Task(Task::PruneMerged { project, targets, .. })
+                    if project == "/projects/caelum"
+                        && targets.iter().any(|target| target.path == path)
+            )
+            .then_some(request)
+        })
+        .expect("prune request");
+    rt.update(|s, _| {
+        s.live.as_mut().unwrap().app.apply(Event::Completed(
+            request,
+            Ok(Reply::Task(TaskReply::WorktreePruned(
+                WorktreePruneReport {
+                    project: "/projects/caelum".into(),
+                    removed: vec![path.into()],
+                    skipped: Vec::new(),
+                    automatic: false,
+                },
+            ))),
+        ));
+    });
+    advance(&mut rt, 0.3);
+    let texts: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|element| element.text)
+        .collect();
+    assert!(texts.iter().any(|text| text == "Worktree cleanup complete"));
+    assert!(texts.iter().any(|text| text == path));
+}
+
+#[test]
+fn worktree_cleanup_settings_are_discoverable_and_persist() {
+    let mut rt = design_runtime("storage", (800.0, 620.0));
+    reveal(&mut rt, "worktree-idle-30");
+    click(&mut rt, "worktree-idle-30");
+    assert_eq!(rt.state.live.as_ref().unwrap().app.worktree_idle_days(), 30);
+    click(&mut rt, "worktree-idle-7");
+    assert_eq!(rt.state.live.as_ref().unwrap().app.worktree_idle_days(), 7);
+    reveal(&mut rt, "weekly-worktree-cleanup");
+    let before = rt
+        .state
+        .live
+        .as_ref()
+        .unwrap()
+        .app
+        .weekly_worktree_cleanup();
+    click(&mut rt, "weekly-worktree-cleanup");
+    assert_eq!(
+        rt.state
+            .live
+            .as_ref()
+            .unwrap()
+            .app
+            .weekly_worktree_cleanup(),
+        !before
+    );
+}
+
+#[test]
+fn prune_preview_captures_eligible_paths_branches_and_skip_reasons() {
+    use caelum_protocol::{WorktreeLifecycle, WorktreeLifecycleFlag, WorktreeLifecycleSnapshot};
+    let lifecycle = |path: &str, branch: &str, pr: Option<u64>, flags: &[WorktreeLifecycleFlag]| {
+        WorktreeLifecycle {
+            path: path.into(),
+            branch: Some(branch.into()),
+            head_oid: "0123456789abcdef".into(),
+            pr_number: pr,
+            flags: flags.to_vec(),
+        }
+    };
+    let snapshot = WorktreeLifecycleSnapshot {
+        project: "/projects/caelum".into(),
+        worktrees: vec![
+            lifecycle(
+                "/worktrees/caelum/merged",
+                "feat/merged",
+                Some(12),
+                &[WorktreeLifecycleFlag::Merged],
+            ),
+            lifecycle(
+                "/worktrees/caelum/closed",
+                "feat/closed",
+                Some(13),
+                &[WorktreeLifecycleFlag::Closed],
+            ),
+            lifecycle(
+                "/worktrees/caelum/stale",
+                "feat/stale",
+                None,
+                &[WorktreeLifecycleFlag::CleanIdle],
+            ),
+            lifecycle(
+                "/worktrees/caelum/dirty",
+                "feat/dirty",
+                Some(14),
+                &[WorktreeLifecycleFlag::Merged, WorktreeLifecycleFlag::Dirty],
+            ),
+            lifecycle(
+                "/worktrees/caelum/unpushed",
+                "feat/unpushed",
+                None,
+                &[WorktreeLifecycleFlag::Unpushed],
+            ),
+            lifecycle(
+                "/worktrees/caelum/running",
+                "feat/running",
+                Some(15),
+                &[
+                    WorktreeLifecycleFlag::Merged,
+                    WorktreeLifecycleFlag::Running,
+                ],
+            ),
+            lifecycle(
+                "/worktrees/caelum/queued",
+                "feat/queued",
+                Some(16),
+                &[WorktreeLifecycleFlag::Merged, WorktreeLifecycleFlag::Queued],
+            ),
+            lifecycle(
+                "/worktrees/caelum/command",
+                "feat/command",
+                Some(17),
+                &[WorktreeLifecycleFlag::Merged, WorktreeLifecycleFlag::Runner],
+            ),
+            lifecycle(
+                "/worktrees/caelum/ignored",
+                "feat/ignored",
+                Some(18),
+                &[
+                    WorktreeLifecycleFlag::Merged,
+                    WorktreeLifecycleFlag::Ignored,
+                ],
+            ),
+            lifecycle(
+                "/worktrees/caelum/locked",
+                "feat/locked",
+                None,
+                &[WorktreeLifecycleFlag::Locked],
+            ),
+            lifecycle(
+                "/worktrees/caelum/missing",
+                "feat/missing",
+                None,
+                &[WorktreeLifecycleFlag::Unavailable],
+            ),
+        ],
+    };
+    let preview =
+        crate::checkouts::lifecycle::PrunePreview::capture("/projects/caelum", &snapshot).unwrap();
+    assert_eq!(preview.targets.len(), 1);
+    assert_eq!(preview.targets[0].path, "/worktrees/caelum/merged");
+    assert_eq!(preview.targets[0].branch.as_deref(), Some("feat/merged"));
+    assert_eq!(preview.skipped.len(), 10);
+
+    let mut rt = design_runtime("worktrees", (800.0, 620.0));
+    rt.update(|s, _| {
+        let l = s.live.as_mut().unwrap();
+        l.checkouts.project = Some("/projects/caelum".into());
+        l.checkouts.prune = Some(preview);
+        l.panels.set_overlay(Some(crate::panels::Screen::Worktrees));
+    });
+    advance(&mut rt, 0.3);
+    let texts: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|element| element.text)
+        .collect();
+    assert!(texts.iter().any(|text| text == "/worktrees/caelum/merged"));
+    assert!(texts.iter().any(|text| text == "feat/merged · branch kept"));
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("All branches and commits are kept"))
+    );
+    for reason in [
+        "uncommitted changes",
+        "unpushed commits",
+        "agent turn is running",
+        "queued work is waiting",
+        "checkout command is running",
+        "ignored files that would be deleted",
+        "locked",
+        "unavailable",
+    ] {
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.to_lowercase().contains(reason)),
+            "missing skip reason: {reason}"
+        );
+    }
+    reveal(&mut rt, "prune-preview-confirm");
+    click(&mut rt, "prune-preview-cancel");
+    assert!(rt.state.live.as_ref().unwrap().checkouts.prune.is_none());
+    assert!(rt.find("prune-preview-confirm").is_none());
+}
+
+#[test]
 fn worktree_form_searches_bases_and_captures_project_provider_and_branch() {
     use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
     let mut rt = design_runtime("worktree-create", (800.0, 620.0));

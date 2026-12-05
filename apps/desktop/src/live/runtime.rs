@@ -4,11 +4,11 @@ use caelum_core::application::{Runtime, Store};
 use rune::Waker;
 
 pub fn setup(s: &mut Workspace, wake: Waker) {
-    if let Some(live) = &mut s.live
-        && !live.evaluation
-        && !live.fixture
-    {
-        live.start(Store(Store::default_path()), wake);
+    if let Some(live) = &mut s.live {
+        live.diagrams = crate::diagrams::State::new(wake.clone());
+        if !live.evaluation && !live.fixture {
+            live.start(Store(Store::default_path()), wake);
+        }
     }
 }
 

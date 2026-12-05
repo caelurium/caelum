@@ -4,10 +4,12 @@ use crate::{
     Workspace,
     context::EditMenu,
     live::{live, live_mut},
-    on_key, ui,
+    on_key, panels,
+    select::Select,
+    ui,
 };
-use rune::{Color, El, SurfaceFit, TextStyle, col, el, icon, text, text_input};
-use rune_kit::{ButtonVariant, Kit};
+use rune::{Color, El, SurfaceFit, TextStyle, col, el, icon, text_input};
+use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
 pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) -> El {
     let l = live(s);
@@ -16,7 +18,7 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
     let background = el()
         .key("home-background")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(rune::color::hex(if k.dark { "#08090b" } else { "#f8f8f4" }).unwrap())
+        .fill(k.c.bg_base)
         .a11y_hidden();
     let background = if let Some(artwork) = &l.home.background {
         let image = if k.dark {
@@ -49,15 +51,13 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
                 .color(k.c.text_base)
                 .a11y_hidden(),
         )
-        .child(
-            text("A little room to think")
-                .key("home-heading")
-                .font(TextStyle::new(if compact { 25.0 } else { 30.0 }, 500.0).lh(38.0))
-                .color(k.c.text_base)
-                .wrap(),
-        )
         .child(composer(s, k, layers))
-        .children((l.app.home.opening()).then(|| ui::caption("Opening project…", k)))
+        .children(
+            l.app
+                .home
+                .opening()
+                .then(|| ui::busy_text("Opening project…", k.ty.small, k).role("status")),
+        )
         .children(
             l.app
                 .home
@@ -65,7 +65,7 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
                 .as_ref()
                 .or(l.app.persistence_error())
                 .or(l.app.error.as_ref())
-                .map(|error| ui::caption(error, k).color(k.c.danger.fg).w_full()),
+                .map(|error| ui::notice("Workspace error", error, k).role("alert")),
         );
     let scrim = if is_default {
         k.dark.then(|| {
@@ -102,6 +102,7 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
+                .scroll_bar(k)
                 .child(
                     col()
                         .w_full()
@@ -112,6 +113,38 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
                         .child(content),
                 ),
         )
+}
+
+fn destination(s: &Workspace, k: &Kit) -> El {
+    let l = live(s);
+    let app = &l.app;
+    let path = app.home.draft.project.as_deref();
+    let mut name = "General".to_owned();
+    if let Some(path) = path {
+        let root = app.group_path(path);
+        let project = crate::checkouts::project_name(app, root);
+        name = if root == path {
+            if project.is_empty() { path } else { project }.to_owned()
+        } else {
+            let checkout = app.managed_worktrees(root).find(|t| t.project.path == path);
+            let checkout = checkout.map_or_else(
+                || crate::checkouts::project_name(app, path),
+                crate::checkouts::name,
+            );
+            format!("{project} / {checkout}")
+        };
+        if !app.checkout_available(path) {
+            name = format!("Unavailable: {name}");
+        }
+    }
+    Select::new::<&str>("home-destination", &[])
+        .label("Session destination")
+        .current(Some(&name))
+        .open(l.panels.overlay() == Some(panels::Screen::Launcher))
+        .on_toggle(panels::open_launcher)
+        .trigger(k)
+        .self_start()
+        .help(path.unwrap_or("General (no project)"))
 }
 
 fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
@@ -149,7 +182,11 @@ fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .label("Start a new session")
         .w_full()
         .gap(10.0)
-        .child(attachments::view(s, k))
+        .child(destination(s, k))
+        .children(
+            (l.app.home.attaching > 0 || !l.app.home.draft.attachments.is_empty())
+                .then(|| attachments::view(s, k)),
+        )
         .child(
             rune::auto_grow(input, 2, 8)
                 .key("home-editor")

@@ -1,6 +1,6 @@
 # Codex provider
 
-Caelum integrates with the locally installed Codex CLI through its official app-server protocol over stdio JSONL. The provider starts one `codex app-server --listen stdio://` child process per project, sends `initialize` followed by the `initialized` notification, and uses Codex-owned threads for session history. It does not use the experimental WebSocket transport.
+Local Caelum sessions use the installed Codex CLI through its official app-server protocol over stdio JSONL. The provider starts one `codex app-server --listen stdio://` child process per project, sends `initialize` followed by the `initialized` notification, and uses Codex-owned threads for session history. The local adapter does not use the experimental WebSocket transport; native VM sessions instead forward the VM's WebSocket app-server, as described in [remote machines](remote-machines.md).
 
 ## Setup
 

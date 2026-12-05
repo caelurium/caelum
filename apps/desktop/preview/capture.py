@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import time
+from typing import NamedTuple
 
 root = Path(__file__).resolve().parents[3]
 scenes = ("", "inspector", "compact", "settings", "providers", "provider-error", "notifications", "storage", "about", "models", "models-empty", "launcher", "session", "timeline", "timeline-empty", "usage", "usage-loading", "stats", "stats-empty", "stats-loading", "stats-error", "commands", "shells", "working", "thinking", "retrying", "stopping", "empty", "error", "review-loading", "review-error", "discussion", "tools", "review", "checks", "mentions", "images", "image-preview", "files", "files-loading", "changes-empty", "approval", "questions", "crowded", "worktrees", "worktrees-loading", "worktrees-error")
@@ -45,11 +46,14 @@ interactions = {
     "models-search": ("models", [{"t": 0.25, "key": "model-search"}, {"t": 0.4, "paste": "moonshot go"}]),
     "settings-hover": ("settings", [{"t": 0.25, "type": "move", "key": "settings-providers"}]),
     "worktrees-form": ("worktree-create", []),
+    "worktree-prune-preview": ("worktrees", [{"t": 0.25, "key": "prune-worktrees"}]),
     "composer-add": ("composer-options", [{"t": 0.25, "key": "composer-add"}]),
     "composer-branch": ("composer-options", [{"t": 0.25, "key": "composer-branch"}]),
     "composer-agent": ("composer-options", [{"t": 0.25, "key": "agent-trigger"}]),
     "composer-effort": ("composer-options", [{"t": 0.25, "key": "effort-trigger"}]),
     "composer-queue-expanded": ("composer-queued", [{"t": 0.25, "key": "toggle-queued-messages"}]),
+    "subagents-expanded": ("subagents-mixed", [{"t": 0.25, "key": "subagents-composer-toggle"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
+    "subagents-transcript-expanded": ("subagents-mixed", [{"t": 0.25, "key": "subagent-0-batch-opencode-tool-explore"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
     "composer-grow": ("composer-empty", [{"t": 0.15, "key": "live-draft-0"}, {"t": 0.25, "paste": "Keep the conversation visible above the editor.\nLet the draft grow naturally as I write.\nPreserve selection and undo history.\n\nReview the captured file snapshots before sending.\nUse the same syntax colours as the file viewer.\nKeep the toolbar quiet and compact.\n"}]),
     "composer-preview": ("composer-attachment-status", [{"t": 0.25, "key": "composer-attachment-source"}]),
     "composer-paste-loading": ("composer-empty", [
@@ -93,10 +97,9 @@ scenes += ("overview-cached",)
 scenes += ("provider-timeout", "provider-rejection")
 scenes += ("shells-collapsed", "vercel", "vercel-settings", "sidebar-projects")
 scenes += ("shell-completed", "shell-output-completed")
-scenes += ("subagent-running", "subagent-completed", "subagent-failed", "subagent-peek")
+scenes += ("subagent-running", "subagent-completed", "subagent-failed", "subagent-peek", "subagents-mixed")
 scenes += ("session-feed", "session-feed-current", "session-feed-empty", "session-feed-many", "session-feed-colours", "session-review-feedback")
 scenes += ("conversation-overview",)
-scenes += ("swarm-board", "swarm-launch")
 scenes += ("sidebar-worktrees", "sidebar-worktrees-many", "sidebar-worktrees-projects", "sidebar-worktrees-vercel", "worktrees-empty")
 scenes += ("patch-short", "patch-long", "patch-multi", "vercel-patch-short", "vercel-patch-long", "vercel-patch-multi")
 scenes += ("about-checking", "about-current", "about-update", "about-release", "about-ahead", "about-error", "vercel-about", "vercel-about-update")
@@ -116,13 +119,50 @@ scenes += ("remote-handoff",)
 scenes += ("home", "home-empty", "home-draft", "home-projects")
 scenes += ("approval-rules", "prompt-templates")
 scenes += ("update-downloading", "update-verifying", "update-preparing", "update-cancelling", "update-failed", "update-success")
+scenes += ("mermaid", "mermaid-architecture", "mermaid-sequence", "mermaid-fallback", "markdown-preview")
 
 
-def capture_plan(binary, output):
+class Expect(NamedTuple):
+    """What a settled native preview must show in its element tree."""
+
+    roles: tuple[tuple[str, str], ...] = ()
+    source: str | None = None
+
+
+MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
+FALLBACK_SOURCE = "flowchart LR\n  A -->"
+EXPECTATIONS = {
+    "mermaid": Expect(MERMAID),
+    "mermaid-architecture": Expect(MERMAID),
+    "mermaid-sequence": Expect(MERMAID),
+    "mermaid-fallback": Expect(source=FALLBACK_SOURCE),
+    "markdown-preview": Expect(MERMAID),
+}
+# A cold font cache can outlast the first snapshot even with Rune's layout settling.
+READINESS_AT = ("1.6", "3.2", "6.4")
+
+
+class NotReady(ValueError):
+    """The capture succeeded but the expected content was not visible."""
+
+
+def expectation(command):
+    if "--scene" not in command:
+        return None
+    return EXPECTATIONS.get(command[command.index("--scene") + 1])
+
+
+def capture_plan(binary, output, only=()):
+    labels = (*scenes, *interactions)
+    unknown = sorted(set(only) - set(labels))
+    if unknown:
+        raise ValueError(f"Unknown preview labels: {', '.join(unknown)}")
     plan = []
     for theme in ("dark", "light"):
         for compact in (False, True):
-            for label in (*scenes, *interactions):
+            for label in labels:
+                if only and label not in only:
+                    continue
                 scene, events = interactions.get(label, (label, None))
                 name = f"rune-{theme}" + (f"-{label}" if label else "") + ("-small" if compact else "")
                 script = output / f"{name}-input.json"
@@ -135,32 +175,99 @@ def capture_plan(binary, output):
                     "--tree", str(output / f"{name}.json"),
                     *(["--script", str(script)] if events else []),
                 ]
+                if expectation(command):
+                    # Diagram rasters finish on the worker, so these need wall time.
+                    command[command.index("--at") + 1] = READINESS_AT[0]
+                    command += ["--realtime", "--settle"]
                 plan.append((name, command, events))
     return plan
+
+
+def visible(element):
+    rect = element.get("rect")
+    return (
+        isinstance(rect, list)
+        and len(rect) == 4
+        and rect[2] > 0
+        and rect[3] > 0
+        and element.get("opacity", 1.0) > 0
+    )
+
+
+def check_expectations(tree, expect):
+    if expect is None:
+        return
+    elements = tree.get("elements") if isinstance(tree, dict) else None
+    if not isinstance(elements, list):
+        raise ValueError("native preview is not settled: tree has no elements")
+    for role, label in expect.roles:
+        if not any(
+            (element.get("role"), element.get("label")) == (role, label)
+            and visible(element)
+            for element in elements
+        ):
+            raise NotReady(f"native preview is not settled: no visible {role} {label!r}")
+    if expect.source and (
+        not any(
+            element.get("role") == "code" and visible(element)
+            for element in elements
+        )
+        or not any(expect.source in (element.get("text") or "") for element in elements)
+    ):
+        raise NotReady("native preview is not settled: raw source block is missing")
 
 
 def capture_one(item, output, timeout):
     name, command, events = item
     started = time.perf_counter()
-    log = ""
+    logs = []
     error = None
+    expect = expectation(command)
+    schedule = READINESS_AT if expect and expect.roles else (None,)
     try:
-        for suffix in (".png", ".json", ".log", "-input.json"):
+        for suffix in (".log", "-input.json"):
             (output / f"{name}{suffix}").unlink(missing_ok=True)
         if events:
             (output / f"{name}-input.json").write_text(json.dumps(events))
-        result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=timeout)
-        log = result.stdout + result.stderr
-        result.check_returncode()
-        with (output / f"{name}.png").open("rb") as image:
-            if image.read(8) != b"\x89PNG\r\n\x1a\n":
-                raise ValueError("Missing or invalid PNG")
-        json.loads((output / f"{name}.json").read_text())
-    except subprocess.TimeoutExpired as failure:
-        log = (failure.stdout or b"").decode(errors="replace") + (failure.stderr or b"").decode(errors="replace")
+        for attempt, at in enumerate(schedule, 1):
+            attempt_command = command.copy()
+            if at is not None:
+                attempt_command[attempt_command.index("--at") + 1] = at
+            # Never let a retry pass on the previous attempt's tree or image.
+            for suffix in (".png", ".json"):
+                (output / f"{name}{suffix}").unlink(missing_ok=True)
+            heading = "" if at is None else f"attempt {attempt}/{len(schedule)} at {at}s\n"
+            try:
+                result = subprocess.run(
+                    attempt_command, cwd=root, capture_output=True, text=True, timeout=timeout
+                )
+            except subprocess.TimeoutExpired as failure:
+                diagnostic = (failure.stdout or b"").decode(errors="replace") + (
+                    failure.stderr or b""
+                ).decode(errors="replace")
+                logs.append(f"{heading}{diagnostic}".rstrip())
+                raise
+            logs.append(f"{heading}{result.stdout}{result.stderr}".rstrip())
+            result.check_returncode()
+            with (output / f"{name}.png").open("rb") as image:
+                if image.read(8) != b"\x89PNG\r\n\x1a\n":
+                    raise ValueError("Missing or invalid PNG")
+            try:
+                check_expectations(
+                    json.loads((output / f"{name}.json").read_text()),
+                    expect,
+                )
+            except NotReady as failure:
+                if attempt == len(schedule):
+                    raise
+                logs[-1] += f"\n{failure}"
+            else:
+                break
+    except subprocess.TimeoutExpired:
         error = f"Capture exceeded {timeout:g}s"
     except (OSError, ValueError, subprocess.CalledProcessError) as failure:
         error = str(failure)
+    log = "\n\n".join(logs)
     (output / f"{name}.log").write_text(log + (f"\n{error}\n" if error else ""))
     return {"name": name, "elapsed_seconds": time.perf_counter() - started, "error": error}
 
@@ -194,10 +301,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", nargs="?", type=Path, default=root / "apps/desktop/preview-results")
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=min(4, os.cpu_count() or 1))
+    parser.add_argument("--only", action="append", default=[], metavar="LABEL",
+                        help="capture only this scene or interaction label (repeatable)")
     args = parser.parse_args()
     subprocess.run(["cargo", "build", "--locked", "-p", "caelum-desktop"], check=True, cwd=root)
     output = args.output.resolve()
-    capture_all(capture_plan(root / "target/debug/caelum-desktop", output), output, args.workers)
+    plan = capture_plan(root / "target/debug/caelum-desktop", output, args.only)
+    capture_all(plan, output, args.workers)
 
 
 if __name__ == "__main__":

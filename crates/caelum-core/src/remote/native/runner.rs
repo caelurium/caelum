@@ -2,10 +2,9 @@ use super::{ssh, Access, NativeTarget};
 use crate::remote::{boat::Boat, checkout::valid_root};
 use std::time::Duration;
 
-pub(in crate::remote::native) mod paths;
+mod auth;
 mod release;
 mod service;
-mod worktrees;
 
 const VERSION: &str = "2.4.2";
 
@@ -27,6 +26,40 @@ impl Access {
                 .endpoint()
                 .await?
                 .ok_or_else(|| "OpenCode is offline. Refresh the runner checkout.".into())
+        })
+    }
+
+    pub(crate) fn read_opencode_config(&self, path: &str) -> Result<Option<String>, String> {
+        if !valid_root(path) {
+            return Err("Invalid VM OpenCode config path.".into());
+        }
+        self.io.block_on(async {
+            let (_channel, files) = self.sftp().await?;
+            match files.read(path).await {
+                Ok(bytes) => String::from_utf8(bytes)
+                    .map(Some)
+                    .map_err(|e| format!("Invalid UTF-8 in {path}: {e}")),
+                Err(_) if !files.try_exists(path).await.unwrap_or(false) => Ok(None),
+                Err(error) => Err(format!("Could not read {path}: {error}")),
+            }
+        })
+    }
+
+    pub(crate) fn write_opencode_config(&self, path: &str, content: &str) -> Result<(), String> {
+        if !valid_root(path) {
+            return Err("Invalid VM OpenCode config path.".into());
+        }
+        let parent = std::path::Path::new(path)
+            .parent()
+            .and_then(|p| p.to_str())
+            .ok_or("Invalid VM OpenCode config directory.")?;
+        self.io.block_on(async {
+            self.exec("mkdir", &["-p", "--", parent]).await?.text()?;
+            let (_channel, files) = self.sftp().await?;
+            files
+                .write(path, content.as_bytes())
+                .await
+                .map_err(|error| format!("Could not write {path}: {error}"))
         })
     }
 }
@@ -82,28 +115,46 @@ async fn prepare_at(access: &Access, home: &str, state: &str) -> Result<(), Stri
         .await?
         .text()?;
     let _exclusive = access.lock_file(&format!("{directory}/setup.lock")).await?;
-    if service.ready().await? {
-        return Ok(());
+    let local_oauth = auth::local_openai_oauth().await;
+    if let Some((port, password)) = service.verified_endpoint().await? {
+        let Some(payload) = &local_oauth else {
+            return Ok(());
+        };
+        if !auth::sync_openai_oauth(port, &password, payload).await {
+            return Ok(());
+        }
+        let binary = release::ensure(access, &directory).await?;
+        let state_env = format!("XDG_STATE_HOME={state}");
+        let _ = access
+            .exec("env", &[&state_env, &binary, "service", "stop"])
+            .await;
     }
     let binary = release::ensure(access, &directory).await?;
-    if access
-        .exec(
-            "env",
-            &[
-                &format!("XDG_STATE_HOME={state}"),
-                &binary,
-                "service",
-                "start",
-            ],
-        )
-        .await?
-        .code
-        != 0
-        || !service.ready().await?
-    {
+    let state_env = format!("XDG_STATE_HOME={state}");
+    let args: Vec<&str> = if local_oauth.is_some() {
+        vec![
+            "-u",
+            "OPENAI_API_KEY",
+            &state_env,
+            &binary,
+            "service",
+            "start",
+        ]
+    } else {
+        vec![&state_env, &binary, "service", "start"]
+    };
+    if access.exec("env", &args).await?.code != 0 {
         return Err(
             "OpenCode did not start a verified service. Check service status on the VM.".into(),
         );
+    }
+    let Some((port, password)) = service.verified_endpoint().await? else {
+        return Err(
+            "OpenCode did not start a verified service. Check service status on the VM.".into(),
+        );
+    };
+    if let Some(payload) = &local_oauth {
+        auth::sync_openai_oauth(port, &password, payload).await;
     }
     Ok(())
 }

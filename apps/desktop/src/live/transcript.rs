@@ -1,12 +1,13 @@
 use std::{
     collections::{HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
+    ops::Range,
     rc::Rc,
 };
 
 use caelum_core::application::EntryKind;
 use rune::{El, ScrollSpec, TextEdit, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, Markdown, glyphs};
+use rune_kit::{ButtonVariant, Kit, glyphs};
 
 use crate::ui::Button;
 use crate::{Workspace, quiet_button, theme, ui};
@@ -74,20 +75,21 @@ pub fn transcript_for(
     index.hash(&mut version);
     peaceful.hash(&mut version);
     (clearance.round() as u32).hash(&mut version);
+    let session = &live.app.sessions[index];
+    let entries = &session.conversation.entries;
     let visible: Rc<Vec<_>> = Rc::new(
-        live.app.sessions[index]
-            .conversation
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| {
-                caelum_core::application::presentation::entry_visible_in_mode(e, peaceful)
+        crate::subagents::transcript_rows(entries)
+            .filter(|row| {
+                caelum_core::application::presentation::entry_visible_in_mode(
+                    &entries[row.start],
+                    peaceful,
+                )
             })
-            .map(|(i, entry)| {
-                live.app.sessions[index]
-                    .transcript_id(entry)
+            .inspect(|row| {
+                session
+                    .transcript_id(&entries[row.start])
                     .hash(&mut version);
-                i
+                row.len().hash(&mut version);
             })
             .collect(),
     );
@@ -129,7 +131,7 @@ pub fn transcript_for(
                     match session
                         .conversation
                         .entries
-                        .get(keys.get(row - 1).copied().unwrap_or(usize::MAX))
+                        .get(keys.get(row - 1).map_or(usize::MAX, |r| r.start))
                     {
                         Some(entry) => {
                             format!("{prefix}-entry-{index}-{}", session.transcript_id(entry))
@@ -146,11 +148,8 @@ pub fn transcript_for(
                         padding,
                         prefix,
                         index,
-                        if row == 0 {
-                            0
-                        } else {
-                            rows.get(row - 1).map_or(usize::MAX, |i| i + 1)
-                        },
+                        (row != 0)
+                            .then(|| rows.get(row - 1).cloned().unwrap_or(usize::MAX..usize::MAX)),
                     )
                 },
             )
@@ -160,7 +159,11 @@ pub fn transcript_for(
                     return false;
                 }
                 let positions: Vec<_> = range
-                    .filter_map(|row| row.checked_sub(1).and_then(|i| visible.get(i).copied()))
+                    .filter_map(|row| {
+                        row.checked_sub(1)
+                            .and_then(|i| visible.get(i))
+                            .map(|r| r.start)
+                    })
                     .collect();
                 let l = s.live.as_mut().unwrap();
                 let entries = &l.app.sessions[index].conversation.entries;
@@ -210,12 +213,12 @@ pub(super) fn timeline_row(
     padding: f32,
     prefix: &str,
     index: usize,
-    row_index: usize,
+    entries: Option<Range<usize>>,
 ) -> El {
     let live = live(s);
     let mut content = col().w_full().px(padding).py(12.0).gap(16.0);
     let session = &live.app.sessions[index];
-    if row_index == 0 {
+    let Some(entries) = entries else {
         content = content.children(crate::subagents::parent(s, k, index));
         if let Some(error) = &live.app.error {
             content = content.child(text(error).font(k.ty.ui).color(k.c.text_accent).wrap());
@@ -283,8 +286,11 @@ pub(super) fn timeline_row(
             }
         }
         return content;
-    }
-    if let Some(entry) = session.conversation.entries.get(row_index - 1) {
+    };
+    let start = entries.start;
+    if let Some(group) = session.conversation.entries.get(entries)
+        && let Some(entry) = group.first()
+    {
         let row_id = session.transcript_id(entry);
         let source = session.previous_scope(entry).unwrap_or(&session.scope);
         let mut item = col()
@@ -307,7 +313,7 @@ pub(super) fn timeline_row(
                 .key(format!("user-bubble-{index}-{row_id}"));
                 if !message.trim().is_empty() {
                     bubble = bubble.child(
-                        Markdown::new(&message)
+                        crate::diagrams::transcript(s, k, prefix, index, &row_id, &message)
                             .selectable(true)
                             .on_link_tx(move |s: &mut Workspace, url, tx| {
                                 crate::panels::open_link(s, index, url, tx)
@@ -469,18 +475,25 @@ pub(super) fn timeline_row(
                             ),
                     )
                     .child(
-                        Markdown::new(caelum_core::application::presentation::entry_text(entry))
-                            .selectable(true)
-                            .streaming(!entry.complete() && session.working())
-                            .reveal(if reduced { 0.0 } else { 0.12 })
-                            .on_link_tx(move |s: &mut Workspace, url, tx| {
-                                crate::panels::open_link(s, index, url, tx)
-                            })
-                            .on_link_secondary(move |s: &mut Workspace, url, at, tx| {
-                                crate::context::link(s, index, url, at, tx)
-                            })
-                            .render(&theme::markdown(k))
-                            .key(format!("response-md-{index}-{row_id}")),
+                        crate::diagrams::transcript(
+                            s,
+                            k,
+                            prefix,
+                            index,
+                            &row_id,
+                            caelum_core::application::presentation::entry_text(entry),
+                        )
+                        .selectable(true)
+                        .streaming(!entry.complete() && session.working())
+                        .reveal(if reduced { 0.0 } else { 0.12 })
+                        .on_link_tx(move |s: &mut Workspace, url, tx| {
+                            crate::panels::open_link(s, index, url, tx)
+                        })
+                        .on_link_secondary(move |s: &mut Workspace, url, at, tx| {
+                            crate::context::link(s, index, url, at, tx)
+                        })
+                        .render(&theme::markdown(k))
+                        .key(format!("response-md-{index}-{row_id}")),
                     );
                 if entry.complete() {
                     let agent = entry.metadata["agent"].as_str().map(|id| {
@@ -513,10 +526,12 @@ pub(super) fn timeline_row(
                 }
             }
             EntryKind::Tool | EntryKind::Reasoning => {
-                item = item.child(crate::activity::tool(s, k, reduced, index, entry));
+                item = item.child(crate::activity::tool(s, k, reduced, index, group, prefix));
             }
             EntryKind::Compaction => {
-                item = item.child(crate::activity::compaction(s, k, reduced, index, entry));
+                item = item.child(crate::activity::compaction(
+                    s, k, reduced, index, entry, prefix,
+                ));
             }
             EntryKind::Status => {
                 if entry.name == "session-approval" {
@@ -547,7 +562,7 @@ pub(super) fn timeline_row(
         return content.child(crate::context::message(
             item,
             index,
-            row_index - 1,
+            start,
             format!("live-entry-{index}-{row_id}"),
             (entry.kind() == EntryKind::User
                 && !entry.optimistic()

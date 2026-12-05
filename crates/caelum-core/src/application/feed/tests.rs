@@ -368,6 +368,7 @@ fn selection_refresh_and_streamed_tokens_do_not_change_recency_but_turn_boundari
         updated_at: Some(42),
         title: String::new(),
         working: false,
+        parent_id: None,
         options: Options::default(),
     };
     let completed = app.sessions[0].last_activity;
@@ -404,6 +405,7 @@ fn discovery_retains_provider_recency_and_external_opencode_turns_bump_only_at_b
                     updated_at,
                     title: "Discovered".into(),
                     working: false,
+                    parent_id: None,
                     options: Options::default(),
                 }])),
             ));

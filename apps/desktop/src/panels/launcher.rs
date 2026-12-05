@@ -45,7 +45,7 @@ pub(super) fn launcher(s: &Workspace, k: &Kit) -> El {
     let launch_provider = resolved_launch_provider(l);
     let home = crate::home::is_home(s);
     if !home && available.len() > 1 {
-        let mut provider_tabs = ui::segmented_track(k);
+        let mut provider_tabs = ui::segmented_track();
         for provider in available {
             provider_tabs = provider_tabs.child(
                 ui::segment(ui::provider_name(provider), launch_provider == provider, k)
@@ -95,15 +95,24 @@ pub(super) fn launcher(s: &Workspace, k: &Kit) -> El {
         let matches_project = format!("{} {}", project.name, project.path)
             .to_lowercase()
             .contains(&query);
-        let trees: Vec<_> = l
-            .app
-            .managed_worktrees(&project.path)
-            .filter(|tree| {
+        let managed: Vec<_> = l.app.managed_worktrees(&project.path).collect();
+        let saved_trees = l.app.projects.iter().filter(|p| {
+            p.path != project.path
+                && l.app.project_roots.get(&p.path) == Some(&project.path)
+                && !managed.iter().any(|tree| tree.project.path == p.path)
+        });
+        let trees: Vec<_> = managed
+            .iter()
+            .copied()
+            .map(|tree| (&tree.project, Some(tree)))
+            .chain(saved_trees.map(|p| (p, None)))
+            .filter(|(p, tree)| {
                 matches_project
                     || format!(
-                        "{} {}",
-                        tree.path,
-                        tree.branch.as_deref().unwrap_or_default()
+                        "{} {} {}",
+                        tree.map_or(p.path.as_str(), |t| t.path.as_str()),
+                        tree.map_or(p.name.as_str(), crate::checkouts::name),
+                        tree.and_then(|t| t.branch.as_deref()).unwrap_or_default()
                     )
                     .to_lowercase()
                     .contains(&query)
@@ -135,6 +144,7 @@ pub(super) fn launcher(s: &Workspace, k: &Kit) -> El {
                             selected == Some(&path),
                             k,
                         )
+                        .disabled(!l.app.checkout_available(&project.path))
                         .on_press(move |s: &mut Workspace| launch(s, &path))
                         .h(50.0)
                         .grow(1.0)
@@ -183,37 +193,29 @@ pub(super) fn launcher(s: &Workspace, k: &Kit) -> El {
                 .pl(24.0)
                 .gap(2.0)
                 .child(ui::caption("Worktrees", k).px(10.0).py(3.0));
-            for tree in trees {
-                let path = tree.project.path.clone();
-                children = children.child(crate::context::worktree(
-                    ui::choice(
-                        crate::checkouts::name(tree),
-                        tree.branch.as_deref().unwrap_or("Detached HEAD"),
-                        selected == Some(&path),
-                        k,
-                    )
-                    .disabled(!tree.available)
+            for (checkout, tree) in trees {
+                let path = checkout.path.clone();
+                let name = tree.map_or(checkout.name.as_str(), crate::checkouts::name);
+                let detail = tree.map_or(checkout.path.as_str(), |t| {
+                    t.branch.as_deref().unwrap_or("Detached HEAD")
+                });
+                let key = crate::code_view::source_key(&checkout.path, "launch");
+                let choice = ui::choice(name, detail, selected == Some(&path), k)
+                    .disabled(!l.app.checkout_available(&checkout.path))
                     .h(46.0)
                     .label(if home {
-                        format!(
-                            "Use {} / {} for this draft",
-                            project.name,
-                            crate::checkouts::name(tree)
-                        )
+                        format!("Use {} / {name} for this draft", project.name)
                     } else {
-                        format!(
-                            "New session in {} / {}",
-                            project.name,
-                            crate::checkouts::name(tree)
-                        )
+                        format!("New session in {} / {name}", project.name)
                     })
-                    .help(&tree.project.path)
+                    .help(&checkout.path)
                     .on_press(move |s: &mut Workspace| launch(s, &path))
-                    .key(crate::code_view::source_key(&tree.project.path, "launch")),
-                    project.path.clone(),
-                    tree.path.clone(),
-                    crate::code_view::source_key(&tree.project.path, "launch"),
-                ));
+                    .key(&key);
+                children = children.child(if let Some(tree) = tree {
+                    crate::context::worktree(choice, project.path.clone(), tree.path.clone(), key)
+                } else {
+                    choice
+                });
             }
             group = group.child(children);
         }

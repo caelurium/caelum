@@ -150,47 +150,6 @@ retry, input, background-waiting and stopping states, including between output e
 The same shimmer appears on running background commands, PR checks and update
 checks. These indicators follow reduced-motion preferences.
 
-## OpenCode swarms
-
-In an idle OpenCode conversation in a local Git project or on a [prepared Boat runner](remote-machines.md#prepare-an-opencode-runner), choose **Start swarm** in
-the heading. Enter a goal, choose **1–64 workers**, and set how many can write.
-Select the prepared VMs under **Remote runners** and set the reader and writer
-capacity of each. Capacity is per run. The launcher shows any shortfall.
-Publish the orchestrator's HEAD on origin and check out that same
-commit on each runner. Caelum verifies all runners before dispatch. Workers are
-assigned round-robin within each role's capacity. Explorers on a VM share a
-reading checkout; writers each get a separate worktree on their assigned VM.
-No worker or worktree is created on the laptop.
-
-**Swarm default** opens the searchable OpenCode model picker. **Automatic**
-uses the agent profile's reported model, then the runner's default. **Override by
-role** sets separate explorer and writer choices, including supported effort
-levels. The lead keeps its own model.
-
-![OpenCode swarm launcher with worker counts and model overrides](design/previews/rune-light-swarm-launch.png)
-
-Open the lead’s **Swarm** board from chat, the sidebar or Overview. Click a
-status to filter, search assignments or worktrees, or open a worker to read its
-conversation, answer a scoped question or stop its turn. **Send to orchestrator**
-always addresses the original lead, including while inspecting a worker.
-**Back to board** returns to the previous tab. Select worker numbers to set a model for their **next** turn.
-**Activity** records assignments and outcomes; **Handoffs** shows the source,
-destination, finding and delivery status.
-A worker can address one finding per peer using `HANDOFF #4: file:line — finding`
-in its final report. Caelum delivers it to that worker's remote inbox. Follow-up
-questions and scope decisions stay with the orchestrator.
-**Changes** shows each runner's writer patches and flags overlapping paths
-between runners for integration. No merge is applied to the lead checkout.
-When the run settles, **Send findings to lead** asks for a summary in lead chat.
-
-![OpenCode swarm board with 50 workers and two requests for input](design/previews/rune-dark-swarm-board.png)
-
-Reopening the board reconnects known workers by their OpenCode IDs. After a
-restart, use **Resume queued assignments** to continue provisioning. Reconnection
-does not resend accepted prompts. If OpenCode confirms a worker never received
-its assignment, the board offers **Retry**. **Stop swarm** stops scheduling and interrupts
-active workers. Actual concurrency depends on the selected model service.
-
 ## Drafts, queues and requests
 
 Enter and the primary button send when idle or queue behind earlier work;
@@ -269,6 +228,19 @@ Message and file context menus
 provide copy, reuse and attachment actions. Up in an empty composer recalls the
 last prompt; Shift+Tab cycles available OpenCode agents. The context meter shows
 reported token usage and model capacity when available.
+
+Use a `mermaid` fenced code block to show a diagram in a conversation or a
+Markdown file preview. An unlabelled fence can also start with a diagram
+declaration such as `flowchart LR`. Fences labelled as another language stay
+code. Flowcharts, sequence, state, class and entity-relationship diagrams render
+locally in the current theme. Wide or tall diagrams scale to fit the image
+budget; **Actual size** in the expanded viewer uses the original layout size.
+Open fences and malformed, unsupported or overly complex definitions stay
+readable as code. Use **Source** to inspect the definition,
+the copy buttons to copy text or an image, or click the diagram to zoom and pan.
+For an opt-in `/diagram` shortcut, save “Draw $ARGUMENTS in a fenced Mermaid
+code block, not ASCII art.” in `.caelum/commands/diagram.md` (see
+[prompt templates](#prompt-templates)).
 
 Type **/** to discover local and provider commands. `/new`, `/sessions`, `/models`, `/timeline`,
 `/files`, `/changes` and `/settings` open native workflows. `/models` opens the
@@ -402,10 +374,12 @@ The toolbar’s **…** workspace menu offers **Find a file…** (**⌘P**) and
 the active checkout. Use **Files** to search by filename or content and attach
 context; use **Changes** for edits not yet committed. For PR feedback, open the
 pull request in the main review screen. Directories and results are paged,
-previews are read-only with syntax highlighting, virtualized lines and **⌘F**
-source search. Filename tabs use an active underline and reveal their close button
-on hover or keyboard focus. Arrow keys switch tabs; Tab reaches the focused tab's
-close button, and closing it returns focus to a remaining tab. Tabs, folders and
+source previews are read-only with syntax highlighting, virtualized lines and
+**⌘F** search. Markdown files also offer a rendered preview; switch back to
+source to select lines for the prompt. Filename tabs use an active underline
+and reveal their close button on hover or keyboard focus. Arrow keys switch
+tabs; Tab reaches the focused tab's close button, and closing it returns focus
+to a remaining tab. Tabs, folders and
 reading positions persist. Native checkout watches,
 provider/tool events, **Refresh** and foreground activation reload files and Changes
 while preserving position. Repeated edits and staging coalesce; an edit during an
@@ -417,7 +391,9 @@ Expand **Worktrees** beneath a project to see the worktrees created
 through Caelum. The section is hidden when that project has no Caelum worktrees.
 Indented folder names and a connecting line show which project
 owns each worktree. Rows show the current worktree and working, queued or unread
-activity; hover for the branch and full path. Click a worktree to restore its
+activity; hover for the branch and full path. **Merged**, **Closed** and **Stale**
+badges identify worktrees whose pull request has finished or which have been
+clean and idle beyond the configured threshold. Click a worktree to restore its
 session, draft and reading position. The project row recalls the project's last
 conversation; **Open project folder** in its worktree manager selects the original checkout.
 Arrow keys and Enter also navigate the list. Disclosure choices persist.
@@ -425,8 +401,22 @@ Right-click a worktree in the sidebar, manager or new-session launcher and choos
 **Delete worktree** to remove it.
 Caelum remembers created worktrees across restarts and storage-directory changes,
 and recognises older worktrees in that project's Caelum storage folder.
-Use **Refresh worktrees** to update the list, or **… → Manage worktrees** for a
-compact list with the parent project's name and path, creation and removal actions.
+Use **Refresh worktrees** to update the list and cleanup eligibility, or
+**… → Manage worktrees** for a compact list with the parent project's name and
+path, creation and removal actions.
+
+In the manager, **Prune merged…** captures the current eligible worktrees and
+shows each exact path and branch before anything is removed. **All branches and
+commits are kept**; only the checkout directories are deleted. The preview also
+lists every skipped worktree with its reason, such as uncommitted or ignored
+files, unpushed commits, a running or queued agent turn, a running checkout
+command, a Git lock or an unavailable checkout. Eligibility is checked again
+immediately before deletion, and ignored files stop a checkout from being
+removed. After a manual or automatic cleanup, the manager reports removed and
+skipped worktrees. Clean merged worktrees can also be pruned weekly from
+**Settings → Worktrees**, which explains the same safety rules and keeps the
+results in the manager. Custom worktree storage locations are supported; Caelum
+only prunes checkouts it created and still owns for the project.
 
 Use a project's branch icon or **New worktree** in its manager
 to open the creation form. Replace the selected suggested branch, search the starting
@@ -457,11 +447,14 @@ while comments are selected. See
 Open **… → Settings…** in the workspace toolbar, or press **⌘,**. In **Appearance**,
 choose System, Light or Dark and a theme family (Caelum, Vercel, Catppuccin, Nord
 or Tokyo Night). Use the theme’s default accent or choose one of six colours.
-Settings has five pages: Appearance, Providers, Worktrees, Notifications and About,
-with keyboard-navigable sections and compact,
+Settings has keyboard-navigable pages for Appearance, Providers, Remote machines,
+Worktrees, Notifications and About, with compact,
 page-sized panels. Switching sections resets the page's scroll position. Provider
-defaults/favourites, notification visibility and sounds, worktree storage, legacy settings import and persistence
-retry live here. Unread state persists and clears only when the loaded conversation
+defaults/favourites, notification visibility and sounds, worktree storage and
+cleanup policy, legacy settings import and persistence retry live here.
+**Worktrees** sets the stale threshold (7, 14 or 30 idle days) and opts into a
+weekly cleanup that removes only clean worktrees whose pull request was merged;
+it never removes dirty, ignored, unpushed, locked or busy worktrees. Unread state persists and clears only when the loaded conversation
 is visible and following the latest messages.
 About brings together the app version and platform, project links, and a manual
 update check. Available updates open in your browser; the page also offers a

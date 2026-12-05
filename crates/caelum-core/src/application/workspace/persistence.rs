@@ -54,12 +54,6 @@ impl Workspace {
         }
         let mut immediate = std::mem::take(&mut self.ready_outgoing);
         for request in std::mem::take(&mut self.outgoing) {
-            if self.restored()
-                && matches!(&request.1, Command::Swarm(op) if matches!(**op,crate::application::swarm::Operation::Reconnect{..} | crate::application::swarm::Operation::Review{..}))
-            {
-                immediate.push(request);
-                continue;
-            }
             if (self.restored()
                 && matches!(
                     request.1,
@@ -69,6 +63,8 @@ impl Workspace {
                         | Command::List(..)
                         | Command::ListArchived(..)
                         | Command::Choices(..)
+                        | Command::SetSubagentModel { .. }
+                        | Command::SetOrchestratorPreset { .. }
                         | Command::Details(..)
                         | Command::Commands(..)
                         | Command::Shells(..)
@@ -87,6 +83,8 @@ impl Workspace {
                                 | Task::CreateWorktree { .. }
                                 | Task::RemoveWorktree { .. }
                                 | Task::RenameWorktree { .. }
+                                | Task::WorktreeLifecycle { .. }
+                                | Task::PruneMerged { .. }
                                 | Task::Discover { .. }
                                 | Task::Search { .. }
                                 | Task::Completions { .. }
@@ -292,7 +290,6 @@ impl Workspace {
                 let saved_index = session_indices.len();
                 session_indices.insert(index, saved_index);
                 Some(SavedSession {
-                    swarm: s.swarm.run.clone(),
                     previous_threads: s.provider_switch.threads.clone(),
                     needs_context: s.provider_switch.needs_context,
                     native_handoff: s.native_handoff.clone(),

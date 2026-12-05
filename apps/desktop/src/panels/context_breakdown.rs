@@ -552,14 +552,13 @@ fn jump_to_entry(s: &mut Workspace, index: usize, entry_id: &str, tx: &mut Tx) {
     let Some(session) = l.app.sessions.get(index) else {
         return;
     };
-    let Some(entry) = session
-        .conversation
-        .entries
-        .iter()
-        .find(|e| e.id == entry_id)
+    let entries = &session.conversation.entries;
+    let Some(row) = crate::subagents::transcript_rows(entries)
+        .find(|row| entries[row.clone()].iter().any(|e| e.id == entry_id))
     else {
         return;
     };
+    let entry = &entries[row.start];
     let hidden_by_peaceful = l.app.preferences.peaceful_mode
         && !caelum_core::application::presentation::entry_visible_in_mode(entry, true);
     if hidden_by_peaceful {
@@ -570,7 +569,12 @@ fn jump_to_entry(s: &mut Workspace, index: usize, entry_id: &str, tx: &mut Tx) {
         entry.kind(),
         EntryKind::Tool | EntryKind::Reasoning | EntryKind::Compaction
     ) {
-        l.expanded.insert((index, transcript_id.clone()));
+        let disclosure = if row.len() > 1 {
+            format!("batch-{transcript_id}")
+        } else {
+            transcript_id.clone()
+        };
+        l.expanded.insert((index, disclosure));
     }
     let target = format!("live-entry-{index}-{transcript_id}");
     l.app.select(index);

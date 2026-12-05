@@ -119,6 +119,7 @@ fn refresh_transcript(app: &mut Workspace, data: &[serde_json::Value]) {
             title: "Image conversation".into(),
             working: false,
             updated_at: None,
+            parent_id: None,
             options: Options::default(),
         })),
     ));

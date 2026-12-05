@@ -129,7 +129,8 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
             .help("Stop generation and pause the queue · Escape")
         }))
         .child(submit);
-    let activity = crate::activity::session_activity(s, index);
+    let activity =
+        caelum_core::application::presentation::activity(session, live.app.needs_input(session));
     let has_queue = !session.queue.is_empty() || !session.inbox.items.is_empty();
     let status =
         row()
@@ -142,10 +143,16 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
             }))
             .children((activity.is_none() && has_queue).then(|| rune::el().grow(1.0)))
             .children(has_queue.then(|| crate::panels::queue_summary(s, k, index)));
+    let strip = crate::subagents::composer_strip(s, k, index);
+    let strip_gap = 4.0;
+    let strip_space = strip
+        .as_ref()
+        .and_then(|_| rune::memo::window_layout("subagents-composer-strip"))
+        .map_or(0.0, |r| r[3] + strip_gap);
     let context = col()
         .key(format!("composer-context-{index}"))
         .w_full()
-        .max_h(180.0)
+        .max_h((280.0 - strip_space).clamp(0.0, 180.0))
         .gap(6.0)
         .children(crate::split::composer_target_bar(s, k))
         .children(crate::worktree::setup_banner(s, k, &session.scope.project))
@@ -155,7 +162,11 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
     crate::panels::queue_popover(s, k, index, layers);
     crate::panels::context_popover(s, k, index, layers);
     let card = ui::composer_card(
-        crate::composer::editor(s, index, input),
+        col()
+            .w_full()
+            .gap(strip_gap)
+            .children(strip)
+            .child(crate::composer::editor(s, index, input, strip_space)),
         chrome::toolbar(s, k, actions),
         context,
         k,

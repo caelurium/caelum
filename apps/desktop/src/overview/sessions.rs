@@ -8,7 +8,7 @@ use caelum_core::{
     remote::{Job, Turn},
 };
 use caelum_protocol::{ApprovalDecision, ApprovalPrompt, GitHubPullRequest};
-use rune::{Color, El, TextStyle, col, el, icon, row, text};
+use rune::{Color, El, Icon, col, el, icon, row, text};
 use rune_kit::{Kit, glyphs};
 
 use super::{PULL_REQUEST, SETTLED, WAITING, choose, row_key, running_spinner};
@@ -18,7 +18,11 @@ use crate::{
     ui,
 };
 
-const ROW_HEIGHT: f32 = 46.0;
+const HEADER_HEIGHT: f32 = 34.0;
+const CONTROL_HEIGHT: f32 = 22.0;
+const ROW_PADDING_Y: f32 = 6.0;
+const ROW_SPACING: f32 = 2.0;
+const EXCERPT_GAP: f32 = 3.0;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum ListRow {
@@ -121,6 +125,7 @@ pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
         }
     }
     let mut flat = Vec::new();
+    let mut estimated_height = 0.0;
     for (bucket, group) in [
         (SessionBucket::Waiting, waiting),
         (SessionBucket::Running, running),
@@ -133,7 +138,14 @@ pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
             bucket,
             count: group.len(),
         });
+        estimated_height += HEADER_HEIGHT + 12.0;
         if !l.overview.is_collapsed(bucket) {
+            // Rune accepts one estimate for unvisited rows and measures mounted rows by key.
+            let mut height = CONTROL_HEIGHT + 2.0 * ROW_PADDING_Y + ROW_SPACING;
+            if bucket != SessionBucket::Settled {
+                height += EXCERPT_GAP + k.ty.small.line_height;
+            }
+            estimated_height += group.len() as f32 * height;
             for id in group {
                 flat.push(ListRow::Session { id, bucket });
             }
@@ -160,7 +172,7 @@ pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
             flat.len(),
-            ROW_HEIGHT,
+            estimated_height / flat.len() as f32,
             move |_: &Workspace, i| match &keys[i] {
                 ListRow::Header { bucket, .. } => format!("overview-group-{bucket:?}").into(),
                 ListRow::Session { id, .. } => row_key(id).into(),
@@ -203,7 +215,7 @@ fn group_header(s: &Workspace, bucket: SessionBucket, count: usize, k: &Kit) -> 
         k.interactive(
             row()
                 .w_full()
-                .h(34.0)
+                .h(HEADER_HEIGHT)
                 .px(10.0)
                 .gap(8.0)
                 .center_y()
@@ -230,9 +242,6 @@ fn group_header(s: &Workspace, bucket: SessionBucket, count: usize, k: &Kit) -> 
 
 fn local_excerpt(s: &Workspace, index: usize, k: &Kit) -> Option<(String, Color)> {
     let l = live(s);
-    if let Some(summary) = crate::swarm::summary(&l.app, index) {
-        return Some((summary, k.c.text_accent));
-    }
     let session = &l.app.sessions[index];
     if let Some(activity) = l.app.overview_activity(session) {
         return match activity {
@@ -323,6 +332,25 @@ fn format_age(at: Option<u64>, now: u64) -> String {
     }
 }
 
+fn inline_control(label: &str, glyph: Option<&'static Icon>, tone: Color, k: &Kit) -> El {
+    k.interactive(
+        row()
+            .center_y()
+            .gap(4.0)
+            .h(CONTROL_HEIGHT)
+            .px(7.0)
+            .radius(6.0)
+            .fill(k.alpha(tone, 0.1))
+            .border(1.0, k.alpha(tone, 0.28))
+            .children(glyph.map(|g| icon(g, 11.0).color(tone).a11y_hidden()))
+            .child(text(label).font(k.ty.small_medium).color(tone)),
+    )
+    .role("button")
+    .label(label)
+    .focusable(true)
+    .focus_ring(1.5, 0.0, k.c.border_focus)
+}
+
 fn pr_pill(project: String, pr: &GitHubPullRequest, k: &Kit) -> El {
     let tone = if pr.is_draft {
         k.c.text_muted
@@ -334,26 +362,12 @@ fn pr_pill(project: String, pr: &GitHubPullRequest, k: &Kit) -> El {
         k.c.text_accent
     };
     let url = pr.url.clone();
-    let label = format!("#{}", pr.number);
-    k.interactive(
-        row()
-            .center_y()
-            .gap(4.0)
-            .h(22.0)
-            .px(7.0)
-            .radius(11.0)
-            .fill(k.alpha(tone, 0.1))
-            .border(1.0, k.alpha(tone, 0.28))
-            .child(icon(&PULL_REQUEST, 11.0).color(tone).a11y_hidden())
-            .child(text(&label).font(k.ty.small_medium).color(tone)),
-    )
-    .role("button")
-    .label(format!("Open pull request #{}: {}", pr.number, pr.title))
-    .help(format!("#{} · {}", pr.number, pr.title))
-    .focusable(true)
-    .on_press(move |s: &mut Workspace| {
-        crate::panels::open_review(s, project.clone(), url.clone());
-    })
+    inline_control(&format!("#{}", pr.number), Some(&PULL_REQUEST), tone, k)
+        .label(format!("Open pull request #{}: {}", pr.number, pr.title))
+        .help(format!("#{} · {}", pr.number, pr.title))
+        .on_press(move |s: &mut Workspace| {
+            crate::panels::open_review(s, project.clone(), url.clone());
+        })
 }
 
 fn action_pill(
@@ -365,25 +379,13 @@ fn action_pill(
     on_press: impl Fn(&mut Workspace) + 'static,
     k: &Kit,
 ) -> El {
-    k.interactive(
-        row()
-            .center_y()
-            .h(22.0)
-            .px(8.0)
-            .radius(6.0)
-            .fill(k.alpha(tone, 0.12))
-            .border(1.0, k.alpha(tone, 0.32))
-            .child(text(label).font(k.ty.small_medium).color(tone)),
-    )
-    .key(key)
-    .role("button")
-    .label(label)
-    .help(help.into())
-    .disabled(disabled)
-    .focusable(!disabled)
-    .focus_ring(1.0, 0.0, k.c.border_focus)
-    .opacity(if disabled { 0.5 } else { 1.0 })
-    .on_press(on_press)
+    inline_control(label, None, tone, k)
+        .key(key)
+        .help(help.into())
+        .disabled(disabled)
+        .focusable(!disabled)
+        .opacity(if disabled { 0.5 } else { 1.0 })
+        .on_press(on_press)
 }
 
 fn approval_actions(index: usize, prompt: ApprovalPrompt, k: &Kit) -> El {
@@ -468,23 +470,11 @@ fn session_row(
             } else if app.has_question(session) {
                 let target = id.clone();
                 Some(
-                    k.interactive(
-                        row()
-                            .center_y()
-                            .h(22.0)
-                            .px(8.0)
-                            .radius(6.0)
-                            .fill(k.alpha(k.c.warning.fg, 0.12))
-                            .border(1.0, k.alpha(k.c.warning.fg, 0.32))
-                            .child(text("Answer").font(k.ty.small_medium).color(k.c.warning.fg)),
-                    )
-                    .key(format!("overview-answer-{index}"))
-                    .role("button")
-                    .label("Answer question")
-                    .help("Open session to answer the pending question")
-                    .focusable(true)
-                    .focus_ring(1.0, 0.0, k.c.border_focus)
-                    .on_press_tx(move |s: &mut Workspace, tx| choose(s, &target, tx)),
+                    inline_control("Answer", None, k.c.warning.fg, k)
+                        .key(format!("overview-answer-{index}"))
+                        .label("Answer question")
+                        .help("Open session to answer the pending question")
+                        .on_press_tx(move |s: &mut Workspace, tx| choose(s, &target, tx)),
                 )
             } else if session.working() && !session.stopping() {
                 let idx = *index;
@@ -586,6 +576,7 @@ fn session_row(
 
     let primary = row()
         .w_full()
+        .min_h(CONTROL_HEIGHT)
         .center_y()
         .gap(8.0)
         .child(bucket_icon(bucket, 13.0, tone))
@@ -615,16 +606,7 @@ fn session_row(
         )
         .children(inline_action)
         .children(pr_badge.map(|(project, pr)| pr_pill(project, pr, k)))
-        .children((!compact).then(|| {
-            text(provider)
-                .font(TextStyle::new(10.5, 450.0))
-                .color(k.c.text_muted)
-                .px(7.0)
-                .py(2.0)
-                .radius(10.0)
-                .fill(k.c.layer_01)
-                .border(1.0, k.c.border_base)
-        }))
+        .children((!compact).then(|| text(provider).font(k.ty.small).color(k.c.text_muted)))
         .children((!age.is_empty()).then(|| {
             text(&age)
                 .font(k.ty.small)
@@ -635,8 +617,8 @@ fn session_row(
     let mut content = col()
         .w_full()
         .px(12.0)
-        .py(8.0)
-        .gap(3.0)
+        .py(ROW_PADDING_Y)
+        .gap(EXCERPT_GAP)
         .radius(8.0)
         .fill(if highlighted {
             k.c.hover
@@ -658,7 +640,7 @@ fn session_row(
                 .font(k.ty.small)
                 .color(snippet_tone)
                 .pl(21.0)
-                .truncate()
+                .wrap()
                 .w_full(),
         );
     }
@@ -674,7 +656,7 @@ fn session_row(
         .focusable(available)
         .focus_ring(1.5, 0.0, k.c.border_focus)
         .on_press_tx(move |s: &mut Workspace, tx| choose(s, &owner, tx));
-    let item = col().w_full().pb(2.0).child(item);
+    let item = col().w_full().pb(ROW_SPACING).child(item);
     match local_index {
         Some(index) => crate::context::session(item, index),
         None => item,

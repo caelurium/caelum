@@ -26,6 +26,9 @@ pub struct Preferences {
     pub worktree_directory: String,
     pub worktree_expanded: BTreeMap<String, bool>,
     pub trusted_worktree_setup: BTreeMap<String, String>,
+    pub worktree_idle_days: u32,
+    pub weekly_worktree_cleanup: bool,
+    pub worktree_cleanup_last_run_ms: Option<u64>,
     pub providers: BTreeMap<String, Options>,
     pub favorite_models: BTreeMap<String, Vec<String>>,
     pub notifications: bool,
@@ -51,6 +54,9 @@ impl Default for Preferences {
             worktree_directory: String::new(),
             worktree_expanded: BTreeMap::new(),
             trusted_worktree_setup: BTreeMap::new(),
+            worktree_idle_days: super::workspace::worktree_lifecycle::DEFAULT_WORKTREE_IDLE_DAYS,
+            weekly_worktree_cleanup: false,
+            worktree_cleanup_last_run_ms: None,
             providers: BTreeMap::new(),
             favorite_models: BTreeMap::new(),
             notifications: true,
@@ -125,6 +131,14 @@ impl Preferences {
             .as_str()
             .unwrap_or_default()
             .into();
+        if let Some(days) = value["worktreeIdleDays"].as_u64() {
+            settings.worktree_idle_days = (days as u32).clamp(
+                super::workspace::worktree_lifecycle::MIN_WORKTREE_IDLE_DAYS,
+                super::workspace::worktree_lifecycle::MAX_WORKTREE_IDLE_DAYS,
+            );
+        }
+        settings.weekly_worktree_cleanup =
+            value["weeklyWorktreeCleanup"].as_bool().unwrap_or(false);
         settings.notifications = value["notifications"]["mode"] != "off";
         if let Some(mode @ ("off" | "background" | "always")) =
             value["notifications"]["mode"].as_str()
@@ -175,8 +189,6 @@ impl Preferences {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedSession {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub swarm: Option<std::sync::Arc<super::swarm::Run>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) previous_threads: std::sync::Arc<Vec<PreviousThread>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

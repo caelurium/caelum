@@ -107,6 +107,84 @@ impl Workspace {
         }
     }
 
+    pub fn set_subagent_model(
+        &mut self,
+        scope: Scope,
+        agent: String,
+        model: Option<String>,
+        effort: Option<String>,
+    ) {
+        if scope.provider != Provider::OpenCode || !scope.provider_available() {
+            return;
+        }
+        if let Some(choices) = self.choices.get_mut(&scope) {
+            if let Some(subagent) = choices.subagents.iter_mut().find(|a| a.id == agent) {
+                subagent.model = model.clone();
+                subagent.effort = effort.clone();
+            }
+        }
+        self.notices.remove(&scope);
+        self.request(
+            Command::SetSubagentModel {
+                scope: scope.clone(),
+                agent,
+                model,
+                effort,
+            },
+            Pending::Choices(scope),
+        );
+    }
+
+    pub fn set_orchestrator_preset(&mut self, scope: Scope, enabled: bool) {
+        if scope.provider != Provider::OpenCode || !scope.provider_available() {
+            return;
+        }
+        if let Some(choices) = self.choices.get_mut(&scope) {
+            if enabled {
+                if !choices
+                    .agents
+                    .iter()
+                    .any(|a| a.id == crate::opencode::config::ORCHESTRATOR_AGENT_ID)
+                {
+                    choices.agents.push(caelum_protocol::ProviderChoice {
+                        id: crate::opencode::config::ORCHESTRATOR_AGENT_ID.into(),
+                        name: "orchestrator".into(),
+                    });
+                }
+                if !choices
+                    .subagents
+                    .iter()
+                    .any(|a| a.id == crate::opencode::config::ORCHESTRATOR_AGENT_ID)
+                {
+                    choices.subagents.insert(
+                        0,
+                        caelum_protocol::SubagentChoice {
+                            id: crate::opencode::config::ORCHESTRATOR_AGENT_ID.into(),
+                            name: "Orchestrator".into(),
+                            model: None,
+                            effort: None,
+                        },
+                    );
+                }
+            } else {
+                choices
+                    .agents
+                    .retain(|a| a.id != crate::opencode::config::ORCHESTRATOR_AGENT_ID);
+                choices
+                    .subagents
+                    .retain(|a| a.id != crate::opencode::config::ORCHESTRATOR_AGENT_ID);
+            }
+        }
+        self.notices.remove(&scope);
+        self.request(
+            Command::SetOrchestratorPreset {
+                scope: scope.clone(),
+                enabled,
+            },
+            Pending::Choices(scope),
+        );
+    }
+
     pub fn test_sound(&mut self) {
         self.request(
             Command::Sound(self.preferences.sound_volume),
@@ -231,7 +309,6 @@ impl Workspace {
     pub(super) fn creating(&self, scope: &Scope) -> bool {
         self.pending.values().any(|pending| {
             matches!(pending, Pending::Start(index) if self.sessions[*index].scope == *scope)
-                || matches!(pending,Pending::Swarm(r) if r.creating_lead(scope))
         })
     }
 
@@ -266,6 +343,24 @@ impl Workspace {
                     self.check_discovered_move(index, &scope.project, request);
                     continue;
                 }
+            }
+            if let Some(parent_remote_id) = summary.parent_id {
+                if let Some(session) = self
+                    .sessions
+                    .iter_mut()
+                    .find(|session| session.key().as_ref() == Some(&summary.key))
+                {
+                    if !matches!(
+                        session.origin,
+                        Some(caelum_protocol::SessionOrigin::Subagent { .. })
+                    ) {
+                        session.origin = Some(caelum_protocol::SessionOrigin::Subagent {
+                            parent_remote_id,
+                            entry_id: String::new(),
+                        });
+                    }
+                }
+                continue;
             }
             if let Some(session) = self
                 .sessions

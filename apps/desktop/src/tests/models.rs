@@ -595,6 +595,7 @@ fn settings_provider_and_composer_choices_apply_to_first_send() {
                     id: "build".into(),
                     name: "Build".into(),
                 }],
+                subagents: vec![],
                 default_model: Some("first".into()),
             },
         );
@@ -813,4 +814,127 @@ fn shift_tab_cycles_agents_in_split_view_unfocused_and_home() {
             .as_deref(),
         Some("plan")
     );
+}
+
+#[test]
+fn opencode_provider_settings_routes_subagent_models() {
+    use caelum_core::application::{Command, Provider, Scope};
+    use caelum_protocol::{ProviderChoice, ProviderChoices, ProviderModelChoice, SubagentChoice};
+    let mut rt = live_runtime_size((960.0, 820.0));
+    let scope = Scope {
+        provider: Provider::OpenCode,
+        project: "/project".into(),
+    };
+    rt.update(|s, _| {
+        let app = &mut s.live.as_mut().unwrap().app;
+        app.choices.insert(
+            scope.clone(),
+            ProviderChoices {
+                models: vec![
+                    ProviderModelChoice {
+                        id: "anthropic/claude-sonnet".into(),
+                        name: "Claude Sonnet".into(),
+                        provider: None,
+                        context_window: None,
+                        efforts: vec![],
+                        default_effort: None,
+                    },
+                    ProviderModelChoice {
+                        id: "deepseek/deepseek-chat".into(),
+                        name: "DeepSeek Chat".into(),
+                        provider: None,
+                        context_window: None,
+                        efforts: vec![
+                            ProviderChoice {
+                                id: "low".into(),
+                                name: "Low".into(),
+                            },
+                            ProviderChoice {
+                                id: "high".into(),
+                                name: "High".into(),
+                            },
+                        ],
+                        default_effort: None,
+                    },
+                ],
+                agents: vec![ProviderChoice {
+                    id: "build".into(),
+                    name: "Build".into(),
+                }],
+                subagents: vec![
+                    SubagentChoice {
+                        id: "explore".into(),
+                        name: "Explore".into(),
+                        model: None,
+                        effort: None,
+                    },
+                    SubagentChoice {
+                        id: "general".into(),
+                        name: "General".into(),
+                        model: Some("deepseek/deepseek-chat".into()),
+                        effort: None,
+                    },
+                ],
+                default_model: Some("anthropic/claude-sonnet".into()),
+            },
+        );
+    });
+    choose_workspace_action(&mut rt, "Settings…");
+    click(&mut rt, "settings-providers");
+    click(&mut rt, "settings-provider-opencode");
+    rt.update(|s, _| {
+        let _ = s.live.as_mut().unwrap().app.commands();
+    });
+    assert!(rt.find("settings-subagent-explore-trigger").is_some());
+    assert!(rt.find("settings-subagent-general-trigger").is_some());
+    rt.update(|_, tx| tx.scroll_to_y("settings-scroll", 400.0));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "settings-orchestrator-on");
+    let commands = rt.state.live.as_mut().unwrap().app.commands();
+    assert!(commands.iter().any(|(_, cmd)| matches!(
+        cmd,
+        Command::SetOrchestratorPreset {
+            scope: s,
+            enabled: true,
+        } if s == &scope
+    )));
+    assert!(rt.find("settings-subagent-orchestrator-trigger").is_some());
+    rt.update(|_, tx| tx.scroll_to_y("settings-scroll", 500.0));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "settings-subagent-explore-trigger");
+    fill(&mut rt, "model-search", "DeepSeek");
+    key(&mut rt, Key::Enter, Mods::default());
+    let commands = rt.state.live.as_mut().unwrap().app.commands();
+    assert!(commands.iter().any(|(_, cmd)| matches!(
+        cmd,
+        Command::SetSubagentModel {
+            scope: s,
+            agent,
+            model,
+            ..
+        } if s == &scope
+            && agent == "explore"
+            && model.as_deref() == Some("deepseek/deepseek-chat")
+    )));
+    assert!(
+        rt.find("settings-subagent-effort-general-trigger")
+            .is_some()
+    );
+    rt.update(|_, tx| tx.scroll_to_y("settings-scroll", 600.0));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "settings-subagent-effort-general-trigger");
+    click(&mut rt, "option2");
+    let commands = rt.state.live.as_mut().unwrap().app.commands();
+    assert!(commands.iter().any(|(_, cmd)| matches!(
+        cmd,
+        Command::SetSubagentModel {
+            scope: s,
+            agent,
+            model,
+            effort,
+        } if s == &scope
+            && agent == "general"
+            && model.as_deref() == Some("deepseek/deepseek-chat")
+            && effort.as_deref() == Some("high")
+    )));
 }

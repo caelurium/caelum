@@ -49,6 +49,17 @@ pub(crate) fn toggle(title: &str, count: usize, expanded: bool, k: &Kit) -> El {
 }
 
 pub(crate) fn item(title: &str, detail: &str, glyph: &'static Icon, selected: bool, k: &Kit) -> El {
+    item_with_badges(title, detail, glyph, selected, Vec::new(), k)
+}
+
+pub(crate) fn item_with_badges(
+    title: &str,
+    detail: &str,
+    glyph: &'static Icon,
+    selected: bool,
+    badges: Vec<El>,
+    k: &Kit,
+) -> El {
     k.interactive(
         row()
             .w_full()
@@ -80,6 +91,7 @@ pub(crate) fn item(title: &str, detail: &str, glyph: &'static Icon, selected: bo
                             .truncate(),
                     ),
             )
+            .children(badges)
             .children(selected.then(|| icon(k.glyph.check_small, 12.0).color(k.c.icon_accent))),
     )
     .role("button")

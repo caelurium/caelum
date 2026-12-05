@@ -630,6 +630,11 @@ pub(super) fn session_info(value: &Value) -> Option<OpenCodeSession> {
             .is_some_and(|archived| !archived.is_null()),
         is_working: false,
         id: value.get("id")?.as_str()?.to_owned(),
+        parent_id: value
+            .get("parentID")
+            .and_then(Value::as_str)
+            .filter(|parent| !parent.is_empty())
+            .map(str::to_owned),
         title: value
             .get("title")
             .and_then(Value::as_str)

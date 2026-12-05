@@ -15,7 +15,6 @@ pub mod presentation;
 mod runtime;
 mod services;
 pub mod subagents;
-pub mod swarm;
 mod workspace;
 
 pub(crate) use composer::provider_prompt;
@@ -61,6 +60,8 @@ pub use workspace::VmHandoff;
 pub use workspace::WaitingResume;
 pub use workspace::Workspace;
 pub use workspace::WorktreeDestination;
+#[doc(hidden)]
+pub use workspace::WorktreePruneGuard;
 
 use serde::{Deserialize, Serialize};
 
@@ -226,6 +227,8 @@ pub struct Summary {
     /// Provider activity time in Unix milliseconds.
     pub updated_at: Option<u64>,
     pub key: SessionKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     pub title: String,
     pub working: bool,
     pub options: Options,

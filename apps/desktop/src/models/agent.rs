@@ -117,71 +117,23 @@ fn is_default_agent(choice: &ProviderChoice) -> bool {
         || choice_label(choice).eq_ignore_ascii_case("default")
 }
 
-fn provider_segment(title: &str, selected: bool, k: &Kit) -> El {
-    k.interactive(
-        row()
-            .grow(1.)
-            .min_w(0.)
-            .h(26.)
-            .px(8.)
-            .center()
-            .radius(5.)
-            .fill(if selected {
-                k.c.layer_01
-            } else {
-                Color::TRANSPARENT
-            })
-            .border(
-                1.,
-                if selected {
-                    k.alpha(k.c.text_base, 0.08)
-                } else {
-                    Color::TRANSPARENT
-                },
-            )
-            .child(
-                text(title)
-                    .font(if selected {
-                        k.ty.small_medium
-                    } else {
-                        k.ty.small
-                    })
-                    .color(if selected {
-                        k.c.text_base
-                    } else {
-                        k.c.text_muted
-                    })
-                    .truncate(),
-            ),
-    )
-    .role("tab")
-    .label(title)
-    .focusable(true)
-    .focus_selected(selected)
-    .focus_ring(1.5, 0., k.c.border_focus)
-}
-
 fn providers(l: &Live, owner: &Owner, k: &Kit) -> El {
     let source = owner.source();
     let choices = owner.providers(l);
     if choices.is_empty() {
         return ui::caption("No providers available for this checkout.", k).padding(6.);
     }
-    let mut track = row()
+    let mut track = ui::segmented_track()
         .w_full()
-        .gap(2.)
-        .padding(2.)
-        .radius(7.)
-        .fill(k.alpha(k.c.text_base, 0.05))
-        .center_y()
         .focus_group()
-        .role("tablist")
         .label("Provider");
     for tab in choices {
         let enabled = owner.can_browse(l, &tab);
         let target = owner.clone();
         track = track.child(
-            provider_segment(tab.name(), tab == source, k)
+            ui::inline_choice(tab.name(), tab == source, k.ty.small, k)
+                .grow(1.)
+                .min_w(0.)
                 .key(format!("agent-provider-{}", tab.id()))
                 .disabled(!enabled)
                 .focusable(enabled)

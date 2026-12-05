@@ -302,6 +302,7 @@ impl CodexProvider {
         Ok(ProviderChoices {
             models,
             agents: Vec::new(),
+            subagents: Vec::new(),
             default_model,
         })
     }

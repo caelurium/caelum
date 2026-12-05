@@ -23,10 +23,20 @@ pub fn key(state: &mut DiffState, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> boo
     }
 }
 
+/// How the Files preview draws a document: its source or rendered Markdown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FileView {
+    #[default]
+    Source,
+    Rendered,
+}
+
 #[derive(Default)]
 pub struct Document {
     pub diff: DiffState,
     pub position: Position,
+    view: FileView,
+    initialized: bool,
     revision: u64,
 }
 
@@ -35,6 +45,9 @@ pub struct Position(std::cell::Cell<Option<[f32; 2]>>);
 impl Position {
     pub fn get(&self) -> Option<[f32; 2]> {
         self.0.get()
+    }
+    pub fn set(&self, offset: [f32; 2]) {
+        self.0.set(Some(offset));
     }
     pub fn capture(&self, key: &str) {
         if let (Some(view), Some(rows), Some(view_origin), Some(rows_origin)) = (
@@ -55,6 +68,15 @@ pub fn source_key(project: &str, path: &str) -> String {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     (project, path).hash(&mut hash);
     format!("source-{:x}", hash.finish())
+}
+
+pub fn markdown_path(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown")
+        })
 }
 
 /// Read-only captured source, with the Files palette and line metrics. Keep the
@@ -154,6 +176,14 @@ pub fn inline_height(diff: &DiffState) -> f32 {
 }
 
 impl Document {
+    pub fn view(&self) -> FileView {
+        self.view
+    }
+
+    pub fn set_view(&mut self, view: FileView) {
+        self.view = view;
+    }
+
     pub fn patch(&mut self, path: &str, patch: &str) -> bool {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         (path, patch).hash(&mut hash);
@@ -166,6 +196,14 @@ impl Document {
         true
     }
     pub fn sync(&mut self, path: &str, content: &str) -> bool {
+        if !self.initialized {
+            self.view = if markdown_path(path) && crate::diagrams::may_contain(content) {
+                FileView::Rendered
+            } else {
+                FileView::Source
+            };
+            self.initialized = true;
+        }
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (path, content).hash(&mut h);
         let revision = h.finish();

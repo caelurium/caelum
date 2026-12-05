@@ -66,11 +66,18 @@ impl Workspace {
             }
         }
         if let Task::RemoveWorktree { path, project } = &task {
+            if self.worktree_lifecycle.guard.is_reserved(path) {
+                self.services
+                    .checkouts
+                    .entry(project.clone())
+                    .or_default()
+                    .error = Some("This worktree is being cleaned up".into());
+                return;
+            }
             if self.sessions.iter().any(|s| {
                 std::path::Path::new(&s.scope.project).starts_with(path)
                     && !s.forgotten()
                     && (s.working()
-                        || s.swarm_active()
                         || s.attaching > 0
                         || s.generating_side_answer()
                         || s.archiving()
@@ -227,6 +234,7 @@ impl Workspace {
     ) {
         let launch = self.launches.remove(&request);
         if !self.services.current(request, &task) {
+            self.release_worktree_prune_guard(&task);
             self.services
                 .complete(request, &task, Err("Superseded request".into()));
             return;
@@ -238,6 +246,7 @@ impl Workspace {
                 Err("Unexpected workspace response".into())
             }
         });
+        self.note_worktree_completion(&task, &result);
         if let Ok(TaskReply::Preferences(settings)) = &result {
             self.preferences = settings.clone();
         }
@@ -326,36 +335,7 @@ impl Workspace {
                 }
             }
             if matches!(task, Task::RemoveWorktree { .. }) {
-                self.managed_worktrees.remove(&worktree.path);
-                let root = self.project_roots.get(&worktree.project.path).cloned();
-                self.projects.retain(|p| p.path != worktree.project.path);
-                for session in &mut self.sessions {
-                    if session.scope.project == worktree.project.path {
-                        session.restore_archive(true, self.next_request);
-                    }
-                }
-                self.remembered
-                    .retain(|_, i| self.sessions[*i].scope.project != worktree.project.path);
-                self.remembered_checkouts
-                    .retain(|_, i| self.sessions[*i].scope.project != worktree.project.path);
-                self.services.checkouts.remove(&worktree.project.path);
-                self.pending_worktree_setups.remove(&worktree.project.path);
-                if self.active_project.as_ref() == Some(&worktree.project.path) {
-                    let destination = root
-                        .filter(|root| self.projects.iter().any(|p| &p.path == root))
-                        .or_else(|| self.projects.first().map(|p| p.path.clone()));
-                    self.active_project = None;
-                    self.selected = None;
-                    if let Some(path) = destination {
-                        self.select_open_session_or_new(
-                            &path,
-                            Scope {
-                                project: path.clone(),
-                                provider: self.preferences.default_provider,
-                            },
-                        );
-                    }
-                }
+                self.forget_removed_worktree(&worktree.path, &worktree.project.path);
             }
         }
         if let Ok(TaskReply::Worktrees(Some(listing))) = &result {
@@ -419,6 +399,7 @@ impl Workspace {
                         });
                     }
                 }
+                self.refresh_worktree_lifecycle(&root);
             }
         }
         for mut next in self.services.complete(request, &task, result) {
@@ -465,5 +446,6 @@ impl Workspace {
                 self.checkout_changed(project);
             }
         }
+        self.finish_worktree_completion();
     }
 }

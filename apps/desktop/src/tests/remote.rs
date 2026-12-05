@@ -1,6 +1,7 @@
 mod handoff;
 mod models;
 mod native;
+mod picker;
 mod transcript;
 mod workspace;
 
@@ -283,13 +284,20 @@ fn launcher_create_vm_can_connect_and_choose_a_folder_from_an_empty_workspace() 
 #[test]
 fn remote_composer_and_workspace_menu_target_the_vm_when_the_local_checkout_was_open() {
     let mut rt = design_runtime("", (1280., 900.));
-    rt.update(|s, _| crate::remote::scene(s, "remote-machine"));
+    rt.update(|s, _| crate::remote::scene(s, "remote"));
     advance(&mut rt, 0.3);
-    let badge = element(&rt, "remote-badge");
-    assert!(
-        (26.0..=36.0).contains(&badge.visible[2]) && badge.visible[3] >= 26.,
-        "{badge:?}"
+    let target = element(&rt, "composer-target");
+    assert!(target.path.contains("composer-bottom-rail") && target.visible[3] >= 28.);
+    assert!(rt.find("remote-badge").is_none());
+    click(&mut rt, "composer-target");
+    click(&mut rt, "target-machine-stats");
+    assert_eq!(
+        element(&rt, "vm-popover").label.as_deref(),
+        Some("Machine stats")
     );
+    assert!(rt.elements().iter().any(|e| {
+        e.path.contains("remote-machine-details") && e.text.as_deref() == Some("dev-01")
+    }));
     assert!(rt.find("remote-pin-stats").is_some());
     key(&mut rt, Key::Escape, Mods::default());
     fill(
@@ -321,11 +329,11 @@ fn remote_composer_and_workspace_menu_target_the_vm_when_the_local_checkout_was_
 }
 
 #[test]
-fn compact_remote_review_keeps_both_actions_and_the_machine_badge_visible() {
+fn compact_remote_review_keeps_both_actions_and_the_execution_target_visible() {
     let mut rt = design_runtime("", (800., 620.));
     rt.update(|s, _| crate::remote::scene(s, "remote-changes"));
     advance(&mut rt, 0.4);
-    for key in ["remote-commit", "remote-push", "remote-badge"] {
+    for key in ["remote-commit", "remote-push", "composer-target"] {
         let e = element(&rt, key);
         assert!(
             e.rect

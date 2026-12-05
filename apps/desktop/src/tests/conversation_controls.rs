@@ -98,6 +98,7 @@ fn edit_opens_a_prefilled_independent_composer_and_rewind_requires_a_separate_co
                     title: "Edited branch".into(),
                     updated_at: None,
                     working: false,
+                    parent_id: None,
                     options: Default::default(),
                 };
                 l.apply(Event::Completed(

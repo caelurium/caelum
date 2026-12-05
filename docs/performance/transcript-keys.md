@@ -61,7 +61,7 @@ with tracing enabled on both builds. Requested window size was 1280 × 1000 poin
 on the built-in Retina display in dark appearance; refresh rate was not measured.
 Every run completed all 80 selections and 80 edits, and each streaming run applied
 all 2,280 deltas. Footers matched with no dropped records or abandoned interactions.
-The two unfinished fixture commands in each trace are intentionally unexecuted.
+Two unexecuted fixture commands are expected ([native latency baseline](native-latency.md)).
 
 | Workload / metric | Median per-run p95 before → after | Per-run p95 range before → after |
 | --- | --- | --- |
@@ -82,8 +82,8 @@ percentiles remain in the record; tracing overhead was not remeasured in this pa
 ## Reproduction
 
 Preserve a release app bundle and release desktop test executable from each
-revision before measuring. Stop builds and tests, then alternate before/after
-executables on the same machine and power mode.
+revision before measuring. Alternate before/after executables on the same machine
+and power mode under the shared [measurement controls](README.md).
 
 ```sh
 nix develop -c make app
@@ -97,8 +97,8 @@ Repeat with `--workload small` as a control. Use a new output directory for each
 capture. Both native fixtures perform 80 selections and 80 draft insertions;
 streaming adds 2,280 deltas across six 2,000-entry histories. See the
 [native latency baseline](native-latency.md) for the exact boundaries, capture
-validation and CPU/RSS sampling. These are handler-to-native-draw measurements,
-not hardware input-to-photon timings or provider/tool execution measurements.
+validation and CPU/RSS sampling. They are not hardware input-to-photon timings or
+provider/tool execution measurements.
 
 Run the existing profiles through each preserved test executable:
 

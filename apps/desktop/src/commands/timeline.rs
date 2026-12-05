@@ -521,58 +521,38 @@ pub(super) fn timeline(s: &Workspace, k: &Kit, index: usize) -> El {
             },
         );
 
+    let bookmarked_label = if bookmarked_count > 0 {
+        format!("Bookmarked ({bookmarked_count})")
+    } else {
+        "Bookmarked".into()
+    };
+    let mut filters = ui::segmented_track().py(0.0).label("Prompt filter");
+    for (bookmarks, label, key) in [
+        (false, "All prompts", "timeline-filter-all"),
+        (
+            true,
+            bookmarked_label.as_str(),
+            "timeline-filter-bookmarked",
+        ),
+    ] {
+        filters = filters.child(
+            ui::segment(label, bookmarks == bookmarked_only, k)
+                .key(key)
+                .on_press_tx(move |s: &mut Workspace, tx| {
+                    let l = live_mut(s);
+                    l.commands.timeline_bookmarked_only = bookmarks;
+                    l.commands.timeline_selected = None;
+                    tx.scroll_to_y("timeline-scroll", 0.0);
+                }),
+        );
+    }
+
     let mut body = col()
         .w_full()
         .h_full()
         .gap(10.0)
         .min_h(0.0)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(6.0)
-                .child(
-                    Button::new("All prompts")
-                        .variant(if bookmarked_only {
-                            ButtonVariant::GhostMuted
-                        } else {
-                            ButtonVariant::Outline
-                        })
-                        .on_press_tx(|s: &mut Workspace, tx| {
-                            let l = live_mut(s);
-                            l.commands.timeline_bookmarked_only = false;
-                            l.commands.timeline_selected = None;
-                            tx.scroll_to_y("timeline-scroll", 0.0);
-                        })
-                        .build(k)
-                        .h(26.0)
-                        .px(9.0)
-                        .key("timeline-filter-all"),
-                )
-                .child(
-                    Button::new(if bookmarked_count > 0 {
-                        format!("Bookmarked ({bookmarked_count})")
-                    } else {
-                        "Bookmarked".into()
-                    })
-                    .icon(&ui::BOOKMARK)
-                    .variant(if bookmarked_only {
-                        ButtonVariant::Outline
-                    } else {
-                        ButtonVariant::GhostMuted
-                    })
-                    .on_press_tx(|s: &mut Workspace, tx| {
-                        let l = live_mut(s);
-                        l.commands.timeline_bookmarked_only = true;
-                        l.commands.timeline_selected = None;
-                        tx.scroll_to_y("timeline-scroll", 0.0);
-                    })
-                    .build(k)
-                    .h(26.0)
-                    .px(9.0)
-                    .key("timeline-filter-bookmarked"),
-                ),
-        )
+        .child(filters)
         .child(search_bar(s, count, total, k));
 
     if count == 0 {

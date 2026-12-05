@@ -247,6 +247,7 @@ fn home_defaults_to_general_chat_and_attaches_to_project_later() {
             title: "Brainstorm an idea".into(),
             updated_at: None,
             working: false,
+            parent_id: None,
             options: Default::default(),
         })),
     ));

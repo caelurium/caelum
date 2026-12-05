@@ -3,14 +3,8 @@ use crate::application::{Command, Provider, Task};
 /// Commands owned by this exact VM checkout.
 pub(super) fn admitted(command: &Command, root: &str, runner: bool) -> bool {
     if runner {
-        if let Command::Swarm(op) = command {
-            return swarm(op, root);
-        }
-        if let Command::SwarmAssignment(k, _, role, _) = command {
-            return super::runner::paths::assigned(root, k) == Some(*role);
-        }
         if let Some(path) = runner_owner(command) {
-            return path == root || super::runner::paths::worker_suffix(root, path).is_some();
+            return path == root;
         }
         if !matches!(command, Command::Open(_) | Command::Task(_)) {
             return false;
@@ -85,6 +79,8 @@ fn runner_owner(command: &Command) -> Option<&str> {
         Command::List(s)
         | Command::ListArchived(s)
         | Command::Choices(s)
+        | Command::SetSubagentModel { scope: s, .. }
+        | Command::SetOrchestratorPreset { scope: s, .. }
         | Command::Start(s, _)
         | Command::Commands(s)
             if s.provider == Provider::OpenCode =>
@@ -119,90 +115,5 @@ fn runner_owner(command: &Command) -> Option<&str> {
             | Task::Worktrees { .. }),
         ) => Some(t.project()),
         _ => None,
-    }
-}
-
-fn swarm(op: &crate::application::swarm::Operation, root: &str) -> bool {
-    use super::runner::paths;
-    use crate::application::{
-        swarm::{Operation, MAX_WORKERS},
-        SessionKey,
-    };
-    let owns = |k: &SessionKey| k.scope.project == root && k.scope.provider == Provider::OpenCode;
-    match op {
-        Operation::Verify {
-            project,
-            run,
-            setup,
-            index,
-            base,
-        } => {
-            project == root
-                && paths::valid_run(run)
-                && setup.validate("verify").is_ok()
-                && *index < setup.pool.len()
-                && matches!(base.len(), 40 | 64)
-                && base.bytes().all(|b| b.is_ascii_hexdigit())
-        }
-        Operation::Handoff {
-            child,
-            parent,
-            role,
-            message,
-            text,
-            ..
-        } => {
-            let Some(s) = paths::worker_suffix(root, &child.scope.project) else {
-                return false;
-            };
-            let Some((run, _)) = s.split_once('/') else {
-                return false;
-            };
-            let Some((from, to)) = message
-                .strip_prefix(&format!("msg_swarm{run}h"))
-                .and_then(|v| v.split_once('w'))
-                .and_then(|(f, t)| Some((f.parse::<usize>().ok()?, t.parse::<usize>().ok()?)))
-            else {
-                return false;
-            };
-            parent == &format!("ses_pool{run}")
-                && from < MAX_WORKERS
-                && to < MAX_WORKERS
-                && from != to
-                && child.id == format!("ses_swarm{run}w{to}")
-                && paths::assigned(root, child) == Some(*role)
-                && text.len() <= 8192
-                && !text.is_empty()
-        }
-        Operation::Plan { lead, id, .. } => owns(lead) && paths::valid_run(id),
-        Operation::Reconnect { lead, child, role } => {
-            owns(lead) && paths::assigned(root, child) == Some(*role)
-        }
-        Operation::Create {
-            lead,
-            id,
-            slot,
-            reader,
-            ..
-        } => {
-            owns(lead)
-                && paths::valid_run(id)
-                && *slot < MAX_WORKERS
-                && reader.as_ref().is_none_or(|p| {
-                    paths::worker_suffix(root, p) == Some(format!("{id}/explore").as_str())
-                })
-        }
-        Operation::Review {
-            project, writers, ..
-        } => {
-            project == root
-                && writers.iter().all(|(slot, path, branch)| {
-                    *slot < MAX_WORKERS
-                        && paths::worker_suffix(root, path).is_some_and(|s| {
-                            branch.strip_prefix("swarm/") == Some(s)
-                                && s.ends_with(&format!("/worker-{:02}", slot + 1))
-                        })
-                })
-        }
     }
 }

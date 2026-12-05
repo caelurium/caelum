@@ -63,71 +63,49 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         total_matched += matched.len();
         let create_path = root.path.clone();
         let manage_path = root.path.clone();
-        let mut section =
-            col().w_full().gap(4.0).child(
-                row()
-                    .w_full()
-                    .min_h(38.0)
-                    .px(10.0)
-                    .py(5.0)
-                    .gap(8.0)
-                    .center_y()
-                    .radius(8.0)
-                    .fill(k.c.layer_01)
-                    .border(1.0, k.alpha(k.c.border_base, 0.7))
-                    .child(l.feed.project_badge(app, &root.path, k))
-                    .child(
-                        text(&root.name)
-                            .font(k.ty.ui_medium)
-                            .color(k.c.text_base)
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .truncate(),
-                    )
-                    .child(
-                        k.interactive(
-                            row().h(26.0).px(9.0).center_y().radius(6.0).child(
-                                text("Manage").font(k.ty.small_medium).color(k.c.text_muted),
-                            ),
-                        )
-                        .role("button")
-                        .label(format!("Manage worktrees for {}", root.name))
-                        .focusable(true)
-                        .focus_ring(1.5, 0.0, k.c.border_focus)
+        let mut section = col().w_full().gap(4.0).child(
+            row()
+                .w_full()
+                .min_h(38.0)
+                .px(10.0)
+                .py(5.0)
+                .gap(8.0)
+                .center_y()
+                .radius(8.0)
+                .fill(k.c.layer_01)
+                .border(1.0, k.alpha(k.c.border_base, 0.7))
+                .child(l.feed.project_badge(app, &root.path, k))
+                .child(
+                    text(&root.name)
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(
+                    ui::Button::new("Manage")
+                        .variant(rune_kit::ButtonVariant::GhostMuted)
                         .on_press(move |s: &mut Workspace| {
                             checkouts::manage(s, manage_path.clone());
-                        }),
-                    )
-                    .child(
-                        k.interactive(
-                            row()
-                                .h(26.0)
-                                .px(9.0)
-                                .gap(5.0)
-                                .center_y()
-                                .radius(6.0)
-                                .fill(k.c.layer_02)
-                                .border(1.0, k.c.border_strong)
-                                .child(icon(&crate::PLUS, 11.0).color(k.c.text_base).a11y_hidden())
-                                .child(
-                                    text("New worktree")
-                                        .font(k.ty.small_medium)
-                                        .color(k.c.text_base),
-                                ),
-                        )
-                        .role("button")
-                        .label(format!("New worktree in {}", root.name))
-                        .focusable(true)
-                        .focus_ring(1.5, 0.0, k.c.border_focus)
+                        })
+                        .build(k)
+                        .label(format!("Manage worktrees for {}", root.name)),
+                )
+                .child(
+                    ui::Button::new("New worktree")
+                        .icon(&crate::PLUS)
                         .on_press(move |s: &mut Workspace| {
                             crate::worktree::open(
                                 s,
                                 create_path.clone(),
                                 live(s).app.preferences.default_provider,
                             );
-                        }),
-                    ),
-            );
+                        })
+                        .build(k)
+                        .label(format!("New worktree in {}", root.name)),
+                ),
+        );
         for tree in matched {
             let title = checkouts::name(tree);
             let branch = tree.branch.as_deref().unwrap_or("Detached HEAD");

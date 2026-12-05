@@ -45,7 +45,7 @@ pub(super) fn spawn_event_listener(
             &mut reader,
             || server.alive.load(Ordering::Acquire),
             |payload| {
-                let Ok(mut event) = parse_event(&payload, &project_path) else {
+                let Ok(event) = parse_event(&payload, &project_path) else {
                     return;
                 };
 
@@ -55,16 +55,8 @@ pub(super) fn spawn_event_listener(
                 if !server.alive.load(Ordering::Acquire) {
                     return;
                 }
-                let session = event.data.get("form").unwrap_or(&event.data)["sessionID"].as_str();
-                let route = server
-                    .swarm_routes
-                    .resolve(event.location.as_ref(), session);
-                let (server, project_path) = if let Some((path, worker)) = &route {
-                    event.project_path = path.to_string_lossy().into_owned();
-                    (worker, path.as_path())
-                } else {
-                    (&server, project_path.as_path())
-                };
+                let server = &server;
+                let project_path = project_path.as_path();
 
                 if matches!(event.event_type.as_str(), "form.replied" | "form.cancelled")
                     && event
@@ -161,9 +153,6 @@ fn publish_disconnected(
     questions: &QuestionBroker,
     subscribers: &EventSubscribers,
 ) {
-    for (path, worker) in server.swarm_routes.drain() {
-        disconnect_checkout(&worker, &path, approvals, questions, subscribers);
-    }
     disconnect_checkout(server, project_path, approvals, questions, subscribers);
 }
 

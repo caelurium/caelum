@@ -25,10 +25,12 @@ mod sessions;
 mod side_question;
 mod subagents;
 mod submission;
-mod swarm;
 mod tasks;
 mod templates;
 mod titles;
+pub(crate) mod worktree_lifecycle;
+#[cfg(test)]
+mod worktree_lifecycle_tests;
 
 pub use auto_resume::AutoResume;
 pub use auto_resume::AutoResumePoll;
@@ -48,6 +50,7 @@ pub use remote::handoff::HandoffSource;
 pub use remote::handoff::VmDestination;
 pub use remote::handoff::VmHandoff;
 pub use tasks::WorktreeDestination;
+pub use worktree_lifecycle::WorktreePruneGuard;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -61,7 +64,6 @@ use super::{
 pub(super) use archive::ArchiveFixture;
 
 pub struct Session {
-    pub swarm: super::swarm::State,
     provider_switch: provider_switch::State,
     vm_link: Option<crate::remote::VmLink>,
     native_handoff: Option<crate::remote::Continuation>,
@@ -147,7 +149,6 @@ impl SeenEvents {
 impl Session {
     fn new(scope: Scope) -> Self {
         Self {
-            swarm: Default::default(),
             provider_switch: Default::default(),
             vm_link: None,
             native_handoff: None,
@@ -246,11 +247,6 @@ impl Session {
 
     pub fn can_send(&self) -> bool {
         self.scope.provider_available()
-            && !self
-                .swarm
-                .run
-                .as_ref()
-                .is_some_and(|r| r.phase == super::swarm::Phase::Planning)
             && !self.rewinding()
             && !self.relocation.pending()
             && !self.working()
@@ -267,11 +263,6 @@ impl Session {
     /// Whether a draft may be submitted, including to the queue while working.
     pub fn can_submit(&self) -> bool {
         self.scope.provider_available()
-            && !self
-                .swarm
-                .run
-                .as_ref()
-                .is_some_and(|r| r.phase == super::swarm::Phase::Planning)
             && !self.rewinding()
             && !self.relocation.pending()
             && !self.archived()
@@ -284,7 +275,6 @@ impl Session {
 }
 
 enum Pending {
-    Swarm(swarm::Request),
     ScopedApproval(approval_policy::Attempt),
     Templates,
     PreviousHistory(usize, usize),
@@ -383,6 +373,7 @@ pub struct Workspace {
     remembered: HashMap<String, usize>,
     remembered_checkouts: HashMap<String, usize>,
     managed_worktrees: BTreeSet<String>,
+    worktree_lifecycle: worktree_lifecycle::State,
     deferred_lists: HashMap<Scope, (u64, Vec<Summary>)>,
     /// Closing only removes open navigation. Reject earlier discovery/open replies
     /// without invalidating the stable sessions or their in-flight work.
@@ -391,6 +382,10 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn run_checkout_command(&mut self, project: String, command: String) -> Option<u64> {
+        if let Some(blocker) = self.worktree_prune_blocker(&project) {
+            self.services.checkouts.entry(project).or_default().error = Some(blocker.into());
+            return None;
+        }
         let (run_id, command) = self.runner.start(&project, command)?;
         self.next_request += 1;
         let id = self.next_request;
@@ -487,6 +482,17 @@ impl Workspace {
 }
 
 fn update_summary(session: &mut Session, summary: Summary, request: u64) {
+    if let Some(parent_remote_id) = summary.parent_id {
+        if !matches!(
+            session.origin,
+            Some(caelum_protocol::SessionOrigin::Subagent { .. })
+        ) {
+            session.origin = Some(caelum_protocol::SessionOrigin::Subagent {
+                parent_remote_id,
+                entry_id: String::new(),
+            });
+        }
+    }
     if !session.working() || session.last_activity.is_none() || session.revision == 0 {
         if let Some(at) = summary.updated_at {
             session.record_activity(at);

@@ -121,6 +121,7 @@ fn inline_handoff_checks_the_published_base_then_sends_bounded_context_on_first_
             title: "VM".into(),
             updated_at: None,
             working: false,
+            parent_id: None,
             options: Options::default(),
         })),
     ));
@@ -731,4 +732,42 @@ fn home_can_continue_on_an_existing_idle_machine_without_overwriting_its_thread(
         app.remote.saved.checkouts[&id].thread.turn(),
         &Turn::Submitting
     );
+}
+
+#[test]
+fn handoff_to_opencode_vm_prepares_runner_and_preserves_continuation() {
+    let mut app = Workspace::default();
+    let local = local(&mut app);
+    let req = reading(&mut app, local);
+    ready(&mut app, req);
+    app.confirm_vm_handoff(
+        VmDestination::Create {
+            size: Size::Small,
+            lifetime: Lifetime::EightHours,
+        },
+        VmProvider::OpenCode,
+    );
+    let (req, _) = app.commands().pop().unwrap();
+    app.apply(Event::Completed(
+        req,
+        Ok(Reply::Remote(Outcome::Source(source()))),
+    ));
+    assert!(app.enter_confirmed_vm());
+    let id = app.remote.saved.selected.clone().unwrap();
+    assert!(app.remote.saved.checkouts[&id].opencode_runner);
+    assert!(app.remote.saved.checkouts[&id].thread.awaiting_native());
+    let (req, _) = app.commands().pop().unwrap();
+    app.apply(Event::Completed(
+        req,
+        Ok(Reply::Remote(prepared_vm(machine("vm"), "feature/local"))),
+    ));
+    let slot = app.open_runner_lead(&id, SessionIntent::Reopen).unwrap();
+    assert_ne!(slot, local);
+    assert_eq!(app.sessions[slot].scope.provider, Provider::OpenCode);
+    assert_eq!(
+        app.sessions[slot].scope.project,
+        crate::remote::native::project_key(&format!("{id}/opencode"))
+    );
+    assert_eq!(app.sessions[slot].draft, app.sessions[local].draft);
+    assert!(app.sessions[slot].native_handoff.is_some());
 }

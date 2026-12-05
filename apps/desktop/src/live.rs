@@ -2,7 +2,6 @@
 //! provider activity and history reconciliation live in caelum-core.
 
 mod approval_rules;
-pub(crate) use approval_rules::actions as approval_actions;
 mod attention;
 mod composer;
 mod events;
@@ -60,11 +59,12 @@ pub struct Live {
     pub remote: crate::remote::State,
     pub runner: crate::runner::State,
     pub split: crate::split::SplitLayout,
-    pub swarm: crate::swarm::State,
+    pub subagents: crate::subagents::State,
     pub window_width: Cell<f32>,
     pub commands: crate::commands::State,
     pub models: crate::models::Picker,
     pub notifications: crate::notifications::State,
+    pub(crate) diagrams: crate::diagrams::State,
     pub media: crate::media::State,
     pub updates: crate::updates::Lifecycle,
     provider_probe: Cell<ProviderProbe>,
@@ -124,11 +124,12 @@ impl Live {
             remote: Default::default(),
             runner: Default::default(),
             split: Default::default(),
-            swarm: Default::default(),
+            subagents: Default::default(),
             window_width: Cell::new(1280.0),
             commands: Default::default(),
             models: Default::default(),
             notifications: Default::default(),
+            diagrams: Default::default(),
             media: Default::default(),
             updates: Default::default(),
             provider_probe: Cell::new(ProviderProbe::Frame),
@@ -329,9 +330,6 @@ impl Live {
         }
         let secondary = crate::worktree::NewSecondary::capture(self, &event);
         self.app.apply(event);
-        if self.panels.screen == crate::panels::Screen::Swarm {
-            crate::swarm::sync(self);
-        }
         self.sync_editors();
         if let Some(pane) = secondary {
             pane.reveal(self);
@@ -458,7 +456,7 @@ impl Live {
         approval_rules::sync(self);
         self.app.conversation_hidden = self.panels.screen != crate::panels::Screen::Conversation
             || self.panels.overlay().is_some();
-        let mut changed = self.media.poll();
+        let mut changed = self.media.poll() | self.diagrams.poll();
         changed |= crate::home::sync(self, tx);
         let sync_text = |dst: &mut String, src: &str| {
             if dst != src {
@@ -467,13 +465,9 @@ impl Live {
             }
         };
         sync_text(&mut self.app.home.draft.text, &self.home.editor.text);
-        changed |= self.feed.poll(
-            &mut self.app,
-            &self.panels.sessions.text,
-            self.panels.archived,
-            tx,
-            !self.fixture,
-        );
+        changed |= self
+            .feed
+            .poll(&mut self.app, &self.panels, tx, !self.fixture);
         changed |= crate::overview::sync(self, tx);
         changed |= crate::panels::poll_task_rail(self, tx);
         if let Some(panel) = &mut self.shell_panel {
@@ -482,6 +476,7 @@ impl Live {
         let now = caelum_core::application::presentation::now();
         changed |= self.tick_archive(now);
         changed |= crate::panels::poll_auto_resume(self, now, tx);
+        changed |= crate::checkouts::poll_cleanup(self, now, tx);
         if self.app.last_archived().is_some() {
             tx.wake_after(std::time::Duration::from_millis(100));
         }

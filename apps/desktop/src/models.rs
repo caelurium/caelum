@@ -55,6 +55,17 @@ impl Picker {
         self.menu.is_some()
     }
 
+    pub fn is_open_for_defaults(&self) -> bool {
+        matches!(&self.menu, Some(Menu::Models(Owner::Defaults(_), _)))
+    }
+
+    pub fn is_open_for_subagent(&self, scope: &Scope, agent: &str) -> bool {
+        matches!(
+            &self.menu,
+            Some(Menu::Models(Owner::Subagent(s, a), _)) if s == scope && a == agent
+        )
+    }
+
     fn browsing(&self) -> Option<(&Owner, &Source)> {
         match &self.menu {
             Some(Menu::Models(owner, source)) => Some((owner, source)),
@@ -78,6 +89,14 @@ fn blur(l: &mut Live, owner: &Owner) {
     }
 }
 
+fn editable_composer(l: &Live) -> Option<Owner> {
+    Owner::composer(l).filter(|owner| owner.editable(l))
+}
+
+pub(crate) fn can_open_composer(l: &Live) -> bool {
+    editable_composer(l).is_some()
+}
+
 pub fn open(s: &mut Workspace, settings: Option<Provider>) {
     if live(s).models.is_open() {
         close(s);
@@ -90,7 +109,7 @@ pub fn open(s: &mut Workspace, settings: Option<Provider>) {
         };
         Owner::Defaults(Scope { project, provider })
     } else {
-        let Some(owner) = Owner::composer(l).filter(|o| o.editable(l)) else {
+        let Some(owner) = editable_composer(l) else {
             return;
         };
         owner
@@ -101,9 +120,15 @@ pub fn open(s: &mut Workspace, settings: Option<Provider>) {
     open_owner(s, owner);
 }
 
-pub(crate) fn open_swarm(s: &mut Workspace, index: usize, target: crate::swarm::ModelTarget) {
-    let scope = crate::swarm::catalogue(live(s), index, target);
-    let owner = Owner::Swarm(index, scope, target);
+pub fn open_subagent(s: &mut Workspace, scope: Scope, agent: String) {
+    let owner = Owner::Subagent(scope, agent);
+    if matches!(
+        &live(s).models.menu,
+        Some(Menu::Models(current, _)) if current == &owner
+    ) {
+        close(s);
+        return;
+    }
     if owner.active(live(s)) {
         open_owner(s, owner);
     }
@@ -128,7 +153,7 @@ pub fn close(s: &mut Workspace) {
     l.models.query.focused = false;
     l.models.reveal = None;
     match l.models.menu.take() {
-        Some(Menu::Models(Owner::Defaults(_) | Owner::Swarm(..), _)) | None => {}
+        Some(Menu::Models(Owner::Defaults(_) | Owner::Subagent(..), _)) | None => {}
         _ => l.focus(),
     }
 }

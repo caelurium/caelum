@@ -5,8 +5,6 @@ use crate::{Workspace, panels};
 type Scene = (&'static str, fn(&mut Workspace));
 
 pub(crate) const SCENES: &[Scene] = &[
-    ("swarm-board", |s| crate::swarm::scene(s, true)),
-    ("swarm-launch", |s| crate::swarm::scene(s, false)),
     ("native-connected", |s| {
         crate::remote::scene(s, "native-connected")
     }),
@@ -53,6 +51,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("subagent-running", |s| {
         crate::subagents::scene(s, "running")
     }),
+    ("subagents-mixed", |s| crate::subagents::scene(s, "mixed")),
     ("subagent-peek", |s| {
         crate::subagents::scene(s, "running");
         let l = s.live.as_mut().unwrap();
@@ -191,6 +190,21 @@ pub(crate) const SCENES: &[Scene] = &[
     ("models-empty", |s| scene(s, "models-empty")),
     ("usage-loading", |s| scene(s, "usage-loading")),
     ("files", |s| scene(s, "files")),
+    ("mermaid", |s| {
+        super::mermaid::scene(s, "mermaid");
+    }),
+    ("mermaid-architecture", |s| {
+        super::mermaid::scene(s, "mermaid-architecture");
+    }),
+    ("mermaid-sequence", |s| {
+        super::mermaid::scene(s, "mermaid-sequence");
+    }),
+    ("mermaid-fallback", |s| {
+        super::mermaid::scene(s, "mermaid-fallback");
+    }),
+    ("markdown-preview", |s| {
+        super::mermaid::scene(s, "markdown-preview");
+    }),
     ("files-loading", |s| scene(s, "files-loading")),
     ("changes-empty", |s| scene(s, "changes-empty")),
     ("approval", |s| scene(s, "approval")),

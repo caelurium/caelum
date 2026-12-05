@@ -65,8 +65,8 @@ impl<'a> Service<'a> {
         })
     }
 
-    pub(super) async fn ready(&self) -> Result<bool, String> {
-        self.endpoint().await.map(|v| v.is_some()).map_err(|e| {
+    pub(super) async fn verified_endpoint(&self) -> Result<Option<(u16, String)>, String> {
+        self.endpoint().await.map_err(|e| {
             format!("{e} Stop or repair the registered service on the VM before retrying.")
         })
     }
@@ -160,7 +160,7 @@ async fn verify(client: &Client, port: u16, reg: &Registration) -> Result<(), St
     if !fields.iter().all(|k| create.get(k).is_some())
         || !methods.iter().all(|(m, p)| paths[p][m].is_object())
     {
-        return Err("The running OpenCode service lacks the required swarm session API.".into());
+        return Err("The running OpenCode service lacks the required session API.".into());
     }
     if !read(client, port, &reg.password, "/api/session?limit=1").await?["data"].is_array() {
         return Err("OpenCode did not return a session list.".into());

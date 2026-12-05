@@ -13,9 +13,10 @@ If saving fails, resolve the storage error and retry the restart.
 
 ## Supported installations
 
-- **macOS, Apple Silicon and Intel:** a user-owned `Caelum.app` in a writable
-  directory, usually `/Applications` or `~/Applications`. Move the app out of its
-  mounted DMG and launch it from the installed location first.
+- **macOS, Apple Silicon:** a user-owned `Caelum.app` in a writable directory,
+  usually `/Applications` or `~/Applications`. Move the app out of its mounted DMG
+  and launch it from the installed location first. Intel Macs can use historical
+  releases; no new Intel packages are produced. See [releases](releasing.md#install).
 - **Linux, ARM64 and x86_64:** the official AppImage installed with `--install` at
   `${XDG_DATA_HOME:-$HOME/.local/share}/caelum/Caelum.AppImage`. Launch that installed
   copy before updating. Restart supports extraction mode when FUSE is unavailable.

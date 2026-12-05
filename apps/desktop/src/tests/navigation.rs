@@ -245,6 +245,25 @@ fn session_hover_switch_profile() {
 }
 
 #[test]
+fn palette_shows_general_instead_of_the_scratch_directory() {
+    let mut rt = live_runtime();
+    rt.update(|s, _| {
+        let session = &mut crate::live::live_mut(s).app.sessions[1];
+        session.unbound = true;
+        session.scope.project = "/scratch/general-123".into();
+        session.title = "Quiet question".into();
+        crate::palette::open(s);
+    });
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "palette-search", "General Quiet question");
+    let entry = element(&rt, "palette-item-0");
+    assert_eq!(entry.label.as_deref(), Some("Quiet question"));
+    assert_eq!(entry.description.as_deref(), Some("General · OpenCode"));
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(crate::live::live(&rt.state).app.selected, Some(1));
+}
+
+#[test]
 fn command_palette_opens_filters_executes_and_closes() {
     use crate::panels::Screen;
     let mut rt = live_runtime();
@@ -306,4 +325,74 @@ fn command_palette_opens_filters_executes_and_closes() {
     );
     key(&mut rt, Key::Escape, Mods::default());
     assert_eq!(rt.state.live.as_ref().unwrap().panels.overlay(), None);
+}
+
+fn search_palette_for_model(rt: &mut Runtime<Workspace>) {
+    key(
+        rt,
+        Key::Command('k'),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    assert!(element(rt, "palette-search").focused);
+    key(rt, Key::Text("Choose model".into()), Mods::default());
+}
+
+fn choose_model_from_palette(rt: &mut Runtime<Workspace>, search: &str, model: &str) {
+    search_palette_for_model(rt);
+    assert_eq!(
+        element(rt, "palette-item-0").label.as_deref(),
+        Some("Choose model")
+    );
+    key(rt, Key::Enter, Mods::default());
+    assert!(crate::live::live(&rt.state).panels.overlay().is_none());
+    assert!(element(rt, search).focused);
+    key(rt, Key::Text(model.into()), Mods::default());
+    key(rt, Key::Enter, Mods::default());
+    assert!(!crate::live::live(&rt.state).models.is_open());
+}
+
+#[test]
+fn command_palette_chooses_model_for_home_and_the_active_conversation() {
+    let mut rt = design_runtime("home", (1280., 900.));
+    assert!(crate::live::live(&rt.state).app.selected.is_none());
+    choose_model_from_palette(&mut rt, "model-search", "Test model");
+    let app = &crate::live::live(&rt.state).app;
+    assert_eq!(app.home.draft.options.model.as_deref(), Some("Test model"));
+    assert!(app.sessions[1].options.model.is_none());
+
+    click(&mut rt, "live-session-1");
+    rt.update(|s, _| crate::split::open_session(s, 2, crate::split::SplitOrientation::Vertical));
+    advance(&mut rt, 0.2);
+    choose_model_from_palette(&mut rt, "model-search", "Test model");
+    let app = &crate::live::live(&rt.state).app;
+    assert_eq!(app.selected, Some(1));
+    assert!(app.sessions[1].options.model.is_none());
+    assert_eq!(app.sessions[2].options.model.as_deref(), Some("Test model"));
+}
+
+#[test]
+fn command_palette_chooses_model_for_the_editable_vm_thread() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| crate::remote::scene(s, "remote-model-draft"));
+    advance(&mut rt, 0.2);
+    choose_model_from_palette(&mut rt, "vm-model-search", "Example Fast");
+    let app = &crate::live::live(&rt.state).app;
+    assert!(app.selected.is_none());
+    assert_eq!(
+        app.remote.saved.checkouts["checkout-example"]
+            .thread
+            .model
+            .as_deref(),
+        Some("example/fast")
+    );
+
+    rt.update(|s, _| crate::remote::scene(s, "remote-working"));
+    advance(&mut rt, 0.2);
+    search_palette_for_model(&mut rt);
+    assert!(rt.find("palette-item-0").is_none());
+    key(&mut rt, Key::Enter, Mods::default());
+    assert!(crate::live::live(&rt.state).panels.palette().is_some());
 }

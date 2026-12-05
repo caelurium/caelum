@@ -9,7 +9,7 @@ use caelum_core::application::{
     presentation::{Outcome, Tool, now},
 };
 use rune::{El, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, Markdown, ScrollBar, glyphs, syntax};
+use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs, syntax};
 
 pub fn session_activity(
     s: &Workspace,
@@ -93,8 +93,19 @@ pub fn shells(s: &Workspace, k: &Kit, index: usize) -> El {
     crate::shells::view(s, k, index)
 }
 
-pub fn tool(s: &Workspace, k: &Kit, reduced: bool, index: usize, entry: &Entry) -> El {
+pub fn tool(
+    s: &Workspace,
+    k: &Kit,
+    reduced: bool,
+    index: usize,
+    entries: &[Entry],
+    prefix: &str,
+) -> El {
+    let entry = &entries[0];
     if let Some(task) = caelum_core::application::subagents::Subagent::from_entry(entry) {
+        if entries.len() > 1 {
+            return crate::subagents::batch_view(s, k, index, entries);
+        }
         return crate::subagents::view(s, k, index, entry, &task);
     }
     let presentation = Tool::from_entry(entry, now());
@@ -453,13 +464,20 @@ pub fn tool(s: &Workspace, k: &Kit, reduced: bool, index: usize, entry: &Entry) 
         if reasoning {
             let streaming = !entry.complete() && live(s).app.sessions[index].working();
             content = content.child(
-                Markdown::new(caelum_core::application::presentation::entry_text(entry))
-                    .selectable(true)
-                    .streaming(streaming)
-                    .reveal(if reduced { 0.0 } else { 0.12 })
-                    .render(&theme::markdown(k))
-                    .key(format!("reasoning-md-{index}-{row_id}"))
-                    .pl(27.0),
+                crate::diagrams::transcript(
+                    s,
+                    k,
+                    prefix,
+                    index,
+                    &row_id,
+                    caelum_core::application::presentation::entry_text(entry),
+                )
+                .selectable(true)
+                .streaming(streaming)
+                .reveal(if reduced { 0.0 } else { 0.12 })
+                .render(&theme::markdown(k))
+                .key(format!("reasoning-md-{index}-{row_id}"))
+                .pl(27.0),
             );
         } else {
             if !patch && presentation.paths.len() > 1 {
@@ -634,7 +652,14 @@ fn tool_output(
     .key(key)
 }
 
-pub fn compaction(s: &Workspace, k: &Kit, reduced: bool, index: usize, entry: &Entry) -> El {
+pub fn compaction(
+    s: &Workspace,
+    k: &Kit,
+    reduced: bool,
+    index: usize,
+    entry: &Entry,
+    prefix: &str,
+) -> El {
     let outcome = if entry.error.is_empty() {
         caelum_core::application::presentation::outcome(entry.status(), entry.complete())
     } else {
@@ -726,7 +751,7 @@ pub fn compaction(s: &Workspace, k: &Kit, reduced: bool, index: usize, entry: &E
                         ),
                 )
                 .child(
-                    Markdown::new(summary)
+                    crate::diagrams::transcript(s, k, prefix, index, &row_id, summary)
                         .selectable(true)
                         .streaming(!entry.complete())
                         .reveal(if reduced { 0.0 } else { 0.12 })

@@ -5,8 +5,8 @@ use crate::{
     quiet_button, ui,
 };
 use caelum_core::remote::Job;
-use rune::{El, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, glyphs};
+use rune::{El, ScrollSpec, col, icon, row, text};
+use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 
 pub(crate) fn section(s: &Workspace, k: &Kit, project: &str) -> Option<(El, f32)> {
     let l = live(s);
@@ -170,14 +170,8 @@ pub(crate) fn removal(s: &Workspace, k: &Kit) -> El {
     } else {
         "Remove setup"
     };
-    let target_card = col()
-        .w_full()
+    let target_card = ui::card(k)
         .gap(4.0)
-        .px(10.0)
-        .py(8.0)
-        .radius(8.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
         .child(
             row()
                 .center_y()
@@ -219,35 +213,38 @@ pub(crate) fn removal(s: &Workspace, k: &Kit) -> El {
                 .selectable(true)
                 .wrap()
         }));
-    let warning = col()
-        .w_full()
-        .px(10.0)
-        .py(8.0)
-        .radius(8.0)
-        .fill(k.alpha(k.c.danger.fg, 0.08))
-        .border(1.0, k.alpha(k.c.danger.fg, 0.25))
-        .child(
-            text(if target.is_some() {
-                "Permanently delete this VM and its disk on Boat, ending any running work. Caelum will remove its VM chats and drafts. Your local session stays here."
-            } else {
-                "Remove this setup and its saved drafts from Caelum. No Boat machine ID was returned for this checkout."
-            })
-            .font(k.ty.small)
-            .color(k.c.text_base)
-            .w_full()
-            .wrap(),
-        );
-    col()
+    let warning = if target.is_some() {
+        "Permanently delete this VM and its disk on Boat, ending any running work. Caelum will remove its VM chats and drafts. Your local session stays here."
+    } else {
+        "Remove this setup and its saved drafts from Caelum. No Boat machine ID was returned for this checkout."
+    };
+    let details = col()
         .w_full()
         .gap(10.0)
         .child(target_card)
-        .child(warning)
+        .child(ui::caption(warning, k).color(k.c.text_base))
         .children(
             l.app
                 .remote
                 .delete_errors
                 .get(id)
-                .map(|e| ui::caption(e, k).color(k.c.danger.fg).role("alert")),
+                .map(|e| ui::notice("Couldn’t remove the VM", e, k).role("alert")),
+        );
+    col()
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .gap(10.0)
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(details)
+                .scroll_bar(k),
         )
         .child(ui::divider(k))
         .child(

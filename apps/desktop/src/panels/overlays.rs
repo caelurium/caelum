@@ -11,6 +11,7 @@ pub(super) enum Overlay {
     Standard(StandardOverlay),
     Attachment(Box<crate::composer::Preview>),
     CreateWorktree(Box<crate::worktree::Form>),
+    Diagram(crate::diagrams::Preview),
     Image(crate::media::Preview),
     Palette(Box<crate::palette::State>),
     RemoveVm(Removal),
@@ -54,6 +55,7 @@ standard_overlays!(
     Settings,
     Shells,
     Stats,
+    Subagents,
     Timeline,
     Usage,
     VmHandoff,
@@ -71,6 +73,7 @@ impl Overlay {
         match self {
             Self::Standard(screen) => screen.screen(),
             Self::Attachment(_) => Screen::Attachment,
+            Self::Diagram(_) => Screen::Diagram,
             Self::Image(_) => Screen::Image,
             Self::CreateWorktree(_) => Screen::CreateWorktree,
             Self::Palette(_) => Screen::Palette,
@@ -86,6 +89,7 @@ impl Panels {
     }
 
     pub fn set_overlay(&mut self, screen: Option<Screen>) {
+        self.settings_menu = None;
         let overlay = screen
             .and_then(StandardOverlay::from_screen)
             .map(Overlay::Standard);
@@ -119,6 +123,10 @@ impl Panels {
         media: caelum_core::application::presentation::Media,
     ) {
         self.overlay = Some(Overlay::Image(crate::media::Preview::new(project, media)));
+    }
+
+    pub(crate) fn open_diagram(&mut self, preview: crate::diagrams::Preview) {
+        self.overlay = Some(Overlay::Diagram(preview));
     }
 
     pub(crate) fn open_worktree(&mut self, form: crate::worktree::Form) {
@@ -198,22 +206,14 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         return;
     };
     if matches!(screen, Screen::VmHandoff | Screen::VmStats) {
-        crate::remote::popup(s, k, layers);
+        crate::remote::popup(s, k, layers, close);
         return;
     }
     let mut menus = Vec::new();
     let (title, description, body) = match screen {
         Screen::Settings => ("Settings", "", crate::settings::view(s, k, &mut menus)),
-        Screen::CreateVm => (
-            "Create VM",
-            "Choose a harness and review the branch for your Boat checkout.",
-            crate::remote::create_view(s, k),
-        ),
-        Screen::RemotePicker => (
-            "Open on remote machine",
-            "Use an existing Boat checkout or create a new one.",
-            crate::remote::picker(s, k),
-        ),
+        Screen::CreateVm => ("Create VM", "", crate::remote::create_view(s, k)),
+        Screen::RemotePicker => ("Open on remote machine", "", crate::remote::picker(s, k)),
         Screen::RemoveVm => (
             if live(s)
                 .panels
@@ -229,7 +229,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         ),
         Screen::VmThreads => (
             "Conversations on this VM",
-            "Each conversation has its own chat and draft.",
+            "",
             crate::remote::threads_view(s, k),
         ),
         Screen::Worktrees => (
@@ -246,6 +246,11 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
             "Background commands",
             "Live output from this session.",
             crate::shells::panel(s, k),
+        ),
+        Screen::Subagents => (
+            "Subagents",
+            "Inspect, filter, and control subagents spawned by this session.",
+            crate::subagents::panel(s, k),
         ),
         Screen::Runner => (
             "Run checkout command",
@@ -302,6 +307,16 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
             "Tokens, cost and activity across recorded history.",
             crate::commands::view(s, k, screen, &mut menus),
         ),
+        Screen::Diagram => {
+            let Some(Overlay::Diagram(preview)) = &live(s).panels.overlay else {
+                return;
+            };
+            (
+                "Diagram preview",
+                "Zoom in or drag to pan.",
+                preview.view(s, k),
+            )
+        }
         Screen::Image => {
             let Some(Overlay::Image(preview)) = &live(s).panels.overlay else {
                 return;
@@ -330,21 +345,61 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 crate::composer::preview_view(preview, s, k),
             )
         }
-        Screen::Launcher if crate::home::is_home(s) => (
-            "Choose a destination",
-            "Use a local checkout for this draft, or start a VM session.",
-            launcher(s, k),
-        ),
-        Screen::Launcher => (
-            "New session",
-            "Choose a local checkout or run Codex or Pi on a VM.",
-            launcher(s, k),
-        ),
+        Screen::Launcher if crate::home::is_home(s) => ("Choose a destination", "", launcher(s, k)),
+        Screen::Launcher => ("New session", "", launcher(s, k)),
         Screen::Palette => ("Command palette", "", crate::palette::view(s, k)),
         _ => return,
     };
-    let (width, height): (f32, f32) = match screen {
-        Screen::Settings => (740.0, crate::settings::height(s)),
+    let padding = if screen == Screen::Attachment {
+        16.0
+    } else {
+        24.0
+    };
+    let frame = col()
+        .w_full()
+        .min_h(0.0)
+        .px(padding)
+        .pb(padding)
+        .child(body);
+    let shell = rune::memo::window_layout("shell");
+    let (width, frame) = if screen == Screen::Settings {
+        (740.0, frame.shrink())
+    } else {
+        let (width, height) = fixed_dialog_size(s, screen);
+        let available = shell.map_or(height, |r| (r[3] - 170.0).max(220.0));
+        (width, frame.h(height.min(available)))
+    };
+    let width = if matches!(
+        screen,
+        Screen::Settings
+            | Screen::CreateVm
+            | Screen::Diagram
+            | Screen::RemotePicker
+            | Screen::VmThreads
+    ) {
+        shell.map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
+    } else {
+        width
+    };
+    let dialog = Dialog::new("workspace", title);
+    let dialog = if description.is_empty() {
+        dialog
+    } else {
+        dialog.description(description)
+    };
+    dialog
+        .open(true)
+        .click_outside(false)
+        .width(width)
+        .fit()
+        .on_close(close)
+        .child(frame)
+        .build(k, layers);
+    layers.extend(menus);
+}
+
+fn fixed_dialog_size(s: &Workspace, screen: Screen) -> (f32, f32) {
+    match screen {
         Screen::Launcher => (560.0, 380.0),
         Screen::Palette => (580.0, 440.0),
         Screen::Worktrees => (560.0, crate::checkouts::manager_height(s)),
@@ -365,6 +420,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         Screen::CreateWorktree => (500.0, 330.0),
         Screen::CreateVm | Screen::RemotePicker => (556.0, crate::remote::create_height(s)),
         Screen::Timeline => (620.0, 480.0),
+        Screen::Subagents => (740.0, 560.0),
         Screen::Checkpoints => (760.0, 520.0),
         Screen::Sessions | Screen::Fork => (580.0, 420.0),
         Screen::VmThreads => {
@@ -379,6 +435,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         Screen::Rename => (460.0, 155.0),
         Screen::Stats => (720.0, 620.0),
         Screen::Image => (760.0, 480.0),
+        Screen::Diagram => (920.0, 620.0),
         Screen::Attachment => (
             760.0,
             live(s)
@@ -387,46 +444,5 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 .map_or(120.0, crate::composer::preview_height),
         ),
         _ => (660.0, 420.0),
-    };
-    let available =
-        rune::memo::window_layout("shell").map_or(height, |r| (r[3] - 170.0).max(220.0));
-    let width = if matches!(
-        screen,
-        Screen::CreateVm | Screen::RemotePicker | Screen::VmThreads
-    ) {
-        rune::memo::window_layout("shell").map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
-    } else {
-        width
-    };
-    let dialog = Dialog::new("workspace", title);
-    let dialog = if description.is_empty() {
-        dialog
-    } else {
-        dialog.description(description)
-    };
-    dialog
-        .open(true)
-        .click_outside(false)
-        .width(width)
-        .fit()
-        .on_close(close)
-        .child(
-            col()
-                .w_full()
-                .h(height.min(available))
-                .min_h(0.0)
-                .px(if screen == Screen::Attachment {
-                    16.0
-                } else {
-                    24.0
-                })
-                .pb(if screen == Screen::Attachment {
-                    16.0
-                } else {
-                    24.0
-                })
-                .child(body),
-        )
-        .build(k, layers);
-    layers.extend(menus);
+    }
 }

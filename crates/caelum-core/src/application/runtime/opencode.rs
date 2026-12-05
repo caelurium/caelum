@@ -75,6 +75,7 @@ impl ProviderRuntime {
                     title: info.session.title.unwrap_or_default(),
                     updated_at: info.session.updated_at,
                     working: info.session.is_working,
+                    parent_id: info.session.parent_id,
                     options: Options {
                         model: info.session.model,
                         effort: info.session.effort,

@@ -243,84 +243,47 @@ pub fn choice(title: &str, detail: &str, selected: bool, k: &Kit) -> El {
 }
 
 pub fn tab(title: &str, selected: bool, k: &Kit) -> El {
-    k.interactive(
-        row()
-            .h(30.0)
-            .px(10.0)
-            .center_y()
-            .radius(4.0)
-            .fill(if selected {
-                k.c.hover
-            } else {
-                rune::Color::TRANSPARENT
-            })
-            .child(text(title).font(k.ty.ui_medium).color(if selected {
-                k.c.text_accent
-            } else {
-                k.c.text_muted
-            }))
-            .children(selected.then(|| {
-                rune::el().h(2.0).radius(1.0).fill(k.c.text_accent).pin(
-                    Some(8.0),
-                    None,
-                    Some(8.0),
-                    Some(0.0),
-                )
-            })),
-    )
-    .role("tab")
-    .label(title)
-    .focusable(true)
-    .focus_selected(selected)
-    .focus_ring(1.5, 0.0, k.c.border_focus)
+    segment(title, selected, k).h(30.0)
 }
 
-pub fn segmented_track(k: &Kit) -> El {
-    row()
-        .gap(2.0)
-        .padding(3.0)
-        .radius(8.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
-        .center_y()
+pub fn segmented_track() -> El {
+    row().gap(2.0).py(3.0).center_y().role("tablist")
 }
 
 pub fn segment(title: &str, selected: bool, k: &Kit) -> El {
-    k.interactive(
-        row()
-            .h(26.0)
-            .px(10.0)
-            .center()
-            .radius(6.0)
-            .fill(if selected {
-                k.c.layer_02
-            } else {
-                rune::Color::TRANSPARENT
-            })
-            .border(
-                1.0,
-                if selected {
-                    k.c.border_base
+    inline_choice(title, selected, k.ty.ui, k)
+}
+
+pub fn inline_choice(title: &str, selected: bool, font: TextStyle, k: &Kit) -> El {
+    let bold = TextStyle {
+        weight: 700.0,
+        ..font
+    };
+    // Reserve the selected width so switching choices never shifts the next hit target.
+    let width = rune::text::measure(title, &[], bold, None).0.ceil();
+    row()
+        .h(26.0)
+        .px(6.0)
+        .center()
+        .hover_group()
+        .child(
+            text(title)
+                .w(width)
+                .shrink()
+                .font(if selected { bold } else { font })
+                .color(if selected {
+                    k.c.text_base
                 } else {
-                    rune::Color::TRANSPARENT
-                },
-            )
-            .child(
-                text(title)
-                    .font(if selected { k.ty.ui_medium } else { k.ty.ui })
-                    .color(if selected {
-                        k.c.text_base
-                    } else {
-                        k.c.text_muted
-                    })
-                    .truncate(),
-            ),
-    )
-    .role("tab")
-    .label(title)
-    .focusable(true)
-    .focus_selected(selected)
-    .focus_ring(1.5, 0.0, k.c.border_focus)
+                    k.c.text_muted
+                })
+                .group_color(k.c.text_base)
+                .truncate(),
+        )
+        .role("tab")
+        .label(title)
+        .focusable(true)
+        .focus_selected(selected)
+        .focus_ring(1.5, -1.5, k.c.border_focus)
 }
 
 pub fn highlighted_tab(title: &str, selected: bool, k: &Kit) -> El {
@@ -571,6 +534,11 @@ pub static AGENT: Icon = Icon {
     view: 16.0,
     body: r#"<rect x="3" y="5" width="10" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 2v3M1 8v2M15 8v2M6 11h4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="6" cy="8" r=".7" fill="currentColor"/><circle cx="10" cy="8" r=".7" fill="currentColor"/>"#,
 };
+pub static SUBAGENTS: Icon = Icon {
+    name: "subagents",
+    view: 16.0,
+    body: r#"<path d="M8 2 2 5.5 8 9l6-3.5L8 2ZM2 8.5 8 12l6-3.5M2 11.5 8 15l6-3.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
 pub static QUEUE: Icon = Icon {
     name: "queue",
     view: 16.0,
@@ -644,7 +612,7 @@ pub fn section(title: &str, description: &str, k: &Kit) -> El {
                 .color(k.c.text_base)
                 .wrap(),
         )
-        .child(caption(description, k))
+        .children((!description.is_empty()).then(|| caption(description, k)))
 }
 
 pub fn session_row(title: &str, subtitle: &str, selected: bool, k: &Kit) -> SidebarRow {
@@ -668,11 +636,11 @@ pub fn selected_row(element: El, selected: bool, k: &Kit) -> El {
 }
 
 pub fn user_message(message: &str, k: &Kit) -> El {
-    user_bubble(message, false, k).child(
-        rune_kit::Markdown::new(message)
-            .selectable(true)
-            .render(&user_markdown(k)),
-    )
+    user_message_markdown(message, rune_kit::Markdown::new(message), k)
+}
+
+pub fn user_message_markdown(message: &str, markdown: rune_kit::Markdown, k: &Kit) -> El {
+    user_bubble(message, false, k).child(markdown.selectable(true).render(&user_markdown(k)))
 }
 
 pub fn user_markdown(k: &Kit) -> rune_kit::MarkdownStyle {

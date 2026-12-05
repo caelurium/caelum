@@ -20,7 +20,23 @@ fn runner_session_and_next_draft_use_the_remote_opencode_lane() {
         "boat://checkout/checkout-example/opencode"
     );
     assert_eq!(app.sessions[next].scope.provider, Provider::OpenCode);
-    assert!(app.can_start_swarm(next));
+}
+
+#[test]
+fn selecting_ready_opencode_vm_opens_opencode_session_directly() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| crate::remote::scene(s, "remote-runner"));
+    advance(&mut rt, 0.2);
+    rt.update(|s, _| crate::remote::select(s, "checkout-example"));
+    advance(&mut rt, 0.2);
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, crate::panels::Screen::Conversation);
+    let slot = l.app.selected.expect("opencode session opened");
+    assert_eq!(
+        l.app.sessions[slot].scope.project,
+        "boat://checkout/checkout-example/opencode"
+    );
+    assert_eq!(l.app.sessions[slot].scope.provider, Provider::OpenCode);
 }
 
 #[test]
@@ -128,6 +144,7 @@ fn first_send_keeps_its_vm_and_options_when_the_user_switches_back_to_a_boat_cha
                 title: "Native session".into(),
                 updated_at: None,
                 working: false,
+                parent_id: None,
                 options: options.clone(),
             })),
         ))
@@ -295,16 +312,10 @@ fn active_native_turns_renew_each_vm_at_its_saved_lifetime() {
 #[test]
 fn remote_provider_settings_use_the_selected_vm_without_mutating_laptop_defaults() {
     let mut rt = design_runtime("", (800., 620.));
-    rt.update(|s, _| {
-        crate::remote::scene(s, "native-connected");
-        let l = live_mut(s);
-        l.panels.screen = crate::panels::Screen::Remote;
-        l.panels.set_overlay(Some(crate::panels::Screen::Settings));
-        l.panels.settings_page = crate::settings::Page::Providers;
-        l.app.active_project = None;
-        l.app.remote.saved.selected = Some("checkout-example".into());
-    });
+    rt.update(|s, _| crate::remote::scene(s, "remote-model-draft"));
     advance(&mut rt, 0.2);
+    choose_workspace_action(&mut rt, "Settings…");
+    click(&mut rt, "settings-providers");
     let preferences = live(&rt.state).app.preferences.clone();
     assert!(rt.find("settings-provider-codex").is_some());
     assert!(rt.find("default-provider-opencode").is_none());

@@ -195,13 +195,13 @@ impl OpenCodeServer {
     fn clone_for_permission(&self) -> Self {
         Self {
             attachment: self.attachment.clone(),
-            swarm_routes: Default::default(),
             process_id: self.process_id,
             base_url: self.base_url.clone(),
             client: self.client.clone(),
             event_client: self.event_client.clone(),
             password: self.password.clone(),
             alive: Arc::clone(&self.alive),
+            orchestrator_checked: std::sync::atomic::AtomicBool::new(true),
             session_ids: Mutex::new(
                 self.session_ids
                     .lock()

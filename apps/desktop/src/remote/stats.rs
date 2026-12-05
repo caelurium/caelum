@@ -214,21 +214,16 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
             },
         )
     };
-    let mut metrics = col()
-        .w_full()
+    let mut metrics = ui::card(k)
         .gap(6.0)
-        .px(10.0)
-        .py(8.0)
-        .radius(8.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
         .child(info("Auto-stop", ttl, k))
         .child(info(
             "Active thread",
             super::status::status(r, id, c).label,
             k,
         ));
-    if let Some(sample) = r.monitor.sample(id) {
+    let sample = r.monitor.sample(id);
+    if let Some(sample) = sample {
         if let (Some(cpu), Some(ram)) = (sample.vcpu, sample.memory_gb) {
             metrics = metrics.child(info("Capacity", format!("{cpu} vCPU · {ram} GB RAM"), k));
         }
@@ -246,41 +241,39 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
             },
         );
         metrics = metrics.child(info(label, value, k));
-    } else if let Monitor::Failed { owner, error } = &r.monitor
-        && owner == id
-    {
-        metrics = metrics.child(ui::caption(error, k).wrap().color(k.c.danger.fg));
-    } else if matches!(c.phase, Phase::Ready { .. }) {
-        metrics = metrics.child(ui::caption("Reading machine stats…", k));
     }
     box_ = box_.child(metrics);
+    if let Monitor::Failed { owner, error } = &r.monitor
+        && owner == id
+    {
+        box_ = box_.child(ui::notice("Couldn’t read machine stats", error, k).role("alert"));
+    } else if sample.is_none() && matches!(c.phase, Phase::Ready { .. }) {
+        box_ = box_.child(super::loading("Reading machine stats…", k));
+    }
     let a = id.to_owned();
     let b = a.clone();
     let owner = a.clone();
     if !resume {
-        let mut choices = row().w_full().flex_wrap().center_y().gap(4.0);
-        for time in [
-            Lifetime::TwoHours,
-            Lifetime::EightHours,
-            Lifetime::Day,
-            Lifetime::UntilStopped,
-        ] {
-            let owner = id.to_owned();
+        let editable = live(s).app.can_set_vm_lifetime(id);
+        let mut choices = ui::segmented_track()
+            .self_start()
+            .flex_wrap()
+            .role("radiogroup")
+            .label("Set auto-stop from now");
+        for time in Lifetime::CHOICES {
             let active = c.lifetime == time;
-            choices = choices.child(
-                ui::Button::new(time.label())
-                    .variant(if active {
-                        ButtonVariant::Outline
-                    } else {
-                        ButtonVariant::GhostMuted
-                    })
-                    .disabled(!live(s).app.can_set_vm_lifetime(id))
-                    .on_press(move |s: &mut Workspace| {
-                        live_mut(s).app.set_vm_lifetime(&owner, time)
-                    })
-                    .build(k)
-                    .key(format!("set-vm-lifetime-{}", time.label())),
-            );
+            let segment = ui::segment(time.label(), active, k)
+                .role("radio")
+                .checked(active)
+                .key(format!("set-vm-lifetime-{}", time.label()));
+            choices = choices.child(if editable {
+                let owner = id.to_owned();
+                segment.on_press(move |s: &mut Workspace| {
+                    live_mut(s).app.set_vm_lifetime(&owner, time)
+                })
+            } else {
+                segment.disabled(true).opacity(0.5)
+            });
         }
         box_ = box_.child(
             col()
@@ -302,21 +295,10 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
         );
     }
     if let Some(job) = r.lifetimes.get(id) {
-        box_ = box_.child(
-            ui::caption(
-                match job {
-                    Job::Failed(e) => e,
-                    _ => "Updating auto-stop…",
-                },
-                k,
-            )
-            .color(if matches!(job, Job::Failed(_)) {
-                k.c.danger.fg
-            } else {
-                k.c.text_muted
-            })
-            .wrap(),
-        );
+        box_ = box_.child(match job {
+            Job::Failed(e) => ui::notice("Couldn’t update auto-stop", e, k).role("alert"),
+            _ => super::loading("Updating auto-stop…", k),
+        });
     }
     box_.child(ui::divider(k)).child(
         row()

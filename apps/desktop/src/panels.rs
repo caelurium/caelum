@@ -39,6 +39,7 @@ pub use task_rail::task_rail;
 pub use turn_latency::popover as turn_latency_popover;
 pub use turn_latency::trigger as turn_latency_trigger;
 
+use crate::code_view::FileView;
 use crate::ui::Button;
 use crate::{
     Workspace,
@@ -61,7 +62,6 @@ use std::{
 pub enum Screen {
     Home,
     Overview,
-    Swarm,
     #[default]
     Conversation,
     Files,
@@ -69,6 +69,7 @@ pub enum Screen {
     Worktrees,
     CreateWorktree,
     Shells,
+    Subagents,
     Runner,
     Review,
     Remote,
@@ -88,6 +89,7 @@ pub enum Screen {
     Usage,
     Stats,
     Image,
+    Diagram,
     Attachment,
     Launcher,
     Palette,
@@ -120,7 +122,7 @@ enum Find {
 pub struct Panels {
     pub settings_page: crate::settings::Page,
     pub settings_provider: caelum_core::application::Provider,
-    pub settings_menu: Option<&'static str>,
+    pub settings_menu: Option<String>,
     pub screen: Screen,
     pub inspector: Screen,
     overlay: Option<Overlay>,
@@ -132,6 +134,7 @@ pub struct Panels {
     pub archived: bool,
     pub launch_provider: caelum_core::application::Provider,
     documents: std::collections::BTreeMap<(String, String), crate::code_view::Document>,
+    source_selections: std::collections::HashMap<Target, Selection>,
     pub review_tab: usize,
     review_nav: Option<bool>,
     review_search: TextEdit,
@@ -192,6 +195,7 @@ impl Default for Panels {
             archived: false,
             launch_provider: Default::default(),
             documents: Default::default(),
+            source_selections: Default::default(),
             review_tab: 0,
             review_nav: None,
             review_search: TextEdit::new(""),
@@ -232,6 +236,9 @@ impl Default for Panels {
 
 impl Panels {
     fn open_find(&mut self) {
+        if let Some(target) = self.active_document.clone() {
+            self.set_file_view(&target, FileView::Source);
+        }
         if matches!(self.finding, Find::Closed) {
             self.finding = Find::Open { cursor: None };
         }
@@ -286,15 +293,10 @@ impl Panels {
                 tx.scroll_to_instant(key, restore.offset[0], restore.offset[1]);
             }
         }
-        if let Some((project, path, line)) = &self.pending_line
+        if let Some((project, path, line)) = self.pending_line.clone()
             && self.active_document.as_ref() == Some(&(project.clone(), path.clone()))
-            && let Some(document) = self.documents.get_mut(&(project.clone(), path.clone()))
+            && self.reveal_source_line(&(project, path), line, tx)
         {
-            document.diff.scroll_to_line(
-                0,
-                diff::LineRef::new(diff::Side::New, (*line).max(1) as u32),
-                tx,
-            );
             self.pending_line = None;
         }
     }
@@ -392,11 +394,37 @@ impl Panels {
             && let Some(path) = &checkout.selected_file
             && let Some(file) = checkout.files.get(path)
         {
-            changed |= self
+            let target = (project.clone(), path.clone());
+            let document_changed = self
                 .documents
-                .entry((project.clone(), path.clone()))
+                .entry(target.clone())
                 .or_default()
                 .sync(path, &file.content);
+            if document_changed {
+                self.source_selections.remove(&target);
+                if self.selection.as_ref().is_some_and(|selection| {
+                    selection.project == target.0 && selection.path == target.1
+                }) {
+                    self.selection = None;
+                }
+            }
+            if matches!(self.finding, Find::Open { .. }) {
+                self.set_file_view(&target, FileView::Source);
+            }
+            let seeded = match &self.pending_scroll {
+                Some(ScrollRestore {
+                    target: ScrollTarget::Document(pending),
+                    offset,
+                }) if pending == &target => Some(*offset),
+                _ => None,
+            };
+            if self.documents[&target].view() == FileView::Rendered
+                && let Some(offset) = seeded
+            {
+                self.documents[&target].position.set(offset);
+                self.pending_scroll = None;
+            }
+            changed |= document_changed;
         }
         if let Some(patch) = self
             .change_file

@@ -134,9 +134,17 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
             "Compare the cold and incremental"
         ));
 
+        let tabs = [
+            "overview-tab-sessions",
+            "overview-tab-prs",
+            "overview-tab-worktrees",
+        ];
+        let bounds = tabs.map(|key| element(&rt, key).rect);
         click(&mut rt, "overview-tab-prs");
         advance(&mut rt, 0.2);
         assert!(rt.find("overview-prs").is_some());
+        assert!(element(&rt, "overview-tab-prs").item_selected);
+        assert_eq!(tabs.map(|key| element(&rt, key).rect), bounds);
         click(&mut rt, "overview-tab-worktrees");
         advance(&mut rt, 0.2);
         assert!(
@@ -153,6 +161,58 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
         assert_eq!(live(&rt.state).panels.screen, Screen::Conversation);
         assert!(live(&rt.state).app.selected.is_some());
     }
+}
+
+#[test]
+fn narrow_overview_keeps_its_title_counters_and_feed_in_view() {
+    let mut rt = design_runtime("conversation-overview", (610.0, 620.0));
+    let title = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path.contains("conversation-overview") && e.text.as_deref() == Some("Overview"))
+        .unwrap();
+    let [x, y, ..] = title.rect;
+    let [width, height] = title.text_size.unwrap();
+    for key in [
+        "overview-requests",
+        "overview-filter-running",
+        "overview-filter-settled",
+    ] {
+        let [left, top, ..] = element(&rt, key).rect;
+        assert!(
+            x + width <= left || y + height <= top,
+            "title overlaps {key}"
+        );
+    }
+    let scroll = element(&rt, "overview-scroll");
+    assert!(
+        scroll.visible[3] >= 120.0,
+        "feed viewport: {:?}",
+        scroll.visible
+    );
+    reveal(&mut rt, "overview-session-2");
+}
+
+#[test]
+fn overview_excerpts_wrap_within_their_rows_and_settled_rows_stay_compact() {
+    let mut rt = design_runtime("conversation-overview", (800.0, 620.0));
+    let summary = "Allow the agent to read the build configuration, start the local preview server, and check the new keyboard shortcuts in both themes before continuing with the review?";
+    rt.update(|s, _| live_mut(s).app.approvals[0].summary = summary.into());
+    reveal(&mut rt, "overview-session-4");
+    let row = element(&rt, "overview-session-4");
+    let expected = format!("Approval needed · {summary}");
+    let snippet = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path.starts_with(&row.path) && e.text.as_deref() == Some(&expected))
+        .expect("complete approval excerpt");
+    assert!(!snippet.text_cut);
+    let [_, height] = snippet.text_size.unwrap();
+    assert!(height > 24.0, "expected a multiline excerpt");
+    assert!(snippet.rect[1] >= row.visible[1]);
+    assert!(snippet.rect[1] + height <= row.visible[1] + row.visible[3] + 1.0);
+    reveal(&mut rt, "overview-session-2");
+    assert!(element(&rt, "overview-session-2").rect[3] + height <= row.rect[3] + 1.0);
 }
 
 #[test]
@@ -274,6 +334,22 @@ fn overview_windows_large_projects_and_finds_sessions_outside_the_sidebar_filter
         })
         .count();
     assert!((1..64).contains(&mounted), "{mounted} mounted");
+    let distant = "overview-session-1000";
+    assert!(rt.find(distant).is_none());
+    rt.update(|_, tx| tx.scroll_center_in_instant("overview-scroll", distant));
+    advance(&mut rt, 0.3);
+    let anchor = element(&rt, distant);
+    assert!((anchor.rect[3] - anchor.visible[3]).abs() < 1.0);
+    // Removing and restoring the taller running section must preserve the keyed anchor.
+    for _ in 0..2 {
+        rt.update(|s, _| {
+            live_mut(s)
+                .overview
+                .toggle_bucket(caelum_core::application::SessionBucket::Running);
+        });
+        advance(&mut rt, 0.4);
+        assert!((element(&rt, distant).rect[1] - anchor.rect[1]).abs() < 1.0);
+    }
     fill(&mut rt, "overview-search", "Historical session 1999");
     key(&mut rt, Key::Enter, Mods::default());
     advance(&mut rt, 0.3);
