@@ -23,6 +23,25 @@ fn composer_strip_text(rt: &Runtime<Workspace>) -> String {
         .join(" ")
 }
 
+#[test]
+fn grouped_calls_take_one_transcript_row_above_the_expanded_composer() {
+    let mut rt = fixture((800.0, 620.0), "mixed");
+    let batch = "subagent-0-batch-opencode-tool-explore";
+    assert_eq!(element(&rt, batch).expanded, Some(false));
+    assert!(rt.find("live-entry-0-opencode-tool-review-0").is_none());
+    click(&mut rt, batch);
+    assert_eq!(element(&rt, batch).expanded, Some(true));
+    assert!(
+        rt.find("subagent-batch-open-0-opencode-tool-explore")
+            .is_some()
+    );
+    click(&mut rt, batch);
+    click(&mut rt, "subagents-composer-toggle");
+    let row = element(&rt, batch).visible;
+    assert!(row[3] > 0.0);
+    assert!(row[1] + row[3] <= element(&rt, "message-composer").rect[1]);
+}
+
 fn provider_event(
     rt: &mut Runtime<Workspace>,
     session: &str,
@@ -99,6 +118,35 @@ fn assert_drawer_counts(rt: &Runtime<Workspace>, running: usize, completed: usiz
         let tab = element(rt, &format!("subagent-filter-{key}"));
         assert_eq!(tab.label.as_deref(), Some(label.as_str()));
     }
+}
+
+#[test]
+fn single_active_subagent_uses_flat_row_with_singular_stop_and_inspect() {
+    let mut rt = fixture((800.0, 620.0), "running");
+    assert!(rt.find("subagents-composer-strip").is_some());
+    assert!(rt.find("subagents-composer-toggle").is_none());
+    assert!(rt.find("subagents-composer-stop-all").is_none());
+    let strip = composer_strip_text(&rt);
+    assert!(strip.contains("Map request flow"), "{strip}");
+    assert!(strip.contains("Running"), "{strip}");
+    assert!(!strip.to_lowercase().contains("1 subagent"), "{strip}");
+
+    click(&mut rt, "subagents-composer-stop");
+    let commands = rt.state.live.as_mut().unwrap().app.commands();
+    assert!(commands.iter().any(|(_, command)| matches!(
+        command,
+        Command::Cancel(key) if key.id == "ses_explore"
+    )));
+
+    click(&mut rt, "subagents-composer-inspect");
+    assert_eq!(
+        live::live(&rt.state).panels.overlay(),
+        Some(crate::panels::Screen::Subagents)
+    );
+    assert!(
+        rt.find("subagent-drawer-row-opencode-tool-explore")
+            .is_some()
+    );
 }
 
 #[test]
@@ -216,13 +264,20 @@ fn tasks_show_named_progress_complete_in_place_and_copy_prompt_and_result() {
             element(&rt, "session-waiting-0").label.as_deref(),
             Some("1 subagent running")
         );
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|e| !e.exiting && e.text.as_deref() == Some("Subagent · explore"))
+        assert!(rt.find("subagents-composer-toggle").is_none());
+        let strip = composer_strip_text(&rt);
+        assert!(strip.contains("Map request flow"), "{strip}");
+        assert!(strip.contains("Running"), "{strip}");
+        assert!(rt.find("subagents-composer-stop").is_some());
+        assert!(rt.find("subagents-composer-inspect").is_some());
+        assert_eq!(
+            element(&rt, key).label.as_deref(),
+            Some("explore: Map request flow")
         );
         click(&mut rt, "subagent-Prompt-0-opencode-tool-explore-copy");
-        assert!(clipboard.text().unwrap().starts_with("Trace the request"));
+        let launch = &live::live(&rt.state).app.sessions[0].conversation.entries[1];
+        let task = caelum_core::application::subagents::Subagent::from_entry(launch).unwrap();
+        assert_eq!(clipboard.text().unwrap().as_str(), task.prompt);
         click(&mut rt, key);
         assert_eq!(element(&rt, key).expanded, Some(false));
         rt.update(|s, _| s.live.as_mut().unwrap().apply(Event::OpenCode(caelum_protocol::OpenCodeEvent {
@@ -335,6 +390,26 @@ fn peeking_loads_the_child_without_navigating_and_shows_its_own_question() {
         .iter()
         .position(|session| session.remote_id.as_deref() == Some("ses_explore"))
         .unwrap();
+    let delegation = "You are a subagent spawned by another session. Trace the request.";
+    rt.update(|s, _| {
+        live::live_mut(s).app.sessions[child].conversation.history(
+            Provider::OpenCode,
+            &[json!({"id":"delegation", "type":"user", "text":delegation})],
+            false,
+        );
+    });
+    advance(&mut rt, 0.1);
+    let shows = |rt: &Runtime<Workspace>, value: &str| {
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.text.as_deref() == Some(value))
+    };
+    assert!(!shows(&rt, delegation));
+    click(&mut rt, "subagents-composer-inspect");
+    click(&mut rt, "subagent-drawer-peek-opencode-tool-explore");
+    assert!(!shows(&rt, delegation));
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
     let delta = || {
         Event::OpenCode(caelum_protocol::OpenCodeEvent {
             project_path: "/project".into(),
@@ -351,7 +426,8 @@ fn peeking_loads_the_child_without_navigating_and_shows_its_own_question() {
         assert!(l.apply_events([delta()]), "visible child text changed");
     });
     advance(&mut rt, 0.1);
-    assert!(rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("Checking retries. Checking retries.")));
+    let progress = "Checking retries. Checking retries.";
+    assert!(shows(&rt, progress));
     rt.update(|s, _| {
         let l = s.live.as_mut().unwrap();
         let session = &l.app.sessions[child];
@@ -366,17 +442,16 @@ fn peeking_loads_the_child_without_navigating_and_shows_its_own_question() {
     });
     advance(&mut rt, 0.2);
     assert_eq!(live::live(&rt.state).app.selected, Some(0));
-    assert!(rt.elements().iter().any(
-        |e| !e.exiting && e.text.as_deref() == Some("Should a manual disconnect stop retries?")
-    ));
-    let summary = composer_strip_text(&rt).to_lowercase();
-    assert!(summary.contains("1 subagent"), "{summary}");
-    assert!(summary.contains("1 waiting"), "{summary}");
-    assert!(!summary.contains("1 running"), "{summary}");
-    click(&mut rt, "subagents-composer-toggle");
-    let rows = composer_strip_text(&rt);
-    assert_eq!(rows.matches("Map request flow").count(), 1, "{rows}");
-    click(&mut rt, "subagents-composer-toggle");
+    assert!(shows(&rt, "Should a manual disconnect stop retries?"));
+    assert!(!shows(&rt, progress));
+    assert!(rt.find("subagents-composer-toggle").is_none());
+    let strip = composer_strip_text(&rt);
+    assert!(strip.contains("Map request flow"), "{strip}");
+    assert!(strip.contains("Waiting"), "{strip}");
+    assert!(!strip.to_lowercase().contains("1 subagent"), "{strip}");
+    assert!(rt.find("subagents-composer-stop").is_some());
+    assert!(rt.find("subagents-composer-stop-all").is_none());
+    assert!(rt.find("subagents-composer-inspect").is_some());
     assert!(rt.accessibility_action(header, rune::accesskit::Action::Focus, None));
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.25);
@@ -444,26 +519,23 @@ fn finished_launch_only_surfaces_live_input_from_a_resumed_child() {
         l.apply(Event::Questions(vec![question]));
     });
     advance(&mut rt, 0.2);
-    click(&mut rt, "subagents-composer-toggle");
-    assert_eq!(
-        element(&rt, "subagents-composer-toggle").label.as_deref(),
-        Some("1 subagent · 1 waiting")
-    );
-    assert_eq!(
-        composer_strip_text(&rt).matches("Map request flow").count(),
-        1
-    );
+    assert!(rt.find("subagents-composer-toggle").is_none());
+    let strip = composer_strip_text(&rt);
+    assert_eq!(strip.matches("Map request flow").count(), 1, "{strip}");
+    assert!(strip.contains("Waiting"), "{strip}");
+    assert!(!strip.to_lowercase().contains("1 subagent"), "{strip}");
     assert!(rt.find("subagents-composer-stop-all").is_none());
+    assert!(rt.find("subagents-composer-inspect").is_some());
     rt.update(|s, _| {
         let l = live::live_mut(s);
         l.apply(Event::Approvals(vec![approval]));
         l.apply(Event::Questions(vec![]));
     });
     advance(&mut rt, 0.2);
-    assert_eq!(
-        element(&rt, "subagents-composer-toggle").label.as_deref(),
-        Some("1 subagent · 1 waiting")
-    );
+    assert!(rt.find("subagents-composer-toggle").is_none());
+    let strip = composer_strip_text(&rt);
+    assert!(strip.contains("Map request flow"), "{strip}");
+    assert!(strip.contains("Waiting"), "{strip}");
     rt.update(|s, _| live::live_mut(s).apply(Event::Approvals(vec![])));
     advance(&mut rt, 0.2);
     assert!(rt.find("subagents-composer-strip").is_none());
@@ -541,13 +613,10 @@ fn subagent_drawer_filters_searches_stops_and_opens_children() {
     let _fonts = rune::text::with_families(families.0, families.1);
     let mut rt = fixture((900.0, 680.0), "running");
     assert!(rt.find("subagents-composer-strip").is_some());
-    click(&mut rt, "subagents-composer-toggle");
-    assert!(
-        live::live(&rt.state)
-            .subagents
-            .composer_expanded
-            .contains(&0)
-    );
+    assert!(rt.find("subagents-composer-toggle").is_none());
+    let strip = composer_strip_text(&rt);
+    assert!(strip.contains("Map request flow"), "{strip}");
+    assert!(strip.contains("Running"), "{strip}");
     click(&mut rt, "subagents-composer-inspect");
     assert_eq!(
         live::live(&rt.state).panels.overlay(),
@@ -650,6 +719,14 @@ fn nested_orchestrator_workers_appear_in_composer_strip_and_drawer() {
     });
     advance(&mut rt, 0.2);
     click(&mut rt, "subagents-composer-toggle");
+    assert!(
+        live::live(&rt.state)
+            .subagents
+            .composer_expanded
+            .contains(&0)
+    );
+    assert!(rt.find("subagents-composer-stop-all").is_some());
+    assert!(rt.find("subagents-composer-inspect").is_some());
     let strip = composer_strip_text(&rt);
     assert!(strip.contains("1 orchestrator"), "{strip}");
     assert!(strip.contains("1 worker"), "{strip}");
@@ -671,6 +748,8 @@ fn nested_orchestrator_workers_appear_in_composer_strip_and_drawer() {
         }));
     });
     advance(&mut rt, 0.2);
+    assert!(rt.find("subagents-composer-toggle").is_some());
+    assert!(rt.find("subagents-composer-stop-all").is_some());
     let strip = composer_strip_text(&rt);
     assert!(!strip.contains("Coordinate calculator build"), "{strip}");
     assert!(strip.contains("Build engine.js"), "{strip}");

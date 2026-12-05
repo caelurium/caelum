@@ -7,7 +7,7 @@ use crate::{
 };
 use caelum_core::application::{
     Entry, EntryKind, Session,
-    presentation::{Outcome, Tool, excerpt, latest_message, now},
+    presentation::{Outcome, Tool, excerpt, latest_assistant_message, now},
     subagents,
 };
 use rune::{El, ScrollSpec, TextEdit, col, row, text};
@@ -210,10 +210,8 @@ pub(super) fn build_item(
             return Some(format!("Question · {question}"));
         }
         let child = &l.app.sessions[child_idx];
-        if let Some((_, latest)) = latest_message(&child.conversation.entries) {
-            return Some(excerpt(&latest));
-        }
-        child.error.as_deref().map(excerpt)
+        latest_assistant_message(&child.conversation.entries)
+            .or_else(|| child.error.as_deref().map(excerpt))
     });
     Some(RowItem {
         owner_index: index,
