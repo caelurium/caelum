@@ -28,6 +28,25 @@ fn choose_destination(rt: &mut Runtime<Workspace>, key: &str) {
 }
 
 #[test]
+fn keyboard_destination_search_targets_the_unsent_draft() {
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
+    click(&mut rt, "nav-home");
+    fill(&mut rt, "home-draft", "Keep this draft");
+    let count = live(&rt.state).app.sessions.len();
+    click(&mut rt, DESTINATION);
+    fill(&mut rt, "launch-search", "key-navigation");
+    key(&mut rt, Key::Down, Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(
+        live(&rt.state).app.home.draft.project.as_deref(),
+        Some("/worktrees/rune/key-navigation")
+    );
+    assert_eq!(live(&rt.state).app.sessions.len(), count);
+    assert_eq!(live(&rt.state).home.editor.text, "Keep this draft");
+    assert!(live(&rt.state).panels.overlay().is_none());
+}
+
+#[test]
 fn home_keeps_native_selection_undo_and_both_drafts_across_navigation() {
     let mut rt = live_runtime();
     fill(&mut rt, "live-draft-0", "Session draft");
@@ -124,7 +143,7 @@ fn choosing_a_folder_from_home_preserves_input_and_creates_no_session() {
     );
     assert_eq!(live(&rt.state).app.sessions.len(), count);
     assert_eq!(live(&rt.state).panels.screen, Screen::Home);
-    assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::Launcher));
+    assert!(crate::palette::destinations::shown(live(&rt.state)));
     click(&mut rt, "launch-open-folder");
     rt.resolve_file_dialog(Some("/chosen".into())).unwrap();
     advance(&mut rt, 0.2);

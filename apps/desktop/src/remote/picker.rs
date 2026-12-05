@@ -31,7 +31,7 @@ enum Tab {
 
 impl Form {
     pub(super) fn for_entry(l: &Live) -> Self {
-        let preferred = if l.panels.overlay() == Some(Screen::Launcher) {
+        let preferred = if crate::palette::destinations::shown(l) {
             l.panels.launch_provider
         } else if l.panels.screen == Screen::Home {
             l.app.home_provider()
@@ -43,7 +43,7 @@ impl Form {
                 .unwrap_or_else(|| l.app.default_provider_for(None))
         };
         Self {
-            intent: if l.panels.overlay() == Some(Screen::Launcher) {
+            intent: if crate::palette::destinations::shown(l) {
                 SessionIntent::New
             } else {
                 SessionIntent::Reopen

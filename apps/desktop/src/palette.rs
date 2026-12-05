@@ -1,4 +1,5 @@
 //! Global command palette (`⌘K`) for jumping to sessions, projects, worktrees, settings, and actions.
+pub(crate) mod destinations;
 mod execute;
 mod projects;
 
@@ -18,13 +19,18 @@ use rune_kit::{Kit, ScrollBar};
 pub struct State {
     pub query: TextEdit,
     pub active: usize,
+    pub(crate) destinations: bool,
 }
 
 impl State {
     pub fn new() -> Self {
         let mut query = TextEdit::new("");
         query.focused = true;
-        Self { query, active: 0 }
+        Self {
+            query,
+            active: 0,
+            destinations: false,
+        }
     }
 }
 
@@ -572,6 +578,9 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(state) = live(s).panels.palette() else {
         return false;
     };
+    if state.destinations {
+        return destinations::on_key(s, ev, tx);
+    }
     let entries = build_entries(s, &state.query.text);
     let count = entries.len();
     let current = state.active.min(count.saturating_sub(1));
@@ -612,6 +621,9 @@ pub fn view(s: &Workspace, k: &Kit) -> El {
     let Some(state) = live(s).panels.palette() else {
         return col();
     };
+    if state.destinations {
+        return destinations::view(s, k, state);
+    }
     let entries = build_entries(s, &state.query.text);
     let count = entries.len();
     let active = state.active.min(count.saturating_sub(1));

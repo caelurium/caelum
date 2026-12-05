@@ -21,7 +21,7 @@ pub(crate) fn start(s: &mut Workspace, id: &str) {
         Screen::Remote => l.app.remote.saved.selected.as_deref(),
         _ => super::native::selected(l),
     };
-    if l.panels.overlay() == Some(Screen::Launcher) && current_vm != Some(id) {
+    if crate::palette::destinations::shown(l) && current_vm != Some(id) {
         let source = &l.app.remote.saved.checkouts[id].source.project;
         let project = super::launch_source_for(l, source).to_owned();
         l.app.check_vm_destination(id, project);
