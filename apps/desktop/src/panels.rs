@@ -94,6 +94,7 @@ pub enum Screen {
     Image,
     Diagram,
     Attachment,
+    ExpandedMedia,
     Launcher,
     Palette,
 }
@@ -104,6 +105,7 @@ type CachedReview = (DiffState, u64, u64, Option<String>);
 
 enum ScrollTarget {
     Document(Target),
+    Rendered(Target),
     Review(Target),
     Change(Target),
 }
@@ -130,7 +132,6 @@ pub struct Panels {
     pub inspector: Screen,
     overlay: Option<Overlay>,
     navigation: navigation::Navigation,
-    attachment_restore: Option<crate::composer::Restore>,
     auto_resume_tick: Option<u64>,
     latency_entry: Option<(usize, String, String)>,
     pub searching_sessions: bool,
@@ -192,7 +193,6 @@ impl Default for Panels {
             inspector: Screen::Files,
             overlay: None,
             navigation: Default::default(),
-            attachment_restore: None,
             auto_resume_tick: None,
             latency_entry: None,
             searching_sessions: false,
@@ -278,6 +278,14 @@ impl Panels {
     pub fn reveal_line(&mut self, tx: &mut Tx) {
         if let Some(restore) = self.pending_scroll.take() {
             let key = match restore.target {
+                ScrollTarget::Rendered(target)
+                    if self.active_document.as_ref() == Some(&target) =>
+                {
+                    Some(format!(
+                        "{}/rendered/scroll",
+                        crate::code_view::source_key(&target.0, &target.1)
+                    ))
+                }
                 ScrollTarget::Document(target)
                     if self.active_document.as_ref() == Some(&target) =>
                 {

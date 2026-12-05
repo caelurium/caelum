@@ -200,6 +200,10 @@ pub(super) fn file(
     };
     if view == FileView::Source {
         live(s).panels.documents[&owner].position.capture(&key);
+    } else {
+        live(s).panels.documents[&owner]
+            .rendered_position
+            .capture(&format!("{key}/rendered"));
     }
     browser.child(viewer).grow(1.0).min_h(0.0)
 }
@@ -376,6 +380,12 @@ impl super::super::Panels {
             }
             FileView::Rendered => {
                 document.set_view(FileView::Rendered);
+                if let Some(offset) = document.rendered_position.get() {
+                    self.pending_scroll = Some(super::super::ScrollRestore {
+                        target: super::super::ScrollTarget::Rendered(owner.clone()),
+                        offset,
+                    });
+                }
                 let selected_here = self.selection.as_ref().is_some_and(|selection| {
                     selection.project == owner.0 && selection.path == owner.1
                 });

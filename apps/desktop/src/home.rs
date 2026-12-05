@@ -156,9 +156,11 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
         }
         l.home.catalogue = scope;
     }
-    if shown != l.home.mounted {
-        l.home.mounted = shown;
-        if shown {
+    let mounted =
+        shown && l.panels.placement(l.window_width.get()) != Some(crate::panels::Placement::Page);
+    if mounted != l.home.mounted {
+        l.home.mounted = mounted;
+        if mounted {
             tx.scroll_to_y("home-editor", l.home.position.get().offset[1]);
         } else {
             l.home.editor.focused = false;

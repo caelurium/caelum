@@ -58,6 +58,7 @@ interactions = {
     "subagents-inspector": ("subagents-mixed", [{"t": 0.25, "key": "subagents-composer-inspect"}]),
     "composer-grow": ("composer-empty", [{"t": 0.15, "key": "live-draft-0"}, {"t": 0.25, "paste": "Keep the conversation visible above the editor.\nLet the draft grow naturally as I write.\nPreserve selection and undo history.\n\nReview the captured file snapshots before sending.\nUse the same syntax colours as the file viewer.\nKeep the toolbar quiet and compact.\n"}]),
     "composer-preview": ("composer-attachment-status", [{"t": 0.25, "key": "composer-attachment-source"}]),
+    "expanded-image": ("composer-image-preview", [{"t": 0.25, "key": "media-expand"}]),
     "composer-paste-loading": ("composer-empty", [
         {"t": 0.15, "key": "live-draft-0"}, {"t": 0.3, "paste": "https://github.com/example/project/issues/42"},
         {"t": 0.4, "type": "move", "x": 0, "y": 0},
@@ -123,6 +124,7 @@ scenes += ("home", "home-empty", "home-draft", "home-projects")
 scenes += ("approval-rules", "prompt-templates")
 scenes += ("update-downloading", "update-verifying", "update-preparing", "update-cancelling", "update-failed", "update-success")
 scenes += ("mermaid", "mermaid-architecture", "mermaid-sequence", "mermaid-fallback", "markdown-preview")
+scenes += ("diagram-inspector",)
 
 
 class Expect(NamedTuple):
@@ -135,6 +137,7 @@ class Expect(NamedTuple):
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 EXPECTATIONS = {
+    "diagram-inspector": Expect((("region", "Mermaid diagram"), ("img", "Mermaid diagram"))),
     "mermaid": Expect(MERMAID),
     "mermaid-architecture": Expect(MERMAID),
     "mermaid-sequence": Expect(MERMAID),
