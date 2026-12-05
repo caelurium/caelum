@@ -351,12 +351,11 @@ fn history(state: &mut Workspace, action: caelum_core::application::HistoryActio
             agent: None,
         })),
     ));
-    l.commands.owner = Some(index);
-    l.commands.search.focused = true;
-    l.panels.set_overlay(Some(panels::Screen::Fork));
+    crate::commands::browse_turns(l, index, Some(action));
     if action == caelum_core::application::HistoryAction::Rewind {
         let boundary = l.app.fork_picker().unwrap().points[1].boundary.clone();
         l.app.fork_at(&boundary);
+        l.panels.set_overlay(Some(panels::Screen::Fork));
         let id = l
             .app
             .commands()
@@ -518,11 +517,6 @@ pub(super) fn activity(l: &mut crate::live::Live, name: &str) {
     }
 }
 
-pub(super) fn command_overlay(l: &mut crate::live::Live) {
-    l.commands.owner = Some(0);
-    l.panels.set_overlay(Some(crate::panels::Screen::Timeline));
-}
-
 pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
     use caelum_core::application::Provider;
     use serde_json::json;
@@ -580,10 +574,10 @@ pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
             .collect();
         session.conversation.history(Provider::Codex, &turns, false);
         l.current_prompt = Some("codex-prompt-0".into());
-        l.commands.timeline_selected = l.current_prompt.clone();
-        l.commands.timeline_current = l.current_prompt.clone();
+        crate::commands::browse_turns(l, 0, None);
     } else if name == "timeline-empty" {
         l.app.sessions[0].conversation = Default::default();
+        crate::commands::browse_turns(l, 0, None);
     }
 }
 

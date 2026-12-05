@@ -440,7 +440,7 @@ fn request_shortcut_leads_to_the_actual_input_and_the_title_browses_prompts() {
     let before = live(&rt.state).drafts[0].text.clone();
     click(&mut rt, "conversation-heading");
     assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::Timeline));
-    assert_eq!(live(&rt.state).commands.owner, Some(0));
+    assert_eq!(live(&rt.state).commands.turns.as_ref().unwrap().index, 0);
     assert_eq!(live(&rt.state).drafts[0].text, before);
 }
 

@@ -192,6 +192,8 @@ fn edit_opens_a_prefilled_independent_composer_and_rewind_requires_a_separate_co
                     .all(|(_, c)| !matches!(c, Command::Rewind { .. }))
             );
             key(&mut rt, Key::Escape, Mods::default());
+            assert!(rt.state.live.as_ref().unwrap().panels.modal().is_none());
+            key(&mut rt, Key::Escape, Mods::default());
         } else {
             rt.update(|s, _| {
                 let l = s.live.as_mut().unwrap();

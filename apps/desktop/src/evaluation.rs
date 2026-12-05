@@ -380,7 +380,6 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "stats-empty"
     ) {
         if name.starts_with("timeline") {
-            scenes::command_overlay(l);
             scenes::apply_timeline(l, name);
             return true;
         }

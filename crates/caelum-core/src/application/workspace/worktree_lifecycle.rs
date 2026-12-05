@@ -339,6 +339,11 @@ impl Workspace {
         activity
     }
 
+    pub(super) fn checkout_active(&self, project: &str) -> bool {
+        self.runner.running_id(project).is_some()
+            || activity_blocks(&self.worktree_activity(), project)
+    }
+
     fn worktree_managed_paths(&self, project: &str) -> BTreeSet<String> {
         self.managed_worktrees
             .iter()

@@ -60,9 +60,6 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 pub(crate) fn route_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match live(s).panels.overlay() {
-        Some(Screen::Fork) if matches!(ev.key, Key::Up | Key::Down) => {
-            crate::commands::fork_key(s, ev, tx)
-        }
         Some(Screen::Timeline) if matches!(ev.key, Key::Up | Key::Down) => {
             crate::commands::timeline_key(s, ev, tx)
         }

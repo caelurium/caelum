@@ -31,6 +31,17 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
         return true;
     }
     let l = live_mut(s);
+    if matches!(command, LocalCommand::Timeline | LocalCommand::Checkpoints) {
+        let previous = l.commands.previous_drafts[index].clone();
+        l.drafts[index].replace_text(&previous);
+        l.app.sessions[index].draft = previous;
+        if command == LocalCommand::Timeline {
+            super::browse_turns(l, index, None);
+        } else {
+            super::open_checkpoints(s);
+        }
+        return true;
+    }
     if command == LocalCommand::SideQuestion && l.app.sessions[index].remote_id.is_none() {
         l.app.sessions[index].error = Some("Start a session before asking a side question.".into());
         return true;
@@ -69,8 +80,9 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
         LocalCommand::Files => panels::show(s, Screen::Files),
         LocalCommand::Changes => panels::show(s, Screen::Changes),
         LocalCommand::Settings => panels::show(s, Screen::Settings),
-        LocalCommand::Timeline => super::open_timeline(s),
-        LocalCommand::Checkpoints => super::open_checkpoints(s),
+        LocalCommand::Timeline | LocalCommand::Checkpoints => {
+            unreachable!("history navigation dispatched above")
+        }
         LocalCommand::Usage => super::open_session_usage(s, index),
         LocalCommand::Stats => open_stats(s),
         LocalCommand::SideQuestion => {

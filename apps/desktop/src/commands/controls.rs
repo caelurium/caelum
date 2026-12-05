@@ -1,4 +1,4 @@
-use crate::{Workspace, live::live_mut, panels::Screen};
+use crate::{Workspace, live::live_mut};
 use caelum_core::application::{ExportFormat, HistoryAction, SessionKey, commands::LocalCommand};
 use rune::{FileDialogOptions, Tx};
 
@@ -69,12 +69,7 @@ pub(crate) fn history(
     if !l.app.open_history_action(index, action, entry) {
         return false;
     }
-    l.drafts[index].focused = false;
-    l.commands.owner = Some(index);
-    l.commands.search.clear();
-    l.commands.search.focused = true;
-    l.commands.fork_selected = None;
-    l.panels.set_overlay(Some(Screen::Fork));
+    super::browse_turns(l, index, Some(action));
     true
 }
 

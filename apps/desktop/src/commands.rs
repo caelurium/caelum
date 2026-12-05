@@ -17,11 +17,12 @@ pub(crate) use checkpoints::open as open_checkpoints;
 pub(crate) use checkpoints::view as checkpoints_view;
 pub(crate) use controls::{export, history};
 pub use dispatch::dispatch;
-pub use fork::fork_key;
-pub(crate) use fork::header as history_header;
+pub(crate) use fork::confirmation as rewind_confirmation;
 pub(crate) use timeline::open as open_timeline;
 use timeline::timeline;
 pub use timeline::timeline_key;
+pub(crate) use timeline::{after_history_result, before_history_result};
+pub(crate) use timeline::{browse as browse_turns, title as timeline_title};
 
 use crate::context::EditMenu;
 use crate::ui::Button;
@@ -39,7 +40,6 @@ use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 pub struct State {
     rename: Option<rename::Form>,
     rename_title: TextEdit,
-    fork_selected: Option<caelum_core::application::ForkBoundary>,
     pub owner: Option<usize>,
     pub stats_search: TextEdit,
     pub search: TextEdit,
@@ -49,10 +49,8 @@ pub struct State {
     pub stats_days: Option<u64>,
     pub stats_anchor: u64,
     pub stats_projects_open: bool,
-    pub timeline_selected: Option<String>,
-    pub timeline_current: Option<String>,
-    pub timeline_bookmarked_only: bool,
     pub sessions: Option<sessions::Filter>,
+    pub(crate) turns: Option<timeline::Browser>,
     pub side_owner: Option<usize>,
     pub side_editor: TextEdit,
     pub previous_drafts: Vec<String>,
@@ -63,7 +61,6 @@ impl Default for State {
         Self {
             rename: None,
             rename_title: TextEdit::default(),
-            fork_selected: None,
             owner: None,
             stats_search: TextEdit::new(""),
             search: TextEdit::new(""),
@@ -73,10 +70,8 @@ impl Default for State {
             stats_days: None,
             stats_anchor: 0,
             stats_projects_open: false,
-            timeline_selected: None,
-            timeline_current: None,
-            timeline_bookmarked_only: false,
             sessions: None,
+            turns: None,
             side_owner: None,
             side_editor: TextEdit::new(""),
             previous_drafts: Vec::new(),
@@ -278,15 +273,9 @@ pub fn side_view(s: &Workspace, k: &Kit, padding: f32) -> El {
 }
 
 pub fn view(s: &Workspace, k: &Kit, screen: Screen, layers: &mut Vec<El>) -> El {
-    if screen == Screen::Stats {
-        return crate::overview::statistics::view(s, k, layers);
-    }
-    let Some(index) = live(s).commands.owner else {
-        return col();
-    };
     match screen {
-        Screen::Fork => fork::view(s, k),
-        Screen::Timeline => timeline(s, k, index),
+        Screen::Timeline => timeline(s, k),
+        Screen::Stats => crate::overview::statistics::view(s, k, layers),
         _ => col(),
     }
 }
