@@ -251,7 +251,10 @@ pub fn thumbnail(s: &Workspace, k: &Kit, project: &str, media: &Media) -> El {
         .role("img")
         .focusable(true)
         .on_press(move |s: &mut Workspace| {
-            live_mut(s).panels.open_image(owner.clone(), media.clone());
+            let l = live_mut(s);
+            crate::panels::visit(l, crate::panels::Placement::Page, |p| {
+                p.open_image(owner.clone(), media.clone())
+            });
         })
 }
 pub fn attachment_thumbnail(s: &Workspace, k: &Kit, attachment: &Attachment) -> El {

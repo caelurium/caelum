@@ -454,9 +454,10 @@ impl Live {
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
         let stream = self.stream_snapshot();
         approval_rules::sync(self);
-        self.app.conversation_hidden = self.panels.screen != crate::panels::Screen::Conversation
-            || self.panels.overlay().is_some();
-        let mut changed = self.media.poll() | self.diagrams.poll();
+        let routes_changed = crate::panels::sync_routes(self, tx);
+        self.app.conversation_hidden =
+            self.panels.screen != crate::panels::Screen::Conversation || self.base_obscured();
+        let mut changed = self.media.poll() | self.diagrams.poll() | routes_changed;
         changed |= crate::home::sync(self, tx);
         let sync_text = |dst: &mut String, src: &str| {
             if dst != src {
@@ -518,7 +519,7 @@ impl Live {
                 .filter(|draft| {
                     draft.focused
                         && draft.preedit().is_none()
-                        && self.panels.overlay().is_none()
+                        && !self.base_obscured()
                         && !self.models.is_open()
                 })
                 .and_then(|draft| {

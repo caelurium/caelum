@@ -69,7 +69,7 @@ pub(crate) struct Removal {
 }
 
 impl Overlay {
-    fn screen(&self) -> Screen {
+    pub(super) fn screen(&self) -> Screen {
         match self {
             Self::Standard(screen) => screen.screen(),
             Self::Attachment(_) => Screen::Attachment,
@@ -84,8 +84,18 @@ impl Overlay {
 }
 
 impl Panels {
-    pub fn overlay(&self) -> Option<Screen> {
+    fn payload(&self) -> Option<&Overlay> {
+        self.overlay
+            .as_ref()
+            .or_else(|| self.route().map(|r| &r.content))
+    }
+
+    pub(crate) fn modal(&self) -> Option<Screen> {
         self.overlay.as_ref().map(Overlay::screen)
+    }
+
+    pub fn overlay(&self) -> Option<Screen> {
+        self.payload().map(Overlay::screen)
     }
 
     pub fn set_overlay(&mut self, screen: Option<Screen>) {
@@ -94,11 +104,14 @@ impl Panels {
             .and_then(StandardOverlay::from_screen)
             .map(Overlay::Standard);
         if overlay.is_none()
-            && let Some(Overlay::Attachment(preview)) = self.overlay.take()
+            && let Some(Overlay::Attachment(preview)) =
+                self.overlay.take().or_else(|| self.pop_route())
         {
             self.attachment_restore = Some(preview.restore);
         }
-        self.overlay = overlay;
+        if overlay.is_some() {
+            self.overlay = overlay;
+        }
     }
 
     pub(crate) fn open_attachment(&mut self, preview: crate::composer::Preview) {
@@ -107,7 +120,7 @@ impl Panels {
     }
 
     pub(crate) fn attachment(&self) -> Option<&crate::composer::Preview> {
-        match &self.overlay {
+        match self.payload() {
             Some(Overlay::Attachment(preview)) => Some(preview),
             _ => None,
         }
@@ -138,7 +151,7 @@ impl Panels {
     }
 
     pub(crate) fn vm_stats(&self) -> Option<&crate::remote::Inspection> {
-        match &self.overlay {
+        match self.payload() {
             Some(Overlay::VmStats(inspection)) => Some(inspection),
             _ => None,
         }
@@ -149,14 +162,18 @@ impl Panels {
     }
 
     pub(crate) fn worktree(&self) -> Option<&crate::worktree::Form> {
-        match &self.overlay {
+        match self.payload() {
             Some(Overlay::CreateWorktree(form)) => Some(form),
             _ => None,
         }
     }
 
     pub(crate) fn worktree_mut(&mut self) -> Option<&mut crate::worktree::Form> {
-        match &mut self.overlay {
+        match self
+            .overlay
+            .as_mut()
+            .or_else(|| self.navigation.stack.last_mut().map(|r| &mut r.content))
+        {
             Some(Overlay::CreateWorktree(form)) => Some(form),
             _ => None,
         }
@@ -192,26 +209,32 @@ pub(super) fn close(s: &mut Workspace) {
     let l = live_mut(s);
     let overlay = l.panels.overlay();
     l.panels.set_overlay(None);
+    dismiss(l, overlay);
+    if l.panels.route_id().is_none() {
+        l.focus();
+    } else {
+        l.panels.focus_route("workspace-back");
+    }
+}
+
+pub(super) fn dismiss(l: &mut crate::live::Live, overlay: Option<Screen>) {
     match overlay {
         Some(Screen::Fork) => l.app.dismiss_fork(),
         Some(Screen::Usage) => l.commands.usage_target = None,
         Some(Screen::VmHandoff | Screen::VmStats) => crate::remote::close_popup(l),
         _ => {}
     }
-    l.focus();
 }
 
-pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
-    let Some(screen) = live(s).panels.overlay() else {
-        return;
-    };
-    if matches!(screen, Screen::VmHandoff | Screen::VmStats) {
-        crate::remote::popup(s, k, layers, close);
-        return;
-    }
-    let mut menus = Vec::new();
-    let (title, description, body) = match screen {
-        Screen::Settings => ("Settings", "", crate::settings::view(s, k, &mut menus)),
+pub(super) fn body<'a>(
+    s: &'a Workspace,
+    k: &Kit,
+    payload: &'a Overlay,
+    menus: &mut Vec<El>,
+) -> Option<(&'a str, &'a str, El)> {
+    let screen = payload.screen();
+    Some(match screen {
+        Screen::Settings => ("Settings", "", crate::settings::view(s, k, menus)),
         Screen::CreateVm => ("Create VM", "", crate::remote::create_view(s, k)),
         Screen::RemotePicker => ("Open on remote machine", "", crate::remote::picker(s, k)),
         Screen::RemoveVm => (
@@ -240,7 +263,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         Screen::CreateWorktree => (
             "Create worktree",
             "A fresh checkout for an independent session.",
-            crate::worktree::view(s, k, &mut menus),
+            crate::worktree::view(s, k, menus),
         ),
         Screen::Shells => (
             "Background commands",
@@ -260,7 +283,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         Screen::Timeline => (
             "Timeline",
             "Find and reveal an earlier prompt.",
-            crate::commands::view(s, k, screen, &mut menus),
+            crate::commands::view(s, k, screen, menus),
         ),
         Screen::Checkpoints => (
             "Git checkpoints",
@@ -272,18 +295,18 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
             (
                 title,
                 description,
-                crate::commands::view(s, k, screen, &mut menus),
+                crate::commands::view(s, k, screen, menus),
             )
         }
         Screen::Rename => (
             "Rename session",
             "This title is saved with the provider and stops automatic naming in Caelum.",
-            crate::commands::view(s, k, screen, &mut menus),
+            crate::commands::view(s, k, screen, menus),
         ),
         Screen::Sessions => (
             "Sessions",
             "Browse earlier conversations from this provider.",
-            crate::commands::view(s, k, screen, &mut menus),
+            crate::commands::view(s, k, screen, menus),
         ),
         Screen::Usage => {
             let antigravity = crate::commands::usage_provider(s)
@@ -299,17 +322,17 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 } else {
                     "Subscription allowances."
                 },
-                crate::commands::view(s, k, screen, &mut menus),
+                crate::commands::view(s, k, screen, menus),
             )
         }
         Screen::Stats => (
             "Statistics",
             "Tokens, cost and activity across recorded history.",
-            crate::commands::view(s, k, screen, &mut menus),
+            crate::commands::view(s, k, screen, menus),
         ),
         Screen::Diagram => {
-            let Some(Overlay::Diagram(preview)) = &live(s).panels.overlay else {
-                return;
+            let Overlay::Diagram(preview) = payload else {
+                return None;
             };
             (
                 "Diagram preview",
@@ -318,8 +341,8 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
             )
         }
         Screen::Image => {
-            let Some(Overlay::Image(preview)) = &live(s).panels.overlay else {
-                return;
+            let Overlay::Image(preview) = payload else {
+                return None;
             };
             (
                 "Image preview",
@@ -335,8 +358,8 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
             )
         }
         Screen::Attachment => {
-            let Some(preview) = live(s).panels.attachment() else {
-                return;
+            let Overlay::Attachment(preview) = payload else {
+                return None;
             };
             let (title, description) = crate::composer::preview_header(preview);
             (
@@ -348,7 +371,22 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         Screen::Launcher if crate::home::is_home(s) => ("Choose a destination", "", launcher(s, k)),
         Screen::Launcher => ("New session", "", launcher(s, k)),
         Screen::Palette => ("Command palette", "", crate::palette::view(s, k)),
-        _ => return,
+        _ => return None,
+    })
+}
+
+pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
+    let Some(payload) = &live(s).panels.overlay else {
+        return;
+    };
+    let screen = payload.screen();
+    if matches!(screen, Screen::VmHandoff | Screen::VmStats) {
+        crate::remote::popup(s, k, layers, close);
+        return;
+    }
+    let mut menus = Vec::new();
+    let Some((title, description, body)) = body(s, k, payload, &mut menus) else {
+        return;
     };
     let padding = if screen == Screen::Attachment {
         16.0

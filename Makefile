@@ -47,4 +47,4 @@ test:
 	python3 -m unittest discover -s apps/desktop/preview -p 'test_*.py'
 check: structure format lint test
 previews:
-	python3 apps/desktop/preview/capture.py
+	python3 apps/desktop/preview/capture.py $(PREVIEW_ARGS)

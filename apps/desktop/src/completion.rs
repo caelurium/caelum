@@ -62,7 +62,7 @@ pub fn sync(l: &mut crate::live::Live) {
     if let Phase::Applying { request, capture } = &l.completion.phase {
         if !l.app.mention_pending(*request) {
             l.completion.phase = Phase::Available;
-        } else if !capture.matches(l) || l.panels.overlay().is_some() || l.models.is_open() {
+        } else if !capture.matches(l) || l.base_obscured() || l.models.is_open() {
             cancel(l);
         }
     }
@@ -108,11 +108,7 @@ pub fn token(s: &Workspace) -> Option<Completion> {
     let l = live(s);
     let owner = EditorOwner::current(l)?;
     let editor = owner.editor(l)?;
-    if !editor.focused
-        || editor.preedit().is_some()
-        || l.panels.overlay().is_some()
-        || l.models.is_open()
-    {
+    if !editor.focused || editor.preedit().is_some() || l.base_obscured() || l.models.is_open() {
         return None;
     }
     if matches!(&l.completion.phase, Phase::Dismissed(capture) if capture.matches(l)) {
@@ -229,7 +225,7 @@ fn dismiss(s: &mut Workspace) {
 }
 
 fn choose(s: &mut Workspace, choice: Choice, token: Completion, execute: bool, tx: &mut Tx) {
-    if live(s).panels.overlay().is_some()
+    if live(s).base_obscured()
         || editor(s).is_none_or(|editor| {
             editor.preedit().is_some()
                 || Completion::at(&editor.text, editor.anchor, editor.focus).as_ref()
@@ -320,7 +316,7 @@ pub fn on_key(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(editor) = editor(s) else {
         return false;
     };
-    if !editor.focused || editor.preedit().is_some() || live(s).panels.overlay().is_some() {
+    if !editor.focused || editor.preedit().is_some() || live(s).base_obscured() {
         return false;
     }
     let active = token(s);

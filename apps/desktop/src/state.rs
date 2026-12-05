@@ -111,6 +111,7 @@ pub struct Workspace {
     pub selected: usize,
     pub sidebar: PaneState,
     pub inspector: PaneState,
+    pub detail_inspector: PaneState,
     pub diff: DiffState,
 }
 
@@ -136,6 +137,7 @@ impl Workspace {
             selected: 0,
             sidebar: PaneState::new(238.0).range(200.0, 360.0),
             inspector: PaneState::new(460.0).range(280.0, 560.0).collapsed(),
+            detail_inspector: PaneState::new(460.0).range(280.0, 560.0),
             diff,
         }
     }
