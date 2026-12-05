@@ -53,7 +53,8 @@ fn settings_create_vm_opens_the_form_and_only_provisions_on_submit() {
     click(&mut rt, "settings-create-vm");
     rt.update(|s, _| {
         let l = s.live.as_mut().unwrap();
-        assert_eq!(l.panels.overlay(), Some(crate::panels::Screen::CreateVm));
+        assert_eq!(l.panels.overlay(), Some(crate::panels::Screen::VmSetup));
+        assert!(l.panels.modal().is_none());
         assert!(l.app.remote.saved.checkouts.is_empty());
         let (id, project) = l
             .app
@@ -192,6 +193,7 @@ fn changing_the_launch_project_opens_a_codex_vm_with_the_selected_branch() {
     let choice = crate::code_view::source_key(project, "vm-project");
     click(&mut rt, &choice);
     publish_source(&mut rt);
+    click(&mut rt, "vm-harness-codex");
     click(&mut rt, "create-remote");
     let app = &mut live_mut(&mut rt.state).app;
     let c = &app.remote.saved.checkouts[app.remote.saved.selected.as_ref().unwrap()];

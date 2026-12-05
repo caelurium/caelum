@@ -486,6 +486,9 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     if let Some(place) = route {
         inspector_pane = s.detail_inspector;
         inspector_pane.set_open(place == panels::Placement::Detail);
+        if place == panels::Placement::Page && window_width - sidebar_pane.shown_width() < 320.0 {
+            sidebar_pane.set_open(false);
+        }
     }
     inspector_pane.set_width(
         inspector_pane

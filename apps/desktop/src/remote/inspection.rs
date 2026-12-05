@@ -9,7 +9,7 @@ use caelum_core::{
     remote::{Job, MachineId, Monitor, VmLink},
 };
 use rune::{El, ScrollSpec, col, row};
-use rune_kit::{ButtonVariant, Kit, Placement, ScrollBar, popover};
+use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
 pub(crate) enum Inspection {
     Local {
@@ -143,7 +143,11 @@ pub(crate) fn machine(s: &Workspace, k: &Kit) -> El {
                         ui::Button::new("Choose another VM…")
                             .variant(ButtonVariant::GhostMuted)
                             .disabled(l.app.handoff_blocker(source).is_some())
-                            .on_press(move |s: &mut Workspace| super::handoff::begin(s, source))
+                            .on_press(move |s: &mut Workspace| {
+                                if live(s).panels.route_id() == route && owner(live(s)).is_some() {
+                                    super::handoff::begin(s, source);
+                                }
+                            })
                             .build(k),
                     ),
             )
@@ -181,46 +185,4 @@ pub(crate) fn machine(s: &Workspace, k: &Kit) -> El {
         })
         .child(body)
         .scroll_bar(k)
-}
-
-pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>, close: fn(&mut Workspace)) {
-    let (title, body, height) = (
-        "Continue on VM",
-        super::handoff::view(s, k),
-        super::picker::handoff_height(s),
-    );
-    let anchor = "composer-target";
-    let window = rune::memo::window_layout("shell").unwrap_or([0., 0., 800., 620.]);
-    let content = col()
-        .key("vm-popover")
-        .label(title)
-        .role("dialog")
-        .modal(true, close)
-        .focus_return(anchor)
-        .focus_group()
-        .w((window[2] - 16.0).clamp(1.0, 420.0))
-        .h(height.min((window[3] - 16.0).max(1.0)))
-        .min_h(0.0)
-        .padding(10.0)
-        .gap(8.0)
-        .child(ui::popup_header(
-            title,
-            None,
-            Some(
-                crate::quiet_button(k.glyph.close, "Close")
-                    .on_press(close)
-                    .build(k)
-                    .key("vm-popover-close"),
-            ),
-            k,
-        ))
-        .child(body.px(4.0).min_h(0.0).grow(1.0));
-    layers.push(ui::popup_scrim("vm-scrim", close));
-    layers.push(popover::anchored(
-        k,
-        popover::raised(k, content, ui::POPUP_RADIUS),
-        anchor,
-        Placement::TopEnd,
-        ui::POPUP_OFFSET,
-    ));
 }

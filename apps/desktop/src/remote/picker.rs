@@ -11,7 +11,7 @@ use caelum_core::{
     remote::{Lifetime, Picker, Size, Source, VmProvider, native::SessionIntent, valid_branch},
 };
 use rune::{El, ScrollSpec, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
+use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
 #[derive(Default)]
 pub(super) struct Form {
@@ -31,13 +31,12 @@ enum Tab {
 
 impl Form {
     pub(super) fn for_entry(l: &Live) -> Self {
-        let preferred = if crate::palette::destinations::shown(l) {
-            l.panels.launch_provider
-        } else if l.panels.screen == Screen::Home {
+        let preferred = if l.panels.screen == Screen::Home {
             l.app.home_provider()
+        } else if crate::palette::destinations::shown(l) {
+            l.panels.launch_provider
         } else {
-            l.app
-                .selected
+            crate::split::composer_target(l)
                 .and_then(|i| l.app.sessions.get(i))
                 .map(|s| s.scope.provider)
                 .unwrap_or_else(|| l.app.default_provider_for(None))
@@ -60,6 +59,7 @@ impl Form {
     pub(super) fn reset_project(&mut self) {
         *self = Self {
             intent: self.intent,
+            provider: self.provider,
             ..Self::default()
         };
     }
@@ -74,15 +74,15 @@ pub(crate) fn open(s: &mut Workspace, project: String) {
     l.app.dismiss_vm_handoff();
     l.remote.form = Form::for_entry(l);
     l.app.remote_picker(project);
-    l.panels.set_overlay(Some(Screen::RemotePicker));
+    super::Setup::Pick.open(l);
     l.schedule();
 }
 
 pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
-    let screen = l.panels.overlay();
-    let standalone = screen == Some(Screen::CreateVm);
-    let handoff = screen == Some(Screen::VmHandoff);
+    let route = l.panels.route_id();
+    let standalone = l.remote.setup == super::Setup::Create;
+    let handoff = l.remote.setup == super::Setup::Handoff;
     let source = match &l.app.remote.picker {
         Some(Picker::Ready(source)) => source,
         Some(Picker::Failed { project, error }) => {
@@ -114,7 +114,8 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
                                     l.panels.settings_page = crate::settings::Page::Remote;
                                     crate::panels::show(s, Screen::Settings);
                                 })
-                                .build(k),
+                                .build(k)
+                                .key("vm-connection-settings"),
                         ),
                 );
         }
@@ -198,12 +199,18 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
                     .child(harness(l.remote.form.provider, true, k)),
             )
             .child(
-                ui::Button::new("Create VM")
-                    .variant(ButtonVariant::Contrast)
-                    .disabled(!l.remote.form.ready(source))
-                    .on_press(move |s: &mut Workspace| submit(s, &owner, screen))
-                    .build(k)
-                    .key("create-remote"),
+                ui::Button::new(if source.publish.is_some() {
+                    "Publish branch & create VM"
+                } else if handoff {
+                    "Create VM & continue chat"
+                } else {
+                    "Create VM"
+                })
+                .variant(ButtonVariant::Contrast)
+                .disabled(!l.remote.form.ready(source))
+                .on_press(move |s: &mut Workspace| submit(s, &owner, route))
+                .build(k)
+                .key("create-remote"),
             ),
     )
 }
@@ -228,10 +235,11 @@ fn harness(selected: VmProvider, runners: bool, k: &Kit) -> El {
     choices
 }
 
-fn submit(s: &mut Workspace, owner: &Source, screen: Option<Screen>) {
+fn submit(s: &mut Workspace, owner: &Source, route: Option<u64>) {
     let l = live_mut(s);
-    let handoff = screen == Some(Screen::VmHandoff);
-    if l.panels.overlay() != screen
+    let handoff = l.remote.setup == super::Setup::Handoff;
+    if l.panels.overlay() != Some(Screen::VmSetup)
+        || l.panels.route_id() != route
         || !matches!(&l.app.remote.picker,Some(Picker::Ready(source)) if source==owner)
         || !l.remote.form.ready(owner)
     {
@@ -306,38 +314,6 @@ fn has_machines(s: &Workspace, source: &Source) -> bool {
         .is_some_and(|i| i.machines.iter().any(|m| m.key.account == source.account))
 }
 
-pub(super) fn existing_height(s: &Workspace, source: &Source) -> Option<f32> {
-    let l = live(s);
-    if l.panels.overlay() != Some(Screen::RemotePicker) || l.remote.form.tab != Tab::Existing {
-        return None;
-    }
-    let count = l
-        .app
-        .remote
-        .inventory
-        .as_ref()?
-        .machines
-        .iter()
-        .filter(|m| m.key.account == source.account)
-        .take(5)
-        .count();
-    (count > 0).then_some(168. + (count as f32) * 60.)
-}
-
-pub(crate) fn handoff_height(s: &Workspace) -> f32 {
-    let l = live(s);
-    if l.app.vm_handoff().is_none() || l.app.remote.inventory.is_none() {
-        return 270.0;
-    }
-    if let Some(Picker::Ready(source)) = &l.app.remote.picker
-        && has_machines(s, source)
-        && l.remote.form.tab == Tab::Existing
-    {
-        return 352.0;
-    }
-    436.0
-}
-
 fn machines(s: &Workspace, k: &Kit, source: &Source, handoff: bool) -> El {
     let l = live(s);
     let app = &l.app;
@@ -346,8 +322,13 @@ fn machines(s: &Workspace, k: &Kit, source: &Source, handoff: bool) -> El {
     if handoff || intent == SessionIntent::New {
         list = list.child(ui::caption(
             format!(
-                "The VM checkout must be on {} with its published commit.",
-                source.base
+                "The VM checkout must match {} at {}.",
+                source.base,
+                source
+                    .published_tip
+                    .as_deref()
+                    .and_then(|tip| tip.get(..8))
+                    .unwrap_or("the published commit")
             ),
             k,
         ));
@@ -364,7 +345,7 @@ fn machines(s: &Workspace, k: &Kit, source: &Source, handoff: bool) -> El {
         } else if intent == SessionIntent::New {
             app.vm_session_machine_blocker(machine)
         } else {
-            None
+            app.reopen_machine_blocker(machine)
         };
         let detail = blocker
             .map(str::to_owned)
@@ -385,6 +366,15 @@ fn machines(s: &Workspace, k: &Kit, source: &Source, handoff: bool) -> El {
             )
             .child(ui::caption(&machine.state, k));
         let owner = machine.clone();
+        let expected = source.clone();
+        let route = l.panels.route_id();
+        let action = if handoff {
+            "Continue chat"
+        } else if intent == SessionIntent::New {
+            "New chat"
+        } else {
+            "Open chat"
+        };
         list = list.child(
             k.interactive(
                 ui::card(k).px(10.0).py(8.0).child(
@@ -416,11 +406,11 @@ fn machines(s: &Workspace, k: &Kit, source: &Source, handoff: bool) -> El {
                                 ),
                         )
                         .child(state_badge)
-                        .child(icon(&glyphs::ARROW_RIGHT, 13.0).color(k.c.icon_muted)),
+                        .child(ui::caption(action, k)),
                 ),
             )
             .role("button")
-            .label(&machine.name)
+            .label(format!("{action} on {}", machine.name))
             .description(&detail)
             .disabled(blocker.is_some())
             .focusable(blocker.is_none())
@@ -428,6 +418,11 @@ fn machines(s: &Workspace, k: &Kit, source: &Source, handoff: bool) -> El {
             .key(format!("attach-vm-{}", machine.key.id))
             .on_press(move |s: &mut Workspace| {
                 let l = live_mut(s);
+                if l.panels.overlay() != Some(Screen::VmSetup) || l.panels.route_id() != route
+                    || !matches!(&l.app.remote.picker, Some(Picker::Ready(source)) if source == &expected)
+                    || !l.app.remote.inventory.as_ref().is_some_and(|inv| inv.machines.contains(&owner)) {
+                    return;
+                }
                 if handoff {
                     l.app.confirm_vm_handoff(
                         VmDestination::Existing(owner.clone()),

@@ -281,7 +281,8 @@ pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         if !live.app.remote.removed.is_empty() {
             return crate::remote::finish_removals(s);
         }
-        if live.panels.overlay() == Some(crate::panels::Screen::VmHandoff)
+        if live.panels.overlay() == Some(crate::panels::Screen::VmSetup)
+            && live.remote.setup == crate::remote::Setup::Handoff
             && live.app.enter_confirmed_vm()
         {
             crate::remote::enter_new(s);

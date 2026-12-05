@@ -23,7 +23,10 @@ pub(super) fn launch_source(l: &Live) -> Option<&str> {
             let id = l.app.remote.saved.selected.as_ref()?;
             return Some(&l.app.remote.saved.checkouts.get(id)?.source.project);
         }
-        _ => l.app.active_project.as_deref()?,
+        _ => crate::split::composer_target(l)
+            .and_then(|i| l.app.sessions.get(i))
+            .map(|s| s.scope.project.as_str())
+            .or(l.app.active_project.as_deref())?,
     };
     Some(
         l.app
@@ -156,8 +159,9 @@ pub(super) fn launch_pi(s: &mut Workspace, id: &str) {
 }
 
 pub(crate) fn sync(l: &mut Live, tx: &mut Tx) -> bool {
-    let mut changed = false;
-    if l.panels.overlay() == Some(Screen::VmHandoff)
+    let mut changed = super::create::connected(l);
+    if l.panels.overlay() == Some(Screen::VmSetup)
+        && l.remote.setup == super::Setup::Handoff
         && let Some(caelum_core::application::HandoffSource::Composer(i)) =
             l.app.vm_handoff().map(|h| h.source())
         && crate::split::composer_target(l) != Some(i)
@@ -166,8 +170,9 @@ pub(crate) fn sync(l: &mut Live, tx: &mut Tx) -> bool {
         l.panels.set_overlay(None);
         changed = true;
     }
-    if l.panels.overlay() == Some(Screen::VmStats) && super::popup::owner(l).is_none() {
+    if l.panels.overlay() == Some(Screen::VmStats) && super::inspection::owner(l).is_none() {
         l.panels.set_overlay(None);
+        super::inspection::clear(l);
         changed = true;
     }
     if !l.remote.restored && l.app.restored() {

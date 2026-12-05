@@ -84,7 +84,7 @@ pub(super) fn sync(l: &mut Live, tx: &mut Tx, now: Instant) {
     if let Some(at) = next_auto_stop {
         tx.wake_after(at);
     }
-    let inspected = super::popup::owner(l);
+    let inspected = super::inspection::owner(l);
     let id = if l.app.window_background {
         None
     } else if inspected.is_some() {
@@ -257,7 +257,7 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
     let owner = move |s: &Workspace| {
         let l = live(s);
         (l.panels.route_id() == route
-            && super::popup::owner(l) == Some(&target)
+            && super::inspection::owner(l) == Some(&target)
             && l.app.remote.saved.checkouts.get(&target)?.machine()?.key == key)
             .then(|| target.clone())
     };
