@@ -91,6 +91,7 @@ pub enum Task {
     RestoreCheckpoint {
         project: String,
         tree_oid: String,
+        expected_worktree: Option<String>,
     },
     Worktrees {
         project: String,

@@ -96,6 +96,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("composer-paste", pasted_context),
     ("composer-multiline", |s| scene(s, "composer-multiline")),
     ("composer-queued", |s| scene(s, "composer-queued")),
+    ("checkpoints", checkpoints),
     ("composer-queue-error", |s| scene(s, "composer-queue-error")),
     ("composer-attachments", |s| scene(s, "composer-attachments")),
     ("composer-long", |s| scene(s, "composer-long")),
@@ -371,6 +372,41 @@ fn history(state: &mut Workspace, action: caelum_core::application::HistoryActio
             ])),
         ));
     }
+}
+
+pub(super) fn checkpoints(s: &mut Workspace) {
+    use caelum_core::{
+        application::{Command, Event, Reply, Task, TaskReply},
+        checkpoints::{CheckpointDiff, TurnCheckpoint},
+    };
+    let l = s.live.as_mut().unwrap();
+    let session = &mut l.app.sessions[0];
+    session.checkpoints = ["Review the layout", "Keep keyboard focus in the editor"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, label)| TurnCheckpoint {
+            id: format!("snapshot-{i}"),
+            tree_oid: format!("{i:040x}"),
+            ref_name: String::new(),
+            created_at: caelum_core::application::presentation::now()
+                .saturating_sub((2 - i as u64) * 60_000),
+            prompt_excerpt: label.into(),
+            turn_id: None,
+        })
+        .collect();
+    crate::commands::open_checkpoints(s);
+    let l = s.live.as_mut().unwrap();
+    let request = l
+        .app
+        .commands()
+        .into_iter()
+        .find(|(_, c)| matches!(c, Command::Task(Task::CheckpointDiff { .. })))
+        .unwrap()
+        .0;
+    l.apply(Event::Completed(request, Ok(Reply::Task(TaskReply::CheckpointDiff(CheckpointDiff {
+        working_tree: "reviewed".into(), paths: vec!["src/editor.rs".into()],
+        diff: "diff --git a/src/editor.rs b/src/editor.rs\n--- a/src/editor.rs\n+++ b/src/editor.rs\n@@ -17,1 +17,1 @@\n-    focus_window();\n+    focus_editor();".into(), truncated: false,
+    })))));
 }
 
 fn pasted_context(state: &mut Workspace) {

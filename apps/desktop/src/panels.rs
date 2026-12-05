@@ -88,6 +88,7 @@ pub enum Screen {
     Fork,
     Timeline,
     Checkpoints,
+    RestoreCheckpoint,
     Usage,
     Stats,
     Image,

@@ -699,6 +699,9 @@ pub fn design() -> Workspace {
 
 /// Populated regression scenes share the production renderer and use no services.
 pub fn scene(state: &mut Workspace, name: &str) {
+    if name == "checkpoints" {
+        return scenes::checkpoints(state);
+    }
     if feed::scene(state, name) {
         return;
     }
