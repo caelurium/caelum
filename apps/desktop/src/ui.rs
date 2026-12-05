@@ -283,7 +283,7 @@ pub fn inline_choice(title: &str, selected: bool, font: TextStyle, k: &Kit) -> E
         .label(title)
         .focusable(true)
         .focus_selected(selected)
-        .focus_ring(1.5, 0.0, k.c.border_focus)
+        .focus_ring(1.5, -1.5, k.c.border_focus)
 }
 
 pub fn highlighted_tab(title: &str, selected: bool, k: &Kit) -> El {
