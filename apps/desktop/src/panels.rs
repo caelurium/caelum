@@ -34,7 +34,7 @@ pub use links::open_link;
 pub use overlays::overlays;
 pub use queue::composer_context;
 pub use queue::poll_auto_resume;
-pub use queue::queue_popover;
+pub use queue::queue_details;
 pub use queue::queue_summary;
 pub(crate) use queue::queued_preview;
 pub use review::open_review;
@@ -132,6 +132,7 @@ pub struct Panels {
     overlay: Option<Overlay>,
     navigation: navigation::Navigation,
     auto_resume_tick: Option<u64>,
+    expanded_queues: HashSet<usize>,
     expanded_timings: HashSet<(usize, String)>,
     pub searching_sessions: bool,
     pub sessions: TextEdit,
@@ -193,6 +194,7 @@ impl Default for Panels {
             overlay: None,
             navigation: Default::default(),
             auto_resume_tick: None,
+            expanded_queues: Default::default(),
             expanded_timings: Default::default(),
             searching_sessions: false,
             sessions: TextEdit::new(""),
