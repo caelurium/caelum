@@ -1,5 +1,5 @@
 use super::*;
-use crate::application::{ExportFormat, Options, Provider, Scope, SessionKey};
+use crate::application::{ExportFormat, Options, Provider, Scope, SessionKey, Task};
 use crate::remote::native::{Binding, NativeTarget};
 use crate::remote::{Host, MachineId};
 use std::sync::mpsc as blocking;
@@ -55,6 +55,49 @@ fn runner_dispatch_rejects_codex_commands_on_opencode_runner() {
             model: Some("deepseek/deepseek-chat".into()),
             effort: None,
         })
+        .is_err());
+}
+
+#[test]
+fn vm_chatgpt_login_is_scoped_to_the_opencode_runner() {
+    let target = NativeTarget {
+        machine: MachineId {
+            host: Host::Boat,
+            account: "account".into(),
+            id: "vm".into(),
+        },
+        repository: "example/project".into(),
+        checkout_root: "/vm/project".into(),
+    };
+    let runner = Binding::new("one/opencode", &target).unwrap();
+    let start = runner
+        .outgoing(Command::Task(Task::VmChatGptLoginStart {
+            project: runner.project.clone(),
+        }))
+        .unwrap();
+    assert!(matches!(
+        start,
+        Command::Task(Task::VmChatGptLoginStart { project })
+            if project == target.checkout_root
+    ));
+    let poll = runner
+        .outgoing(Command::Task(Task::VmChatGptLoginPoll {
+            project: runner.project.clone(),
+            attempt_id: "con_0123456789ABCDEFGHIJKLMNOP".into(),
+        }))
+        .unwrap();
+    assert!(matches!(
+        poll,
+        Command::Task(Task::VmChatGptLoginPoll { project, attempt_id })
+            if project == target.checkout_root
+                && attempt_id == "con_0123456789ABCDEFGHIJKLMNOP"
+    ));
+
+    let codex = Binding::new("one", &target).unwrap();
+    assert!(codex
+        .outgoing(Command::Task(Task::VmChatGptLoginStart {
+            project: codex.project.clone(),
+        }))
         .is_err());
 }
 

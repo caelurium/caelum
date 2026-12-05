@@ -159,6 +159,8 @@ impl Connections {
                         | Task::ReviewFiles { .. }
                         | Task::SetAutoMerge { .. }
                         | Task::UpdateBranch { .. }
+                        | Task::VmChatGptLoginStart { .. }
+                        | Task::VmChatGptLoginPoll { .. }
                         | Task::Worktrees { .. }
                         | Task::Directory { .. }
                         | Task::Git { .. }

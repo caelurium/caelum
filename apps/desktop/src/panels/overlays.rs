@@ -59,6 +59,7 @@ standard_overlays!(
     Timeline,
     Usage,
     VmHandoff,
+    VmLogin,
     VmThreads,
     Worktrees,
 );
@@ -196,6 +197,7 @@ pub(super) fn close(s: &mut Workspace) {
         Some(Screen::Fork) => l.app.dismiss_fork(),
         Some(Screen::Usage) => l.commands.usage_target = None,
         Some(Screen::VmHandoff | Screen::VmStats) => crate::remote::close_popup(l),
+        Some(Screen::VmLogin) => crate::remote::login::cancel(l),
         _ => {}
     }
     l.focus();
@@ -231,6 +233,11 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
             "Conversations on this VM",
             "",
             crate::remote::threads_view(s, k),
+        ),
+        Screen::VmLogin => (
+            "ChatGPT sign-in on VM",
+            "",
+            crate::remote::login::view(s, k),
         ),
         Screen::Worktrees => (
             "Caelum worktrees",
@@ -418,6 +425,7 @@ fn fixed_dialog_size(s: &Workspace, screen: Screen) -> (f32, f32) {
             },
         ),
         Screen::CreateWorktree => (500.0, 330.0),
+        Screen::VmLogin => (520.0, 330.0),
         Screen::CreateVm | Screen::RemotePicker => (556.0, crate::remote::create_height(s)),
         Screen::Timeline => (620.0, 480.0),
         Screen::Subagents => (740.0, 560.0),

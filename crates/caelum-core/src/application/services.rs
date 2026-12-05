@@ -25,6 +25,8 @@ macro_rules! project_field {
             | Task::EncodeImage { project, .. }
             | Task::Reveal { project, .. }
             | Task::Usage { project, .. }
+            | Task::VmChatGptLoginStart { project }
+            | Task::VmChatGptLoginPoll { project, .. }
             | Task::Stats { project, .. }
             | Task::AttachPullRequest { project, .. }
             | Task::HydratePaste { project, .. }
@@ -102,6 +104,13 @@ impl Task {
             Self::EncodeImage { .. } => "encode-image".into(),
             Self::Image { source, .. } => format!("image:{source}"),
             Self::Usage { provider, .. } => format!("usage:{}", provider.as_str()),
+            Self::VmChatGptLoginStart { project } => {
+                format!("vm-chatgpt-login:{project}")
+            }
+            Self::VmChatGptLoginPoll {
+                project,
+                attempt_id,
+            } => format!("vm-chatgpt-login:{project}:{attempt_id}"),
             Self::Stats { .. } => "stats".into(),
             Self::AttachPullRequest { url, .. } => format!("attach-pr:{url}"),
             Self::HydratePaste { .. } => "hydrate-paste".into(),
@@ -245,6 +254,29 @@ impl Task {
                 }
                 _ => reply!(runtime.opencode.usage_limits(project), Usage),
             },
+            Self::VmChatGptLoginStart { project } => {
+                if runtime.vm.is_none() {
+                    return Err("ChatGPT login is only available on a VM runner.".into());
+                }
+                runtime
+                    .opencode
+                    .start_chatgpt_login(project)
+                    .map(TaskReply::VmChatGptLogin)
+                    .map_err(|error| error.to_string())
+            }
+            Self::VmChatGptLoginPoll {
+                project,
+                attempt_id,
+            } => {
+                if runtime.vm.is_none() {
+                    return Err("ChatGPT login is only available on a VM runner.".into());
+                }
+                runtime
+                    .opencode
+                    .poll_chatgpt_login(project, attempt_id)
+                    .map(TaskReply::VmChatGptLoginStatus)
+                    .map_err(|error| error.to_string())
+            }
             Self::Stats { project, filter } => {
                 let server = crate::remote::native::checkout_id(project)
                     .is_none()

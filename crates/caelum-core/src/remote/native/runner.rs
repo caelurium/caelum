@@ -2,7 +2,6 @@ use super::{ssh, Access, NativeTarget};
 use crate::remote::{boat::Boat, checkout::valid_root};
 use std::time::Duration;
 
-mod auth;
 mod release;
 mod service;
 
@@ -105,6 +104,10 @@ async fn prepare(access: &Access) -> Result<(), String> {
     .await
 }
 
+fn service_start_args<'a>(state_env: &'a str, binary: &'a str) -> [&'a str; 4] {
+    [state_env, binary, "service", "start"]
+}
+
 async fn prepare_at(access: &Access, home: &str, state: &str) -> Result<(), String> {
     let registration = format!("{state}/opencode/service.json");
     let directory = format!("{home}/.local/lib/caelum/opencode/{VERSION}");
@@ -115,46 +118,36 @@ async fn prepare_at(access: &Access, home: &str, state: &str) -> Result<(), Stri
         .await?
         .text()?;
     let _exclusive = access.lock_file(&format!("{directory}/setup.lock")).await?;
-    let local_oauth = auth::local_openai_oauth().await;
-    if let Some((port, password)) = service.verified_endpoint().await? {
-        let Some(payload) = &local_oauth else {
-            return Ok(());
-        };
-        if !auth::sync_openai_oauth(port, &password, payload).await {
-            return Ok(());
-        }
-        let binary = release::ensure(access, &directory).await?;
-        let state_env = format!("XDG_STATE_HOME={state}");
-        let _ = access
-            .exec("env", &[&state_env, &binary, "service", "stop"])
-            .await;
+    // Logins belong to the VM's own OpenCode service and are never copied from the
+    // laptop. An already verified service keeps its current credentials and sessions.
+    if service.verified_endpoint().await?.is_some() {
+        return Ok(());
     }
     let binary = release::ensure(access, &directory).await?;
     let state_env = format!("XDG_STATE_HOME={state}");
-    let args: Vec<&str> = if local_oauth.is_some() {
-        vec![
-            "-u",
-            "OPENAI_API_KEY",
-            &state_env,
-            &binary,
-            "service",
-            "start",
-        ]
-    } else {
-        vec![&state_env, &binary, "service", "start"]
-    };
+    let args = service_start_args(&state_env, &binary);
     if access.exec("env", &args).await?.code != 0 {
         return Err(
             "OpenCode did not start a verified service. Check service status on the VM.".into(),
         );
     }
-    let Some((port, password)) = service.verified_endpoint().await? else {
+    if service.verified_endpoint().await?.is_none() {
         return Err(
             "OpenCode did not start a verified service. Check service status on the VM.".into(),
         );
-    };
-    if let Some(payload) = &local_oauth {
-        auth::sync_openai_oauth(port, &password, payload).await;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runner_startup_never_carries_laptop_openai_credentials() {
+        assert_eq!(
+            service_start_args("XDG_STATE_HOME=/state", "/bin/opencode"),
+            ["XDG_STATE_HOME=/state", "/bin/opencode", "service", "start"]
+        );
+    }
 }

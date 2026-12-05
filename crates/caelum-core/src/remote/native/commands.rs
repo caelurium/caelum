@@ -112,6 +112,8 @@ fn runner_owner(command: &Command) -> Option<&str> {
             | Task::Diff { .. }
             | Task::Search { .. }
             | Task::Completions { .. }
+            | Task::VmChatGptLoginStart { .. }
+            | Task::VmChatGptLoginPoll { .. }
             | Task::Worktrees { .. }),
         ) => Some(t.project()),
         _ => None,

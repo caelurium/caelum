@@ -129,7 +129,7 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
         thread,
     };
     match name {
-        "remote-runner" => {
+        "remote-runner" | "remote-login" | "remote-login-error" => {
             c.opencode_runner = true;
             c.thread = Thread::default();
             c.thread.provider = VmProvider::OpenCode;
@@ -257,6 +257,9 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
     conversation::sync_editor(l);
     checkout::enter(s);
     let l = live_mut(s);
+    if matches!(name, "remote-login" | "remote-login-error") {
+        super::login::fixture(l, &id, name == "remote-login-error");
+    }
     if name == "remote-trace" {
         trace::open(l, &id);
     }

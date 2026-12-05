@@ -84,6 +84,7 @@ enum Action {
     Fork,
     Rename,
     SideQuestion,
+    VmChatGptLogin(String),
     SelectSession(usize),
     SelectProject(String),
     SelectWorktree(String),
@@ -430,6 +431,15 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
         "peaceful quiet focus hide tool calls reasoning clean",
         Action::TogglePeacefulMode,
     ));
+    if let Some(id) = crate::remote::login::target(l) {
+        entries.push(Entry::cmd(
+            "Sign in to ChatGPT on VM",
+            "Use this VM's OpenCode service without changing your local login",
+            None,
+            "vm opencode openai chatgpt device login reconnect",
+            Action::VmChatGptLogin(id),
+        ));
+    }
     entries.push(Entry::new(
         Section::Commands,
         "Settings",

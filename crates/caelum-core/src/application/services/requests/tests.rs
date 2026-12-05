@@ -2,6 +2,33 @@ use super::*;
 use crate::application::TaskReply;
 
 #[test]
+fn vm_login_requests_are_scoped_to_their_checkout() {
+    let mut services = Services::default();
+    let first = Task::VmChatGptLoginStart {
+        project: "/one/opencode".into(),
+    };
+    let second = Task::VmChatGptLoginStart {
+        project: "/two/opencode".into(),
+    };
+    services.start(&first, 1);
+    assert!(!services.busy(&second));
+    services.start(&second, 2);
+    assert!(services.busy(&first));
+    assert!(services.busy(&second));
+
+    let poll_one = Task::VmChatGptLoginPoll {
+        project: "/one/opencode".into(),
+        attempt_id: "con_0123456789ABCDEFGHIJKLMNOP".into(),
+    };
+    let poll_two = Task::VmChatGptLoginPoll {
+        project: "/two/opencode".into(),
+        attempt_id: "con_0123456789ABCDEFGHIJKLMNOP".into(),
+    };
+    services.start(&poll_one, 3);
+    assert!(!services.busy(&poll_two));
+}
+
+#[test]
 fn superseded_request_cannot_fail_or_unlock_the_newer_request() {
     let mut services = Services::default();
     let old = Task::Completions {

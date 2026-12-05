@@ -117,6 +117,34 @@ fn session_actions(s: &Workspace, k: &Kit) -> El {
             })
             .key("refresh-history"),
         );
+    if session.scope.provider == caelum_core::application::Provider::OpenCode
+        && let Some(id) = caelum_core::remote::native::checkout_id(&session.scope.project)
+        && live
+            .app
+            .remote
+            .saved
+            .checkouts
+            .get(id)
+            .is_some_and(|checkout| checkout.opencode_runner)
+    {
+        let enabled = live.app.can_open_vm_session(id);
+        let id = id.to_owned();
+        content = content.child(
+            session_action_row(
+                "ChatGPT sign-in on VM",
+                "Use this VM's OpenCode service; your local login stays unchanged",
+                &ui::SERVER,
+                false,
+                !enabled,
+                k,
+            )
+            .on_press(move |s: &mut Workspace| {
+                close_session_menu(s);
+                crate::remote::login::open_for(s, &id);
+            })
+            .key("vm-chatgpt-login"),
+        );
+    }
     if session.unbound {
         let can_attach = live.app.can_attach_to_project(index);
         content = content.child(

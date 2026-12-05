@@ -156,6 +156,12 @@ async fn verify(client: &Client, port: u16, reg: &Registration) -> Result<(), St
         ("post", "/api/session/{sessionID}/prompt"),
         ("get", "/api/session/{sessionID}/message"),
         ("get", "/api/event"),
+        ("get", "/api/integration"),
+        ("post", "/api/integration/{integrationID}/connect/oauth"),
+        (
+            "get",
+            "/api/integration/{integrationID}/connect/oauth/{attemptID}",
+        ),
     ];
     if !fields.iter().all(|k| create.get(k).is_some())
         || !methods.iter().all(|(m, p)| paths[p][m].is_object())

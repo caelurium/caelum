@@ -208,6 +208,20 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         ));
     }
     if provider == Provider::OpenCode {
+        if let Some(checkout) = destination.filter(|checkout| checkout.opencode_runner)
+            && let Some(id) = caelum_core::remote::native::checkout_id(&scope.project)
+        {
+            let detail = format!(
+                "Use the OpenCode service on {}. This computer's login is unchanged.",
+                checkout.title()
+            );
+            panel = panel.child(ui::divider(k)).child(setting_row(
+                "ChatGPT sign-in on VM",
+                &detail,
+                crate::remote::login::settings_control(s, k, id),
+                k,
+            ));
+        }
         let agent_scope = scope.clone();
         let mut agents = vec!["Provider default".into()];
         if let Some(choices) = choices {

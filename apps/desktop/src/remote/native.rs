@@ -143,6 +143,7 @@ pub(crate) fn poll(l: &mut Live) -> bool {
         match notice {
             caelum_core::remote::native::Notice::Event(mut e) => {
                 l.app.merge_broker_event(Some(&project), &mut e);
+                changed |= crate::remote::login::events(l, std::slice::from_ref(e.as_ref()));
                 changed |= l.apply_events([*e]);
             }
             caelum_core::remote::native::Notice::Status(status) => {

@@ -42,7 +42,10 @@ async fn runner_readiness_requires_same_process_and_child_session_contract() {
         "/api/session":{"get":{},"post":{"requestBody":{"content":{"application/json":{"schema":{"properties":{
             "id":{},"location":{},"parentID":{},"model":{},"agent":{},"permissions":{}
         }}}}}}}, "/api/session/{sessionID}":{"get":{}}, "/api/session/{sessionID}/message":{"get":{}},
-        "/api/session/{sessionID}/prompt":{"post":{}}, "/api/event":{"get":{}}
+        "/api/session/{sessionID}/prompt":{"post":{}}, "/api/event":{"get":{}},
+        "/api/integration":{"get":{}},
+        "/api/integration/{integrationID}/connect/oauth":{"post":{}},
+        "/api/integration/{integrationID}/connect/oauth/{attemptID}":{"get":{}}
     }});
     let schema = get("/openapi.json")
         .respond_with(ResponseTemplate::new(200).set_body_json(&doc))
