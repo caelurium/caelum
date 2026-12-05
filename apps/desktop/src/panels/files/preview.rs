@@ -94,8 +94,7 @@ pub(super) fn file(
         let source_owner = owner.clone();
         mode = Some(
             row().w_full().child(
-                ui::segmented_track(k)
-                    .role("tablist")
+                ui::segmented_track()
                     .label("File view")
                     .child(
                         ui::segment("Rendered", rendered, k)
