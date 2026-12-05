@@ -225,6 +225,7 @@ pub(super) fn close(s: &mut Workspace) {
 
 pub(super) fn dismiss(l: &mut crate::live::Live, overlay: Option<Screen>) {
     match overlay {
+        Some(Screen::Shells) => l.shell_panel = None,
         Some(Screen::Fork) => l.app.dismiss_fork(),
         Some(Screen::VmHandoff | Screen::VmStats) => crate::remote::close_popup(l),
         _ => {}
