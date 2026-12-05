@@ -87,7 +87,14 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
                     |s| &mut live_mut(s).panels.diff,
                 );
                 if let Some(owner) = Owner::current(live(s)).filter(|o| !o.busy(live(s))) {
-                    view.on_comment(move |s, lines, _| comment_on_line(s, &owner, lines))
+                    // The gutter reports a file index; a refresh may replace that file list.
+                    let patch = live(s).panels.diff_hash;
+                    view.on_comment(move |s, lines, tx| {
+                        let panels = &live(s).panels;
+                        if panels.review_tab == 1 && panels.diff_hash == patch {
+                            comment_on_line(s, &owner, lines, tx);
+                        }
+                    })
                 } else {
                     view
                 }
@@ -189,6 +196,9 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
                 )
             })
             .annotation(move |s, annotation| {
+                if let Some(editor) = super::review::inline_editor(s, &kit, annotation) {
+                    return editor;
+                }
                 let Some((project, url)) = &live(s).panels.review else {
                     return col();
                 };
@@ -230,6 +240,12 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
             .build(s, k)
             .focusable(true)
             .on_key(move |s: &mut Workspace, ev, tx| {
+                if review
+                    && (tx.focus_within("review-line-editor")
+                        || tx.focus_within("thread-reply-form"))
+                {
+                    return ev.key == rune::Key::Escape && crate::on_key(s, ev, tx);
+                }
                 let p = &mut live_mut(s).panels;
                 crate::code_view::key(
                     if review {

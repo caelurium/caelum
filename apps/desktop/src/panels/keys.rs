@@ -48,9 +48,8 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         live_mut(s).panels.sessions.focused = false;
         live_mut(s).panels.searching_sessions = false;
     } else if ev.key == Key::Escape && live(s).panels.screen == Screen::Review {
-        let panels = &mut live_mut(s).panels;
-        if panels.review_editor.take().is_none() {
-            panels.screen = Screen::Conversation;
+        if !review::close_editor(s, tx) {
+            live_mut(s).panels.screen = Screen::Conversation;
         }
     } else {
         return false;

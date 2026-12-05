@@ -6,6 +6,7 @@ mod feedback;
 mod files;
 mod keys;
 pub(crate) use keys::{on_key, route_key};
+pub(crate) use review::close_editor as close_review_editor;
 mod links;
 mod navigation;
 mod overlays;
@@ -148,6 +149,8 @@ pub struct Panels {
     pub(crate) expanded_checks: HashSet<Target>,
     expanded_threads: HashSet<String>,
     review_editor: Option<review::Editor>,
+    // Rune may finish an IME/focus event for a field after its review was invalidated.
+    detached_review_input: TextEdit,
     search: TextEdit,
     find: TextEdit,
     finding: Find,
@@ -214,6 +217,7 @@ impl Default for Panels {
             expanded_checks: Default::default(),
             expanded_threads: Default::default(),
             review_editor: None,
+            detached_review_input: TextEdit::new(""),
             search: TextEdit::new(""),
             find: TextEdit::new(""),
             finding: Find::Closed,
@@ -335,7 +339,7 @@ impl Panels {
             .as_ref()
             .is_some_and(|form| !form.owner.matches(self, app))
         {
-            self.review_editor = None;
+            self.set_review_editor(None);
             form_changed = true;
         }
         if self.change_file.as_ref().is_some_and(|(p, f)| {
@@ -540,7 +544,7 @@ impl Panels {
                         ))
                     })
                     .collect();
-                self.diff.set_annotations(notes);
+                self.set_review_annotations(notes);
                 self.annotations_hash = revision;
                 changed = true;
             }
@@ -699,6 +703,12 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     surface.child(review(s, k, layers))
 }
 
+/// The surface behind a docked Files/Changes inspector. Docked routes use the
+/// same fill so a Vercel detail pane sits on the shell instead of a raised card.
+pub(crate) fn inspector_surface(k: &Kit) -> rune::Color {
+    k.c.bg_base.mix(k.c.bg_deep, 0.55)
+}
+
 pub fn inspector(s: &Workspace, k: &Kit) -> El {
     if live(s).panels.screen == Screen::Remote {
         return crate::remote::inspector(s, k);
@@ -716,7 +726,7 @@ pub fn inspector(s: &Workspace, k: &Kit) -> El {
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base.mix(k.c.bg_deep, 0.55))
+        .fill(inspector_surface(k))
         .border(1.0, k.c.border_base)
         .child(
             tabs.child(rune::el().grow(1.0)).child(
