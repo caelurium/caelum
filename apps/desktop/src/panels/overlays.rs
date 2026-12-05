@@ -61,6 +61,7 @@ standard_overlays!(
     VmHandoff,
     VmThreads,
     Worktrees,
+    Automations,
 );
 
 pub(crate) struct Removal {
@@ -237,6 +238,11 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
             "Created in Caelum for this project.",
             crate::checkouts::manager(s, k),
         ),
+        Screen::Automations => (
+            "Automations",
+            "Saved prompts that run in isolated checkouts.",
+            crate::automations::view(s, k, &mut menus),
+        ),
         Screen::CreateWorktree => (
             "Create worktree",
             "A fresh checkout for an independent session.",
@@ -376,6 +382,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
             | Screen::Diagram
             | Screen::RemotePicker
             | Screen::VmThreads
+            | Screen::Automations
     ) {
         shell.map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
     } else {
@@ -400,6 +407,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
 
 fn fixed_dialog_size(s: &Workspace, screen: Screen) -> (f32, f32) {
     match screen {
+        Screen::Automations => (760.0, crate::automations::height(s)),
         Screen::Launcher => (560.0, 380.0),
         Screen::Palette => (580.0, 440.0),
         Screen::Worktrees => (560.0, crate::checkouts::manager_height(s)),

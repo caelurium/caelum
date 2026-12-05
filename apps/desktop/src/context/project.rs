@@ -66,6 +66,7 @@ pub(crate) fn project(el: El, project: String) -> El {
             .separator()
             .item(Item::new("new", "New session").icon(&crate::PLUS))
             .item(Item::new("worktree", "Create worktree…").icon(&ui::BRANCH))
+            .item(Item::new("automations", "Automations…").icon(&crate::automations::SCHEDULE))
             .item(Item::new("remote", "Open on remote machine…").icon(&ui::SERVER))
             .separator()
             .item(
@@ -119,6 +120,7 @@ pub(crate) fn project(el: El, project: String) -> El {
                 let provider = live(s).app.preferences.default_provider;
                 crate::worktree::open(s, project.clone(), provider);
             }
+            "automations" => crate::automations::open(s, project.clone()),
             _ => {}
         });
     })

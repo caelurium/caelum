@@ -30,6 +30,48 @@ The Codex adapter starts `codex app-server --listen stdio://` with an explicit a
 
 The OpenCode adapter first discovers the registered background service, accepts only a loopback endpoint, and verifies readiness, PID, and version through `/api/info`. Its optional registered password is used for Basic authentication. This externally owned service is never registered for termination by Caelum. The fallback starts `opencode serve --hostname 127.0.0.1 --port <available-port>` with the validated project as its working directory. OpenCode generates a random password by default; Caelum captures it from startup output and keeps it in memory for local Basic authentication. If `OPENCODE_SERVER_PASSWORD` is configured, Caelum reuses it instead. Provider credentials remain under OpenCode's control.
 
+## Automations
+
+Automation definitions, prompts, event cursors and bounded run history are stored
+in `~/.caelum/automations-v1.sqlite3`. The store holds a single-owner lock and
+restricts the database, lock and SQLite sidecar files to the current user.
+`CAELUM_AUTOMATIONS_STATE` or `CAELUM_STATE` can move it. The database is local
+plaintext, not encrypted; event context is part of the stored prompt.
+
+Event polling invokes the authenticated GitHub CLI as a discrete argument vector
+with stdin disabled, prompts and pagers disabled, a fixed `github.com` host and
+`GH_REPO` removed. Requests are read-only, bounded in time and output, and the
+child is terminated as a process group on timeout. A failed poll never advances
+the durable cursor. Remote labels, names, paths and commit data are validated,
+bounded and collapsed to one line before they enter an event argument or prompt.
+
+A missing pull-request event commit is fetched only after the project origin is
+checked against the validated owner/repository. The fetch uses the pull-request
+head ref, is bounded and non-interactive, writes no refs or `FETCH_HEAD`, does not
+change the primary working tree, and requires the exact event object afterwards.
+A force-pushed, stale, unavailable or mismatched ref fails the run.
+
+Provider configuration is isolated before any prompt. Codex runs with a private
+`CODEX_HOME` that excludes user, repository, skill, rule, plugin and marketplace
+configuration; only authentication and session/state files are linked from the
+installed home. Detectable system or managed Codex configuration fails closed.
+OpenCode uses a temporary config directory and inline config with project config
+disabled and fails if `/etc/opencode` exists. Antigravity rejects executable
+hooks, MCP servers, plugins and permission overrides in global, workspace and
+pinned-checkout customization files.
+
+Every unattended run uses a detached managed worktree or a fresh Boat VM, never
+the project's active checkout. Read-only runs reject checkout changes. Write
+runs are confined to the isolated checkout. Providers execute without interactive
+approval prompts and use their existing credentials. Codex authentication may be
+exposed through the isolated home by symlink; automation state does not copy
+provider secrets or Boat keys. Fresh VMs have a two-hour lease, are deleted on
+completion or failure with bounded network timeouts, and a deletion that is not
+confirmed is surfaced as a failed run rather than success. Local worktrees and
+bounded, owner-only run artifacts (including the captured provider log and diff)
+are retained for inspection, so prompts and produced files remain on disk until
+the user removes them or the bounded artifact cache prunes them.
+
 ## Desktop launch and storage
 
 `caelum://open?path=…` accepts a single absolute project path, then uses the same

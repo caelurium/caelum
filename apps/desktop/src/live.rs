@@ -60,6 +60,7 @@ pub struct Live {
     pub runner: crate::runner::State,
     pub split: crate::split::SplitLayout,
     pub subagents: crate::subagents::State,
+    pub automations: crate::automations::State,
     pub window_width: Cell<f32>,
     pub commands: crate::commands::State,
     pub models: crate::models::Picker,
@@ -125,6 +126,7 @@ impl Live {
             runner: Default::default(),
             split: Default::default(),
             subagents: Default::default(),
+            automations: Default::default(),
             window_width: Cell::new(1280.0),
             commands: Default::default(),
             models: Default::default(),
@@ -469,6 +471,7 @@ impl Live {
             .feed
             .poll(&mut self.app, &self.panels, tx, !self.fixture);
         changed |= crate::overview::sync(self, tx);
+        changed |= crate::automations::sync(self);
         changed |= crate::panels::poll_task_rail(self, tx);
         if let Some(panel) = &mut self.shell_panel {
             panel.sync(&self.app);

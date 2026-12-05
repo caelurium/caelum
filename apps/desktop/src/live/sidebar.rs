@@ -319,6 +319,97 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
         .focus_ring(1.5, 0.0, k.c.border_focus)
         .on_press(crate::overview::open_from_nav)
         .key("nav-overview");
+    let automations = crate::automations::active_root(l)
+        .map(|project| {
+            (
+                project,
+                crate::automations::attention_count(l),
+                crate::automations::has_runs(l),
+            )
+        })
+        .filter(|(_, attention, has_runs)| *attention > 0 || *has_runs);
+    let automations_nav = automations.map(|(project, count, _)| {
+        let selected = l.panels.overlay() == Some(crate::panels::Screen::Automations)
+            && l.automations.project.as_deref() == Some(project.as_str());
+        let attention = count > 0;
+        k.interactive(
+            row()
+                .w_full()
+                .h(30.0)
+                .px(10.0)
+                .gap(8.0)
+                .center_y()
+                .radius(6.0)
+                .fill(if selected {
+                    k.c.hover
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .children(attention.then(|| {
+                    rune::el()
+                        .size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(k.c.warning.fg)
+                        .a11y_hidden()
+                }))
+                .child(
+                    text(if attention {
+                        "Attention"
+                    } else {
+                        "Automations"
+                    })
+                    .font(if selected { k.ty.ui_medium } else { k.ty.ui })
+                    .color(if attention {
+                        k.c.warning.fg
+                    } else if selected {
+                        k.c.text_accent
+                    } else {
+                        k.c.text_muted
+                    })
+                    .grow(1.0)
+                    .min_w(0.0),
+                )
+                .children(attention.then(|| {
+                    text(count.to_string())
+                        .font(rune::TextStyle::new(10.5, 600.0))
+                        .color(k.c.warning.fg)
+                        .px(6.0)
+                        .py(1.0)
+                        .radius(9.0)
+                        .fill(k.alpha(k.c.warning.fg, 0.14))
+                })),
+        )
+        .role("button")
+        .label(if attention {
+            "Attention"
+        } else {
+            "Automations"
+        })
+        .description(format!(
+            "{} automation run{} ready to review in this project",
+            count,
+            if count == 1 { "" } else { "s" }
+        ))
+        .help(if attention {
+            format!(
+                "{count} completed or failed automation run{} in this project",
+                if count == 1 { "" } else { "s" }
+            )
+        } else {
+            "Open this project's automation runs".into()
+        })
+        .focusable(true)
+        .focus_ring(1.5, 0.0, k.c.border_focus)
+        .on_press(move |s: &mut Workspace| {
+            let project = project.clone();
+            if count > 0 {
+                crate::automations::open_attention_for(s, project);
+            } else {
+                crate::automations::open(s, project);
+            }
+        })
+        .key("nav-automations")
+    });
     col()
         .w_full()
         .h_full()
@@ -333,6 +424,7 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
                 .label("Home"),
         )
         .child(overview_nav)
+        .children(automations_nav)
         .child(projects::view(s, k))
         .child(ui::divider(k))
         .child(

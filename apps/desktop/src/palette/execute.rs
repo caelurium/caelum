@@ -27,6 +27,7 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
             panels::show(s, Screen::Settings);
         }
         Action::Worktrees => panels::show(s, Screen::Worktrees),
+        Action::Automations => crate::automations::open_active(s),
         Action::ToggleSidebar => {
             s.sidebar.toggle();
             live_mut(s).focus();

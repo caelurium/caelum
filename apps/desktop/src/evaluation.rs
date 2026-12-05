@@ -723,6 +723,9 @@ pub fn scene(state: &mut Workspace, name: &str) {
     if mermaid::scene(state, name) {
         return;
     }
+    if crate::automations::scene(state, name) {
+        return;
+    }
     if polish_scene(state, name) {
         return;
     }
