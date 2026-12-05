@@ -194,7 +194,9 @@ impl Live {
             && crate::questions::active(self, index).is_none();
         let preview = if self.overview.shows_turn(index) {
             Preview::Overview(self.app.turn_preview(session))
-        } else if peek {
+        } else if peek
+            || (self.panels.overlay() == Some(Screen::Subagents) && self.subagents.peeking(index))
+        {
             Preview::Child(peek_text(session))
         } else {
             Preview::Hidden
