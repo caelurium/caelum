@@ -44,9 +44,12 @@ fn composer_items(mut items: Vec<RowItem>) -> (Vec<RowItem>, usize) {
 
 /// Shows running tasks and children waiting on a live request from a resumed turn.
 pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
-    let (items, completed) = composer_items(collect_items(s, index, now()));
+    let (mut items, completed) = composer_items(collect_items(s, index, now()));
     if items.is_empty() {
         return None;
+    }
+    if items.len() == 1 && completed == 0 {
+        return Some(single_strip(k, items.remove(0)));
     }
 
     let expanded = live(s).subagents.composer_expanded.contains(&index);
@@ -144,9 +147,6 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
         .key("subagents-composer-strip")
         .w_full()
         .px(4.0)
-        .radius(k.radius.md)
-        .fill(k.c.surface_weak)
-        .clip_rounded(k.radius.md)
         .child(
             row()
                 .w_full()
@@ -169,6 +169,82 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
     }
 
     Some(strip)
+}
+
+/// A single active child needs no count, disclosure or card: keep its name,
+/// status and the two direct actions on one quiet composer row.
+fn single_strip(k: &Kit, item: RowItem) -> El {
+    let parent = item.owner_index;
+    let status = status_label(&item);
+    let detail = if item.timing.is_empty() {
+        status.to_owned()
+    } else {
+        format!("{status} · {}", item.timing)
+    };
+    let label = format!("{} · {detail}", item.description);
+    let ink = status_color(&item, k);
+    let stop = (item.outcome == Outcome::Running && item.session_id.is_some()).then(|| {
+        let stop_id = item.entry_id.clone();
+        ui::Button::new("Stop")
+            .variant(ButtonVariant::GhostMuted)
+            .on_press(move |s: &mut Workspace| {
+                live_mut(s).app.stop_subagent(parent, &stop_id);
+            })
+            .build(k)
+            .h(24.0)
+            .px(8.0)
+            .key("subagents-composer-stop")
+    });
+    row()
+        .key("subagents-composer-strip")
+        .w_full()
+        .center_y()
+        .gap(4.0)
+        .px(4.0)
+        .min_h(28.0)
+        .label(&label)
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .center_y()
+                .gap(7.0)
+                .child(
+                    rune::el()
+                        .size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(ink)
+                        .a11y_hidden(),
+                )
+                .child(
+                    text(&item.description)
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_base)
+                        .help(&item.description)
+                        .truncate()
+                        .min_w(0.0)
+                        .grow(1.0),
+                )
+                .child(
+                    ui::caption(&detail, k)
+                        .color(if item.needs_input {
+                            k.c.warning.fg
+                        } else {
+                            k.c.text_muted
+                        })
+                        .shrink(),
+                ),
+        )
+        .children(stop)
+        .child(
+            ui::Button::new("Inspect")
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(open)
+                .build(k)
+                .h(24.0)
+                .px(8.0)
+                .key("subagents-composer-inspect"),
+        )
 }
 
 /// Each virtual row represents one entry or a run of consecutive subagent calls.
