@@ -47,10 +47,10 @@ fn settings_create_vm_opens_the_form_and_only_provisions_on_submit() {
     let mut rt = design_runtime("", (800., 620.));
     rt.update(|s, _| crate::remote::scene(s, "remote-settings"));
     advance(&mut rt, 0.2);
-    let entry = element(&rt, "open-create-vm");
+    let entry = element(&rt, "settings-create-vm");
     assert_eq!(entry.label.as_deref(), Some("Create VM…"));
     assert!(entry.visible[3] >= 28.);
-    click(&mut rt, "open-create-vm");
+    click(&mut rt, "settings-create-vm");
     rt.update(|s, _| {
         let l = s.live.as_mut().unwrap();
         assert_eq!(l.panels.overlay(), Some(crate::panels::Screen::CreateVm));

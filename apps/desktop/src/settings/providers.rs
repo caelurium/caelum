@@ -1,4 +1,4 @@
-use super::{heading, picker, setting_row, settings_project, settings_provider};
+use super::{picker, setting_row, settings_project, settings_provider};
 use crate::{
     Workspace,
     live::{live, live_mut},
@@ -22,21 +22,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let project = settings_project(s);
     let provider = settings_provider(s);
     let available = app.selectable_providers(project.as_deref());
-    let destination = project.as_deref().and_then(|p| app.native_checkout(p));
-    let detail = destination.map(|c| {
-        format!(
-            "{} defaults for new sessions on {}. Adjust each session in the composer.",
-            ui::provider_name(provider),
-            c.title()
-        )
-    });
-    let mut body = col().w_full().child(heading(
-        "Providers",
-        detail
-            .as_deref()
-            .unwrap_or("Defaults for new sessions. Adjust each session in the composer."),
-        k,
-    ));
+    let mut body = col().w_full();
     if available.len() > 1 {
         let mut defaults = ui::segmented_track().label("Default provider");
         for &p in &available {

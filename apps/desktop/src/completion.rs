@@ -202,7 +202,7 @@ pub fn changed(s: &mut Workspace, _: &mut Tx) {
                 .clone_from(&l.commands.side_editor.text);
         } else {
             if !l.drafts[index].text.starts_with('/') {
-                l.commands.previous_drafts[index].clone_from(&l.drafts[index].text);
+                l.commands.previous_drafts[index].clone_from(&l.drafts[index]);
             }
             l.app.sessions[index].sync_draft_text(&l.drafts[index].text);
         }

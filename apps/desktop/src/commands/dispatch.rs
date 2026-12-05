@@ -32,9 +32,7 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
     }
     let l = live_mut(s);
     if matches!(command, LocalCommand::Timeline | LocalCommand::Checkpoints) {
-        let previous = l.commands.previous_drafts[index].clone();
-        l.drafts[index].replace_text(&previous);
-        l.app.sessions[index].draft = previous;
+        super::restore_draft(l, index);
         if command == LocalCommand::Timeline {
             super::browse_turns(l, index, None);
         } else {
@@ -49,17 +47,19 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
     l.app.sessions[index].error = None;
     if matches!(
         command,
-        LocalCommand::Usage | LocalCommand::Stats | LocalCommand::Sessions
+        LocalCommand::Usage
+            | LocalCommand::Stats
+            | LocalCommand::Sessions
+            | LocalCommand::Settings
+            | LocalCommand::SideQuestion
+            | LocalCommand::Files
+            | LocalCommand::Changes
     ) {
-        let draft = l.commands.previous_drafts[index].clone();
-        l.drafts[index].replace_text(&draft);
-        l.app.sessions[index].draft = draft;
+        super::restore_draft(l, index);
     } else {
         l.drafts[index].clear();
         l.app.sessions[index].draft.clear();
     }
-    l.commands.owner = Some(index);
-    l.commands.search.clear();
     match command {
         LocalCommand::New => l.new_session(),
         LocalCommand::Fork
@@ -90,14 +90,6 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
             l.commands.side_owner = Some(index);
             l.commands.side_editor = TextEdit::new(args);
             l.commands.side_editor.focused = true;
-            let previous = l
-                .commands
-                .previous_drafts
-                .get(index)
-                .cloned()
-                .unwrap_or_default();
-            l.app.sessions[index].draft.clone_from(&previous);
-            l.drafts[index].replace_text(previous);
             l.drafts[index].focused = false;
             if !args.is_empty() {
                 ask(s, tx);

@@ -67,6 +67,10 @@ pub(crate) fn route_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
             crate::palette::open(s);
             true
         }
+        _ if ev.is_command(',') && live(s).panels.modal().is_none() => {
+            show(s, Screen::Settings);
+            true
+        }
         _ => false,
     }
 }

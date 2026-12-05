@@ -40,9 +40,7 @@ use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 pub struct State {
     rename: Option<rename::Form>,
     rename_title: TextEdit,
-    pub owner: Option<usize>,
     pub stats_search: TextEdit,
-    pub search: TextEdit,
     pub stats_project: Option<String>,
     pub stats_provider: Option<StatsProvider>,
     pub stats_target: Option<String>,
@@ -53,7 +51,7 @@ pub struct State {
     pub(crate) turns: Option<timeline::Browser>,
     pub side_owner: Option<usize>,
     pub side_editor: TextEdit,
-    pub previous_drafts: Vec<String>,
+    pub previous_drafts: Vec<TextEdit>,
     checkpoints: Option<checkpoints::Browser>,
 }
 impl Default for State {
@@ -61,9 +59,7 @@ impl Default for State {
         Self {
             rename: None,
             rename_title: TextEdit::default(),
-            owner: None,
             stats_search: TextEdit::new(""),
-            search: TextEdit::new(""),
             stats_project: None,
             stats_provider: None,
             stats_target: None,
@@ -78,6 +74,15 @@ impl Default for State {
             checkpoints: None,
         }
     }
+}
+
+fn restore_draft(l: &mut crate::live::Live, index: usize) {
+    let focused = l.drafts[index].focused;
+    l.drafts[index].clone_from(&l.commands.previous_drafts[index]);
+    l.drafts[index].focused = focused;
+    l.app.sessions[index]
+        .draft
+        .clone_from(&l.drafts[index].text);
 }
 
 pub fn close_side(s: &mut Workspace) {

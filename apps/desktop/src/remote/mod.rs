@@ -109,7 +109,7 @@ pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
                         .grow(1.0)
                         .min_w(0.0),
                 )
-                .child(create_button(k)),
+                .child(create_button(k).key("settings-create-vm")),
         )
         .child(connection(s, k));
     if let Some(list) = &live(s).app.remote.inventory {

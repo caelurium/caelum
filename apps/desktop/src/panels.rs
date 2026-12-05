@@ -127,6 +127,7 @@ pub struct Panels {
     pub settings_page: crate::settings::Page,
     pub settings_provider: caelum_core::application::Provider,
     pub settings_menu: Option<String>,
+    pub(crate) settings_project: Option<String>,
     pub screen: Screen,
     pub inspector: Screen,
     overlay: Option<Overlay>,
@@ -191,6 +192,7 @@ impl Default for Panels {
             settings_page: Default::default(),
             settings_provider: Default::default(),
             settings_menu: None,
+            settings_project: None,
             screen: Screen::Conversation,
             inspector: Screen::Files,
             overlay: None,
@@ -595,6 +597,15 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         }
         return;
     }
+    if screen == Screen::Settings {
+        let l = live_mut(s);
+        if !l.panels.directory_loaded {
+            l.panels.directory = TextEdit::new(&l.app.preferences.worktree_directory);
+            l.panels.directory_loaded = true;
+        }
+        crate::settings::open(l);
+        return;
+    }
     if live(s).panels.screen == Screen::Remote && matches!(screen, Screen::Changes | Screen::Files)
     {
         crate::remote::open_changes(s);
@@ -617,16 +628,10 @@ pub fn show(s: &mut Workspace, screen: Screen) {
     let live = live_mut(s);
     match screen {
         Screen::Files | Screen::Changes => live.panels.inspector = screen,
-        Screen::Settings
-        | Screen::Worktrees
-        | Screen::Session
-        | Screen::Fork
-        | Screen::Timeline => live.panels.set_overlay(Some(screen)),
+        Screen::Worktrees | Screen::Session | Screen::Fork | Screen::Timeline => {
+            live.panels.set_overlay(Some(screen))
+        }
         _ => live.panels.screen = screen,
-    }
-    if screen == Screen::Settings && !live.panels.directory_loaded {
-        live.panels.directory = TextEdit::new(&live.app.preferences.worktree_directory);
-        live.panels.directory_loaded = true;
     }
     let Some(project) = live.app.active_project.clone() else {
         return;

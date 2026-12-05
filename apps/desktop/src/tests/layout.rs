@@ -121,6 +121,8 @@ fn compact_live_inspector_and_modals_preserve_the_composer_and_focus() {
             &rt,
             if screen == "session-actions-0" {
                 "session-menu"
+            } else if screen == "Settings…" {
+                "workspace-route"
             } else {
                 "workspace-dialog"
             },
@@ -132,8 +134,12 @@ fn compact_live_inspector_and_modals_preserve_the_composer_and_focus() {
                 .zip(dialog.visible)
                 .all(|(a, b)| (a - b).abs() < 1.0)
         );
-        click(&mut rt, "live-draft-0");
-        rt.paste("must not enter the background composer");
+        if screen == "Settings…" {
+            assert!(rt.find("live-draft-0").is_none());
+        } else {
+            click(&mut rt, "live-draft-0");
+            rt.paste("must not enter the background composer");
+        }
         assert_eq!(
             rt.state.live.as_ref().unwrap().drafts[0].text,
             "Keep this compact draft"

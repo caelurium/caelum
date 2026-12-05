@@ -112,7 +112,7 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
                                 .on_press(|s: &mut Workspace| {
                                     let l = live_mut(s);
                                     l.panels.settings_page = crate::settings::Page::Remote;
-                                    l.panels.set_overlay(Some(Screen::Settings));
+                                    crate::panels::show(s, Screen::Settings);
                                 })
                                 .build(k),
                         ),

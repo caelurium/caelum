@@ -76,7 +76,7 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
     }
     if name == "remote-settings" {
         l.panels.settings_page = Page::Remote;
-        l.panels.set_overlay(Some(Screen::Settings));
+        crate::panels::show(s, Screen::Settings);
         return;
     }
     if matches!(name, "remote-picker" | "remote-create") {

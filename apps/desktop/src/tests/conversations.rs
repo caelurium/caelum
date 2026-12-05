@@ -45,6 +45,21 @@ fn overview_allowance_uses_the_clicked_provider_scope_and_returns_to_its_filter(
 }
 
 #[test]
+fn settings_slash_command_restores_the_original_editor_history() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    fill(&mut rt, "live-draft-0", "First revision");
+    fill(&mut rt, "live-draft-0", "Second revision");
+    fill(&mut rt, "live-draft-0", "/settings");
+    rt.update(|s, tx| assert!(crate::commands::dispatch(s, tx)));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "workspace-back");
+    let draft = &mut live_mut(&mut rt.state).drafts[0];
+    assert_eq!(draft.text, "Second revision");
+    draft.undo();
+    assert_eq!(draft.text, "First revision");
+}
+
+#[test]
 fn overview_preserves_the_reading_place_and_native_draft_through_escape_and_switches() {
     let mut rt = design_runtime("session-feed", (800.0, 620.0));
     rt.update(|s, _| {

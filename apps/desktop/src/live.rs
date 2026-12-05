@@ -180,7 +180,9 @@ impl Live {
             let session = &self.app.sessions[self.drafts.len()];
             self.drafts.push(TextEdit::new(&session.draft));
             self.composer.editors.push(Default::default());
-            self.commands.previous_drafts.push(session.draft.clone());
+            self.commands
+                .previous_drafts
+                .push(TextEdit::new(&session.draft));
             self.reading.push(reading::Place::new(session.reading));
         }
     }
@@ -337,11 +339,14 @@ impl Live {
         for (index, session) in self.app.sessions.iter_mut().enumerate() {
             if let Some(range) = session.take_replaced_paste() {
                 crate::composer::edit_span(&mut self.drafts[index], range, "");
-                self.commands.previous_drafts[index].clone_from(&session.draft);
+                self.commands.previous_drafts[index].clone_from(&self.drafts[index]);
             }
             if let Some(caret) = session.completion_caret.take() {
                 self.drafts[index].replace_text(&session.draft);
                 self.drafts[index].set_caret(caret);
+                if !session.draft.starts_with('/') {
+                    self.commands.previous_drafts[index].clone_from(&self.drafts[index]);
+                }
                 self.drafts[index].focused = composer_owner == Some(index);
             }
             if let Some(caret) = session.side_completion_caret.take()
