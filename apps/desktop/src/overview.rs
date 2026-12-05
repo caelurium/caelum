@@ -332,7 +332,7 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
     }
     let shown = (l.panels.screen == Screen::Overview
         || l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Overview))
-        && l.panels.overlay().is_none();
+        && !l.base_obscured();
     if !shown {
         l.overview.host_poll_at = None;
         l.overview.frame.get_mut().reset();

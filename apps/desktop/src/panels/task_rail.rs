@@ -18,8 +18,7 @@ pub struct State {
 
 /// Schedules a 1-second wakeup only while a visible elapsed time is ticking.
 pub fn poll(live: &mut crate::live::Live, tx: &mut rune::Tx) -> bool {
-    if live.panels.screen != crate::panels::Screen::Conversation || live.panels.overlay().is_some()
-    {
+    if live.panels.screen != crate::panels::Screen::Conversation || live.base_obscured() {
         live.task_rail.last_tick_second = None;
         return false;
     }

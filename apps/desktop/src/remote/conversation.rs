@@ -39,6 +39,9 @@ pub(super) fn set_focus(l: &mut Live, focused: bool) {
 }
 
 pub(super) fn restore(l: &mut Live, tx: &mut Tx) -> bool {
+    if l.panels.placement(l.window_width.get()) == Some(crate::panels::Placement::Page) {
+        return l.remote.mounted.take().is_some();
+    }
     let next = l.app.remote.saved.selected.as_ref().and_then(|id| {
         let c = l.app.remote.saved.checkouts.get(id)?;
         Some((c.thread.editor_key(id), Dock::for_checkout(l, id, c)))

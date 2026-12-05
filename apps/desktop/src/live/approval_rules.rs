@@ -32,7 +32,7 @@ pub(super) fn trigger(l: &Live, index: usize, k: &Kit) -> Option<El> {
 pub(super) fn sync(l: &mut Live) {
     if l.approval_menu.as_ref().is_some_and(|owner| {
         l.panels.screen != Screen::Conversation
-            || l.panels.overlay().is_some()
+            || l.base_obscured()
             || l.app
                 .selected
                 .and_then(|i| l.app.sessions[i].key())

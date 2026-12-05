@@ -50,11 +50,7 @@ impl Owner {
                 l.panels.overlay() == Some(Screen::Settings)
                     && crate::settings::provider_project(l).as_ref() == Some(&scope.project)
             }
-            _ => {
-                l.panels.overlay().is_none()
-                    && Self::composer(l).as_ref() == Some(self)
-                    && self.editable(l)
-            }
+            _ => !l.base_obscured() && Self::composer(l).as_ref() == Some(self) && self.editable(l),
         }
     }
 

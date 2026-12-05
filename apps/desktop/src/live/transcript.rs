@@ -96,9 +96,9 @@ pub fn transcript_for(
     let count = visible.len();
     let keys = visible.clone();
     let rows = visible.clone();
-    let reading = (!split).then(|| live.reading[index].position.clone());
+    let reading = live.reading[index].position.clone();
     let kit = k.clone();
-    let mut container = col()
+    let container = col()
         .key(format!("{prefix}-transcript-{index}"))
         .role("region")
         .label(if split {
@@ -110,10 +110,8 @@ pub fn transcript_for(
         .grow(1.0)
         .min_h(0.0)
         .items_center()
-        .scroll(ScrollSpec { stick_bottom: true });
-    if let Some(reading) = reading {
-        container = container.on_scroll_offset(move |position| reading.set(position));
-    }
+        .scroll(ScrollSpec { stick_bottom: true })
+        .on_scroll_offset(move |position| reading.set(position));
     let container = container.child(
         col()
             .key(format!("{prefix}-rows-{index}"))

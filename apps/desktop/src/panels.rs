@@ -4,9 +4,15 @@ mod changes;
 mod context_breakdown;
 mod feedback;
 mod files;
+mod keys;
+pub(crate) use keys::{on_key, route_key};
 mod launcher;
 mod links;
+mod navigation;
 mod overlays;
+pub(crate) use navigation::{
+    Placement, back, open_detail, open_page, route_current, route_view, sync_routes, visit,
+};
 use overlays::Overlay;
 pub(crate) use overlays::Removal;
 
@@ -126,6 +132,7 @@ pub struct Panels {
     pub screen: Screen,
     pub inspector: Screen,
     overlay: Option<Overlay>,
+    navigation: navigation::Navigation,
     attachment_restore: Option<crate::composer::Restore>,
     auto_resume_tick: Option<u64>,
     latency_entry: Option<(usize, String, String)>,
@@ -187,6 +194,7 @@ impl Default for Panels {
             screen: Screen::Conversation,
             inspector: Screen::Files,
             overlay: None,
+            navigation: Default::default(),
             attachment_restore: None,
             auto_resume_tick: None,
             latency_entry: None,
@@ -583,6 +591,7 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         return;
     }
     if matches!(screen, Screen::Files | Screen::Changes) {
+        live_mut(s).panels.clear_routes();
         s.inspector.set_open(true);
     }
     let live = live_mut(s);
@@ -650,74 +659,6 @@ pub(crate) fn find_files(s: &mut Workspace, content: bool) {
     let panels = &mut live_mut(s).panels;
     panels.content_search = content;
     panels.search.focused = true;
-}
-
-pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if live(s).panels.overlay() == Some(Screen::Palette) {
-        if ev.key == Key::Escape || ev.is_command('k') {
-            overlays::close(s);
-            return true;
-        }
-        if matches!(ev.key, Key::Up | Key::Down | Key::Enter) {
-            return crate::palette::on_key(s, ev, tx);
-        }
-        return ['n', 'p', 'o', 'l', ',', 'i']
-            .iter()
-            .any(|c| ev.is_command(*c));
-    }
-    if live(s).panels.overlay().is_some() {
-        if live(s).panels.overlay() == Some(Screen::Fork) && matches!(ev.key, Key::Up | Key::Down) {
-            return crate::commands::fork_key(s, ev, tx);
-        }
-        if live(s).panels.overlay() == Some(Screen::Timeline)
-            && matches!(ev.key, Key::Up | Key::Down)
-        {
-            return crate::commands::timeline_key(s, ev, tx);
-        }
-        if live(s).panels.overlay() == Some(Screen::Sessions)
-            && matches!(ev.key, Key::Up | Key::Down | Key::Enter)
-        {
-            return crate::commands::sessions_key(s, ev, tx);
-        }
-        if ev.key == Key::Escape {
-            overlays::close(s);
-        }
-        return ['n', 'p', 'o', 'l', 'k', ',', 'i']
-            .iter()
-            .any(|c| ev.is_command(*c))
-            || ev.key == Key::Escape;
-    }
-    if ev.is_command('f')
-        && !ev.mods.shift
-        && s.inspector.is_open()
-        && live(s).panels.inspector == Screen::Files
-    {
-        let l = live_mut(s);
-        l.panels.open_find();
-    } else if ev.is_command('g') && matches!(live(s).panels.finding, Find::Open { .. }) {
-        find_next(s, ev.mods.shift, tx);
-    } else if ev.is_command('k') {
-        crate::palette::open(s);
-    } else if ev.is_command('p') || (ev.is_command('f') && ev.mods.shift) {
-        find_files(s, ev.is_command('f'));
-    } else if ev.is_command(',') {
-        show(s, Screen::Settings);
-    } else if ev.key == Key::Escape && matches!(live(s).panels.finding, Find::Open { .. }) {
-        live_mut(s).panels.close_find();
-        live_mut(s).focus();
-    } else if ev.key == Key::Escape && live(s).panels.searching_sessions {
-        live_mut(s).panels.sessions.clear();
-        live_mut(s).panels.sessions.focused = false;
-        live_mut(s).panels.searching_sessions = false;
-    } else if ev.key == Key::Escape && live(s).panels.screen == Screen::Review {
-        let panels = &mut live_mut(s).panels;
-        if panels.review_editor.take().is_none() {
-            panels.screen = Screen::Conversation;
-        }
-    } else {
-        return false;
-    }
-    true
 }
 
 pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {

@@ -118,7 +118,7 @@ fn close(s: &mut Workspace) {
 
 pub(super) fn sync(l: &mut Live) -> bool {
     if l.composer.menu.as_ref().is_some_and(|Menu(d, _)| {
-        l.panels.overlay().is_some() || l.models.is_open() || Some(d) != Draft::current(l).as_ref()
+        l.base_obscured() || l.models.is_open() || Some(d) != Draft::current(l).as_ref()
     }) {
         l.composer.menu = None;
         return true;
