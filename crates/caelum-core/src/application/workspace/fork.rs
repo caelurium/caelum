@@ -1,5 +1,6 @@
 //! Provider-backed conversation forks. Picker pages are read independently of the parent's transcript.
 mod prompt;
+mod rewind;
 
 use super::{update_summary, Pending, Session, Workspace};
 use crate::application::{presentation, split_context, Command, Provider, Reply, SessionKey};
@@ -39,7 +40,10 @@ enum Phase {
 pub enum FilePreview {
     ConversationOnly,
     Loading(u64),
-    Available(Vec<String>),
+    Available {
+        paths: Vec<String>,
+        working_tree: Option<String>,
+    },
     Unavailable(String),
 }
 
@@ -212,7 +216,12 @@ pub(super) enum Request {
     Rewind {
         index: usize,
         source: SessionKey,
-        restore_tree: Option<String>,
+        restore: Option<crate::application::Task>,
+    },
+    Restore {
+        index: usize,
+        source: SessionKey,
+        task: crate::application::Task,
     },
 }
 
@@ -235,28 +244,6 @@ impl Workspace {
                 picker.error = None;
             }
         }
-    }
-
-    fn matching_git_checkpoint(
-        &self,
-        index: usize,
-        turn: &str,
-        prompt_label: &str,
-    ) -> Option<String> {
-        let session = self.sessions.get(index)?;
-        if let Some(cp) = session
-            .checkpoints
-            .iter()
-            .find(|cp| cp.turn_id.as_deref() == Some(turn))
-        {
-            return Some(cp.tree_oid.clone());
-        }
-        let excerpt: String = prompt_label.trim().chars().take(140).collect();
-        let mut candidates = session.checkpoints.iter().filter(|cp| {
-            cp.turn_id.is_none() && !excerpt.is_empty() && cp.prompt_excerpt == excerpt
-        });
-        let cp = candidates.next()?;
-        candidates.next().is_none().then(|| cp.tree_oid.clone())
     }
 
     pub fn reload_history_action(&mut self, index: usize) {
@@ -460,67 +447,6 @@ impl Workspace {
         picker.phase = Phase::Creating(request);
     }
 
-    pub fn confirm_rewind(&mut self, files: bool) {
-        let Some(p) = self.fork_picker() else { return };
-        let Some(point) = p.confirmation() else {
-            return;
-        };
-        if files
-            && !matches!(p.file_preview(),Some(FilePreview::Available(paths)) if !paths.is_empty())
-        {
-            return;
-        }
-        let (before, provider_files, restore_tree) = match &point.boundary {
-            ForkBoundary::CodexBefore(id) => {
-                let tree = if files {
-                    self.matching_git_checkpoint(p.index, id, &point.label)
-                        .filter(|tree| Some(tree) == p.git_checkpoint.as_ref())
-                } else {
-                    None
-                };
-                if files && tree.is_none() {
-                    return;
-                }
-                (id.clone(), false, tree)
-            }
-            ForkBoundary::OpenCodeBefore(id) => (id.clone(), files, None),
-            _ => return,
-        };
-        let index = p.index;
-        let tip = p.tip.clone().expect("checkpoint from history");
-        let admission = self.fork_source(index).and_then(|key| {
-            if self.sessions[index].loading() {
-                Err("Wait for history to finish loading, then confirm again.")
-            } else {
-                Ok(key)
-            }
-        });
-        let source = match admission {
-            Ok(key) => key,
-            Err(e) => {
-                self.fork.as_mut().unwrap().error = Some(e.into());
-                return;
-            }
-        };
-        self.sessions[index].controls = super::controls::Status::Rewinding;
-        let id = self.request(
-            Command::Rewind {
-                key: source.clone(),
-                before,
-                tip,
-                files: provider_files,
-            },
-            Pending::Fork(Request::Rewind {
-                index,
-                source,
-                restore_tree,
-            }),
-        );
-        let p = self.fork.as_mut().unwrap();
-        p.error = None;
-        p.phase = Phase::Creating(id);
-    }
-
     pub(super) fn complete_fork(
         &mut self,
         request: u64,
@@ -534,9 +460,28 @@ impl Workspace {
                 ) {
                     return;
                 }
-                if let Phase::Confirm(_, files) = &mut self.fork.as_mut().unwrap().phase {
+                let picker = self.fork.as_mut().unwrap();
+                if let Phase::Confirm(_, files) = &mut picker.phase {
                     *files = match result {
-                        Ok(Reply::CheckpointFiles(paths)) => FilePreview::Available(paths),
+                        Ok(Reply::ReviewedCheckpointFiles {
+                            paths,
+                            working_tree,
+                        }) if picker.source.scope.provider == Provider::Codex
+                            && !working_tree.is_empty() =>
+                        {
+                            FilePreview::Available {
+                                paths,
+                                working_tree: Some(working_tree),
+                            }
+                        }
+                        Ok(Reply::CheckpointFiles(paths))
+                            if picker.source.scope.provider == Provider::OpenCode =>
+                        {
+                            FilePreview::Available {
+                                paths,
+                                working_tree: None,
+                            }
+                        }
                         other => FilePreview::Unavailable(
                             other
                                 .err()
@@ -577,7 +522,7 @@ impl Workspace {
             Request::Rewind {
                 index,
                 source,
-                restore_tree,
+                restore,
             } => {
                 if self.sessions[index].key().as_ref() != Some(&source)
                     || self.sessions[index].forgotten()
@@ -604,12 +549,22 @@ impl Workspace {
                         if foreground {
                             self.dismiss_fork();
                         }
-                        if let Some(tree_oid) = restore_tree {
-                            self.task(crate::application::Task::RestoreCheckpoint {
-                                project: source.scope.project.clone(),
-                                tree_oid,
-                                expected_worktree: None,
-                            });
+                        if let Some(task) = restore {
+                            if self.checkout_active(&source.scope.project)
+                                || self.services.busy(&task)
+                            {
+                                self.sessions[index].error = Some("Conversation rewound. Files were not restored because the checkout is busy.".into());
+                            } else {
+                                let id = self.request(
+                                    Command::Task(task.clone()),
+                                    Pending::Fork(Request::Restore {
+                                        index,
+                                        source,
+                                        task: task.clone(),
+                                    }),
+                                );
+                                self.services.start(&task, id);
+                            }
                         }
                         self.refresh(index);
                     }
@@ -626,6 +581,29 @@ impl Workspace {
                         }
                     }
                 }
+            }
+            Request::Restore {
+                index,
+                source,
+                task,
+            } => {
+                if !matches!(
+                    result,
+                    Ok(Reply::Task(
+                        crate::application::TaskReply::CheckpointRestored(_)
+                    ))
+                ) && self.sessions[index].key().as_ref() == Some(&source)
+                {
+                    let reason = result
+                        .as_ref()
+                        .err()
+                        .map(String::as_str)
+                        .unwrap_or("Unexpected restore response");
+                    self.sessions[index].error = Some(format!(
+                        "Conversation rewound. Files were not restored: {reason}"
+                    ));
+                }
+                self.complete_task(request, task, result);
             }
             Request::Create {
                 index,

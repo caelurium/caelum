@@ -1,4 +1,4 @@
-use crate::{Workspace, live::live_mut, panels::Screen};
+use crate::{Workspace, live::live_mut};
 use caelum_core::application::{ExportFormat, HistoryAction, SessionKey, commands::LocalCommand};
 use rune::{FileDialogOptions, Tx};
 

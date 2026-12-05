@@ -52,6 +52,66 @@ fn create(app: &mut Workspace, source: &SessionKey, boundary: ForkBoundary) -> u
 }
 
 #[test]
+fn repeated_prompt_text_cannot_restore_another_codex_turns_checkpoint() {
+    let (mut app, _) = parent(Provider::Codex);
+    app.sessions[0]
+        .checkpoints
+        .push(crate::checkpoints::TurnCheckpoint {
+            id: "snapshot".into(),
+            tree_oid: "saved-tree".into(),
+            ref_name: String::new(),
+            prompt_excerpt: "Run again".into(),
+            created_at: 1,
+            turn_id: None,
+        });
+    app.open_history_action(0, HistoryAction::Rewind, None);
+    let records = ["one", "two"].map(|id| json!({"id":id,"status":"completed","items":[{
+        "id":format!("prompt-{id}"),"type":"userMessage","content":[{"type":"text","text":"Run again"}]
+    }]}));
+    provider_page(&mut app, records.into(), None);
+    let before = ForkBoundary::CodexBefore("two".into());
+    app.fork_at(&before);
+    assert!(matches!(
+        app.fork_picker().unwrap().file_preview(),
+        Some(FilePreview::ConversationOnly)
+    ));
+    app.cancel_rewind_confirmation();
+    app.sessions[0].checkpoints[0].turn_id = Some("two".into());
+    app.fork_at(&before);
+    let (read, command) = app.commands().pop().unwrap();
+    assert!(matches!(command, Command::CheckpointFiles(_,tree,_) if tree == "saved-tree"));
+    app.apply(Event::Completed(
+        read,
+        Ok(Reply::ReviewedCheckpointFiles {
+            paths: vec!["source.rs".into()],
+            working_tree: "reviewed-tree".into(),
+        }),
+    ));
+    app.confirm_rewind(true);
+    let (rewind, command) = app.commands().pop().unwrap();
+    assert!(matches!(command, Command::Rewind { files: false, .. }));
+    app.apply(Event::Completed(rewind, Ok(Reply::Done)));
+    let restore = app
+        .commands()
+        .into_iter()
+        .find_map(|(id, c)| match c {
+            Command::Task(Task::RestoreCheckpoint {
+                tree_oid,
+                expected_worktree: Some(expected),
+                ..
+            }) if tree_oid == "saved-tree" && expected == "reviewed-tree" => Some(id),
+            _ => None,
+        })
+        .unwrap();
+    app.apply(Event::Completed(restore, Err("Checkout changed".into())));
+    assert!(app.sessions[0]
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("Conversation rewound. Files were not restored: Checkout changed"));
+}
+
+#[test]
 fn opencode_fork_across_a_page_break_keeps_the_full_selected_exchange_and_does_not_copy_drafts() {
     let (mut app, source) = parent(Provider::OpenCode);
     assert!(app.open_history_action(0, HistoryAction::Fork, None));

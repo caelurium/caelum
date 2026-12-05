@@ -37,7 +37,7 @@ pub(crate) fn confirmation(s: &Workspace, k: &Kit) -> El {
     let boundary = point.boundary.clone();
     let mut actions = row().w_full().flex_wrap().justify_end().gap(6.);
     match picker.file_preview() {
-        Some(FilePreview::Available(paths)) if !paths.is_empty() => {
+        Some(FilePreview::Available { paths, .. }) if !paths.is_empty() => {
             body = body
                 .child(ui::divider(k))
                 .child(ui::caption(format!("{} changed paths", paths.len()), k))
@@ -60,7 +60,9 @@ pub(crate) fn confirmation(s: &Workspace, k: &Kit) -> El {
         Some(FilePreview::Loading(_)) => {
             body = body.child(ui::caption("Reading changed paths…", k))
         }
-        Some(FilePreview::Available(_)) => body = body.child(ui::caption("No changed paths", k)),
+        Some(FilePreview::Available { .. }) => {
+            body = body.child(ui::caption("No changed paths", k))
+        }
         _ => {}
     }
     if let Some(error) = &picker.error {
