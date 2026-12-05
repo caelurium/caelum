@@ -118,6 +118,7 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
                 l.drafts[index].focused = false;
             }
         }
+        Action::VmChatGptLogin(id) => crate::remote::login::open_for(s, &id),
         Action::SelectSession(index) => {
             crate::live::select_session(s, index);
             live_mut(s).focus();

@@ -4,6 +4,7 @@ mod conversation;
 mod create;
 mod handoff;
 mod launcher;
+pub(crate) mod login;
 pub(crate) mod native;
 mod picker;
 mod popup;
@@ -58,6 +59,7 @@ pub(crate) struct State {
     mounted: Option<(String, setup::Dock)>,
     review: changes::Panel,
     checked_deadlines: std::collections::HashSet<(caelum_core::remote::MachineId, i64)>,
+    pub(crate) login: login::State,
 }
 
 fn machine_dot_color(state: &str, k: &Kit) -> rune::Color {

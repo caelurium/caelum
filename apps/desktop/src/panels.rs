@@ -77,6 +77,7 @@ pub enum Screen {
     RemotePicker,
     RemoveVm,
     VmHandoff,
+    VmLogin,
     VmStats,
     VmThreads,
     Settings,

@@ -22,6 +22,7 @@ use thiserror::Error;
 pub(crate) mod config;
 mod events;
 mod generate;
+mod login;
 mod permissions;
 mod questions;
 mod server;

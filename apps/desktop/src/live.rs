@@ -539,10 +539,12 @@ impl Live {
         for event in &mut events {
             self.app.merge_broker_event(None, event);
         }
+        changed |= crate::remote::login::events(self, &events);
         changed |= self.apply_events(events);
         if had_events {
             crate::completion::sync(self);
         }
+        changed |= crate::remote::login::poll(self, tx);
         changed |= crate::remote::sync(self, tx);
         changed |= crate::remote::native::poll(self);
         changed |= self.app.acknowledge();
@@ -627,10 +629,12 @@ impl Live {
                     }
                     continue;
                 }
+                crate::remote::login::observe_command(self, id, &command);
                 let wake = self.waker();
                 let app = &self.app;
                 let runtime = self.runtime.as_mut().unwrap();
                 if let Err(error) = self.native.submit(runtime, app, wake, id, command) {
+                    crate::remote::login::submit_failed(self, id, &error);
                     self.apply(Event::Completed(id, Err(error)));
                     changed = true;
                 }

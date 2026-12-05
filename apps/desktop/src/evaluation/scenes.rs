@@ -36,6 +36,10 @@ pub(crate) const SCENES: &[Scene] = &[
     ("remote-runner", |s| {
         crate::remote::scene(s, "remote-runner")
     }),
+    ("remote-login", |s| crate::remote::scene(s, "remote-login")),
+    ("remote-login-error", |s| {
+        crate::remote::scene(s, "remote-login-error")
+    }),
     ("remote-model-draft", |s| {
         crate::remote::scene(s, "remote-model-draft")
     }),
