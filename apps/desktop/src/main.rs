@@ -529,7 +529,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .is_some_and(|l| l.panels.screen == panels::Screen::Remote);
     let page = route == Some(panels::Placement::Page);
     let main = if page {
-        panels::route_view(s, &k, &mut layers)
+        panels::route_view(s, &k, &mut layers, pane_border)
     } else if remote {
         remote::screen(s, &k, padding, cx.is_reduced_motion(), &mut layers)
     } else if home::is_home(s) {
@@ -700,7 +700,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 }
             },
             if route == Some(panels::Placement::Detail) {
-                panels::route_view(s, &k, &mut layers)
+                panels::route_view(s, &k, &mut layers, pane_border)
             } else if inspector_pane.is_open() {
                 inspector(s, &k)
             } else {

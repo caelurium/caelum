@@ -5,6 +5,114 @@ use crate::{
     split::{ActivePane, SplitOrientation},
 };
 
+fn assert_route_header_centred(rt: &Runtime<Workspace>) {
+    let title = element(rt, "workspace-route-title");
+    let centre = title.rect[1] + title.rect[3] / 2.0;
+    let control = element(rt, "workspace-back");
+    assert!(
+        (control.rect[1] + control.rect[3] / 2.0 - centre).abs() < 0.5,
+        "route control is off the title centreline: {control:?} vs {title:?}"
+    );
+    let ink = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path.starts_with(&control.path) && e.key.as_deref() == Some("label"));
+    if let Some(label) = ink {
+        assert!(
+            (label.rect[1] + label.rect[3] / 2.0 - centre).abs() < 0.5,
+            "route label is off the title centreline: {label:?} vs {title:?}"
+        );
+    }
+    let glyph = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path.starts_with(&control.path) && e.key.as_deref() == Some("icon"))
+        .expect("route control has an icon");
+    assert!(
+        (glyph.rect[1] + glyph.rect[3] / 2.0 - centre).abs() < 0.5,
+        "route glyph is off the title centreline: {glyph:?} vs {title:?}"
+    );
+}
+
+#[test]
+fn route_header_centres_page_back_and_detail_close_with_the_title() {
+    let page = design_runtime("worktrees", (800., 620.));
+    assert_route_header_centred(&page);
+
+    let mut detail = design_runtime("sidebar-worktrees-vercel", (1280., 1000.));
+    detail.update(|s, _| panels::open_detail(live_mut(s), Screen::Worktrees));
+    advance(&mut detail, 0.3);
+    assert_route_header_centred(&detail);
+}
+
+#[test]
+fn routed_pages_and_details_use_theme_surfaces_rules_and_ink() {
+    for family in ["caelum", "vercel"] {
+        let scene = if family == "vercel" {
+            "vercel-worktrees"
+        } else {
+            "worktrees"
+        };
+        for dark in [false, true] {
+            let mut rt = design_runtime(scene, (1280., 1000.));
+            let mode = if dark { "dark" } else { "light" };
+            rt.update(|s, _| {
+                let p = &mut live_mut(s).app.preferences;
+                p.theme = mode.into();
+                p.theme_family = family.into();
+                p.accent_color = "theme".into();
+            });
+            advance(&mut rt, 1.2);
+            let k = crate::theme::appearance(dark, family, "theme");
+            let rule = if family == "vercel" {
+                k.alpha(k.c.text_base, 0.12)
+            } else {
+                k.c.border_base
+            };
+            let page = element(&rt, "workspace-route");
+            assert_eq!(page.fill, k.c.page, "{family} {mode} page surface");
+            assert_eq!(
+                element(&rt, "workspace-route-rule").fill,
+                rule,
+                "{family} {mode} page rule"
+            );
+            assert_eq!(
+                element(&rt, "workspace-route-title").text_color,
+                Some(k.c.text_base),
+                "{family} {mode} title ink"
+            );
+            let back = element(&rt, "workspace-back");
+            let label = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.path.starts_with(&back.path) && e.key.as_deref() == Some("label"))
+                .expect("page back label");
+            assert_eq!(
+                label.text_color,
+                Some(k.c.text_muted),
+                "{family} {mode} page control ink"
+            );
+
+            let mut detail = design_runtime("sidebar-worktrees-vercel", (1280., 1000.));
+            detail.update(|s, _| {
+                panels::open_detail(live_mut(s), Screen::Worktrees);
+                let p = &mut live_mut(s).app.preferences;
+                p.theme = mode.into();
+                p.theme_family = family.into();
+                p.accent_color = "theme".into();
+            });
+            advance(&mut detail, 1.2);
+            let panel = element(&detail, "workspace-route");
+            assert_eq!(panel.fill, k.c.layer_01, "{family} {mode} detail surface");
+            assert_eq!(
+                element(&detail, "workspace-route-rule").fill,
+                rule,
+                "{family} {mode} detail rule"
+            );
+        }
+    }
+}
+
 #[test]
 fn page_back_keeps_its_home_vm_or_review_origin() {
     for (scene, base) in [
