@@ -27,6 +27,7 @@ struct Origin {
     review: Option<Target>,
     home: Option<u64>,
     focus: Option<String>,
+    trigger: Option<String>,
 }
 
 fn remote(l: &Live) -> Option<(&str, &str)> {
@@ -47,6 +48,7 @@ impl Origin {
             review: l.panels.review.clone(),
             home: (l.panels.screen == Screen::Home).then(|| l.app.home.generation()),
             focus: l.focus_key.clone(),
+            trigger: None,
         }
     }
 
@@ -125,6 +127,12 @@ impl Panels {
 
     pub(crate) fn focus_route(&mut self, key: impl Into<String>) {
         self.navigation.focus = Some(key.into());
+    }
+
+    pub(crate) fn return_focus_to(&mut self, key: String) {
+        if let Some(route) = self.navigation.stack.last_mut() {
+            route.origin.trigger = Some(key);
+        }
     }
 }
 
@@ -243,6 +251,10 @@ pub(crate) fn sync_routes(l: &mut Live, tx: &mut Tx) -> bool {
             tx.scroll_to_instant("diff/scroll", pos[0], pos[1]);
         }
     }
+    if let Some(key) = l.panels.navigation.focus.take() {
+        tx.focus_when_shown(key, false);
+        changed = true;
+    }
     if let Some(origin) = l
         .panels
         .navigation
@@ -250,16 +262,18 @@ pub(crate) fn sync_routes(l: &mut Live, tx: &mut Tx) -> bool {
         .take()
         .filter(|o| o.matches(l))
     {
-        if let Some(key) = origin.focus {
+        if let Some(trigger) = origin.trigger {
+            // Restore a usable editor even if the opening chip was removed.
+            // Give the remounted trigger focus after that editor's first commit.
+            l.focus();
+            l.panels.focus_route(trigger);
+            tx.wake_after(std::time::Duration::ZERO);
+        } else if let Some(key) = origin.focus {
             tx.focus_when_shown(key, false);
         } else {
             l.focus();
         }
         l.panels.restore_inspector_scroll();
-        changed = true;
-    }
-    if let Some(key) = l.panels.navigation.focus.take() {
-        tx.focus_when_shown(key, false);
         changed = true;
     }
     changed
@@ -277,14 +291,20 @@ impl Panels {
             };
             (super::ScrollTarget::Change(key), offset)
         } else {
-            let Some((key, offset)) = self
+            let Some((key, doc)) = self
                 .active_document
                 .as_ref()
-                .and_then(|k| Some((k.clone(), self.documents.get(k)?.position.get()?)))
+                .and_then(|key| self.documents.get(key).map(|doc| (key.clone(), doc)))
             else {
                 return;
             };
-            (super::ScrollTarget::Document(key), offset)
+            let (target, pos) = if doc.view() == crate::code_view::FileView::Rendered {
+                (super::ScrollTarget::Rendered(key), &doc.rendered_position)
+            } else {
+                (super::ScrollTarget::Document(key), &doc.position)
+            };
+            let Some(offset) = pos.get() else { return };
+            (target, offset)
         };
         self.pending_scroll = Some(super::ScrollRestore { target, offset });
     }

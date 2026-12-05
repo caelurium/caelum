@@ -324,7 +324,8 @@ pub(super) fn timeline_row(
                 }
                 let mut attachments = col().w_full().gap(6.0);
                 let has_files = !files.is_empty() || !entry.media.is_empty();
-                for file in files {
+                for (i, file) in files.into_iter().enumerate() {
+                    let key = format!("{prefix}-attachment-{index}-{row_id}-{i}");
                     if file.kind == caelum_core::application::AttachmentKind::Image {
                         attachments = attachments.child(crate::media::thumbnail(
                             s,
@@ -334,10 +335,10 @@ pub(super) fn timeline_row(
                                 name: file.path,
                                 source: file.content,
                             },
+                            key,
                         ));
                         continue;
                     }
-                    let path = file.path.clone();
                     attachments = attachments.child(
                         k.interactive(
                             row()
@@ -353,7 +354,7 @@ pub(super) fn timeline_row(
                                     text(format!(
                                         "{}{}",
                                         file.label(),
-                                        if file.truncated { " · truncated" } else { "" }
+                                        if file.truncated { " · Partial" } else { "" }
                                     ))
                                     .font(k.ty.small)
                                     .color(k.c.text_muted)
@@ -362,20 +363,27 @@ pub(super) fn timeline_row(
                                 ),
                         )
                         .role("button")
+                        .key(key.clone())
                         .label(file.label())
                         .focusable(true)
                         .focus_ring(1.0, 0.0, k.c.border_focus)
-                        .on_press_tx(move |s: &mut Workspace, tx| {
-                            crate::panels::open_link(s, index, &path, tx)
+                        .on_press(move |s: &mut Workspace| {
+                            crate::composer::open_snapshot(
+                                crate::live::live_mut(s),
+                                index,
+                                file.clone(),
+                                key.clone(),
+                            );
                         }),
                     );
                 }
-                for media in &entry.media {
+                for (i, media) in entry.media.iter().enumerate() {
                     attachments = attachments.child(crate::media::thumbnail(
                         s,
                         k,
                         &session.scope.project,
                         media,
+                        format!("{prefix}-image-{index}-{row_id}-{i}"),
                     ));
                 }
                 if has_files {
@@ -550,12 +558,19 @@ pub(super) fn timeline_row(
                 );
             }
         }
-        for media in entry
+        for (i, media) in entry
             .media
             .iter()
             .filter(|_| entry.kind() != EntryKind::User)
+            .enumerate()
         {
-            item = item.child(crate::media::thumbnail(s, k, &session.scope.project, media));
+            item = item.child(crate::media::thumbnail(
+                s,
+                k,
+                &session.scope.project,
+                media,
+                format!("{prefix}-image-{index}-{row_id}-{i}"),
+            ));
         }
         return content.child(crate::context::message(
             item,

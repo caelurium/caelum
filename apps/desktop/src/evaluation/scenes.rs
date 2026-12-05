@@ -211,6 +211,14 @@ pub(crate) const SCENES: &[Scene] = &[
     ("mermaid-architecture", |s| {
         super::mermaid::scene(s, "mermaid-architecture");
     }),
+    ("diagram-inspector", |s| {
+        super::mermaid::scene(s, "mermaid-architecture");
+        let (_, fence) = include_str!("../../preview/fixtures/architecture.md")
+            .split_once("```mermaid\n")
+            .unwrap();
+        let (source, _) = fence.split_once("\n```").unwrap();
+        crate::diagrams::inspect(s, source.into());
+    }),
     ("mermaid-sequence", |s| {
         super::mermaid::scene(s, "mermaid-sequence");
     }),

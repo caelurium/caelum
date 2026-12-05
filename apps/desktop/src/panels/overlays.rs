@@ -14,6 +14,7 @@ pub(super) enum Overlay {
     CreateWorktree(Box<crate::worktree::Form>),
     Diagram(crate::diagrams::Preview),
     Image(crate::media::Preview),
+    ExpandedMedia(crate::media::Picture),
     Palette(Box<crate::palette::State>),
     RemoveVm(Removal),
     VmStats(crate::remote::Inspection),
@@ -73,6 +74,7 @@ impl Overlay {
             Self::Attachment(_) => Screen::Attachment,
             Self::Diagram(_) => Screen::Diagram,
             Self::Image(_) => Screen::Image,
+            Self::ExpandedMedia(_) => Screen::ExpandedMedia,
             Self::CreateWorktree(_) => Screen::CreateWorktree,
             Self::Palette(_) => Screen::Palette,
             Self::RemoveVm(_) => Screen::RemoveVm,
@@ -109,31 +111,23 @@ impl Panels {
         let overlay = screen
             .and_then(StandardOverlay::from_screen)
             .map(Overlay::Standard);
-        if overlay.is_none()
-            && let Some(Overlay::Attachment(preview)) =
-                self.overlay.take().or_else(|| self.pop_route())
-        {
-            self.attachment_restore = Some(preview.restore);
-        }
         if overlay.is_some() {
             self.overlay = overlay;
+        } else if self.overlay.take().is_none() {
+            self.pop_route();
         }
     }
 
     pub(crate) fn open_attachment(&mut self, preview: crate::composer::Preview) {
-        self.attachment_restore = None;
         self.overlay = Some(Overlay::Attachment(Box::new(preview)));
     }
 
+    #[cfg(test)]
     pub(crate) fn attachment(&self) -> Option<&crate::composer::Preview> {
         match self.payload() {
             Some(Overlay::Attachment(preview)) => Some(preview),
             _ => None,
         }
-    }
-
-    pub(crate) fn take_attachment_restore(&mut self) -> Option<crate::composer::Restore> {
-        self.attachment_restore.take()
     }
 
     pub(crate) fn open_image(
@@ -146,6 +140,10 @@ impl Panels {
 
     pub(crate) fn open_diagram(&mut self, preview: crate::diagrams::Preview) {
         self.overlay = Some(Overlay::Diagram(preview));
+    }
+
+    pub(crate) fn open_expanded_media(&mut self, picture: crate::media::Picture) {
+        self.overlay = Some(Overlay::ExpandedMedia(picture));
     }
 
     pub(crate) fn open_worktree(&mut self, form: crate::worktree::Form) {
@@ -266,21 +264,9 @@ pub(super) fn body<'a>(
             "A fresh checkout for an independent session.",
             crate::worktree::view(s, k, menus),
         ),
-        Screen::Shells => (
-            "Background commands",
-            "Live output from this session.",
-            crate::shells::panel(s, k),
-        ),
-        Screen::Subagents => (
-            "Subagents",
-            "Inspect, filter, and control subagents spawned by this session.",
-            crate::subagents::panel(s, k),
-        ),
-        Screen::Runner => (
-            "Run checkout command",
-            "Run a command in this checkout and attach its output to your prompt.",
-            crate::runner::panel(s, k),
-        ),
+        Screen::Shells => ("Background commands", "", crate::shells::panel(s, k)),
+        Screen::Subagents => ("Subagents", "", crate::subagents::panel(s, k)),
+        Screen::Runner => ("Run checkout command", "", crate::runner::panel(s, k)),
         Screen::Timeline => (
             "Timeline",
             "Find and reveal an earlier prompt.",
@@ -314,23 +300,25 @@ pub(super) fn body<'a>(
             "",
             crate::commands::view(s, k, screen, menus),
         ),
+        Screen::ExpandedMedia => {
+            let Overlay::ExpandedMedia(picture) = payload else {
+                return None;
+            };
+            (&picture.name, "", picture.view(k, true))
+        }
         Screen::Diagram => {
             let Overlay::Diagram(preview) = payload else {
                 return None;
             };
-            (
-                "Diagram preview",
-                "Zoom in or drag to pan.",
-                preview.view(s, k),
-            )
+            ("Mermaid diagram", "", preview.view(s, k))
         }
         Screen::Image => {
             let Overlay::Image(preview) = payload else {
                 return None;
             };
             (
-                "Image preview",
-                "Fit, zoom and scroll the image.",
+                preview.media.name.as_str(),
+                "",
                 crate::media::view(
                     s,
                     k,
@@ -345,10 +333,9 @@ pub(super) fn body<'a>(
             let Overlay::Attachment(preview) = payload else {
                 return None;
             };
-            let (title, description) = crate::composer::preview_header(preview);
             (
-                title,
-                description,
+                crate::composer::preview_title(preview),
+                "",
                 crate::composer::preview_view(preview, s, k),
             )
         }
@@ -372,11 +359,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     let Some((title, description, body)) = body(s, k, payload, &mut menus) else {
         return;
     };
-    let padding = if screen == Screen::Attachment {
-        16.0
-    } else {
-        24.0
-    };
+    let padding = 24.0;
     let frame = col()
         .w_full()
         .min_h(0.0)
@@ -393,7 +376,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     };
     let width = if matches!(
         screen,
-        Screen::Settings | Screen::CreateVm | Screen::Diagram | Screen::RemotePicker
+        Screen::Settings | Screen::CreateVm | Screen::RemotePicker
     ) {
         shell.map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
     } else {
@@ -438,19 +421,9 @@ fn fixed_dialog_size(s: &Workspace, screen: Screen) -> (f32, f32) {
         Screen::CreateWorktree => (500.0, 330.0),
         Screen::CreateVm | Screen::RemotePicker => (556.0, crate::remote::create_height(s)),
         Screen::Timeline => (620.0, 480.0),
-        Screen::Subagents => (740.0, 560.0),
         Screen::Checkpoints => (760.0, 520.0),
         Screen::Fork => (580.0, 420.0),
         Screen::Stats => (720.0, 620.0),
-        Screen::Image => (760.0, 480.0),
-        Screen::Diagram => (920.0, 620.0),
-        Screen::Attachment => (
-            760.0,
-            live(s)
-                .panels
-                .attachment()
-                .map_or(120.0, crate::composer::preview_height),
-        ),
         _ => (660.0, 420.0),
     }
 }

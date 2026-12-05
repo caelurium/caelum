@@ -767,7 +767,7 @@ pub fn scene(state: &mut Workspace, name: &str) {
                 .unwrap()
                 .clone();
             l.panels.open_image(project.into(), media);
-            crate::panels::open_page(l, crate::panels::Screen::Image);
+            crate::panels::open_detail(l, crate::panels::Screen::Image);
         }
         return;
     }

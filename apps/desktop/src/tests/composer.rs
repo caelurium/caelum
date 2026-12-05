@@ -220,9 +220,10 @@ fn attachment_preview_copies_the_captured_snapshot_and_removal_is_separate() {
             .len(),
         2
     );
-    let dialog = element(&rt, "workspace-dialog");
-    assert_eq!(dialog.label.as_deref(), Some("composer.rs"));
-    assert!(dialog.visible[3] < 300.0);
+    let route = element(&rt, "workspace-route");
+    assert_eq!(route.label.as_deref(), Some("composer.rs"));
+    assert!(rt.find("workspace-back").is_some());
+    assert!(rt.find("workspace-dialog").is_none());
     let viewport = element(&rt, "attachment-preview-scroll");
     let content = element(&rt, "attachment-preview-text");
     assert!(content.path.starts_with(&format!("{}/", viewport.path)));
@@ -252,12 +253,7 @@ fn attachment_preview_copies_the_captured_snapshot_and_removal_is_separate() {
     assert_eq!(clipboard.text().unwrap().as_str(), snapshot.content);
     assert_eq!(
         element(&rt, "attachment-preview-text").text.as_deref(),
-        Some(
-            snapshot
-                .content
-                .strip_suffix('\n')
-                .unwrap_or(&snapshot.content)
-        )
+        Some(snapshot.content.as_str())
     );
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.2);
@@ -275,6 +271,73 @@ fn attachment_preview_copies_the_captured_snapshot_and_removal_is_separate() {
             .len(),
         1
     );
+}
+
+#[test]
+fn sent_file_chip_opens_the_message_snapshot_without_reading_the_checkout() {
+    let mut rt = design_runtime("messages", (1280.0, 900.0));
+    let button = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.role == "button" && e.label.as_deref() == Some("src/session.rs"))
+        .unwrap()
+        .key
+        .unwrap();
+    crate::live::live_mut(&mut rt.state).app.commands();
+    click(&mut rt, &button);
+    assert_eq!(
+        element(&rt, "attachment-preview-text").text.as_deref(),
+        Some("let owner = session.key();")
+    );
+    assert_eq!(
+        element(&rt, "attachment-preview-lines").text.as_deref(),
+        Some("12")
+    );
+    assert!(
+        !crate::live::live_mut(&mut rt.state)
+            .app
+            .commands()
+            .iter()
+            .any(|(_, c)| {
+                matches!(
+                    c,
+                    caelum_core::application::Command::Task(
+                        caelum_core::application::Task::File { .. }
+                    )
+                )
+            })
+    );
+    advance(&mut rt, 0.4);
+    click(&mut rt, "workspace-back");
+    assert!(rt.find("workspace-back").is_none());
+    assert!(element(&rt, &button).focused);
+}
+
+#[test]
+fn pull_request_snapshot_preserves_the_original_json_and_partial_status() {
+    let mut rt = design_runtime("composer-attachments", (1280.0, 900.0));
+    let captured = "{ \"z\": 1,\n \"a\":2 }";
+    rt.update(|s, _| {
+        let attachment = &mut crate::live::live_mut(s).app.sessions[0].attachments[0];
+        attachment.kind = caelum_core::application::AttachmentKind::PullRequest;
+        attachment.path = "example/app#27".into();
+        attachment.content = captured.into();
+        attachment.truncated = true;
+    });
+    click(&mut rt, "composer-attachment-source");
+    rt.update(|s, _| crate::live::live_mut(s).app.sessions[0].attachments[0].content = "{}".into());
+    advance(&mut rt, 0.1);
+    assert_eq!(
+        element(&rt, "attachment-preview-text").text.as_deref(),
+        Some(captured)
+    );
+    let inspector = element(&rt, "workspace-route").path;
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.path.starts_with(&inspector) && e.text.as_deref() == Some("Partial"))
+    );
+    assert!(rt.find("live-draft-0").is_some());
 }
 
 #[test]
@@ -310,7 +373,7 @@ fn attachment_status_is_named_dismissible_and_loading_blocks_submission() {
 }
 
 #[test]
-fn image_snapshot_uses_image_viewer_and_session_change_closes_preview() {
+fn image_snapshot_keeps_its_source_when_the_selected_session_changes() {
     let mut rt = design_runtime("composer-attachments", (800.0, 620.0));
     let snapshot = rt.state.live.as_ref().unwrap().app.sessions[0].attachments[1].clone();
     click(&mut rt, "composer-attachment-image");
@@ -343,7 +406,37 @@ fn image_snapshot_uses_image_viewer_and_session_change_closes_preview() {
             .unwrap()
             .panels
             .attachment()
-            .is_none()
+            .is_some()
+    );
+}
+
+#[test]
+fn expanded_attachment_returns_to_its_immutable_preview_and_split_draft() {
+    let mut rt = design_runtime("composer-attachments", (1440.0, 900.0));
+    rt.update(|s, _| {
+        crate::live::live_mut(s).app.select(1);
+        crate::split::open_session(s, 0, crate::split::SplitOrientation::Horizontal);
+    });
+    advance(&mut rt, 0.1);
+    fill(&mut rt, "live-draft-0", "Draft from the lower pane");
+    click(&mut rt, "composer-attachment-image");
+    let before = element(&rt, "image-canvas").visible[2];
+    assert!(rt.find("live-draft-0").is_some());
+    rt.update(|s, _| crate::live::live_mut(s).app.sessions[0].attachments.clear());
+    click(&mut rt, "media-expand");
+    assert!(element(&rt, "image-canvas").visible[2] > before + 50.0);
+    assert!(rt.find("live-draft-0").is_none());
+    click(&mut rt, "workspace-back");
+    assert!(rt.find("media-expand").is_some());
+    assert!(rt.find("live-draft-0").is_some());
+    click(&mut rt, "workspace-back");
+    assert_eq!(
+        crate::split::composer_target(crate::live::live(&rt.state)),
+        Some(0)
+    );
+    assert_eq!(
+        crate::live::live(&rt.state).drafts[0].text,
+        "Draft from the lower pane"
     );
 }
 
@@ -374,7 +467,7 @@ fn image_decode_failure_is_visible_and_does_not_remove_the_attachment() {
     );
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.2);
-    assert!(element(&rt, "live-draft-0").focused);
+    assert!(element(&rt, "composer-attachment-image").focused);
 }
 
 #[test]
