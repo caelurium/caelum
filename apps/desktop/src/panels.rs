@@ -6,6 +6,7 @@ mod feedback;
 mod files;
 mod keys;
 pub(crate) use keys::{on_key, route_key};
+pub(crate) use review::close_editor as close_review_editor;
 mod links;
 mod navigation;
 mod overlays;
@@ -148,6 +149,8 @@ pub struct Panels {
     pub(crate) expanded_checks: HashSet<Target>,
     expanded_threads: HashSet<String>,
     review_editor: Option<review::Editor>,
+    // Rune may finish an IME/focus event for a field after its review was invalidated.
+    detached_review_input: TextEdit,
     search: TextEdit,
     find: TextEdit,
     finding: Find,
@@ -214,6 +217,7 @@ impl Default for Panels {
             expanded_checks: Default::default(),
             expanded_threads: Default::default(),
             review_editor: None,
+            detached_review_input: TextEdit::new(""),
             search: TextEdit::new(""),
             find: TextEdit::new(""),
             finding: Find::Closed,
@@ -335,7 +339,7 @@ impl Panels {
             .as_ref()
             .is_some_and(|form| !form.owner.matches(self, app))
         {
-            self.review_editor = None;
+            self.set_review_editor(None);
             form_changed = true;
         }
         if self.change_file.as_ref().is_some_and(|(p, f)| {
@@ -540,7 +544,7 @@ impl Panels {
                         ))
                     })
                     .collect();
-                self.diff.set_annotations(notes);
+                self.set_review_annotations(notes);
                 self.annotations_hash = revision;
                 changed = true;
             }

@@ -61,6 +61,15 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     if s.live.is_some()
+        && ev.key == Key::Escape
+        && ["review-composer", "review-line-editor", "thread-reply-form"]
+            .iter()
+            .any(|k| tx.focus_within(k))
+        && panels::close_review_editor(s, tx)
+    {
+        return true;
+    }
+    if s.live.is_some()
         && (overview::on_key(s, ev, tx)
             || questions::on_key(s, ev, tx)
             || split::on_key(s, ev, tx)
