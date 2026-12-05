@@ -6,7 +6,7 @@ pub(crate) mod statistics;
 mod usage;
 pub(crate) use usage::antigravity_reset;
 mod view;
-mod worktrees;
+pub(crate) mod worktrees;
 
 pub use view::view;
 

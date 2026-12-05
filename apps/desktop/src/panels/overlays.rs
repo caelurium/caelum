@@ -10,7 +10,6 @@ pub(super) enum Overlay {
     Standard(StandardOverlay),
     Allowances(caelum_core::application::Scope, Option<usize>),
     Attachment(Box<crate::composer::Preview>),
-    CreateWorktree(Box<crate::worktree::Form>),
     Diagram(crate::diagrams::Preview),
     Image(crate::media::Preview),
     ExpandedMedia(crate::media::Picture),
@@ -74,7 +73,6 @@ impl Overlay {
             Self::Diagram(_) => Screen::Diagram,
             Self::Image(_) => Screen::Image,
             Self::ExpandedMedia(_) => Screen::ExpandedMedia,
-            Self::CreateWorktree(_) => Screen::CreateWorktree,
             Self::Palette(_) => Screen::Palette,
             Self::RemoveVm(_) => Screen::RemoveVm,
             Self::VmStats(_) => Screen::VmStats,
@@ -152,10 +150,6 @@ impl Panels {
         self.overlay = Some(Overlay::ExpandedMedia(picture));
     }
 
-    pub(crate) fn open_worktree(&mut self, form: crate::worktree::Form) {
-        self.overlay = Some(Overlay::CreateWorktree(Box::new(form)));
-    }
-
     pub(crate) fn open_vm_stats(&mut self, inspection: crate::remote::Inspection) {
         self.overlay = Some(Overlay::VmStats(inspection));
     }
@@ -172,21 +166,11 @@ impl Panels {
     }
 
     pub(crate) fn worktree(&self) -> Option<&crate::worktree::Form> {
-        match self.payload() {
-            Some(Overlay::CreateWorktree(form)) => Some(form),
-            _ => None,
-        }
+        self.worktree_form.as_deref()
     }
 
     pub(crate) fn worktree_mut(&mut self) -> Option<&mut crate::worktree::Form> {
-        match self
-            .overlay
-            .as_mut()
-            .or_else(|| self.navigation.stack.last_mut().map(|r| &mut r.content))
-        {
-            Some(Overlay::CreateWorktree(form)) => Some(form),
-            _ => None,
-        }
+        self.worktree_form.as_deref_mut()
     }
 
     pub(crate) fn open_palette(&mut self, state: crate::palette::State) {
@@ -237,6 +221,7 @@ pub(super) fn dismiss(l: &mut crate::live::Live, overlay: Option<Screen>) {
         Some(Screen::Shells) => l.shell_panel = None,
         Some(Screen::Fork) => l.app.cancel_rewind_confirmation(),
         Some(Screen::Timeline) => l.app.dismiss_fork(),
+        Some(Screen::Worktrees) => crate::worktree::cancel(l),
         Some(Screen::VmSetup) => crate::remote::close_setup(l),
         Some(Screen::VmStats) => crate::remote::close_inspection(l),
         _ => {}
@@ -272,14 +257,9 @@ pub(super) fn body<'a>(
             crate::remote::removal(s, k),
         ),
         Screen::Worktrees => (
-            "Caelum worktrees",
-            "Created in Caelum for this project.",
-            crate::checkouts::manager(s, k),
-        ),
-        Screen::CreateWorktree => (
-            "Create worktree",
-            "A fresh checkout for an independent session.",
-            crate::worktree::view(s, k, menus),
+            "Worktrees",
+            "",
+            crate::overview::worktrees::scoped(s, k, menus),
         ),
         Screen::Shells => ("Background commands", "", crate::shells::panel(s, k)),
         Screen::Subagents => ("Subagents", "", crate::subagents::panel(s, k)),
@@ -423,7 +403,6 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
 fn fixed_dialog_size(s: &Workspace, screen: Screen) -> (f32, f32) {
     match screen {
         Screen::Palette => (580.0, 440.0),
-        Screen::Worktrees => (560.0, crate::checkouts::manager_height(s)),
         Screen::RemoveVm => (
             460.0,
             if live(s).panels.removal().is_some_and(|removal| {
@@ -438,7 +417,6 @@ fn fixed_dialog_size(s: &Workspace, screen: Screen) -> (f32, f32) {
                 276.0
             },
         ),
-        Screen::CreateWorktree => (500.0, 330.0),
         Screen::Timeline => (620.0, 480.0),
         Screen::Checkpoints => (760.0, 520.0),
         Screen::Fork => (580.0, 420.0),
