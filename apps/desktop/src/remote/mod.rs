@@ -75,6 +75,21 @@ fn loading(label: &str, k: &Kit) -> El {
         .child(ui::busy_text(label, k.ty.ui, k).role("status"))
 }
 
+pub(crate) fn dismiss_inactive_picker(l: &mut crate::live::Live) {
+    use crate::panels::Screen;
+
+    let screen = l.panels.overlay();
+    if screen != Some(Screen::VmHandoff) {
+        l.app.dismiss_vm_handoff();
+    }
+    if !matches!(
+        screen,
+        Some(Screen::CreateVm | Screen::RemotePicker | Screen::VmHandoff)
+    ) {
+        l.app.remote.picker = None;
+    }
+}
+
 pub(crate) fn pinned_for_project(s: &Workspace, k: &Kit, project: &str) -> Option<El> {
     let id = caelum_core::remote::native::checkout_id(project)?;
     stats::pinned(s, k, id, live(s).app.remote.saved.checkouts.get(id)?)

@@ -6,7 +6,6 @@ mod feedback;
 mod files;
 mod keys;
 pub(crate) use keys::{on_key, route_key};
-mod launcher;
 mod links;
 mod navigation;
 mod overlays;
@@ -21,6 +20,7 @@ mod review;
 mod task_rail;
 mod turn_latency;
 
+pub use crate::palette::destinations::open_launcher;
 pub(crate) use appearance::appearance_settings;
 use changes::changes;
 pub use changes::select_change;
@@ -28,7 +28,6 @@ pub use context_breakdown::context_meter;
 pub use context_breakdown::context_pill;
 use files::files;
 use files::find_next;
-pub use launcher::open_launcher;
 pub use links::open_link;
 pub use overlays::overlays;
 pub use queue::composer_context;
@@ -96,7 +95,6 @@ pub enum Screen {
     Diagram,
     Attachment,
     ExpandedMedia,
-    Launcher,
     Palette,
 }
 
@@ -141,6 +139,7 @@ pub struct Panels {
     pub sessions: TextEdit,
     pub archived: bool,
     pub launch_provider: caelum_core::application::Provider,
+    palette_generation: u64,
     documents: std::collections::BTreeMap<(String, String), crate::code_view::Document>,
     source_selections: std::collections::HashMap<Target, Selection>,
     pub review_tab: usize,
@@ -204,6 +203,7 @@ impl Default for Panels {
             sessions: TextEdit::new(""),
             archived: false,
             launch_provider: Default::default(),
+            palette_generation: 0,
             documents: Default::default(),
             source_selections: Default::default(),
             review_tab: 0,
@@ -573,7 +573,7 @@ fn action(label: &str, task: Task, s: &Workspace, k: &Kit) -> El {
         .on_press(move |s: &mut Workspace| live_mut(s).app.task(task.clone()))
         .build(k)
 }
-fn scroll(content: El) -> El {
+pub(crate) fn scroll(content: El) -> El {
     col()
         .w_full()
         .grow(1.0)

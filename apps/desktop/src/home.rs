@@ -84,6 +84,7 @@ pub(crate) fn select_destination(l: &mut Live, path: Option<&str>) {
             None => l.app.home_select_general(),
         }
     }
+    l.panels.clear_routes();
     l.panels.set_overlay(None);
     l.focus();
 }
@@ -174,6 +175,7 @@ pub(crate) fn open_project(s: &mut Workspace, tx: &mut Tx) {
     let l = live(s);
     let generation = l.app.home.generation();
     let overlay = l.panels.overlay();
+    let palette = l.panels.palette_id();
     tx.open_folder(
         FileDialogOptions {
             title: "Choose a project for Home".into(),
@@ -184,6 +186,7 @@ pub(crate) fn open_project(s: &mut Workspace, tx: &mut Tx) {
             if l.app.home.generation() != generation
                 || l.panels.screen != Screen::Home
                 || l.panels.overlay() != overlay
+                || l.panels.palette_id() != palette
             {
                 return;
             }

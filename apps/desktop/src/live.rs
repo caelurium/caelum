@@ -189,8 +189,7 @@ impl Live {
         self.schedule();
         self.reveal_new_session();
         let Some(project) = crate::checkouts::navigation_path(self).map(str::to_owned) else {
-            self.panels
-                .set_overlay(Some(crate::panels::Screen::Launcher));
+            crate::palette::destinations::open(self);
             return;
         };
         if let Some(id) = caelum_core::remote::native::lane(&project) {
@@ -320,19 +319,7 @@ impl Live {
         );
 
         let branch = crate::commands::before_history_result(self, &event);
-        if self.panels.overlay() != Some(crate::panels::Screen::VmHandoff) {
-            self.app.dismiss_vm_handoff();
-        }
-        if !matches!(
-            self.panels.overlay(),
-            Some(
-                crate::panels::Screen::CreateVm
-                    | crate::panels::Screen::RemotePicker
-                    | crate::panels::Screen::VmHandoff
-            )
-        ) {
-            self.app.remote.picker = None;
-        }
+        crate::remote::dismiss_inactive_picker(self);
         let secondary = crate::worktree::NewSecondary::capture(self, &event);
         self.app.apply(event);
         self.sync_editors();
@@ -374,14 +361,12 @@ impl Live {
                     .selected
                     .is_some_and(|i| !self.app.sessions[i].archived())))
         {
-            if matches!(
-                self.panels.overlay(),
-                Some(
-                    crate::panels::Screen::Launcher
-                        | crate::panels::Screen::Worktrees
-                        | crate::panels::Screen::CreateWorktree
+            if crate::palette::destinations::shown(self)
+                || matches!(
+                    self.panels.overlay(),
+                    Some(crate::panels::Screen::Worktrees | crate::panels::Screen::CreateWorktree)
                 )
-            ) {
+            {
                 self.panels.set_overlay(None);
             }
             self.panels.archived = false;
@@ -737,23 +722,33 @@ pub fn open_project(s: &mut Workspace, tx: &mut Tx) {
         crate::home::open_project(s, tx);
         return;
     }
+    let l = live(s);
+    let launcher = crate::palette::destinations::shown(l).then(|| {
+        (
+            l.panels.palette_id(),
+            l.panels.launch_provider,
+            l.app.selected,
+        )
+    });
     tx.open_folder(
         FileDialogOptions {
             title: "Open a project".into(),
             ..Default::default()
         },
-        |s: &mut Workspace, result, _| match result {
+        move |s: &mut Workspace, result, _| match result {
             Ok(Some(path)) => {
                 let l = live_mut(s);
-                l.panels.screen = crate::panels::Screen::Conversation;
-                if l.panels.overlay() == Some(crate::panels::Screen::Launcher) {
-                    l.app.launch_project(
-                        path.to_string_lossy().into_owned(),
-                        l.panels.launch_provider,
-                    );
+                if let Some((id, provider, selected)) = launcher {
+                    if l.panels.palette_id() != id || l.app.selected != selected {
+                        return;
+                    }
+                    l.panels.set_overlay(None);
+                    l.app
+                        .launch_project(path.to_string_lossy().into_owned(), provider);
                 } else {
                     l.app.open_project(path.to_string_lossy().into_owned());
                 }
+                l.panels.screen = crate::panels::Screen::Conversation;
             }
             Ok(None) => {}
             Err(error) => live_mut(s).app.error = Some(error.to_string()),

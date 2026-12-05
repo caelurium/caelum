@@ -4,7 +4,6 @@ use rune_kit::{Dialog, Kit};
 use crate::Workspace;
 use crate::live::{live, live_mut};
 
-use super::launcher::launcher;
 use super::{Panels, Screen};
 
 pub(super) enum Overlay {
@@ -51,7 +50,6 @@ standard_overlays!(
     RestoreCheckpoint,
     CreateVm,
     Fork,
-    Launcher,
     RemotePicker,
     Runner,
     Session,
@@ -187,7 +185,12 @@ impl Panels {
     }
 
     pub(crate) fn open_palette(&mut self, state: crate::palette::State) {
+        self.palette_generation += 1;
         self.overlay = Some(Overlay::Palette(Box::new(state)));
+    }
+
+    pub(crate) fn palette_id(&self) -> Option<u64> {
+        self.palette().map(|_| self.palette_generation)
     }
 
     pub(crate) fn palette(&self) -> Option<&crate::palette::State> {
@@ -347,8 +350,15 @@ pub(super) fn body<'a>(
                 crate::composer::preview_view(preview, s, k),
             )
         }
-        Screen::Launcher if crate::home::is_home(s) => ("Choose a destination", "", launcher(s, k)),
-        Screen::Launcher => ("New session", "", launcher(s, k)),
+        Screen::Palette if crate::palette::destinations::shown(live(s)) => (
+            if crate::home::is_home(s) {
+                "Choose a destination"
+            } else {
+                "New session"
+            },
+            "",
+            crate::palette::view(s, k),
+        ),
         Screen::Palette => ("Command palette", "", crate::palette::view(s, k)),
         _ => return None,
     })
@@ -386,7 +396,11 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     };
     let width = if matches!(
         screen,
-        Screen::Settings | Screen::RestoreCheckpoint | Screen::CreateVm | Screen::RemotePicker
+        Screen::Settings
+            | Screen::RestoreCheckpoint
+            | Screen::CreateVm
+            | Screen::RemotePicker
+            | Screen::Palette
     ) {
         shell.map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
     } else {
@@ -411,7 +425,6 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
 
 fn fixed_dialog_size(s: &Workspace, screen: Screen) -> (f32, f32) {
     match screen {
-        Screen::Launcher => (560.0, 380.0),
         Screen::Palette => (580.0, 440.0),
         Screen::Worktrees => (560.0, crate::checkouts::manager_height(s)),
         Screen::RemoveVm => (
