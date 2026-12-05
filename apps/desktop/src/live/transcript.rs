@@ -288,8 +288,8 @@ pub(super) fn timeline_row(
         return content;
     };
     let start = entries.start;
-    if let Some(row) = session.conversation.entries.get(entries)
-        && let Some(entry) = row.first()
+    if let Some(group) = session.conversation.entries.get(entries)
+        && let Some(entry) = group.first()
     {
         let row_id = session.transcript_id(entry);
         let source = session.previous_scope(entry).unwrap_or(&session.scope);
@@ -526,7 +526,7 @@ pub(super) fn timeline_row(
                 }
             }
             EntryKind::Tool | EntryKind::Reasoning => {
-                item = item.child(crate::activity::tool(s, k, reduced, index, row, prefix));
+                item = item.child(crate::activity::tool(s, k, reduced, index, group, prefix));
             }
             EntryKind::Compaction => {
                 item = item.child(crate::activity::compaction(
