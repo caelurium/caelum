@@ -387,7 +387,7 @@ fn stats(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         return col();
     };
     let checkout = l.app.services.checkouts.get(owner);
-    let mut track = ui::segmented_track(k);
+    let mut track = ui::segmented_track();
     for (name, days) in [
         ("All history", None),
         ("7 days", Some(7)),
@@ -481,7 +481,7 @@ fn stats(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             )
             .build(k, layers),
     );
-    let mut providers = ui::segmented_track(k);
+    let mut providers = ui::segmented_track();
     for choice in [
         None,
         Some(StatsProvider::Codex),

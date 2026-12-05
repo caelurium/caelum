@@ -29,58 +29,30 @@ const STAR_FILLED: Icon = Icon {
     body: r#"<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z" fill="currentColor"/>"#,
 };
 
-fn chip(label: &str, selected: bool, glyph: Option<&'static Icon>, k: &Kit) -> El {
-    k.interactive(
-        row()
-            .h(26.0)
-            .px(7.0)
-            .gap(5.0)
-            .center_y()
-            .radius(6.0)
-            .fill(if selected {
-                k.c.hover
-            } else {
-                Color::TRANSPARENT
-            })
-            .children(glyph.map(|glyph| icon(glyph, 14.0).color(k.c.text_muted).a11y_hidden()))
-            .child(text(label).font(k.ty.small).color(if selected {
-                k.c.text_base
-            } else {
-                k.c.text_muted
-            })),
-    )
-    .role("button")
-    .label(label)
-    .a11y_value(if selected { "Selected" } else { "" })
-    .focusable(true)
-    .focus_ring(1.5, 0.0, k.c.border_focus)
-}
-
 fn filters(s: &Workspace, items: &[Model], k: &Kit) -> El {
     let active = &live(s).models.filter;
     let mut connections = BTreeMap::<&str, &str>::new();
     for m in items.iter().filter(|m| !m.id.is_empty() && m.available) {
         connections.insert(&m.connection_id, &m.connection);
     }
-    let mut rail = row()
-        .gap(2.0)
-        .center_y()
+    let mut rail = ui::segmented_track()
+        .py(0.0)
+        .label("Filter models")
         .child(
-            chip("All", *active == Filter::All, None, k)
+            ui::inline_choice("All", *active == Filter::All, k.ty.small, k)
                 .key("model-filter-all")
                 .on_press_tx(|s: &mut Workspace, tx| filter(s, Filter::All, tx)),
         )
         .child(
-            chip("Favourites", *active == Filter::Favorites, Some(&STAR), k)
+            ui::inline_choice("Favourites", *active == Filter::Favorites, k.ty.small, k)
                 .key("model-filter-favorites")
                 .on_press_tx(|s: &mut Workspace, tx| filter(s, Filter::Favorites, tx)),
         );
     for (id, name) in connections.iter().filter(|_| connections.len() > 1) {
         let selected = *active == Filter::Connection((*id).into());
-        let glyph = brand::Brand::provider(id).map(brand::Brand::glyph);
         let target = (*id).to_owned();
         rail = rail.child(
-            chip(name, selected, glyph, k)
+            ui::inline_choice(name, selected, k.ty.small, k)
                 .key(format!("model-filter-connection-{id}"))
                 .help(format!("Models available through {name}"))
                 .on_press_tx(move |s: &mut Workspace, tx| {
@@ -108,8 +80,7 @@ fn tabs(s: &Workspace, owner: &Owner, source: &Source, k: &Kit) -> El {
         let selected = &tab == source;
         let enabled = owner.can_browse(l, &tab);
         rail = rail.child(
-            chip(tab.name(), selected, Some(super::pill::glyph(&tab)), k)
-                .role("tab")
+            ui::inline_choice(tab.name(), selected, k.ty.small, k)
                 .key(format!("model-tab-{}", tab.id()))
                 .disabled(!enabled)
                 .focusable(enabled)

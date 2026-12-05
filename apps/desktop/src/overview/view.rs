@@ -236,7 +236,7 @@ fn tab_bar(
             |s, _| live_mut(s).overview.cursor = None,
         )
         .on_input_key(on_key);
-    let mut tabs = ui::segmented_track(k).role("tablist").label("Overview");
+    let mut tabs = ui::segmented_track().label("Overview");
     for (tab, key, title, count) in [
         (
             Tab::Sessions,
