@@ -13,7 +13,7 @@ use std::{cell::Cell, rc::Rc};
 #[derive(Default)]
 pub(super) struct Editors {
     template_error: Option<String>,
-    before_command: String,
+    before_command: TextEdit,
     draft: TextEdit,
     recovery: TextEdit,
     pub(super) reading: Rc<Cell<ScrollPos>>,
@@ -90,7 +90,7 @@ pub(super) fn sync_editor(l: &mut Live) {
     if editors.draft.text != c.thread.draft {
         editors.draft.replace_text(&c.thread.draft);
         if !c.thread.draft.starts_with('/') {
-            editors.before_command.clone_from(&c.thread.draft);
+            editors.before_command.clone_from(&editors.draft);
         }
     }
 }
@@ -101,7 +101,7 @@ fn changed(s: &mut Workspace, owner: &str) {
     if let Some(e) = l.remote.editors.get_mut(owner) {
         e.template_error = None;
         if !e.draft.text.starts_with('/') {
-            e.before_command.clone_from(&e.draft.text);
+            e.before_command.clone_from(&e.draft);
         }
     }
     if let Some(id) = &l.app.remote.saved.selected
@@ -130,7 +130,7 @@ pub(crate) fn send(s: &mut Workspace, tx: &mut Tx, owner: &str) {
     }
     if l.remote.editors.get(owner).unwrap().draft.text.trim() == "/stats" {
         let editors = l.remote.editors.get_mut(owner).unwrap();
-        editors.draft.replace_text(&editors.before_command);
+        editors.draft.clone_from(&editors.before_command);
         editors.template_error = None;
         l.app
             .remote
@@ -140,7 +140,7 @@ pub(crate) fn send(s: &mut Workspace, tx: &mut Tx, owner: &str) {
             .unwrap()
             .thread
             .draft
-            .clone_from(&editors.before_command);
+            .clone_from(&editors.draft.text);
         crate::commands::open_stats(s);
         return;
     }

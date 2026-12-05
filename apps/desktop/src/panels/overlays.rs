@@ -385,9 +385,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         .pb(padding)
         .child(body);
     let shell = rune::memo::window_layout("shell");
-    let (width, frame) = if screen == Screen::Settings {
-        (740.0, frame.shrink())
-    } else if screen == Screen::RestoreCheckpoint {
+    let (width, frame) = if screen == Screen::RestoreCheckpoint {
         (520.0, frame.shrink())
     } else {
         let (width, height) = fixed_dialog_size(s, screen);
@@ -396,11 +394,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     };
     let width = if matches!(
         screen,
-        Screen::Settings
-            | Screen::RestoreCheckpoint
-            | Screen::CreateVm
-            | Screen::RemotePicker
-            | Screen::Palette
+        Screen::RestoreCheckpoint | Screen::CreateVm | Screen::RemotePicker | Screen::Palette
     ) {
         shell.map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
     } else {

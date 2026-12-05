@@ -43,9 +43,7 @@ pub(super) fn dispatch(
     };
     if accepted {
         let l = live_mut(s);
-        let draft = l.commands.previous_drafts[index].clone();
-        l.drafts[index].replace_text(&draft);
-        l.app.sessions[index].draft = draft;
+        super::restore_draft(l, index);
     }
     true
 }
