@@ -214,7 +214,8 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
             },
         )
     };
-    let mut metrics = ui::card(k)
+    let mut metrics = col()
+        .w_full()
         .gap(6.0)
         .child(info("Auto-stop", ttl, k))
         .child(info(
@@ -250,9 +251,16 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
     } else if sample.is_none() && matches!(c.phase, Phase::Ready { .. }) {
         box_ = box_.child(super::loading("Reading machine stats…", k));
     }
-    let a = id.to_owned();
-    let b = a.clone();
-    let owner = a.clone();
+    let route = live(s).panels.route_id();
+    let target = id.to_owned();
+    let key = machine.key.clone();
+    let owner = move |s: &Workspace| {
+        let l = live(s);
+        (l.panels.route_id() == route
+            && super::popup::owner(l) == Some(&target)
+            && l.app.remote.saved.checkouts.get(&target)?.machine()?.key == key)
+            .then(|| target.clone())
+    };
     if !resume {
         let editable = live(s).app.can_set_vm_lifetime(id);
         let mut choices = ui::segmented_track()
@@ -267,9 +275,11 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                 .checked(active)
                 .key(format!("set-vm-lifetime-{}", time.label()));
             choices = choices.child(if editable {
-                let owner = id.to_owned();
+                let owner = owner.clone();
                 segment.on_press(move |s: &mut Workspace| {
-                    live_mut(s).app.set_vm_lifetime(&owner, time)
+                    if let Some(id) = owner(s) {
+                        live_mut(s).app.set_vm_lifetime(&id, time);
+                    }
                 })
             } else {
                 segment.disabled(true).opacity(0.5)
@@ -313,9 +323,14 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                     "Pin stats"
                 })
                 .variant(ButtonVariant::GhostMuted)
-                .on_press(move |s: &mut Workspace| {
-                    if let Some(c) = live_mut(s).app.remote.saved.checkouts.get_mut(&owner) {
-                        c.pinned_stats = !c.pinned_stats;
+                .on_press({
+                    let owner = owner.clone();
+                    move |s: &mut Workspace| {
+                        if let Some(id) = owner(s)
+                            && let Some(c) = live_mut(s).app.remote.saved.checkouts.get_mut(&id)
+                        {
+                            c.pinned_stats = !c.pinned_stats;
+                        }
                     }
                 })
                 .build(k)
@@ -326,7 +341,7 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                 ui::Button::new("Changes")
                     .variant(ButtonVariant::GhostMuted)
                     .on_press(|s: &mut Workspace| {
-                        live_mut(s).panels.set_overlay(None);
+                        live_mut(s).panels.clear_routes();
                         super::open_changes(s);
                     })
                     .build(k)
@@ -335,10 +350,14 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                 ui::Button::new("Refresh")
                     .icon(&ui::REFRESH)
                     .variant(ButtonVariant::GhostMuted)
-                    .on_press(move |s: &mut Workspace| {
-                        let l = live_mut(s);
-                        l.app.remote.monitor = Monitor::Off;
-                        l.app.refresh_remote(&a);
+                    .on_press({
+                        let owner = owner.clone();
+                        move |s: &mut Workspace| {
+                            let Some(id) = owner(s) else { return };
+                            let l = live_mut(s);
+                            l.app.remote.monitor = Monitor::Off;
+                            l.app.refresh_remote(&id);
+                        }
                     })
                     .build(k),
             )
@@ -349,7 +368,11 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                     } else {
                         ButtonVariant::Outline
                     })
-                    .on_press(move |s: &mut Workspace| live_mut(s).app.power_remote(&b, resume))
+                    .on_press(move |s: &mut Workspace| {
+                        if let Some(id) = owner(s) {
+                            live_mut(s).app.power_remote(&id, resume);
+                        }
+                    })
                     .build(k),
             ),
     )

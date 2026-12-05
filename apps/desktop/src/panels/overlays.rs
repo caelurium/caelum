@@ -232,7 +232,8 @@ pub(super) fn dismiss(l: &mut crate::live::Live, overlay: Option<Screen>) {
         Some(Screen::Shells) => l.shell_panel = None,
         Some(Screen::Fork) => l.app.cancel_rewind_confirmation(),
         Some(Screen::Timeline) => l.app.dismiss_fork(),
-        Some(Screen::VmHandoff | Screen::VmStats) => crate::remote::close_popup(l),
+        Some(Screen::VmHandoff) => l.app.dismiss_vm_handoff(),
+        Some(Screen::VmStats) => crate::remote::close_popup(l),
         _ => {}
     }
 }
@@ -245,6 +246,7 @@ pub(super) fn body<'a>(
 ) -> Option<(&'a str, &'a str, El)> {
     let screen = payload.screen();
     Some(match screen {
+        Screen::VmStats => ("Machine stats", "", crate::remote::machine(s, k)),
         Screen::Settings => ("Settings", "", crate::settings::view(s, k, menus)),
         Screen::CreateVm => ("Create VM", "", crate::remote::create_view(s, k)),
         Screen::RemotePicker => ("Open on remote machine", "", crate::remote::picker(s, k)),
@@ -369,7 +371,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         return;
     };
     let screen = payload.screen();
-    if matches!(screen, Screen::VmHandoff | Screen::VmStats) {
+    if screen == Screen::VmHandoff {
         crate::remote::popup(s, k, layers, close);
         return;
     }

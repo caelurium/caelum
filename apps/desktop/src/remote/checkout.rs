@@ -45,6 +45,7 @@ pub(crate) fn launch_source_for<'a>(l: &'a Live, project: &'a str) -> &'a str {
 }
 
 pub(crate) fn enter(s: &mut Workspace) {
+    live_mut(s).panels.clear_routes();
     dismiss_wait(live_mut(s));
     if live(s).app.selected.is_some() && super::native::selected(live(s)).is_some() {
         let l = live_mut(s);
@@ -82,6 +83,7 @@ pub(crate) fn open_session_row(s: &mut Workspace, link: &VmLink) {
 
 fn show(s: &mut Workspace, focus_draft: bool) {
     let l = live_mut(s);
+    l.panels.clear_routes();
     l.panels.set_overlay(None);
     l.panels.screen = Screen::Remote;
     l.session_menu = None;

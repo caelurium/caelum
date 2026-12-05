@@ -43,10 +43,10 @@ fn stats_close_clears_the_monitor_and_lifetime_segments_respect_pending_jobs() {
     let mut rt = design_runtime("", (800., 620.));
     rt.update(|s, _| crate::remote::scene(s, "remote-machine"));
     advance(&mut rt, 0.2);
-    let close = element(&rt, "vm-popover-close");
+    let close = element(&rt, "workspace-back");
     assert_eq!(
         (close.role, close.label.as_deref()),
-        ("button", Some("Close"))
+        ("button", Some("Back"))
     );
     assert!(close.focusable);
     let id = "checkout-example";
@@ -59,7 +59,7 @@ fn stats_close_clears_the_monitor_and_lifetime_segments_respect_pending_jobs() {
     let selected = element(&rt, "set-vm-lifetime-2 h");
     assert_eq!(selected.role, "radio");
     assert!(selected.item_selected && !selected.focusable);
-    click(&mut rt, "vm-popover-close");
+    click(&mut rt, "workspace-back");
     assert!(live(&rt.state).panels.overlay().is_none());
     assert!(matches!(live(&rt.state).app.remote.monitor, Monitor::Off));
     assert!(element(&rt, "remote-draft-checkout-example").focused);

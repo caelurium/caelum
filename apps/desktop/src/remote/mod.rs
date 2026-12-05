@@ -31,6 +31,7 @@ pub(crate) use picker::{open, picker};
 pub(crate) use popup::Inspection;
 pub(crate) use popup::clear as close_popup;
 pub(crate) use popup::inspect_remote as inspect_machine;
+pub(crate) use popup::machine;
 pub(crate) use popup::view as popup;
 pub(crate) use scene::scene;
 pub(crate) use sidebar::{finish_removals, removal, request_removal, section as sidebar};

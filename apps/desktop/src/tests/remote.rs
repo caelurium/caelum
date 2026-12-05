@@ -292,12 +292,32 @@ fn remote_composer_and_workspace_menu_target_the_vm_when_the_local_checkout_was_
     click(&mut rt, "composer-target");
     click(&mut rt, "target-machine-stats");
     assert_eq!(
-        element(&rt, "vm-popover").label.as_deref(),
+        element(&rt, "workspace-route").label.as_deref(),
         Some("Machine stats")
     );
     assert!(rt.elements().iter().any(|e| {
         e.path.contains("remote-machine-details") && e.text.as_deref() == Some("dev-01")
     }));
+    assert!(rt.find("remote-pin-stats").is_some());
+    assert!(crate::live::live(&rt.state).panels.modal().is_none());
+    key(
+        &mut rt,
+        Key::Command(','),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    advance(&mut rt, 0.2);
+    assert!(rt.find("settings-navigation").is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(rt.find("remote-pin-stats").is_some());
+    fill(
+        &mut rt,
+        "remote-draft-checkout-example",
+        "Typing beside machine stats",
+    );
     assert!(rt.find("remote-pin-stats").is_some());
     key(&mut rt, Key::Escape, Mods::default());
     fill(
