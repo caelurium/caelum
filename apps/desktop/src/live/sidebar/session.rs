@@ -105,6 +105,8 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
         .label(status)
         .help(status)
         .color(ink)
+    } else if session.archived() && l.commands.sessions.is_some() {
+        text("Archived").color(k.c.text_muted)
     } else {
         text(&branch).color(k.c.text_muted)
     };

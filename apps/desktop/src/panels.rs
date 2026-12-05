@@ -84,10 +84,8 @@ pub enum Screen {
     RemoveVm,
     VmHandoff,
     VmStats,
-    VmThreads,
     Settings,
     Session,
-    Sessions,
     Fork,
     Rename,
     Timeline,
@@ -610,7 +608,6 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         Screen::Settings
         | Screen::Worktrees
         | Screen::Session
-        | Screen::Sessions
         | Screen::Fork
         | Screen::Rename
         | Screen::Timeline => live.panels.set_overlay(Some(screen)),

@@ -3,7 +3,7 @@ mod checkpoints;
 mod controls;
 mod dispatch;
 mod fork;
-mod sessions;
+pub(crate) mod sessions;
 mod timeline;
 mod usage;
 pub(crate) use crate::overview::statistics::open as open_stats;
@@ -17,8 +17,6 @@ pub(crate) use controls::{export, history, rename};
 pub use dispatch::dispatch;
 pub use fork::fork_key;
 pub(crate) use fork::header as history_header;
-use sessions::sessions;
-pub use sessions::sessions_key;
 pub(crate) use timeline::open as open_timeline;
 use timeline::timeline;
 pub use timeline::timeline_key;
@@ -51,8 +49,7 @@ pub struct State {
     pub timeline_selected: Option<String>,
     pub timeline_current: Option<String>,
     pub timeline_bookmarked_only: bool,
-    pub sessions_search: TextEdit,
-    pub sessions_selected: Option<String>,
+    pub sessions: Option<sessions::Filter>,
     pub side_owner: Option<usize>,
     pub side_editor: TextEdit,
     pub previous_drafts: Vec<String>,
@@ -75,8 +72,7 @@ impl Default for State {
             timeline_selected: None,
             timeline_current: None,
             timeline_bookmarked_only: false,
-            sessions_search: TextEdit::new(""),
-            sessions_selected: None,
+            sessions: None,
             side_owner: None,
             side_editor: TextEdit::new(""),
             previous_drafts: Vec::new(),
@@ -288,7 +284,6 @@ pub fn view(s: &Workspace, k: &Kit, screen: Screen, layers: &mut Vec<El>) -> El 
         Screen::Rename => controls::rename_view(s, k),
         Screen::Fork => fork::view(s, k),
         Screen::Timeline => timeline(s, k, index),
-        Screen::Sessions => sessions(s, k, index),
         _ => col(),
     }
 }

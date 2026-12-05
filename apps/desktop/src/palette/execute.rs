@@ -78,15 +78,8 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
         }
         Action::Stats => crate::commands::open_stats(s),
         Action::ProviderSessions => {
-            if let Some(index) = live(s).app.selected {
-                let l = live_mut(s);
-                let scope = l.app.sessions[index].scope.clone();
-                l.commands.owner = Some(index);
-                l.commands.sessions_search.clear();
-                l.commands.sessions_selected = None;
-                l.commands.sessions_search.focused = true;
-                l.panels.set_overlay(Some(Screen::Sessions));
-                l.app.discover_sessions(scope);
+            if let Some(index) = crate::split::composer_target(live(s)).or(live(s).app.selected) {
+                crate::commands::sessions::open_history(s, index, tx);
             }
         }
         Action::Fork => {

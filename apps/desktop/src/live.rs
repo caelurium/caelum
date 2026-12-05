@@ -25,6 +25,7 @@ pub use menus::new_general_session;
 pub use menus::overlays;
 pub(crate) use reading::Bookmark;
 pub use runtime::setup;
+pub(crate) use sidebar::SESSION_ROW_HEIGHT;
 pub use sidebar::on_key as sidebar_key;
 pub(crate) use sidebar::select as select_session;
 pub use sidebar::sidebar;
