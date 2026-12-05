@@ -188,6 +188,10 @@ pub(crate) const SCENES: &[Scene] = &[
     ("overview-stale", |s| scene(s, "overview-stale")),
     ("overview-cached", |s| scene(s, "overview-cached")),
     ("worktrees", |s| scene(s, "worktrees")),
+    ("vercel-worktrees", |s| scene(s, "vercel-worktrees")),
+    ("vercel-worktrees-empty", |s| {
+        scene(s, "vercel-worktrees-empty")
+    }),
     ("sidebar-worktrees", |s| scene(s, "sidebar-worktrees")),
     ("sidebar-worktrees-many", |s| {
         scene(s, "sidebar-worktrees-many")

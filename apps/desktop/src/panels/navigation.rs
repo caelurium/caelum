@@ -310,7 +310,7 @@ impl Panels {
     }
 }
 
-pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
+pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>, rule: rune::Color) -> El {
     let l = live(s);
     let Some(route) = l.panels.route().filter(|_| !l.panels.stale_page(l)) else {
         return col();
@@ -336,8 +336,10 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .on_press_tx(close)
             .build(k)
     }
-    .key("workspace-back");
+    .key("workspace-back")
+    .self_center();
     let heading = text(title)
+        .key("workspace-route-title")
         .font(k.ty.ui_medium)
         .color(k.c.text_base)
         .truncate()
@@ -351,12 +353,12 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .h_full()
         .min_w(0.)
         .min_h(0.)
-        .fill(k.c.layer_01)
+        .fill(if page { k.c.page } else { k.c.layer_01 })
         .child(if page {
             header.child(button).child(heading)
         } else {
             header.child(heading).child(button)
         })
-        .child(ui::divider(k))
+        .child(ui::divider(k).key("workspace-route-rule").fill(rule))
         .child(col().w_full().grow(1.).min_h(0.).padding(12.).child(body))
 }
