@@ -146,6 +146,7 @@ fn transcript_diagram_can_show_source_copy_either_form_and_zoom() {
         1,
         "appending prose must not hide a settled diagram"
     );
+    advance(&mut rt, 0.5);
     let card = rt
         .elements()
         .into_iter()
