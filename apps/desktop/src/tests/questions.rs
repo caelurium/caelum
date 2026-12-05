@@ -32,6 +32,36 @@ fn replies(rt: &mut Runtime<Workspace>) -> Vec<(u64, Command)> {
 }
 
 #[test]
+fn keyboard_answers_go_to_the_question_shown_in_the_secondary_composer() {
+    let mut rt = live_runtime_size((1440., 960.));
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        l.app.sessions[0].remote_id = Some("primary".into());
+        l.app.sessions[1].remote_id = Some("secondary".into());
+        crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical);
+    });
+    questions(
+        &mut rt,
+        vec![
+            prompt("codex", "primary", "first"),
+            prompt("opencode", "secondary", "second"),
+        ],
+    );
+    fill(&mut rt, "question-input-second-answer", "Secondary answer");
+    key(
+        &mut rt,
+        Key::Enter,
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        matches!(replies(&mut rt).as_slice(), [(_, Command::Answer(p, Some(answer)))] if p.session_id == "secondary" && answer["answer"] == "Secondary answer")
+    );
+}
+
+#[test]
 fn question_dock_restores_the_exact_draft_after_a_failed_answer_and_retry() {
     let mut rt = live_runtime();
     let original = "Keep café ☁️ and its selection.\n".repeat(60);
