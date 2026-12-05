@@ -255,7 +255,7 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
     let owner = a.clone();
     if !resume {
         let editable = live(s).app.can_set_vm_lifetime(id);
-        let mut choices = ui::segmented_track(k)
+        let mut choices = ui::segmented_track()
             .self_start()
             .flex_wrap()
             .role("radiogroup")

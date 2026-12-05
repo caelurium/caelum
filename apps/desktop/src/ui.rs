@@ -243,84 +243,47 @@ pub fn choice(title: &str, detail: &str, selected: bool, k: &Kit) -> El {
 }
 
 pub fn tab(title: &str, selected: bool, k: &Kit) -> El {
-    k.interactive(
-        row()
-            .h(30.0)
-            .px(10.0)
-            .center_y()
-            .radius(4.0)
-            .fill(if selected {
-                k.c.hover
-            } else {
-                rune::Color::TRANSPARENT
-            })
-            .child(text(title).font(k.ty.ui_medium).color(if selected {
-                k.c.text_accent
-            } else {
-                k.c.text_muted
-            }))
-            .children(selected.then(|| {
-                rune::el().h(2.0).radius(1.0).fill(k.c.text_accent).pin(
-                    Some(8.0),
-                    None,
-                    Some(8.0),
-                    Some(0.0),
-                )
-            })),
-    )
-    .role("tab")
-    .label(title)
-    .focusable(true)
-    .focus_selected(selected)
-    .focus_ring(1.5, 0.0, k.c.border_focus)
+    segment(title, selected, k).h(30.0)
 }
 
-pub fn segmented_track(k: &Kit) -> El {
-    row()
-        .gap(2.0)
-        .padding(3.0)
-        .radius(8.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
-        .center_y()
+pub fn segmented_track() -> El {
+    row().gap(2.0).py(3.0).center_y().role("tablist")
 }
 
 pub fn segment(title: &str, selected: bool, k: &Kit) -> El {
-    k.interactive(
-        row()
-            .h(26.0)
-            .px(10.0)
-            .center()
-            .radius(6.0)
-            .fill(if selected {
-                k.c.layer_02
-            } else {
-                rune::Color::TRANSPARENT
-            })
-            .border(
-                1.0,
-                if selected {
-                    k.c.border_base
+    inline_choice(title, selected, k.ty.ui, k)
+}
+
+pub fn inline_choice(title: &str, selected: bool, font: TextStyle, k: &Kit) -> El {
+    let bold = TextStyle {
+        weight: 700.0,
+        ..font
+    };
+    // Reserve the selected width so switching choices never shifts the next hit target.
+    let width = rune::text::measure(title, &[], bold, None).0.ceil();
+    row()
+        .h(26.0)
+        .px(6.0)
+        .center()
+        .hover_group()
+        .child(
+            text(title)
+                .w(width)
+                .shrink()
+                .font(if selected { bold } else { font })
+                .color(if selected {
+                    k.c.text_base
                 } else {
-                    rune::Color::TRANSPARENT
-                },
-            )
-            .child(
-                text(title)
-                    .font(if selected { k.ty.ui_medium } else { k.ty.ui })
-                    .color(if selected {
-                        k.c.text_base
-                    } else {
-                        k.c.text_muted
-                    })
-                    .truncate(),
-            ),
-    )
-    .role("tab")
-    .label(title)
-    .focusable(true)
-    .focus_selected(selected)
-    .focus_ring(1.5, 0.0, k.c.border_focus)
+                    k.c.text_muted
+                })
+                .group_color(k.c.text_base)
+                .truncate(),
+        )
+        .role("tab")
+        .label(title)
+        .focusable(true)
+        .focus_selected(selected)
+        .focus_ring(1.5, 0.0, k.c.border_focus)
 }
 
 pub fn highlighted_tab(title: &str, selected: bool, k: &Kit) -> El {

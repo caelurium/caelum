@@ -63,8 +63,7 @@ pub(super) fn files(s: &Workspace, k: &Kit) -> El {
     );
     browser = browser.child(
         row().w_full().center_y().child(
-            ui::segmented_track(k)
-                .role("tablist")
+            ui::segmented_track()
                 .label("Search mode")
                 .child(
                     ui::segment("Paths", !live.panels.content_search, k)

@@ -27,7 +27,7 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit) -> El {
         .w_full()
         .gap(8.0)
         .child(crate::settings::heading("Appearance", "", k));
-    let mut themes = ui::segmented_track(k);
+    let mut themes = ui::segmented_track();
     for (mode, name) in [("system", "System"), ("dark", "Dark"), ("light", "Light")] {
         themes = themes.child(
             ui::segment(name, preferences.theme == mode, k)
@@ -106,7 +106,7 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit) -> El {
         accents,
         k,
     ));
-    let mut scopes = ui::segmented_track(k);
+    let mut scopes = ui::segmented_track();
     for (scope, key, label) in [
         (
             caelum_core::application::SessionScope::AllProjects,

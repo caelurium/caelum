@@ -312,7 +312,7 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
     };
 
     let mut toolbar = row().w_full().center_y().gap(8.0);
-    let mut filters = ui::segmented_track(k);
+    let mut filters = ui::segmented_track();
     let tabs: &[(Filter, String, &str)] = &[
         (
             Filter::All,

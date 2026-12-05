@@ -37,9 +37,8 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
         &live(s).panels.change_diff
     })
     .mode();
-    let mode_toggle = ui::segmented_track(k)
+    let mode_toggle = ui::segmented_track()
         .self_start()
-        .role("tablist")
         .label("Diff layout")
         .child(
             ui::segment("Unified", mode == DiffMode::Unified, k)
