@@ -237,6 +237,53 @@ fn sidebar_worktrees_switch_exact_checkouts_and_keep_background_work() {
 }
 
 #[test]
+fn expanding_worktrees_reveals_cached_rows_at_full_opacity_on_the_first_frame() {
+    let mut rt = design_runtime("sidebar-worktrees", (800.0, 620.0));
+    let root = "/projects/caelum";
+    let toggle = crate::code_view::source_key(root, "worktrees-toggle");
+    let row_key = crate::code_view::source_key("/projects/caelum-native", "checkout");
+    rt.update(|s, tx| {
+        s.live
+            .as_mut()
+            .unwrap()
+            .app
+            .preferences
+            .worktree_expanded
+            .insert(root.into(), false);
+        tx.instant();
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find(&row_key).is_none());
+
+    let (x, y) = rt.find(&toggle).expect("worktrees toggle");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+
+    let row = element(&rt, &row_key);
+    assert!(
+        row.opacity >= 0.99,
+        "cached row mounted at {} opacity",
+        row.opacity
+    );
+    let label = rt
+        .elements()
+        .into_iter()
+        .find(|e| {
+            !e.exiting
+                && e.path.starts_with(&row.path)
+                && e.text.as_deref() == Some("caelum-native")
+        })
+        .expect("worktree row label");
+    assert!(
+        label.opacity >= 0.99,
+        "worktree label presented at {} opacity",
+        label.opacity
+    );
+}
+
+#[test]
 fn selecting_a_session_keeps_its_worktree_group_collapsed_by_default() {
     let mut rt = design_runtime("sidebar-worktrees-projects", (800.0, 620.0));
     let root = "/projects/caelum";

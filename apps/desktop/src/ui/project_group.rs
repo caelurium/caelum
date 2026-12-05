@@ -9,6 +9,7 @@ pub(crate) fn group(k: &Kit) -> El {
         .pl(16.0)
         .pr(6.0)
         .pb(6.0)
+        .instant_changes()
         .role("group")
         .child(
             rune::el()

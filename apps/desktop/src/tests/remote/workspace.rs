@@ -388,6 +388,56 @@ fn composer_tracks_the_exact_run_through_queue_tool_stream_stop_and_completion()
 }
 
 #[test]
+fn expanding_remote_vms_reveals_cached_rows_at_full_opacity_on_the_first_frame() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| crate::remote::scene(s, "remote-stopped"));
+    advance(&mut rt, 0.2);
+    let path = live(&rt.state).app.remote.saved.checkouts["checkout-example"]
+        .source
+        .project
+        .clone();
+    let toggle = crate::code_view::source_key(&path, "remote-toggle");
+    rt.update(|s, tx| {
+        s.live
+            .as_mut()
+            .unwrap()
+            .app
+            .remote
+            .saved
+            .expanded
+            .insert(path.clone(), false);
+        tx.instant();
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find("remote-checkout-checkout-example").is_none());
+
+    let (x, y) = rt.find(&toggle).expect("remote VMs toggle");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+
+    let row = element(&rt, "remote-checkout-checkout-example");
+    assert!(
+        row.opacity >= 0.99,
+        "cached remote row mounted at {} opacity",
+        row.opacity
+    );
+    let label = rt
+        .elements()
+        .into_iter()
+        .find(|e| {
+            !e.exiting && e.path.starts_with(&row.path) && e.text.as_deref() == Some("dev-01")
+        })
+        .expect("remote row label");
+    assert!(
+        label.opacity >= 0.99,
+        "remote label presented at {} opacity",
+        label.opacity
+    );
+}
+
+#[test]
 fn project_vm_group_owns_its_worktree_rows_and_removal_preserves_other_checkouts() {
     let mut rt = design_runtime("", (1024., 800.));
     let id = "checkout-example";
