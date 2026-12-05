@@ -29,8 +29,9 @@ fn growing_composer_leaves_transcript_space_and_all_controls_reachable() {
                         options: Default::default(),
                     })
                     .collect();
-                l.menu = Some(("queue", 0));
             });
+            advance(&mut rt, 0.2);
+            click(&mut rt, "toggle-queued-messages");
             advance(&mut rt, 0.4);
             let transcript = element(&rt, "live-transcript-0").rect;
             let composer = element(&rt, "message-composer").rect;
@@ -65,7 +66,7 @@ fn growing_composer_leaves_transcript_space_and_all_controls_reachable() {
             assert!(element(&rt, "composer-context-0").rect[3] <= 180.1);
             let grown = element(&rt, "composer-editor").rect[3];
 
-            key(&mut rt, Key::Escape, Mods::default());
+            click(&mut rt, "toggle-queued-messages");
             assert!(rt.find("queued-messages").is_none());
             click(&mut rt, "composer-editor");
             key(
@@ -84,7 +85,7 @@ fn growing_composer_leaves_transcript_space_and_all_controls_reachable() {
             );
             assert!(element(&rt, "composer-editor").rect[3] <= 56.1);
             if size.1 > 620.0 {
-                assert!(grown > 300.0);
+                assert!(grown > 220.0);
             }
         }
     }

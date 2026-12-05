@@ -111,6 +111,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("files-tabs", |s| scene(s, "files-tabs")),
     ("tools-collapsed", |s| scene(s, "tools-collapsed")),
     ("tool-running", |s| scene(s, "tool-running")),
+    ("turn-timing", timed_turn),
     ("tool-failure", |s| scene(s, "tool-failure")),
     ("tool-output-long", |s| scene(s, "tool-output-long")),
     ("vercel-tool-output-long", |s| {
@@ -630,4 +631,33 @@ pub(super) fn apply_usage(
             provider: Provider::OpenCode,
         });
     }
+}
+
+pub(super) fn timed_turn(s: &mut Workspace) {
+    use caelum_core::application::{Entry, EntryKind};
+    use serde_json::json;
+    scene(s, "composer-options");
+    let c = &mut s.live.as_mut().unwrap().app.sessions[0].conversation;
+    c.entries.clear();
+    c.entries.push(Entry::new(
+        "prompt".into(),
+        EntryKind::User,
+        "Run the workspace checks".into(),
+        true,
+    ));
+    let mut tool = Entry::new("tool".into(), EntryKind::Tool, String::new(), true);
+    tool.name = "cargo".into();
+    tool.input = "cargo test".into();
+    tool.started_at = Some(2_000);
+    tool.metadata = json!({"ended":12_000});
+    c.entries.push(tool);
+    let mut response = Entry::new(
+        "reply".into(),
+        EntryKind::Assistant,
+        "All checks passed.".into(),
+        true,
+    );
+    response.started_at = Some(12_000);
+    response.metadata = json!({"outputStartedAt":1_000,"outputDurationMs":14_000,"ended":15_000});
+    c.entries.push(response);
 }

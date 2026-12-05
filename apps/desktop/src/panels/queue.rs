@@ -1,5 +1,5 @@
-use rune::{El, ScrollSpec, TextEdit, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, Placement, ScrollBar, glyphs};
+use rune::{El, Key, TextEdit, col, icon, row, text};
+use rune_kit::{ButtonVariant, Kit, glyphs};
 
 use crate::live::{live, live_mut};
 use crate::ui::Button;
@@ -7,9 +7,13 @@ use crate::{Workspace, quiet_button, ui};
 
 use super::label;
 
-const QUEUE_MENU: &str = "queue";
-
 pub fn poll_auto_resume(live: &mut crate::live::Live, now: u64, tx: &mut rune::Tx) -> bool {
+    live.panels.expanded_queues.retain(|&index| {
+        live.app
+            .sessions
+            .get(index)
+            .is_some_and(|s| !s.queue.is_empty() || !s.inbox.items.is_empty())
+    });
     let mut changed = false;
     let poll = live.app.poll_auto_resume(now);
     if poll.resumed > 0 {
@@ -18,9 +22,7 @@ pub fn poll_auto_resume(live: &mut crate::live::Live, now: u64, tx: &mut rune::T
     }
     if let Some(deadline_ms) = poll.next_deadline_ms {
         let remaining = deadline_ms.saturating_sub(now);
-        let visible_waiting = live
-            .app
-            .selected
+        let visible_waiting = crate::split::composer_target(live)
             .and_then(|i| live.app.sessions.get(i))
             .is_some_and(|s| s.auto_resume.waiting().is_some())
             && live.panels.screen == crate::panels::Screen::Conversation;
@@ -76,7 +78,7 @@ pub fn queue_summary(s: &Workspace, k: &Kit, index: usize) -> El {
         };
         format!("{count} queued{status}")
     };
-    let open = l.menu == Some((QUEUE_MENU, index));
+    let open = l.panels.expanded_queues.contains(&index);
     let (fill, border, fg, icon_fg) = if failed {
         (
             k.alpha(k.c.danger.fg, 0.12),
@@ -132,37 +134,35 @@ pub fn queue_summary(s: &Workspace, k: &Kit, index: usize) -> El {
     .focusable(true)
     .focus_ring(1.5, 0.0, k.c.border_focus)
     .on_press(move |s: &mut Workspace| {
-        let l = live_mut(s);
-        let next = Some((QUEUE_MENU, index));
-        l.menu = if l.menu == next { None } else { next };
+        let expanded = &mut live_mut(s).panels.expanded_queues;
+        if !expanded.remove(&index) {
+            expanded.insert(index);
+        }
+    })
+    .on_key(move |s: &mut Workspace, ev, _| {
+        ev.key == Key::Escape && live_mut(s).panels.expanded_queues.remove(&index)
     })
 }
 
-pub fn queue_popover(s: &Workspace, k: &Kit, index: usize, layers: &mut Vec<El>) {
+pub fn queue_details(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
     let l = live(s);
-    if l.menu != Some((QUEUE_MENU, index)) {
-        return;
-    }
     let session = &l.app.sessions[index];
-    if session.queue.is_empty() && session.inbox.items.is_empty() {
-        return;
-    }
-    let width = rune::memo::window_layout("message-composer")
-        .map_or(420.0, |r| (r[2] - 16.0).clamp(280.0, 460.0));
-    ui::popup(
-        "queued-messages",
-        "toggle-queued-messages",
-        queued_messages(s, k, index).w(width),
-        Placement::TopEnd,
-        |s: &mut Workspace| {
-            let l = live_mut(s);
-            if l.menu.is_some_and(|(name, _)| name == QUEUE_MENU) {
-                l.menu = None;
-            }
-        },
-        k,
-        layers,
-    );
+    (l.panels.expanded_queues.contains(&index)
+        && !(session.queue.is_empty() && session.inbox.items.is_empty()))
+    .then(|| {
+        queued_messages(s, k, index)
+            .key("queued-messages")
+            .role("region")
+            .label("Queued messages")
+            .on_key(move |s: &mut Workspace, ev, tx| {
+                if ev.key == Key::Escape {
+                    live_mut(s).panels.expanded_queues.remove(&index);
+                    tx.focus("toggle-queued-messages", true);
+                    return true;
+                }
+                false
+            })
+    })
 }
 
 pub fn composer_context(s: &Workspace, k: &Kit, index: usize) -> El {
@@ -185,13 +185,6 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
     let total = session.queue.len() + session.inbox.items.len();
     let waiting = session.auto_resume.waiting();
     let paused = session.queue_paused && !session.queue.is_empty();
-    let subtitle = if waiting.is_some() {
-        "Waiting to resume automatically"
-    } else if paused {
-        "Paused — resume to send queued messages"
-    } else {
-        "Runs in order after the current turn"
-    };
     let trailing = if waiting.is_some() {
         None
     } else if paused {
@@ -259,10 +252,6 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
                     .on_press(move |s: &mut Workspace| {
                         let l = live_mut(s);
                         l.app.remove_queued(index, &id);
-                        let session = &l.app.sessions[index];
-                        if session.queue.is_empty() && session.inbox.items.is_empty() {
-                            l.menu = None;
-                        }
                     })
                     .build(k)
                     .h(24.0)
@@ -292,6 +281,11 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
     }
     let count = session.queue.len();
     for (position, queued) in session.queue.iter().enumerate() {
+        // A provider update can drain the front of the queue between layout and press.
+        let snapshot = std::rc::Rc::new(queued.clone());
+        let earlier = snapshot.clone();
+        let later = snapshot.clone();
+        let edit = snapshot.clone();
         list = list.child(
             row()
                 .w_full()
@@ -320,7 +314,7 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
                         .disabled(position == 0)
                         .on_press(move |s: &mut Workspace| {
                             let queue = &mut live_mut(s).app.sessions[index].queue;
-                            if position > 0 && position < queue.len() {
+                            if position > 0 && queue.get(position) == Some(&*earlier) {
                                 queue.swap(position, position - 1);
                             }
                         })
@@ -332,7 +326,7 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
                         .disabled(position + 1 >= count)
                         .on_press(move |s: &mut Workspace| {
                             let queue = &mut live_mut(s).app.sessions[index].queue;
-                            if position + 1 < queue.len() {
+                            if position + 1 < queue.len() && queue.get(position) == Some(&*later) {
                                 queue.swap(position, position + 1);
                             }
                         })
@@ -349,9 +343,10 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
                         )
                         .on_press(move |s: &mut Workspace| {
                             let live = live_mut(s);
-                            if position < live.app.sessions[index].queue.len()
+                            if live.app.sessions[index].queue.get(position) == Some(&*edit)
                                 && live.drafts[index].text.is_empty()
                                 && live.app.sessions[index].attachments.is_empty()
+                                && live.app.sessions[index].attaching == 0
                             {
                                 let queued = live.app.sessions[index].queue.remove(position);
                                 let (text, attachments) =
@@ -360,7 +355,7 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
                                 live.app.sessions[index].attachments = attachments;
                                 live.app.sessions[index].options = queued.options;
                                 live.app.options_changed(index);
-                                live.menu = None;
+                                live.panels.expanded_queues.remove(&index);
                                 live.drafts[index].focused = true;
                             }
                         })
@@ -375,12 +370,8 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
                         .on_press(move |s: &mut Workspace| {
                             let live = live_mut(s);
                             let queue = &mut live.app.sessions[index].queue;
-                            if position < queue.len() {
+                            if queue.get(position) == Some(&*snapshot) {
                                 queue.remove(position);
-                            }
-                            let session = &live.app.sessions[index];
-                            if session.queue.is_empty() && session.inbox.items.is_empty() {
-                                live.menu = None;
                             }
                         })
                         .build(k)
@@ -391,22 +382,7 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
         );
     }
 
-    col()
-        .w_full()
-        .gap(6.0)
-        .child(ui::popup_header(
-            format!("Queued · {total}"),
-            Some(subtitle),
-            trailing,
-            k,
-        ))
-        .child(
-            list.max_h(260.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .scroll_bar(k),
-        )
+    list.children(trailing.map(|action| action.self_end()))
 }
 
 fn auto_resume_banner(
@@ -445,9 +421,9 @@ fn auto_resume_banner(
             Button::new("Switch model")
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(move |s: &mut Workspace| {
-                    let l = live_mut(s);
-                    l.menu = None;
-                    crate::models::open(s, None);
+                    if crate::split::composer_target(live(s)) == Some(index) {
+                        crate::models::open(s, None);
+                    }
                 })
                 .build(k)
                 .h(24.0)

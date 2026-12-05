@@ -48,7 +48,6 @@ pub fn transcript(s: &Workspace, k: &Kit, reduced: bool, padding: f32, layers: &
             )
             .grow(1.0);
     };
-    crate::panels::turn_latency_popover(s, k, layers);
     transcript_for(s, k, index, reduced, padding, false)
 }
 
@@ -519,11 +518,11 @@ pub(super) fn timeline_row(
                         (None, None) => None,
                     };
                     if let Some(details) = details {
-                        item = item.child(crate::panels::turn_latency_trigger(
+                        item = item.child(crate::panels::turn_latency(
                             s,
                             k,
                             index,
-                            &entry.id,
+                            start,
                             &row_id,
                             &details,
                             duration.is_some(),

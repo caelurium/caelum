@@ -34,7 +34,7 @@ pub use links::open_link;
 pub use overlays::overlays;
 pub use queue::composer_context;
 pub use queue::poll_auto_resume;
-pub use queue::queue_popover;
+pub use queue::queue_details;
 pub use queue::queue_summary;
 pub(crate) use queue::queued_preview;
 pub use review::open_review;
@@ -42,8 +42,7 @@ use review::review;
 pub use task_rail::State as TaskRailState;
 pub use task_rail::poll as poll_task_rail;
 pub use task_rail::task_rail;
-pub use turn_latency::popover as turn_latency_popover;
-pub use turn_latency::trigger as turn_latency_trigger;
+pub use turn_latency::disclosure as turn_latency;
 
 use crate::code_view::FileView;
 use crate::ui::Button;
@@ -133,7 +132,8 @@ pub struct Panels {
     overlay: Option<Overlay>,
     navigation: navigation::Navigation,
     auto_resume_tick: Option<u64>,
-    latency_entry: Option<(usize, String, String)>,
+    expanded_queues: HashSet<usize>,
+    expanded_timings: HashSet<(usize, String)>,
     pub searching_sessions: bool,
     pub sessions: TextEdit,
     pub archived: bool,
@@ -194,7 +194,8 @@ impl Default for Panels {
             overlay: None,
             navigation: Default::default(),
             auto_resume_tick: None,
-            latency_entry: None,
+            expanded_queues: Default::default(),
+            expanded_timings: Default::default(),
             searching_sessions: false,
             sessions: TextEdit::new(""),
             archived: false,

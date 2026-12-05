@@ -160,7 +160,11 @@ impl Conversation {
     /// Returns the latency breakdown for a completed assistant entry, falling back to history spans.
     pub fn turn_latency_for_entry(&self, entry_id: &str) -> Option<TurnLatencyBreakdown> {
         let pos = self.entries.iter().position(|e| e.id == entry_id)?;
-        let entry = &self.entries[pos];
+        self.turn_latency_at(pos)
+    }
+
+    pub fn turn_latency_at(&self, pos: usize) -> Option<TurnLatencyBreakdown> {
+        let entry = self.entries.get(pos)?;
         if let Some(stored) = entry.metadata.get("turnLatency") {
             if let Ok(parsed) = serde_json::from_value::<TurnLatencyBreakdown>(stored.clone()) {
                 return Some(parsed);

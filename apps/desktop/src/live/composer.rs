@@ -157,9 +157,9 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         .children(crate::split::composer_target_bar(s, k))
         .children(crate::worktree::setup_banner(s, k, &session.scope.project))
         .children((activity.is_some() || has_queue).then_some(status))
+        .children(crate::panels::queue_details(s, k, index))
         .children((!session.shells.is_empty()).then(|| crate::activity::shells(s, k, index)))
         .child(crate::panels::composer_context(s, k, index));
-    crate::panels::queue_popover(s, k, index, layers);
     crate::panels::context_popover(s, k, index, layers);
     let card = ui::composer_card(
         col()
