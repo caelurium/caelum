@@ -38,9 +38,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         k,
     ));
     if available.len() > 1 {
-        let mut defaults = ui::segmented_track(k)
-            .role("tablist")
-            .label("Default provider");
+        let mut defaults = ui::segmented_track().label("Default provider");
         for &p in &available {
             let destination = project.clone();
             defaults = defaults.child(
@@ -67,9 +65,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             ))
             .child(ui::divider(k));
     }
-    let mut tabs = ui::segmented_track(k)
-        .role("tablist")
-        .label("Provider settings");
+    let mut tabs = ui::segmented_track().label("Provider settings");
     for &p in &available {
         tabs = tabs.child(
             ui::segment(ui::provider_name(p), p == provider, k)
@@ -242,7 +238,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .any(|a| a.id == caelum_core::opencode::ORCHESTRATOR_AGENT_ID);
             let off_scope = scope.clone();
             let on_scope = scope.clone();
-            let orchestrator_toggle = ui::segmented_track(k)
+            let orchestrator_toggle = ui::segmented_track()
                 .child(
                     ui::segment("Off", !orchestrator_enabled, k)
                         .on_press(move |s: &mut Workspace| {

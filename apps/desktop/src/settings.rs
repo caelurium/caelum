@@ -233,7 +233,7 @@ fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
 fn worktrees(s: &Workspace, k: &Kit) -> El {
     let idle_days = live(s).app.worktree_idle_days();
     let weekly = live(s).app.weekly_worktree_cleanup();
-    let mut thresholds = ui::segmented_track(k);
+    let mut thresholds = ui::segmented_track();
     for days in [7u32, 14, 30] {
         thresholds = thresholds.child(
             ui::segment(&format!("{days} days"), idle_days == days, k)
@@ -347,7 +347,7 @@ fn notifications(s: &Workspace, k: &Kit) -> El {
         "Choose when Caelum plays a sound.",
         k,
     ));
-    let mut modes = ui::segmented_track(k);
+    let mut modes = ui::segmented_track();
     for (name, detail, mode) in [
         ("Off", "Keep the workspace quiet", "off"),
         (

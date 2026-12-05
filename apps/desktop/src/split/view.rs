@@ -187,12 +187,11 @@ pub fn composer_target_bar(s: &Workspace, k: &Kit) -> Option<El> {
         return None;
     }
     let active = l.split.active;
-    let pill = |key: String,
-                aria_prefix: &'static str,
-                index: usize,
-                selected: bool,
-                offscreen: bool,
-                on_click: Box<dyn Fn(&mut Workspace)>| {
+    let target = |key: String,
+                  aria_prefix: &'static str,
+                  index: usize,
+                  selected: bool,
+                  on_click: Box<dyn Fn(&mut Workspace)>| {
         let session = &l.app.sessions[index];
         let title = session
             .title
@@ -200,76 +199,36 @@ pub fn composer_target_bar(s: &Workspace, k: &Kit) -> Option<El> {
             .map(str::trim)
             .find(|line| !line.is_empty())
             .unwrap_or("Untitled session");
-        k.interactive(
-            row()
-                .h(24.0)
-                .px(8.0)
-                .gap(6.0)
-                .center_y()
-                .radius(6.0)
-                .max_w(200.0)
-                .min_w(0.0)
-                .opacity(if offscreen { 0.65 } else { 1.0 })
-                .fill(if selected {
-                    k.c.layer_02
-                } else {
-                    rune::Color::TRANSPARENT
-                })
-                .border(
-                    1.0,
-                    if selected {
-                        k.c.border_base
-                    } else {
-                        rune::Color::TRANSPARENT
-                    },
-                )
-                .children(selected.then(|| active_dot(k)))
-                .child(
-                    text(title)
-                        .font(if selected {
-                            k.ty.small_medium
-                        } else {
-                            k.ty.small
-                        })
-                        .color(if selected {
-                            k.c.text_base
-                        } else {
-                            k.c.text_muted
-                        })
-                        .truncate()
-                        .min_w(0.0),
-                )
-                .children(
-                    session
-                        .working()
-                        .then(|| ui::busy_icon(&ui::CLOCK, 11.0, k)),
-                ),
-        )
-        .key(key)
-        .role("tab")
-        .label(format!("{aria_prefix}: {title}"))
-        .focusable(true)
-        .focus_selected(selected)
-        .focus_ring(1.5, 0.0, k.c.border_focus)
-        .on_press(move |s: &mut Workspace| on_click(s))
+        ui::inline_choice(title, selected, k.ty.small, k)
+            .h(24.0)
+            .gap(6.0)
+            .max_w(200.0)
+            .shrink()
+            .children(
+                session
+                    .working()
+                    .then(|| ui::busy_icon(&ui::CLOCK, 11.0, k)),
+            )
+            .key(key)
+            .label(format!("{aria_prefix}: {title}"))
+            .on_press(move |s: &mut Workspace| on_click(s))
     };
 
-    let mut track = ui::segmented_track(k)
-        .min_w(0.0)
-        .child(pill(
+    let mut track = ui::segmented_track()
+        .shrink()
+        .label("Send target")
+        .child(target(
             "split-target-primary".into(),
             "Send to primary pane",
             prim,
             active == ActivePane::Primary,
-            false,
             Box::new(|s| focus_pane(s, ActivePane::Primary)),
         ))
-        .child(pill(
+        .child(target(
             "split-target-secondary".into(),
             "Send to secondary pane",
             sec,
             active == ActivePane::Secondary,
-            false,
             Box::new(|s| focus_pane(s, ActivePane::Secondary)),
         ));
 
@@ -292,12 +251,11 @@ pub fn composer_target_bar(s: &Workspace, k: &Kit) -> Option<El> {
                 .a11y_hidden(),
         );
         for idx in offscreen {
-            track = track.child(pill(
+            track = track.child(target(
                 format!("split-target-offscreen-{idx}"),
                 "Rotate off-screen pane into view",
                 idx,
                 false,
-                true,
                 Box::new(move |s| bring_to_view(s, idx)),
             ));
         }

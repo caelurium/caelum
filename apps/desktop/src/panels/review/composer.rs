@@ -159,7 +159,7 @@ fn summary(s: &Workspace, editor: &Editor, k: &Kit) -> El {
     let l = live(s);
     let owner = &editor.owner;
     let draft = &l.app.services.reviews[&owner.key].draft;
-    let mut choices = ui::segmented_track(k)
+    let mut choices = ui::segmented_track()
         .self_start()
         .role("radiogroup")
         .label("Review decision");

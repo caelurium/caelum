@@ -131,9 +131,8 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
     let existing = tabs && l.remote.form.tab == Tab::Existing;
     let mut pane = col().w_full().h_full().min_h(0.0).gap(8.0);
     if tabs {
-        let destinations = ui::segmented_track(k)
+        let destinations = ui::segmented_track()
             .self_start()
-            .role("tablist")
             .label("VM destination")
             .child(
                 ui::segment("Existing VM", existing, k)
@@ -210,7 +209,7 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
 }
 
 fn harness(selected: VmProvider, runners: bool, k: &Kit) -> El {
-    let mut choices = ui::segmented_track(k)
+    let mut choices = ui::segmented_track()
         .self_start()
         .role("radiogroup")
         .label("VM harness");

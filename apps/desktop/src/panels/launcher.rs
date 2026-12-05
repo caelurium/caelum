@@ -45,7 +45,7 @@ pub(super) fn launcher(s: &Workspace, k: &Kit) -> El {
     let launch_provider = resolved_launch_provider(l);
     let home = crate::home::is_home(s);
     if !home && available.len() > 1 {
-        let mut provider_tabs = ui::segmented_track(k);
+        let mut provider_tabs = ui::segmented_track();
         for provider in available {
             provider_tabs = provider_tabs.child(
                 ui::segment(ui::provider_name(provider), launch_provider == provider, k)

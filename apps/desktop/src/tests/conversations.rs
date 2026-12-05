@@ -134,9 +134,17 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
             "Compare the cold and incremental"
         ));
 
+        let tabs = [
+            "overview-tab-sessions",
+            "overview-tab-prs",
+            "overview-tab-worktrees",
+        ];
+        let bounds = tabs.map(|key| element(&rt, key).rect);
         click(&mut rt, "overview-tab-prs");
         advance(&mut rt, 0.2);
         assert!(rt.find("overview-prs").is_some());
+        assert!(element(&rt, "overview-tab-prs").item_selected);
+        assert_eq!(tabs.map(|key| element(&rt, key).rect), bounds);
         click(&mut rt, "overview-tab-worktrees");
         advance(&mut rt, 0.2);
         assert!(
