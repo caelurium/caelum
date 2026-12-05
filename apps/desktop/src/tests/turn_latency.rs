@@ -1,47 +1,27 @@
 use super::*;
-use caelum_core::application::{Entry, EntryKind};
-use serde_json::json;
 
 #[test]
-fn clicking_turn_duration_opens_latency_breakdown_popover() {
-    let mut rt = design_runtime("composer-options", (1280.0, 900.0));
-    rt.update(|s, _| {
-        let l = s.live.as_mut().unwrap();
-        let session = &mut l.app.sessions[0];
-        session.conversation.entries.clear();
-        session.conversation.entries.push(Entry::new(
-            "u1".into(),
-            EntryKind::User,
-            "Run checks".into(),
-            true,
-        ));
-        let mut tool = Entry::new("t1".into(), EntryKind::Tool, String::new(), true);
-        tool.name = "cargo".into();
-        tool.input = "cargo test".into();
-        tool.started_at = Some(2_000);
-        tool.metadata = json!({ "ended": 12_000 });
-        session.conversation.entries.push(tool);
-        let mut assistant =
-            Entry::new("a1".into(), EntryKind::Assistant, "All green.".into(), true);
-        assistant.started_at = Some(12_000);
-        assistant.metadata = json!({
-            "outputStartedAt": 1_000,
-            "outputEndedAt": 15_000,
-            "outputDurationMs": 14_000,
-            "ended": 15_000
-        });
-        session.conversation.entries.push(assistant);
-    });
-    advance(&mut rt, 0.8);
+fn timing_expands_at_its_response_and_keeps_the_composer_usable() {
+    let mut rt = design_runtime("turn-timing", (1280.0, 900.0));
 
-    assert!(rt.find("output-details-0-a1").is_some());
-    assert!(rt.find("turn-latency-popover").is_none());
+    assert!(rt.find("output-details-0-reply").is_some());
+    assert!(rt.find("turn-timing-0-reply").is_none());
 
-    click(&mut rt, "output-details-0-a1");
+    click(&mut rt, "output-details-0-reply");
     advance(&mut rt, 0.2);
-    assert!(rt.find("turn-latency-popover").is_some());
+    assert!(rt.find("turn-timing-0-reply").is_some());
+    fill(&mut rt, "live-draft-0", "Keep drafting");
+    assert!(rt.find("turn-timing-0-reply").is_some());
 
+    rt.update(|s, tx| {
+        crate::live::live_mut(s).app.sessions[0]
+            .conversation
+            .set_working(true);
+        tx.focus("output-details-0-reply", true);
+    });
+    advance(&mut rt, 0.2);
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.2);
-    assert!(rt.find("turn-latency-popover").is_none());
+    assert!(rt.find("turn-timing-0-reply").is_none());
+    assert!(!crate::live::live(&rt.state).app.sessions[0].stopping());
 }

@@ -702,6 +702,9 @@ pub fn scene(state: &mut Workspace, name: &str) {
     if feed::scene(state, name) {
         return;
     }
+    if name == "turn-timing" {
+        return scenes::timed_turn(state);
+    }
     if mermaid::scene(state, name) {
         return;
     }
