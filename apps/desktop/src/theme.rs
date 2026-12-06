@@ -5,9 +5,10 @@ pub fn kit(dark: bool) -> Kit {
     appearance(dark, "caelum", "violet")
 }
 
-pub const FAMILIES: [(&str, &str); 5] = [
+pub const FAMILIES: [(&str, &str); 6] = [
     ("caelum", "Caelum"),
     ("vercel", "Vercel"),
+    ("linear", "Linear"),
     ("catppuccin", "Catppuccin"),
     ("nord", "Nord"),
     ("tokyo-night", "Tokyo Night"),
@@ -26,6 +27,14 @@ pub fn appearance(dark: bool, family: &str, accent_name: &str) -> Kit {
         ("vercel", false) => [
             "#ffffff", "#fafafa", "#f5f5f5", "#efefef", "#e6e6e6", "#ebebeb", "#dcdcdc", "#c4c4c4",
             "#171717", "#666666", "#8c8c8c", "#171717", "#171717", "#007a43", "#c92035",
+        ],
+        ("linear", true) => [
+            "#0f1011", "#08090a", "#141517", "#1b1c1f", "#23252a", "#222326", "#2c2e33", "#3e4047",
+            "#f7f8f8", "#8a8f98", "#62666d", "#7170ff", "#5e6ad2", "#4cb782", "#eb5757",
+        ],
+        ("linear", false) => [
+            "#ffffff", "#f7f8f9", "#f4f5f8", "#ffffff", "#ebeef2", "#ebedf0", "#dfe1e6", "#c5c8d0",
+            "#1d1f24", "#5f6672", "#8a909b", "#5e6ad2", "#5e6ad2", "#268757", "#c93737",
         ],
         ("catppuccin", true) => [
             "#1e1e2e", "#181825", "#262738", "#313244", "#45475a", "#313244", "#45475a", "#585b70",

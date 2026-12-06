@@ -114,8 +114,9 @@ impl Preferences {
         if let Some(theme @ ("light" | "dark" | "system")) = value["theme"].as_str() {
             settings.theme = theme.into();
         }
-        if let Some(family @ ("caelum" | "vercel" | "catppuccin" | "nord" | "tokyo-night")) =
-            value["themeFamily"].as_str()
+        if let Some(
+            family @ ("caelum" | "vercel" | "linear" | "catppuccin" | "nord" | "tokyo-night"),
+        ) = value["themeFamily"].as_str()
         {
             settings.theme_family = family.into();
         }
