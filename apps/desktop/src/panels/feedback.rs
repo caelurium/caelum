@@ -73,7 +73,7 @@ pub(super) fn comment_view(
             if selected {
                 k.alpha(k.c.text_accent, 0.45)
             } else {
-                k.c.border_strong
+                k.c.border_base
             },
         )
         .clip_rounded(10.0)

@@ -94,7 +94,12 @@ pub fn queue_summary(s: &Workspace, k: &Kit, index: usize) -> El {
             k.c.warning.fg,
         )
     } else if open {
-        (k.c.hover, k.c.border_strong, k.c.text_base, k.c.text_base)
+        (
+            ui::tonal_fill(k),
+            rune::Color::TRANSPARENT,
+            k.c.text_base,
+            k.c.text_base,
+        )
     } else {
         (
             k.c.layer_01,

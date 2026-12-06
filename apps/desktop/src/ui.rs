@@ -19,6 +19,10 @@ pub fn shortcut(label: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+pub fn tonal_fill(k: &Kit) -> rune::Color {
+    k.alpha(k.c.text_base, if k.dark { 0.08 } else { 0.06 })
+}
+
 /// App-sized controls, including the same keyboard and disabled treatment everywhere.
 pub struct Button(rune_kit::Button, rune_kit::ButtonVariant);
 impl Button {
@@ -59,7 +63,7 @@ impl Button {
         skin.c.bg_button_neutral = match self.1 {
             V::Danger => k.alpha(k.c.danger.fg, 0.10),
             V::Warning => k.alpha(k.c.warning.fg, 0.10),
-            _ => k.alpha(k.c.text_base, if k.dark { 0.08 } else { 0.06 }),
+            _ => tonal_fill(k),
         };
         skin.c.bg_contrast = k.c.bg_accent;
         skin.c.text_contrast = k.c.submit_fg;

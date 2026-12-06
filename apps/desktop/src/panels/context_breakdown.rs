@@ -648,7 +648,7 @@ fn pill_colors(level: ContextLevel, open: bool, k: &Kit) -> (Color, Color, Color
             k.alpha(k.c.warning.fg, 0.28),
             k.c.warning.fg,
         ),
-        ContextLevel::Normal if open => (k.c.hover, k.c.border_strong, k.c.text_base),
+        ContextLevel::Normal if open => (ui::tonal_fill(k), Color::TRANSPARENT, k.c.text_base),
         ContextLevel::Normal => (k.c.layer_01, k.c.border_base, k.c.text_base),
     }
 }
@@ -665,7 +665,7 @@ fn meter_colors(level: ContextLevel, open: bool, k: &Kit) -> (Color, Color, Colo
             k.alpha(k.c.warning.fg, 0.28),
             k.c.warning.fg,
         ),
-        ContextLevel::Normal if open => (k.c.hover, k.c.border_strong, k.c.text_base),
+        ContextLevel::Normal if open => (ui::tonal_fill(k), Color::TRANSPARENT, k.c.text_base),
         ContextLevel::Normal => (Color::TRANSPARENT, Color::TRANSPARENT, k.c.text_muted),
     }
 }
