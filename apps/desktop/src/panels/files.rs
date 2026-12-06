@@ -129,7 +129,7 @@ pub(super) fn files(s: &Workspace, k: &Kit) -> El {
                 stick_bottom: false,
             })
             .child(listing)
-            .h(140.0)
+            .max_h(140.0)
             .key("file-list")
             .scroll_bar(k),
     );
@@ -159,7 +159,7 @@ pub(super) fn files(s: &Workspace, k: &Kit) -> El {
         let name = path.rsplit('/').next().unwrap_or(&path);
         // Keep tabs narrower than the inspector's compact viewport. Scroll rows
         // report their content extent here, which can exceed the visible clip.
-        let width = (rune::text::measure(name, &[], k.ty.ui, None).0 + 62.0).clamp(80.0, 180.0);
+        let width = (rune::text::measure(name, &[], k.ty.ui, None).0 + 72.0).clamp(96.0, 220.0);
         let close = quiet_button(&glyphs::CLOSE, "Close file")
             .on_press(move |s: &mut Workspace| {
                 {
