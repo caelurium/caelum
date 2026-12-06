@@ -104,7 +104,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .a11y_hidden(),
         )
         .child(text(status_label).font(k.ty.small).color(status_color));
-    let mut panel = ui::card(k).gap(8.0).child(
+    let mut panel = col().w_full().gap(8.0).child(
         row()
             .w_full()
             .gap(8.0)

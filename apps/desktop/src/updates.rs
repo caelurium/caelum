@@ -403,30 +403,35 @@ fn discovery(s: &Workspace, k: &Kit) -> El {
     } else {
         format!("{title}. {detail}")
     };
-    row()
+    col()
         .w_full()
-        .min_h(64.0)
-        .padding(14.0)
-        .gap(12.0)
-        .center_y()
-        .radius(8.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
-        .child(marker)
+        .child(ui::divider(k))
         .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(4.0)
-                .role("status")
-                .label(status_label)
-                .child(if busy {
-                    ui::busy_text(title, k.ty.ui_medium, k)
-                } else {
-                    text(title).font(k.ty.ui_medium).color(k.c.text_base).wrap()
-                })
-                .children((!detail.is_empty()).then(|| ui::caption(detail, k).selectable(true))),
+            row()
+                .w_full()
+                .min_h(56.0)
+                .py(12.0)
+                .gap(12.0)
+                .center_y()
+                .child(marker)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(4.0)
+                        .role("status")
+                        .label(status_label)
+                        .child(if busy {
+                            ui::busy_text(title, k.ty.ui_medium, k)
+                        } else {
+                            text(title).font(k.ty.ui_medium).color(k.c.text_base).wrap()
+                        })
+                        .children(
+                            (!detail.is_empty()).then(|| ui::caption(detail, k).selectable(true)),
+                        ),
+                )
+                .child(actions)
+                .key("about-updates"),
         )
-        .child(actions)
-        .key("about-updates")
+        .child(ui::divider(k))
 }
