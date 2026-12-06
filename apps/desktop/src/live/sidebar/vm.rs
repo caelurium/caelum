@@ -36,9 +36,15 @@ pub(super) fn view(s: &Workspace, k: &Kit, link: &VmLink, position: usize, count
                 .min_w(0.)
                 .grow(1.),
         );
+    let multi_project = app
+        .projects
+        .iter()
+        .filter(|p| app.group_path(&p.path) == p.path)
+        .count()
+        > 1;
     let card = Card {
-        badge: l.feed.badges.view(app, &c.source.project, k),
-        project,
+        badge: multi_project.then(|| l.feed.badges.view(app, &c.source.project, k)),
+        project: if multi_project { project } else { "" },
         title,
         provider,
         age: &age,

@@ -295,6 +295,19 @@ pub(super) fn timeline(s: &Workspace, k: &Kit) -> El {
         .iter()
         .position(|t| Some(&t.key) == b.selected.as_ref());
     let field = ui::field(&b.search, "Find a turn", "Find a turn…", k)
+        .fill(if b.search.focused {
+            k.c.bg_base
+        } else {
+            ui::tonal_fill(k)
+        })
+        .border(
+            1.0,
+            if b.search.focused {
+                k.c.border_focus
+            } else {
+                rune::Color::TRANSPARENT
+            },
+        )
         .w_full()
         .single_line()
         .edit_menu_changed(
@@ -353,7 +366,7 @@ pub(super) fn timeline(s: &Workspace, k: &Kit) -> El {
         .label("Conversation turns")
         .virtual_rows(
             count,
-            52.,
+            58.,
             move |_: &Workspace, i| keys[i].key.clone().into(),
             move |_: &Workspace, i| {
                 let turn = &rows[i];
@@ -387,9 +400,9 @@ pub(super) fn timeline(s: &Workspace, k: &Kit) -> El {
                         col()
                             .w_full()
                             .px(8.)
-                            .py(6.)
-                            .gap(3.)
-                            .radius(4.)
+                            .py(8.)
+                            .gap(4.)
+                            .radius(6.)
                             .fill(if Some(i) == active {
                                 kit.c.pressed
                             } else {

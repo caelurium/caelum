@@ -134,7 +134,7 @@ fn tone(flag: WorktreeLifecycleFlag, k: &Kit) -> rune::Color {
 
 pub(crate) fn badges(worktree: &WorktreeLifecycle, key: &str, compact: bool, k: &Kit) -> El {
     let flags = if compact {
-        badge_flags(worktree)
+        badge_flags(worktree).into_iter().take(1).collect()
     } else {
         worktree.flags.clone()
     };
