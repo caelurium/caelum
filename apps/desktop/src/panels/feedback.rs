@@ -67,11 +67,11 @@ pub(super) fn comment_view(
     col()
         .w_full()
         .radius(10.0)
-        .fill(if selected { k.c.hover } else { k.c.layer_01 })
+        .fill(k.c.layer_01)
         .border(
             1.0,
             if selected {
-                k.alpha(k.c.text_accent, 0.45)
+                k.alpha(k.c.text_accent, 0.34)
             } else {
                 k.c.border_base
             },
@@ -140,46 +140,58 @@ pub(super) fn thread_view(
     url: &str,
     thread: &caelum_protocol::GitHubReviewThread,
 ) -> El {
+    let inline = live(s).panels.review_tab == 1;
     let open = !thread.is_resolved || live(s).panels.expanded_threads.contains(&thread.id);
     if !open {
         let id = thread.id.clone();
-        return Button::new(format!(
-            "Resolved · {}:{} · {} replies",
-            thread.path,
-            thread.line.or(thread.original_line).unwrap_or(0),
-            thread.comments.len()
-        ))
-        .variant(ButtonVariant::GhostMuted)
-        .icon(&glyphs::CARET_RIGHT)
-        .on_press(move |s: &mut Workspace| {
-            live_mut(s).panels.expanded_threads.insert(id.clone());
-        })
-        .build(k)
-        .key(format!("thread-{}", thread.id));
+        let count = thread.comments.len();
+        let noun = if count == 1 { "reply" } else { "replies" };
+        let label = if inline {
+            format!("Resolved · {count} {noun}")
+        } else {
+            format!(
+                "Resolved · {}:{} · {count} {noun}",
+                thread.path,
+                thread.line.or(thread.original_line).unwrap_or(0),
+            )
+        };
+        return Button::new(label)
+            .variant(ButtonVariant::GhostMuted)
+            .icon(&glyphs::CARET_RIGHT)
+            .on_press(move |s: &mut Workspace| {
+                live_mut(s).panels.expanded_threads.insert(id.clone());
+            })
+            .build(k)
+            .key(format!("thread-{}", thread.id));
     }
     let id = thread.id.clone();
-    let mut content = col().w_full().gap(8.0).child(
-        Button::new(format!(
-            "{}:{} · {}{} · {}",
+    let mut content = col().w_full().gap(8.0);
+    if inline {
+        content = content.py(6.0);
+    }
+    let mut meta = Vec::new();
+    if !inline || thread.is_outdated {
+        meta.push(format!(
+            "{}:{}",
             thread.path,
-            thread.line.or(thread.original_line).unwrap_or(0),
-            if thread.is_resolved {
-                "Resolved"
-            } else {
-                "Open"
-            },
-            if thread.is_outdated {
-                " · Outdated"
-            } else {
-                ""
-            },
-            thread.diff_side
-        ))
-        .variant(ButtonVariant::GhostMuted)
-        .on_press_tx(move |s: &mut Workspace, tx| jump_thread(s, &id, tx))
-        .build(k)
-        .key(format!("thread-location-{}", thread.id)),
-    );
+            thread.line.or(thread.original_line).unwrap_or(0)
+        ));
+    }
+    if thread.is_resolved {
+        meta.push("Resolved".into());
+    }
+    if thread.is_outdated {
+        meta.push("Outdated".into());
+    }
+    if !meta.is_empty() {
+        content = content.child(
+            Button::new(meta.join(" · "))
+                .variant(ButtonVariant::GhostMuted)
+                .on_press_tx(move |s: &mut Workspace, tx| jump_thread(s, &id, tx))
+                .build(k)
+                .key(format!("thread-location-{}", thread.id)),
+        );
+    }
     if live(s).panels.review_tab == 0
         && let Some(hunk) = thread.comments.first().and_then(|c| c.diff_hunk.as_ref())
     {
