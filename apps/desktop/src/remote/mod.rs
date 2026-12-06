@@ -99,7 +99,7 @@ pub(crate) fn setup_page(s: &Workspace, k: &Kit) -> El {
         .h_full()
         .min_w(0.)
         .min_h(0.)
-        .child(body.max_w(780.))
+        .child(body.max_w(680.))
 }
 
 fn machine_dot_color(state: &str, k: &Kit) -> rune::Color {

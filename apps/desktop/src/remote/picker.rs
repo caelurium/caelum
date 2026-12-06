@@ -149,10 +149,17 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
             row()
                 .w_full()
                 .flex_wrap()
+                .justify_between()
                 .center_y()
                 .gap(8.)
                 .child(destinations)
-                .children((existing && handoff).then(|| harness(l.remote.form.provider, true, k))),
+                .children((existing && handoff).then(|| {
+                    row()
+                        .center_y()
+                        .gap(6.0)
+                        .child(ui::caption("Harness", k))
+                        .child(harness(l.remote.form.provider, true, k))
+                })),
         );
     }
     let mut settings = col()
@@ -406,7 +413,19 @@ fn machines(s: &Workspace, k: &Kit, source: &Source, handoff: bool) -> El {
                                 ),
                         )
                         .child(state_badge)
-                        .child(ui::caption(action, k)),
+                        .child(
+                            text(action)
+                                .font(k.ty.small_medium)
+                                .color(if blocker.is_some() {
+                                    k.c.text_muted
+                                } else {
+                                    k.c.text_base
+                                })
+                                .px(8.0)
+                                .py(4.0)
+                                .radius(6.0)
+                                .fill(ui::tonal_fill(k)),
+                        ),
                 ),
             )
             .role("button")
