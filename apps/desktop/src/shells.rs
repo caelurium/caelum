@@ -325,7 +325,7 @@ pub fn view(s: &Workspace, k: &Kit, index: usize) -> El {
             break;
         }
     }
-    body
+    body.child(ui::divider(k))
 }
 pub fn panel(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
