@@ -645,7 +645,10 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .a11y_hidden()
     }));
     let toolbar = Toolbar::new()
-        .leading(split::toolbar_heading(s, &k, cx, window_width, pane_border))
+        .leading(
+            panels::route_toolbar(s, &k)
+                .unwrap_or_else(|| split::toolbar_heading(s, &k, cx, window_width, pane_border)),
+        )
         .trailing(if s.live.is_some() {
             row()
                 .center_y()

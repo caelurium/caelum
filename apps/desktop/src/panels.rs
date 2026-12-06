@@ -11,7 +11,8 @@ mod links;
 mod navigation;
 mod overlays;
 pub(crate) use navigation::{
-    Placement, back, open_detail, open_page, route_current, route_view, sync_routes, visit,
+    Placement, back, open_detail, open_page, route_current, route_toolbar, route_view, sync_routes,
+    visit,
 };
 use overlays::Overlay;
 pub(crate) use overlays::Removal;
