@@ -63,7 +63,65 @@ pub(super) fn comment_view(
         .reviews
         .get(&key)
         .is_some_and(|r| r.selected_comments.contains(&id));
+    let inline = live(s).panels.review_tab == 1;
     let link = comment.url.clone();
+    let header = row()
+        .w_full()
+        .px(if inline { 10.0 } else { 0.0 })
+        .py(if inline { 7.0 } else { 2.0 })
+        .gap(8.0)
+        .center_y()
+        .child(
+            rune_kit::Checkbox::new(selected)
+                .label(format!(
+                    "{} · {}",
+                    comment
+                        .author
+                        .as_ref()
+                        .map(|a| a.login.as_str())
+                        .unwrap_or("Unknown"),
+                    comment.state.as_deref().unwrap_or("Comment")
+                ))
+                .on_toggle(move |s: &mut Workspace| {
+                    let review = live_mut(s).app.services.reviews.get_mut(&key).unwrap();
+                    if !review.selected_comments.remove(&id) {
+                        review.selected_comments.insert(id.clone());
+                    }
+                })
+                .build(k)
+                .key(format!("select-comment-{}", comment.id)),
+        )
+        .child(rune::el().grow(1.0))
+        .child(ui::caption(
+            comment.created_at.split('T').next().unwrap_or_default(),
+            k,
+        ))
+        .child(
+            quiet_button(&ui::EXTERNAL, "Open comment on GitHub")
+                .on_press_tx(move |_: &mut Workspace, tx| {
+                    let _ = tx.open_url(&link);
+                })
+                .build(k)
+                .label("Open comment on GitHub"),
+        );
+    let body = Markdown::new(&comment.body)
+        .selectable(true)
+        .render(&theme::markdown(k));
+    if !inline {
+        return col()
+            .w_full()
+            .gap(6.0)
+            .px(if selected { 10.0 } else { 0.0 })
+            .py(if selected { 10.0 } else { 8.0 })
+            .radius(8.0)
+            .fill(if selected {
+                k.alpha(k.c.text_accent, 0.08)
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .child(header)
+            .child(col().w_full().pl(24.0).child(body));
+    }
     col()
         .w_full()
         .radius(10.0)
@@ -77,60 +135,13 @@ pub(super) fn comment_view(
             },
         )
         .clip_rounded(10.0)
-        .child(
-            row()
-                .w_full()
-                .px(10.0)
-                .py(7.0)
-                .gap(8.0)
-                .center_y()
-                .fill(if selected {
-                    k.alpha(k.c.text_accent, 0.08)
-                } else {
-                    k.c.layer_02
-                })
-                .child(
-                    rune_kit::Checkbox::new(selected)
-                        .label(format!(
-                            "{} · {}",
-                            comment
-                                .author
-                                .as_ref()
-                                .map(|a| a.login.as_str())
-                                .unwrap_or("Unknown"),
-                            comment.state.as_deref().unwrap_or("Comment")
-                        ))
-                        .on_toggle(move |s: &mut Workspace| {
-                            let review = live_mut(s).app.services.reviews.get_mut(&key).unwrap();
-                            if !review.selected_comments.remove(&id) {
-                                review.selected_comments.insert(id.clone());
-                            }
-                        })
-                        .build(k)
-                        .key(format!("select-comment-{}", comment.id)),
-                )
-                .child(rune::el().grow(1.0))
-                .child(ui::caption(
-                    comment.created_at.split('T').next().unwrap_or_default(),
-                    k,
-                ))
-                .child(
-                    quiet_button(&ui::EXTERNAL, "Open comment on GitHub")
-                        .on_press_tx(move |_: &mut Workspace, tx| {
-                            let _ = tx.open_url(&link);
-                        })
-                        .build(k)
-                        .label("Open comment on GitHub"),
-                ),
-        )
+        .child(header.fill(if selected {
+            k.alpha(k.c.text_accent, 0.08)
+        } else {
+            k.c.layer_02
+        }))
         .child(ui::divider(k))
-        .child(
-            col().w_full().padding(10.0).child(
-                Markdown::new(&comment.body)
-                    .selectable(true)
-                    .render(&theme::markdown(k)),
-            ),
-        )
+        .child(col().w_full().padding(10.0).child(body))
 }
 
 pub(super) fn thread_view(
