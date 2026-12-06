@@ -118,7 +118,7 @@ fn sidebar(s: &Workspace, k: &Kit) -> El {
         .header(
             Button::new("New session")
                 .icon(&PLUS)
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .on_press(|s: &mut Workspace| s.new_session())
                 .build(k)
                 .key("new-session")
@@ -529,7 +529,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .is_some_and(|l| l.panels.screen == panels::Screen::Remote);
     let page = route == Some(panels::Placement::Page);
     let main = if page {
-        panels::route_view(s, &k, &mut layers)
+        panels::route_view(s, &k, &mut layers, pane_border)
     } else if remote {
         remote::screen(s, &k, padding, cx.is_reduced_motion(), &mut layers)
     } else if home::is_home(s) {
@@ -645,7 +645,10 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .a11y_hidden()
     }));
     let toolbar = Toolbar::new()
-        .leading(split::toolbar_heading(s, &k, cx, window_width, pane_border))
+        .leading(
+            panels::route_toolbar(s, &k)
+                .unwrap_or_else(|| split::toolbar_heading(s, &k, cx, window_width, pane_border)),
+        )
         .trailing(if s.live.is_some() {
             row()
                 .center_y()
@@ -700,7 +703,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 }
             },
             if route == Some(panels::Placement::Detail) {
-                panels::route_view(s, &k, &mut layers)
+                panels::route_view(s, &k, &mut layers, pane_border)
             } else if inspector_pane.is_open() {
                 inspector(s, &k)
             } else {

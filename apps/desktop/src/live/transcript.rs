@@ -41,7 +41,7 @@ pub fn transcript(s: &Workspace, k: &Kit, reduced: bool, padding: f32, layers: &
             ))
             .child(
                 Button::new("Open project")
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::Neutral)
                     .on_press_tx(open_project)
                     .build(k)
                     .key("welcome-open"),
@@ -648,7 +648,7 @@ pub(super) fn timeline_row(
                 )
                 .child(
                     Button::new("Restore unsent message")
-                        .variant(ButtonVariant::Outline)
+                        .variant(ButtonVariant::GhostMuted)
                         .disabled(
                             !live.drafts[index].text.is_empty()
                                 || !session.attachments.is_empty()

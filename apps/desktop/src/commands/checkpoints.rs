@@ -167,6 +167,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
     let body = col()
         .key("checkpoints-panel")
         .w_full()
+        .max_w(860.0)
         .h_full()
         .min_h(0.0)
         .gap(8.0)
@@ -221,7 +222,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
             )
             .child(
                 Button::new("Restore files…")
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::Neutral)
                     .disabled(browser.restorable(l, cp).is_none())
                     .on_press(move |s: &mut Workspace| prepare_restore(s, &checkpoint))
                     .build(k)
@@ -252,17 +253,61 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                     stick_bottom: false,
                 })
                 .key("checkpoint-diff-body")
-                .child(
-                    text(&diff.diff)
-                        .font(k.ty.mono)
-                        .color(k.c.text_base)
-                        .wrap()
-                        .selectable(true),
-                )
+                .child(render_diff(&diff.diff, k))
                 .scroll_bar(k),
         );
     }
     body
+}
+
+fn render_diff(patch: &str, k: &Kit) -> El {
+    let mut rows = col()
+        .w_full()
+        .py(4.0)
+        .radius(8.0)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_base)
+        .clip_rounded(8.0);
+    for line in patch.lines() {
+        if line.starts_with("index ") || line.starts_with("--- ") || line.starts_with("+++ ") {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            let path = rest
+                .split_whitespace()
+                .nth(1)
+                .and_then(|p| p.strip_prefix("b/"))
+                .unwrap_or(rest);
+            rows = rows.child(
+                row()
+                    .w_full()
+                    .px(10.0)
+                    .py(6.0)
+                    .fill(ui::tonal_fill(k))
+                    .child(text(path).font(k.ty.small_medium).color(k.c.text_base)),
+            );
+            continue;
+        }
+        let (fill, color) = if line.starts_with("@@") {
+            (k.alpha(k.c.text_accent, 0.08), k.c.text_accent)
+        } else if line.starts_with('+') {
+            (k.alpha(k.c.success.fg, 0.12), k.c.success.fg)
+        } else if line.starts_with('-') {
+            (k.alpha(k.c.danger.fg, 0.12), k.c.danger.fg)
+        } else {
+            (rune::Color::TRANSPARENT, k.c.text_base)
+        };
+        rows = rows.child(
+            row().w_full().px(10.0).py(1.0).fill(fill).child(
+                text(line)
+                    .font(k.ty.mono)
+                    .color(color)
+                    .wrap()
+                    .selectable(true),
+            ),
+        );
+    }
+    rows
 }
 
 fn paths(paths: &[String], k: &Kit) -> El {

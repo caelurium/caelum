@@ -5,7 +5,9 @@ mod threads;
 
 pub(super) use authoring::Editor;
 pub(super) use authoring::Owner;
+pub(crate) use authoring::close as close_editor;
 pub(super) use composer::comment_on_line;
+pub(super) use composer::inline_editor;
 pub(super) use threads::thread_actions;
 
 use caelum_core::application::Task;
@@ -26,6 +28,7 @@ pub fn open_review(s: &mut Workspace, project: String, url: String) {
     let live = live_mut(s);
     let key = (project.clone(), url.clone());
     if live.panels.review.as_ref() != Some(&key) {
+        live.panels.set_review_editor(None);
         live.panels.review_restore = None;
         if let Some(previous) = live.panels.review.take() {
             live.panels.review_cache.insert(
@@ -43,7 +46,6 @@ pub fn open_review(s: &mut Workspace, project: String, url: String) {
         live.panels.diff_hash = hash;
         live.panels.annotations_hash = notes;
         live.panels.review_file = file;
-        live.panels.review_editor = None;
     }
     live.panels.screen = Screen::Review;
     live.panels.review = Some((project.clone(), url.clone()));
@@ -51,6 +53,10 @@ pub fn open_review(s: &mut Workspace, project: String, url: String) {
 }
 
 pub(super) fn review(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
+    page(s, k, layers).children(composer::dock(s, k))
+}
+
+fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let mut content = col()
         .w_full()
         .grow(1.0)
@@ -101,7 +107,6 @@ pub(super) fn review(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     if let Some(notice) = &review.notice {
         notices = notices.child(label(notice, k));
     }
-    composer::popover(s, k, layers);
     let Some(details) = review.details() else {
         return content.child(scroll(if review.error.is_some() {
             notices
@@ -232,13 +237,7 @@ fn review_actions(
                 .min_w(0.0)
                 .gap(3.0)
                 .child(ui::caption(format!("Send to {destination}"), k).truncate())
-                .child(
-                    ui::caption(
-                        blocker.unwrap_or("Selected feedback will start a new turn"),
-                        k,
-                    )
-                    .truncate(),
-                ),
+                .children(blocker.map(|reason| ui::caption(reason, k).truncate())),
         )
         .child(
             Button::new(if compact {
@@ -277,6 +276,7 @@ fn review_actions(
                 }
             })
             .build(k)
+            .help("Start a new turn with the selected feedback")
             .key("address-comments"),
         )
 }
@@ -368,7 +368,7 @@ fn review_files_view(
         .h_full()
         .gap(8.0)
         .child(
-            ui::field(
+            ui::search_field(
                 &live(s).panels.review_search,
                 "Find changed file",
                 "Find a file…",

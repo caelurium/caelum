@@ -1,4 +1,4 @@
-use super::authoring::{Editor, Field, Owner, close};
+use super::authoring::{Editor, Field, LINE_EDITOR, Owner, close};
 use crate::live::{live, live_mut};
 use crate::{
     Workspace, quiet_button,
@@ -7,61 +7,68 @@ use crate::{
 use caelum_protocol::{
     GitHubDiffSide, GitHubPendingReviewComment, GitHubReviewEvent, GitHubReviewWrite,
 };
-use rune::{El, ScrollSpec, col, row, text};
-use rune_kit::{ButtonVariant, Kit, Placement, ScrollBar, diff, glyphs, popover};
+use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune_kit::{ButtonVariant, Kit, ScrollBar, diff, glyphs};
 
-const TRIGGER: &str = "review-composer-toggle";
+pub(super) const TRIGGER: &str = "review-composer-toggle";
 
 pub(super) fn trigger(s: &Workspace, k: &Kit) -> Option<El> {
     let l = live(s);
     let owner = Owner::current(l)?;
     let count = l.app.services.reviews[&owner.key].draft.comments.len();
+    let open = Editor::active(s).is_some_and(|e| e.field == Field::Summary);
     Some(
-        Button::new(if count == 0 {
+        Button::new(if count == 0 || open {
             "Review".into()
         } else {
             format!("Review ({count})")
         })
-        .variant(ButtonVariant::Outline)
+        .variant(ButtonVariant::Neutral)
         .disabled(owner.busy(l))
-        .on_press(move |s: &mut Workspace| owner.open(s, Field::Summary))
+        .on_press_tx(move |s: &mut Workspace, tx| {
+            if open {
+                if Editor::active_for(s, &owner, &Field::Summary).is_some() {
+                    close(s, tx);
+                }
+            } else if owner.open(s, Field::Summary) {
+                tx.focus_when_shown("review-summary-input", false);
+            }
+        })
         .build(k)
-        .h(26.0)
-        .px(9.0)
+        .expanded(open)
+        .h(26.)
+        .px(9.)
         .key(TRIGGER)
         .help("Write a pull request review"),
     )
 }
 
-pub(in crate::panels) fn comment_on_line(s: &mut Workspace, owner: &Owner, range: diff::LineRange) {
+pub(in crate::panels) fn comment_on_line(
+    s: &mut Workspace,
+    owner: &Owner,
+    range: diff::LineRange,
+    tx: &mut Tx,
+) {
     let l = live(s);
-    if !owner.matches(&l.panels, &l.app) {
-        return;
-    }
     let Some(file) = l.panels.diff.files().get(range.file) else {
         return;
     };
-    let Some(row) = file
-        .hunks
-        .iter()
-        .flat_map(|h| &h.lines)
-        .find(|row| row.number(range.end.side) == Some(range.end.line))
-    else {
+    let at = range.end;
+    if !crate::code_view::has_line(file, at.side, at.line.into()) {
         return;
-    };
-    let (line, side) = match (row.new, row.old) {
-        (Some(n), _) => (n, GitHubDiffSide::Right),
-        (None, Some(n)) => (n, GitHubDiffSide::Left),
-        _ => return,
-    };
-    owner.open(
-        s,
-        Field::Line {
-            path: file.path().to_owned(),
-            side,
-            line,
+    }
+    let field = Field::Line {
+        path: file.path().into(),
+        side: match at.side {
+            diff::Side::Old => GitHubDiffSide::Left,
+            diff::Side::New => GitHubDiffSide::Right,
         },
-    );
+        line: at.line,
+    };
+    if owner.open(s, field) {
+        live_mut(s).panels.diff.set_selection(Some(range));
+        tx.focus_when_shown("review-line-input", false);
+    }
 }
 
 fn location(path: &str, side: GitHubDiffSide, line: u32) -> String {
@@ -73,94 +80,99 @@ fn location(path: &str, side: GitHubDiffSide, line: u32) -> String {
     format!("{path}:{line} · {side} side")
 }
 
-pub(super) fn popover(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
-    let Some(editor) = Editor::active(s) else {
-        return;
-    };
-    let (title, body) = match &editor.field {
-        Field::Reply(_) => return,
-        Field::Summary => ("Submit review", summary(s, editor, k)),
-        Field::Line { path, side, line } => (
-            "Add review comment",
-            col()
-                .w_full()
-                .gap(8.0)
-                .child(ui::caption(location(path, *side, *line), k).wrap())
-                .child(editor.input("review-line-input", "Comment on this line…", k))
-                .child(
-                    Button::new("Add to review")
-                        .variant(ButtonVariant::Contrast)
-                        .disabled(editor.text.text.trim().is_empty())
-                        .on_press(queue_line)
-                        .build(k)
-                        .key("review-queue-line"),
-                ),
-        ),
-    };
-    let width =
-        rune::memo::window_layout("shell").map_or(380.0, |r| (r[2] - 24.0).clamp(1.0, 380.0));
-    let popup = col()
-        .key("review-composer")
-        .role("dialog")
-        .label(title)
-        .focus_group()
-        .modal(true, close)
-        .focus_return(TRIGGER)
-        .w(width)
-        .min_h(0.0)
-        .padding(12.0)
-        .gap(8.0)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_between()
-                .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
-                .child(
-                    quiet_button(&glyphs::CLOSE, "Close review editor")
-                        .on_press(close)
-                        .build(k)
-                        .key("review-composer-close"),
-                ),
-        )
-        .child(body);
-    layers.push(ui::popup_scrim("review-composer-scrim", close));
-    layers.push(popover::anchored(
-        k,
-        popover::raised(k, popup, ui::POPUP_RADIUS),
-        TRIGGER,
-        Placement::BottomEnd,
-        ui::POPUP_OFFSET,
-    ));
+fn close_button(editor: &Editor, k: &Kit) -> El {
+    let owner = editor.owner.clone();
+    let field = editor.field.clone();
+    quiet_button(&glyphs::CLOSE, "Close review editor")
+        .on_press_tx(move |s: &mut Workspace, tx| {
+            if Editor::active_for(s, &owner, &field).is_some() {
+                close(s, tx);
+            }
+        })
+        .build(k)
+        .key("review-composer-close")
 }
 
-fn queue_line(s: &mut Workspace) {
-    let Some(e) = Editor::active(s) else { return };
-    let Field::Line { path, side, line } = &e.field else {
-        return;
-    };
-    if e.text.text.trim().is_empty() {
-        return;
+pub(in crate::panels) fn inline_editor(
+    s: &Workspace,
+    k: &Kit,
+    note: &diff::Annotation,
+) -> Option<El> {
+    if note.id != LINE_EDITOR {
+        return None;
     }
-    let comment = GitHubPendingReviewComment {
-        path: path.clone(),
-        side: *side,
-        line: *line,
-        body: e.text.text.clone(),
+    let editor = Editor::active(s)?;
+    let Field::Line { path, side, line } = &editor.field else {
+        return None;
     };
-    let owner = e.owner.clone();
-    if let Some(r) = owner.editable(live_mut(s)) {
-        r.draft.comments.push(comment);
-        close(s);
-    }
+    let label = location(path, *side, *line);
+    let field = editor.field.clone();
+    let owner = editor.owner.clone();
+    Some(
+        col()
+            .key("review-line-editor")
+            .role("region")
+            .label(&label)
+            .w_full()
+            .min_w(0.)
+            .padding(8.)
+            .gap(6.)
+            .fill(k.c.layer_01)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(6.)
+                    .child(
+                        ui::caption(&label, k)
+                            .grow(1.)
+                            .min_w(0.)
+                            .truncate()
+                            .help(&label),
+                    )
+                    .child(close_button(editor, k)),
+            )
+            .child(editor.input("review-line-input", "Comment on this line…", k))
+            .child(
+                Button::new("Add to review")
+                    .variant(ButtonVariant::Neutral)
+                    .disabled(editor.text.text.trim().is_empty())
+                    .on_press_tx(move |s: &mut Workspace, tx| {
+                        let Some(e) = Editor::active_for(s, &owner, &field) else {
+                            return;
+                        };
+                        let Field::Line { path, side, line } = &field else {
+                            return;
+                        };
+                        if e.text.text.trim().is_empty() {
+                            return;
+                        }
+                        let comment = GitHubPendingReviewComment {
+                            path: path.clone(),
+                            side: *side,
+                            line: *line,
+                            body: e.text.text.clone(),
+                        };
+                        if let Some(r) = owner.editable(live_mut(s)) {
+                            r.draft.comments.push(comment);
+                            close(s, tx);
+                        }
+                    })
+                    .build(k)
+                    .self_end()
+                    .key("review-queue-line"),
+            ),
+    )
 }
 
-fn summary(s: &Workspace, editor: &Editor, k: &Kit) -> El {
-    let l = live(s);
+pub(super) fn dock(s: &Workspace, k: &Kit) -> Option<El> {
+    let editor = Editor::active(s).filter(|e| e.field == Field::Summary)?;
     let owner = &editor.owner;
+    let l = live(s);
     let draft = &l.app.services.reviews[&owner.key].draft;
+    let count = draft.comments.len();
+    let compact = rune::memo::window_layout("main-pane").is_some_and(|r| r[2] < 620.);
     let mut choices = ui::segmented_track()
-        .self_start()
         .role("radiogroup")
         .label("Review decision");
     for (event, name) in [
@@ -173,95 +185,170 @@ fn summary(s: &Workspace, editor: &Editor, k: &Kit) -> El {
             ui::segment(name, event == draft.event, k)
                 .role("radio")
                 .on_press(move |s: &mut Workspace| {
-                    if let Some(r) = owner.editable(live_mut(s)) {
-                        r.draft.event = event
+                    if Editor::active_for(s, &owner, &Field::Summary).is_some()
+                        && let Some(r) = owner.editable(live_mut(s))
+                    {
+                        r.draft.event = event;
                     }
                 })
                 .key(format!("review-event-{event:?}")),
         );
     }
-    let mut content = col().w_full().gap(8.0).child(choices).child(editor.input(
-        "review-summary-input",
-        if draft.event == GitHubReviewEvent::RequestChanges {
-            "Explain the requested changes…"
-        } else {
-            "Review summary…"
-        },
-        k,
-    ));
-    if !draft.comments.is_empty() {
-        let count = draft.comments.len();
-        let lookup = owner.clone();
-        let kit = k.clone();
-        let list = col()
-            .w_full()
-            .growth(rune::GrowthSpec::default())
-            .virtual_rows(
-                count,
-                44.0,
-                |_: &Workspace, i| format!("pending-review-{i}").into(),
-                move |s: &Workspace, i| {
-                    let item = &live(s).app.services.reviews[&lookup.key].draft.comments[i];
-                    let remove = lookup.clone();
-                    row()
-                        .w_full()
-                        .h(44.0)
-                        .center_y()
-                        .gap(6.0)
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .child(
-                                    ui::caption(location(&item.path, item.side, item.line), &kit)
-                                        .truncate(),
-                                )
-                                .child(
-                                    text(&item.body)
-                                        .font(kit.ty.ui)
-                                        .color(kit.c.text_base)
-                                        .truncate()
-                                        .help(&item.body),
-                                ),
-                        )
-                        .child(
-                            quiet_button(&glyphs::CLOSE, "Remove pending comment")
-                                .on_press(move |s: &mut Workspace| {
-                                    if let Some(r) = remove.editable(live_mut(s))
-                                        && i < r.draft.comments.len()
-                                    {
-                                        r.draft.comments.remove(i);
-                                    }
-                                })
-                                .build(&kit),
-                        )
-                },
-            );
-        content = content
-            .child(ui::caption(format!("Pending comments ({count})"), k))
-            .child(
-                col()
-                    .w_full()
-                    .h((count.min(3) * 44) as f32)
-                    .scroll(ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .child(list)
-                    .scroll_bar(k),
-            );
-    }
+    let expected = draft.clone();
     let owner = owner.clone();
-    content.child(
-        Button::new("Submit review")
-            .variant(ButtonVariant::Contrast)
-            .disabled(!draft.can_submit() || owner.busy(l))
-            .on_press(move |s: &mut Workspace| {
-                if let Some(r) = owner.editable(live_mut(s)) {
-                    let action = GitHubReviewWrite::Submit(r.draft.clone());
-                    owner.send(s, action);
-                }
-            })
-            .build(k)
-            .key("review-submit"),
+    let submit = Button::new("Submit review")
+        .variant(ButtonVariant::Contrast)
+        .disabled(!draft.can_submit() || owner.busy(l))
+        .on_press_tx(move |s: &mut Workspace, tx| {
+            if Editor::active_for(s, &owner, &Field::Summary).is_some()
+                && owner
+                    .editable(live_mut(s))
+                    .is_some_and(|r| r.draft == expected && r.draft.can_submit())
+            {
+                owner.send(s, GitHubReviewWrite::Submit(expected.clone()), tx);
+            }
+        })
+        .build(k)
+        .key("review-submit");
+    Some(
+        col()
+            .key("review-composer")
+            .role("region")
+            .label("Review summary")
+            .w_full()
+            .min_w(0.)
+            .gap(6.)
+            .child(ui::divider(k))
+            .children(
+                (count > 0 && editor.pending_expanded)
+                    .then(|| pending_list(&editor.owner, count, compact, k)),
+            )
+            .child(
+                editor
+                    .input(
+                        "review-summary-input",
+                        if draft.event == GitHubReviewEvent::RequestChanges {
+                            "Explain the requested changes…"
+                        } else {
+                            "Review summary…"
+                        },
+                        k,
+                    )
+                    .h(if compact { 48. } else { 68. }),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .flex_wrap()
+                    .gap(6.)
+                    .child(choices)
+                    .child(rune::el().grow(1.))
+                    .children((count > 0).then(|| pending_toggle(editor, count, k)))
+                    .child(submit),
+            ),
     )
+}
+
+fn pending_toggle(editor: &Editor, count: usize, k: &Kit) -> El {
+    let expanded = editor.pending_expanded;
+    let toggle = editor.owner.clone();
+    Button::new(format!("{count} pending"))
+        .icon(if expanded {
+            &glyphs::CHEVRON_DOWN
+        } else {
+            &glyphs::CARET_RIGHT
+        })
+        .variant(ButtonVariant::GhostMuted)
+        .on_press(move |s: &mut Workspace| {
+            if Editor::active_for(s, &toggle, &Field::Summary).is_some()
+                && let Some(e) = &mut live_mut(s).panels.review_editor
+            {
+                e.pending_expanded = !expanded;
+            }
+        })
+        .build(k)
+        .px(6.)
+        .label(format!("Pending comments ({count})"))
+        .expanded(expanded)
+        .key("pending-review-toggle")
+}
+
+fn pending_list(owner: &Owner, count: usize, compact: bool, k: &Kit) -> El {
+    let lookup = owner.clone();
+    let kit = k.clone();
+    let list = col()
+        .w_full()
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(
+            count,
+            44.,
+            |_: &Workspace, i| format!("pending-review-{i}").into(),
+            move |s: &Workspace, i| {
+                let Some(comment) = live(s)
+                    .app
+                    .services
+                    .reviews
+                    .get(&lookup.key)
+                    .and_then(|r| r.draft.comments.get(i))
+                else {
+                    return col();
+                };
+                let remove = lookup.clone();
+                let expected = comment.clone();
+                row()
+                    .w_full()
+                    .h(44.)
+                    .gap(6.)
+                    .center_y()
+                    .child(
+                        col()
+                            .grow(1.)
+                            .min_w(0.)
+                            .child(
+                                ui::caption(
+                                    location(&comment.path, comment.side, comment.line),
+                                    &kit,
+                                )
+                                .truncate(),
+                            )
+                            .child(
+                                text(&comment.body)
+                                    .font(kit.ty.ui)
+                                    .color(kit.c.text_base)
+                                    .truncate()
+                                    .help(&comment.body),
+                            ),
+                    )
+                    .child(
+                        quiet_button(&glyphs::CLOSE, "Remove pending comment")
+                            .on_press_tx(move |s: &mut Workspace, tx| {
+                                if Editor::active_for(s, &remove, &Field::Summary).is_some()
+                                    && let Some(r) = remove.editable(live_mut(s))
+                                    && r.draft.comments.get(i) == Some(&expected)
+                                {
+                                    r.draft.comments.remove(i);
+                                    tx.focus(
+                                        if r.draft.comments.is_empty() {
+                                            "review-summary-input"
+                                        } else {
+                                            "pending-review-toggle"
+                                        },
+                                        false,
+                                    );
+                                }
+                            })
+                            .build(&kit)
+                            .key(format!("remove-pending-review-{i}")),
+                    )
+            },
+        );
+    col()
+        .w_full()
+        .h((count.min(if compact { 1 } else { 2 }) * 44) as f32)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(list)
+        .scroll_bar(k)
 }

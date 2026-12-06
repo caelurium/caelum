@@ -184,9 +184,15 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
     } else {
         None
     };
+    let multi_project = app
+        .projects
+        .iter()
+        .filter(|p| app.group_path(&p.path) == p.path)
+        .count()
+        > 1;
     let item = super::row::Card {
-        badge: l.feed.badges.view(app, &session.scope.project, k),
-        project,
+        badge: multi_project.then(|| l.feed.badges.view(app, &session.scope.project, k)),
+        project: if multi_project { project } else { "" },
         title: &session.title,
         provider,
         age: &age,

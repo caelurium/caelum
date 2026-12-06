@@ -44,7 +44,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit, scope: &Scope, session_index: Option<
         .checkouts
         .get(project)
         .and_then(|c| c.usage.get(&provider));
-    let mut body = col().w_full().gap(12.0).child(
+    let mut body = col().w_full().max_w(720.0).gap(12.0).child(
         ui::caption(
             format!(
                 "{} · {}",
@@ -279,7 +279,7 @@ fn antigravity_usage_body(mut body: El, value: &serde_json::Value, k: &Kit) -> E
         let url = url.to_owned();
         body = body.child(
             Button::new("Manage plan")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .on_press_tx(move |_: &mut Workspace, tx| {
                     let _ = tx.open_url(&url);
                 })
@@ -374,7 +374,7 @@ fn opencode_usage_body(mut body: El, value: &serde_json::Value, k: &Kit) -> El {
         let url = url.to_owned();
         body = body.child(
             Button::new("Open usage dashboard")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .on_press_tx(move |_: &mut Workspace, tx| {
                     let _ = tx.open_url(&url);
                 })

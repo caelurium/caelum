@@ -76,6 +76,11 @@ interactions = {
     "stats-projects": ("stats", [{"t": 0.25, "key": "stats-project-trigger"}]),
     "timeline-search": ("timeline", [{"t": 0.25, "key": "timeline-search"}, {"t": 0.3, "paste": "draft"}]),
     "review-navigation": ("review", [{"t": 0.25, "key": "review-nav-toggle"}]),
+    "review-line-comment": ("review", [
+        {"t": 0.16, "type": "move", "key": "df0.o2/gutter/plus"},
+        {"t": 0.3, "key": "df0.o2/gutter/plus"},
+        {"t": 0.6, "paste": "Keep the fallback for a missing draft."},
+    ]),
     "review-composer": ("review", [
         {"t": 0.08, "type": "move", "key": "df0.o2/gutter/plus"},
         {"t": 0.22, "key": "df0.o2/gutter/plus"},
@@ -109,6 +114,8 @@ scenes += ("subagent-running", "subagent-completed", "subagent-failed", "subagen
 scenes += ("session-feed", "session-feed-current", "session-feed-empty", "session-feed-many", "session-feed-colours", "session-review-feedback")
 scenes += ("conversation-overview",)
 scenes += ("sidebar-worktrees", "sidebar-worktrees-many", "sidebar-worktrees-projects", "sidebar-worktrees-vercel", "worktrees-empty")
+scenes += ("vercel-worktrees", "vercel-worktrees-empty")
+scenes += ("vercel-timeline",)
 scenes += ("patch-short", "patch-long", "patch-multi", "vercel-patch-short", "vercel-patch-long", "vercel-patch-multi")
 scenes += ("about-checking", "about-current", "about-update", "about-release", "about-ahead", "about-error", "vercel-about", "vercel-about-update")
 scenes += ("tool-running", "tool-failure", "compaction", "compaction-running", "compaction-empty", "compaction-error", "compaction-interrupted", "vercel-compaction")

@@ -21,6 +21,7 @@ pub(crate) struct Browser {
     action: Option<(HistoryAction, u64)>,
     search: TextEdit,
     selected: Option<String>,
+    reveal_current: bool,
     pub(crate) current: Option<String>,
     bookmarks: bool,
 }
@@ -150,11 +151,13 @@ pub(crate) fn browse(l: &mut Live, index: usize, action: Option<HistoryAction>) 
     };
     let mut search = TextEdit::new("");
     search.focused = true;
+    let reveal_current = current.is_some();
     l.commands.turns = Some(Browser {
         index,
         scope: l.app.sessions[index].scope.clone(),
         action,
         selected: current.as_ref().map(|id| format!("timeline-{id}")),
+        reveal_current,
         current,
         search,
         bookmarks: false,
@@ -262,6 +265,19 @@ fn select(s: &mut Workspace, turn: &Turn, route: Option<u64>, tx: &mut Tx) {
     }
 }
 
+fn reveal_current(s: &mut Workspace, tx: &mut Tx) {
+    let l = live_mut(s);
+    let Some(b) = &mut l.commands.turns else {
+        return;
+    };
+    if !std::mem::take(&mut b.reveal_current) {
+        return;
+    }
+    if let Some(selected) = b.selected.clone() {
+        tx.scroll_center_in_instant("timeline-scroll", selected);
+    }
+}
+
 pub(super) fn timeline(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     let Some(b) = &l.commands.turns else {
@@ -277,9 +293,8 @@ pub(super) fn timeline(s: &Workspace, k: &Kit) -> El {
     let count = rows.len();
     let active = rows
         .iter()
-        .position(|t| Some(&t.key) == b.selected.as_ref())
-        .unwrap_or(0);
-    let field = ui::field(&b.search, "Find a turn", "Find a turn…", k)
+        .position(|t| Some(&t.key) == b.selected.as_ref());
+    let field = ui::search_field(&b.search, "Find a turn", "Find a turn…", k)
         .w_full()
         .single_line()
         .edit_menu_changed(
@@ -338,7 +353,7 @@ pub(super) fn timeline(s: &Workspace, k: &Kit) -> El {
         .label("Conversation turns")
         .virtual_rows(
             count,
-            52.,
+            58.,
             move |_: &Workspace, i| keys[i].key.clone().into(),
             move |_: &Workspace, i| {
                 let turn = &rows[i];
@@ -372,11 +387,11 @@ pub(super) fn timeline(s: &Workspace, k: &Kit) -> El {
                         col()
                             .w_full()
                             .px(8.)
-                            .py(6.)
-                            .gap(3.)
-                            .radius(4.)
-                            .fill(if i == active {
-                                kit.c.hover
+                            .py(8.)
+                            .gap(4.)
+                            .radius(6.)
+                            .fill(if Some(i) == active {
+                                kit.c.pressed
                             } else {
                                 rune::Color::TRANSPARENT
                             })
@@ -434,7 +449,8 @@ pub(super) fn timeline(s: &Workspace, k: &Kit) -> El {
                 stick_bottom: false,
             })
             .child(list)
-            .scroll_bar(k),
+            .scroll_bar(k)
+            .on_mount(reveal_current),
     );
     if let Some(error) = picker
         .and_then(|p| p.error.as_ref())
@@ -467,7 +483,7 @@ pub(super) fn timeline(s: &Workspace, k: &Kit) -> El {
             } else {
                 "Reload turns"
             })
-            .variant(ButtonVariant::Outline)
+            .variant(ButtonVariant::GhostMuted)
             .disabled(loading || creating)
             .on_press(move |s: &mut Workspace| {
                 let l = live_mut(s);
@@ -485,7 +501,8 @@ pub(super) fn timeline(s: &Workspace, k: &Kit) -> El {
                     }
                 }
             })
-            .build(k),
+            .build(k)
+            .key("timeline-earlier"),
         );
     }
     body.child(ui::divider(k)).child(footer)
@@ -508,8 +525,8 @@ pub fn timeline_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         .iter()
         .position(|t| Some(t.key.as_str()) == focused.or(b.selected.as_deref()));
     let next = match ev.key {
-        Key::Down => (at.unwrap_or(0) + 1).min(rows.len().saturating_sub(1)),
-        Key::Up => at.unwrap_or(0).saturating_sub(1),
+        Key::Down => at.map_or(0, |i| (i + 1).min(rows.len().saturating_sub(1))),
+        Key::Up => at.map_or(0, |i| i.saturating_sub(1)),
         Key::Enter => {
             if let Some(turn) = rows.get(at.unwrap_or(0)) {
                 select(s, turn, l.panels.route_id(), tx);

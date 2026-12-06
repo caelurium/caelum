@@ -190,7 +190,7 @@ fn header(
                 "Stop"
             })
             .icon(&crate::STOP)
-            .variant(ButtonVariant::Outline)
+            .variant(ButtonVariant::Neutral)
             .disabled(!running || app.services.busy(&stop))
             .on_press(move |s: &mut Workspace| live_mut(s).app.task(stop.clone()))
             .build(k)
@@ -215,15 +215,20 @@ pub fn view(s: &Workspace, k: &Kit, index: usize) -> El {
         .key("background-shell-summary")
         .w_full()
         .center_y()
-        .gap(4.0)
-        .child(rune::icon(&ui::TERMINAL, 13.0).color(k.c.icon_muted))
-        .child(
-            ui::caption(&title, k)
-                .truncate()
-                .min_w(0.0)
-                .grow(1.0)
-                .help(&title),
-        );
+        .gap(4.0);
+    if collapsed || session.shells.len() > 1 {
+        summary = summary
+            .child(rune::icon(&ui::TERMINAL, 13.0).color(k.c.icon_muted))
+            .child(
+                ui::caption(&title, k)
+                    .truncate()
+                    .min_w(0.0)
+                    .grow(1.0)
+                    .help(&title),
+            );
+    } else {
+        summary = summary.child(rune::el().grow(1.0));
+    }
     if !collapsed {
         let id = shell.id.clone();
         summary = summary.child(
@@ -265,21 +270,7 @@ pub fn view(s: &Workspace, k: &Kit, index: usize) -> El {
         .key("background-shells")
         .w_full()
         .gap(4.0)
-        .padding(if collapsed { 0.0 } else { 9.0 })
-        .radius(8.0)
-        .fill(if collapsed {
-            rune::Color::TRANSPARENT
-        } else {
-            k.c.layer_01
-        })
-        .border(
-            1.0,
-            if collapsed {
-                rune::Color::TRANSPARENT
-            } else {
-                k.c.border_base
-            },
-        );
+        .py(if collapsed { 0.0 } else { 4.0 });
     if collapsed {
         return body.child(summary);
     }

@@ -94,7 +94,12 @@ pub fn queue_summary(s: &Workspace, k: &Kit, index: usize) -> El {
             k.c.warning.fg,
         )
     } else if open {
-        (k.c.hover, k.c.border_strong, k.c.text_base, k.c.text_base)
+        (
+            ui::tonal_fill(k),
+            rune::Color::TRANSPARENT,
+            k.c.text_base,
+            k.c.text_base,
+        )
     } else {
         (
             k.c.layer_01,
@@ -190,7 +195,7 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
     } else if paused {
         Some(
             Button::new("Resume")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::GhostMuted)
                 .on_press(move |s: &mut Workspace| live_mut(s).app.resume_queue(index))
                 .build(k)
                 .h(24.0)
@@ -201,7 +206,7 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
     } else if !session.queue.is_empty() {
         Some(
             Button::new("Pause")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::GhostMuted)
                 .on_press(move |s: &mut Workspace| {
                     live_mut(s).app.sessions[index].queue_paused = true;
                 })
@@ -262,7 +267,7 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
         if let Some(error) = item.error() {
             entry = entry.child(
                 Button::new("Retry")
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::GhostMuted)
                     .disabled(item.pending())
                     .on_press(move |s: &mut Workspace| live_mut(s).app.retry_queued(index, &retry))
                     .build(k)
@@ -383,6 +388,7 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
     }
 
     list.children(trailing.map(|action| action.self_end()))
+        .child(ui::divider(k).opacity(0.6).mt(4.0))
 }
 
 fn auto_resume_banner(
@@ -405,7 +411,7 @@ fn auto_resume_banner(
     };
     let mut actions = row().w_full().center_y().gap(6.0).child(
         Button::new("Retry now")
-            .variant(ButtonVariant::Outline)
+            .variant(ButtonVariant::Neutral)
             .on_press(move |s: &mut Workspace| {
                 let l = live_mut(s);
                 l.schedule();

@@ -201,7 +201,7 @@ pub fn view(
                 };
                 Some(
                     ui::Button::new(status_label)
-                        .variant(ButtonVariant::Outline)
+                        .variant(ButtonVariant::Neutral)
                         .on_press(move |s: &mut Workspace| {
                             let l = live_mut(s);
                             l.app.select(child_index);
@@ -225,7 +225,7 @@ pub fn view(
                     } else {
                         "Fix in child session"
                     })
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::Neutral)
                     .disabled(pending_worktree)
                     .on_press(move |s: &mut Workspace| {
                         let l = live_mut(s);
@@ -488,22 +488,19 @@ pub fn view(
         .h(34.0)
         .radius(0.0)
         .border(0.0, rune::Color::TRANSPARENT);
-    let mut split = row()
+    let split = row()
         .key("merge-controls")
         .h(34.0)
         .radius(8.0)
         .clip_rounded(8.0)
-        .fill(if ready { green } else { k.c.layer_02 })
+        .fill(if ready { green } else { ui::tonal_fill(k) })
         .child(merge_action)
         .child(rune::el().w(1.0).h_full().fill(if ready {
             k.alpha(rune::Color::WHITE, 0.25)
         } else {
-            k.c.border_strong
+            k.c.border_base
         }))
         .child(selector);
-    if !ready {
-        split = split.border(1.0, k.c.border_strong);
-    }
     let mut controls = col().w_full().px(12.0).py(10.0).gap(8.0).child(
         row()
             .w_full()

@@ -115,7 +115,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     .key("settings-navigation");
     for (name, target, glyph) in [
         ("Appearance", Page::Appearance, &crate::APPEARANCE),
-        ("Providers", Page::Providers, &ui::AGENT),
+        ("Providers", Page::Providers, &ui::SLIDERS),
         ("Remote machines", Page::Remote, &ui::SERVER),
         ("Worktrees", Page::Worktrees, &ui::BRANCH),
         ("Notifications", Page::Notifications, &ui::BELL),
@@ -177,7 +177,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         Page::Notifications => notifications(s, k),
         Page::About => about(s, k),
     };
-    let mut content = col().w_full().gap(12.0).pr(6.0).child(body);
+    let mut content = col().w_full().max_w(680.0).gap(12.0).pr(6.0).child(body);
     if let Some(error) = live(s).app.persistence_error() {
         content = content.child(
             ui::notice("Couldn’t save settings", error, k)
@@ -215,7 +215,6 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                     stick_bottom: false,
                 })
                 .child(content)
-                .max_w(860.)
                 .key("settings-scroll")
                 .scroll_bar(k),
         )
@@ -274,33 +273,29 @@ fn worktrees(s: &Workspace, k: &Kit) -> El {
     col()
         .w_full()
         .gap(12.0)
-        .child(heading(
-            "Worktrees",
-            "Choose where Caelum creates independent checkouts.",
-            k,
-        ))
+        .child(heading("Worktrees", "", k))
         .child(ui::caption("Storage directory", k))
-        .child(
-            ui::field(
-                &live(s).panels.directory,
-                "Worktree storage directory",
-                "~/.caelum/worktrees",
-                k,
-            )
-            .edit_menu("worktree-directory", |s| {
-                Some(&mut live_mut(s).panels.directory)
-            }),
-        )
-        .child(ui::divider(k))
         .child(
             row()
                 .w_full()
-                .flex_wrap()
                 .gap(8.0)
                 .center_y()
                 .child(
-                    Button::new("Choose folder…")
-                        .variant(ButtonVariant::Outline)
+                    ui::field(
+                        &live(s).panels.directory,
+                        "Worktree storage directory",
+                        "~/.caelum/worktrees",
+                        k,
+                    )
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .edit_menu("worktree-directory", |s| {
+                        Some(&mut live_mut(s).panels.directory)
+                    }),
+                )
+                .child(
+                    Button::new("Browse…")
+                        .variant(ButtonVariant::Neutral)
                         .on_press_tx(|s: &mut Workspace, tx| {
                             let route = live(s).panels.route_id();
                             tx.open_folder(
@@ -320,8 +315,16 @@ fn worktrees(s: &Workspace, k: &Kit) -> El {
                                 },
                             )
                         })
-                        .build(k),
-                )
+                        .build(k)
+                        .self_center(),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(8.0)
+                .center_y()
                 .child(
                     Button::new("Use default location")
                         .variant(ButtonVariant::GhostMuted)
@@ -376,11 +379,7 @@ fn worktrees(s: &Workspace, k: &Kit) -> El {
 
 fn notifications(s: &Workspace, k: &Kit) -> El {
     let p = &live(s).app.preferences;
-    let mut body = col().w_full().child(heading(
-        "Notifications",
-        "Choose when Caelum plays a sound.",
-        k,
-    ));
+    let mut body = col().w_full().child(heading("Notifications", "", k));
     let mut modes = ui::segmented_track();
     for (name, detail, mode) in [
         ("Off", "Keep the workspace quiet", "off"),
@@ -420,7 +419,7 @@ fn notifications(s: &Workspace, k: &Kit) -> El {
     for (name, delta) in [("−", -10i16), ("+", 10)] {
         volume = volume.child(
             Button::new(name)
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .disabled(if delta < 0 {
                     p.sound_volume == 0
                 } else {
@@ -517,8 +516,8 @@ fn about(s: &Workspace, k: &Kit) -> El {
                     .size(64.0, 64.0)
                     .center()
                     .radius(14.0)
-                    .fill(k.c.bg_base)
-                    .border(1.0, k.c.border_muted)
+                    .fill(k.c.layer_01)
+                    .border(1.0, k.c.border_base)
                     .child(icon(&crate::ORBIT, 34.0).color(k.c.text_accent)),
             )
             .child(
@@ -588,7 +587,7 @@ fn about(s: &Workspace, k: &Kit) -> El {
         "From a legacy Caelum settings file.",
         row().justify_end().child(
             Button::new("Import JSON…")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .on_press_tx(|s: &mut Workspace, tx| {
                     let route = live(s).panels.route_id();
                     tx.open_file(

@@ -112,7 +112,7 @@ fn process(p: &Process) -> String {
 }
 
 pub(super) fn pinned(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> Option<El> {
-    if !c.pinned_stats || !wide() {
+    if !c.pinned_stats || !wide() || super::inspection::owner(live(s)) == Some(id) {
         return None;
     }
     let sample = live(s).app.remote.monitor.sample(id)?;
@@ -366,7 +366,7 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                     .variant(if resume {
                         ButtonVariant::Contrast
                     } else {
-                        ButtonVariant::Outline
+                        ButtonVariant::Neutral
                     })
                     .on_press(move |s: &mut Workspace| {
                         if let Some(id) = owner(s) {

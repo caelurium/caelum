@@ -517,7 +517,7 @@ fn actions_section(s: &Workspace, k: &Kit, index: usize) -> El {
     if can_compact {
         buttons = buttons.child(
             Button::new("Compact session")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .disabled(compact_disabled)
                 .on_press(move |s: &mut Workspace| {
                     let l = live_mut(s);
@@ -536,7 +536,7 @@ fn actions_section(s: &Workspace, k: &Kit, index: usize) -> El {
     }
     buttons = buttons.child(
         Button::new("Start fresh with summary")
-            .variant(ButtonVariant::Outline)
+            .variant(ButtonVariant::Neutral)
             .disabled(fresh_disabled)
             .on_press(move |s: &mut Workspace| {
                 let l = live_mut(s);
@@ -648,7 +648,7 @@ fn pill_colors(level: ContextLevel, open: bool, k: &Kit) -> (Color, Color, Color
             k.alpha(k.c.warning.fg, 0.28),
             k.c.warning.fg,
         ),
-        ContextLevel::Normal if open => (k.c.hover, k.c.border_strong, k.c.text_base),
+        ContextLevel::Normal if open => (ui::tonal_fill(k), Color::TRANSPARENT, k.c.text_base),
         ContextLevel::Normal => (k.c.layer_01, k.c.border_base, k.c.text_base),
     }
 }
@@ -665,7 +665,7 @@ fn meter_colors(level: ContextLevel, open: bool, k: &Kit) -> (Color, Color, Colo
             k.alpha(k.c.warning.fg, 0.28),
             k.c.warning.fg,
         ),
-        ContextLevel::Normal if open => (k.c.hover, k.c.border_strong, k.c.text_base),
+        ContextLevel::Normal if open => (ui::tonal_fill(k), Color::TRANSPARENT, k.c.text_base),
         ContextLevel::Normal => (Color::TRANSPARENT, Color::TRANSPARENT, k.c.text_muted),
     }
 }

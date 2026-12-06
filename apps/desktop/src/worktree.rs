@@ -708,7 +708,7 @@ pub(crate) fn setup_banner(s: &Workspace, k: &Kit, project: &str) -> Option<El> 
             .padding(10.0)
             .radius(8.0)
             .fill(k.c.layer_01)
-            .border(1.0, k.c.border_strong)
+            .border(1.0, k.c.border_base)
             .child(
                 row()
                     .w_full()
@@ -743,7 +743,7 @@ pub(crate) fn setup_banner(s: &Workspace, k: &Kit, project: &str) -> Option<El> 
                             )
                             .child(
                                 ui::Button::new("Run once")
-                                    .variant(ButtonVariant::Outline)
+                                    .variant(ButtonVariant::GhostMuted)
                                     .on_press(move |s: &mut Workspace| {
                                         if live_mut(s)
                                             .app

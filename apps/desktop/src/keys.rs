@@ -47,11 +47,14 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 tx.focus_when_shown("stats-project-trigger", true);
                 return true;
             }
-            if !l.base_obscured()
-                && !tx.focus_within("workspace-route")
-                && completion::on_key(s, ev, tx)
-            {
-                return true;
+            if !l.base_obscured() && !tx.focus_within("workspace-route") {
+                if completion::on_key(s, ev, tx) {
+                    return true;
+                }
+                if s.working() {
+                    s.stop();
+                    return true;
+                }
             }
             panels::back(s, tx);
             return true;
@@ -59,6 +62,15 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if l.base_obscured() || tx.focus_within("workspace-route") {
             return runner::on_key(s, ev, tx) || panels::route_key(s, ev, tx);
         }
+    }
+    if s.live.is_some()
+        && ev.key == Key::Escape
+        && ["review-composer", "review-line-editor", "thread-reply-form"]
+            .iter()
+            .any(|k| tx.focus_within(k))
+        && panels::close_review_editor(s, tx)
+    {
+        return true;
     }
     if s.live.is_some()
         && (overview::on_key(s, ev, tx)

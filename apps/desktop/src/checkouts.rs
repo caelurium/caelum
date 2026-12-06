@@ -376,7 +376,7 @@ pub(crate) fn section(
             )
             .child(
                 ui::Button::new("Prune merged…")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .disabled(eligible == 0 || preview_open)
                 .on_press({
                     let project = project.to_owned();

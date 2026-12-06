@@ -187,6 +187,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     }
     let mut body = col()
         .w_full()
+        .max_w(820.0)
         .gap(12.0)
         .child(ranges)
         .child(row().child(providers).label("Statistics provider"));

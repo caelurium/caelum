@@ -119,6 +119,8 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
     } else {
         "Inspect all".into()
     };
+    let inspecting = live(s).panels.overlay() == Some(crate::panels::Screen::Subagents)
+        && live(s).subagents.owner == Some(index);
     let can_stop = items.iter().any(|i| i.outcome == Outcome::Running);
     let actions = row()
         .center_y()
@@ -134,15 +136,15 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
                 .px(7.0)
                 .key("subagents-composer-stop-all")
         }))
-        .child(
+        .children((!inspecting).then(|| {
             ui::Button::new(inspect)
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(move |s: &mut Workspace| open(s, index))
                 .build(k)
                 .h(22.0)
                 .px(8.0)
-                .key("subagents-composer-inspect"),
-        );
+                .key("subagents-composer-inspect")
+        }));
 
     let mut strip = col()
         .key("subagents-composer-strip")

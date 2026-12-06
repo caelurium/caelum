@@ -26,7 +26,7 @@ pub enum Filter {
 
 #[derive(Default)]
 pub struct State {
-    owner: Option<usize>,
+    pub(super) owner: Option<usize>,
     pub filter: Filter,
     pub search: TextEdit,
     expanded: HashMap<(usize, String), usize>,
@@ -381,7 +381,7 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         );
     }
 
-    let search = ui::field(
+    let search = ui::search_field(
         &l.subagents.search,
         "Filter subagents",
         "Search by task, agent or model…",
@@ -482,7 +482,7 @@ fn render_row(s: &Workspace, k: &Kit, item: RowItem) -> El {
                 .variant(if item.needs_input {
                     ButtonVariant::Contrast
                 } else {
-                    ButtonVariant::Outline
+                    ButtonVariant::GhostMuted
                 })
                 .on_press_tx(move |s: &mut Workspace, tx| {
                     super::open_child(s, origin, parent, &open_id, tx)

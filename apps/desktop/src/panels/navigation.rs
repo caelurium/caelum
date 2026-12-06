@@ -310,12 +310,49 @@ impl Panels {
     }
 }
 
-pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
+pub(crate) fn route_toolbar(s: &Workspace, k: &Kit) -> Option<El> {
+    let l = s.live.as_ref()?;
+    if l.panels.placement(l.window_width.get()) != Some(Placement::Page) {
+        return None;
+    }
+    let route = l.panels.route().filter(|_| !l.panels.stale_page(l))?;
+    let title = super::overlays::title(s, &route.content)?;
+    let id = route.id;
+    let close = move |s: &mut Workspace, tx: &mut Tx| {
+        if live(s).panels.route_id() == Some(id) {
+            back(s, tx);
+        }
+    };
+    let button = ui::Button::new("Back")
+        .icon(&ui::BACK)
+        .variant(ButtonVariant::GhostMuted)
+        .on_press_tx(close)
+        .build(k)
+        .key("workspace-back")
+        .self_center();
+    let heading = text(title)
+        .key("workspace-route-title")
+        .font(k.ty.ui_medium)
+        .color(k.c.text_base)
+        .truncate()
+        .grow(1.0);
+    Some(
+        row()
+            .w_full()
+            .min_w(0.)
+            .center_y()
+            .gap(8.)
+            .child(button)
+            .child(heading),
+    )
+}
+
+pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>, rule: rune::Color) -> El {
     let l = live(s);
     let Some(route) = l.panels.route().filter(|_| !l.panels.stale_page(l)) else {
         return col();
     };
-    let Some((title, _, body)) = super::overlays::body(s, k, &route.content, layers) else {
+    let Some((title, body)) = super::overlays::body(s, k, &route.content, layers) else {
         return col();
     };
     let id = route.id;
@@ -325,25 +362,10 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         }
     };
     let page = l.panels.placement(l.window_width.get()) == Some(Placement::Page);
-    let button = if page {
-        ui::Button::new("Back")
-            .icon(&ui::BACK)
-            .variant(ButtonVariant::GhostMuted)
-            .on_press_tx(close)
-            .build(k)
-    } else {
-        crate::quiet_button(k.glyph.close, "Close detail")
-            .on_press_tx(close)
-            .build(k)
-    }
-    .key("workspace-back");
-    let heading = text(title)
-        .font(k.ty.ui_medium)
-        .color(k.c.text_base)
-        .truncate()
-        .grow(1.0);
-    let header = row().w_full().h(42.).center_y().px(10.).gap(8.);
-    col()
+    // Vercel docks routes flush on the shell like Files/Changes. Caelum and the
+    // other families keep the raised layer that separates a temporary reader.
+    let vercel = l.app.preferences.theme_family == "vercel";
+    let mut view = col()
         .key("workspace-route")
         .role("region")
         .label(title)
@@ -351,12 +373,41 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .h_full()
         .min_w(0.)
         .min_h(0.)
-        .fill(k.c.layer_01)
-        .child(if page {
-            header.child(button).child(heading)
+        .fill(if page {
+            k.c.page
+        } else if vercel {
+            super::inspector_surface(k)
         } else {
-            header.child(heading).child(button)
-        })
-        .child(ui::divider(k))
-        .child(col().w_full().grow(1.).min_h(0.).padding(12.).child(body))
+            k.c.layer_01
+        });
+    if !page {
+        let button = crate::quiet_button(k.glyph.close, "Close detail")
+            .on_press_tx(close)
+            .build(k)
+            .key("workspace-back")
+            .self_center();
+        let heading = text(title)
+            .key("workspace-route-title")
+            .font(k.ty.ui_medium)
+            .color(k.c.text_base)
+            .truncate()
+            .grow(1.0);
+        view = view.child(
+            row()
+                .w_full()
+                .h(42.)
+                .center_y()
+                .px(10.)
+                .gap(8.)
+                .child(heading)
+                .child(button),
+        );
+    }
+    view = view
+        .child(ui::divider(k).key("workspace-route-rule").fill(rule))
+        .child(col().w_full().grow(1.).min_h(0.).padding(12.).child(body));
+    if !page && vercel {
+        view = view.border(1.0, rule);
+    }
+    view
 }
