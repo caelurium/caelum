@@ -218,7 +218,8 @@ pub fn thumbnail(s: &Workspace, k: &Kit, project: &str, media: &Media, trigger: 
         .h(170.0)
         .max_w(420.0)
         .radius(8.0)
-        .border(1.0, k.c.border_base)
+        .fill(ui::tonal_fill(k))
+        .clip_rounded(8.0)
         .focus_ring(1.5, 0.0, k.c.border_focus)
         .child(
             rune::el()
