@@ -41,6 +41,20 @@ impl Workspace {
             })
     }
 
+    /// Requested changes on the checkout's current branch, never a branch that
+    /// happens to be recorded on another session in the same project.
+    pub fn checkout_requested_changes(&self, project: &str) -> Option<&GitHubPullRequest> {
+        let branch = self
+            .services
+            .checkouts
+            .get(project)?
+            .git
+            .as_ref()?
+            .branch
+            .as_deref()?;
+        self.services.requested_changes(project, branch)
+    }
+
     pub(super) fn discover_session_pull_requests(&mut self, index: usize) {
         let Some(session) = self.sessions.get(index) else {
             return;

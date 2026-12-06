@@ -255,6 +255,9 @@ pub(super) fn timeline_row(
                 "Ask a question, describe a change, or @mention a file.",
                 k,
             ));
+            if prefix == "live" && !live.split.is_visible(live.window_width.get()) {
+                content = content.children(crate::starters::session(s, k, index));
+            }
             if let Some(error) = live.app.notices.get(&session.scope) {
                 let scope = session.scope.clone();
                 content = content.child(
