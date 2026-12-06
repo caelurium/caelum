@@ -174,11 +174,15 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
                     field["key"].as_str().unwrap_or_default()
                 ))
                 .radius(8.0)
-                .fill(k.alpha(k.c.text_base, if selected { 0.075 } else { 0.025 }))
+                .fill(if selected {
+                    k.alpha(k.c.text_accent, 0.10)
+                } else {
+                    k.alpha(k.c.text_base, 0.025)
+                })
                 .border(
                     1.0,
                     if selected {
-                        k.c.border_focus
+                        k.alpha(k.c.text_accent, 0.34)
                     } else {
                         k.alpha(k.c.text_base, 0.06)
                     },

@@ -24,26 +24,38 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let available = app.selectable_providers(project.as_deref());
     let mut body = col().w_full().child(super::heading("Providers", "", k));
     if available.len() > 1 {
-        let mut defaults = ui::segmented_track().label("Default provider");
-        for &p in &available {
-            let destination = project.clone();
-            defaults = defaults.child(
-                ui::segment(
-                    ui::provider_name(p),
-                    app.default_provider_for(destination.as_deref()) == p,
-                    k,
-                )
-                .on_press(move |s: &mut Workspace| {
+        let names: Vec<String> = available
+            .iter()
+            .map(|&p| ui::provider_name(p).to_owned())
+            .collect();
+        let current = ui::provider_name(app.default_provider_for(project.as_deref()));
+        let destination = project.clone();
+        let providers_list = available.clone();
+        let default_select = picker(
+            s,
+            k,
+            layers,
+            "default-provider",
+            &names,
+            current,
+            move |s, value| {
+                if let Some(&chosen) = providers_list
+                    .iter()
+                    .find(|&&p| ui::provider_name(p) == value)
+                {
                     live_mut(s)
                         .app
-                        .set_default_provider_for(destination.as_deref(), p)
-                })
-                .grow(1.0)
-                .key(format!("default-provider-{}", p.as_str())),
-            );
-        }
+                        .set_default_provider_for(destination.as_deref(), chosen);
+                }
+            },
+        );
         body = body
-            .child(setting_row("Default for new sessions", "", defaults, k))
+            .child(setting_row(
+                "Default for new sessions",
+                "",
+                row().justify_end().child(default_select),
+                k,
+            ))
             .child(ui::divider(k));
     }
     let mut tabs = ui::segmented_track().label("Provider settings");
