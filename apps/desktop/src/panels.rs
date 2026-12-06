@@ -637,7 +637,7 @@ pub fn show(s: &mut Workspace, screen: Screen) {
     let live = live_mut(s);
     match screen {
         Screen::Files | Screen::Changes => live.panels.inspector = screen,
-        Screen::Session | Screen::Fork | Screen::Timeline => live.panels.set_overlay(Some(screen)),
+        Screen::Fork | Screen::Timeline => live.panels.set_overlay(Some(screen)),
         _ => live.panels.screen = screen,
     }
     let Some(project) = live.app.active_project.clone() else {

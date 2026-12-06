@@ -47,11 +47,14 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 tx.focus_when_shown("stats-project-trigger", true);
                 return true;
             }
-            if !l.base_obscured()
-                && !tx.focus_within("workspace-route")
-                && completion::on_key(s, ev, tx)
-            {
-                return true;
+            if !l.base_obscured() && !tx.focus_within("workspace-route") {
+                if completion::on_key(s, ev, tx) {
+                    return true;
+                }
+                if s.working() {
+                    s.stop();
+                    return true;
+                }
             }
             panels::back(s, tx);
             return true;
