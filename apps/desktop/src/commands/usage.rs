@@ -45,15 +45,25 @@ pub(crate) fn view(s: &Workspace, k: &Kit, scope: &Scope, session_index: Option<
         .get(project)
         .and_then(|c| c.usage.get(&provider));
     let mut body = col().w_full().max_w(720.0).gap(12.0).child(
-        ui::caption(
-            format!(
-                "{} · {}",
-                provider.name(),
-                l.app.checkout_directory(project)
-            ),
-            k,
-        )
-        .wrap(),
+        row()
+            .w_full()
+            .center_y()
+            .justify_between()
+            .gap(8.0)
+            .child(
+                ui::caption(
+                    format!(
+                        "{} · {}",
+                        provider.name(),
+                        l.app.checkout_directory(project)
+                    ),
+                    k,
+                )
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+            )
+            .child(super::service_refresh(s, k, task.clone())),
     );
     if let Some(index) = session_index
         && l.app.sessions.get(index).is_some_and(|session| {

@@ -285,7 +285,23 @@ pub fn view(s: &Workspace, k: &Kit, screen: Screen, layers: &mut Vec<El>) -> El 
     }
 }
 
-pub(super) fn service_status(mut body: El, s: &Workspace, k: &Kit, task: Task, cached: bool) -> El {
+pub(crate) fn service_refresh(s: &Workspace, k: &Kit, task: Task) -> El {
+    let services = &live(s).app.services;
+    Button::new(if services.busy(&task) {
+        "Loading…"
+    } else if services.error(&task).is_some() {
+        "Retry"
+    } else {
+        "Refresh"
+    })
+    .icon(&ui::REFRESH)
+    .variant(ButtonVariant::GhostMuted)
+    .disabled(services.busy(&task))
+    .on_press(move |s: &mut Workspace| live_mut(s).app.task(task.clone()))
+    .build(k)
+}
+
+pub(crate) fn service_status(mut body: El, s: &Workspace, k: &Kit, task: Task, cached: bool) -> El {
     let services = &live(s).app.services;
     if let Some(error) = services.error(&task) {
         body = body.child(ui::notice(
@@ -301,22 +317,6 @@ pub(super) fn service_status(mut body: El, s: &Workspace, k: &Kit, task: Task, c
             k,
         ));
     }
-    body = body.child(ui::divider(k)).child(
-        row().w_full().justify_end().child(
-            Button::new(if services.busy(&task) {
-                "Loading…"
-            } else if services.error(&task).is_some() {
-                "Retry"
-            } else {
-                "Refresh"
-            })
-            .icon(&ui::REFRESH)
-            .variant(ButtonVariant::GhostMuted)
-            .disabled(services.busy(&task))
-            .on_press(move |s: &mut Workspace| live_mut(s).app.task(task.clone()))
-            .build(k),
-        ),
-    );
     col()
         .key("command-results")
         .w_full()
@@ -325,6 +325,6 @@ pub(super) fn service_status(mut body: El, s: &Workspace, k: &Kit, task: Task, c
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(body)
+        .child(body.self_center())
         .scroll_bar(k)
 }
