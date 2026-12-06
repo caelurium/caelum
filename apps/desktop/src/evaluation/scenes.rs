@@ -188,6 +188,10 @@ pub(crate) const SCENES: &[Scene] = &[
     ("overview-stale", |s| scene(s, "overview-stale")),
     ("overview-cached", |s| scene(s, "overview-cached")),
     ("worktrees", |s| scene(s, "worktrees")),
+    ("vercel-worktrees", |s| scene(s, "vercel-worktrees")),
+    ("vercel-worktrees-empty", |s| {
+        scene(s, "vercel-worktrees-empty")
+    }),
     ("sidebar-worktrees", |s| scene(s, "sidebar-worktrees")),
     ("sidebar-worktrees-many", |s| {
         scene(s, "sidebar-worktrees-many")
@@ -276,6 +280,7 @@ pub(crate) const SCENES: &[Scene] = &[
         crate::commands::rename::heading(s, index, &mut rune::Tx::default());
     }),
     ("timeline", |s| scene(s, "timeline")),
+    ("vercel-timeline", |s| scene(s, "vercel-timeline")),
     ("usage", |s| scene(s, "usage")),
     ("stats", |s| scene(s, "stats")),
     ("stats-empty", |s| scene(s, "stats-empty")),
@@ -521,7 +526,11 @@ pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
     use caelum_core::application::Provider;
     use serde_json::json;
 
-    if name == "timeline" {
+    if name == "timeline" || name == "vercel-timeline" {
+        if name == "vercel-timeline" {
+            l.app.preferences.theme_family = "vercel".into();
+            l.app.preferences.accent_color = "theme".into();
+        }
         let session = &mut l.app.sessions[0];
         session.conversation = Default::default();
         let prompts = [
@@ -573,7 +582,7 @@ pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
             })
             .collect();
         session.conversation.history(Provider::Codex, &turns, false);
-        l.current_prompt = Some("codex-prompt-0".into());
+        l.current_prompt = Some("codex-prompt-42".into());
         crate::commands::browse_turns(l, 0, None);
     } else if name == "timeline-empty" {
         l.app.sessions[0].conversation = Default::default();

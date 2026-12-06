@@ -319,17 +319,22 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         crate::panels::show(state, crate::panels::Screen::Session);
         return true;
     }
+    let worktrees = name.strip_prefix("vercel-").unwrap_or(name);
     if matches!(
-        name,
+        worktrees,
         "worktrees"
             | "worktrees-loading"
             | "worktrees-error"
             | "worktrees-empty"
             | "worktree-create"
     ) {
+        if name.starts_with("vercel-") {
+            l.app.preferences.theme_family = "vercel".into();
+            l.app.preferences.accent_color = "theme".into();
+        }
         crate::panels::show(state, crate::panels::Screen::Worktrees);
         let l = state.live.as_mut().unwrap();
-        if name == "worktrees-loading" {
+        if worktrees == "worktrees-loading" {
             return true;
         }
         let mut listing: caelum_protocol::GitWorktrees = serde_json::from_value(json!({
@@ -339,7 +344,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
                 {"path":"/Users/oscar/.caelum/worktrees/caelum-7d0420ab/feat-native","project":{"path":"/Users/oscar/.caelum/worktrees/caelum-7d0420ab/feat-native","name":"Caelum"},"branch":"feat/native","main":false,"locked":null,"prunable":null,"available":true}
             ]
         })).unwrap();
-        if name == "worktrees-empty" {
+        if worktrees == "worktrees-empty" {
             listing.worktrees.retain(|tree| tree.main);
         }
         worktrees::seed(l, listing);
@@ -357,13 +362,13 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             )],
         );
         finish_fixture_reads(l);
-        if name == "worktrees-error" {
+        if worktrees == "worktrees-error" {
             l.app.services.checkouts.get_mut(project).unwrap().error = Some(
                 "This checkout has uncommitted changes. Commit or move them before removing it."
                     .into(),
             );
         }
-        if name == "worktree-create" {
+        if worktrees == "worktree-create" {
             crate::worktree::open(state, project.into(), Provider::OpenCode);
         }
         return true;
@@ -372,6 +377,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         name,
         "timeline"
             | "timeline-empty"
+            | "vercel-timeline"
             | "usage"
             | "usage-loading"
             | "stats"
@@ -379,7 +385,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "stats-error"
             | "stats-empty"
     ) {
-        if name.starts_with("timeline") {
+        if matches!(name, "timeline" | "timeline-empty" | "vercel-timeline") {
             scenes::apply_timeline(l, name);
             return true;
         }

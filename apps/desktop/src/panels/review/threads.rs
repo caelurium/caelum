@@ -25,10 +25,12 @@ pub(in crate::panels) fn thread_actions(
                 .disabled(busy)
                 .on_press_tx(move |s: &mut Workspace, tx| {
                     if replying {
-                        close(s);
-                    } else {
-                        owner.open(s, field.clone());
+                        if Editor::active_for(s, &owner, &field).is_some() {
+                            close(s, tx);
+                        }
+                    } else if owner.open(s, field.clone()) {
                         tx.scroll_into_view("thread-reply-form");
+                        tx.focus_when_shown("thread-reply-input", false);
                     }
                 })
                 .build(k)
@@ -45,13 +47,14 @@ pub(in crate::panels) fn thread_actions(
             Button::new(if resolved { "Resolve" } else { "Unresolve" })
                 .variant(ButtonVariant::GhostMuted)
                 .disabled(busy)
-                .on_press(move |s: &mut Workspace| {
+                .on_press_tx(move |s: &mut Workspace, tx| {
                     owner.send(
                         s,
                         GitHubReviewWrite::SetResolved {
                             thread_id: id.clone(),
                             resolved,
                         },
+                        tx,
                     )
                 })
                 .build(k)
@@ -77,9 +80,8 @@ pub(in crate::panels) fn thread_actions(
                 Button::new("Post reply")
                     .variant(ButtonVariant::Contrast)
                     .disabled(busy || editor.text.text.trim().is_empty())
-                    .on_press(move |s: &mut Workspace| {
-                        let Some(e) = Editor::active(s)
-                            .filter(|e| matches!(&e.field, Field::Reply(thread) if thread == &id))
+                    .on_press_tx(move |s: &mut Workspace, tx| {
+                        let Some(e) = Editor::active_for(s, &owner, &Field::Reply(id.clone()))
                         else {
                             return;
                         };
@@ -90,6 +92,7 @@ pub(in crate::panels) fn thread_actions(
                                 thread_id: id.clone(),
                                 body,
                             },
+                            tx,
                         );
                     })
                     .build(k)

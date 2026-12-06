@@ -22,6 +22,8 @@ fn fork_slash_command_uses_the_chosen_turn_and_preserves_the_parent_editor() {
     });
     advance(&mut rt, 0.2);
     assert!(rt.find("fork-turn-older").is_some());
+    // The first Down picks the first row; the older turn is the second row.
+    key(&mut rt, Key::Down, Mods::default());
     key(&mut rt, Key::Down, Mods::default());
     key(&mut rt, Key::Enter, Mods::default());
     rt.update(|s, _| {
