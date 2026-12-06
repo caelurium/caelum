@@ -43,6 +43,11 @@ fn composer_items(mut items: Vec<RowItem>) -> (Vec<RowItem>, usize) {
 
 /// Shows running tasks and children waiting on a live request from a resumed turn.
 pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
+    if live(s).panels.overlay() == Some(crate::panels::Screen::Subagents)
+        && live(s).subagents.owner == Some(index)
+    {
+        return None;
+    }
     let (mut items, completed) = composer_items(collect_items(s, index, now()));
     if items.is_empty() {
         return None;
@@ -171,7 +176,7 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
         }
     }
 
-    Some(strip)
+    Some(strip.child(ui::divider(k)))
 }
 
 /// A single active child needs no count, disclosure or card: keep its name,
@@ -198,8 +203,7 @@ fn single_strip(k: &Kit, index: usize, item: RowItem) -> El {
             .px(8.0)
             .key("subagents-composer-stop")
     });
-    row()
-        .key("subagents-composer-strip")
+    let line = row()
         .w_full()
         .center_y()
         .gap(4.0)
@@ -247,7 +251,13 @@ fn single_strip(k: &Kit, index: usize, item: RowItem) -> El {
                 .h(24.0)
                 .px(8.0)
                 .key("subagents-composer-inspect"),
-        )
+        );
+    col()
+        .key("subagents-composer-strip")
+        .w_full()
+        .gap(4.0)
+        .child(line)
+        .child(ui::divider(k))
 }
 
 /// Each virtual row represents one entry or a run of consecutive subagent calls.
