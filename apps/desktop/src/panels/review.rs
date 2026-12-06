@@ -172,11 +172,20 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .py(12.0)
         });
     }
-    let mut discussion = col().w_full().gap(10.0);
+    let mut discussion = col().w_full().gap(4.0);
+    let mut first = true;
     for comment in review.discussion.iter().chain(&review.reviews) {
+        if !first {
+            discussion = discussion.child(ui::divider(k));
+        }
+        first = false;
         discussion = discussion.child(comment_view(s, k, project, url, comment));
     }
     for thread in &review.threads {
+        if !first {
+            discussion = discussion.child(ui::divider(k));
+        }
+        first = false;
         discussion = discussion.child(thread_view(s, k, project, url, thread));
     }
     content = content.child(discussion);
