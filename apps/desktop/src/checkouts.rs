@@ -396,9 +396,7 @@ pub(crate) fn section(
             .children(add),
     );
     if editing_form {
-        body = body
-            .child(crate::worktree::view(s, k, layers))
-            .child(ui::divider(k));
+        body = body.child(ui::card(k).child(crate::worktree::view(s, k, layers)));
     }
     if let Some(error) = error(app, project) {
         body = body.child(ui::notice("Couldn't update worktrees", error, k));
@@ -475,7 +473,7 @@ pub(crate) fn section(
         }
         line = line.child(
             ui::Button::new(if removing { "Removing…" } else { "Remove" })
-                .variant(ButtonVariant::Danger)
+                .variant(ButtonVariant::GhostMuted)
                 .disabled(removal(app, project, &tree.path).is_none())
                 .on_press({
                     let project = project.to_owned();
@@ -531,6 +529,15 @@ pub(crate) fn section(
             },
         );
     }
+    let rows = if count > 0 {
+        rows.px(12.0)
+            .py(4.0)
+            .radius(10.0)
+            .fill(k.c.layer_01)
+            .border(1.0, k.c.border_base)
+    } else {
+        rows
+    };
     let mut content = col().w_full().gap(12.0);
     if let Some(report) = report {
         content = content.children(lifecycle::report_view(report, k));
