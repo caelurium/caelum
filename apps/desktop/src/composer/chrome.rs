@@ -271,14 +271,13 @@ fn chip(kind: Kind, glyph: &'static Icon, value: &str, k: &Kit) -> El {
             .px(8.)
             .gap(5.)
             .center_y()
-            .radius(14.)
-            .fill(k.c.layer_01)
-            .border(1., k.c.border_base)
+            .radius(6.)
+            .fill(rune::Color::TRANSPARENT)
             .child(icon(glyph, 13.).color(k.c.icon_muted).a11y_hidden())
             .child(
                 text(value)
                     .font(k.ty.small_medium)
-                    .color(k.c.text_base)
+                    .color(k.c.text_muted)
                     .min_w(0.)
                     .truncate(),
             ),
