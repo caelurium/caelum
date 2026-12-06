@@ -227,6 +227,59 @@ pub(super) fn dismiss(l: &mut crate::live::Live, overlay: Option<Screen>) {
     }
 }
 
+pub(super) fn title<'a>(s: &'a Workspace, payload: &'a Overlay) -> Option<&'a str> {
+    Some(match payload.screen() {
+        Screen::VmStats => "Machine stats",
+        Screen::Settings => "Settings",
+        Screen::VmSetup => live(s).remote.setup.title(),
+        Screen::RemoveVm => {
+            if live(s)
+                .panels
+                .removal()
+                .is_some_and(|removal| removal.machine.is_some())
+            {
+                "Delete VM on Boat?"
+            } else {
+                "Remove VM setup?"
+            }
+        }
+        Screen::Worktrees => "Worktrees",
+        Screen::Shells => "Background commands",
+        Screen::Subagents => "Subagents",
+        Screen::Runner => "Run checkout command",
+        Screen::Timeline => crate::commands::timeline_title(live(s)),
+        Screen::Checkpoints => "Git checkpoints",
+        Screen::Context => "Context usage",
+        Screen::ApprovalRules => "Session approval rules",
+        Screen::RestoreCheckpoint => "Restore checkpoint files?",
+        Screen::Fork => "Confirm rewind",
+        Screen::Usage => "Overview / Allowances",
+        Screen::Stats => "Overview / Statistics",
+        Screen::ExpandedMedia => match payload {
+            Overlay::ExpandedMedia(picture) => &picture.name,
+            _ => return None,
+        },
+        Screen::Diagram => "Mermaid diagram",
+        Screen::Image => match payload {
+            Overlay::Image(preview) => preview.media.name.as_str(),
+            _ => return None,
+        },
+        Screen::Attachment => match payload {
+            Overlay::Attachment(preview) => crate::composer::preview_title(preview),
+            _ => return None,
+        },
+        Screen::Palette if crate::palette::destinations::shown(live(s)) => {
+            if crate::home::is_home(s) {
+                "Choose a destination"
+            } else {
+                "New session"
+            }
+        }
+        Screen::Palette => "Command palette",
+        _ => return None,
+    })
+}
+
 pub(super) fn body<'a>(
     s: &'a Workspace,
     k: &Kit,
