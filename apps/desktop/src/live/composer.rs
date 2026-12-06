@@ -130,7 +130,8 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         }))
         .child(submit);
     let activity =
-        caelum_core::application::presentation::activity(session, live.app.needs_input(session));
+        caelum_core::application::presentation::activity(session, live.app.needs_input(session))
+            .filter(|a| a.kind != caelum_core::application::presentation::ActivityKind::Input);
     let has_queue = !session.queue.is_empty() || !session.inbox.items.is_empty();
     let status =
         row()
