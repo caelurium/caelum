@@ -197,8 +197,9 @@ fn overview(l: &mut Live) {
         project_path: session.scope.project.clone(),
         session_id: session.remote_id.clone(),
         request_id: "preview-site".into(),
-        summary: "Allow the agent to start the preview server?".into(),
-        description: String::new(),
+        summary: "Codex requests approval to run a command".into(),
+        description:
+            "Command: cargo test --workspace --locked\nWorking directory: /projects/website".into(),
     });
     l.app.sessions[5].queue.push(QueuedPrompt {
         provider_command: false,

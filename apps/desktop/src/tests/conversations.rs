@@ -159,7 +159,7 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
         assert!(tile_shows(
             &rt,
             "overview-session-4",
-            "Allow the agent to start the preview"
+            "Approval needed · cargo test --workspace --locked"
         ));
         assert!(tile_shows(
             &rt,
@@ -224,10 +224,89 @@ fn narrow_overview_keeps_its_counters_and_feed_in_view() {
 }
 
 #[test]
+fn overview_prioritizes_pending_requests_over_passive_waiting() {
+    let mut rt = design_runtime("conversation-overview", (1280.0, 1000.0));
+    rt.update(|s, _| {
+        live_mut(s).app.sessions[0].error = Some("Provider process exited".into());
+    });
+    advance(&mut rt, 0.2);
+    let y = |key| element(&rt, key).rect[1];
+    assert!(
+        y("overview-session-1") < y("overview-session-4"),
+        "pending questions should lead approvals"
+    );
+    assert!(
+        y("overview-session-4") < y("overview-session-0"),
+        "pending approvals should lead passive waiting"
+    );
+
+    click(&mut rt, "overview-requests");
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        live(&rt.state).overview.cursor,
+        Some(caelum_core::application::FeedSession::Local(1))
+    );
+}
+
+#[test]
+fn overview_approval_shows_the_pending_command_and_answers_once() {
+    let mut rt = design_runtime("conversation-overview", (1280.0, 1000.0));
+    reveal(&mut rt, "overview-session-4");
+    assert!(tile_shows(
+        &rt,
+        "overview-session-4",
+        "Approval needed · cargo test --workspace --locked"
+    ));
+    assert!(rt.find("overview-approve-4").is_some());
+    assert!(rt.find("overview-deny-4").is_some());
+
+    click(&mut rt, "overview-approve-4");
+    let commands = rt.state.live.as_mut().unwrap().app.commands();
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|(_, command)| matches!(
+                command,
+                Command::Approve(prompt, caelum_protocol::ApprovalDecision::AllowOnce)
+                    if prompt.request_id == "preview-site"
+            ))
+            .count(),
+        1
+    );
+    assert_eq!(
+        live(&rt.state).panels.screen,
+        Screen::Overview,
+        "inline approval must not leave Overview"
+    );
+
+    click(&mut rt, "overview-approve-4");
+    assert!(
+        rt.state
+            .live
+            .as_mut()
+            .unwrap()
+            .app
+            .commands()
+            .iter()
+            .all(|(_, command)| !matches!(command, Command::Approve(..))),
+        "a second click must not repeat the one-shot decision"
+    );
+
+    rt.update(|s, _| live_mut(s).app.approvals.clear());
+    advance(&mut rt, 0.2);
+    assert!(rt.find("overview-approve-4").is_none());
+    assert!(rt.find("overview-deny-4").is_none());
+}
+
+#[test]
 fn overview_excerpts_wrap_within_their_rows_and_settled_rows_stay_compact() {
     let mut rt = design_runtime("conversation-overview", (800.0, 620.0));
     let summary = "Allow the agent to read the build configuration, start the local preview server, and check the new keyboard shortcuts in both themes before continuing with the review?";
-    rt.update(|s, _| live_mut(s).app.approvals[0].summary = summary.into());
+    rt.update(|s, _| {
+        let prompt = &mut live_mut(s).app.approvals[0];
+        prompt.summary = summary.into();
+        prompt.description.clear();
+    });
     reveal(&mut rt, "overview-session-4");
     let row = element(&rt, "overview-session-4");
     let expected = format!("Approval needed · {summary}");

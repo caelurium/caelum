@@ -36,6 +36,25 @@ enum ListRow {
     },
 }
 
+fn waiting_priority(l: &Live, id: &FeedSession) -> u8 {
+    let FeedSession::Local(index) = id else {
+        return 2;
+    };
+    l.app
+        .sessions
+        .get(*index)
+        .and_then(|session| l.app.overview_activity(session))
+        .map_or(2, |activity| match activity {
+            OverviewActivity::Question => 0,
+            OverviewActivity::Approval(_) => 1,
+            _ => 2,
+        })
+}
+
+fn sort_waiting(l: &Live, waiting: &mut [FeedSession]) {
+    waiting.sort_by_key(|id| waiting_priority(l, id));
+}
+
 pub(super) fn ordered_sessions(l: &Live) -> Vec<FeedSession> {
     let filter = l.overview.bucket_filter;
     let all = l
@@ -55,6 +74,7 @@ pub(super) fn ordered_sessions(l: &Live) -> Vec<FeedSession> {
             SessionBucket::Settled => settled.push(id),
         }
     }
+    sort_waiting(l, &mut waiting);
     let mut ordered = Vec::with_capacity(waiting.len() + running.len() + settled.len());
     if !l.overview.is_collapsed(SessionBucket::Waiting) {
         ordered.extend(waiting);
@@ -124,6 +144,7 @@ pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
             SessionBucket::Settled => settled.push(id),
         }
     }
+    sort_waiting(l, &mut waiting);
     let mut flat = Vec::new();
     let mut estimated_height = 0.0;
     for (bucket, group) in [
@@ -254,10 +275,17 @@ fn local_excerpt(s: &Workspace, index: usize, k: &Kit) -> Option<(String, Color)
                     .unwrap_or_else(|| "Question waiting for your answer".into());
                 Some((format!("Needs input · {text}"), k.c.warning.fg))
             }
-            OverviewActivity::Approval(summary) => Some((
-                format!("Approval needed · {}", excerpt(summary)),
-                k.c.warning.fg,
-            )),
+            OverviewActivity::Approval(summary) => {
+                let detail = l
+                    .app
+                    .pending_approval_for(index)
+                    .map(approval_detail)
+                    .unwrap_or_else(|| summary.to_owned());
+                Some((
+                    format!("Approval needed · {}", excerpt(&detail)),
+                    k.c.warning.fg,
+                ))
+            }
             OverviewActivity::Agent => {
                 l.overview.watch_turn(index);
                 let preview = l.app.turn_preview(session);
@@ -318,6 +346,55 @@ fn format_turn_preview(l: &Live, preview: &TurnPreview) -> String {
         Some(snippet) => format!("{head} · {snippet}"),
         None => head,
     }
+}
+
+fn approval_detail(prompt: &ApprovalPrompt) -> String {
+    let description = prompt.description.trim();
+    if let Some(command) = description.lines().find_map(|line| {
+        let line = line.trim();
+        line.strip_prefix("Command:")
+            .or_else(|| line.strip_prefix("command:"))
+            .map(str::trim)
+            .filter(|command| !command.is_empty())
+    }) {
+        return command.to_owned();
+    }
+    let summary = prompt.summary.to_ascii_lowercase();
+    let generic = [
+        "requests approval",
+        "needs your permission",
+        "permission required",
+    ]
+    .iter()
+    .any(|phrase| summary.contains(phrase));
+    if generic
+        && let Some(detail) = description.lines().map(str::trim).find(|line| {
+            !line.is_empty()
+                && !line.starts_with("Working directory:")
+                && !line.starts_with("Requested ")
+                && !line.starts_with(['{', '"', '['])
+        })
+    {
+        return detail.to_owned();
+    }
+    prompt.summary.clone()
+}
+
+fn approval_blocker(l: &Live, index: usize, prompt: &ApprovalPrompt) -> Option<&'static str> {
+    if l.app.pending_approval_for(index) != Some(prompt) {
+        return Some("This request is no longer pending.");
+    }
+    let session = l.app.sessions.get(index)?;
+    if !session.can_answer_request() {
+        return Some("Reconnect the session before answering this request.");
+    }
+    if l.app.scoped_approval_pending(prompt) {
+        return Some("Waiting for the current decision.");
+    }
+    if !crate::remote::native::project_ready(l, &prompt.project_path) {
+        return Some("The remote checkout is not ready to answer this request.");
+    }
+    None
 }
 
 fn format_age(at: Option<u64>, now: u64) -> String {
@@ -391,8 +468,17 @@ fn action_pill(
         .on_press(on_press)
 }
 
-fn approval_actions(index: usize, prompt: ApprovalPrompt, k: &Kit) -> El {
-    let summary = excerpt(&prompt.summary);
+fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> El {
+    let detail = excerpt(&approval_detail(&prompt));
+    let blocker = approval_blocker(l, index, &prompt);
+    let help = blocker.map_or_else(
+        || format!("Allow once: {detail}"),
+        |reason| format!("Cannot allow once: {reason}"),
+    );
+    let deny_help = blocker.map_or_else(
+        || format!("Deny: {detail}"),
+        |reason| format!("Cannot deny: {reason}"),
+    );
     let allow = prompt.clone();
     let deny = prompt;
     row()
@@ -400,27 +486,29 @@ fn approval_actions(index: usize, prompt: ApprovalPrompt, k: &Kit) -> El {
         .gap(5.0)
         .child(action_pill(
             "Allow once",
-            format!("Allow once: {summary}"),
+            help,
             k.c.success.fg,
             format!("overview-approve-{index}"),
-            false,
+            blocker.is_some(),
             move |s: &mut Workspace| {
-                live_mut(s)
-                    .app
-                    .approve(allow.clone(), ApprovalDecision::AllowOnce);
+                live_mut(s).app.respond_to_approval(
+                    index,
+                    allow.clone(),
+                    ApprovalDecision::AllowOnce,
+                );
             },
             k,
         ))
         .child(action_pill(
             "Deny",
-            format!("Deny: {summary}"),
+            deny_help,
             k.c.danger.fg,
             format!("overview-deny-{index}"),
-            false,
+            blocker.is_some(),
             move |s: &mut Workspace| {
                 live_mut(s)
                     .app
-                    .approve(deny.clone(), ApprovalDecision::Deny);
+                    .respond_to_approval(index, deny.clone(), ApprovalDecision::Deny);
             },
             k,
         ))
@@ -477,7 +565,7 @@ fn session_row(
                 None
             };
             let quick = if let Some(prompt) = app.pending_approval_for(*index) {
-                Some(approval_actions(*index, prompt.clone(), k))
+                Some(approval_actions(l, *index, prompt.clone(), k))
             } else if app.has_question(session) {
                 let target = id.clone();
                 Some(
