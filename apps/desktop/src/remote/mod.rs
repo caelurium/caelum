@@ -139,7 +139,7 @@ pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
         )
         .child(connection(s, k));
     if let Some(list) = &live(s).app.remote.inventory {
-        let mut machines = ui::card(k).px(12.0).py(4.0).gap(0.0);
+        let mut machines = col().w_full().gap(0.0);
         if list.machines.is_empty() {
             machines = machines.child(
                 row()
@@ -190,6 +190,7 @@ pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
             }
         }
         view = view
+            .child(ui::divider(k))
             .child(
                 rune::text("Connected machines")
                     .font(k.ty.small_medium)
@@ -221,7 +222,7 @@ fn connection(s: &Workspace, k: &Kit) -> El {
                     .color(k.c.success.fg),
             )
     });
-    let mut card = ui::card(k).gap(10.0).child(
+    let mut card = col().w_full().gap(10.0).child(
         row()
             .w_full()
             .gap(8.0)
