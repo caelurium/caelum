@@ -429,7 +429,7 @@ fn view(s: &Workspace, k: &Kit, owner: &Owner, source: &Source) -> (El, f32) {
                 .key("save-provider-defaults"),
         );
     }
-    (body.child(footer), height)
+    (body.child(ui::divider(k)).child(footer), height)
 }
 
 pub(super) fn overlay(
