@@ -350,7 +350,7 @@ pub(super) fn timeline_row(
                                 .px(8.0)
                                 .py(5.0)
                                 .radius(6.0)
-                                .fill(k.c.layer_01)
+                                .fill(ui::tonal_fill(k))
                                 .child(crate::composer::attachment_symbol(&file, 13.0, k))
                                 .child(
                                     text(format!(

@@ -448,7 +448,7 @@ fn largest_items_section(index: usize, items: &[ContextItem], k: &Kit) -> El {
         let subtitle = if item.preview.is_empty() {
             item.category.label().to_owned()
         } else {
-            item.preview.clone()
+            item.preview.replace("**", "").replace('`', "")
         };
         section = section.child(
             k.interactive(
