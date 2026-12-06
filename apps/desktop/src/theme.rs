@@ -175,16 +175,27 @@ pub fn markdown(k: &Kit) -> MarkdownStyle {
     MarkdownStyle::from_kit(k)
         .body_font(k.ty.body)
         .strong_weight(600.0)
-        .heading_font(2, TextStyle::new(18.0, 600.0).lh(27.0))
-        .heading_font(3, TextStyle::new(15.0, 600.0).lh(24.0))
+        .heading_font(1, TextStyle::new(20.0, 620.0).lh(28.0))
+        .heading_font(2, TextStyle::new(17.0, 600.0).lh(25.0))
+        .heading_font(3, TextStyle::new(15.0, 600.0).lh(23.0))
+        .heading_font(4, TextStyle::new(13.5, 600.0).lh(20.0))
+        .inline_code_bg(k.alpha(k.c.text_base, if k.dark { 0.08 } else { 0.06 }))
+        .inline_code_text(k.c.text_base)
+        .inline_code_font(0.86, 450.0)
+        .inline_code_pad(4.0)
         .code_block_font(TextStyle {
-            size: 12.0,
-            line_height: 26.0,
+            size: 12.5,
+            line_height: 20.0,
             ..k.ty.mono
         })
-        .code_block_padding(16.0, 20.0)
-        .code_block(k.c.bg_deep, k.c.border_base)
-        .list(24.0, 4.0)
+        .code_block_padding(14.0, 14.0)
+        .code_block_radius(8.0)
+        .code_block(k.c.bg_deep, k.c.border_weak)
+        .quote(k.c.border_strong, 2.5, 14.0, k.c.text_muted)
+        .rule(k.c.border_weak)
+        .link(k.c.text_accent)
+        .link_underline(k.alpha(k.c.text_accent, 0.35))
+        .list(24.0, 5.0)
 }
 
 /// Inline patches sit on the conversation surface, with the theme's own selection colour.
