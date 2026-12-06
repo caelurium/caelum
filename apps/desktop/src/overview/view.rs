@@ -1,5 +1,5 @@
 use caelum_core::application::SessionBucket;
-use rune::{El, Icon, ScrollSpec, TextStyle, col, el, icon, row, text};
+use rune::{El, Icon, ScrollSpec, col, el, icon, row, text};
 use rune_kit::{Kit, ScrollBar};
 
 use super::{
@@ -39,57 +39,46 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let header = row()
         .w_full()
         .center_y()
-        .justify_between()
         .flex_wrap()
-        .gap(12.0)
-        .child(
-            text("Overview")
-                .font(TextStyle::new(if compact { 19.0 } else { 22.0 }, 580.0))
-                .color(k.c.text_base),
-        )
-        .child(
-            row()
-                .center_y()
-                .gap(14.0)
-                .child(status_counter(
-                    &WAITING,
-                    format!("{waiting} waiting"),
-                    if waiting > 0 {
-                        k.c.warning.fg
-                    } else {
-                        k.c.text_muted
-                    },
-                    "overview-requests",
-                    "Highlight the next session waiting for you",
-                    k,
-                ))
-                .child(status_filter_badge(
-                    running_spinner(
-                        13.0,
-                        if running > 0 {
-                            k.c.text_accent
-                        } else {
-                            k.c.text_muted
-                        },
-                        running > 0,
-                    ),
-                    format!("{running} running"),
-                    SessionBucket::Running,
-                    l.overview.bucket_filter == Some(SessionBucket::Running),
-                    "overview-filter-running",
-                    "Filter to running sessions",
-                    k,
-                ))
-                .child(status_filter_badge(
-                    icon(&SETTLED, 13.0).color(k.c.success.fg).a11y_hidden(),
-                    format!("{settled} settled"),
-                    SessionBucket::Settled,
-                    l.overview.bucket_filter == Some(SessionBucket::Settled),
-                    "overview-filter-settled",
-                    "Filter to settled sessions",
-                    k,
-                )),
-        );
+        .gap(14.0)
+        .child(status_counter(
+            &WAITING,
+            format!("{waiting} waiting"),
+            if waiting > 0 {
+                k.c.warning.fg
+            } else {
+                k.c.text_muted
+            },
+            "overview-requests",
+            "Highlight the next session waiting for you",
+            k,
+        ))
+        .child(status_filter_badge(
+            running_spinner(
+                13.0,
+                if running > 0 {
+                    k.c.text_accent
+                } else {
+                    k.c.text_muted
+                },
+                running > 0,
+            ),
+            format!("{running} running"),
+            SessionBucket::Running,
+            l.overview.bucket_filter == Some(SessionBucket::Running),
+            "overview-filter-running",
+            "Filter to running sessions",
+            k,
+        ))
+        .child(status_filter_badge(
+            icon(&SETTLED, 13.0).color(k.c.success.fg).a11y_hidden(),
+            format!("{settled} settled"),
+            SessionBucket::Settled,
+            l.overview.bucket_filter == Some(SessionBucket::Settled),
+            "overview-filter-settled",
+            "Filter to settled sessions",
+            k,
+        ));
     let tabs = tab_bar(s, all_sessions.len(), pr_count, worktree_count, compact, k);
     let body = match l.overview.tab {
         Tab::Sessions => sessions::view(s, compact, k),

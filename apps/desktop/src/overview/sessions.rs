@@ -340,8 +340,7 @@ fn inline_control(label: &str, glyph: Option<&'static Icon>, tone: Color, k: &Ki
             .h(CONTROL_HEIGHT)
             .px(7.0)
             .radius(6.0)
-            .fill(k.alpha(tone, 0.1))
-            .border(1.0, k.alpha(tone, 0.28))
+            .fill(k.alpha(tone, 0.14))
             .children(glyph.map(|g| icon(g, 11.0).color(tone).a11y_hidden()))
             .child(text(label).font(k.ty.small_medium).color(tone)),
     )
