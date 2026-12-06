@@ -166,11 +166,11 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
             .child(fields::checkout(k, source))
             .child(fields::machine(s, k));
     }
-    pane = pane.child(
+    pane = pane.max_w(680.0).child(
         col()
             .key("vm-settings-scroll")
             .w_full()
-            .grow(1.0)
+            .shrink()
             .min_h(0.0)
             .scroll(ScrollSpec {
                 stick_bottom: false,
