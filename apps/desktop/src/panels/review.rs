@@ -368,7 +368,7 @@ fn review_files_view(
         .h_full()
         .gap(8.0)
         .child(
-            ui::field(
+            ui::search_field(
                 &live(s).panels.review_search,
                 "Find changed file",
                 "Find a file…",

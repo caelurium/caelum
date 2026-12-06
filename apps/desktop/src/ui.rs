@@ -112,6 +112,23 @@ pub fn field(editor: &rune::TextEdit, label: &str, placeholder: &str, k: &Kit) -
         )
 }
 
+pub fn search_field(editor: &rune::TextEdit, label: &str, placeholder: &str, k: &Kit) -> El {
+    field(editor, label, placeholder, k)
+        .fill(if editor.focused {
+            k.c.bg_base
+        } else {
+            tonal_fill(k)
+        })
+        .border(
+            1.0,
+            if editor.focused {
+                k.c.border_focus
+            } else {
+                rune::Color::TRANSPARENT
+            },
+        )
+}
+
 pub fn card(k: &Kit) -> El {
     col()
         .w_full()
