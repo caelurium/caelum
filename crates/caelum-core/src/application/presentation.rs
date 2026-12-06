@@ -9,6 +9,7 @@ mod progress;
 #[cfg(test)]
 mod progress_tests;
 mod tool_hint;
+mod turn_summary;
 
 pub use activity::activity;
 pub use activity::Activity;
@@ -18,6 +19,7 @@ pub use excerpt::latest_assistant_message;
 pub use excerpt::latest_message;
 pub use progress::TurnPreview;
 pub(crate) use tool_hint::tool_detail;
+pub use turn_summary::{turn_summary, TurnCheck, TurnFile, TurnSummary};
 
 #[derive(Clone, Debug)]
 pub struct Media {
