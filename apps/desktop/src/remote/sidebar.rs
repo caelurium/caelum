@@ -5,8 +5,8 @@ use crate::{
     quiet_button, ui,
 };
 use caelum_core::remote::Job;
-use rune::{El, ScrollSpec, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
+use rune::{El, col, icon, row, text};
+use rune_kit::{ButtonVariant, Kit, glyphs};
 
 pub(crate) fn section(s: &Workspace, k: &Kit, project: &str) -> Option<(El, f32)> {
     let l = live(s);
@@ -170,8 +170,9 @@ pub(crate) fn removal(s: &Workspace, k: &Kit) -> El {
     } else {
         "Remove setup"
     };
-    let target_card = ui::card(k)
-        .gap(4.0)
+    let target_summary = col()
+        .w_full()
+        .gap(6.0)
         .child(
             row()
                 .center_y()
@@ -221,7 +222,8 @@ pub(crate) fn removal(s: &Workspace, k: &Kit) -> El {
     let details = col()
         .w_full()
         .gap(10.0)
-        .child(target_card)
+        .child(target_summary)
+        .child(ui::divider(k))
         .child(ui::caption(warning, k).color(k.c.text_base))
         .children(
             l.app
@@ -232,20 +234,9 @@ pub(crate) fn removal(s: &Workspace, k: &Kit) -> El {
         );
     col()
         .w_full()
-        .h_full()
         .min_h(0.0)
-        .gap(10.0)
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(details)
-                .scroll_bar(k),
-        )
+        .gap(12.0)
+        .child(details)
         .child(ui::divider(k))
         .child(
             row()
