@@ -188,7 +188,7 @@ pub(super) fn view(
                 .center_y()
                 .child(
                     icon(
-                        if branch.is_some() {
+                        if dock != Dock::Draft && branch.is_some() {
                             &ui::BRANCH
                         } else {
                             &ui::FOLDER
@@ -198,14 +198,21 @@ pub(super) fn view(
                     .color(k.c.icon_muted),
                 )
                 .child(
-                    ui::caption(branch.unwrap_or(&c.source.repository), k)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .help(branch.map_or_else(
-                            || c.source.repository.clone(),
-                            |b| format!("{} · {b}", c.source.repository),
-                        )),
+                    ui::caption(
+                        if dock == Dock::Draft {
+                            &c.source.repository
+                        } else {
+                            branch.unwrap_or(&c.source.repository)
+                        },
+                        k,
+                    )
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .help(branch.map_or_else(
+                        || c.source.repository.clone(),
+                        |b| format!("{} · {b}", c.source.repository),
+                    )),
                 )
                 .children((dock == Dock::Draft).then(|| super::threads::button(id, k)))
                 .children((dock == Dock::Draft).then(|| {
