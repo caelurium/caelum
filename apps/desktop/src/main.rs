@@ -6,6 +6,7 @@ mod commands;
 mod completion;
 mod composer;
 mod context;
+mod copy_feedback;
 mod diagrams;
 mod evaluation;
 mod home;
@@ -248,6 +249,8 @@ fn transcript(
             entry = entry.child(tool);
         }
         let working = turn.working();
+        let copy_key = format!("copy-{i}");
+        let feedback_key = copy_key.clone();
         let answer = col()
             .w_full()
             .gap(10.0)
@@ -268,12 +271,13 @@ fn transcript(
                         .color(k.c.text_muted),
                     )
                     .child(
-                        quiet_button(&glyphs::COPY, "Copy response")
+                        crate::copy_feedback::button(s, &copy_key, "Copy response")
                             .on_press_tx(move |s: &mut Workspace, tx| {
-                                tx.copy(s.active().turns[i].response().to_owned());
+                                let text = s.active().turns[i].response().to_owned();
+                                crate::copy_feedback::text(s, tx, feedback_key.clone(), text);
                             })
                             .build(k)
-                            .key(format!("copy-{i}")),
+                            .key(copy_key),
                     ),
             )
             .child(

@@ -1,4 +1,4 @@
-use crate::{Workspace, live::live, quiet_button, theme, ui};
+use crate::{Workspace, live::live, theme, ui};
 use caelum_core::application::presentation::Outcome;
 use caelum_core::remote::{
     Checkout, Job, Line, Message, Phase, Speaker, Thread, ToolState, Turn, TurnEnd,
@@ -40,6 +40,13 @@ fn line_owner<'a>(
 
 fn entries(t: &Thread) -> &[Message] {
     t.continuation().map_or(&[], |c| c.chat.messages.as_slice())
+}
+
+fn reply_key(thread: &str, line: &Line, index: usize) -> String {
+    match &line.key {
+        Some(key) => format!("copy-remote-{thread}-line-{key}"),
+        None => format!("copy-remote-{thread}-line-{index}"),
+    }
 }
 
 fn line_visible(line: &Line, peaceful: bool) -> bool {
@@ -241,6 +248,7 @@ pub(super) fn view(
                                 l.partial && following,
                                 reduced,
                                 line_owner(&builders, &rows_owner, l, line_index),
+                                reply_key(&rows_owner, l, line_index),
                             )
                         };
                         let body = match e {
@@ -255,6 +263,7 @@ pub(super) fn view(
                                 partial,
                                 reduced,
                                 history_owner(&builders, &rows_owner, i),
+                                format!("copy-remote-{rows_owner}-history-{i}"),
                             ),
                             Entry::Boundary => row()
                                 .w_full()
@@ -333,6 +342,7 @@ fn user(s: &Workspace, k: &Kit, message: &str, owner: impl Hash) -> El {
         ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn reply(
     s: &Workspace,
     k: &Kit,
@@ -341,8 +351,10 @@ fn reply(
     partial: bool,
     reduced: bool,
     owner: impl Hash,
+    copy_key: String,
 ) -> El {
     let copy = message.to_owned();
+    let feedback_key = copy_key.clone();
     col()
         .w_full()
         .gap(6.0)
@@ -354,9 +366,12 @@ fn reply(
                 .child(icon(&glyphs::SPARKLE, 13.0).color(k.c.icon_muted))
                 .child(ui::caption(if partial { "Responding…" } else { who }, k).grow(1.0))
                 .child(
-                    quiet_button(&glyphs::COPY, "Copy response")
-                        .on_press_tx(move |_: &mut Workspace, tx| tx.copy(copy.clone()))
-                        .build(k),
+                    crate::copy_feedback::button(s, &copy_key, "Copy response")
+                        .on_press_tx(move |s: &mut Workspace, tx| {
+                            crate::copy_feedback::text(s, tx, feedback_key.clone(), copy.clone());
+                        })
+                        .build(k)
+                        .key(copy_key),
                 ),
         )
         .child(

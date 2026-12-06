@@ -76,6 +76,7 @@ pub(super) fn tool(
             .role("group")
             .help("Only the summary is available for this saved call.");
     }
+    let copy_key = format!("copy-vm-tool-{owner}-{key}");
     let (id, owner, line_key) = (id.to_owned(), owner.to_owned(), key.to_owned());
     let element = format!("vm-tool-{owner}-{key}");
     header = k
@@ -102,12 +103,12 @@ pub(super) fn tool(
                     .color(k.c.danger.fg)
                     .wrap()
                     .pl(27.),
-                ToolLoad::Ready(body) => details(body, k, following),
+                ToolLoad::Ready(body) => details(s, body, k, following, &copy_key),
             }
         }))
 }
 
-fn details(body: &ToolOutput, k: &Kit, following: bool) -> El {
+fn details(s: &Workspace, body: &ToolOutput, k: &Kit, following: bool, copy_key: &str) -> El {
     let mut content = col().w_full().pl(27.).gap(6.);
     if !body.command.is_empty() {
         content = content.child(ui::caption("Command", k)).child(
@@ -138,6 +139,7 @@ fn details(body: &ToolOutput, k: &Kit, following: bool) -> El {
     } else {
         let error = body.state == ToolState::Failed;
         let copy = body.output.clone();
+        let feedback_key = copy_key.to_owned();
         content = content
             .child(
                 row()
@@ -145,9 +147,17 @@ fn details(body: &ToolOutput, k: &Kit, following: bool) -> El {
                     .center_y()
                     .child(ui::caption(if error { "Error" } else { "Output" }, k).grow(1.))
                     .child(
-                        crate::quiet_button(&glyphs::COPY, "Copy displayed output")
-                            .on_press_tx(move |_: &mut Workspace, tx| tx.copy(copy.clone()))
-                            .build(k),
+                        crate::copy_feedback::button(s, copy_key, "Copy displayed output")
+                            .on_press_tx(move |s: &mut Workspace, tx| {
+                                crate::copy_feedback::text(
+                                    s,
+                                    tx,
+                                    feedback_key.clone(),
+                                    copy.clone(),
+                                );
+                            })
+                            .build(k)
+                            .key(copy_key),
                     ),
             )
             .child(crate::activity::output_rail(

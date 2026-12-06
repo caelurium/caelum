@@ -109,6 +109,8 @@ pub struct Workspace {
     pub sample: Sample,
     pub sessions: Vec<Session>,
     pub selected: usize,
+    pub(crate) clock: f64,
+    pub(crate) copy_feedback: crate::copy_feedback::Feedback,
     pub sidebar: PaneState,
     pub inspector: PaneState,
     pub detail_inspector: PaneState,
@@ -135,6 +137,8 @@ impl Workspace {
             sample,
             sessions: vec![first, second],
             selected: 0,
+            clock: 0.0,
+            copy_feedback: Default::default(),
             sidebar: PaneState::new(238.0).range(200.0, 360.0),
             inspector: PaneState::new(460.0).range(280.0, 560.0).collapsed(),
             detail_inspector: PaneState::new(460.0).range(280.0, 560.0),
@@ -272,6 +276,8 @@ impl Workspace {
 }
 
 pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
+    s.clock = now;
+    let feedback_expired = s.copy_feedback.expire(now);
     if let Some(live) = &mut s.live {
         live.clock = now;
         if !s.sidebar.is_open() {
@@ -288,9 +294,9 @@ pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
             crate::remote::enter_new(s);
             return true;
         }
-        return crate::context::sync(live, tx) || changed;
+        return feedback_expired || crate::context::sync(live, tx) || changed;
     }
-    let mut changed = false;
+    let mut changed = feedback_expired;
     for session in &mut s.sessions {
         let Some(turn) = session.turns.last_mut() else {
             continue;
