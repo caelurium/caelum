@@ -201,7 +201,7 @@ pub fn view(
                 };
                 Some(
                     ui::Button::new(status_label)
-                        .variant(ButtonVariant::Outline)
+                        .variant(ButtonVariant::Neutral)
                         .on_press(move |s: &mut Workspace| {
                             let l = live_mut(s);
                             l.app.select(child_index);
@@ -225,7 +225,7 @@ pub fn view(
                     } else {
                         "Fix in child session"
                     })
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::Neutral)
                     .disabled(pending_worktree)
                     .on_press(move |s: &mut Workspace| {
                         let l = live_mut(s);

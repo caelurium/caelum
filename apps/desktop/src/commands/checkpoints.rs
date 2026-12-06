@@ -221,7 +221,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
             )
             .child(
                 Button::new("Restore files…")
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::Neutral)
                     .disabled(browser.restorable(l, cp).is_none())
                     .on_press(move |s: &mut Workspace| prepare_restore(s, &checkpoint))
                     .build(k)

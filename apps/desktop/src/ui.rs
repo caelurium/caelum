@@ -56,13 +56,16 @@ impl Button {
         skin.ty.ui_medium = TextStyle::new(12.0, 550.0);
         skin.elevation.button_neutral.clear();
         skin.elevation.button_contrast.clear();
-        skin.c.bg_button_neutral = k.c.layer_02;
+        skin.c.bg_button_neutral = match self.1 {
+            V::Danger => k.alpha(k.c.danger.fg, 0.10),
+            V::Warning => k.alpha(k.c.warning.fg, 0.10),
+            _ => k.alpha(k.c.text_base, if k.dark { 0.08 } else { 0.06 }),
+        };
         skin.c.bg_contrast = k.c.bg_accent;
         skin.c.text_contrast = k.c.submit_fg;
         let border = match self.1 {
-            V::Neutral | V::Outline | V::Loading => k.c.border_strong,
-            V::Danger => k.alpha(k.c.danger.fg, 0.28),
-            V::Warning => k.alpha(k.c.warning.fg, 0.28),
+            V::Danger => k.alpha(k.c.danger.fg, 0.22),
+            V::Warning => k.alpha(k.c.warning.fg, 0.22),
             _ => rune::Color::TRANSPARENT,
         };
         let element = self

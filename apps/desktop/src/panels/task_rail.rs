@@ -366,7 +366,7 @@ fn step_row(
         )
         .child(
             Button::new("Queue note")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .disabled(!can_send_note)
                 .on_press(move |s: &mut Workspace| {
                     let l = live_mut(s);

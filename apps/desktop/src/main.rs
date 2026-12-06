@@ -118,7 +118,7 @@ fn sidebar(s: &Workspace, k: &Kit) -> El {
         .header(
             Button::new("New session")
                 .icon(&PLUS)
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .on_press(|s: &mut Workspace| s.new_session())
                 .build(k)
                 .key("new-session")

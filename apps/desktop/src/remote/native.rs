@@ -269,7 +269,7 @@ pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
                 };
                 ui::Button::new(label)
                     .variant(if warning {
-                        ButtonVariant::Outline
+                        ButtonVariant::Neutral
                     } else {
                         ButtonVariant::GhostMuted
                     })

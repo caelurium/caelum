@@ -279,7 +279,7 @@ fn antigravity_usage_body(mut body: El, value: &serde_json::Value, k: &Kit) -> E
         let url = url.to_owned();
         body = body.child(
             Button::new("Manage plan")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .on_press_tx(move |_: &mut Workspace, tx| {
                     let _ = tx.open_url(&url);
                 })
@@ -374,7 +374,7 @@ fn opencode_usage_body(mut body: El, value: &serde_json::Value, k: &Kit) -> El {
         let url = url.to_owned();
         body = body.child(
             Button::new("Open usage dashboard")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .on_press_tx(move |_: &mut Workspace, tx| {
                     let _ = tx.open_url(&url);
                 })

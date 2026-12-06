@@ -23,7 +23,7 @@ pub(super) fn trigger(s: &Workspace, k: &Kit) -> Option<El> {
         } else {
             format!("Review ({count})")
         })
-        .variant(ButtonVariant::Outline)
+        .variant(ButtonVariant::Neutral)
         .disabled(owner.busy(l))
         .on_press_tx(move |s: &mut Workspace, tx| {
             if open {
@@ -135,7 +135,7 @@ pub(in crate::panels) fn inline_editor(
             .child(editor.input("review-line-input", "Comment on this line…", k))
             .child(
                 Button::new("Add to review")
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::Neutral)
                     .disabled(editor.text.text.trim().is_empty())
                     .on_press_tx(move |s: &mut Workspace, tx| {
                         let Some(e) = Editor::active_for(s, &owner, &field) else {

@@ -196,7 +196,7 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
                 let url = url.to_owned();
                 group = group.child(
                     ui::Button::new("Open link")
-                        .variant(ButtonVariant::Outline)
+                        .variant(ButtonVariant::GhostMuted)
                         .on_press_tx(move |_: &mut Workspace, tx| {
                             let _ = tx.open_url(&url);
                         })
@@ -362,7 +362,7 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
                                         "Dismiss"
                                     },
                                 )
-                                .variant(ButtonVariant::Outline)
+                                .variant(ButtonVariant::Neutral)
                                 .disabled(
                                     pending
                                         || !crate::remote::native::project_ready(

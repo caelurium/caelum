@@ -186,7 +186,7 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
         let enabled = l.app.can_attach_to_project(index);
         ui::Button::new("Attach to project")
             .icon(&ui::FOLDER)
-            .variant(rune_kit::ButtonVariant::Outline)
+            .variant(rune_kit::ButtonVariant::GhostMuted)
             .disabled(!enabled)
             .on_press(move |s: &mut Workspace| {
                 let l = super::live_mut(s);
