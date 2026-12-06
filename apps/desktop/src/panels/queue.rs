@@ -388,6 +388,7 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
     }
 
     list.children(trailing.map(|action| action.self_end()))
+        .child(ui::divider(k).opacity(0.6).mt(4.0))
 }
 
 fn auto_resume_banner(
