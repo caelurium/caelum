@@ -274,11 +274,7 @@ fn worktrees(s: &Workspace, k: &Kit) -> El {
     col()
         .w_full()
         .gap(12.0)
-        .child(heading(
-            "Worktrees",
-            "Choose where Caelum creates independent checkouts.",
-            k,
-        ))
+        .child(heading("Worktrees", "", k))
         .child(ui::caption("Storage directory", k))
         .child(
             row()
@@ -384,11 +380,7 @@ fn worktrees(s: &Workspace, k: &Kit) -> El {
 
 fn notifications(s: &Workspace, k: &Kit) -> El {
     let p = &live(s).app.preferences;
-    let mut body = col().w_full().child(heading(
-        "Notifications",
-        "Choose when Caelum plays a sound.",
-        k,
-    ));
+    let mut body = col().w_full().child(heading("Notifications", "", k));
     let mut modes = ui::segmented_track();
     for (name, detail, mode) in [
         ("Off", "Keep the workspace quiet", "off"),
@@ -525,8 +517,8 @@ fn about(s: &Workspace, k: &Kit) -> El {
                     .size(64.0, 64.0)
                     .center()
                     .radius(14.0)
-                    .fill(k.c.bg_base)
-                    .border(1.0, k.c.border_muted)
+                    .fill(k.c.layer_01)
+                    .border(1.0, k.c.border_base)
                     .child(icon(&crate::ORBIT, 34.0).color(k.c.text_accent)),
             )
             .child(

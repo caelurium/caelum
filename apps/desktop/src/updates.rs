@@ -272,8 +272,8 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
         .gap(10.0)
         .padding(14.0)
         .radius(8.0)
-        .fill(k.c.bg_base)
-        .border(1.0, k.c.border_muted)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_base)
         .child(
             col()
                 .w_full()
@@ -338,10 +338,7 @@ fn discovery(s: &Workspace, k: &Kit) -> El {
             format!("Successfully updated to version {version}."),
         )
     } else {
-        (
-            "Software updates",
-            "Keep Caelum up to date with the latest release.".into(),
-        )
+        ("Software updates", String::new())
     };
     let marker = if !busy && error.is_some() {
         rune::icon(&rune_kit::glyphs::CIRCLE_X, 16.0).color(k.c.danger.fg)
@@ -401,15 +398,20 @@ fn discovery(s: &Workspace, k: &Kit) -> El {
             .key("check-updates"),
         );
     }
+    let status_label = if detail.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title}. {detail}")
+    };
     row()
         .w_full()
-        .min_h(88.0)
+        .min_h(64.0)
         .padding(14.0)
         .gap(12.0)
         .center_y()
         .radius(8.0)
-        .fill(k.c.bg_base)
-        .border(1.0, k.c.border_muted)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_base)
         .child(marker)
         .child(
             col()
@@ -417,13 +419,13 @@ fn discovery(s: &Workspace, k: &Kit) -> El {
                 .min_w(0.0)
                 .gap(4.0)
                 .role("status")
-                .label(format!("{title}. {detail}"))
+                .label(status_label)
                 .child(if busy {
                     ui::busy_text(title, k.ty.ui_medium, k)
                 } else {
                     text(title).font(k.ty.ui_medium).color(k.c.text_base).wrap()
                 })
-                .child(ui::caption(detail, k).selectable(true)),
+                .children((!detail.is_empty()).then(|| ui::caption(detail, k).selectable(true))),
         )
         .child(actions)
         .key("about-updates")
