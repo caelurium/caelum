@@ -262,35 +262,43 @@ pub fn segment(title: &str, selected: bool, k: &Kit) -> El {
 }
 
 pub fn inline_choice(title: &str, selected: bool, font: TextStyle, k: &Kit) -> El {
-    let bold = TextStyle {
-        weight: 700.0,
+    let active = TextStyle {
+        weight: 550.0,
         ..font
     };
     // Reserve the selected width so switching choices never shifts the next hit target.
-    let width = rune::text::measure(title, &[], bold, None).0.ceil();
-    row()
-        .h(26.0)
-        .px(6.0)
-        .center()
-        .hover_group()
-        .child(
-            text(title)
-                .w(width)
-                .shrink()
-                .font(if selected { bold } else { font })
-                .color(if selected {
-                    k.c.text_base
-                } else {
-                    k.c.text_muted
-                })
-                .group_color(k.c.text_base)
-                .truncate(),
-        )
-        .role("tab")
-        .label(title)
-        .focusable(true)
-        .focus_selected(selected)
-        .focus_ring(1.5, -1.5, k.c.border_focus)
+    let width = rune::text::measure(title, &[], active, None).0.ceil();
+    k.interactive(
+        row()
+            .h(26.0)
+            .px(8.0)
+            .radius(6.0)
+            .center()
+            .fill(if selected {
+                tonal_fill(k)
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .hover_group()
+            .child(
+                text(title)
+                    .w(width)
+                    .shrink()
+                    .font(if selected { active } else { font })
+                    .color(if selected {
+                        k.c.text_base
+                    } else {
+                        k.c.text_muted
+                    })
+                    .group_color(k.c.text_base)
+                    .truncate(),
+            ),
+    )
+    .role("tab")
+    .label(title)
+    .focusable(true)
+    .focus_selected(selected)
+    .focus_ring(1.5, -1.5, k.c.border_focus)
 }
 
 pub fn highlighted_tab(title: &str, selected: bool, k: &Kit) -> El {
