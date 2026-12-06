@@ -28,7 +28,7 @@ impl Folders {
 pub(crate) fn button(k: &Kit) -> El {
     ui::Button::new("Create VM…")
         .icon(&ui::SERVER)
-        .variant(ButtonVariant::Contrast)
+        .variant(ButtonVariant::Neutral)
         .on_press(open)
         .build(k)
         .key("open-create-vm")
