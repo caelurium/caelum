@@ -140,7 +140,7 @@ pub fn card(k: &Kit) -> El {
 }
 
 pub fn divider(k: &Kit) -> El {
-    rune::el().w_full().h(1.0).fill(k.c.border_base)
+    rune::el().w_full().h(1.0).fill(k.c.border_weak)
 }
 
 pub const POPUP_RADIUS: f32 = 10.0;
