@@ -294,20 +294,7 @@ pub(super) fn timeline(s: &Workspace, k: &Kit) -> El {
     let active = rows
         .iter()
         .position(|t| Some(&t.key) == b.selected.as_ref());
-    let field = ui::field(&b.search, "Find a turn", "Find a turn…", k)
-        .fill(if b.search.focused {
-            k.c.bg_base
-        } else {
-            ui::tonal_fill(k)
-        })
-        .border(
-            1.0,
-            if b.search.focused {
-                k.c.border_focus
-            } else {
-                rune::Color::TRANSPARENT
-            },
-        )
+    let field = ui::search_field(&b.search, "Find a turn", "Find a turn…", k)
         .w_full()
         .single_line()
         .edit_menu_changed(
