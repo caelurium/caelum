@@ -623,6 +623,7 @@ impl Workspace {
             }
         }
         let owner = Pending::Request {
+            approval_attempt: None,
             provider: prompt.provider.clone(),
             project: prompt.project_path.clone(),
             session: Some(prompt.session_id.clone()),

@@ -218,10 +218,14 @@ impl Workspace {
                     Pending::Send(index) => self.complete_admission(index, request, Err(error)),
                     Pending::Cancel(index) => self.complete_stop(index, request, Err(error)),
                     Pending::Request {
+                        approval_attempt,
                         provider,
                         project,
                         session,
                     } => {
+                        if let Some(token) = approval_attempt {
+                            self.clear_failed_approval(&token);
+                        }
                         for target in self.sessions.iter_mut().filter(|target| {
                             target.scope.project == project
                                 && target.scope.provider.as_str() == provider

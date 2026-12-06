@@ -32,6 +32,10 @@ pub(super) struct Attempt {
 }
 
 impl Workspace {
+    pub(super) fn clear_failed_approval(&mut self, token: &str) {
+        self.policy.responses.remove(token);
+    }
+
     pub(super) fn forget_approval_checkout(&mut self, project: &str) {
         self.policy
             .rules
@@ -115,6 +119,7 @@ impl Workspace {
             return;
         }
         let owner = Pending::Request {
+            approval_attempt: Some(prompt.attempt.clone()),
             provider: prompt.provider.clone(),
             project: prompt.project_path.clone(),
             session: prompt.session_id.clone(),

@@ -130,12 +130,17 @@ fn overview_approval_answers_require_the_current_ready_owner_and_are_one_shot() 
     assert!(decisions(&mut app).is_empty());
 
     assert!(app.respond_to_approval(first, prompt.clone(), ApprovalDecision::AllowOnce));
-    assert_eq!(decisions(&mut app).len(), 1);
+    let issued = decisions(&mut app);
+    assert_eq!(issued.len(), 1);
     assert!(
-        !app.respond_to_approval(first, prompt, ApprovalDecision::AllowOnce),
+        !app.respond_to_approval(first, prompt.clone(), ApprovalDecision::AllowOnce),
         "a repeated click must not send a second one-shot decision"
     );
     assert!(decisions(&mut app).is_empty());
+
+    app.apply(Event::Completed(issued[0].0, Err("offline".into())));
+    assert!(app.respond_to_approval(first, prompt, ApprovalDecision::Deny));
+    assert_eq!(decisions(&mut app).len(), 1);
 
     app.apply(Event::Approvals(vec![]));
     let next = one_shot(&owner, "second");

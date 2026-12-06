@@ -338,6 +338,7 @@ enum Pending {
     Send(usize),
     Cancel(usize),
     Request {
+        approval_attempt: Option<String>,
         provider: String,
         project: String,
         session: Option<String>,
