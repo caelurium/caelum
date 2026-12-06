@@ -115,7 +115,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     .key("settings-navigation");
     for (name, target, glyph) in [
         ("Appearance", Page::Appearance, &crate::APPEARANCE),
-        ("Providers", Page::Providers, &ui::AGENT),
+        ("Providers", Page::Providers, &ui::SLIDERS),
         ("Remote machines", Page::Remote, &ui::SERVER),
         ("Worktrees", Page::Worktrees, &ui::BRANCH),
         ("Notifications", Page::Notifications, &ui::BELL),
@@ -177,7 +177,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         Page::Notifications => notifications(s, k),
         Page::About => about(s, k),
     };
-    let mut content = col().w_full().gap(12.0).pr(6.0).child(body);
+    let mut content = col().w_full().max_w(680.0).gap(12.0).pr(6.0).child(body);
     if let Some(error) = live(s).app.persistence_error() {
         content = content.child(
             ui::notice("Couldn’t save settings", error, k)
@@ -215,7 +215,6 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                     stick_bottom: false,
                 })
                 .child(content)
-                .max_w(860.)
                 .key("settings-scroll")
                 .scroll_bar(k),
         )
