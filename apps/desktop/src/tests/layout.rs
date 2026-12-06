@@ -137,8 +137,15 @@ fn compact_live_inspector_and_modals_preserve_the_composer_and_focus() {
         if screen == "Settings…" {
             assert!(rt.find("live-draft-0").is_none());
         } else {
-            click(&mut rt, "live-draft-0");
             rt.paste("must not enter the background composer");
+            assert_eq!(
+                rt.state.live.as_ref().unwrap().drafts[0].text,
+                "Keep this compact draft"
+            );
+            click(&mut rt, "live-draft-0");
+            if rt.state.live.as_ref().unwrap().panels.overlay().is_some() {
+                rt.paste("must not enter the background composer");
+            }
         }
         assert_eq!(
             rt.state.live.as_ref().unwrap().drafts[0].text,

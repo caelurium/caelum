@@ -404,6 +404,10 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     let shell = rune::memo::window_layout("shell");
     let (width, frame) = if screen == Screen::RestoreCheckpoint {
         (520.0, frame.shrink())
+    } else if screen == Screen::Palette && crate::palette::destinations::shown(live(s)) {
+        let (width, height) = fixed_dialog_size(s, screen);
+        let available = shell.map_or(height, |r| (r[3] - 170.0).max(220.0));
+        (width, frame.shrink().max_h(height.min(available)))
     } else {
         let (width, height) = fixed_dialog_size(s, screen);
         let available = shell.map_or(height, |r| (r[3] - 170.0).max(220.0));
