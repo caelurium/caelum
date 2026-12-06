@@ -104,7 +104,12 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
-    let cards = cards::view(s, pane_width, compact, k);
+    let cards = col()
+        .w_full()
+        .gap(if compact { 8.0 } else { 10.0 })
+        .child(ui::divider(k))
+        .child(cards::view(s, pane_width, compact, k))
+        .child(ui::divider(k));
     if pane_width < cards::SINGLE_ROW_WIDTH {
         scroll = scroll.gap(gap).child(cards).child(tabs);
     } else {

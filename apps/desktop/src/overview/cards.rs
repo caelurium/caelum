@@ -43,9 +43,12 @@ pub(super) fn view(s: &Workspace, pane_width: f32, compact: bool, k: &Kit) -> El
 }
 
 fn section_card(title: &str, body: El, k: &Kit) -> El {
-    ui::card(k)
+    col()
         .min_w(0.0)
         .gap(6.0)
+        .px(8.0)
+        .py(8.0)
+        .radius(8.0)
         .child(text(title).font(k.ty.small_medium).color(k.c.text_muted))
         .child(body)
 }
