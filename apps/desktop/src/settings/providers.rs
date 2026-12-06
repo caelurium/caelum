@@ -22,7 +22,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let project = settings_project(s);
     let provider = settings_provider(s);
     let available = app.selectable_providers(project.as_deref());
-    let mut body = col().w_full();
+    let mut body = col().w_full().child(super::heading("Providers", "", k));
     if available.len() > 1 {
         let mut defaults = ui::segmented_track().label("Default provider");
         for &p in &available {
@@ -43,12 +43,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             );
         }
         body = body
-            .child(setting_row(
-                "Default provider",
-                "Start new sessions with",
-                defaults,
-                k,
-            ))
+            .child(setting_row("Default for new sessions", "", defaults, k))
             .child(ui::divider(k));
     }
     let mut tabs = ui::segmented_track().label("Provider settings");
@@ -371,7 +366,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .gap(8.0)
             .pt(12.0)
             .child(
-                text("Provider defaults")
+                text("Model & agent configuration")
                     .font(k.ty.ui_medium)
                     .color(k.c.text_base),
             )
