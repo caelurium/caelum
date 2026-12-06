@@ -19,7 +19,8 @@ fn empty_provider_settings_keep_the_global_default_editable() {
     }));
     assert!(rt.find("settings-model-trigger").is_none());
     assert!(rt.find("settings-provider-refresh").is_none());
-    click(&mut rt, "default-provider-opencode");
+    click(&mut rt, "default-provider-trigger");
+    click(&mut rt, "option1");
     assert_eq!(
         live(&rt.state).app.default_provider_for(None),
         Provider::OpenCode
