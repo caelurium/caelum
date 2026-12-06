@@ -318,7 +318,7 @@ fn remote_provider_settings_use_the_selected_vm_without_mutating_laptop_defaults
     click(&mut rt, "settings-providers");
     let preferences = live(&rt.state).app.preferences.clone();
     assert!(rt.find("settings-provider-codex").is_some());
-    assert!(rt.find("default-provider-opencode").is_none());
+    assert!(rt.find("default-provider-trigger").is_none());
     assert!(rt.find("Default VM permissions-trigger").is_some());
     click(&mut rt, "Default VM permissions-trigger");
     click(&mut rt, "option2");

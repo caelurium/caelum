@@ -40,14 +40,8 @@ pub struct Editor {
 }
 
 pub(crate) struct Preview {
-    pub restore: Restore,
     pub attachment: Attachment,
     view: PreviewView,
-}
-
-pub(crate) struct Restore {
-    pub owner: usize,
-    offset: f32,
 }
 
 enum PreviewView {
@@ -96,6 +90,15 @@ pub fn open(s: &mut Workspace, index: usize, id: &str) {
     else {
         return;
     };
+    open_snapshot(l, index, attachment, format!("composer-attachment-{id}"));
+}
+
+pub(crate) fn open_snapshot(
+    l: &mut crate::live::Live,
+    index: usize,
+    attachment: Attachment,
+    trigger: String,
+) {
     let view = match attachment.kind {
         AttachmentKind::Image => PreviewView::Image {
             project: l.app.sessions[index].scope.project.clone(),
@@ -105,20 +108,16 @@ pub fn open(s: &mut Workspace, index: usize, id: &str) {
             PreviewView::Snapshot
         }
     };
-    l.panels.open_attachment(Preview {
-        restore: Restore {
-            owner: index,
-            offset: l.composer.editors[index].position.get().offset[1],
-        },
-        attachment,
-        view,
-    });
+    l.panels.open_attachment(Preview { attachment, view });
+    crate::panels::open_detail(l, Screen::Attachment);
+    l.panels.return_focus_to(trigger);
 }
 
 pub fn sync(l: &mut crate::live::Live, tx: &mut Tx) -> bool {
     let mut changed = chrome::sync(l);
     let selected = crate::split::composer_target(l).filter(|&index| {
         l.panels.screen == Screen::Conversation
+            && l.panels.placement(l.window_width.get()) != Some(crate::panels::Placement::Page)
             && l.commands.side_owner.is_none()
             && crate::questions::active(l, index).is_none()
     });
@@ -129,20 +128,6 @@ pub fn sync(l: &mut crate::live::Live, tx: &mut Tx) -> bool {
                 "composer-editor",
                 l.composer.editors[index].position.get().offset[1],
             );
-        }
-        changed = true;
-    }
-    if l.panels
-        .attachment()
-        .is_some_and(|preview| Some(preview.restore.owner) != l.app.selected)
-    {
-        l.panels.set_overlay(None);
-        changed = true;
-    }
-    if let Some(restore) = l.panels.take_attachment_restore() {
-        if l.app.selected == Some(restore.owner) && l.panels.overlay().is_none() {
-            l.focus();
-            tx.scroll_to_y("composer-editor", restore.offset);
         }
         changed = true;
     }
@@ -304,7 +289,7 @@ pub(crate) fn preview_view(preview: &Preview, s: &Workspace, k: &Kit) -> El {
             viewport,
         );
     }
-    let content = snapshot_content(attachment);
+    let content = &attachment.content;
     let count = content.lines().count();
     let detail = attachment
         .start_line
@@ -317,33 +302,22 @@ pub(crate) fn preview_view(preview: &Preview, s: &Workspace, k: &Kit) -> El {
         .h_full()
         .min_h(0.0)
         .gap(8.0)
-        .child(crate::code_view::snapshot(
-            &content,
-            if attachment.kind == AttachmentKind::PullRequest {
-                "pull-request.json"
-            } else if attachment.kind == AttachmentKind::Paste {
-                "context.md"
-            } else {
-                &attachment.path
-            },
-            attachment.start_line.unwrap_or(1),
-            k,
-        ))
         .child(
             row()
                 .w_full()
                 .center_y()
                 .gap(8.0)
                 .child(
-                    ui::caption(format!("Snapshot · {detail}"), k)
+                    ui::caption(detail, k)
+                        .help(&attachment.path)
                         .truncate()
                         .grow(1.0)
                         .min_w(0.0),
                 )
                 .children(attachment.truncated.then(|| {
-                    ui::caption("Partial", k).color(k.c.warning.fg).help(
-                        "Partial snapshot: only the captured content shown here will be sent.",
-                    )
+                    ui::caption("Partial", k)
+                        .color(k.c.warning.fg)
+                        .help("Only part of the source was captured.")
                 }))
                 .child(
                     ui::Button::new("Copy")
@@ -356,41 +330,31 @@ pub(crate) fn preview_view(preview: &Preview, s: &Workspace, k: &Kit) -> El {
                         .help("Copy snapshot"),
                 ),
         )
+        .child(
+            crate::code_view::snapshot(
+                content,
+                if attachment.kind == AttachmentKind::PullRequest {
+                    "pull-request.json"
+                } else if attachment.kind == AttachmentKind::Paste {
+                    "context.md"
+                } else {
+                    &attachment.path
+                },
+                attachment.start_line.unwrap_or(1),
+                k,
+            )
+            .max_h((count as f32 * 20.0 + 26.0).max(64.0)),
+        )
 }
 
-pub(crate) fn preview_header(preview: &Preview) -> (&str, &str) {
+pub(crate) fn preview_title(preview: &Preview) -> &str {
     match preview.attachment.kind {
-        AttachmentKind::Image => ("Image preview", ""),
-        AttachmentKind::PullRequest => ("Pull request snapshot", &preview.attachment.path),
-        AttachmentKind::Paste => ("Pasted context", &preview.attachment.path),
-        AttachmentKind::File => {
-            let (parent, name) = preview
-                .attachment
-                .path
-                .rsplit_once('/')
-                .unwrap_or(("", &preview.attachment.path));
-            (name, parent)
-        }
-    }
-}
-
-pub(crate) fn preview_height(preview: &Preview) -> f32 {
-    match preview.view {
-        PreviewView::Image { .. } => 480.0,
-        PreviewView::Snapshot => {
-            let lines = snapshot_content(&preview.attachment).lines().count();
-            (lines as f32 * 20.0 + 24.0).clamp(84.0, 420.0) + 56.0
-        }
-    }
-}
-
-fn snapshot_content(attachment: &Attachment) -> String {
-    if attachment.kind == AttachmentKind::PullRequest {
-        serde_json::from_str::<serde_json::Value>(&attachment.content)
-            .ok()
-            .and_then(|value| serde_json::to_string_pretty(&value).ok())
-            .unwrap_or_else(|| attachment.content.clone())
-    } else {
-        attachment.content.clone()
+        AttachmentKind::File => preview
+            .attachment
+            .path
+            .rsplit('/')
+            .next()
+            .unwrap_or(&preview.attachment.path),
+        _ => &preview.attachment.path,
     }
 }

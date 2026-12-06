@@ -111,6 +111,7 @@ pub struct Workspace {
     pub selected: usize,
     pub sidebar: PaneState,
     pub inspector: PaneState,
+    pub detail_inspector: PaneState,
     pub diff: DiffState,
 }
 
@@ -136,6 +137,7 @@ impl Workspace {
             selected: 0,
             sidebar: PaneState::new(238.0).range(200.0, 360.0),
             inspector: PaneState::new(460.0).range(280.0, 560.0).collapsed(),
+            detail_inspector: PaneState::new(460.0).range(280.0, 560.0),
             diff,
         }
     }
@@ -279,7 +281,8 @@ pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         if !live.app.remote.removed.is_empty() {
             return crate::remote::finish_removals(s);
         }
-        if live.panels.overlay() == Some(crate::panels::Screen::VmHandoff)
+        if live.panels.overlay() == Some(crate::panels::Screen::VmSetup)
+            && live.remote.setup == crate::remote::Setup::Handoff
             && live.app.enter_confirmed_vm()
         {
             crate::remote::enter_new(s);

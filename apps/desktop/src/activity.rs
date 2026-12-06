@@ -98,12 +98,13 @@ pub fn tool(
     k: &Kit,
     reduced: bool,
     index: usize,
-    entry: &Entry,
+    entries: &[Entry],
     prefix: &str,
 ) -> El {
+    let entry = &entries[0];
     if let Some(task) = caelum_core::application::subagents::Subagent::from_entry(entry) {
-        if let Some(grouped) = crate::subagents::batch_view(s, k, index, entry) {
-            return grouped;
+        if entries.len() > 1 {
+            return crate::subagents::batch_view(s, k, index, entries);
         }
         return crate::subagents::view(s, k, index, entry, &task);
     }
@@ -389,37 +390,22 @@ pub fn tool(
             );
             if natural > 204.0 {
                 content = content.child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(4.0)
-                        .child(
-                            ui::caption(
-                                if full {
-                                    "Expanded patch"
-                                } else {
-                                    "Scroll to see the full patch"
-                                },
-                                k,
-                            )
-                            .grow(1.0),
-                        )
-                        .child(
-                            Button::new(if full {
-                                "Compact preview"
-                            } else {
-                                "Expand preview"
-                            })
-                            .variant(ButtonVariant::GhostMuted)
-                            .on_press(move |s: &mut Workspace| {
-                                let set = &mut live_mut(s).expanded;
-                                if !set.remove(&(index, full_key.clone())) {
-                                    set.insert((index, full_key.clone()));
-                                }
-                            })
-                            .build(k)
-                            .key(format!("expand-patch-{index}-{row_id}")),
-                        ),
+                    row().w_full().center_y().justify_end().child(
+                        Button::new(if full {
+                            "Compact preview"
+                        } else {
+                            "Expand preview"
+                        })
+                        .variant(ButtonVariant::GhostMuted)
+                        .on_press(move |s: &mut Workspace| {
+                            let set = &mut live_mut(s).expanded;
+                            if !set.remove(&(index, full_key.clone())) {
+                                set.insert((index, full_key.clone()));
+                            }
+                        })
+                        .build(k)
+                        .key(format!("expand-patch-{index}-{row_id}")),
+                    ),
                 );
             }
         } else if !preview {

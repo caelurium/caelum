@@ -118,7 +118,7 @@ fn close(s: &mut Workspace) {
 
 pub(super) fn sync(l: &mut Live) -> bool {
     if l.composer.menu.as_ref().is_some_and(|Menu(d, _)| {
-        l.panels.overlay().is_some() || l.models.is_open() || Some(d) != Draft::current(l).as_ref()
+        l.base_obscured() || l.models.is_open() || Some(d) != Draft::current(l).as_ref()
     }) {
         l.composer.menu = None;
         return true;
@@ -271,14 +271,13 @@ fn chip(kind: Kind, glyph: &'static Icon, value: &str, k: &Kit) -> El {
             .px(8.)
             .gap(5.)
             .center_y()
-            .radius(14.)
-            .fill(k.c.layer_01)
-            .border(1., k.c.border_base)
+            .radius(6.)
+            .fill(rune::Color::TRANSPARENT)
             .child(icon(glyph, 13.).color(k.c.icon_muted).a11y_hidden())
             .child(
                 text(value)
                     .font(k.ty.small_medium)
-                    .color(k.c.text_base)
+                    .color(k.c.text_muted)
                     .min_w(0.)
                     .truncate(),
             ),

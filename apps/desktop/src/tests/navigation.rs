@@ -1,4 +1,5 @@
 use super::*;
+mod routes;
 
 #[test]
 fn returning_to_a_project_restores_its_active_worktree_session() {

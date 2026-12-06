@@ -116,7 +116,7 @@ fn compact_description_reset(desc: &str) -> Option<String> {
     None
 }
 
-fn antigravity_reset(bucket: &serde_json::Value, now: u64) -> String {
+pub(crate) fn antigravity_reset(bucket: &serde_json::Value, now: u64) -> String {
     if let Some(reset_ms) = bucket["reset_time"]
         .as_str()
         .and_then(parse_iso8601_utc_ms)
@@ -483,6 +483,12 @@ pub(super) fn card(s: &Workspace, compact: bool, k: &Kit) -> El {
                                 ),
                         ),
                 )
+                .key(format!(
+                    "overview-allowance-{}-{}-{}",
+                    scope.provider.as_str(),
+                    entry.label,
+                    entry.sublabel
+                ))
                 .role("button")
                 .label(aria)
                 .help(entry.tooltip)

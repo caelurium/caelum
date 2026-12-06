@@ -334,7 +334,6 @@ pub(super) fn config(policy: Policy, protected: Option<&Path>) -> Value {
         rule("*", "*", "deny"),
         rule("read", "*", "allow"),
         rule("glob", "*", "allow"),
-        rule("grep", "*", "allow"),
     ];
     if matches!(policy, Policy::WorktreeWrite) {
         permissions.push(rule("edit", "*", "allow"));
@@ -342,6 +341,12 @@ pub(super) fn config(policy: Policy, protected: Option<&Path>) -> Value {
     for pattern in [
         "*.env",
         "*.env.*",
+        ".ssh/*",
+        ".aws/*",
+        ".gnupg/*",
+        ".config/*",
+        ".netrc",
+        ".git-credentials",
         "*/.ssh/*",
         "*/.aws/*",
         "*/.gnupg/*",
@@ -350,6 +355,7 @@ pub(super) fn config(policy: Policy, protected: Option<&Path>) -> Value {
         "*/.netrc",
     ] {
         permissions.push(rule("read", pattern, "deny"));
+        permissions.push(rule("edit", pattern, "deny"));
     }
     permissions.push(rule("read", "*.env.example", "allow"));
     for action in ["read", "edit"] {

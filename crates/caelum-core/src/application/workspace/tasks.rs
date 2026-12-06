@@ -74,17 +74,19 @@ impl Workspace {
                     .error = Some("This worktree is being cleaned up".into());
                 return;
             }
-            if self.sessions.iter().any(|s| {
-                std::path::Path::new(&s.scope.project).starts_with(path)
-                    && !s.forgotten()
-                    && (s.working()
-                        || s.attaching > 0
-                        || s.generating_side_answer()
-                        || s.archiving()
-                        || !s.queue.is_empty()
-                        || !s.draft.is_empty()
-                        || !s.attachments.is_empty())
-            }) {
+            if self.checkout_active(path)
+                || self.sessions.iter().any(|s| {
+                    std::path::Path::new(&s.scope.project).starts_with(path)
+                        && !s.forgotten()
+                        && (s.working()
+                            || s.attaching > 0
+                            || s.generating_side_answer()
+                            || s.archiving()
+                            || !s.queue.is_empty()
+                            || !s.draft.is_empty()
+                            || !s.attachments.is_empty())
+                })
+            {
                 self.services
                     .checkouts
                     .entry(project.clone())
@@ -98,7 +100,10 @@ impl Workspace {
         if self.services.busy(&task)
             && !matches!(
                 task,
-                Task::Search { .. } | Task::Completions { .. } | Task::Stats { .. }
+                Task::Search { .. }
+                    | Task::Completions { .. }
+                    | Task::Stats { .. }
+                    | Task::CheckpointDiff { .. }
             )
         {
             if matches!(
@@ -192,6 +197,11 @@ impl Workspace {
         self.launches
             .insert(self.next_request, (destination, self.navigation));
         Some(self.next_request)
+    }
+
+    /// Leave the Git operation running, but do not switch drafts on its completion.
+    pub fn dismiss_worktree_destination(&mut self, request: u64) {
+        self.launches.remove(&request);
     }
 
     pub fn open_file(&mut self, project: String, path: String) {

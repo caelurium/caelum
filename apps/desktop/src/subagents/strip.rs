@@ -1,20 +1,19 @@
 use super::drawer::{
-    Counts, RowItem, build_item, collect_items, open, progress_bar, short_model, status_color,
-    status_label,
+    RowItem, build_item, collect_items, open, short_model, status_color, status_label,
 };
 use crate::{
     Workspace,
     live::{live, live_mut},
-    panels::Screen,
     ui,
 };
 use caelum_core::application::{
     Entry, EntryKind,
     presentation::{Outcome, now},
 };
-use rune::{El, col, icon, row, text};
+use rune::{El, col, row, text};
 use rune_kit::{ButtonVariant, Kit};
 use std::collections::HashSet;
+use std::ops::Range;
 
 const BATCH_THRESHOLD: usize = 3;
 const INLINE_PREVIEW_LIMIT: usize = 6;
@@ -44,9 +43,17 @@ fn composer_items(mut items: Vec<RowItem>) -> (Vec<RowItem>, usize) {
 
 /// Shows running tasks and children waiting on a live request from a resumed turn.
 pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
-    let (items, completed) = composer_items(collect_items(s, index, now()));
+    if live(s).panels.overlay() == Some(crate::panels::Screen::Subagents)
+        && live(s).subagents.owner == Some(index)
+    {
+        return None;
+    }
+    let (mut items, completed) = composer_items(collect_items(s, index, now()));
     if items.is_empty() {
         return None;
+    }
+    if items.len() == 1 && completed == 0 {
+        return Some(single_strip(k, index, items.remove(0)));
     }
 
     let expanded = live(s).subagents.composer_expanded.contains(&index);
@@ -115,6 +122,8 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
     } else {
         "Inspect all".into()
     };
+    let inspecting = live(s).panels.overlay() == Some(crate::panels::Screen::Subagents)
+        && live(s).subagents.owner == Some(index);
     let can_stop = items.iter().any(|i| i.outcome == Outcome::Running);
     let actions = row()
         .center_y()
@@ -130,26 +139,25 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
                 .px(7.0)
                 .key("subagents-composer-stop-all")
         }))
-        .child(
+        .children((!inspecting).then(|| {
             ui::Button::new(inspect)
                 .variant(ButtonVariant::GhostMuted)
-                .on_press(open)
+                .on_press(move |s: &mut Workspace| open(s, index))
                 .build(k)
                 .h(22.0)
                 .px(8.0)
-                .key("subagents-composer-inspect"),
-        );
+                .key("subagents-composer-inspect")
+        }));
 
     let mut strip = col()
         .key("subagents-composer-strip")
         .w_full()
-        .fill(k.c.layer_01)
+        .px(4.0)
         .child(
             row()
                 .w_full()
                 .center_y()
                 .gap(4.0)
-                .px(4.0)
                 .min_h(32.0)
                 .child(toggle)
                 .child(actions),
@@ -162,157 +170,183 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
             } else {
                 ui::caption(&item.timing, k)
             };
-            strip = strip.child(ui::divider(k)).child(task_row(k, item, detail));
+            strip = strip
+                .child(ui::divider(k))
+                .child(task_row(k, index, item, detail));
         }
     }
 
     Some(strip.child(ui::divider(k)))
 }
 
-/// Collapse runs of 3+ consecutive subagent calls in the transcript into one
-/// compact summary card with a progress bar and inline preview.
-pub fn batch_view(s: &Workspace, k: &Kit, index: usize, entry: &Entry) -> Option<El> {
-    let entries = &live(s).app.sessions[index].conversation.entries;
-    let pos = entries.iter().position(|e| e.id == entry.id)?;
-    let is_subagent = |e: &Entry| e.kind() == EntryKind::Tool && e.name == "subagent";
-    let mut start = pos;
-    while start > 0 && is_subagent(&entries[start - 1]) {
-        start -= 1;
-    }
-    let mut end = pos + 1;
-    while end < entries.len() && is_subagent(&entries[end]) {
-        end += 1;
-    }
-    if end - start < BATCH_THRESHOLD {
-        return None;
-    }
-    if pos != start {
-        return Some(rune::el().size(0.0, 0.0));
-    }
+/// A single active child needs no count, disclosure or card: keep its name,
+/// status and the two direct actions on one quiet composer row.
+fn single_strip(k: &Kit, index: usize, item: RowItem) -> El {
+    let parent = item.owner_index;
+    let status = status_label(&item);
+    let detail = if item.timing.is_empty() {
+        status.to_owned()
+    } else {
+        format!("{status} · {}", item.timing)
+    };
+    let label = format!("{} · {detail}", item.description);
+    let ink = status_color(&item, k);
+    let stop = (item.outcome == Outcome::Running && item.session_id.is_some()).then(|| {
+        let stop_id = item.entry_id.clone();
+        ui::Button::new("Stop")
+            .variant(ButtonVariant::GhostMuted)
+            .on_press(move |s: &mut Workspace| {
+                live_mut(s).app.stop_subagent(parent, &stop_id);
+            })
+            .build(k)
+            .h(24.0)
+            .px(8.0)
+            .key("subagents-composer-stop")
+    });
+    let line = row()
+        .w_full()
+        .center_y()
+        .gap(4.0)
+        .px(4.0)
+        .min_h(28.0)
+        .label(&label)
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .center_y()
+                .gap(7.0)
+                .child(
+                    rune::el()
+                        .size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(ink)
+                        .a11y_hidden(),
+                )
+                .child(
+                    text(&item.description)
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_base)
+                        .help(&item.description)
+                        .truncate()
+                        .min_w(0.0)
+                        .grow(1.0),
+                )
+                .child(
+                    ui::caption(&detail, k)
+                        .color(if item.needs_input {
+                            k.c.warning.fg
+                        } else {
+                            k.c.text_muted
+                        })
+                        .shrink(),
+                ),
+        )
+        .children(stop)
+        .child(
+            ui::Button::new("Inspect")
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(move |s: &mut Workspace| open(s, index))
+                .build(k)
+                .h(24.0)
+                .px(8.0)
+                .key("subagents-composer-inspect"),
+        );
+    col()
+        .key("subagents-composer-strip")
+        .w_full()
+        .gap(4.0)
+        .child(line)
+        .child(ui::divider(k))
+}
 
+/// Each virtual row represents one entry or a run of consecutive subagent calls.
+pub fn transcript_rows(entries: &[Entry]) -> impl Iterator<Item = Range<usize>> + '_ {
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        entries.get(start)?;
+        let run = entries[start..]
+            .iter()
+            .take_while(|e| {
+                e.kind() == EntryKind::Tool && e.name == "subagent" && e.media.is_empty()
+            })
+            .count();
+        let end = start + if run >= BATCH_THRESHOLD { run } else { 1 };
+        let row = start..end;
+        start = end;
+        Some(row)
+    })
+}
+
+pub fn batch_view(s: &Workspace, k: &Kit, index: usize, entries: &[Entry]) -> El {
+    let entry = &entries[0];
     let current_now = now();
-    let mut items: Vec<RowItem> = entries[start..end]
+    let mut items: Vec<RowItem> = entries
         .iter()
         .enumerate()
         .filter_map(|(order, e)| build_item(s, index, 0, order, e, current_now))
         .collect();
-    let counts = Counts::from_items(&items);
-    items.sort_by_key(RowItem::sort_rank);
-
-    let mut header_actions = row().center_y().gap(6.0);
-    if counts.running > 0 {
-        header_actions = header_actions.child(
-            ui::Button::new("Stop all")
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(move |s: &mut Workspace| {
-                    live_mut(s).app.stop_all_subagents(index);
-                })
-                .build(k)
-                .h(24.0)
-                .px(8.0)
-                .key(format!("subagent-batch-stop-{index}-{}", entry.id)),
-        );
+    let disclosure = format!("batch-{}", live(s).app.sessions[index].transcript_id(entry));
+    let expanded = live(s).expanded.contains(&(index, disclosure.clone()));
+    let title = format!("{} subagents", items.len());
+    let summary = summary_text(&items);
+    let header = super::disclosure_row(k)
+        .child(text(&title).font(k.ty.small_medium).color(k.c.text_base))
+        .child(ui::caption(&summary, k).truncate().min_w(0.0).grow(1.0))
+        .child(ui::disclosure(expanded, k))
+        .label(title)
+        .description(&summary);
+    let mut group = col()
+        .w_full()
+        .key(format!("subagent-batch-{index}-{}", entry.id))
+        .child(row().w_full().child(super::disclosure_button(
+            header, k, index, disclosure, expanded, None,
+        )));
+    if !expanded {
+        return group;
     }
-    header_actions = header_actions.child(
-        ui::Button::new("Inspect all")
-            .variant(ButtonVariant::Outline)
-            .on_press(open)
+    let hidden = items.len().saturating_sub(INLINE_PREVIEW_LIMIT);
+    let inspect = if hidden > 0 {
+        format!("Inspect all (+{hidden})")
+    } else {
+        "Inspect all".into()
+    };
+    let actions = row().center_y().pl(19.0).child(
+        ui::Button::new(inspect)
+            .variant(ButtonVariant::GhostMuted)
+            .on_press(move |s: &mut Workspace| open(s, index))
             .build(k)
             .h(24.0)
             .px(8.0)
             .key(format!("subagent-batch-open-{index}-{}", entry.id)),
     );
 
-    let accent = if counts.waiting > 0 {
-        k.c.warning.fg
-    } else if counts.running > 0 {
-        k.c.text_accent
-    } else if counts.failed > 0 {
-        k.c.danger.fg
-    } else {
-        k.c.success.fg
-    };
-
-    let mut card = col()
-        .w_full()
-        .radius(9.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
-        .key(format!("subagent-batch-{index}-{}", entry.id))
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.0)
-                .px(12.0)
-                .py(9.0)
-                .child(icon(&ui::SUBAGENTS, 14.0).color(accent).a11y_hidden())
-                .child(
-                    text(format!("{} subagents", counts.total))
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_base),
-                )
-                .child(
-                    ui::caption(summary_text(&counts), k)
-                        .truncate()
-                        .min_w(0.0)
-                        .grow(1.0),
-                )
-                .child(header_actions),
-        )
-        .child(progress_bar(counts.completed, counts.total, accent, k));
-
-    let shown = items.len().min(INLINE_PREVIEW_LIMIT);
-    let hidden = items.len().saturating_sub(shown);
-    let mut list = col().w_full();
-    for (i, item) in items.into_iter().take(shown).enumerate() {
-        if i > 0 {
-            list = list.child(ui::divider(k));
-        }
-        list = list.child(compact_row(k, item));
+    items.sort_by_key(RowItem::sort_rank);
+    for item in items.into_iter().take(INLINE_PREVIEW_LIMIT) {
+        group = group.child(compact_row(k, index, item));
     }
-    card = card.child(list);
-
-    if hidden > 0 {
-        card = card.child(more_footer(hidden, k));
-    }
-
-    Some(card)
+    group.child(actions)
 }
 
-fn summary_text(counts: &Counts) -> String {
+fn summary_text(items: &[RowItem]) -> String {
     let mut parts = Vec::new();
-    if counts.waiting > 0 {
-        parts.push(format!("{} waiting", counts.waiting));
-    }
-    if counts.running > 0 {
-        parts.push(format!("{} running", counts.running));
-    }
-    if counts.completed > 0 {
-        parts.push(format!("{} completed", counts.completed));
-    }
-    if counts.failed > 0 {
-        parts.push(format!("{} failed", counts.failed));
+    for status in [
+        "Waiting",
+        "Running",
+        "Completed",
+        "Failed",
+        "Cancelled",
+        "Finished",
+    ] {
+        let count = items
+            .iter()
+            .filter(|item| status_label(item) == status)
+            .count();
+        if count > 0 {
+            parts.push(format!("{count} {}", status.to_lowercase()));
+        }
     }
     parts.join(" · ")
-}
-
-fn more_footer(hidden: usize, k: &Kit) -> El {
-    col().w_full().child(ui::divider(k)).child(
-        k.interactive(
-            row().w_full().center_y().px(12.0).py(6.0).child(
-                ui::caption(
-                    format!("+{hidden} more — open Subagents drawer to inspect all"),
-                    k,
-                )
-                .color(k.c.text_accent),
-            ),
-        )
-        .role("button")
-        .label(format!("Show {hidden} more subagents"))
-        .focusable(true)
-        .on_press(open),
-    )
 }
 
 fn strip_heading(items: &[RowItem], waiting: usize) -> String {
@@ -347,26 +381,21 @@ fn strip_heading(items: &[RowItem], waiting: usize) -> String {
     )
 }
 
-fn compact_row(k: &Kit, item: RowItem) -> El {
+fn compact_row(k: &Kit, index: usize, item: RowItem) -> El {
     let meta = match (item.model.as_deref(), item.timing.is_empty()) {
         (Some(m), false) => format!("{} · {} · {}", item.agent, short_model(m), item.timing),
         (Some(m), true) => format!("{} · {}", item.agent, short_model(m)),
         (None, false) => format!("{} · {}", item.agent, item.timing),
         (None, true) => item.agent.clone(),
     };
-    let detail = row()
-        .center_y()
-        .gap(8.0)
-        .child(ui::caption(meta, k).truncate())
-        .child(
-            text(status_label(&item))
-                .font(k.ty.small)
-                .color(status_color(&item, k)),
-        );
-    task_row(k, item, detail)
+    let status = status_label(&item);
+    let detail = ui::caption(&meta, k).help(&meta).truncate().max_w(160.0);
+    task_row(k, index, item, detail)
+        .description(status)
+        .help(status)
 }
 
-fn task_row(k: &Kit, item: RowItem, detail: El) -> El {
+fn task_row(k: &Kit, index: usize, item: RowItem, detail: El) -> El {
     let parent = item.owner_index;
     let indent = 12.0 + 14.0 * item.depth as f32;
     let ink = status_color(&item, k);
@@ -389,6 +418,7 @@ fn task_row(k: &Kit, item: RowItem, detail: El) -> El {
             text(&item.description)
                 .font(k.ty.small_medium)
                 .color(k.c.text_base)
+                .help(&item.description)
                 .truncate()
                 .min_w(0.0)
                 .grow(1.0),
@@ -399,13 +429,8 @@ fn task_row(k: &Kit, item: RowItem, detail: El) -> El {
             .role("button")
             .label(format!("Open subagent {}", item.description))
             .focusable(true)
-            .on_press(move |s: &mut Workspace| {
-                let l = live_mut(s);
-                if l.app.open_subagent(parent, &open_id).is_some() {
-                    l.sync_editors();
-                    l.panels.screen = Screen::Conversation;
-                    l.panels.set_overlay(None);
-                }
+            .on_press_tx(move |s: &mut Workspace, tx| {
+                super::open_child(s, index, parent, &open_id, tx)
             })
     } else {
         inner

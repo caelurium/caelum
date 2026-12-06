@@ -15,6 +15,7 @@ use rune_kit::{Kit, ScrollBar, glyphs, shell::SidebarHeader};
 use super::{live, live_mut};
 use crate::{PLUS, Workspace, context::EditMenu, panels::Panels, quiet_button, ui};
 use feed::Feed;
+pub(crate) const SESSION_ROW_HEIGHT: f32 = row::HEIGHT;
 
 enum Recency {
     Paused {
@@ -230,11 +231,17 @@ fn age(at: Option<u64>, now: u64) -> (String, Option<u64>) {
 pub fn sidebar(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     let feed = Feed::for_screen(&l.app, l.panels.screen);
-    let rows = Rc::new(feed.rows(&l.app, &l.panels.sessions.text, l.panels.archived));
+    let filter = l.commands.sessions.as_ref();
+    let scoped = filter.is_some();
+    let search = filter.map_or(&l.panels.sessions, |f| &f.search);
+    let rows = Rc::new(filter.map_or_else(
+        || feed.rows(&l.app, &search.text, l.panels.archived),
+        |f| f.rows(l),
+    ));
     let (keys, builders, visible) = (rows.clone(), rows.clone(), rows.clone());
     let kit = k.clone();
     let sessions = if rows.is_empty() {
-        let title = if !l.panels.sessions.text.is_empty() {
+        let title = if scoped || !l.panels.sessions.text.is_empty() {
             "No matching sessions"
         } else if l.panels.archived {
             "No archived sessions"
@@ -246,21 +253,49 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
             .padding(12.0)
             .child(ui::caption(title, k).color(k.c.text_muted))
     } else {
-        col()
+        let list = col()
             .w_full()
             .key("sidebar-list")
             .role("list")
             .label("Sessions")
-            .focus_group()
-            .focus_follows()
-            .growth(rune::GrowthSpec::default())
+            .focus_group();
+        let list = if scoped { list } else { list.focus_follows() };
+        list.growth(rune::GrowthSpec::default())
             .virtual_rows(
                 rows.len(),
                 row::HEIGHT,
-                move |_: &Workspace, i| row::key(&keys[i]).into(),
-                move |s: &Workspace, i| match &builders[i] {
-                    FeedSession::Local(index) => session::view(s, &kit, *index, i, builders.len()),
-                    FeedSession::Vm(link) => vm::view(s, &kit, link, i, builders.len()),
+                move |_: &Workspace, i| {
+                    if scoped {
+                        match &keys[i] {
+                            FeedSession::Vm(link) => format!("vm-thread-{}", link.thread),
+                            FeedSession::Local(index) => format!("provider-session-{index}"),
+                        }
+                    } else {
+                        row::key(&keys[i])
+                    }
+                    .into()
+                },
+                move |s: &Workspace, i| {
+                    let target = &builders[i];
+                    let item = match target {
+                        FeedSession::Local(index) => {
+                            session::view(s, &kit, *index, i, builders.len())
+                        }
+                        FeedSession::Vm(link) => vm::view(s, &kit, link, i, builders.len()),
+                    };
+                    if let Some(filter) = &live(s).commands.sessions {
+                        if !filter.can_switch(live(s)) {
+                            return item.disabled(true).focusable(false);
+                        }
+                        let chosen = filter.cursor.as_ref() == Some(target);
+                        let item = if chosen { item.fill(kit.c.hover) } else { item };
+                        let target = target.clone();
+                        item.focus_selected(chosen).on_press_tx(move |s, tx| {
+                            crate::commands::sessions::choose(s, &target, tx)
+                        })
+                    } else {
+                        item
+                    }
                 },
             )
             .virtual_rows_version(rows.as_ref())
@@ -410,24 +445,30 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
         })
         .key("nav-automations")
     });
-    col()
+    let sidebar = col()
         .w_full()
         .h_full()
-        .min_h(0.0)
+        .min_h(0.)
         .gap(4.0)
-        .label("Projects and sessions")
-        .child(
-            ui::highlighted_tab("Home", l.panels.screen == crate::panels::Screen::Home, k)
-                .w_full()
-                .on_press(crate::home::open)
-                .key("nav-home")
-                .label("Home"),
-        )
-        .child(overview_nav)
-        .children(automations_nav)
-        .child(projects::view(s, k))
-        .child(ui::divider(k))
-        .child(
+        .label("Projects and sessions");
+    let sidebar = if scoped {
+        sidebar
+    } else {
+        sidebar
+            .child(
+                ui::highlighted_tab("Home", l.panels.screen == crate::panels::Screen::Home, k)
+                    .w_full()
+                    .on_press(crate::home::open)
+                    .key("nav-home")
+                    .label("Home"),
+            )
+            .child(overview_nav)
+            .children(automations_nav)
+            .child(projects::view(s, k))
+            .child(ui::divider(k))
+    };
+    let header = filter.map_or_else(
+        || {
             SidebarHeader::new(if l.panels.archived {
                 "Archived sessions"
             } else {
@@ -473,8 +514,12 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
                     ),
             )
             .build(k)
-            .key("sessions-heading"),
-        )
+            .key("sessions-heading")
+        },
+        |f| f.header(l, rows.len(), k),
+    );
+    sidebar
+        .child(header)
         .child(
             row()
                 .key("session-search-field")
@@ -484,13 +529,17 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
                 .gap(7.0)
                 .center_y()
                 .radius(6.0)
-                .fill(k.c.bg_base)
+                .fill(if search.focused {
+                    k.c.bg_base
+                } else {
+                    ui::tonal_fill(k)
+                })
                 .border(
                     1.0,
-                    if l.panels.sessions.focused {
+                    if search.focused {
                         k.c.border_focus
                     } else {
-                        k.c.border_muted
+                        rune::Color::TRANSPARENT
                     },
                 )
                 .child(
@@ -499,7 +548,7 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
                         .a11y_hidden(),
                 )
                 .child(
-                    text_input(&l.panels.sessions, k.ty.ui)
+                    text_input(search, k.ty.ui)
                         .single_line()
                         .label("Search sessions")
                         .placeholder("Search sessions", k.c.text_muted)
@@ -509,13 +558,41 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
                         .min_w(0.0)
                         .h(30.0)
                         .py(5.0)
-                        .edit_menu("session-search", |s| Some(&mut live_mut(s).panels.sessions))
+                        .edit_menu_changed(
+                            if scoped {
+                                "scoped-session-search"
+                            } else {
+                                "session-search"
+                            },
+                            |s| {
+                                let l = live_mut(s);
+                                Some(match &mut l.commands.sessions {
+                                    Some(f) => &mut f.search,
+                                    None => &mut l.panels.sessions,
+                                })
+                            },
+                            |s, tx| {
+                                if let Some(f) = &mut live_mut(s).commands.sessions {
+                                    f.cursor = None;
+                                    tx.scroll_to_instant("scoped-sidebar-scroll", 0., 0.);
+                                }
+                            },
+                        )
                         .on_input_key(on_key),
                 ),
         )
+        .children(
+            filter
+                .and_then(|f| f.notice(l))
+                .map(|msg| ui::caption(msg, k).wrap()),
+        )
         .child(
             col()
-                .key("sidebar-scroll")
+                .key(if scoped {
+                    "scoped-sidebar-scroll"
+                } else {
+                    "sidebar-scroll"
+                })
                 .w_full()
                 .grow(1.0)
                 .min_h(80.0)
@@ -547,8 +624,11 @@ pub(crate) fn select(s: &mut Workspace, index: usize) {
     l.menu = None;
 }
 
-pub fn on_key(s: &mut Workspace, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let l = live(s);
+    if l.commands.sessions.is_some() {
+        return crate::commands::sessions::key(s, ev, tx);
+    }
     if !l.panels.sessions.text.is_empty() && ev.key == Key::Escape {
         live_mut(s).panels.sessions.clear();
         return true;

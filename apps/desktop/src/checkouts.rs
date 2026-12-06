@@ -13,14 +13,15 @@ use crate::{
 };
 use caelum_core::application::{Task, Workspace as Application};
 use caelum_protocol::GitWorktree;
-use rune::{El, ScrollSpec, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, ScrollBar};
+use rune::{El, col, icon, row, text};
+use rune_kit::{ButtonVariant, Kit};
 
 #[derive(Default)]
 pub struct State {
     requested: HashSet<String>,
     watched: Vec<String>,
     pub project: Option<String>,
+    pub(crate) provider: caelum_core::application::Provider,
     pub prune: Option<lifecycle::PrunePreview>,
 }
 
@@ -80,10 +81,12 @@ pub fn manage(s: &mut Workspace, project: String) {
     let l = live_mut(s);
     l.feed.close();
     let project = l.app.group_path(&project).to_owned();
+    l.checkouts.provider = crate::worktree::provider(l, &project);
     refresh(l, &project);
     l.checkouts.prune = None;
+    crate::worktree::cancel(l);
     l.checkouts.project = Some(project);
-    l.panels.set_overlay(Some(Screen::Worktrees));
+    crate::panels::open_page(l, Screen::Worktrees);
 }
 
 fn refresh(l: &mut Live, project: &str) {
@@ -93,6 +96,20 @@ fn refresh(l: &mut Live, project: &str) {
 
 pub fn removal(app: &Application, project: &str, path: &str) -> Option<Task> {
     if !app.project_is_open(project)
+        || lifecycle::lifecycle(app, project, path).is_some_and(|tree| {
+            tree.flags.iter().any(|flag| {
+                matches!(
+                    flag,
+                    caelum_protocol::WorktreeLifecycleFlag::Dirty
+                        | caelum_protocol::WorktreeLifecycleFlag::Unpushed
+                        | caelum_protocol::WorktreeLifecycleFlag::Running
+                        | caelum_protocol::WorktreeLifecycleFlag::Queued
+                        | caelum_protocol::WorktreeLifecycleFlag::Runner
+                        | caelum_protocol::WorktreeLifecycleFlag::Ignored
+                        | caelum_protocol::WorktreeLifecycleFlag::Locked
+                )
+            })
+        })
         || !app
             .managed_worktrees(project)
             .any(|tree| tree.path == path && tree.locked.is_none())
@@ -166,6 +183,7 @@ fn show_selected(l: &mut crate::live::Live) {
     l.feed.close();
     l.sync_editors();
     l.panels.screen = Screen::Conversation;
+    l.panels.clear_routes();
     l.panels.set_overlay(None);
     l.panels.archived = false;
     l.session_menu = None;
@@ -247,51 +265,6 @@ pub fn project_name<'a>(app: &'a Application, project: &'a str) -> &'a str {
         .unwrap_or_else(|| project.rsplit('/').next().unwrap_or(project))
 }
 
-fn owner(s: &Workspace) -> Option<&str> {
-    let l = live(s);
-    l.checkouts
-        .project
-        .as_deref()
-        .or(l.app.active_project.as_deref())
-}
-
-pub fn manager_height(s: &Workspace) -> f32 {
-    let l = live(s);
-    let app = &l.app;
-    let project = owner(s);
-    let count = project.map_or(0, |project| app.managed_worktrees(project).count());
-    let has_error = project.is_some_and(|project| error(app, project).is_some());
-    let editing = project.is_some_and(|project| {
-        app.managed_worktrees(project)
-            .any(|tree| crate::worktree::is_renaming(s, &tree.path))
-    });
-    let preview = l
-        .checkouts
-        .prune
-        .as_ref()
-        .filter(|preview| project == Some(preview.project.as_str()))
-        .map_or(0.0, |preview| {
-            92.0 + preview.targets.len() as f32 * 42.0
-                + if preview.skipped.is_empty() {
-                    0.0
-                } else {
-                    28.0 + preview.skipped.len() as f32 * 32.0
-                }
-        });
-    let report = project
-        .and_then(|project| app.worktree_prune_report(project))
-        .map_or(0.0, |report| {
-            52.0 + (report.removed.len() + report.skipped.len()) as f32 * 22.0
-        });
-    (132.0
-        + count as f32 * 65.0
-        + if editing { 44.0 } else { 0.0 }
-        + if has_error { 96.0 } else { 0.0 }
-        + preview
-        + report)
-        .clamp(240.0, 580.0)
-}
-
 pub fn error<'a>(app: &'a Application, project: &str) -> Option<&'a str> {
     app.services
         .error(&Task::CreateWorktree {
@@ -309,14 +282,21 @@ pub fn error<'a>(app: &'a Application, project: &str) -> Option<&'a str> {
         })
 }
 
-pub fn manager(s: &Workspace, k: &Kit) -> El {
+pub(crate) fn section(
+    s: &Workspace,
+    k: &Kit,
+    project: &str,
+    trees: &[&GitWorktree],
+    layers: &mut Vec<El>,
+    scoped: bool,
+) -> El {
     let app = &live(s).app;
-    let Some(project) = owner(s) else {
-        return ui::empty(
-            "Open a project",
-            "Choose a project to create a Caelum worktree.",
-            k,
-        );
+    let key = |name: &str| {
+        if scoped {
+            name.to_owned()
+        } else {
+            crate::code_view::source_key(project, name)
+        }
     };
     let parent = project_name(app, project);
     let refresh_job = refresh_task(app, project);
@@ -334,24 +314,55 @@ pub fn manager(s: &Workspace, k: &Kit) -> El {
         .as_ref()
         .is_some_and(|preview| preview.project == project);
     let report = app.worktree_prune_report(project);
-    let mut body = col().w_full().h_full().min_h(0.0).gap(12.0).child(
-        row()
-            .w_full()
-            .px(12.0)
-            .py(10.0)
-            .gap(10.0)
-            .center_y()
-            .radius(8.0)
-            .fill(k.c.layer_01)
-            .border(1.0, k.c.border_base)
-            .child(icon(&ui::FOLDER, 18.0).color(k.c.icon_muted))
+    let editing_form = live(s)
+        .panels
+        .worktree()
+        .is_some_and(|f| f.project == project);
+    let provider = if scoped {
+        live(s).checkouts.provider
+    } else {
+        crate::worktree::provider(live(s), project)
+    };
+    let add = (!editing_form).then(|| {
+        let project_path = project.to_owned();
+        ui::Button::new("New worktree")
+            .icon(&crate::PLUS)
+            .disabled(creating)
+            .on_press(move |s| crate::worktree::open(s, project_path.clone(), provider))
+            .build(k)
+            .key(key("manager-new-worktree"))
+    });
+    let mut body = col()
+        .w_full()
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .py(6.0)
+                .gap(10.0)
+                .center_y()
+                .flex_wrap()
             .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .gap(2.0)
-                    .child(text(parent).font(k.ty.ui_medium).color(k.c.text_base))
-                    .child(ui::caption(project, k).truncate().help(project)),
+                k.interactive(
+                    row()
+                        .h(32.)
+                        .center_y()
+                        .gap(8.)
+                        .child(live(s).feed.project_badge(app, project, k))
+                        .child(text(parent).font(k.ty.ui_medium).color(k.c.text_base).truncate()),
+                )
+                .role("button")
+                .label(format!("Open project {parent}"))
+                .help(project)
+                .focusable(true)
+                .focus_ring(1.5, 0., k.c.border_focus)
+                .grow(1.)
+                .min_w(64.)
+                .on_press({
+                    let path = project.to_owned();
+                    move |s: &mut Workspace| select(s, &path)
+                })
+                .key(crate::code_view::source_key(project, "manage-checkout")),
             )
             .child(
                 quiet_button(&ui::REFRESH, "Refresh worktrees and cleanup eligibility")
@@ -361,11 +372,11 @@ pub fn manager(s: &Workspace, k: &Kit) -> El {
                         move |s: &mut Workspace| refresh(live_mut(s), &project)
                     })
                     .build(k)
-                    .key("manager-refresh-worktrees"),
+                    .key(key("manager-refresh-worktrees")),
             )
             .child(
                 ui::Button::new("Prune merged…")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .disabled(eligible == 0 || preview_open)
                 .on_press({
                     let project = project.to_owned();
@@ -380,9 +391,14 @@ pub fn manager(s: &Workspace, k: &Kit) -> El {
                 .help(format!(
                     "{eligible} eligible · preview every path and branch before removing anything"
                 ))
-                .key("prune-worktrees"),
-            ),
-    );
+                .key(key("prune-worktrees")),
+            )
+            .children(add),
+    )
+    .child(ui::divider(k));
+    if editing_form {
+        body = body.child(ui::card(k).child(crate::worktree::view(s, k, layers)));
+    }
     if let Some(error) = error(app, project) {
         body = body.child(ui::notice("Couldn't update worktrees", error, k));
     }
@@ -391,9 +407,8 @@ pub fn manager(s: &Workspace, k: &Kit) -> El {
         .focus_group()
         .role("list")
         .label(format!("Caelum worktrees for {parent}"));
-    let trees: Vec<_> = app.managed_worktrees(project).collect();
     let count = trees.len();
-    for (index, tree) in trees.into_iter().enumerate() {
+    for (index, tree) in trees.iter().copied().enumerate() {
         if index > 0 {
             rows = rows.child(ui::divider(k));
         }
@@ -417,6 +432,7 @@ pub fn manager(s: &Workspace, k: &Kit) -> El {
             },
             |worktree| lifecycle::detail(worktree, idle_days, &status),
         );
+        let managed = app.managed_worktrees(project).any(|t| t.path == tree.path);
         let mut line = row()
             .w_full()
             .gap(4.0)
@@ -432,14 +448,22 @@ pub fn manager(s: &Workspace, k: &Kit) -> El {
                     .help(format!("{}\n{}\n{detail}", parent, tree.project.path))
                     .key(crate::code_view::source_key(
                         &tree.project.path,
-                        "manage-checkout",
+                        if managed {
+                            "manage-checkout"
+                        } else {
+                            "overview-worktree"
+                        },
                     ))
                     .on_press(move |s: &mut Workspace| select(s, &path)),
                 project.into(),
                 tree.path.clone(),
                 crate::code_view::source_key(&tree.project.path, "manage-checkout"),
             ));
-        if !editing && !removing {
+        if !managed {
+            rows = rows.child(line);
+            continue;
+        }
+        if !editing && !tree_busy && tree.locked.is_none() {
             line = line.child(crate::worktree::rename_control(
                 s,
                 k,
@@ -450,7 +474,7 @@ pub fn manager(s: &Workspace, k: &Kit) -> El {
         }
         line = line.child(
             ui::Button::new(if removing { "Removing…" } else { "Remove" })
-                .variant(ButtonVariant::Danger)
+                .variant(ButtonVariant::GhostMuted)
                 .disabled(removal(app, project, &tree.path).is_none())
                 .on_press({
                     let project = project.to_owned();
@@ -492,38 +516,20 @@ pub fn manager(s: &Workspace, k: &Kit) -> El {
             if app.services.worktrees(project).is_none() && app.services.busy(&refresh_job) {
                 ui::skeleton("Loading Caelum worktrees", 2, k)
             } else {
-                col()
-                    .w_full()
-                    .py(20.0)
-                    .gap(8.0)
-                    .child(
-                        row()
-                            .center_y()
-                            .gap(8.0)
-                            .child(icon(&ui::FOLDER, 18.0).color(k.c.icon_muted))
-                            .child(
-                                text("No Caelum worktrees yet")
-                                    .font(k.ty.ui_medium)
-                                    .color(k.c.text_base),
-                            ),
-                    )
-                    .child(
-                        ui::caption(
-                            format!("Create a worktree to work on {parent} in parallel."),
-                            k,
-                        )
-                        .wrap(),
-                    )
+                col().w_full().py(20.0).gap(8.0).child(
+                    row()
+                        .center_y()
+                        .gap(8.0)
+                        .child(icon(&ui::FOLDER, 18.0).color(k.c.icon_muted))
+                        .child(
+                            text("No Caelum worktrees yet")
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_base),
+                        ),
+                )
             },
         );
     }
-    let provider = app
-        .selected
-        .map(|i| &app.sessions[i])
-        .filter(|session| app.group_path(&session.scope.project) == project)
-        .map_or(app.preferences.default_provider, |session| {
-            session.scope.provider
-        });
     let mut content = col().w_full().gap(12.0);
     if let Some(report) = report {
         content = content.children(lifecycle::report_view(report, k));
@@ -531,49 +537,7 @@ pub fn manager(s: &Workspace, k: &Kit) -> El {
     if preview_open {
         content = content.children(lifecycle::preview_view(s, project, k));
     }
-    body.child(
-        col()
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .key("worktrees-scroll")
-            .child(content.child(rows))
-            .scroll_bar(k),
-    )
-    .child(ui::divider(k))
-    .child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(8.0)
-            .child(
-                ui::Button::new("Open project folder")
-                    .icon(&ui::FOLDER)
-                    .variant(ButtonVariant::Outline)
-                    .on_press({
-                        let path = project.to_owned();
-                        move |s: &mut Workspace| select(s, &path)
-                    })
-                    .build(k)
-                    .key(crate::code_view::source_key(project, "manage-checkout")),
-            )
-            .child(rune::el().grow(1.0))
-            .child(
-                ui::Button::new("New worktree")
-                    .icon(&crate::PLUS)
-                    .variant(ButtonVariant::Contrast)
-                    .disabled(creating)
-                    .on_press({
-                        let path = project.to_owned();
-                        move |s: &mut Workspace| crate::worktree::open(s, path.clone(), provider)
-                    })
-                    .build(k)
-                    .key("manager-new-worktree"),
-            ),
-    )
+    body.child(content.child(rows))
 }
 
 pub fn sidebar(s: &Workspace, k: &Kit, project: &str) -> Option<(El, f32)> {

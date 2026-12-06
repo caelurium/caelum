@@ -1,4 +1,4 @@
-use super::{Block, Preview, render::Rendered};
+use super::{Block, render::Rendered};
 use crate::{Workspace, live::live_mut, quiet_button, ui};
 use rune::{El, SurfaceFit, col, el, icon, row, text};
 use rune_kit::{ButtonVariant, Kit, glyphs};
@@ -17,9 +17,10 @@ pub(super) fn view(
     let open = {
         let source = source.clone();
         move |s: &mut Workspace| {
+            super::inspect(s, source.clone());
             live_mut(s)
                 .panels
-                .open_diagram(Preview::new(source.clone()))
+                .return_focus_to(format!("mermaid-inspect-{:x}-{}", block.0, block.1));
         }
     };
     let [w, h] = image
@@ -32,12 +33,13 @@ pub(super) fn view(
             .w_full()
             .items_center()
             .padding(4.0)
+            .key(format!("mermaid-inspect-{:x}-{}", block.0, block.1))
             .role("button")
             .label("Inspect Mermaid diagram")
-            .help("Click to expand")
+            .help("Inspect diagram")
             .focusable(true)
             .focus_ring(1.5, -1.5, k.c.border_focus)
-            .on_press(open.clone())
+            .on_press(open)
             .child(
                 el().w_full()
                     .max_w(w as f32 / scale)
@@ -49,6 +51,13 @@ pub(super) fn view(
                     .description("Choose Source to read the diagram definition."),
             )
     };
+    let picture = crate::media::Picture::new(
+        "Mermaid diagram",
+        image.clone(),
+        Default::default(),
+        scale,
+        Some(source.clone()),
+    );
     let toolbar = row()
         .w_full()
         .center_y()
@@ -96,8 +105,11 @@ pub(super) fn view(
         .child(
             quiet_button(&ui::EXTERNAL, "Expand diagram")
                 .help("Expand to zoom and pan")
-                .on_press(open)
+                .on_press(move |s| {
+                    picture.expand(s, format!("mermaid-expand-{:x}-{}", block.0, block.1))
+                })
                 .build(k)
+                .key(format!("mermaid-expand-{:x}-{}", block.0, block.1))
                 .size(24.0, 24.0),
         );
     col()

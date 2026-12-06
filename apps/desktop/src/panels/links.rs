@@ -73,6 +73,7 @@ fn open(s: &mut Workspace, project: &str, base: Option<&str>, url: &str, index: 
     };
     if let Some(path) = target {
         let live = live_mut(s);
+        live.panels.clear_routes();
         if let Some(index) = index {
             live.app.select(index);
         }

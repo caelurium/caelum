@@ -422,7 +422,7 @@ fn checkout_identity(
     Ok((text(&head), branch))
 }
 
-fn checkout_changes(path: &Path) -> Result<(bool, bool), WorktreeError> {
+pub(super) fn checkout_changes(path: &Path) -> Result<(bool, bool), WorktreeError> {
     let status = git(
         path,
         &[

@@ -3,14 +3,40 @@ use caelum_core::application::{
     TokenUsage,
 };
 use rune::{Color, El, TextStyle, Tx, col, row, text};
-use rune_kit::{ButtonVariant, Kit, Placement, ProgressCircle};
+use rune_kit::{ButtonVariant, Kit, ProgressCircle, ScrollBar};
 
 use crate::live::{live, live_mut};
 use crate::panels::Screen;
 use crate::ui::Button;
 use crate::{Workspace, ui};
 
-const CONTEXT_MENU: &str = "context-breakdown";
+fn inspecting(l: &crate::live::Live, index: usize) -> bool {
+    l.panels.overlay() == Some(Screen::Context)
+        && l.panels
+            .context_owner
+            .as_ref()
+            .is_some_and(|(i, scope, remote)| {
+                *i == index
+                    && l.app.sessions.get(index).is_some_and(|s| {
+                        &s.scope == scope
+                            && !s.forgotten()
+                            && remote
+                                .as_ref()
+                                .is_none_or(|id| s.remote_id.as_ref() == Some(id))
+                    })
+            })
+}
+
+fn toggle(s: &mut Workspace, index: usize, tx: &mut Tx) {
+    if inspecting(live(s), index) {
+        super::back(s, tx);
+    } else {
+        let l = live_mut(s);
+        let session = &l.app.sessions[index];
+        l.panels.context_owner = Some((index, session.scope.clone(), session.remote_id.clone()));
+        super::open_detail(l, Screen::Context);
+    }
+}
 
 struct MeterState {
     percent: Option<f64>,
@@ -71,7 +97,7 @@ fn meter_state(s: &Workspace, index: usize) -> MeterState {
 pub fn context_pill(s: &Workspace, k: &Kit, index: usize, wide: bool) -> Option<El> {
     let l = live(s);
     let state = meter_state(s, index);
-    let open = l.menu == Some((CONTEXT_MENU, index));
+    let open = inspecting(l, index);
     if !state.reported && state.empty && state.level == ContextLevel::Normal && !open {
         return None;
     }
@@ -112,18 +138,14 @@ pub fn context_pill(s: &Workspace, k: &Kit, index: usize, wide: bool) -> Option<
             .expanded(open)
             .focusable(true)
             .focus_ring(1.5, 0.0, k.c.border_focus)
-            .on_press(move |s: &mut Workspace| {
-                let l = live_mut(s);
-                let next = Some((CONTEXT_MENU, index));
-                l.menu = if l.menu == next { None } else { next };
-            }),
+            .on_press_tx(move |s: &mut Workspace, tx| toggle(s, index, tx)),
     )
 }
 
 pub fn context_meter(s: &Workspace, k: &Kit, index: usize, wide: bool, interactive: bool) -> El {
     let l = live(s);
     let state = meter_state(s, index);
-    let open = interactive && l.menu == Some((CONTEXT_MENU, index));
+    let open = interactive && inspecting(l, index);
     let (fill, border, fg) = meter_colors(state.level, open, k);
 
     let mut meter = row().gap(5.0).center_y().child(
@@ -172,41 +194,26 @@ pub fn context_meter(s: &Workspace, k: &Kit, index: usize, wide: bool, interacti
     .expanded(open)
     .focusable(true)
     .focus_ring(1.5, 0.0, k.c.border_focus)
-    .on_press(move |s: &mut Workspace| {
-        let l = live_mut(s);
-        let next = Some((CONTEXT_MENU, index));
-        l.menu = if l.menu == next { None } else { next };
-    })
+    .on_press_tx(move |s: &mut Workspace, tx| toggle(s, index, tx))
 }
 
-pub fn context_popover(s: &Workspace, k: &Kit, index: usize, layers: &mut Vec<El>) {
+pub(super) fn view(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
-    if l.menu != Some((CONTEXT_MENU, index)) || index >= l.app.sessions.len() {
-        return;
-    }
-    let width = rune::memo::window_layout("message-composer")
-        .map_or(360.0, |r| (r[2] - 16.0).clamp(290.0, 380.0));
-    ui::popup(
-        "context-breakdown-popover",
-        "context-usage",
-        popover_body(s, k, index).w(width),
-        Placement::TopEnd,
-        |s: &mut Workspace| {
-            let l = live_mut(s);
-            if l.menu.is_some_and(|(name, _)| name == CONTEXT_MENU) {
-                l.menu = None;
-            }
-        },
-        k,
-        layers,
-    );
-}
-
-fn popover_body(s: &Workspace, k: &Kit, index: usize) -> El {
-    let l = live(s);
+    let Some(index) = l
+        .panels
+        .context_owner
+        .as_ref()
+        .map(|(i, _, _)| *i)
+        .filter(|i| inspecting(l, *i))
+    else {
+        return ui::caption("Session unavailable", k);
+    };
     let session = &l.app.sessions[index];
     let limit = resolved_limit(s, index);
-    let model_name = resolved_model(s, index).map(|m| m.name.as_str());
+    let model_name = resolved_model(s, index)
+        .map(|m| m.name.as_str())
+        .or(session.conversation.usage_model.as_deref())
+        .or(session.options.model.as_deref());
     let thresholds = l.app.preferences.context_thresholds();
     let breakdown = session.conversation.context_breakdown(limit, thresholds);
 
@@ -214,17 +221,17 @@ fn popover_body(s: &Workspace, k: &Kit, index: usize) -> El {
         Some(name) => format!("{name} · {}", session.scope.provider.name()),
         None => session.scope.provider.name().to_owned(),
     };
-    let badge = percent_badge(&breakdown, k);
-
     let mut content = col()
+        .key("context-breakdown")
         .w_full()
         .gap(10.0)
-        .child(ui::popup_header(
-            "Context breakdown",
-            Some(&subtitle),
-            badge,
-            k,
-        ))
+        .child(
+            text(&session.title)
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base)
+                .wrap(),
+        )
+        .child(ui::caption(subtitle, k).wrap())
         .child(totals_section(&breakdown, k))
         .child(categories_section(&breakdown, k));
 
@@ -239,6 +246,12 @@ fn popover_body(s: &Workspace, k: &Kit, index: usize) -> El {
     content
         .child(ui::divider(k))
         .child(actions_section(s, k, index))
+        .h_full()
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
+        .scroll_bar(k)
 }
 
 fn totals_section(breakdown: &ContextBreakdown, k: &Kit) -> El {
@@ -435,7 +448,7 @@ fn largest_items_section(index: usize, items: &[ContextItem], k: &Kit) -> El {
         let subtitle = if item.preview.is_empty() {
             item.category.label().to_owned()
         } else {
-            item.preview.clone()
+            item.preview.replace("**", "").replace('`', "")
         };
         section = section.child(
             k.interactive(
@@ -478,7 +491,7 @@ fn largest_items_section(index: usize, items: &[ContextItem], k: &Kit) -> El {
                     ),
             )
             .key(format!("context-item-{index}-{}", item.entry_id))
-            .role("menuitem")
+            .role("button")
             .label(format!("Jump to {}", item.title))
             .focusable(true)
             .focus_ring(1.5, 0.0, k.c.border_focus)
@@ -500,17 +513,21 @@ fn actions_section(s: &Workspace, k: &Kit, index: usize) -> El {
     let fresh_disabled = session.conversation.entries.is_empty();
 
     let mut actions = col().w_full().px(6.0).pb(2.0).gap(6.0);
-    let mut buttons = row().w_full().gap(6.0).center_y();
+    let mut buttons = row().w_full().gap(6.0).center_y().flex_wrap();
     if can_compact {
         buttons = buttons.child(
             Button::new("Compact session")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .disabled(compact_disabled)
                 .on_press(move |s: &mut Workspace| {
                     let l = live_mut(s);
-                    l.menu = None;
-                    l.schedule();
-                    l.app.compact_session(index);
+                    if inspecting(l, index)
+                        && !l.app.sessions[index].working()
+                        && !l.app.sessions[index].commanding()
+                    {
+                        l.schedule();
+                        l.app.compact_session(index);
+                    }
                 })
                 .build(k)
                 .grow(1.0)
@@ -519,17 +536,31 @@ fn actions_section(s: &Workspace, k: &Kit, index: usize) -> El {
     }
     buttons = buttons.child(
         Button::new("Start fresh with summary")
-            .variant(ButtonVariant::Outline)
+            .variant(ButtonVariant::Neutral)
             .disabled(fresh_disabled)
             .on_press(move |s: &mut Workspace| {
                 let l = live_mut(s);
-                l.menu = None;
+                if !inspecting(l, index) {
+                    return;
+                }
+                let primary = l.app.selected;
+                let secondary = l.split.visible_secondary()
+                    == Some(&crate::split::SecondaryPane::Session(index));
                 l.schedule();
                 if let Some(next) = l.app.start_fresh_with_summary(index) {
-                    l.sync_editors();
-                    l.drafts[next].focused = true;
-                    l.panels.set_overlay(None);
+                    l.panels.clear_routes();
                     l.panels.screen = Screen::Conversation;
+                    if secondary && let Some(primary) = primary {
+                        l.app.select(primary);
+                        l.split.push_pane(
+                            crate::split::SecondaryPane::Session(next),
+                            l.split.orientation,
+                        );
+                    } else {
+                        l.split.active = crate::split::ActivePane::Primary;
+                    }
+                    l.sync_editors();
+                    l.focus();
                 }
             })
             .build(k)
@@ -548,18 +579,19 @@ fn actions_section(s: &Workspace, k: &Kit, index: usize) -> El {
 
 fn jump_to_entry(s: &mut Workspace, index: usize, entry_id: &str, tx: &mut Tx) {
     let l = live_mut(s);
-    l.menu = None;
+    if !inspecting(l, index) {
+        return;
+    }
     let Some(session) = l.app.sessions.get(index) else {
         return;
     };
-    let Some(entry) = session
-        .conversation
-        .entries
-        .iter()
-        .find(|e| e.id == entry_id)
+    let entries = &session.conversation.entries;
+    let Some(row) = crate::subagents::transcript_rows(entries)
+        .find(|row| entries[row.clone()].iter().any(|e| e.id == entry_id))
     else {
         return;
     };
+    let entry = &entries[row.start];
     let hidden_by_peaceful = l.app.preferences.peaceful_mode
         && !caelum_core::application::presentation::entry_visible_in_mode(entry, true);
     if hidden_by_peaceful {
@@ -570,13 +602,14 @@ fn jump_to_entry(s: &mut Workspace, index: usize, entry_id: &str, tx: &mut Tx) {
         entry.kind(),
         EntryKind::Tool | EntryKind::Reasoning | EntryKind::Compaction
     ) {
-        l.expanded.insert((index, transcript_id.clone()));
+        let disclosure = if row.len() > 1 {
+            format!("batch-{transcript_id}")
+        } else {
+            transcript_id.clone()
+        };
+        l.expanded.insert((index, disclosure));
     }
-    let target = format!("live-entry-{index}-{transcript_id}");
-    l.app.select(index);
-    l.panels.set_overlay(None);
-    l.panels.screen = Screen::Conversation;
-    tx.scroll_center_in_instant(format!("live-transcript-{index}"), target);
+    l.reveal_entry(index, &transcript_id, tx);
 }
 
 fn resolved_model(s: &Workspace, index: usize) -> Option<&caelum_protocol::ProviderModelChoice> {
@@ -603,33 +636,6 @@ fn resolved_limit(s: &Workspace, index: usize) -> Option<u64> {
         .filter(|&n| n > 0)
 }
 
-fn percent_badge(breakdown: &ContextBreakdown, k: &Kit) -> Option<El> {
-    let label = match breakdown.percent {
-        Some(pct) => format!("{pct:.0}%"),
-        None if breakdown.reported.is_none() && breakdown.total_tokens > 0 => "Est.".into(),
-        None => return None,
-    };
-    let fg = match breakdown.level {
-        ContextLevel::Critical => k.c.danger.fg,
-        ContextLevel::Warning => k.c.warning.fg,
-        ContextLevel::Normal => k.c.text_muted,
-    };
-    let bg = match breakdown.level {
-        ContextLevel::Critical => k.alpha(k.c.danger.fg, 0.14),
-        ContextLevel::Warning => k.alpha(k.c.warning.fg, 0.14),
-        ContextLevel::Normal => k.c.layer_03,
-    };
-    Some(
-        text(label)
-            .font(k.ty.mono)
-            .color(fg)
-            .px(6.0)
-            .py(1.0)
-            .radius(4.0)
-            .fill(bg),
-    )
-}
-
 fn pill_colors(level: ContextLevel, open: bool, k: &Kit) -> (Color, Color, Color) {
     match level {
         ContextLevel::Critical => (
@@ -642,7 +648,7 @@ fn pill_colors(level: ContextLevel, open: bool, k: &Kit) -> (Color, Color, Color
             k.alpha(k.c.warning.fg, 0.28),
             k.c.warning.fg,
         ),
-        ContextLevel::Normal if open => (k.c.hover, k.c.border_strong, k.c.text_base),
+        ContextLevel::Normal if open => (ui::tonal_fill(k), Color::TRANSPARENT, k.c.text_base),
         ContextLevel::Normal => (k.c.layer_01, k.c.border_base, k.c.text_base),
     }
 }
@@ -659,7 +665,7 @@ fn meter_colors(level: ContextLevel, open: bool, k: &Kit) -> (Color, Color, Colo
             k.alpha(k.c.warning.fg, 0.28),
             k.c.warning.fg,
         ),
-        ContextLevel::Normal if open => (k.c.hover, k.c.border_strong, k.c.text_base),
+        ContextLevel::Normal if open => (ui::tonal_fill(k), Color::TRANSPARENT, k.c.text_base),
         ContextLevel::Normal => (Color::TRANSPARENT, Color::TRANSPARENT, k.c.text_muted),
     }
 }

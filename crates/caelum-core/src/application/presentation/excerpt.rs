@@ -47,3 +47,12 @@ pub fn latest_message(entries: &[Entry]) -> Option<(EntryKind, String)> {
         message_excerpt(&entry.text).map(|shown| (kind, shown))
     })
 }
+
+/// Child progress comes from assistant messages; the launch prompt is shown separately.
+pub fn latest_assistant_message(entries: &[Entry]) -> Option<String> {
+    entries
+        .iter()
+        .rev()
+        .filter(|entry| entry.kind() == EntryKind::Assistant)
+        .find_map(|entry| message_excerpt(&entry.text))
+}

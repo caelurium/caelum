@@ -35,6 +35,7 @@ pub enum FileView {
 pub struct Document {
     pub diff: DiffState,
     pub position: Position,
+    pub rendered_position: Position,
     view: FileView,
     initialized: bool,
     revision: u64,
@@ -84,7 +85,6 @@ pub fn markdown_path(path: &str) -> bool {
 pub fn snapshot(content: &str, path: &str, first: usize, k: &rune_kit::Kit) -> rune::El {
     use rune::{ScrollSpec, TextStyle, col, row, text};
     use rune_kit::{ScrollBar, syntax};
-    let content = content.strip_suffix('\n').unwrap_or(content);
     let font = TextStyle {
         size: 13.0,
         line_height: 20.0,
@@ -94,11 +94,7 @@ pub fn snapshot(content: &str, path: &str, first: usize, k: &rune_kit::Kit) -> r
         .extension()
         .and_then(|v| v.to_str());
     let spans = syntax::SyntaxTheme::from_kit(k).spans(&syntax::highlight(language, content), 0);
-    let lines = if content.is_empty() {
-        0
-    } else {
-        content.split('\n').count()
-    };
+    let lines = content.lines().count();
     let numbers = (first..first.saturating_add(lines))
         .map(|n| n.to_string())
         .collect::<Vec<_>>()

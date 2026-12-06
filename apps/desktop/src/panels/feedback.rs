@@ -63,74 +63,85 @@ pub(super) fn comment_view(
         .reviews
         .get(&key)
         .is_some_and(|r| r.selected_comments.contains(&id));
+    let inline = live(s).panels.review_tab == 1;
     let link = comment.url.clone();
+    let header = row()
+        .w_full()
+        .px(if inline { 10.0 } else { 0.0 })
+        .py(if inline { 7.0 } else { 2.0 })
+        .gap(8.0)
+        .center_y()
+        .child(
+            rune_kit::Checkbox::new(selected)
+                .label(format!(
+                    "{} · {}",
+                    comment
+                        .author
+                        .as_ref()
+                        .map(|a| a.login.as_str())
+                        .unwrap_or("Unknown"),
+                    comment.state.as_deref().unwrap_or("Comment")
+                ))
+                .on_toggle(move |s: &mut Workspace| {
+                    let review = live_mut(s).app.services.reviews.get_mut(&key).unwrap();
+                    if !review.selected_comments.remove(&id) {
+                        review.selected_comments.insert(id.clone());
+                    }
+                })
+                .build(k)
+                .key(format!("select-comment-{}", comment.id)),
+        )
+        .child(rune::el().grow(1.0))
+        .child(ui::caption(
+            comment.created_at.split('T').next().unwrap_or_default(),
+            k,
+        ))
+        .child(
+            quiet_button(&ui::EXTERNAL, "Open comment on GitHub")
+                .on_press_tx(move |_: &mut Workspace, tx| {
+                    let _ = tx.open_url(&link);
+                })
+                .build(k)
+                .label("Open comment on GitHub"),
+        );
+    let body = Markdown::new(&comment.body)
+        .selectable(true)
+        .render(&theme::markdown(k));
+    if !inline {
+        return col()
+            .w_full()
+            .gap(6.0)
+            .px(if selected { 10.0 } else { 0.0 })
+            .py(if selected { 10.0 } else { 8.0 })
+            .radius(8.0)
+            .fill(if selected {
+                k.alpha(k.c.text_accent, 0.08)
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .child(header)
+            .child(col().w_full().pl(24.0).child(body));
+    }
     col()
         .w_full()
         .radius(10.0)
-        .fill(if selected { k.c.hover } else { k.c.layer_01 })
+        .fill(k.c.layer_01)
         .border(
             1.0,
             if selected {
-                k.alpha(k.c.text_accent, 0.45)
+                k.alpha(k.c.text_accent, 0.34)
             } else {
-                k.c.border_strong
+                k.c.border_base
             },
         )
         .clip_rounded(10.0)
-        .child(
-            row()
-                .w_full()
-                .px(10.0)
-                .py(7.0)
-                .gap(8.0)
-                .center_y()
-                .fill(if selected {
-                    k.alpha(k.c.text_accent, 0.08)
-                } else {
-                    k.c.layer_02
-                })
-                .child(
-                    rune_kit::Checkbox::new(selected)
-                        .label(format!(
-                            "{} · {}",
-                            comment
-                                .author
-                                .as_ref()
-                                .map(|a| a.login.as_str())
-                                .unwrap_or("Unknown"),
-                            comment.state.as_deref().unwrap_or("Comment")
-                        ))
-                        .on_toggle(move |s: &mut Workspace| {
-                            let review = live_mut(s).app.services.reviews.get_mut(&key).unwrap();
-                            if !review.selected_comments.remove(&id) {
-                                review.selected_comments.insert(id.clone());
-                            }
-                        })
-                        .build(k)
-                        .key(format!("select-comment-{}", comment.id)),
-                )
-                .child(rune::el().grow(1.0))
-                .child(ui::caption(
-                    comment.created_at.split('T').next().unwrap_or_default(),
-                    k,
-                ))
-                .child(
-                    quiet_button(&ui::EXTERNAL, "Open comment on GitHub")
-                        .on_press_tx(move |_: &mut Workspace, tx| {
-                            let _ = tx.open_url(&link);
-                        })
-                        .build(k)
-                        .label("Open comment on GitHub"),
-                ),
-        )
+        .child(header.fill(if selected {
+            k.alpha(k.c.text_accent, 0.08)
+        } else {
+            k.c.layer_02
+        }))
         .child(ui::divider(k))
-        .child(
-            col().w_full().padding(10.0).child(
-                Markdown::new(&comment.body)
-                    .selectable(true)
-                    .render(&theme::markdown(k)),
-            ),
-        )
+        .child(col().w_full().padding(10.0).child(body))
 }
 
 pub(super) fn thread_view(
@@ -140,46 +151,58 @@ pub(super) fn thread_view(
     url: &str,
     thread: &caelum_protocol::GitHubReviewThread,
 ) -> El {
+    let inline = live(s).panels.review_tab == 1;
     let open = !thread.is_resolved || live(s).panels.expanded_threads.contains(&thread.id);
     if !open {
         let id = thread.id.clone();
-        return Button::new(format!(
-            "Resolved · {}:{} · {} replies",
-            thread.path,
-            thread.line.or(thread.original_line).unwrap_or(0),
-            thread.comments.len()
-        ))
-        .variant(ButtonVariant::GhostMuted)
-        .icon(&glyphs::CARET_RIGHT)
-        .on_press(move |s: &mut Workspace| {
-            live_mut(s).panels.expanded_threads.insert(id.clone());
-        })
-        .build(k)
-        .key(format!("thread-{}", thread.id));
+        let count = thread.comments.len();
+        let noun = if count == 1 { "reply" } else { "replies" };
+        let label = if inline {
+            format!("Resolved · {count} {noun}")
+        } else {
+            format!(
+                "Resolved · {}:{} · {count} {noun}",
+                thread.path,
+                thread.line.or(thread.original_line).unwrap_or(0),
+            )
+        };
+        return Button::new(label)
+            .variant(ButtonVariant::GhostMuted)
+            .icon(&glyphs::CARET_RIGHT)
+            .on_press(move |s: &mut Workspace| {
+                live_mut(s).panels.expanded_threads.insert(id.clone());
+            })
+            .build(k)
+            .key(format!("thread-{}", thread.id));
     }
     let id = thread.id.clone();
-    let mut content = col().w_full().gap(8.0).child(
-        Button::new(format!(
-            "{}:{} · {}{} · {}",
+    let mut content = col().w_full().gap(8.0);
+    if inline {
+        content = content.py(6.0);
+    }
+    let mut meta = Vec::new();
+    if !inline || thread.is_outdated {
+        meta.push(format!(
+            "{}:{}",
             thread.path,
-            thread.line.or(thread.original_line).unwrap_or(0),
-            if thread.is_resolved {
-                "Resolved"
-            } else {
-                "Open"
-            },
-            if thread.is_outdated {
-                " · Outdated"
-            } else {
-                ""
-            },
-            thread.diff_side
-        ))
-        .variant(ButtonVariant::GhostMuted)
-        .on_press_tx(move |s: &mut Workspace, tx| jump_thread(s, &id, tx))
-        .build(k)
-        .key(format!("thread-location-{}", thread.id)),
-    );
+            thread.line.or(thread.original_line).unwrap_or(0)
+        ));
+    }
+    if thread.is_resolved {
+        meta.push("Resolved".into());
+    }
+    if thread.is_outdated {
+        meta.push("Outdated".into());
+    }
+    if !meta.is_empty() {
+        content = content.child(
+            Button::new(meta.join(" · "))
+                .variant(ButtonVariant::GhostMuted)
+                .on_press_tx(move |s: &mut Workspace, tx| jump_thread(s, &id, tx))
+                .build(k)
+                .key(format!("thread-location-{}", thread.id)),
+        );
+    }
     if live(s).panels.review_tab == 0
         && let Some(hunk) = thread.comments.first().and_then(|c| c.diff_hunk.as_ref())
     {

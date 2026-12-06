@@ -313,8 +313,8 @@ fn composer_queue_disclosure_preserves_ownership_and_restores_saved_options() {
     assert_eq!(element(&rt, "toggle-queued-messages").expanded, Some(true));
     assert!(rt.find("queued-messages").is_some());
     assert!(
-        (element(&rt, "message-composer").rect[3] - composer_before[3]).abs() < 1.0,
-        "opening the queue popover must not grow the composer"
+        element(&rt, "message-composer").rect[3] > composer_before[3],
+        "expanded queue belongs to the composer"
     );
     assert!(
         !element(&rt, "edit-queued-0-0").focusable,
@@ -335,10 +335,9 @@ fn composer_queue_disclosure_preserves_ownership_and_restores_saved_options() {
     assert!(rt.find("toggle-queued-messages").is_none());
     assert!(rt.find("queued-messages").is_none());
     click(&mut rt, "live-session-0");
-    assert_eq!(element(&rt, "toggle-queued-messages").expanded, Some(false));
+    assert_eq!(element(&rt, "toggle-queued-messages").expanded, Some(true));
     assert_eq!(rt.state.live.as_ref().unwrap().drafts[0].text, draft);
     fill(&mut rt, "live-draft-0", "");
-    click(&mut rt, "toggle-queued-messages");
     click(&mut rt, "edit-queued-0-0");
     assert!(rt.find("queued-messages").is_none());
     assert!(element(&rt, "live-draft-0").focused);

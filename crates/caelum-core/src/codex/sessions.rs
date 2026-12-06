@@ -465,6 +465,19 @@ impl CodexProvider {
         effort: Option<&str>,
         permissions: Option<CodexPermissions>,
     ) -> Result<(), CodexError> {
+        self.start_prompt(project_path, thread_id, prompt, model, effort, permissions)
+            .map(|_| ())
+    }
+
+    pub(crate) fn start_prompt(
+        &self,
+        project_path: impl AsRef<Path>,
+        thread_id: &str,
+        prompt: &str,
+        model: Option<&str>,
+        effort: Option<&str>,
+        permissions: Option<CodexPermissions>,
+    ) -> Result<Option<String>, CodexError> {
         if thread_id.trim().is_empty() {
             return Err(CodexError::InvalidThreadId);
         }
@@ -496,13 +509,12 @@ impl CodexProvider {
             params["sandboxPolicy"] = policy.sandbox_policy();
         }
         match connection.request("turn/start", params) {
-            Ok(result) => connection.complete_turn_start(thread_id, &result),
+            Ok(result) => Ok(connection.complete_turn_start(thread_id, &result)),
             Err(error) => {
                 connection.remove_pending_turn(thread_id);
-                return Err(error);
+                Err(error)
             }
         }
-        Ok(())
     }
 
     pub fn session_details(

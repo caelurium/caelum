@@ -134,7 +134,7 @@ fn tone(flag: WorktreeLifecycleFlag, k: &Kit) -> rune::Color {
 
 pub(crate) fn badges(worktree: &WorktreeLifecycle, key: &str, compact: bool, k: &Kit) -> El {
     let flags = if compact {
-        badge_flags(worktree)
+        badge_flags(worktree).into_iter().take(1).collect()
     } else {
         worktree.flags.clone()
     };
@@ -298,7 +298,7 @@ pub(crate) fn preview_view(s: &Workspace, project: &str, k: &Kit) -> Option<El> 
                 .px(8.0)
                 .py(5.0)
                 .radius(6.0)
-                .fill(k.c.bg_base)
+                .fill(ui::tonal_fill(k))
                 .child(
                     text(&worktree.path)
                         .font(k.ty.mono)
@@ -334,7 +334,6 @@ pub(crate) fn preview_view(s: &Workspace, project: &str, k: &Kit) -> Option<El> 
     Some(
         ui::card(k)
             .gap(8.0)
-            .border(1.0, k.alpha(k.c.warning.fg, 0.35))
             .child(
                 text(format!(
                     "Prune {count} worktree{}?",

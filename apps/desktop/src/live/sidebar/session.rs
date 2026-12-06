@@ -7,6 +7,11 @@ use rune_kit::{Kit, glyphs};
 
 pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count: usize) -> El {
     let l = live(s);
+    if let Some(editor) =
+        crate::commands::rename::view(s, index, crate::commands::rename::Place::Row, k)
+    {
+        return editor;
+    }
     let app = &l.app;
     let session = &app.sessions[index];
     let selected = app.selected == Some(index)
@@ -105,6 +110,8 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
         .label(status)
         .help(status)
         .color(ink)
+    } else if session.archived() && l.commands.sessions.is_some() {
+        text("Archived").color(k.c.text_muted)
     } else {
         text(&branch).color(k.c.text_muted)
     };
@@ -177,9 +184,15 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
     } else {
         None
     };
+    let multi_project = app
+        .projects
+        .iter()
+        .filter(|p| app.group_path(&p.path) == p.path)
+        .count()
+        > 1;
     let item = super::row::Card {
-        badge: l.feed.badges.view(app, &session.scope.project, k),
-        project,
+        badge: multi_project.then(|| l.feed.badges.view(app, &session.scope.project, k)),
+        project: if multi_project { project } else { "" },
         title: &session.title,
         provider,
         age: &age,
@@ -197,7 +210,11 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
     .on_press(move |s: &mut Workspace| {
         super::select(s, index);
     });
-    crate::context::session(ui::selected_row(item, selected, k).mb(4.0), index)
+    crate::context::session(
+        ui::selected_row(item, selected, k).mb(4.0),
+        index,
+        crate::commands::rename::Place::Row,
+    )
 }
 
 fn pull_request_button(pr: &GitHubPullRequest, project: &str, k: &Kit) -> El {

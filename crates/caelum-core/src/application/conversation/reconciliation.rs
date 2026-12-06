@@ -22,16 +22,13 @@ pub(super) fn put_single(conversation: &mut Conversation, entry: Entry) {
             }
             return;
         }
-        let acp_replay = entry.id.starts_with("acp-") && !entry.id.starts_with("acp-live-");
-        if !acp_replay || !conversation.entries.iter().any(is_acp_live) {
-            let entry = snapshot_entry(entry);
-            let reconcile_subagents = subagent_relevant(&entry);
-            conversation.entries.push(entry);
-            if reconcile_subagents {
-                super::subagents::reconcile(&mut conversation.entries);
-            }
-            return;
+        let entry = snapshot_entry(entry);
+        let reconcile_subagents = subagent_relevant(&entry);
+        conversation.entries.push(entry);
+        if reconcile_subagents {
+            super::subagents::reconcile(&mut conversation.entries);
         }
+        return;
     }
     merge(conversation, vec![entry], false);
 }
@@ -67,6 +64,7 @@ pub(super) fn merge(conversation: &mut Conversation, mut history: Vec<Entry>, ol
         .chain(acp_live.first_key_value().map(|(&index, _)| index))
         .min()
         .unwrap_or(if older { 0 } else { live.len() });
+    let acp_snapshot = !history.is_empty() && history.iter().any(is_acp_replay);
     let mut after = Vec::new();
     let mut existing = BTreeMap::new();
     for (index, entry) in live.drain(..).enumerate() {
@@ -79,7 +77,9 @@ pub(super) fn merge(conversation: &mut Conversation, mut history: Vec<Entry>, ol
             acp_existing.insert(history_index, entry);
         } else if ids.contains(entry.id.as_str()) {
             existing.insert(entry.id.clone(), entry);
-        } else if !older && !history.is_empty() && is_acp_live(&entry) && entry.complete() {
+        } else if (!older && !history.is_empty() && is_acp_live(&entry) && entry.complete())
+            || (acp_snapshot && is_acp_stale_on_snapshot(&entry))
+        {
             continue;
         } else if index < insertion {
             before.push(entry);
@@ -109,6 +109,20 @@ pub(super) fn merge(conversation: &mut Conversation, mut history: Vec<Entry>, ol
 
 fn is_acp_live(entry: &Entry) -> bool {
     entry.previous_thread.is_none() && entry.id.starts_with("acp-live-")
+}
+
+fn is_acp_replay(entry: &Entry) -> bool {
+    entry.previous_thread.is_none()
+        && entry.id.starts_with("acp-")
+        && !entry.id.starts_with("acp-live-")
+        && !entry.id.starts_with("acp-error-")
+}
+
+fn is_acp_stale_on_snapshot(entry: &Entry) -> bool {
+    entry.previous_thread.is_none()
+        && entry.id.starts_with("acp-")
+        && !entry.id.starts_with("acp-error-")
+        && entry.complete()
 }
 
 /// Match synthetic live Antigravity stream entries (`acp-live-*`) against sequential

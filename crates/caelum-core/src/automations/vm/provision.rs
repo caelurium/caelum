@@ -107,7 +107,6 @@ pub(super) struct Vm {
     machine: Option<Machine>,
     session: Option<AutomationSession>,
     environment: Option<String>,
-    cleaned: bool,
     _storage: tempfile::TempDir,
 }
 
@@ -141,11 +140,7 @@ impl Vm {
                 match owned_machine(&account, &expected_name, &machine) {
                     Ok(()) => machine,
                     Err(error) => {
-                        if machine.key.account == account && machine.name == expected_name {
-                            let _ = backend.execute(&Operation::Delete(machine.key));
-                        } else {
-                            recover(&backend, &account, &expected_name);
-                        }
+                        recover(&backend, &account, &expected_name);
                         if let Some(environment) = &environment {
                             let _ =
                                 crate::remote::native::automation_delete_environment(environment);
@@ -175,7 +170,6 @@ impl Vm {
             machine: Some(machine),
             session: None,
             environment,
-            cleaned: false,
             _storage: storage,
         })
     }
@@ -267,16 +261,15 @@ impl Vm {
     }
 
     pub(super) fn cleanup(&mut self) -> Result<(), String> {
-        if self.cleaned {
-            return Ok(());
-        }
-        self.cleaned = true;
         self.session.take();
         let mut errors = Vec::new();
-        if let Some(machine) = self.machine.take() {
-            match owned_machine(&self.account, &self.expected_name, &machine) {
-                Ok(()) => match self.backend.execute(&Operation::Delete(machine.key)) {
-                    Ok(Outcome::Deleted(_)) => {}
+        if let Some(machine) = &self.machine {
+            match owned_machine(&self.account, &self.expected_name, machine) {
+                Ok(()) => match self
+                    .backend
+                    .execute(&Operation::Delete(machine.key.clone()))
+                {
+                    Ok(Outcome::Deleted(key)) if key == machine.key => self.machine = None,
                     Ok(_) => {
                         errors.push("Boat did not confirm the automation VM deletion".to_owned())
                     }
@@ -287,11 +280,13 @@ impl Vm {
                 Err(error) => errors.push(error),
             }
         }
-        if let Some(environment) = self.environment.take() {
-            if let Err(error) = crate::remote::native::automation_delete_environment(&environment) {
+        if let Some(environment) = self.environment.as_ref().filter(|_| self.machine.is_none()) {
+            if let Err(error) = crate::remote::native::automation_delete_environment(environment) {
                 errors.push(format!(
                     "Boat could not delete the automation VM environment: {error}"
                 ));
+            } else {
+                self.environment = None;
             }
         }
         if errors.is_empty() {
@@ -367,7 +362,7 @@ fn recover(backend: &Backend, account: &str, name: &str) {
         for machine in inventory
             .machines
             .into_iter()
-            .filter(|machine| machine.key.account == account && machine.name == name)
+            .filter(|machine| owned_machine(account, name, machine).is_ok())
         {
             let _ = backend.execute(&Operation::Delete(machine.key));
         }

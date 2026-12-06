@@ -14,6 +14,7 @@ pub use activity::activity;
 pub use activity::Activity;
 pub use activity::ActivityKind;
 pub use excerpt::excerpt;
+pub use excerpt::latest_assistant_message;
 pub use excerpt::latest_message;
 pub use progress::TurnPreview;
 pub(crate) use tool_hint::tool_detail;

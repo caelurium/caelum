@@ -211,10 +211,9 @@ fn scroll_key(index: usize, prompt: &QuestionPrompt) -> String {
 }
 
 pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
-    let next = l
-        .app
-        .selected
-        .filter(|_| l.panels.screen == Screen::Conversation && l.panels.overlay().is_none())
+    let owner = crate::split::composer_target(l);
+    let next = owner
+        .filter(|_| !l.base_obscured())
         .and_then(|index| active(l, index).map(|p| (index, key(p))));
     if l.forms.shown == next {
         return false;
@@ -236,12 +235,15 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
                 l.forms.drafts[&owner].position.get().offset[1],
             );
         }
-        focus(l);
-    } else if previous.is_some_and(|(index, _)| Some(index) == l.app.selected)
+        if !tx.focus_within("workspace-route") {
+            focus(l);
+        }
+    } else if previous.is_some_and(|(index, _)| Some(index) == owner)
         && l.panels.screen == Screen::Conversation
-        && l.panels.overlay().is_none()
+        && !l.base_obscured()
+        && !tx.focus_within("workspace-route")
     {
-        if l.commands.side_owner == l.app.selected && l.commands.side_owner.is_some() {
+        if l.commands.side_owner == owner && owner.is_some() {
             l.commands.side_editor.focused = true;
         } else {
             l.focus();
@@ -251,7 +253,7 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
 }
 
 pub fn focus(l: &mut Live) -> bool {
-    let Some(index) = l.app.selected else {
+    let Some(index) = crate::split::composer_target(l) else {
         return false;
     };
     let Some(prompt) = active(l, index).cloned() else {
@@ -281,10 +283,16 @@ pub fn focus(l: &mut Live) -> bool {
 
 pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let l = live(s);
-    if l.panels.screen != Screen::Conversation || l.panels.overlay().is_some() {
+    if l.base_obscured() || !tx.focus_within("question-composer") {
         return false;
     }
-    let Some(prompt) = l.app.selected.and_then(|index| active(l, index)).cloned() else {
+    let Some((index, shown)) = &l.forms.shown else {
+        return false;
+    };
+    let Some(prompt) = active(l, *index)
+        .filter(|p| matches_key(p, shown) && crate::split::composer_target(l) == Some(*index))
+        .cloned()
+    else {
         return false;
     };
     if ev.key == InputKey::Escape || (ev.key == InputKey::Enter && ev.mods.cmd) {
@@ -313,7 +321,7 @@ fn submit(s: &mut Workspace, prompt: &QuestionPrompt, dismiss: bool, tx: &mut Tx
     let checked = answer(prompt, draft);
     if !dismiss && !checked.errors.is_empty() {
         draft.status = Status::Invalid;
-        if let Some(index) = l.app.selected {
+        if let Some(index) = crate::split::composer_target(l) {
             tx.scroll_to_y(scroll_key(index, prompt), 0.0);
         }
         return;
@@ -323,6 +331,9 @@ fn submit(s: &mut Workspace, prompt: &QuestionPrompt, dismiss: bool, tx: &mut Tx
         .answer(prompt.clone(), (!dismiss).then_some(checked.values))
     {
         draft.status = Status::Submitting { request, dismiss };
+        // All answer controls are disabled while sending. Keep keyboard
+        // ownership on this form so a rejected answer can be retried or dismissed.
+        tx.focus("question-composer", false);
     }
 }
 

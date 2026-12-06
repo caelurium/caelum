@@ -62,13 +62,17 @@ Background launch acknowledgements remain running until the provider's tagged
 completion report arrives. Live reports and restored history finish the original
 task without duplicating its output; older reports cannot finish a newer follow-up.
 The composer and sidebar indicate outstanding subagents while the parent waits.
-While subagents are active, a docked strip above the composer shows live
-progress with expand/collapse, **Stop all**, and **Inspect all** to open the
-**Subagents** drawer, where you can filter by status, search by task/agent/model,
-peek at child output, stop a running subagent, or jump straight to a child
-needing input. **Open session** resumes the child in its captured checkout,
-preserving the parent draft; the child offers **Back to parent session**. Child
-history is loaded on demand through the normal scoped resume path.
+While subagents are active, a docked strip above the composer shows live progress.
+A single active subagent with no successful siblings appears as a flat row with its
+task description and status, **Stop** while it runs, and **Inspect**; **Inspect**
+opens the **Subagents** drawer. Two or more active tasks, or successful tasks
+alongside active ones, keep the summary row with expand/collapse, **Inspect all**,
+and **Stop all** while any task is running.
+The drawer lets you filter by status, search by task/agent/model, peek at child
+output, stop a running subagent, or jump straight to a child needing input. **Open
+session** resumes the child in its captured checkout, preserving the parent draft;
+the child offers **Back to parent session**. Child history is loaded on demand
+through the normal scoped resume path.
 
 ![A child conversation expanded beneath its parent prompt](design/previews/rune-dark-subagent-peek-small.png)
 

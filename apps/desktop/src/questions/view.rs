@@ -174,11 +174,15 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
                     field["key"].as_str().unwrap_or_default()
                 ))
                 .radius(8.0)
-                .fill(k.alpha(k.c.text_base, if selected { 0.075 } else { 0.025 }))
+                .fill(if selected {
+                    k.alpha(k.c.text_accent, 0.10)
+                } else {
+                    k.alpha(k.c.text_base, 0.025)
+                })
                 .border(
                     1.0,
                     if selected {
-                        k.c.border_focus
+                        k.alpha(k.c.text_accent, 0.34)
                     } else {
                         k.alpha(k.c.text_base, 0.06)
                     },
@@ -196,7 +200,7 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
                 let url = url.to_owned();
                 group = group.child(
                     ui::Button::new("Open link")
-                        .variant(ButtonVariant::Outline)
+                        .variant(ButtonVariant::GhostMuted)
                         .on_press_tx(move |_: &mut Workspace, tx| {
                             let _ = tx.open_url(&url);
                         })
@@ -275,6 +279,8 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
     ui::composer_dock(
         col()
             .key("question-composer")
+            .focusable(pending || matches!(draft.status, Status::Failed(_)))
+            .tab_index(-1)
             .role("form")
             .label("Answer agent question")
             .focus_return(if l.commands.side_owner == Some(index) {
@@ -282,38 +288,29 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
             } else {
                 format!("live-draft-{index}")
             })
-            .child(
-                row()
+            .children((count > 1).then(|| {
+                col()
                     .w_full()
-                    .center_y()
-                    .gap(8.0)
-                    .px(4.0)
-                    .pb(8.0)
                     .child(
-                        rune::el()
-                            .size(6.0, 6.0)
-                            .radius(3.0)
-                            .fill(k.c.warning.fg)
-                            .a11y_hidden(),
+                        row()
+                            .w_full()
+                            .center_y()
+                            .justify_end()
+                            .px(4.0)
+                            .pb(8.0)
+                            .child(
+                                text(format!("{count} pending"))
+                                    .font(k.ty.small)
+                                    .color(k.c.warning.fg)
+                                    .px(6.0)
+                                    .py(1.0)
+                                    .radius(4.0)
+                                    .fill(k.alpha(k.c.warning.fg, 0.14))
+                                    .key("question-count"),
+                            ),
                     )
-                    .child(
-                        text("Input needed")
-                            .font(k.ty.small_medium)
-                            .color(k.c.warning.fg)
-                            .grow(1.0),
-                    )
-                    .children((count > 1).then(|| {
-                        text(format!("{count} pending"))
-                            .font(k.ty.small)
-                            .color(k.c.warning.fg)
-                            .px(6.0)
-                            .py(1.0)
-                            .radius(4.0)
-                            .fill(k.alpha(k.c.warning.fg, 0.14))
-                            .key("question-count")
-                    })),
-            )
-            .child(ui::divider(k).opacity(0.5).mb(6.0))
+                    .child(ui::divider(k).opacity(0.5).mb(6.0))
+            }))
             .child(
                 col()
                     .key(scroll_key(index, prompt))
@@ -340,7 +337,7 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
                     .gap(8.0)
                     .min_h(32.0)
                     .child(
-                        ui::caption(ui::shortcut("⌘Enter Submit · Esc Dismiss"), k)
+                        ui::caption(ui::shortcut("⌘ Enter Submit · Esc Dismiss"), k)
                             .truncate()
                             .grow(1.0)
                             .min_w(0.0),
@@ -360,7 +357,7 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
                                         "Dismiss"
                                     },
                                 )
-                                .variant(ButtonVariant::Outline)
+                                .variant(ButtonVariant::GhostMuted)
                                 .disabled(
                                     pending
                                         || !crate::remote::native::project_ready(

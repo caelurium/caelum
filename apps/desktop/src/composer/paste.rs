@@ -86,7 +86,7 @@ pub(super) fn restore_button(k: &Kit, index: usize, attachment: &Attachment) -> 
             session.sync_draft_text(&editor.text);
             if let Some((at, text)) = session.restore_paste(&id) {
                 edit_span(editor, at..at, &text);
-                l.commands.previous_drafts[index].clone_from(&session.draft);
+                l.commands.previous_drafts[index].clone_from(editor);
                 l.focus();
             }
         })

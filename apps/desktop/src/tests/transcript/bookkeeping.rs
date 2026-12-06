@@ -36,7 +36,15 @@ fn scrolling_within_mounted_rows_updates_the_timeline_without_rebuilding_the_vie
     fill(&mut rt, "live-draft-0", "/timeline");
     key(&mut rt, Key::Enter, Mods::default());
     assert_eq!(
-        rt.state.live.as_ref().unwrap().commands.timeline_current,
+        rt.state
+            .live
+            .as_ref()
+            .unwrap()
+            .commands
+            .turns
+            .as_ref()
+            .unwrap()
+            .current,
         current
     );
 }

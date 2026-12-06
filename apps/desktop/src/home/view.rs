@@ -140,7 +140,7 @@ fn destination(s: &Workspace, k: &Kit) -> El {
     Select::new::<&str>("home-destination", &[])
         .label("Session destination")
         .current(Some(&name))
-        .open(l.panels.overlay() == Some(panels::Screen::Launcher))
+        .open(crate::palette::destinations::shown(l))
         .on_toggle(panels::open_launcher)
         .trigger(k)
         .self_start()

@@ -319,17 +319,22 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         crate::panels::show(state, crate::panels::Screen::Session);
         return true;
     }
+    let worktrees = name.strip_prefix("vercel-").unwrap_or(name);
     if matches!(
-        name,
+        worktrees,
         "worktrees"
             | "worktrees-loading"
             | "worktrees-error"
             | "worktrees-empty"
             | "worktree-create"
     ) {
+        if name.starts_with("vercel-") {
+            l.app.preferences.theme_family = "vercel".into();
+            l.app.preferences.accent_color = "theme".into();
+        }
         crate::panels::show(state, crate::panels::Screen::Worktrees);
         let l = state.live.as_mut().unwrap();
-        if name == "worktrees-loading" {
+        if worktrees == "worktrees-loading" {
             return true;
         }
         let mut listing: caelum_protocol::GitWorktrees = serde_json::from_value(json!({
@@ -339,7 +344,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
                 {"path":"/Users/oscar/.caelum/worktrees/caelum-7d0420ab/feat-native","project":{"path":"/Users/oscar/.caelum/worktrees/caelum-7d0420ab/feat-native","name":"Caelum"},"branch":"feat/native","main":false,"locked":null,"prunable":null,"available":true}
             ]
         })).unwrap();
-        if name == "worktrees-empty" {
+        if worktrees == "worktrees-empty" {
             listing.worktrees.retain(|tree| tree.main);
         }
         worktrees::seed(l, listing);
@@ -357,13 +362,13 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             )],
         );
         finish_fixture_reads(l);
-        if name == "worktrees-error" {
+        if worktrees == "worktrees-error" {
             l.app.services.checkouts.get_mut(project).unwrap().error = Some(
                 "This checkout has uncommitted changes. Commit or move them before removing it."
                     .into(),
             );
         }
-        if name == "worktree-create" {
+        if worktrees == "worktree-create" {
             crate::worktree::open(state, project.into(), Provider::OpenCode);
         }
         return true;
@@ -372,6 +377,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         name,
         "timeline"
             | "timeline-empty"
+            | "vercel-timeline"
             | "usage"
             | "usage-loading"
             | "stats"
@@ -379,48 +385,29 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "stats-error"
             | "stats-empty"
     ) {
-        scenes::command_overlay(l, name);
-        scenes::apply_timeline(l, name);
-        scenes::apply_usage(&mut l.app, project, name);
-        if matches!(name, "stats" | "stats-empty") {
-            let tokens = json!({"input":420000,"output":120000,"reasoning":80000,"cache":{"read":920000,"write":12000}});
-            l.app.services.checkouts.get_mut(project).unwrap().stats = Some(serde_json::from_value(json!({
-                "range":{"from":0,"to":1800000000000_u64},"sessions":24,"subagents":8,"prompts":126,"steps":372,
-                "tokens":tokens,
-                "cost":14.28,"durationMs":7382000,"activeDays":12,"streak":4,
-                "activity":(1..=30).map(|i| json!({"date":format!("2026-10-{i:02}"),"steps":if i%6==0 {0} else {(i*17)%35+2}})).collect::<Vec<_>>(),
-                "models":[{"model":{"providerID":"openai","id":"gpt-5.3-codex"},"steps":242,"tokens":tokens,"cost":10.14},
-                    {"model":{"providerID":"anthropic","id":"claude-sonnet-4-6"},"steps":130,"tokens":tokens,"cost":4.14}]
-            })).unwrap());
-            let checkout = l.app.services.checkouts.get_mut(project).unwrap();
-            checkout.stats_projects = vec![
-                caelum_protocol::OpenCodeStatsProject {
-                    id: project.into(),
-                    name: Some("Caelum".into()),
-                    canonical: project.into(),
-                },
-                caelum_protocol::OpenCodeStatsProject {
-                    id: "/projects/website".into(),
-                    name: Some("Website".into()),
-                    canonical: "/projects/website".into(),
-                },
-            ];
-            if name == "stats-empty" {
-                *checkout.stats.as_mut().unwrap() = caelum_protocol::OpenCodeStats::default();
-            }
+        if matches!(name, "timeline" | "timeline-empty" | "vercel-timeline") {
+            scenes::apply_timeline(l, name);
+            return true;
         }
-        if matches!(name, "stats-loading" | "stats-error") {
-            l.app.task(caelum_core::application::Task::Stats {
-                project: project.into(),
-                filter: Default::default(),
-            });
-            if name == "stats-error" {
-                for (id, _) in l.app.commands() {
-                    l.app.apply(Event::Completed(
-                        id,
-                        Err("Statistics service is unavailable. Try again in a moment.".into()),
-                    ));
-                }
+        if name.starts_with("usage") {
+            scenes::apply_usage(&mut l.app, project, name);
+            crate::commands::open_session_usage(state, 0);
+        } else {
+            crate::commands::open_stats(state);
+        }
+        let l = crate::live::live_mut(state);
+        if matches!(name, "stats" | "stats-empty" | "usage") {
+            finish_fixture_reads(l);
+        }
+        if matches!(name, "stats" | "stats-empty") {
+            scenes::apply_stats(l, project, name);
+        }
+        if name == "stats-error" {
+            for (id, _) in l.app.commands() {
+                l.app.apply(Event::Completed(
+                    id,
+                    Err("Statistics service is unavailable. Try again in a moment.".into()),
+                ));
             }
         }
         return true;
@@ -717,8 +704,14 @@ pub fn design() -> Workspace {
 
 /// Populated regression scenes share the production renderer and use no services.
 pub fn scene(state: &mut Workspace, name: &str) {
+    if name == "checkpoints" {
+        return scenes::checkpoints(state);
+    }
     if feed::scene(state, name) {
         return;
+    }
+    if name == "turn-timing" {
+        return scenes::timed_turn(state);
     }
     if mermaid::scene(state, name) {
         return;
@@ -788,6 +781,7 @@ pub fn scene(state: &mut Workspace, name: &str) {
                 .unwrap()
                 .clone();
             l.panels.open_image(project.into(), media);
+            crate::panels::open_detail(l, crate::panels::Screen::Image);
         }
         return;
     }

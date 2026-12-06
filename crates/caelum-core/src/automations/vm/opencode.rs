@@ -190,7 +190,6 @@ pub(super) fn config(root: &str, policy: Policy) -> Result<Value, String> {
         rule("*", "*", "deny"),
         rule("read", "*", "allow"),
         rule("glob", "*", "allow"),
-        rule("grep", "*", "allow"),
     ];
     if matches!(policy, Policy::WorktreeWrite) {
         // File resources inside the checkout are relative to the session cwd, so an
@@ -200,6 +199,12 @@ pub(super) fn config(root: &str, policy: Policy) -> Result<Value, String> {
     for pattern in [
         "*.env",
         "*.env.*",
+        ".ssh/*",
+        ".aws/*",
+        ".gnupg/*",
+        ".config/*",
+        ".netrc",
+        ".git-credentials",
         "*/.ssh/*",
         "*/.aws/*",
         "*/.gnupg/*",

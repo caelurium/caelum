@@ -27,6 +27,39 @@ fn tile_shows(rt: &Runtime<Workspace>, key: &str, content: &str) -> bool {
 }
 
 #[test]
+fn overview_allowance_uses_the_clicked_provider_scope_and_returns_to_its_filter() {
+    use caelum_core::application::{Provider, Task};
+    let mut rt = design_runtime("conversation-overview", (800., 620.));
+    fill(&mut rt, "overview-search", "unchanged");
+    click(&mut rt, "overview-allowance-antigravity-Gemini-5h");
+    let l = live_mut(&mut rt.state);
+    assert_eq!(l.panels.overlay(), Some(Screen::Usage));
+    assert_eq!(l.panels.modal(), None);
+    assert!(l.app.commands().iter().any(|(_, c)| matches!(c,
+        Command::Task(Task::Usage { project, provider: Provider::Antigravity }) if project == "/projects/rune"
+    )));
+    click(&mut rt, "workspace-back");
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, Screen::Overview);
+    assert_eq!(l.overview.search.text, "unchanged");
+}
+
+#[test]
+fn settings_slash_command_restores_the_original_editor_history() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    fill(&mut rt, "live-draft-0", "First revision");
+    fill(&mut rt, "live-draft-0", "Second revision");
+    fill(&mut rt, "live-draft-0", "/settings");
+    rt.update(|s, tx| assert!(crate::commands::dispatch(s, tx)));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "workspace-back");
+    let draft = &mut live_mut(&mut rt.state).drafts[0];
+    assert_eq!(draft.text, "Second revision");
+    draft.undo();
+    assert_eq!(draft.text, "First revision");
+}
+
+#[test]
 fn overview_preserves_the_reading_place_and_native_draft_through_escape_and_switches() {
     let mut rt = design_runtime("session-feed", (800.0, 620.0));
     rt.update(|s, _| {
@@ -164,24 +197,21 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
 }
 
 #[test]
-fn narrow_overview_keeps_its_title_counters_and_feed_in_view() {
+fn narrow_overview_keeps_its_counters_and_feed_in_view() {
     let mut rt = design_runtime("conversation-overview", (610.0, 620.0));
-    let title = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.path.contains("conversation-overview") && e.text.as_deref() == Some("Overview"))
-        .unwrap();
-    let [x, y, ..] = title.rect;
-    let [width, height] = title.text_size.unwrap();
-    for key in [
+    let keys = [
         "overview-requests",
         "overview-filter-running",
         "overview-filter-settled",
-    ] {
-        let [left, top, ..] = element(&rt, key).rect;
+    ];
+    for pair in keys.windows(2) {
+        let [x, y, width, height] = element(&rt, pair[0]).rect;
+        let [left, top, ..] = element(&rt, pair[1]).rect;
         assert!(
             x + width <= left || y + height <= top,
-            "title overlaps {key}"
+            "{} overlaps {}",
+            pair[0],
+            pair[1]
         );
     }
     let scroll = element(&rt, "overview-scroll");
@@ -422,7 +452,7 @@ fn request_shortcut_leads_to_the_actual_input_and_the_title_browses_prompts() {
     let before = live(&rt.state).drafts[0].text.clone();
     click(&mut rt, "conversation-heading");
     assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::Timeline));
-    assert_eq!(live(&rt.state).commands.owner, Some(0));
+    assert_eq!(live(&rt.state).commands.turns.as_ref().unwrap().index, 0);
     assert_eq!(live(&rt.state).drafts[0].text, before);
 }
 

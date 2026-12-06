@@ -53,7 +53,7 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
     if name == "remote-handoff" {
         use caelum_core::application::{Command, Event, HandoffSource, Reply};
         l.app.sessions[0].remote_id = Some("source-session".into());
-        l.panels.set_overlay(Some(Screen::VmHandoff));
+        super::Setup::Handoff.open(l);
         l.app.begin_vm_handoff(HandoffSource::Composer(0));
         let (request, _) = l
             .app
@@ -76,16 +76,17 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
     }
     if name == "remote-settings" {
         l.panels.settings_page = Page::Remote;
-        l.panels.set_overlay(Some(Screen::Settings));
+        crate::panels::show(s, Screen::Settings);
         return;
     }
     if matches!(name, "remote-picker" | "remote-create") {
         l.app.remote.picker = Some(Picker::Ready(source));
-        l.panels.set_overlay(Some(if name == "remote-create" {
-            Screen::CreateVm
+        (if name == "remote-create" {
+            super::Setup::Create
         } else {
-            Screen::RemotePicker
-        }));
+            super::Setup::Pick
+        })
+        .open(l);
         return;
     }
     let id = "checkout-example".to_owned();
@@ -261,7 +262,7 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
         trace::open(l, &id);
     }
     if name == "remote-machine" {
-        super::popup::inspect_remote(l, &id);
+        super::inspection::inspect_remote(l, &id);
     }
     if name == "remote-changes" {
         l.app.remote.changes.insert(id,Changes::Ready(Review{revision:Revision{branch:"feat/remote-checkout".into(),head:"a".repeat(40),index:"b".repeat(40),tree:"c".repeat(40)},

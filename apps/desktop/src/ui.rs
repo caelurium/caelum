@@ -19,6 +19,10 @@ pub fn shortcut(label: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+pub fn tonal_fill(k: &Kit) -> rune::Color {
+    k.alpha(k.c.text_base, if k.dark { 0.08 } else { 0.06 })
+}
+
 /// App-sized controls, including the same keyboard and disabled treatment everywhere.
 pub struct Button(rune_kit::Button, rune_kit::ButtonVariant);
 impl Button {
@@ -56,13 +60,16 @@ impl Button {
         skin.ty.ui_medium = TextStyle::new(12.0, 550.0);
         skin.elevation.button_neutral.clear();
         skin.elevation.button_contrast.clear();
-        skin.c.bg_button_neutral = k.c.layer_02;
+        skin.c.bg_button_neutral = match self.1 {
+            V::Danger => k.alpha(k.c.danger.fg, 0.10),
+            V::Warning => k.alpha(k.c.warning.fg, 0.10),
+            _ => tonal_fill(k),
+        };
         skin.c.bg_contrast = k.c.bg_accent;
         skin.c.text_contrast = k.c.submit_fg;
         let border = match self.1 {
-            V::Neutral | V::Outline | V::Loading => k.c.border_strong,
-            V::Danger => k.alpha(k.c.danger.fg, 0.28),
-            V::Warning => k.alpha(k.c.warning.fg, 0.28),
+            V::Danger => k.alpha(k.c.danger.fg, 0.22),
+            V::Warning => k.alpha(k.c.warning.fg, 0.22),
             _ => rune::Color::TRANSPARENT,
         };
         let element = self
@@ -101,6 +108,23 @@ pub fn field(editor: &rune::TextEdit, label: &str, placeholder: &str, k: &Kit) -
                 k.c.border_focus
             } else {
                 k.c.border_base
+            },
+        )
+}
+
+pub fn search_field(editor: &rune::TextEdit, label: &str, placeholder: &str, k: &Kit) -> El {
+    field(editor, label, placeholder, k)
+        .fill(if editor.focused {
+            k.c.bg_base
+        } else {
+            tonal_fill(k)
+        })
+        .border(
+            1.0,
+            if editor.focused {
+                k.c.border_focus
+            } else {
+                rune::Color::TRANSPARENT
             },
         )
 }
@@ -255,35 +279,43 @@ pub fn segment(title: &str, selected: bool, k: &Kit) -> El {
 }
 
 pub fn inline_choice(title: &str, selected: bool, font: TextStyle, k: &Kit) -> El {
-    let bold = TextStyle {
-        weight: 700.0,
+    let active = TextStyle {
+        weight: 550.0,
         ..font
     };
     // Reserve the selected width so switching choices never shifts the next hit target.
-    let width = rune::text::measure(title, &[], bold, None).0.ceil();
-    row()
-        .h(26.0)
-        .px(6.0)
-        .center()
-        .hover_group()
-        .child(
-            text(title)
-                .w(width)
-                .shrink()
-                .font(if selected { bold } else { font })
-                .color(if selected {
-                    k.c.text_base
-                } else {
-                    k.c.text_muted
-                })
-                .group_color(k.c.text_base)
-                .truncate(),
-        )
-        .role("tab")
-        .label(title)
-        .focusable(true)
-        .focus_selected(selected)
-        .focus_ring(1.5, -1.5, k.c.border_focus)
+    let width = rune::text::measure(title, &[], active, None).0.ceil();
+    k.interactive(
+        row()
+            .h(26.0)
+            .px(8.0)
+            .radius(6.0)
+            .center()
+            .fill(if selected {
+                tonal_fill(k)
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .hover_group()
+            .child(
+                text(title)
+                    .w(width)
+                    .shrink()
+                    .font(if selected { active } else { font })
+                    .color(if selected {
+                        k.c.text_base
+                    } else {
+                        k.c.text_muted
+                    })
+                    .group_color(k.c.text_base)
+                    .truncate(),
+            ),
+    )
+    .role("tab")
+    .label(title)
+    .focusable(true)
+    .focus_selected(selected)
+    .focus_ring(1.5, -1.5, k.c.border_focus)
 }
 
 pub fn highlighted_tab(title: &str, selected: bool, k: &Kit) -> El {
@@ -529,10 +561,10 @@ pub static CHOICE: Icon = Icon {
     view: 16.0,
     body: r#"<path d="m5 6 3-3 3 3m-6 4 3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
-pub static AGENT: Icon = Icon {
-    name: "agent",
+pub static SLIDERS: Icon = Icon {
+    name: "sliders",
     view: 16.0,
-    body: r#"<rect x="3" y="5" width="10" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 2v3M1 8v2M15 8v2M6 11h4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="6" cy="8" r=".7" fill="currentColor"/><circle cx="10" cy="8" r=".7" fill="currentColor"/>"#,
+    body: r#"<path d="M2.5 4h2m4 0h5M2.5 8h6m4 0h1M2.5 12h3m4 0h4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="6.5" cy="4" r="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="10.5" cy="8" r="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="7.5" cy="12" r="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/>"#,
 };
 pub static SUBAGENTS: Icon = Icon {
     name: "subagents",

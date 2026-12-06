@@ -66,6 +66,131 @@ fn checkout_command_runner_runs_stops_reruns_and_attaches_output() {
 }
 
 #[test]
+fn checkout_output_stays_with_its_split_draft_through_streaming_and_close() {
+    let mut rt = live_runtime_size((1440.0, 900.0));
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        l.app.sessions[1].scope.project = "/worktree".into();
+        l.app.sessions[1].title = "Beta changes".into();
+        crate::split::open_session(s, 1, crate::split::SplitOrientation::Horizontal);
+    });
+    advance(&mut rt, 0.1);
+    fill(&mut rt, "live-draft-1", "Secondary draft");
+    rt.update(|s, _| crate::runner::open(s));
+    advance(&mut rt, 0.1);
+    assert!(crate::live::live(&rt.state).panels.modal().is_none());
+    fill(&mut rt, "runner-command", "cargo test");
+    key(&mut rt, Key::Enter, Mods::default());
+    let run_id = crate::live::live(&rt.state)
+        .app
+        .runner
+        .running_id("/worktree")
+        .unwrap();
+    assert_eq!(
+        crate::live::live(&rt.state).drafts[1].text,
+        "Secondary draft"
+    );
+    key(&mut rt, Key::Escape, Mods::default());
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        assert_eq!(l.app.runner.running_id("/worktree"), Some(run_id));
+        l.apply_events([Event::Runner(RunnerEvent::Output {
+            run_id,
+            project: "/worktree".into(),
+            output: "Building…".into(),
+            truncated: false,
+        })]);
+        crate::runner::open(s);
+        crate::split::focus_pane(s, crate::split::ActivePane::Primary);
+    });
+    advance(&mut rt, 0.1);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Building…"))
+    );
+    assert_eq!(
+        element(&rt, "runner-attach").label.as_deref(),
+        Some("Attach output to Beta changes")
+    );
+    rt.update(|s, _| {
+        assert!(
+            crate::live::live_mut(s).apply_events([Event::Runner(RunnerEvent::Finished {
+                run_id,
+                project: "/worktree".into(),
+                code: Some(0),
+                duration_ms: 10,
+                output: "Tests passed".into(),
+                truncated: false,
+                cancelled: false
+            })])
+        );
+    });
+    click(&mut rt, "runner-attach");
+    let l = crate::live::live(&rt.state);
+    assert!(l.app.sessions[0].attachments.is_empty());
+    assert!(
+        l.app.sessions[1].attachments[0]
+            .content
+            .ends_with("Tests passed")
+    );
+}
+
+#[test]
+fn enter_in_the_composer_does_not_run_the_inspected_command() {
+    let mut rt = live_runtime();
+    rt.update(|s, _| crate::runner::open(s));
+    advance(&mut rt, 0.1);
+    fill(&mut rt, "runner-command", "cargo test");
+    fill(&mut rt, "live-draft-0", "Send from the composer");
+    key(&mut rt, Key::Enter, Mods::default());
+    let l = crate::live::live_mut(&mut rt.state);
+    assert!(l.app.runner.running_id("/project").is_none());
+    let commands = l.app.commands();
+    assert!(
+        commands
+            .iter()
+            .any(|(_, c)| matches!(c, Command::Start(..) | Command::Send(..)))
+    );
+}
+
+#[test]
+fn checkout_output_without_an_originating_draft_requires_a_destination() {
+    let mut rt = live_runtime();
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        l.app.sessions[1].scope.project = "/worktree".into();
+        let run_id = l
+            .app
+            .run_checkout_command("/worktree".into(), "cargo test".into())
+            .unwrap();
+        l.apply_events([Event::Runner(RunnerEvent::Output {
+            run_id,
+            project: "/worktree".into(),
+            output: "A captured failure".into(),
+            truncated: true,
+        })]);
+        crate::runner::open_for(s, "/worktree".into());
+    });
+    advance(&mut rt, 0.1);
+    click(&mut rt, "runner-attach");
+    assert!(
+        crate::live::live(&rt.state).app.sessions[0]
+            .attachments
+            .is_empty()
+    );
+    click(&mut rt, "runner-destination-1");
+    let l = crate::live::live(&rt.state);
+    assert!(l.app.sessions[0].attachments.is_empty());
+    assert!(l.app.sessions[1].attachments[0].truncated);
+    assert!(
+        l.app.sessions[1].attachments[0]
+            .content
+            .ends_with("A captured failure")
+    );
+}
+
+#[test]
 fn split_pane_supports_vertical_horizontal_and_offscreen_deck_rotation() {
     let mut rt = live_runtime_size((1280.0, 900.0));
     // Add a 3rd session so we can test off-screen deck rotation.

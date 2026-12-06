@@ -1,4 +1,4 @@
-use caelum_core::application::{HistoryAction, Task};
+use caelum_core::application::HistoryAction;
 use rune::{TextEdit, Tx};
 
 use crate::{
@@ -65,46 +65,27 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
         Action::CloseSplit => crate::split::close(s),
         Action::OpenProject => crate::live::open_project(s, tx),
         Action::ChooseModel => crate::models::open(s, None),
-        Action::Timeline => {
-            if let Some(index) = live(s).app.selected {
-                live_mut(s).commands.owner = Some(index);
-                crate::commands::open_timeline(s);
-            }
-        }
+        Action::Timeline => crate::commands::open_timeline(s),
         Action::Checkpoints => crate::commands::open_checkpoints(s),
         Action::Usage => {
-            if let Some(index) = live(s).app.selected {
-                let l = live_mut(s);
-                l.commands.owner = Some(index);
-                l.panels.set_overlay(Some(Screen::Usage));
-                let scope = l.app.sessions[index].scope.clone();
-                l.app.task(Task::Usage {
-                    project: scope.project,
-                    provider: scope.provider,
-                });
+            if let Some(index) = crate::split::composer_target(live(s)).or(live(s).app.selected) {
+                crate::commands::open_session_usage(s, index);
             }
         }
         Action::Stats => crate::commands::open_stats(s),
         Action::ProviderSessions => {
-            if let Some(index) = live(s).app.selected {
-                let l = live_mut(s);
-                let scope = l.app.sessions[index].scope.clone();
-                l.commands.owner = Some(index);
-                l.commands.sessions_search.clear();
-                l.commands.sessions_selected = None;
-                l.commands.sessions_search.focused = true;
-                l.panels.set_overlay(Some(Screen::Sessions));
-                l.app.discover_sessions(scope);
+            if let Some(index) = crate::split::composer_target(live(s)).or(live(s).app.selected) {
+                crate::commands::sessions::open_history(s, index, tx);
             }
         }
         Action::Fork => {
-            if let Some(index) = live(s).app.selected {
+            if let Some(index) = crate::split::composer_target(live(s)).or(live(s).app.selected) {
                 crate::commands::history(s, index, HistoryAction::Fork, None);
             }
         }
         Action::Rename => {
-            if let Some(index) = live(s).app.selected {
-                crate::commands::rename(s, index);
+            if let Some(index) = crate::split::composer_target(live(s)) {
+                crate::commands::rename::heading(s, index, tx);
             }
         }
         Action::SideQuestion => {

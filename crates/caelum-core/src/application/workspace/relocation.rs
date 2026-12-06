@@ -317,7 +317,8 @@ impl Pending {
         match self {
             Self::Fork(
                 super::fork::Request::Create { index: i, .. }
-                | super::fork::Request::Rewind { index: i, .. },
+                | super::fork::Request::Rewind { index: i, .. }
+                | super::fork::Request::Restore { index: i, .. },
             )
             | Self::ConversationControl(i, _, _) => *i == index,
             Self::Enqueue(i, _)
