@@ -271,7 +271,7 @@ pub(super) fn timeline_row(
                     .key(format!("provider-notice-{index}"))
                     .child(
                         Button::new("Provider settings")
-                            .variant(ButtonVariant::GhostMuted)
+                            .variant(ButtonVariant::Neutral)
                             .on_press(move |s: &mut Workspace| {
                                 let l = live_mut(s);
                                 l.panels.settings_page = crate::settings::Page::Providers;
@@ -279,6 +279,7 @@ pub(super) fn timeline_row(
                                 crate::panels::show(s, crate::panels::Screen::Settings);
                             })
                             .build(k)
+                            .mt(4.0)
                             .self_start(),
                     ),
                 );

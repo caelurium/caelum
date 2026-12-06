@@ -120,7 +120,22 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             ),
     );
     if let Some(error) = app.notices.get(&scope) {
-        panel = panel.child(ui::notice("Connection unavailable", error, k).role("alert"));
+        panel = panel.child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .px(12.0)
+                .py(10.0)
+                .radius(8.0)
+                .fill(k.c.danger.bg)
+                .role("alert")
+                .child(
+                    text("Connection unavailable")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.danger.fg),
+                )
+                .child(ui::caption(error, k).wrap().selectable(true)),
+        );
     }
     let options = app.provider_options(&scope).cloned().unwrap_or_default();
     let model = choices.and_then(|c| {
