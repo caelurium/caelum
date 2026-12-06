@@ -147,7 +147,7 @@ fn projects(s: &Workspace, k: &Kit) -> El {
             rune::row().w_full().justify_end().child(
                 ui::Button::new("Open project folder…")
                     .icon(&ui::FOLDER)
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::Neutral)
                     .on_press_tx(browse)
                     .build(k)
                     .key("browse-vm-project"),

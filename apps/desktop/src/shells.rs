@@ -190,7 +190,7 @@ fn header(
                 "Stop"
             })
             .icon(&crate::STOP)
-            .variant(ButtonVariant::Outline)
+            .variant(ButtonVariant::Neutral)
             .disabled(!running || app.services.busy(&stop))
             .on_press(move |s: &mut Workspace| live_mut(s).app.task(stop.clone()))
             .build(k)

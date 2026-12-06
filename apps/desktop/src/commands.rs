@@ -188,7 +188,7 @@ pub fn side_view(s: &Workspace, k: &Kit, padding: f32) -> El {
             let copy = caelum_core::application::presentation::visible_text(answer);
             let mut actions = row().gap(8.0).child(
                 Button::new("Edit question")
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::GhostMuted)
                     .on_press(move |s: &mut Workspace| {
                         let l = live_mut(s);
                         l.app.sessions[index].edit_side_question();
@@ -311,7 +311,7 @@ pub(super) fn service_status(mut body: El, s: &Workspace, k: &Kit, task: Task, c
                 "Refresh"
             })
             .icon(&ui::REFRESH)
-            .variant(ButtonVariant::Outline)
+            .variant(ButtonVariant::GhostMuted)
             .disabled(services.busy(&task))
             .on_press(move |s: &mut Workspace| live_mut(s).app.task(task.clone()))
             .build(k),

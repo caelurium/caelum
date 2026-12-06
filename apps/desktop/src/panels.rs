@@ -575,7 +575,7 @@ fn label(value: impl Into<String>, k: &Kit) -> El {
 }
 fn action(label: &str, task: Task, s: &Workspace, k: &Kit) -> El {
     Button::new(label)
-        .variant(ButtonVariant::Outline)
+        .variant(ButtonVariant::Neutral)
         .disabled(live(s).app.services.busy(&task))
         .on_press(move |s: &mut Workspace| live_mut(s).app.task(task.clone()))
         .build(k)

@@ -129,7 +129,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
         Phase::Downloading { release, progress } => {
             actions = actions.child(
                 Button::new("Cancel")
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::GhostMuted)
                     .on_press(cancel)
                     .build(k)
                     .key("cancel-update"),
@@ -222,7 +222,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
         Phase::Failed { message, retry } => {
             actions = actions.child(
                 Button::new("Try again")
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::Neutral)
                     .on_press(|s: &mut Workspace| {
                         if matches!(
                             live(s).app.services.updater.phase,
@@ -394,7 +394,7 @@ fn discovery(s: &Workspace, k: &Kit) -> El {
             } else {
                 "Check for updates"
             })
-            .variant(ButtonVariant::Outline)
+            .variant(ButtonVariant::Neutral)
             .disabled(busy)
             .on_press(|s: &mut Workspace| live_mut(s).app.task(Task::Updates))
             .build(k)

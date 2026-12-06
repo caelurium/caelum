@@ -316,7 +316,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 } else {
                     "Undo"
                 })
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .disabled(session.archiving())
                 .on_press(move |s: &mut Workspace| {
                     let l = live_mut(s);

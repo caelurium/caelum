@@ -19,7 +19,7 @@ pub(super) fn trigger(l: &Live, index: usize, k: &Kit) -> Option<El> {
             "{n} auto-allow rule{}",
             if n == 1 { "" } else { "s" }
         ))
-        .variant(ButtonVariant::Outline)
+        .variant(ButtonVariant::GhostMuted)
         .on_press(move |s: &mut Workspace| {
             open(live_mut(s), owner.clone());
         })
@@ -76,7 +76,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
     let key = owner.clone();
     list.child(
         Button::new("Clear rules")
-            .variant(ButtonVariant::Outline)
+            .variant(ButtonVariant::GhostMuted)
             .on_press(move |s: &mut Workspace| {
                 let l = live_mut(s);
                 l.app.revoke_approval_rules(&key, None);
@@ -127,7 +127,7 @@ pub(crate) fn actions(l: &Live, prompt: &ApprovalPrompt, k: &Kit) -> El {
                 )
                 .child(
                     Button::new("Allow similar in session")
-                        .variant(ButtonVariant::Outline)
+                        .variant(ButtonVariant::Neutral)
                         .disabled(busy || !l.app.can_allow_similar(prompt))
                         .on_press(move |s: &mut Workspace| {
                             live_mut(s).app.allow_similar(grant.clone())
@@ -140,7 +140,7 @@ pub(crate) fn actions(l: &Live, prompt: &ApprovalPrompt, k: &Kit) -> El {
                 )
                 .child(
                     Button::new("Deny")
-                        .variant(ButtonVariant::Outline)
+                        .variant(ButtonVariant::GhostMuted)
                         .disabled(busy)
                         .on_press(move |s: &mut Workspace| {
                             live_mut(s)

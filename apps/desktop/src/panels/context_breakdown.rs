@@ -517,7 +517,7 @@ fn actions_section(s: &Workspace, k: &Kit, index: usize) -> El {
     if can_compact {
         buttons = buttons.child(
             Button::new("Compact session")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .disabled(compact_disabled)
                 .on_press(move |s: &mut Workspace| {
                     let l = live_mut(s);
@@ -536,7 +536,7 @@ fn actions_section(s: &Workspace, k: &Kit, index: usize) -> El {
     }
     buttons = buttons.child(
         Button::new("Start fresh with summary")
-            .variant(ButtonVariant::Outline)
+            .variant(ButtonVariant::Neutral)
             .disabled(fresh_disabled)
             .on_press(move |s: &mut Workspace| {
                 let l = live_mut(s);

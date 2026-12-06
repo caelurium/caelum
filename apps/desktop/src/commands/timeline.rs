@@ -483,7 +483,7 @@ pub(super) fn timeline(s: &Workspace, k: &Kit) -> El {
             } else {
                 "Reload turns"
             })
-            .variant(ButtonVariant::Outline)
+            .variant(ButtonVariant::GhostMuted)
             .disabled(loading || creating)
             .on_press(move |s: &mut Workspace| {
                 let l = live_mut(s);

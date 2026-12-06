@@ -244,7 +244,7 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         .child(action_btn)
         .child(
             Button::new("Rerun")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .disabled(!can_rerun)
                 .on_press(rerun)
                 .build(k)
@@ -281,7 +281,7 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
             let cmd_run = preset.command.clone();
             chips = chips.child(
                 Button::new(preset.name.clone())
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::Neutral)
                     .disabled(running)
                     .on_press(move |s: &mut Workspace| {
                         let l = live_mut(s);

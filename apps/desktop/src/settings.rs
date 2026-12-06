@@ -281,26 +281,26 @@ fn worktrees(s: &Workspace, k: &Kit) -> El {
         ))
         .child(ui::caption("Storage directory", k))
         .child(
-            ui::field(
-                &live(s).panels.directory,
-                "Worktree storage directory",
-                "~/.caelum/worktrees",
-                k,
-            )
-            .edit_menu("worktree-directory", |s| {
-                Some(&mut live_mut(s).panels.directory)
-            }),
-        )
-        .child(ui::divider(k))
-        .child(
             row()
                 .w_full()
-                .flex_wrap()
                 .gap(8.0)
                 .center_y()
                 .child(
-                    Button::new("Choose folder…")
-                        .variant(ButtonVariant::Outline)
+                    ui::field(
+                        &live(s).panels.directory,
+                        "Worktree storage directory",
+                        "~/.caelum/worktrees",
+                        k,
+                    )
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .edit_menu("worktree-directory", |s| {
+                        Some(&mut live_mut(s).panels.directory)
+                    }),
+                )
+                .child(
+                    Button::new("Browse…")
+                        .variant(ButtonVariant::Neutral)
                         .on_press_tx(|s: &mut Workspace, tx| {
                             let route = live(s).panels.route_id();
                             tx.open_folder(
@@ -320,8 +320,16 @@ fn worktrees(s: &Workspace, k: &Kit) -> El {
                                 },
                             )
                         })
-                        .build(k),
-                )
+                        .build(k)
+                        .self_center(),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(8.0)
+                .center_y()
                 .child(
                     Button::new("Use default location")
                         .variant(ButtonVariant::GhostMuted)
@@ -420,7 +428,7 @@ fn notifications(s: &Workspace, k: &Kit) -> El {
     for (name, delta) in [("−", -10i16), ("+", 10)] {
         volume = volume.child(
             Button::new(name)
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .disabled(if delta < 0 {
                     p.sound_volume == 0
                 } else {
@@ -588,7 +596,7 @@ fn about(s: &Workspace, k: &Kit) -> El {
         "From a legacy Caelum settings file.",
         row().justify_end().child(
             Button::new("Import JSON…")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .on_press_tx(|s: &mut Workspace, tx| {
                     let route = live(s).panels.route_id();
                     tx.open_file(

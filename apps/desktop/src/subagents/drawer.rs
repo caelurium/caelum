@@ -482,7 +482,7 @@ fn render_row(s: &Workspace, k: &Kit, item: RowItem) -> El {
                 .variant(if item.needs_input {
                     ButtonVariant::Contrast
                 } else {
-                    ButtonVariant::Outline
+                    ButtonVariant::Neutral
                 })
                 .on_press_tx(move |s: &mut Workspace, tx| {
                     super::open_child(s, origin, parent, &open_id, tx)

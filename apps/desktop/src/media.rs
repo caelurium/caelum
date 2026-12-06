@@ -425,7 +425,7 @@ impl Picture {
             let viewport = viewport.clone();
             actions = actions.child(
                 Button::new(name)
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::GhostMuted)
                     .on_press(move |_: &mut Workspace| viewport.0.zoom.set(value))
                     .build(k)
                     .px(8.0)

@@ -50,7 +50,7 @@ pub(crate) fn confirmation(s: &Workspace, k: &Kit) -> El {
             let boundary = boundary.clone();
             actions = actions.child(
                 Button::new("Rewind and restore files")
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::Neutral)
                     .on_press(move |s: &mut Workspace| confirm(s, owner, &boundary, true))
                     .build(k)
                     .key("rewind-files"),
