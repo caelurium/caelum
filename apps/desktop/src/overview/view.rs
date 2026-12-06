@@ -176,18 +176,10 @@ fn status_filter_badge(
             .px(7.0)
             .radius(6.0)
             .fill(if active {
-                k.c.layer_02
+                ui::tonal_fill(k)
             } else {
                 rune::Color::TRANSPARENT
             })
-            .border(
-                1.0,
-                if active {
-                    k.c.border_strong
-                } else {
-                    rune::Color::TRANSPARENT
-                },
-            )
             .child(lead)
             .child(text(&label).font(k.ty.small_medium).color(if active {
                 k.c.text_base
