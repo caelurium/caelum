@@ -432,3 +432,88 @@ fn initial_history_precedes_nonoverlapping_live_output_and_refresh_keeps_paginat
         "refresh must not reset the already-exhausted older cursor"
     );
 }
+
+#[test]
+fn antigravity_refresh_drops_stale_replayed_entries_instead_of_moving_them_after_new_messages() {
+    let mut conversation = Conversation::default();
+    conversation.history(
+        Provider::Antigravity,
+        &[
+            json!({"id": "acp-user-1", "type": "user", "text": "Initial prompt"}),
+            json!({"id": "acp-reasoning-2", "type": "reasoning", "text": "Old thought"}),
+            json!({"id": "acp-assistant-3", "type": "assistant", "text": "Old response"}),
+        ],
+        true,
+    );
+    conversation.apply(
+        Provider::Antigravity,
+        "plan",
+        &json!({"entries": [{"content": "Ship fixes", "status": "completed"}]}),
+    );
+
+    conversation.optimistic("local-1".into(), "Follow up".into());
+    conversation.apply(
+        Provider::Antigravity,
+        "agent_message_chunk",
+        &json!({"content": {"type": "text", "text": "New reply"}}),
+    );
+    conversation.apply(
+        Provider::Antigravity,
+        "antigravity/turnCompleted",
+        &json!({"stopReason": "end_turn"}),
+    );
+
+    // Subsequent full session/load where earlier synthetic counters shifted and `acp-plan`
+    // is absent from replay: stale `acp-*` entries must not be pushed after the new turn.
+    conversation.history(
+        Provider::Antigravity,
+        &[
+            json!({"id": "acp-user-1", "type": "user", "text": "Initial prompt"}),
+            json!({"id": "acp-assistant-2", "type": "assistant", "text": "Old response"}),
+            json!({"id": "acp-user-3", "type": "user", "text": "Follow up"}),
+            json!({"id": "acp-assistant-4", "type": "assistant", "text": "New reply"}),
+        ],
+        false,
+    );
+
+    let summary: Vec<(&str, &str)> = conversation
+        .entries
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry.text.as_str()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("acp-user-1", "Initial prompt"),
+            ("acp-assistant-2", "Old response"),
+            ("acp-user-3", "Follow up"),
+            ("acp-assistant-4", "New reply"),
+        ]
+    );
+}
+
+#[test]
+fn antigravity_live_tool_call_after_yield_does_not_drop_settled_live_assistant() {
+    let mut conversation = Conversation::default();
+    conversation.apply(
+        Provider::Antigravity,
+        "agent_message_chunk",
+        &json!({"content": {"type": "text", "text": "Running checks in background"}}),
+    );
+    conversation.apply(Provider::Antigravity, "antigravity/turnYielded", &json!({}));
+    conversation.apply(
+        Provider::Antigravity,
+        "tool_call",
+        &json!({
+            "toolCallId": "call-1",
+            "name": "run_command",
+            "status": "in_progress",
+            "args": {"CommandLine": "make check"}
+        }),
+    );
+
+    assert_eq!(conversation.entries.len(), 2);
+    assert_eq!(conversation.entries[0].kind(), EntryKind::Assistant);
+    assert_eq!(conversation.entries[0].text, "Running checks in background");
+    assert_eq!(conversation.entries[1].id, "acp-tool-call-1");
+}
