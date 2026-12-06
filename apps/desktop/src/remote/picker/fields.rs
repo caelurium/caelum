@@ -131,11 +131,16 @@ pub(super) fn machine(s: &Workspace, k: &Kit) -> El {
         }
         _ => "SSH sessions do not extend the auto-stop timer.",
     };
-    col().w_full().gap(14.0).child(size_slider).child(
-        col()
-            .w_full()
-            .gap(4.0)
-            .child(lifetime_slider)
-            .child(ui::caption(detail, k).wrap().key("vm-lifetime-detail")),
-    )
+    col()
+        .w_full()
+        .gap(14.0)
+        .child(size_slider)
+        .child(ui::divider(k))
+        .child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(lifetime_slider)
+                .child(ui::caption(detail, k).wrap().key("vm-lifetime-detail")),
+        )
 }
