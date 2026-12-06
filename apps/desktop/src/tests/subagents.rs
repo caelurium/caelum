@@ -144,7 +144,7 @@ fn single_active_subagent_uses_flat_row_with_singular_stop_and_inspect() {
         Some(crate::panels::Screen::Subagents)
     );
     assert!(
-        rt.find("subagent-drawer-row-opencode-tool-explore")
+        rt.find("subagent-drawer-row-0-opencode-tool-explore")
             .is_some()
     );
 }
@@ -191,8 +191,8 @@ fn idle_parent_shows_running_sibling_until_its_own_terminal_report() {
     assert_parent_composer(&rt, 1);
     click(&mut rt, "subagents-composer-inspect");
     assert_drawer_counts(&rt, 1, 1);
-    assert!(rt.find("subagent-drawer-stop-opencode-tool-a").is_none());
-    assert!(rt.find("subagent-drawer-stop-opencode-tool-b").is_some());
+    assert!(rt.find("subagent-drawer-stop-0-opencode-tool-a").is_none());
+    assert!(rt.find("subagent-drawer-stop-0-opencode-tool-b").is_some());
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.3);
 
@@ -406,7 +406,7 @@ fn peeking_loads_the_child_without_navigating_and_shows_its_own_question() {
     };
     assert!(!shows(&rt, delegation));
     click(&mut rt, "subagents-composer-inspect");
-    click(&mut rt, "subagent-drawer-peek-opencode-tool-explore");
+    click(&mut rt, "subagent-drawer-peek-0-opencode-tool-explore");
     assert!(!shows(&rt, delegation));
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.3);
@@ -623,13 +623,13 @@ fn subagent_drawer_filters_searches_stops_and_opens_children() {
         Some(crate::panels::Screen::Subagents)
     );
     assert!(
-        rt.find("subagent-drawer-row-opencode-tool-explore")
+        rt.find("subagent-drawer-row-0-opencode-tool-explore")
             .is_some()
     );
     rt.update(|s, _| {
         let _ = s.live.as_mut().unwrap().app.commands();
     });
-    click(&mut rt, "subagent-drawer-stop-opencode-tool-explore");
+    click(&mut rt, "subagent-drawer-stop-0-opencode-tool-explore");
     let commands = rt.state.live.as_mut().unwrap().app.commands();
     assert!(commands.iter().any(|(_, cmd)| matches!(
         cmd,
@@ -637,19 +637,73 @@ fn subagent_drawer_filters_searches_stops_and_opens_children() {
     )));
     click(&mut rt, "subagent-filter-completed");
     assert!(
-        rt.find("subagent-drawer-row-opencode-tool-explore")
+        rt.find("subagent-drawer-row-0-opencode-tool-explore")
             .is_none()
     );
     click(&mut rt, "subagent-filter-all");
     fill(&mut rt, "subagent-search", "no-match-xyz");
     assert!(
-        rt.find("subagent-drawer-row-opencode-tool-explore")
+        rt.find("subagent-drawer-row-0-opencode-tool-explore")
             .is_none()
     );
     fill(&mut rt, "subagent-search", "");
-    click(&mut rt, "subagent-drawer-open-opencode-tool-explore");
+    click(&mut rt, "subagent-drawer-open-0-opencode-tool-explore");
     assert!(live::live(&rt.state).panels.overlay().is_none());
     assert_ne!(live::live(&rt.state).app.selected, Some(0));
+}
+
+#[test]
+fn inspecting_secondary_children_survives_focus_change_and_returns_in_the_same_pane() {
+    use crate::split::{self, ActivePane, SecondaryPane, SplitOrientation};
+    let mut rt = fixture((1440.0, 900.0), "running");
+    rt.update(|s, _| {
+        live::live_mut(s).app.select(1);
+        split::open_session(s, 0, SplitOrientation::Horizontal);
+    });
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "live-draft-0", "Keep secondary draft");
+    click(&mut rt, "subagents-composer-inspect");
+    assert!(live::live(&rt.state).panels.modal().is_none());
+    rt.update(|s, _| split::focus_pane(s, ActivePane::Primary));
+    click(&mut rt, "subagent-drawer-peek-0-opencode-tool-explore");
+    let child = live::live(&rt.state)
+        .app
+        .subagent_session(0, "ses_explore")
+        .unwrap();
+    assert!(live::live(&rt.state).subagents.peeking(child));
+    assert_eq!(live::live(&rt.state).app.selected, Some(1));
+    provider_event(
+        &mut rt,
+        "ses_explore",
+        "session.text.delta",
+        1000,
+        json!({"assistantMessageID":"progress","delta":"Reading the router."}),
+    );
+    let inspector = element(&rt, "workspace-route").path;
+    assert!(rt.elements().iter().any(
+        |e| e.path.starts_with(&inspector) && e.text.as_deref() == Some("Reading the router.")
+    ));
+    click(&mut rt, "subagent-drawer-stop-all");
+    assert!(
+        live::live_mut(&mut rt.state)
+            .app
+            .commands()
+            .iter()
+            .any(|(_, c)| { matches!(c, Command::Cancel(key) if key.id == "ses_explore") })
+    );
+    click(&mut rt, "subagent-drawer-open-0-opencode-tool-explore");
+    assert_eq!(
+        live::live(&rt.state).split.visible_secondary(),
+        Some(&SecondaryPane::Session(child))
+    );
+    click(&mut rt, "subagent-parent");
+    let l = live::live(&rt.state);
+    assert_eq!(l.app.selected, Some(1));
+    assert_eq!(
+        l.split.visible_secondary(),
+        Some(&SecondaryPane::Session(0))
+    );
+    assert_eq!(l.drafts[0].text, "Keep secondary draft");
 }
 
 #[test]
@@ -756,16 +810,33 @@ fn nested_orchestrator_workers_appear_in_composer_strip_and_drawer() {
     assert!(strip.to_lowercase().contains("1 completed"), "{strip}");
     click(&mut rt, "subagents-composer-inspect");
     click(&mut rt, "subagent-filter-completed");
-    assert!(rt.find("subagent-drawer-row-opencode-tool-orch").is_some());
-    assert!(rt.find("subagent-drawer-row-opencode-tool-w1").is_none());
+    assert!(
+        rt.find("subagent-drawer-row-0-opencode-tool-orch")
+            .is_some()
+    );
+    let orchestrator = live::live(&rt.state)
+        .app
+        .subagent_session(0, "ses_orch")
+        .unwrap();
+    let worker_row = format!("subagent-drawer-row-{orchestrator}-opencode-tool-w1");
+    assert!(rt.find(&worker_row).is_none());
     fill(&mut rt, "subagent-search", "no-match-xyz");
-    assert!(rt.find("subagent-drawer-row-opencode-tool-orch").is_none());
+    assert!(
+        rt.find("subagent-drawer-row-0-opencode-tool-orch")
+            .is_none()
+    );
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.3);
     click(&mut rt, "subagents-composer-inspect");
-    assert!(rt.find("subagent-drawer-row-opencode-tool-orch").is_some());
-    assert!(rt.find("subagent-drawer-row-opencode-tool-w1").is_some());
-    click(&mut rt, "subagent-drawer-open-opencode-tool-w1");
+    assert!(
+        rt.find("subagent-drawer-row-0-opencode-tool-orch")
+            .is_some()
+    );
+    assert!(rt.find(&worker_row).is_some());
+    click(
+        &mut rt,
+        &format!("subagent-drawer-open-{orchestrator}-opencode-tool-w1"),
+    );
     let selected = live::live(&rt.state).app.selected.unwrap();
     assert_eq!(
         live::live(&rt.state).app.sessions[selected]

@@ -1,5 +1,5 @@
 use caelum_core::application::SessionBucket;
-use rune::{El, Icon, ScrollSpec, TextStyle, col, el, icon, row, text};
+use rune::{El, Icon, ScrollSpec, col, el, icon, row, text};
 use rune_kit::{Kit, ScrollBar};
 
 use super::{
@@ -13,7 +13,7 @@ use crate::{
     quiet_button, ui,
 };
 
-pub fn view(s: &Workspace, k: &Kit, _layers: &mut Vec<El>) -> El {
+pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let l = live(s);
     l.overview.frame.borrow_mut().reset();
     if let Some(owner) = l.overview.pending_bookmark.get()
@@ -39,62 +39,51 @@ pub fn view(s: &Workspace, k: &Kit, _layers: &mut Vec<El>) -> El {
     let header = row()
         .w_full()
         .center_y()
-        .justify_between()
         .flex_wrap()
-        .gap(12.0)
-        .child(
-            text("Overview")
-                .font(TextStyle::new(if compact { 19.0 } else { 22.0 }, 580.0))
-                .color(k.c.text_base),
-        )
-        .child(
-            row()
-                .center_y()
-                .gap(14.0)
-                .child(status_counter(
-                    &WAITING,
-                    format!("{waiting} waiting"),
-                    if waiting > 0 {
-                        k.c.warning.fg
-                    } else {
-                        k.c.text_muted
-                    },
-                    "overview-requests",
-                    "Highlight the next session waiting for you",
-                    k,
-                ))
-                .child(status_filter_badge(
-                    running_spinner(
-                        13.0,
-                        if running > 0 {
-                            k.c.text_accent
-                        } else {
-                            k.c.text_muted
-                        },
-                        running > 0,
-                    ),
-                    format!("{running} running"),
-                    SessionBucket::Running,
-                    l.overview.bucket_filter == Some(SessionBucket::Running),
-                    "overview-filter-running",
-                    "Filter to running sessions",
-                    k,
-                ))
-                .child(status_filter_badge(
-                    icon(&SETTLED, 13.0).color(k.c.success.fg).a11y_hidden(),
-                    format!("{settled} settled"),
-                    SessionBucket::Settled,
-                    l.overview.bucket_filter == Some(SessionBucket::Settled),
-                    "overview-filter-settled",
-                    "Filter to settled sessions",
-                    k,
-                )),
-        );
+        .gap(14.0)
+        .child(status_counter(
+            &WAITING,
+            format!("{waiting} waiting"),
+            if waiting > 0 {
+                k.c.warning.fg
+            } else {
+                k.c.text_muted
+            },
+            "overview-requests",
+            "Highlight the next session waiting for you",
+            k,
+        ))
+        .child(status_filter_badge(
+            running_spinner(
+                13.0,
+                if running > 0 {
+                    k.c.text_accent
+                } else {
+                    k.c.text_muted
+                },
+                running > 0,
+            ),
+            format!("{running} running"),
+            SessionBucket::Running,
+            l.overview.bucket_filter == Some(SessionBucket::Running),
+            "overview-filter-running",
+            "Filter to running sessions",
+            k,
+        ))
+        .child(status_filter_badge(
+            icon(&SETTLED, 13.0).color(k.c.success.fg).a11y_hidden(),
+            format!("{settled} settled"),
+            SessionBucket::Settled,
+            l.overview.bucket_filter == Some(SessionBucket::Settled),
+            "overview-filter-settled",
+            "Filter to settled sessions",
+            k,
+        ));
     let tabs = tab_bar(s, all_sessions.len(), pr_count, worktree_count, compact, k);
     let body = match l.overview.tab {
         Tab::Sessions => sessions::view(s, compact, k),
         Tab::PullRequests => pull_requests::view(s, k),
-        Tab::Worktrees => worktrees::view(s, k),
+        Tab::Worktrees => worktrees::view(s, k, layers),
     };
     let gap = if compact { 12.0 } else { 18.0 };
     let mut page = col()
@@ -115,7 +104,12 @@ pub fn view(s: &Workspace, k: &Kit, _layers: &mut Vec<El>) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
-    let cards = cards::view(s, pane_width, compact, k);
+    let cards = col()
+        .w_full()
+        .gap(if compact { 8.0 } else { 10.0 })
+        .child(ui::divider(k))
+        .child(cards::view(s, pane_width, compact, k))
+        .child(ui::divider(k));
     if pane_width < cards::SINGLE_ROW_WIDTH {
         scroll = scroll.gap(gap).child(cards).child(tabs);
     } else {
@@ -176,18 +170,10 @@ fn status_filter_badge(
             .px(7.0)
             .radius(6.0)
             .fill(if active {
-                k.c.layer_02
+                ui::tonal_fill(k)
             } else {
                 rune::Color::TRANSPARENT
             })
-            .border(
-                1.0,
-                if active {
-                    k.c.border_strong
-                } else {
-                    rune::Color::TRANSPARENT
-                },
-            )
             .child(lead)
             .child(text(&label).font(k.ty.small_medium).color(if active {
                 k.c.text_base

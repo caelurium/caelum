@@ -110,6 +110,44 @@ fn unlabelled_architecture_flowchart_renders_with_bounded_pixels_and_actual_size
 }
 
 #[test]
+fn rendered_file_diagram_expands_and_returns_to_the_same_markdown_preview() {
+    let mut rt = design_runtime("", (1280.0, 900.0));
+    let (wake, done) = mpsc::channel();
+    rt.update(|s, _| {
+        crate::live::live_mut(s).diagrams = crate::diagrams::State::new(Arc::new(move || {
+            let _ = wake.send(());
+        }));
+        crate::evaluation::scene(s, "markdown-preview");
+    });
+    wait_for_diagrams(&mut rt, &done, 1);
+    press(&mut rt, "Inspect Mermaid diagram");
+    let inspected = crate::live::live(&rt.state).panels.route_id();
+    click(&mut rt, "media-expand");
+    click(&mut rt, "media-source-toggle");
+    assert!(rt.elements().iter().any(|e| {
+        e.text
+            .as_deref()
+            .is_some_and(|s| s.contains("Owner[Session owner]"))
+    }));
+    click(&mut rt, "workspace-back");
+    assert_eq!(crate::live::live(&rt.state).panels.route_id(), inspected);
+    // Let the inspector slide back into place before clicking its close button.
+    advance(&mut rt, 0.4);
+    click(&mut rt, "workspace-back");
+    advance(&mut rt, 0.4);
+    assert!(crate::live::live(&rt.state).panels.route_id().is_none());
+    assert!(rt.state.inspector.is_open());
+    assert!(rt.find("file-view-rendered").is_some());
+    assert_eq!(diagram_count(&rt), 1);
+    assert_eq!(
+        crate::live::live(&rt.state).app.services.checkouts["/projects/caelum"]
+            .selected_file
+            .as_deref(),
+        Some("docs/architecture.md")
+    );
+}
+
+#[test]
 fn transcript_diagram_can_show_source_copy_either_form_and_zoom() {
     let (mut rt, done) = diagram_runtime();
     let clipboard = rune::clipboard::memory();

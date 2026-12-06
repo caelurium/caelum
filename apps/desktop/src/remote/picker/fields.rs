@@ -20,7 +20,14 @@ pub(super) fn checkout(k: &Kit, source: &Source) -> El {
             _ => "a new origin/caelum/<session-id> branch".into(),
         };
         return ui::caption(
-            format!("Create {destination} from origin/main, then start the VM."),
+            format!(
+                "Create {destination} from origin/main ({}), then start the VM.",
+                source
+                    .published_tip
+                    .as_deref()
+                    .and_then(|tip| tip.get(..8))
+                    .unwrap_or("published tip")
+            ),
             k,
         )
         .wrap()
@@ -124,11 +131,16 @@ pub(super) fn machine(s: &Workspace, k: &Kit) -> El {
         }
         _ => "SSH sessions do not extend the auto-stop timer.",
     };
-    col().w_full().gap(14.0).child(size_slider).child(
-        col()
-            .w_full()
-            .gap(4.0)
-            .child(lifetime_slider)
-            .child(ui::caption(detail, k).wrap().key("vm-lifetime-detail")),
-    )
+    col()
+        .w_full()
+        .gap(14.0)
+        .child(size_slider)
+        .child(ui::divider(k))
+        .child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(lifetime_slider)
+                .child(ui::caption(detail, k).wrap().key("vm-lifetime-detail")),
+        )
 }

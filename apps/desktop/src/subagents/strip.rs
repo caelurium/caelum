@@ -4,7 +4,6 @@ use super::drawer::{
 use crate::{
     Workspace,
     live::{live, live_mut},
-    panels::Screen,
     ui,
 };
 use caelum_core::application::{
@@ -44,12 +43,17 @@ fn composer_items(mut items: Vec<RowItem>) -> (Vec<RowItem>, usize) {
 
 /// Shows running tasks and children waiting on a live request from a resumed turn.
 pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
+    if live(s).panels.overlay() == Some(crate::panels::Screen::Subagents)
+        && live(s).subagents.owner == Some(index)
+    {
+        return None;
+    }
     let (mut items, completed) = composer_items(collect_items(s, index, now()));
     if items.is_empty() {
         return None;
     }
     if items.len() == 1 && completed == 0 {
-        return Some(single_strip(k, items.remove(0)));
+        return Some(single_strip(k, index, items.remove(0)));
     }
 
     let expanded = live(s).subagents.composer_expanded.contains(&index);
@@ -118,6 +122,8 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
     } else {
         "Inspect all".into()
     };
+    let inspecting = live(s).panels.overlay() == Some(crate::panels::Screen::Subagents)
+        && live(s).subagents.owner == Some(index);
     let can_stop = items.iter().any(|i| i.outcome == Outcome::Running);
     let actions = row()
         .center_y()
@@ -133,15 +139,15 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
                 .px(7.0)
                 .key("subagents-composer-stop-all")
         }))
-        .child(
+        .children((!inspecting).then(|| {
             ui::Button::new(inspect)
                 .variant(ButtonVariant::GhostMuted)
-                .on_press(open)
+                .on_press(move |s: &mut Workspace| open(s, index))
                 .build(k)
                 .h(22.0)
                 .px(8.0)
-                .key("subagents-composer-inspect"),
-        );
+                .key("subagents-composer-inspect")
+        }));
 
     let mut strip = col()
         .key("subagents-composer-strip")
@@ -164,16 +170,18 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
             } else {
                 ui::caption(&item.timing, k)
             };
-            strip = strip.child(ui::divider(k)).child(task_row(k, item, detail));
+            strip = strip
+                .child(ui::divider(k))
+                .child(task_row(k, index, item, detail));
         }
     }
 
-    Some(strip)
+    Some(strip.child(ui::divider(k)))
 }
 
 /// A single active child needs no count, disclosure or card: keep its name,
 /// status and the two direct actions on one quiet composer row.
-fn single_strip(k: &Kit, item: RowItem) -> El {
+fn single_strip(k: &Kit, index: usize, item: RowItem) -> El {
     let parent = item.owner_index;
     let status = status_label(&item);
     let detail = if item.timing.is_empty() {
@@ -195,8 +203,7 @@ fn single_strip(k: &Kit, item: RowItem) -> El {
             .px(8.0)
             .key("subagents-composer-stop")
     });
-    row()
-        .key("subagents-composer-strip")
+    let line = row()
         .w_full()
         .center_y()
         .gap(4.0)
@@ -239,12 +246,18 @@ fn single_strip(k: &Kit, item: RowItem) -> El {
         .child(
             ui::Button::new("Inspect")
                 .variant(ButtonVariant::GhostMuted)
-                .on_press(open)
+                .on_press(move |s: &mut Workspace| open(s, index))
                 .build(k)
                 .h(24.0)
                 .px(8.0)
                 .key("subagents-composer-inspect"),
-        )
+        );
+    col()
+        .key("subagents-composer-strip")
+        .w_full()
+        .gap(4.0)
+        .child(line)
+        .child(ui::divider(k))
 }
 
 /// Each virtual row represents one entry or a run of consecutive subagent calls.
@@ -292,7 +305,6 @@ pub fn batch_view(s: &Workspace, k: &Kit, index: usize, entries: &[Entry]) -> El
     if !expanded {
         return group;
     }
-
     let hidden = items.len().saturating_sub(INLINE_PREVIEW_LIMIT);
     let inspect = if hidden > 0 {
         format!("Inspect all (+{hidden})")
@@ -302,7 +314,7 @@ pub fn batch_view(s: &Workspace, k: &Kit, index: usize, entries: &[Entry]) -> El
     let actions = row().center_y().pl(19.0).child(
         ui::Button::new(inspect)
             .variant(ButtonVariant::GhostMuted)
-            .on_press(open)
+            .on_press(move |s: &mut Workspace| open(s, index))
             .build(k)
             .h(24.0)
             .px(8.0)
@@ -311,7 +323,7 @@ pub fn batch_view(s: &Workspace, k: &Kit, index: usize, entries: &[Entry]) -> El
 
     items.sort_by_key(RowItem::sort_rank);
     for item in items.into_iter().take(INLINE_PREVIEW_LIMIT) {
-        group = group.child(compact_row(k, item));
+        group = group.child(compact_row(k, index, item));
     }
     group.child(actions)
 }
@@ -369,7 +381,7 @@ fn strip_heading(items: &[RowItem], waiting: usize) -> String {
     )
 }
 
-fn compact_row(k: &Kit, item: RowItem) -> El {
+fn compact_row(k: &Kit, index: usize, item: RowItem) -> El {
     let meta = match (item.model.as_deref(), item.timing.is_empty()) {
         (Some(m), false) => format!("{} · {} · {}", item.agent, short_model(m), item.timing),
         (Some(m), true) => format!("{} · {}", item.agent, short_model(m)),
@@ -378,10 +390,12 @@ fn compact_row(k: &Kit, item: RowItem) -> El {
     };
     let status = status_label(&item);
     let detail = ui::caption(&meta, k).help(&meta).truncate().max_w(160.0);
-    task_row(k, item, detail).description(status).help(status)
+    task_row(k, index, item, detail)
+        .description(status)
+        .help(status)
 }
 
-fn task_row(k: &Kit, item: RowItem, detail: El) -> El {
+fn task_row(k: &Kit, index: usize, item: RowItem, detail: El) -> El {
     let parent = item.owner_index;
     let indent = 12.0 + 14.0 * item.depth as f32;
     let ink = status_color(&item, k);
@@ -415,13 +429,8 @@ fn task_row(k: &Kit, item: RowItem, detail: El) -> El {
             .role("button")
             .label(format!("Open subagent {}", item.description))
             .focusable(true)
-            .on_press(move |s: &mut Workspace| {
-                let l = live_mut(s);
-                if l.app.open_subagent(parent, &open_id).is_some() {
-                    l.sync_editors();
-                    l.panels.screen = Screen::Conversation;
-                    l.panels.set_overlay(None);
-                }
+            .on_press_tx(move |s: &mut Workspace, tx| {
+                super::open_child(s, index, parent, &open_id, tx)
             })
     } else {
         inner

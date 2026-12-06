@@ -1,5 +1,13 @@
 use serde::{Deserialize, Serialize};
 
+/// The only browser destination accepted from a remote sign-in response.
+pub fn vm_chatgpt_device_url(value: &str) -> bool {
+    matches!(
+        value,
+        "https://auth.openai.com/codex/device" | "https://auth.openai.com:443/codex/device"
+    )
+}
+
 /// Clock values reported by the VM's OpenCode service, in Unix milliseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

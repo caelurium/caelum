@@ -7,7 +7,6 @@ use std::path::Path;
 const OPENAI: &str = "openai";
 const HEADLESS_METHOD: &str = "chatgpt-headless";
 const LOGIN_BASE: &str = "/api/integration/openai/connect/oauth";
-const LOGIN_HOST: &str = "auth.openai.com";
 const ATTEMPT_PREFIX: &str = "con_";
 const ATTEMPT_RANDOM_LEN: usize = 26;
 
@@ -171,13 +170,7 @@ fn millis(value: Option<&Value>) -> Option<u64> {
 }
 
 fn login_url(value: &str) -> Result<String, OpenCodeError> {
-    let url = reqwest::Url::parse(value).map_err(|_| unsafe_url())?;
-    let safe = url.scheme() == "https"
-        && url.host_str() == Some(LOGIN_HOST)
-        && url.port().is_none_or(|port| port == 443)
-        && url.username().is_empty()
-        && url.password().is_none();
-    if !safe {
+    if !caelum_protocol::vm_chatgpt_device_url(value) {
         return Err(unsafe_url());
     }
     Ok(value.to_owned())

@@ -4,11 +4,11 @@ use crate::{
     live::{live, live_mut},
     panels::{self, Screen},
 };
-use caelum_core::application::{Task, commands::LocalCommand};
+use caelum_core::application::commands::LocalCommand;
 use rune::{TextEdit, Tx};
 
 pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
-    let Some(index) = live(s).app.selected else {
+    let Some(index) = crate::split::composer_target(live(s)) else {
         return false;
     };
     if !live(s).app.sessions[index].scope.provider_available() {
@@ -31,15 +31,35 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
         return true;
     }
     let l = live_mut(s);
+    if matches!(command, LocalCommand::Timeline | LocalCommand::Checkpoints) {
+        super::restore_draft(l, index);
+        if command == LocalCommand::Timeline {
+            super::browse_turns(l, index, None);
+        } else {
+            super::open_checkpoints(s);
+        }
+        return true;
+    }
     if command == LocalCommand::SideQuestion && l.app.sessions[index].remote_id.is_none() {
         l.app.sessions[index].error = Some("Start a session before asking a side question.".into());
         return true;
     }
     l.app.sessions[index].error = None;
-    l.drafts[index].clear();
-    l.app.sessions[index].draft.clear();
-    l.commands.owner = Some(index);
-    l.commands.search.clear();
+    if matches!(
+        command,
+        LocalCommand::Usage
+            | LocalCommand::Stats
+            | LocalCommand::Sessions
+            | LocalCommand::Settings
+            | LocalCommand::SideQuestion
+            | LocalCommand::Files
+            | LocalCommand::Changes
+    ) {
+        super::restore_draft(l, index);
+    } else {
+        l.drafts[index].clear();
+        l.app.sessions[index].draft.clear();
+    }
     match command {
         LocalCommand::New => l.new_session(),
         LocalCommand::Fork
@@ -47,14 +67,7 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
         | LocalCommand::Export
         | LocalCommand::Rename
         | LocalCommand::Rewind => unreachable!("conversation control dispatched above"),
-        LocalCommand::Sessions => {
-            let scope = l.app.sessions[index].scope.clone();
-            l.commands.sessions_search.clear();
-            l.commands.sessions_selected = None;
-            l.commands.sessions_search.focused = true;
-            l.panels.set_overlay(Some(Screen::Sessions));
-            l.app.discover_sessions(scope);
-        }
+        LocalCommand::Sessions => super::sessions::open_history(s, index, tx),
         LocalCommand::Models => crate::models::open(s, None),
         LocalCommand::Variants => open_variants(s, index),
         LocalCommand::Effort => {
@@ -67,31 +80,16 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
         LocalCommand::Files => panels::show(s, Screen::Files),
         LocalCommand::Changes => panels::show(s, Screen::Changes),
         LocalCommand::Settings => panels::show(s, Screen::Settings),
-        LocalCommand::Timeline => super::open_timeline(s),
-        LocalCommand::Checkpoints => super::open_checkpoints(s),
-        LocalCommand::Usage => {
-            l.commands.usage_target = None;
-            l.panels.set_overlay(Some(Screen::Usage));
-            let scope = l.app.sessions[index].scope.clone();
-            l.app.task(Task::Usage {
-                project: scope.project,
-                provider: scope.provider,
-            });
+        LocalCommand::Timeline | LocalCommand::Checkpoints => {
+            unreachable!("history navigation dispatched above")
         }
+        LocalCommand::Usage => super::open_session_usage(s, index),
         LocalCommand::Stats => open_stats(s),
         LocalCommand::SideQuestion => {
             l.app.dismiss_side_question(index);
             l.commands.side_owner = Some(index);
             l.commands.side_editor = TextEdit::new(args);
             l.commands.side_editor.focused = true;
-            let previous = l
-                .commands
-                .previous_drafts
-                .get(index)
-                .cloned()
-                .unwrap_or_default();
-            l.app.sessions[index].draft.clone_from(&previous);
-            l.drafts[index].replace_text(previous);
             l.drafts[index].focused = false;
             if !args.is_empty() {
                 ask(s, tx);

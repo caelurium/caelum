@@ -11,11 +11,13 @@ use caelum_core::application::{
     Event, Provider, Reply, Task, TaskReply, Workspace as Application, WorktreeDestination,
 };
 use rune::{El, Key, TextEdit, col, row, text};
-use rune_kit::{ButtonVariant, Kit, ScrollBar, SelectAppearance};
+use rune_kit::{ButtonVariant, Kit, SelectAppearance};
 
 pub struct Form {
-    project: String,
+    pub(crate) project: String,
     provider: Provider,
+    embedded: bool,
+    pending_open: Option<u64>,
     destination: Destination,
     branch: TextEdit,
     search: TextEdit,
@@ -34,6 +36,10 @@ impl Destination {
     fn navigation(l: &Live) -> Self {
         if l.panels.screen == Screen::Home {
             Self::Home(l.app.home.generation())
+        } else if let Some(i) =
+            crate::split::composer_target(l).filter(|i| Some(*i) != l.app.selected)
+        {
+            Self::Secondary(i)
         } else {
             Self::Session
         }
@@ -41,7 +47,7 @@ impl Destination {
 }
 
 enum Phase {
-    Loading,
+    Loading(Option<String>),
     Editing {
         base: String,
         failure: Option<String>,
@@ -77,7 +83,7 @@ pub struct RenameForm {
 
 impl Form {
     pub fn sync(&mut self, app: &Application) -> bool {
-        match &self.phase {
+        let preferred = match &self.phase {
             Phase::Submitted(_, create) if !app.services.busy(&create.task(&self.project)) => {
                 self.phase = match app.services.error(&create.task(&self.project)) {
                     Some(error) => Phase::Editing {
@@ -90,9 +96,9 @@ impl Form {
                 };
                 return true;
             }
-            Phase::Loading => {}
+            Phase::Loading(preferred) => preferred,
             _ => return false,
-        }
+        };
         let Some(listing) = app
             .services
             .checkouts
@@ -102,7 +108,11 @@ impl Form {
             return false;
         };
         self.phase = Phase::Editing {
-            base: listing.default_base.clone(),
+            base: preferred
+                .as_ref()
+                .filter(|base| listing.branches.contains(base))
+                .unwrap_or(&listing.default_base)
+                .clone(),
             failure: None,
         };
         self.branch
@@ -127,7 +137,7 @@ impl Form {
         match &self.phase {
             Phase::Editing { base, .. } | Phase::Created { base } => Some(base),
             Phase::Submitted(_, create) => Some(&create.base),
-            Phase::Loading => None,
+            Phase::Loading(_) => None,
         }
     }
 }
@@ -136,21 +146,83 @@ pub fn open(s: &mut Workspace, project: String, provider: Provider) {
     start(s, project, provider, None, Destination::navigation(live(s)))
 }
 
+pub(crate) fn provider(l: &Live, project: &str) -> Provider {
+    if l.panels.screen == Screen::Home {
+        return l.app.home_provider();
+    }
+    if crate::palette::destinations::shown(l) {
+        return l.panels.launch_provider;
+    }
+    crate::split::composer_target(l)
+        .and_then(|i| l.app.sessions.get(i))
+        .filter(|s| l.app.group_path(&s.scope.project) == project)
+        .map_or_else(
+            || l.app.default_provider_for(Some(project)),
+            |s| s.scope.provider,
+        )
+}
+
+fn overview_list(l: &Live, project: &str) -> bool {
+    let visible = l.panels.screen == Screen::Overview
+        || (l.split.is_visible(l.window_width.get())
+            && l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Overview));
+    if !visible || l.overview.tab != crate::overview::Tab::Worktrees {
+        return false;
+    }
+    let query = l.overview.search.text.trim().to_lowercase();
+    l.app.projects.iter().any(|p| {
+        p.path == project
+            && l.app.group_path(project) == project
+            && (format!("{} {}", p.name, project)
+                .to_lowercase()
+                .contains(&query)
+                || l.app.services.worktrees(project).is_some_and(|list| {
+                    list.worktrees.iter().any(|t| {
+                        !t.main
+                            && format!(
+                                "{} {} {}",
+                                crate::checkouts::name(t),
+                                t.path,
+                                t.branch.as_deref().unwrap_or_default()
+                            )
+                            .to_lowercase()
+                            .contains(&query)
+                    })
+                }))
+    })
+}
+
+pub(crate) fn cancel(l: &mut Live) {
+    if let Some(form) = l.panels.worktree_form.take() {
+        if let Phase::Submitted(request, _) = form.phase {
+            l.app.dismiss_worktree_destination(request);
+        }
+        if let Some(request) = form.pending_open {
+            l.app.dismiss_project_open(request);
+        }
+    }
+    l.panels.rename_worktree = None;
+}
+
+pub(crate) fn discard_stale(l: &mut Live) {
+    if l.panels.worktree().is_some_and(|form| {
+        if form.embedded {
+            !overview_list(l, &form.project)
+        } else {
+            !l.panels.has_route(Screen::Worktrees)
+        }
+    }) {
+        cancel(l);
+    }
+}
+
 pub(crate) fn open_from(
     s: &mut Workspace,
     project: String,
     provider: Provider,
     base: Option<&str>,
 ) {
-    let l = live(s);
-    let destination = if l.panels.screen == Screen::Conversation
-        && let Some(i) = crate::split::composer_target(l).filter(|i| Some(*i) != l.app.selected)
-    {
-        Destination::Secondary(i)
-    } else {
-        Destination::navigation(l)
-    };
-    start(s, project, provider, base, destination);
+    start(s, project, provider, base, Destination::navigation(live(s)));
 }
 
 fn start(
@@ -161,25 +233,38 @@ fn start(
     destination: Destination,
 ) {
     let l = live_mut(s);
+    cancel(l);
+    let embedded = l.panels.overlay().is_none() && overview_list(l, &project);
+    if !embedded
+        && (l.panels.overlay() != Some(Screen::Worktrees)
+            || l.checkouts.project.as_deref() != Some(&project))
+    {
+        l.checkouts.project = Some(project.clone());
+        l.checkouts.provider = provider;
+        l.checkouts.prune = None;
+        crate::panels::open_page(l, Screen::Worktrees);
+    }
     let mut form = Form {
         project: project.clone(),
         provider,
+        embedded,
+        pending_open: None,
         destination,
         branch: TextEdit::new(""),
         search: TextEdit::new(""),
         menu: false,
-        phase: Phase::Loading,
+        phase: Phase::Loading(base.map(str::to_owned)),
     };
     form.sync(&l.app);
-    if let (Some(selected), Phase::Editing { base, .. }) = (base, &mut form.phase) {
-        *base = selected.into();
-    }
     l.app.refresh_project_config(&project);
     l.app.task(Task::Worktrees {
         project,
         directory: l.app.preferences.worktree_directory.clone(),
     });
-    l.panels.open_worktree(form);
+    l.panels.worktree_form = Some(Box::new(form));
+    if !embedded {
+        l.panels.focus_route("worktree-branch");
+    }
 }
 
 pub fn rename_control(
@@ -251,6 +336,9 @@ pub fn rename_control(
 }
 
 pub fn begin_rename(s: &mut Workspace, project: String, path: String, current_name: String) {
+    if !rename_allowed(&live(s).app, &project, &path) {
+        return;
+    }
     let mut name = TextEdit::new(current_name);
     name.focused = true;
     live_mut(s).panels.rename_worktree = Some(RenameForm {
@@ -272,6 +360,21 @@ fn task_name_empty(task: &Task) -> bool {
     matches!(task, Task::RenameWorktree { name, .. } if name.is_empty())
 }
 
+pub(crate) fn rename_allowed(app: &Application, project: &str, path: &str) -> bool {
+    app.managed_worktrees(project)
+        .any(|tree| tree.path == path && tree.locked.is_none())
+        && !app.services.busy(&Task::RemoveWorktree {
+            project: project.into(),
+            path: path.into(),
+        })
+        && !app.services.busy(&Task::RenameWorktree {
+            project: project.into(),
+            path: path.into(),
+            name: String::new(),
+            directory: String::new(),
+        })
+}
+
 fn submit_rename(s: &mut Workspace) {
     let l = live_mut(s);
     let Some(form) = &l.panels.rename_worktree else {
@@ -283,7 +386,7 @@ fn submit_rename(s: &mut Workspace) {
         name: form.name.text.trim().to_owned(),
         directory: l.app.preferences.worktree_directory.clone(),
     };
-    if task_name_empty(&task) || l.app.services.busy(&task) {
+    if task_name_empty(&task) || !rename_allowed(&l.app, &form.project, &form.path) {
         return;
     }
     l.app.task(task);
@@ -311,9 +414,6 @@ fn submit(s: &mut Workspace) {
         return;
     };
     form.phase = Phase::Submitted(request, create);
-    if !matches!(form.destination, Destination::Home(_)) {
-        l.panels.screen = Screen::Conversation;
-    }
 }
 
 impl Form {
@@ -323,42 +423,68 @@ impl Form {
     }
 }
 
-pub(super) struct NewSecondary {
-    index: usize,
-    path: String,
+pub(super) enum Completion {
+    CreatedPrimary(Option<u64>),
+    OpenedPrimary(Option<usize>),
+    CreatedSecondary { index: usize, path: String },
 }
 
-impl NewSecondary {
+impl Completion {
     pub(super) fn capture(l: &crate::live::Live, event: &Event) -> Option<Self> {
+        let form = l.panels.worktree()?;
+        if matches!(event, Event::Completed(id, Ok(Reply::Project(_))) if Some(*id) == form.pending_open)
+        {
+            return Some(Self::OpenedPrimary(l.app.selected));
+        }
         let Event::Completed(id, Ok(Reply::Task(TaskReply::Worktree(tree)))) = event else {
             return None;
         };
-        let form = l.panels.worktree()?;
-        let (Destination::Secondary(owner), Phase::Submitted(request, _)) =
-            (form.destination, &form.phase)
-        else {
+        if !matches!(form.phase, Phase::Submitted(request, _) if request == *id) {
             return None;
-        };
-        (*id == *request && crate::split::composer_target(l) == Some(owner)).then(|| Self {
-            index: l.app.sessions.len(),
-            path: tree.project.path.clone(),
-        })
+        }
+        match form.destination {
+            Destination::Session => Some(Self::CreatedPrimary(l.app.project_open_request())),
+            Destination::Secondary(owner) if crate::split::composer_target(l) == Some(owner) => {
+                Some(Self::CreatedSecondary {
+                    index: l.app.sessions.len(),
+                    path: tree.project.path.clone(),
+                })
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn reveal(self, l: &mut crate::live::Live) {
-        if l.app
-            .sessions
-            .get(self.index)
-            .is_some_and(|s| s.scope.project == self.path)
-        {
-            l.split.push_pane(
-                crate::split::SecondaryPane::Session(self.index),
-                l.split.orientation,
-            );
-            l.app.focus_project_context(&self.path);
-            l.panels.set_overlay(None);
-            l.focus();
+        match self {
+            Self::CreatedPrimary(previous) => {
+                if previous != l.app.project_open_request()
+                    && let Some(form) = l.panels.worktree_mut()
+                {
+                    form.pending_open = l.app.project_open_request();
+                }
+                return;
+            }
+            Self::OpenedPrimary(previous) if previous != l.app.selected => {
+                l.panels.screen = Screen::Conversation
+            }
+            Self::CreatedSecondary { index, path }
+                if l.app
+                    .sessions
+                    .get(index)
+                    .is_some_and(|s| s.scope.project == path) =>
+            {
+                l.split.push_pane(
+                    crate::split::SecondaryPane::Session(index),
+                    l.split.orientation,
+                );
+                l.app.focus_project_context(&path);
+            }
+            _ => return,
         }
+        l.panels.clear_routes();
+        l.panels.set_overlay(None);
+        l.panels.worktree_form = None;
+        l.focus();
     }
 }
 
@@ -540,48 +666,32 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             k,
         ));
     }
-    col()
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .gap(14.0)
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(fields)
-                .scroll_bar(k),
-        )
-        .child(ui::divider(k))
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(rune::el().grow(1.0))
-                .child(
-                    ui::Button::new("Cancel")
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press(|s: &mut Workspace| live_mut(s).panels.set_overlay(None))
-                        .build(k),
-                )
-                .child(
-                    ui::Button::new(if busy {
-                        "Creating…"
-                    } else {
-                        "Create worktree"
-                    })
-                    .variant(ButtonVariant::Contrast)
-                    .disabled(!editable || form.branch.text.trim().is_empty())
-                    .on_press(submit)
+    fields.child(ui::divider(k)).child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(rune::el().grow(1.0))
+            .child(
+                ui::Button::new("Cancel")
+                    .variant(ButtonVariant::GhostMuted)
+                    .on_press(|s: &mut Workspace| cancel(live_mut(s)))
                     .build(k)
-                    .key("create-worktree"),
-                ),
-        )
+                    .key("cancel-worktree"),
+            )
+            .child(
+                ui::Button::new(if busy {
+                    "Creating…"
+                } else {
+                    "Create worktree"
+                })
+                .variant(ButtonVariant::Contrast)
+                .disabled(!editable || form.branch.text.trim().is_empty())
+                .on_press(submit)
+                .build(k)
+                .key("create-worktree"),
+            ),
+    )
 }
 
 pub(crate) fn setup_banner(s: &Workspace, k: &Kit, project: &str) -> Option<El> {
@@ -598,7 +708,7 @@ pub(crate) fn setup_banner(s: &Workspace, k: &Kit, project: &str) -> Option<El> 
             .padding(10.0)
             .radius(8.0)
             .fill(k.c.layer_01)
-            .border(1.0, k.c.border_strong)
+            .border(1.0, k.c.border_base)
             .child(
                 row()
                     .w_full()
@@ -633,7 +743,7 @@ pub(crate) fn setup_banner(s: &Workspace, k: &Kit, project: &str) -> Option<El> 
                             )
                             .child(
                                 ui::Button::new("Run once")
-                                    .variant(ButtonVariant::Outline)
+                                    .variant(ButtonVariant::GhostMuted)
                                     .on_press(move |s: &mut Workspace| {
                                         if live_mut(s)
                                             .app

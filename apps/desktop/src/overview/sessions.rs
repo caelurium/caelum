@@ -211,33 +211,37 @@ fn group_header(s: &Workspace, bucket: SessionBucket, count: usize, k: &Kit) -> 
     } else {
         &glyphs::CHEVRON_DOWN
     };
-    col().w_full().pt(8.0).pb(4.0).child(
-        k.interactive(
-            row()
-                .w_full()
-                .h(HEADER_HEIGHT)
-                .px(10.0)
-                .gap(8.0)
-                .center_y()
-                .radius(8.0)
-                .fill(k.c.layer_01)
-                .border(1.0, k.alpha(k.c.border_base, 0.7))
-                .child(icon(chevron, 11.0).color(k.c.icon_muted).a11y_hidden())
-                .child(bucket_icon(bucket, 13.0, tone))
-                .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
-                .child(
-                    text(count.to_string())
-                        .font(k.ty.small)
-                        .color(k.c.text_muted),
-                ),
+    col()
+        .w_full()
+        .pt(8.0)
+        .pb(4.0)
+        .gap(4.0)
+        .child(
+            k.interactive(
+                row()
+                    .w_full()
+                    .h(HEADER_HEIGHT)
+                    .px(8.0)
+                    .gap(8.0)
+                    .center_y()
+                    .radius(6.0)
+                    .child(icon(chevron, 11.0).color(k.c.icon_muted).a11y_hidden())
+                    .child(bucket_icon(bucket, 13.0, tone))
+                    .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
+                    .child(
+                        text(count.to_string())
+                            .font(k.ty.small)
+                            .color(k.c.text_muted),
+                    ),
+            )
+            .role("button")
+            .label(format!("{title} {count}"))
+            .expanded(!collapsed)
+            .focusable(true)
+            .focus_ring(1.5, 0.0, k.c.border_focus)
+            .on_press(move |s: &mut Workspace| live_mut(s).overview.toggle_bucket(bucket)),
         )
-        .role("button")
-        .label(format!("{title} {count}"))
-        .expanded(!collapsed)
-        .focusable(true)
-        .focus_ring(1.5, 0.0, k.c.border_focus)
-        .on_press(move |s: &mut Workspace| live_mut(s).overview.toggle_bucket(bucket)),
-    )
+        .child(ui::divider(k))
 }
 
 fn local_excerpt(s: &Workspace, index: usize, k: &Kit) -> Option<(String, Color)> {
@@ -340,8 +344,7 @@ fn inline_control(label: &str, glyph: Option<&'static Icon>, tone: Color, k: &Ki
             .h(CONTROL_HEIGHT)
             .px(7.0)
             .radius(6.0)
-            .fill(k.alpha(tone, 0.1))
-            .border(1.0, k.alpha(tone, 0.28))
+            .fill(k.alpha(tone, 0.14))
             .children(glyph.map(|g| icon(g, 11.0).color(tone).a11y_hidden()))
             .child(text(label).font(k.ty.small_medium).color(tone)),
     )
@@ -448,6 +451,14 @@ fn session_row(
     ) = match id {
         FeedSession::Local(index) => {
             let session = &app.sessions[*index];
+            if let Some(editor) = crate::commands::rename::view(
+                s,
+                *index,
+                crate::commands::rename::Place::Overview,
+                k,
+            ) {
+                return editor.pb(ROW_SPACING);
+            }
             let project = checkouts::project_name(app, app.group_path(&session.scope.project));
             let branch = app.session_branch(session);
             let worktree = app.session_worktree(session);
@@ -658,7 +669,9 @@ fn session_row(
         .on_press_tx(move |s: &mut Workspace, tx| choose(s, &owner, tx));
     let item = col().w_full().pb(ROW_SPACING).child(item);
     match local_index {
-        Some(index) => crate::context::session(item, index),
+        Some(index) => {
+            crate::context::session(item, index, crate::commands::rename::Place::Overview)
+        }
         None => item,
     }
 }

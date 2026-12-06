@@ -12,7 +12,7 @@ pub(super) fn key(session: &FeedSession) -> String {
 }
 
 pub(super) struct Card<'a> {
-    pub badge: El,
+    pub badge: Option<El>,
     pub project: &'a str,
     pub title: &'a str,
     pub provider: &'a str,
@@ -29,6 +29,7 @@ impl Card<'_> {
             .map(str::trim)
             .find(|line| !line.is_empty())
             .unwrap_or_else(|| self.title.trim());
+        let has_project = !self.project.is_empty();
         k.interactive(
             col()
                 .w_full()
@@ -42,21 +43,22 @@ impl Card<'_> {
                         .w_full()
                         .gap(5.)
                         .center_y()
-                        .child(self.badge)
-                        .child(
+                        .children(self.badge)
+                        .children(has_project.then(|| {
                             text(self.project)
                                 .font(k.ty.small)
                                 .color(k.c.text_muted)
                                 .truncate()
                                 .min_w(0.)
-                                .grow(1.),
-                        )
+                                .grow(1.)
+                        }))
                         .children(self.mark)
                         .child(
                             text(self.provider)
                                 .font(rune::TextStyle::new(10., 400.))
                                 .color(self.ink),
                         )
+                        .children((!has_project).then(|| rune::el().grow(1.)))
                         .child(
                             text(self.age)
                                 .key("session-age")

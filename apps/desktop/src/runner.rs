@@ -1,4 +1,4 @@
-//! Checkout command runner overlay: run, stop, rerun, and attach output to the active draft.
+//! Checkout commands and output for the draft that opened the reader.
 
 use caelum_core::{
     application::presentation::{duration, now},
@@ -19,6 +19,9 @@ use crate::{
 pub struct State {
     pub command: TextEdit,
     pub project: Option<String>,
+    destination: Option<usize>,
+    choosing_destination: bool,
+    history_open: bool,
 }
 
 impl Default for State {
@@ -26,22 +29,21 @@ impl Default for State {
         Self {
             command: TextEdit::new(""),
             project: None,
+            destination: None,
+            choosing_destination: false,
+            history_open: false,
         }
     }
 }
 
 pub fn active_project(s: &Workspace) -> Option<String> {
     let l = live(s);
-    l.app
-        .selected
+    if l.panels.screen == Screen::Remote {
+        return None;
+    }
+    crate::split::composer_target(l)
         .map(|i| l.app.sessions[i].scope.project.clone())
-        .filter(|p| caelum_core::remote::native::checkout_id(p).is_none())
-        .or_else(|| {
-            l.app
-                .active_project
-                .clone()
-                .filter(|p| caelum_core::remote::native::checkout_id(p).is_none())
-        })
+        .or_else(|| l.app.active_project.clone())
         .or_else(|| {
             l.app
                 .projects
@@ -49,6 +51,7 @@ pub fn active_project(s: &Workspace) -> Option<String> {
                 .find(|p| caelum_core::remote::native::checkout_id(&p.path).is_none())
                 .map(|p| p.path.clone())
         })
+        .filter(|p| caelum_core::remote::native::checkout_id(p).is_none())
 }
 
 pub fn open(s: &mut Workspace) {
@@ -60,6 +63,13 @@ pub fn open(s: &mut Workspace) {
 
 pub fn open_for(s: &mut Workspace, project: String) {
     let l = live_mut(s);
+    if l.runner.project.as_ref() != Some(&project) {
+        l.runner.command.clear();
+    }
+    l.runner.destination =
+        crate::split::composer_target(l).filter(|&i| l.app.sessions[i].scope.project == project);
+    l.runner.choosing_destination = false;
+    l.runner.history_open = false;
     l.runner.project = Some(project.clone());
     l.app.refresh_project_config(&project);
     if l.runner.command.text.trim().is_empty()
@@ -73,7 +83,8 @@ pub fn open_for(s: &mut Workspace, project: String) {
         l.runner.command.replace_text(last);
     }
     l.runner.command.focused = true;
-    l.panels.set_overlay(Some(Screen::Runner));
+    crate::panels::open_detail(l, Screen::Runner);
+    l.panels.focus_route("runner-command");
 }
 
 pub fn run(s: &mut Workspace) {
@@ -81,8 +92,10 @@ pub fn run(s: &mut Workspace) {
     let Some(project) = l.runner.project.clone() else {
         return;
     };
-    let command = l.runner.command.text.clone();
-    l.app.run_checkout_command(project, command);
+    if l.app.runner.running_id(&project).is_none() {
+        let command = l.runner.command.text.clone();
+        l.app.run_checkout_command(project, command);
+    }
 }
 
 pub fn stop(s: &mut Workspace) {
@@ -115,22 +128,62 @@ pub fn rerun(s: &mut Workspace) {
     }
 }
 
-pub fn attach(s: &mut Workspace) {
+fn valid_draft(l: &crate::live::Live, index: usize, project: &str) -> bool {
+    l.app.sessions.get(index).is_some_and(|session| {
+        session.scope.project == project && !session.archived() && !session.forgotten()
+    })
+}
+
+fn attach(s: &mut Workspace, index: usize, project: &str, tx: &mut Tx) {
     let l = live_mut(s);
-    let Some(project) = l.runner.project.clone() else {
-        return;
-    };
-    let Some(index) = l.app.selected else {
-        return;
-    };
-    if l.app.attach_runner_output(index, &project) {
-        l.panels.set_overlay(None);
-        l.focus();
+    if l.panels.overlay() == Some(Screen::Runner)
+        && l.runner.project.as_deref() == Some(project)
+        && valid_draft(l, index, project)
+        && l.app.attach_runner_output(index, project)
+    {
+        crate::panels::back(s, tx);
     }
 }
 
-pub fn on_key(s: &mut Workspace, ev: &KeyEvent, _tx: &mut Tx) -> bool {
-    if live(s).panels.overlay() != Some(Screen::Runner) {
+fn destinations(s: &Workspace, project: &str, k: &Kit) -> El {
+    let l = live(s);
+    let mut list = col()
+        .w_full()
+        .child(ui::caption("Attach output to draft", k));
+    for (index, session) in l
+        .app
+        .sessions
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| valid_draft(l, *i, project))
+    {
+        let project = project.to_owned();
+        list = list.child(
+            ui::choice(&session.title, "", false, k)
+                .key(format!("runner-destination-{index}"))
+                .on_press_tx(move |s, tx| attach(s, index, &project, tx)),
+        );
+    }
+    let project = project.to_owned();
+    list.child(
+        Button::new("New draft in checkout")
+            .variant(ButtonVariant::GhostMuted)
+            .on_press_tx(move |s: &mut Workspace, tx| {
+                let l = live_mut(s);
+                let provider = l.app.default_provider_for(Some(&project));
+                let index = l.app.new_session(caelum_core::application::Scope {
+                    project: project.clone(),
+                    provider,
+                });
+                l.sync_editors();
+                attach(s, index, &project, tx);
+            })
+            .build(k),
+    )
+}
+
+pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if live(s).panels.overlay() != Some(Screen::Runner) || !tx.focus_within("runner-command") {
         return false;
     }
     if ev.key == Key::Enter && !ev.mods.shift {
@@ -153,7 +206,7 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
     let state = checkout.map(|c| &c.state).unwrap_or(&RunState::Idle);
     let running = state.running();
     let has_output = state.output().is_some();
-    let can_attach = has_output && l.app.selected.is_some();
+    let destination = l.runner.destination.filter(|&i| valid_draft(l, i, project));
     let can_rerun =
         !running && (state.command().is_some() || checkout.is_some_and(|c| !c.history.is_empty()));
 
@@ -166,7 +219,7 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
     .grow(1.0)
     .min_w(0.0)
     .edit_menu("runner-command", |s| Some(&mut live_mut(s).runner.command))
-    .on_input_key(on_key);
+    .on_input_key(crate::on_key);
 
     let action_btn = if running {
         Button::new("Stop")
@@ -191,7 +244,7 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         .child(action_btn)
         .child(
             Button::new("Rerun")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Neutral)
                 .disabled(!can_rerun)
                 .on_press(rerun)
                 .build(k)
@@ -201,7 +254,8 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
     let mut body = col()
         .key("runner-panel")
         .w_full()
-        .gap(12.0)
+        .min_h(0.0)
+        .gap(8.0)
         .child(ui::caption(project, k).truncate())
         .child(controls);
 
@@ -227,7 +281,8 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
             let cmd_run = preset.command.clone();
             chips = chips.child(
                 Button::new(preset.name.clone())
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::Neutral)
+                    .disabled(running)
                     .on_press(move |s: &mut Workspace| {
                         let l = live_mut(s);
                         l.runner.command.replace_text(cmd_run.clone());
@@ -242,22 +297,33 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
     }
 
     if let Some(history) = checkout.map(|c| &c.history).filter(|h| !h.is_empty()) {
-        let mut chips = row().w_full().gap(6.0).wrap();
-        for (i, cmd) in history.iter().take(6).enumerate() {
-            let cmd_run = cmd.clone();
-            chips = chips.child(
-                Button::new(cmd.clone())
-                    .variant(ButtonVariant::GhostMuted)
-                    .on_press(move |s: &mut Workspace| {
-                        let l = live_mut(s);
-                        l.runner.command.replace_text(cmd_run.clone());
-                        run(s);
-                    })
-                    .build(k)
-                    .key(format!("runner-history-{i}")),
-            );
+        body = body.child(
+            Button::new(format!("History ({})", history.len()))
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(|s: &mut Workspace| {
+                    let state = &mut live_mut(s).runner;
+                    state.history_open = !state.history_open;
+                })
+                .build(k)
+                .px(6.0)
+                .h(24.0)
+                .expanded(l.runner.history_open)
+                .key("runner-history-toggle"),
+        );
+        if l.runner.history_open {
+            for (i, cmd) in history.iter().enumerate() {
+                let cmd_run = cmd.clone();
+                body = body.child(
+                    ui::choice(cmd, "", false, k)
+                        .on_press(move |s: &mut Workspace| {
+                            live_mut(s).runner.command.replace_text(cmd_run.clone());
+                            run(s);
+                        })
+                        .help(cmd)
+                        .key(format!("runner-history-{i}")),
+                );
+            }
         }
-        body = body.child(chips);
     }
 
     let (status_label, status_color, elapsed) = match state {
@@ -317,41 +383,30 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
                 .fill(k.c.layer_02),
         )
         .children(elapsed.map(|d| ui::caption(d, k)))
-        .child(rune::el().grow(1.0))
+        .child(
+            ui::caption(state.command().unwrap_or_default(), k)
+                .min_w(0.0)
+                .grow(1.0)
+                .truncate(),
+        )
         .children(copy_text.map(|copy| {
             quiet_button(&glyphs::COPY, "Copy output")
                 .on_press_tx(move |_: &mut Workspace, tx| tx.copy(copy.clone()))
                 .build(k)
                 .key("runner-copy")
-        }))
-        .child(
-            Button::new("Attach output to prompt")
-                .variant(ButtonVariant::Outline)
-                .disabled(!can_attach)
-                .on_press(attach)
-                .build(k)
-                .key("runner-attach"),
-        );
+        }));
 
-    body = body.child(header);
+    body = body.child(ui::divider(k)).child(header);
 
     match state {
-        RunState::Idle => {
-            body = body.child(ui::empty(
-                "No command run yet",
-                "Enter a shell command above to run it in this checkout.",
-                k,
-            ));
-        }
+        RunState::Idle => {}
         RunState::Failed { error, .. } => {
             body = body.child(
-                ui::card(k).child(
-                    text(error.clone())
-                        .font(k.ty.mono)
-                        .color(k.c.danger.fg)
-                        .wrap()
-                        .selectable(true),
-                ),
+                text(error.clone())
+                    .font(k.ty.mono)
+                    .color(k.c.danger.fg)
+                    .wrap()
+                    .selectable(true),
             );
         }
         RunState::Running {
@@ -363,16 +418,8 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         | RunState::Cancelled {
             output, truncated, ..
         } => {
-            let mut card = col()
-                .w_full()
-                .h(300.0)
-                .padding(12.0)
-                .gap(6.0)
-                .radius(8.0)
-                .fill(k.c.layer_01)
-                .border(1.0, k.c.border_muted);
             if *truncated {
-                card = card.child(ui::caption("Showing the last 64 KiB of command output.", k));
+                body = body.child(ui::caption("Last 64 KiB", k));
             }
             let display = if output.is_empty() {
                 if running {
@@ -383,25 +430,66 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
             } else {
                 output.clone()
             };
-            card = card.child(
+            body = body.child(
                 col()
                     .key("runner-output")
                     .w_full()
-                    .grow(1.0)
-                    .min_h(0.0)
+                    .max_h(420.0)
                     .scroll(ScrollSpec { stick_bottom: true })
                     .child(
                         text(display)
                             .font(k.ty.mono)
                             .color(k.c.text_base)
-                            .wrap()
+                            .wrap_anywhere()
                             .selectable(true),
                     )
                     .scroll_bar(k),
             );
-            body = body.child(card);
         }
     }
 
-    body
+    if has_output {
+        if l.runner.choosing_destination && destination.is_none() {
+            body = body.child(destinations(s, project, k));
+        } else {
+            let project = project.to_owned();
+            let label = destination.map_or_else(
+                || "Choose destination draft…".into(),
+                |index| format!("Attach output to {}", l.app.sessions[index].title),
+            );
+            body = body.child(
+                k.interactive(
+                    row().w_full().center_y().min_h(32.0).child(
+                        ui::caption(&label, k)
+                            .color(k.c.text_accent)
+                            .truncate()
+                            .min_w(0.0)
+                            .grow(1.0),
+                    ),
+                )
+                .role("button")
+                .label(&label)
+                .help(&label)
+                .key("runner-attach")
+                .focusable(true)
+                .focus_ring(1.5, 0.0, k.c.border_focus)
+                .on_press_tx(move |s: &mut Workspace, tx| {
+                    if let Some(index) = destination {
+                        attach(s, index, &project, tx);
+                    } else {
+                        live_mut(s).runner.choosing_destination = true;
+                    }
+                }),
+            );
+        }
+    }
+    col()
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(body)
+        .scroll_bar(k)
 }

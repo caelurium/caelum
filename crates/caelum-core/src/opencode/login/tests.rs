@@ -253,6 +253,8 @@ fn login_urls_are_limited_to_the_chatgpt_authorization_host() {
         "https://auth.openai.com:8443/codex/device",
         "https://user@auth.openai.com/codex/device",
         "https://evil.example/codex/device",
+        "https://auth.openai.com/redirect",
+        "https://auth.openai.com/codex/device?next=elsewhere",
     ] {
         assert!(login_url(bad).is_err(), "accepted {bad}");
     }

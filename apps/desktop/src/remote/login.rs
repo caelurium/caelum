@@ -11,7 +11,9 @@ use caelum_core::{
     application::{Command, Event, Provider, Reply, Scope, Task, TaskReply},
     remote::native::{Status, checkout_id, project_key},
 };
-use caelum_protocol::{VmChatGptLoginAttempt, VmChatGptLoginStatus};
+use caelum_protocol::{
+    VmChatGptLoginAttempt, VmChatGptLoginStatus, vm_chatgpt_device_url as safe_url,
+};
 use rune::{El, Tx, col, icon, row, text};
 use rune_kit::{ButtonVariant, Kit};
 use std::{
@@ -352,10 +354,6 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                         .grow(1.0),
                 ),
         )
-        .child(ui::caption(
-            "Signs in the OpenCode service on this VM. This computer's OpenCode login is unchanged.",
-            k,
-        ))
         .child(ui::divider(k));
     body = match &session.phase {
         Phase::Starting => body.child(
@@ -438,29 +436,24 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
             }
             body.child(ui::busy_text("Waiting for ChatGPT…", k.ty.small_medium, k).role("status"))
         }
-        Phase::Complete => body
-            .child(
-                row()
-                    .center_y()
-                    .gap(6.0)
-                    .child(
-                        rune::el()
-                            .size(6.0, 6.0)
-                            .radius(3.0)
-                            .fill(k.c.success.fg)
-                            .a11y_hidden(),
-                    )
-                    .child(
-                        text("Signed in on the VM. OpenCode models were refreshed.")
-                            .font(k.ty.small_medium)
-                            .color(k.c.text_base)
-                            .wrap(),
-                    ),
-            )
-            .child(ui::caption(
-                "Credentials remain in the VM's OpenCode service.",
-                k,
-            )),
+        Phase::Complete => body.child(
+            row()
+                .center_y()
+                .gap(6.0)
+                .child(
+                    rune::el()
+                        .size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(k.c.success.fg)
+                        .a11y_hidden(),
+                )
+                .child(
+                    text("Signed in on the VM. OpenCode models were refreshed.")
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_base)
+                        .wrap(),
+                ),
+        ),
         Phase::Failed(error) => body
             .child(
                 text("ChatGPT sign-in failed")
@@ -474,16 +467,11 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                     .wrap()
                     .selectable(true),
             ),
-        Phase::Expired => body
-            .child(
-                text("The device code expired")
-                    .font(k.ty.ui_medium)
-                    .color(k.c.warning.fg),
-            )
-            .child(ui::caption(
-                "Start a new sign-in to get a fresh code for this VM.",
-                k,
-            )),
+        Phase::Expired => body.child(
+            text("The device code expired")
+                .font(k.ty.ui_medium)
+                .color(k.c.warning.fg),
+        ),
     };
     let id = id.to_owned();
     let mut actions = row().w_full().flex_wrap().gap(6.0).justify_end();
@@ -617,17 +605,6 @@ fn device_code(instructions: &str) -> Option<&str> {
     let value = instructions[start..].trim();
     let code = value.split_whitespace().next()?;
     (!code.is_empty()).then_some(code)
-}
-
-fn safe_url(value: &str) -> bool {
-    if value.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return false;
-    }
-    let Some(rest) = value.strip_prefix("https://") else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    authority == LOGIN_HOST || authority == "auth.openai.com:443"
 }
 
 #[cfg(test)]

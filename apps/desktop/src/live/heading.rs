@@ -162,23 +162,31 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
                     (!split).then(|| icon(&glyphs::CHEVRON_DOWN, 11.0).color(k.c.icon_muted)),
                 ),
         );
-    let title = if split {
-        title_body.key(format!("split-heading-{index}"))
+    let title = if let Some(editor) =
+        crate::commands::rename::view(s, index, crate::commands::rename::Place::Heading, k)
+    {
+        editor
     } else {
         k.interactive(title_body)
-            .key("conversation-heading")
+            .key(if split {
+                format!("split-heading-{index}")
+            } else {
+                "conversation-heading".to_owned()
+            })
             .role("button")
             .label(format!("{session_title} · Browse prompts"))
             .help("Browse the prompts in this conversation")
             .focusable(true)
             .focus_ring(1.5, 0.0, k.c.border_focus)
-            .on_press(crate::commands::open_timeline)
+            .on_press(move |s: &mut Workspace| {
+                crate::commands::browse_turns(super::live_mut(s), index, None)
+            })
     };
     let attach_btn = (!split && session.unbound).then(|| {
         let enabled = l.app.can_attach_to_project(index);
         ui::Button::new("Attach to project")
             .icon(&ui::FOLDER)
-            .variant(rune_kit::ButtonVariant::Outline)
+            .variant(rune_kit::ButtonVariant::GhostMuted)
             .disabled(!enabled)
             .on_press(move |s: &mut Workspace| {
                 let l = super::live_mut(s);

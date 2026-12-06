@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn overview_creation_is_inline_and_back_restores_a_destination_search() {
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
+    click(&mut rt, "nav-overview");
+    click(&mut rt, "overview-tab-worktrees");
+    let root = "/projects/rune";
+    let add = crate::code_view::source_key(root, "manager-new-worktree");
+    reveal(&mut rt, &add);
+    click(&mut rt, &add);
+    assert!(crate::live::live(&rt.state).panels.overlay().is_none());
+    assert!(rt.find("worktree-branch").is_some());
+    reveal(&mut rt, "cancel-worktree");
+    click(&mut rt, "cancel-worktree");
+    assert!(rt.find("worktree-branch").is_none());
+    rt.update(|s, _| crate::panels::open_launcher(s));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "launch-search", "rune");
+    click(
+        &mut rt,
+        &crate::code_view::source_key(root, "launch-worktree"),
+    );
+    click(&mut rt, "workspace-back");
+    let p = crate::live::live(&rt.state).panels.palette().unwrap();
+    assert!(p.destinations);
+    assert_eq!(p.query.text, "rune");
+}
+
+#[test]
 fn managed_worktrees_keep_parent_groups_in_navigation_search_and_actions() {
     use caelum_core::application::{Command, Task};
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
@@ -45,7 +72,7 @@ fn managed_worktrees_keep_parent_groups_in_navigation_search_and_actions() {
             .starts_with(&rows.path)
         );
         assert!(
-            !element(
+            element(
                 &rt,
                 &crate::code_view::source_key("/projects/caelum", "manage-checkout")
             )
@@ -66,13 +93,6 @@ fn managed_worktrees_keep_parent_groups_in_navigation_search_and_actions() {
             ))
             .is_none()
         );
-        rt.update(|s, _| {
-            s.live
-                .as_mut()
-                .unwrap()
-                .app
-                .select_project("/projects/rune");
-        });
         advance(&mut rt, 0.2);
         click(&mut rt, "manager-new-worktree");
         fill(&mut rt, "worktree-branch", "work/owned-by-caelum");
@@ -147,9 +167,6 @@ fn managed_worktrees_keep_parent_groups_in_navigation_search_and_actions() {
             .any(|e| e.text.as_deref() == Some("No Caelum worktrees yet"))
     );
     assert!(element(&rt, "manager-new-worktree").visible[3] >= 30.0);
-    assert!(rt.elements().iter().any(|e| e.text.as_deref()
-        == Some("Create a worktree to work on caelum in parallel.")
-        && e.visible[3] > 10.0));
     let rt = design_runtime("worktrees-error", (800.0, 620.0));
     assert!(
         element(
@@ -237,6 +254,53 @@ fn sidebar_worktrees_switch_exact_checkouts_and_keep_background_work() {
 }
 
 #[test]
+fn expanding_worktrees_reveals_cached_rows_at_full_opacity_on_the_first_frame() {
+    let mut rt = design_runtime("sidebar-worktrees", (800.0, 620.0));
+    let root = "/projects/caelum";
+    let toggle = crate::code_view::source_key(root, "worktrees-toggle");
+    let row_key = crate::code_view::source_key("/projects/caelum-native", "checkout");
+    rt.update(|s, tx| {
+        s.live
+            .as_mut()
+            .unwrap()
+            .app
+            .preferences
+            .worktree_expanded
+            .insert(root.into(), false);
+        tx.instant();
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find(&row_key).is_none());
+
+    let (x, y) = rt.find(&toggle).expect("worktrees toggle");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+
+    let row = element(&rt, &row_key);
+    assert!(
+        row.opacity >= 0.99,
+        "cached row mounted at {} opacity",
+        row.opacity
+    );
+    let label = rt
+        .elements()
+        .into_iter()
+        .find(|e| {
+            !e.exiting
+                && e.path.starts_with(&row.path)
+                && e.text.as_deref() == Some("caelum-native")
+        })
+        .expect("worktree row label");
+    assert!(
+        label.opacity >= 0.99,
+        "worktree label presented at {} opacity",
+        label.opacity
+    );
+}
+
+#[test]
 fn selecting_a_session_keeps_its_worktree_group_collapsed_by_default() {
     let mut rt = design_runtime("sidebar-worktrees-projects", (800.0, 620.0));
     let root = "/projects/caelum";
@@ -309,7 +373,6 @@ fn worktree_management_keeps_its_project_and_missing_rows_cannot_navigate() {
     assert!(row.focused && row.visible[3] >= 41.0, "{row:?}");
     assert_eq!(rt.state.live.as_ref().unwrap().app.selected, selected);
     rt.update(|s, tx| {
-        crate::checkouts::manage(s, root.into());
         tx.scroll_to_y("projects-scroll", 0.0);
         let l = s.live.as_mut().unwrap();
         l.app.projects.push(caelum_protocol::ProjectInfo {
@@ -318,6 +381,7 @@ fn worktree_management_keeps_its_project_and_missing_rows_cannot_navigate() {
         });
         l.app.select_project("/other");
         l.sync_editors();
+        crate::checkouts::manage(s, root.into());
     });
     advance(&mut rt, 0.3);
     assert_eq!(
@@ -631,7 +695,6 @@ fn prune_preview_captures_eligible_paths_branches_and_skip_reasons() {
         let l = s.live.as_mut().unwrap();
         l.checkouts.project = Some("/projects/caelum".into());
         l.checkouts.prune = Some(preview);
-        l.panels.set_overlay(Some(crate::panels::Screen::Worktrees));
     });
     advance(&mut rt, 0.3);
     let texts: Vec<_> = rt
@@ -681,7 +744,7 @@ fn worktree_form_searches_bases_and_captures_project_provider_and_branch() {
     advance(&mut rt, 0.1);
     assert_eq!(
         rt.state.live.as_ref().unwrap().panels.overlay(),
-        Some(crate::panels::Screen::CreateWorktree)
+        Some(crate::panels::Screen::Worktrees)
     );
     assert!(element(&rt, "worktree-base-trigger").focused);
     click(&mut rt, "worktree-base-trigger");
@@ -693,7 +756,7 @@ fn worktree_form_searches_bases_and_captures_project_provider_and_branch() {
     click(&mut rt, "option0");
     assert_eq!(
         rt.state.live.as_ref().unwrap().panels.overlay(),
-        Some(crate::panels::Screen::CreateWorktree)
+        Some(crate::panels::Screen::Worktrees)
     );
     click(&mut rt, "worktree-branch");
     key(&mut rt, Key::Enter, Mods::default());
@@ -750,4 +813,67 @@ fn worktree_form_searches_bases_and_captures_project_provider_and_branch() {
         caelum_core::application::Provider::OpenCode
     );
     assert!(element(&rt, &format!("live-draft-{}", l.app.selected.unwrap())).focused);
+}
+
+#[test]
+fn leaving_inline_creation_ignores_both_pending_creation_and_pending_open() {
+    use crate::live::{live, live_mut};
+    use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
+    use caelum_protocol::{GitWorktree, ProjectInfo};
+
+    for created in [false, true] {
+        let mut rt = design_runtime("worktree-create", (800., 620.));
+        let selected = live(&rt.state).app.selected;
+        key(&mut rt, Key::Enter, Mods::default());
+        let request = live_mut(&mut rt.state)
+            .app
+            .commands()
+            .into_iter()
+            .find(|(_, c)| matches!(c, Command::Task(Task::CreateWorktree { .. })))
+            .unwrap()
+            .0;
+        let project = ProjectInfo {
+            path: "/new-worktree".into(),
+            name: "New worktree".into(),
+        };
+        let tree = GitWorktree {
+            path: project.path.clone(),
+            project: project.clone(),
+            branch: Some("example-work".into()),
+            main: false,
+            available: true,
+            label: None,
+            locked: None,
+            prunable: None,
+        };
+        let complete = |rt: &mut Runtime<Workspace>| {
+            rt.update(|s, _| {
+                live_mut(s).apply(Event::Completed(
+                    request,
+                    Ok(Reply::Task(TaskReply::Worktree(tree.clone()))),
+                ))
+            });
+            advance(rt, 0.1);
+        };
+        if created {
+            complete(&mut rt);
+        }
+        click(&mut rt, "workspace-back");
+        if !created {
+            complete(&mut rt);
+        }
+        let open = live_mut(&mut rt.state)
+            .app
+            .commands()
+            .into_iter()
+            .find(|(_, c)| matches!(c, Command::Open(path) if path == &project.path));
+        assert_eq!(open.is_some(), created);
+        if let Some((id, _)) = open {
+            rt.update(|s, _| {
+                live_mut(s).apply(Event::Completed(id, Ok(Reply::Project(project.clone()))))
+            });
+        }
+        assert_eq!(live(&rt.state).app.selected, selected);
+        assert!(live(&rt.state).panels.overlay().is_none());
+    }
 }

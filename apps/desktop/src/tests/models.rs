@@ -603,7 +603,8 @@ fn settings_provider_and_composer_choices_apply_to_first_send() {
     fill(&mut rt, "live-draft-0", "Keep this Codex draft");
     choose_workspace_action(&mut rt, "Settings…");
     click(&mut rt, "settings-providers");
-    click(&mut rt, "default-provider-opencode");
+    click(&mut rt, "default-provider-trigger");
+    click(&mut rt, "option1");
     key(&mut rt, Key::Escape, Mods::default());
     click(&mut rt, "new-session");
     let index = rt.state.live.as_ref().unwrap().app.selected.unwrap();

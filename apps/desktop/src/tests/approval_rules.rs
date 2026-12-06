@@ -42,12 +42,28 @@ fn approval_controls_show_matches_in_the_transcript_and_revoke_from_the_heading(
     reveal(&mut rt, "allow-similar-fixture");
     click(&mut rt, "allow-similar-fixture");
     settle(&mut rt);
+    let mut pending = p.clone();
+    pending.repeatable = None;
+    pending.attempt = "still-pending".into();
+    rt.update(|s, _| {
+        live_mut(s)
+            .app
+            .apply(Event::Approvals(vec![pending.clone()]))
+    });
     click(&mut rt, "session-approval-rules");
     assert!(rt.elements().iter().any(|e| e.text.as_deref()
-        == Some("Run `git status` in the checkout root")
+        == Some("Run git status in the checkout root")
         && e.visible[3] > 0.));
     click(&mut rt, "revoke-rule-0");
     key(&mut rt, Key::Escape, Mods::default());
+    assert_eq!(live(&rt.state).app.approvals[0].attempt, "still-pending");
+    assert!(
+        live_mut(&mut rt.state)
+            .app
+            .commands()
+            .iter()
+            .all(|(_, c)| !matches!(c, Command::Approve(..)))
+    );
     assert_eq!(
         element(&rt, "session-approval-rules").label.as_deref(),
         Some("1 auto-allow rule")
@@ -55,7 +71,9 @@ fn approval_controls_show_matches_in_the_transcript_and_revoke_from_the_heading(
     click(&mut rt, "session-approval-rules");
     click(&mut rt, "clear-approval-rules");
     assert!(rt.find("session-approval-rules").is_none());
-    assert!(rt.find("approval-rules-popover").is_none());
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.1);
+    assert!(rt.find("approval-rules").is_none());
     p.repeatable = None;
     rt.update(|s, _| live_mut(s).app.apply(Event::Approvals(vec![p])));
     advance(&mut rt, 0.2);

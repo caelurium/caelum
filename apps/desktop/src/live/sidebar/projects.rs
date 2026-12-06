@@ -78,7 +78,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                                         crate::worktree::open(
                                             s,
                                             path.clone(),
-                                            live(s).app.preferences.default_provider,
+                                            crate::worktree::provider(live(s), &path),
                                         );
                                     }
                                 })

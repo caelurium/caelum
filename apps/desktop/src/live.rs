@@ -2,6 +2,7 @@
 //! provider activity and history reconciliation live in caelum-core.
 
 mod approval_rules;
+pub(crate) use approval_rules::{open as open_rules, view as rules_view};
 mod attention;
 mod composer;
 mod events;
@@ -24,7 +25,10 @@ pub use menus::delete_confirmation;
 pub use menus::new_general_session;
 pub use menus::overlays;
 pub(crate) use reading::Bookmark;
-pub use runtime::setup;
+#[cfg(test)]
+pub use runtime::presented_focus;
+pub use runtime::{frame_drawn, setup};
+pub(crate) use sidebar::SESSION_ROW_HEIGHT;
 pub use sidebar::on_key as sidebar_key;
 pub(crate) use sidebar::select as select_session;
 pub use sidebar::sidebar;
@@ -82,12 +86,13 @@ pub struct Live {
     pub(crate) collapsed_patches: HashSet<(usize, String)>,
     visible_entries: HashSet<(usize, String)>,
     pub current_prompt: Option<String>,
+    pub(crate) secondary_prompt: Option<(usize, String)>,
     pub(crate) patches: std::collections::HashMap<(usize, String), crate::code_view::Document>,
     patch_inputs: patches::Inputs,
     pub(crate) menu: Option<(&'static str, usize)>,
     pub session_menu: Option<usize>,
     pub attach_menu: Option<usize>,
-    pub(crate) approval_menu: Option<caelum_core::application::SessionKey>,
+    rules_owner: Option<caelum_core::application::SessionKey>,
     delete_confirmation: Option<usize>,
     pub shell_panel: Option<crate::shells::Panel>,
     pub(crate) collapsed_shells: HashSet<usize>,
@@ -147,12 +152,13 @@ impl Live {
             collapsed_patches: Default::default(),
             visible_entries: Default::default(),
             current_prompt: None,
+            secondary_prompt: None,
             patches: Default::default(),
             patch_inputs: Default::default(),
             menu: None,
             session_menu: None,
             attach_menu: None,
-            approval_menu: None,
+            rules_owner: None,
             delete_confirmation: None,
             shell_panel: None,
             collapsed_shells: Default::default(),
@@ -176,7 +182,9 @@ impl Live {
             let session = &self.app.sessions[self.drafts.len()];
             self.drafts.push(TextEdit::new(&session.draft));
             self.composer.editors.push(Default::default());
-            self.commands.previous_drafts.push(session.draft.clone());
+            self.commands
+                .previous_drafts
+                .push(TextEdit::new(&session.draft));
             self.reading.push(reading::Place::new(session.reading));
         }
     }
@@ -185,8 +193,7 @@ impl Live {
         self.schedule();
         self.reveal_new_session();
         let Some(project) = crate::checkouts::navigation_path(self).map(str::to_owned) else {
-            self.panels
-                .set_overlay(Some(crate::panels::Screen::Launcher));
+            crate::palette::destinations::open(self);
             return;
         };
         if let Some(id) = caelum_core::remote::native::lane(&project) {
@@ -300,9 +307,12 @@ impl Live {
     }
 
     pub(crate) fn apply(&mut self, event: Event) {
+        crate::commands::rename::apply(self, &event);
         self.forms.apply(&event);
         let questions_changed = matches!(&event, Event::Questions(_));
-        if let Some(panel) = &mut self.shell_panel {
+        if self.panels.overlay() == Some(crate::panels::Screen::Shells)
+            && let Some(panel) = &mut self.shell_panel
+        {
             panel.sync(&self.app);
         }
         let selected = self.app.selected;
@@ -312,50 +322,37 @@ impl Live {
             Event::Completed(_, Ok(caelum_core::application::Reply::Snapshot(_)))
         );
 
-        if self.panels.overlay() != Some(crate::panels::Screen::Fork) {
-            self.app.dismiss_fork();
+        let branch = crate::commands::before_history_result(self, &event);
+        if !self.panels.has_route(crate::panels::Screen::VmSetup) {
+            crate::remote::close_setup(self);
         }
-        if self.panels.overlay() != Some(crate::panels::Screen::VmHandoff) {
-            self.app.dismiss_vm_handoff();
-        }
-        if !matches!(
-            self.panels.overlay(),
-            Some(
-                crate::panels::Screen::CreateVm
-                    | crate::panels::Screen::RemotePicker
-                    | crate::panels::Screen::VmHandoff
-            )
-        ) {
-            self.app.remote.picker = None;
-        }
-        let secondary = crate::worktree::NewSecondary::capture(self, &event);
+        crate::worktree::discard_stale(self);
+        let worktree = crate::worktree::Completion::capture(self, &event);
         self.app.apply(event);
         self.sync_editors();
-        if let Some(pane) = secondary {
-            pane.reveal(self);
+        if let Some(worktree) = worktree {
+            worktree.reveal(self);
         }
-        if self.panels.overlay() == Some(crate::panels::Screen::Fork)
-            && self.app.fork_picker().is_none()
-        {
-            self.panels.set_overlay(None);
-            self.commands.search.focused = false;
-            self.focus();
-        }
+        crate::commands::after_history_result(self, branch);
         if restoring && self.home.editor.text != self.app.home.draft.text {
             self.home.editor.replace_text(&self.app.home.draft.text);
         }
         if questions_changed {
             self.forms.sync(&self.app.questions);
         }
+        let composer_owner = crate::split::composer_target(self);
         for (index, session) in self.app.sessions.iter_mut().enumerate() {
             if let Some(range) = session.take_replaced_paste() {
                 crate::composer::edit_span(&mut self.drafts[index], range, "");
-                self.commands.previous_drafts[index].clone_from(&session.draft);
+                self.commands.previous_drafts[index].clone_from(&self.drafts[index]);
             }
             if let Some(caret) = session.completion_caret.take() {
                 self.drafts[index].replace_text(&session.draft);
                 self.drafts[index].set_caret(caret);
-                self.drafts[index].focused = self.app.selected == Some(index);
+                if !session.draft.starts_with('/') {
+                    self.commands.previous_drafts[index].clone_from(&self.drafts[index]);
+                }
+                self.drafts[index].focused = composer_owner == Some(index);
             }
             if let Some(caret) = session.side_completion_caret.take()
                 && self.commands.side_owner == Some(index)
@@ -374,15 +371,15 @@ impl Live {
                     .selected
                     .is_some_and(|i| !self.app.sessions[i].archived())))
         {
-            if matches!(
-                self.panels.overlay(),
-                Some(
-                    crate::panels::Screen::Launcher
-                        | crate::panels::Screen::Worktrees
-                        | crate::panels::Screen::CreateWorktree
+            if crate::palette::destinations::shown(self)
+                || matches!(
+                    self.panels.overlay(),
+                    Some(crate::panels::Screen::Worktrees)
                 )
-            ) {
+            {
+                self.panels.clear_routes();
                 self.panels.set_overlay(None);
+                self.panels.worktree_form = None;
             }
             self.panels.archived = false;
             self.panels.screen = crate::panels::Screen::Conversation;
@@ -453,10 +450,10 @@ impl Live {
 
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
         let stream = self.stream_snapshot();
-        approval_rules::sync(self);
-        self.app.conversation_hidden = self.panels.screen != crate::panels::Screen::Conversation
-            || self.panels.overlay().is_some();
-        let mut changed = self.media.poll() | self.diagrams.poll();
+        let routes_changed = crate::panels::sync_routes(self, tx);
+        self.app.conversation_hidden =
+            self.panels.screen != crate::panels::Screen::Conversation || self.base_obscured();
+        let mut changed = self.media.poll() | self.diagrams.poll() | routes_changed;
         changed |= crate::home::sync(self, tx);
         let sync_text = |dst: &mut String, src: &str| {
             if dst != src {
@@ -470,7 +467,9 @@ impl Live {
             .poll(&mut self.app, &self.panels, tx, !self.fixture);
         changed |= crate::overview::sync(self, tx);
         changed |= crate::panels::poll_task_rail(self, tx);
-        if let Some(panel) = &mut self.shell_panel {
+        if self.panels.overlay() == Some(crate::panels::Screen::Shells)
+            && let Some(panel) = &mut self.shell_panel
+        {
             panel.sync(&self.app);
         }
         let now = caelum_core::application::presentation::now();
@@ -518,7 +517,7 @@ impl Live {
                 .filter(|draft| {
                     draft.focused
                         && draft.preedit().is_none()
-                        && self.panels.overlay().is_none()
+                        && !self.base_obscured()
                         && !self.models.is_open()
                 })
                 .and_then(|draft| {
@@ -574,7 +573,7 @@ impl Live {
                 .as_ref()
                 .filter(|_| self.panels.overlay() == Some(crate::panels::Screen::Shells))
                 .map(|p| p.index)
-                .or(self.app.selected)
+                .or_else(|| crate::split::composer_target(self))
                 && connected
                 && !self.app.sessions[index].shells.is_empty()
                 && self
@@ -646,9 +645,11 @@ impl Live {
             self.menu = None;
             changed = true;
         }
+        changed |= crate::commands::rename::sync(self, tx);
         changed |= crate::composer::sync(self, tx);
         changed |= crate::models::sync(self);
         self.panels.remember(&mut self.app);
+        crate::worktree::discard_stale(self);
         changed |= self.panels.sync(&self.app);
         if let Some((key, review)) = self
             .panels
@@ -738,60 +739,36 @@ pub fn open_project(s: &mut Workspace, tx: &mut Tx) {
         crate::home::open_project(s, tx);
         return;
     }
+    let l = live(s);
+    let launcher = crate::palette::destinations::shown(l).then(|| {
+        (
+            l.panels.palette_id(),
+            l.panels.launch_provider,
+            l.app.selected,
+        )
+    });
     tx.open_folder(
         FileDialogOptions {
             title: "Open a project".into(),
             ..Default::default()
         },
-        |s: &mut Workspace, result, _| match result {
+        move |s: &mut Workspace, result, _| match result {
             Ok(Some(path)) => {
                 let l = live_mut(s);
-                l.panels.screen = crate::panels::Screen::Conversation;
-                if l.panels.overlay() == Some(crate::panels::Screen::Launcher) {
-                    l.app.launch_project(
-                        path.to_string_lossy().into_owned(),
-                        l.panels.launch_provider,
-                    );
+                if let Some((id, provider, selected)) = launcher {
+                    if l.panels.palette_id() != id || l.app.selected != selected {
+                        return;
+                    }
+                    l.panels.set_overlay(None);
+                    l.app
+                        .launch_project(path.to_string_lossy().into_owned(), provider);
                 } else {
                     l.app.open_project(path.to_string_lossy().into_owned());
                 }
+                l.panels.screen = crate::panels::Screen::Conversation;
             }
             Ok(None) => {}
             Err(error) => live_mut(s).app.error = Some(error.to_string()),
         },
     );
-}
-
-/// Rune's Tx exposes focus only during key handlers. Read the presented focus after
-/// navigation (including Tab, pointer and accessibility moves), never from a timer.
-pub fn presented_focus(rt: &rune::Runtime<Workspace>) -> Option<Option<String>> {
-    let l = rt.state.live.as_ref()?;
-
-    let observation = (rt.stats.commits, rt.has_focus());
-    if l.focus_observation.replace(Some(observation)) == Some(observation) {
-        return None;
-    }
-    let focused = rt.presented_focus_key();
-    (l.focus_key.as_deref() != focused).then(|| focused.map(str::to_owned))
-}
-
-pub fn frame_drawn(rt: &rune::Runtime<Workspace>) {
-    crate::latency::drawn(rt);
-    crate::updates::drawn(rt);
-    if let Some(live) = &rt.state.live
-        && !live.fixture
-        && !live.evaluation
-        && live.provider_probe.get() == ProviderProbe::Frame
-        && let Some(handle) = &rt.state.handle
-    {
-        live.provider_probe.set(ProviderProbe::Pending);
-        handle.update(|_, _| {});
-    }
-    if let Some(focused) = presented_focus(rt)
-        && let Some(handle) = &rt.state.handle
-    {
-        handle.update(move |s, _| {
-            live_mut(s).focus_key = focused;
-        });
-    }
 }

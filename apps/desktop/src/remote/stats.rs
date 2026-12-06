@@ -84,7 +84,7 @@ pub(super) fn sync(l: &mut Live, tx: &mut Tx, now: Instant) {
     if let Some(at) = next_auto_stop {
         tx.wake_after(at);
     }
-    let inspected = super::popup::owner(l);
+    let inspected = super::inspection::owner(l);
     let id = if l.app.window_background {
         None
     } else if inspected.is_some() {
@@ -112,7 +112,7 @@ fn process(p: &Process) -> String {
 }
 
 pub(super) fn pinned(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> Option<El> {
-    if !c.pinned_stats || !wide() {
+    if !c.pinned_stats || !wide() || super::inspection::owner(live(s)) == Some(id) {
         return None;
     }
     let sample = live(s).app.remote.monitor.sample(id)?;
@@ -131,14 +131,17 @@ pub(super) fn pinned(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> Option<E
 fn info(label: &str, value: impl Into<String>, k: &Kit) -> El {
     row()
         .w_full()
-        .gap(8.0)
-        .child(ui::caption(label, k).w(76.0))
+        .center_y()
+        .justify_between()
+        .gap(12.0)
+        .py(6.0)
+        .child(ui::caption(label, k))
         .child(
             text(value.into())
                 .font(k.ty.small_medium)
                 .color(k.c.text_base)
-                .wrap()
-                .grow(1.0)
+                .truncate()
+                .shrink()
                 .min_w(0.0),
         )
 }
@@ -215,8 +218,11 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
         )
     };
     let mut metrics = ui::card(k)
-        .gap(6.0)
+        .px(12.0)
+        .py(4.0)
+        .gap(0.0)
         .child(info("Auto-stop", ttl, k))
+        .child(ui::divider(k))
         .child(info(
             "Active thread",
             super::status::status(r, id, c).label,
@@ -225,7 +231,11 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
     let sample = r.monitor.sample(id);
     if let Some(sample) = sample {
         if let (Some(cpu), Some(ram)) = (sample.vcpu, sample.memory_gb) {
-            metrics = metrics.child(info("Capacity", format!("{cpu} vCPU · {ram} GB RAM"), k));
+            metrics = metrics.child(ui::divider(k)).child(info(
+                "Capacity",
+                format!("{cpu} vCPU · {ram} GB RAM"),
+                k,
+            ));
         }
         let (label, p) = match &sample.activity {
             Activity::Live(p) => ("Busy now", p.as_ref()),
@@ -240,7 +250,7 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                     .map_or(cpu.clone(), |ram| format!("{cpu} · {ram:.0} MB RAM"))
             },
         );
-        metrics = metrics.child(info(label, value, k));
+        metrics = metrics.child(ui::divider(k)).child(info(label, value, k));
     }
     box_ = box_.child(metrics);
     if let Monitor::Failed { owner, error } = &r.monitor
@@ -250,9 +260,16 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
     } else if sample.is_none() && matches!(c.phase, Phase::Ready { .. }) {
         box_ = box_.child(super::loading("Reading machine stats…", k));
     }
-    let a = id.to_owned();
-    let b = a.clone();
-    let owner = a.clone();
+    let route = live(s).panels.route_id();
+    let target = id.to_owned();
+    let key = machine.key.clone();
+    let owner = move |s: &Workspace| {
+        let l = live(s);
+        (l.panels.route_id() == route
+            && super::inspection::owner(l) == Some(&target)
+            && l.app.remote.saved.checkouts.get(&target)?.machine()?.key == key)
+            .then(|| target.clone())
+    };
     if !resume {
         let editable = live(s).app.can_set_vm_lifetime(id);
         let mut choices = ui::segmented_track()
@@ -267,9 +284,11 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                 .checked(active)
                 .key(format!("set-vm-lifetime-{}", time.label()));
             choices = choices.child(if editable {
-                let owner = id.to_owned();
+                let owner = owner.clone();
                 segment.on_press(move |s: &mut Workspace| {
-                    live_mut(s).app.set_vm_lifetime(&owner, time)
+                    if let Some(id) = owner(s) {
+                        live_mut(s).app.set_vm_lifetime(&id, time);
+                    }
                 })
             } else {
                 segment.disabled(true).opacity(0.5)
@@ -313,9 +332,14 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                     "Pin stats"
                 })
                 .variant(ButtonVariant::GhostMuted)
-                .on_press(move |s: &mut Workspace| {
-                    if let Some(c) = live_mut(s).app.remote.saved.checkouts.get_mut(&owner) {
-                        c.pinned_stats = !c.pinned_stats;
+                .on_press({
+                    let owner = owner.clone();
+                    move |s: &mut Workspace| {
+                        if let Some(id) = owner(s)
+                            && let Some(c) = live_mut(s).app.remote.saved.checkouts.get_mut(&id)
+                        {
+                            c.pinned_stats = !c.pinned_stats;
+                        }
                     }
                 })
                 .build(k)
@@ -326,19 +350,21 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                 ui::Button::new("Changes")
                     .variant(ButtonVariant::GhostMuted)
                     .on_press(|s: &mut Workspace| {
-                        live_mut(s).panels.set_overlay(None);
+                        live_mut(s).panels.clear_routes();
                         super::open_changes(s);
                     })
                     .build(k)
             }))
             .child(
-                ui::Button::new("Refresh")
-                    .icon(&ui::REFRESH)
-                    .variant(ButtonVariant::GhostMuted)
-                    .on_press(move |s: &mut Workspace| {
-                        let l = live_mut(s);
-                        l.app.remote.monitor = Monitor::Off;
-                        l.app.refresh_remote(&a);
+                crate::quiet_button(&ui::REFRESH, "Refresh machine stats")
+                    .on_press({
+                        let owner = owner.clone();
+                        move |s: &mut Workspace| {
+                            let Some(id) = owner(s) else { return };
+                            let l = live_mut(s);
+                            l.app.remote.monitor = Monitor::Off;
+                            l.app.refresh_remote(&id);
+                        }
                     })
                     .build(k),
             )
@@ -347,9 +373,13 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                     .variant(if resume {
                         ButtonVariant::Contrast
                     } else {
-                        ButtonVariant::Outline
+                        ButtonVariant::Neutral
                     })
-                    .on_press(move |s: &mut Workspace| live_mut(s).app.power_remote(&b, resume))
+                    .on_press(move |s: &mut Workspace| {
+                        if let Some(id) = owner(s) {
+                            live_mut(s).app.power_remote(&id, resume);
+                        }
+                    })
                     .build(k),
             ),
     )

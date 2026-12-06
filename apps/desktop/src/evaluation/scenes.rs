@@ -100,6 +100,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("composer-paste", pasted_context),
     ("composer-multiline", |s| scene(s, "composer-multiline")),
     ("composer-queued", |s| scene(s, "composer-queued")),
+    ("checkpoints", checkpoints),
     ("composer-queue-error", |s| scene(s, "composer-queue-error")),
     ("composer-attachments", |s| scene(s, "composer-attachments")),
     ("composer-long", |s| scene(s, "composer-long")),
@@ -115,6 +116,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("files-tabs", |s| scene(s, "files-tabs")),
     ("tools-collapsed", |s| scene(s, "tools-collapsed")),
     ("tool-running", |s| scene(s, "tool-running")),
+    ("turn-timing", timed_turn),
     ("tool-failure", |s| scene(s, "tool-failure")),
     ("tool-output-long", |s| scene(s, "tool-output-long")),
     ("vercel-tool-output-long", |s| {
@@ -148,6 +150,21 @@ pub(crate) const SCENES: &[Scene] = &[
     ("merge-auto-error", |s| scene(s, "merge-auto-error")),
     ("worktree-create", |s| scene(s, "worktree-create")),
     ("shell-output", |s| scene(s, "shell-output")),
+    ("checkout-output", |s| {
+        crate::runner::open(s);
+        let l = crate::live::live_mut(s);
+        let project = l.runner.project.clone().unwrap();
+        l.runner.command.replace_text("cargo test --workspace");
+        let run_id = l
+            .app
+            .run_checkout_command(project.clone(), l.runner.command.text.clone())
+            .unwrap();
+        l.apply_events([caelum_core::application::Event::Runner(caelum_core::runner::RunnerEvent::Finished {
+            project, run_id, code: Some(0), duration_ms: 3120,
+            output: "test workspace::drafts ... ok\ntest workspace::queue ... ok\n\ntest result: ok. 2 passed; 0 failed".into(),
+            truncated: false, cancelled: false
+        })]);
+    }),
     ("shell-completed", |s| completed_shell(s, false)),
     ("shell-output-completed", |s| completed_shell(s, true)),
     ("shells-many", |s| scene(s, "shells-many")),
@@ -175,6 +192,10 @@ pub(crate) const SCENES: &[Scene] = &[
     ("overview-stale", |s| scene(s, "overview-stale")),
     ("overview-cached", |s| scene(s, "overview-cached")),
     ("worktrees", |s| scene(s, "worktrees")),
+    ("vercel-worktrees", |s| scene(s, "vercel-worktrees")),
+    ("vercel-worktrees-empty", |s| {
+        scene(s, "vercel-worktrees-empty")
+    }),
     ("sidebar-worktrees", |s| scene(s, "sidebar-worktrees")),
     ("sidebar-worktrees-many", |s| {
         scene(s, "sidebar-worktrees-many")
@@ -199,6 +220,14 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     ("mermaid-architecture", |s| {
         super::mermaid::scene(s, "mermaid-architecture");
+    }),
+    ("diagram-inspector", |s| {
+        super::mermaid::scene(s, "mermaid-architecture");
+        let (_, fence) = include_str!("../../preview/fixtures/architecture.md")
+            .split_once("```mermaid\n")
+            .unwrap();
+        let (source, _) = fence.split_once("\n```").unwrap();
+        crate::diagrams::inspect(s, source.into());
     }),
     ("mermaid-sequence", |s| {
         super::mermaid::scene(s, "mermaid-sequence");
@@ -249,12 +278,13 @@ pub(crate) const SCENES: &[Scene] = &[
         history(s, caelum_core::application::HistoryAction::Rewind)
     }),
     ("rename-session", |s| {
-        history(s, caelum_core::application::HistoryAction::Fork);
-        if let Some(index) = s.live.as_ref().and_then(|l| l.app.selected) {
-            crate::commands::rename(s, index);
-        }
+        let l = crate::live::live_mut(s);
+        let index = l.app.selected.unwrap();
+        l.app.sessions[index].remote_id = Some("preview-title".into());
+        crate::commands::rename::heading(s, index, &mut rune::Tx::default());
     }),
     ("timeline", |s| scene(s, "timeline")),
+    ("vercel-timeline", |s| scene(s, "vercel-timeline")),
     ("usage", |s| scene(s, "usage")),
     ("stats", |s| scene(s, "stats")),
     ("stats-empty", |s| scene(s, "stats-empty")),
@@ -330,12 +360,11 @@ fn history(state: &mut Workspace, action: caelum_core::application::HistoryActio
             agent: None,
         })),
     ));
-    l.commands.owner = Some(index);
-    l.commands.search.focused = true;
-    l.panels.set_overlay(Some(panels::Screen::Fork));
+    crate::commands::browse_turns(l, index, Some(action));
     if action == caelum_core::application::HistoryAction::Rewind {
         let boundary = l.app.fork_picker().unwrap().points[1].boundary.clone();
         l.app.fork_at(&boundary);
+        l.panels.set_overlay(Some(panels::Screen::Fork));
         let id = l
             .app
             .commands()
@@ -351,6 +380,41 @@ fn history(state: &mut Workspace, action: caelum_core::application::HistoryActio
             ])),
         ));
     }
+}
+
+pub(super) fn checkpoints(s: &mut Workspace) {
+    use caelum_core::{
+        application::{Command, Event, Reply, Task, TaskReply},
+        checkpoints::{CheckpointDiff, TurnCheckpoint},
+    };
+    let l = s.live.as_mut().unwrap();
+    let session = &mut l.app.sessions[0];
+    session.checkpoints = ["Review the layout", "Keep keyboard focus in the editor"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, label)| TurnCheckpoint {
+            id: format!("snapshot-{i}"),
+            tree_oid: format!("{i:040x}"),
+            ref_name: String::new(),
+            created_at: caelum_core::application::presentation::now()
+                .saturating_sub((2 - i as u64) * 60_000),
+            prompt_excerpt: label.into(),
+            turn_id: None,
+        })
+        .collect();
+    crate::commands::open_checkpoints(s);
+    let l = s.live.as_mut().unwrap();
+    let request = l
+        .app
+        .commands()
+        .into_iter()
+        .find(|(_, c)| matches!(c, Command::Task(Task::CheckpointDiff { .. })))
+        .unwrap()
+        .0;
+    l.apply(Event::Completed(request, Ok(Reply::Task(TaskReply::CheckpointDiff(CheckpointDiff {
+        working_tree: "reviewed".into(), paths: vec!["src/editor.rs".into()],
+        diff: "diff --git a/src/editor.rs b/src/editor.rs\n--- a/src/editor.rs\n+++ b/src/editor.rs\n@@ -17,1 +17,1 @@\n-    focus_window();\n+    focus_editor();".into(), truncated: false,
+    })))));
 }
 
 fn pasted_context(state: &mut Workspace) {
@@ -462,20 +526,15 @@ pub(super) fn activity(l: &mut crate::live::Live, name: &str) {
     }
 }
 
-pub(super) fn command_overlay(l: &mut crate::live::Live, name: &str) {
-    l.commands.owner = Some(0);
-    l.panels.set_overlay(Some(match name {
-        "timeline" | "timeline-empty" => crate::panels::Screen::Timeline,
-        "usage" | "usage-loading" => crate::panels::Screen::Usage,
-        _ => crate::panels::Screen::Stats,
-    }));
-}
-
 pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
     use caelum_core::application::Provider;
     use serde_json::json;
 
-    if name == "timeline" {
+    if name == "timeline" || name == "vercel-timeline" {
+        if name == "vercel-timeline" {
+            l.app.preferences.theme_family = "vercel".into();
+            l.app.preferences.accent_color = "theme".into();
+        }
         let session = &mut l.app.sessions[0];
         session.conversation = Default::default();
         let prompts = [
@@ -527,11 +586,11 @@ pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
             })
             .collect();
         session.conversation.history(Provider::Codex, &turns, false);
-        l.current_prompt = Some("codex-prompt-0".into());
-        l.commands.timeline_selected = l.current_prompt.clone();
-        l.commands.timeline_current = l.current_prompt.clone();
+        l.current_prompt = Some("codex-prompt-42".into());
+        crate::commands::browse_turns(l, 0, None);
     } else if name == "timeline-empty" {
         l.app.sessions[0].conversation = Default::default();
+        crate::commands::browse_turns(l, 0, None);
     }
 }
 
@@ -552,6 +611,35 @@ pub(super) fn composer_queue(session: &mut caelum_core::application::Session, na
             session.queue_paused = true;
             session.error = Some("The provider is unavailable. Resume when it reconnects.".into());
         }
+    }
+}
+
+pub(super) fn apply_stats(l: &mut crate::live::Live, project: &str, name: &str) {
+    use serde_json::json;
+    let tokens = json!({"input":420000,"output":120000,"reasoning":80000,"cache":{"read":920000,"write":12000}});
+    l.app.services.checkouts.get_mut(project).unwrap().stats = Some(serde_json::from_value(json!({
+        "range":{"from":0,"to":1800000000000_u64},"sessions":24,"subagents":8,"prompts":126,"steps":372,
+        "tokens":tokens,
+        "cost":14.28,"durationMs":7382000,"activeDays":12,"streak":4,
+        "activity":(1..=30).map(|i| json!({"date":format!("2026-10-{i:02}"),"steps":if i%6==0 {0} else {(i*17)%35+2}})).collect::<Vec<_>>(),
+        "models":[{"model":{"providerID":"openai","id":"gpt-5.3-codex"},"steps":242,"tokens":tokens,"cost":10.14},
+            {"model":{"providerID":"anthropic","id":"claude-sonnet-4-6"},"steps":130,"tokens":tokens,"cost":4.14}]
+    })).unwrap());
+    let checkout = l.app.services.checkouts.get_mut(project).unwrap();
+    checkout.stats_projects = vec![
+        caelum_protocol::OpenCodeStatsProject {
+            id: project.into(),
+            name: Some("Caelum".into()),
+            canonical: project.into(),
+        },
+        caelum_protocol::OpenCodeStatsProject {
+            id: "/projects/website".into(),
+            name: Some("Website".into()),
+            canonical: "/projects/website".into(),
+        },
+    ];
+    if name == "stats-empty" {
+        *checkout.stats.as_mut().unwrap() = caelum_protocol::OpenCodeStats::default();
     }
 }
 
@@ -586,4 +674,33 @@ pub(super) fn apply_usage(
             provider: Provider::OpenCode,
         });
     }
+}
+
+pub(super) fn timed_turn(s: &mut Workspace) {
+    use caelum_core::application::{Entry, EntryKind};
+    use serde_json::json;
+    scene(s, "composer-options");
+    let c = &mut s.live.as_mut().unwrap().app.sessions[0].conversation;
+    c.entries.clear();
+    c.entries.push(Entry::new(
+        "prompt".into(),
+        EntryKind::User,
+        "Run the workspace checks".into(),
+        true,
+    ));
+    let mut tool = Entry::new("tool".into(), EntryKind::Tool, String::new(), true);
+    tool.name = "cargo".into();
+    tool.input = "cargo test".into();
+    tool.started_at = Some(2_000);
+    tool.metadata = json!({"ended":12_000});
+    c.entries.push(tool);
+    let mut response = Entry::new(
+        "reply".into(),
+        EntryKind::Assistant,
+        "All checks passed.".into(),
+        true,
+    );
+    response.started_at = Some(12_000);
+    response.metadata = json!({"outputStartedAt":1_000,"outputDurationMs":14_000,"ended":15_000});
+    c.entries.push(response);
 }

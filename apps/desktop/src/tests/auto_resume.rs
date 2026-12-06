@@ -2,7 +2,7 @@ use super::*;
 use caelum_core::application::{AutoResume, AutoResumeReason, QueuedPrompt, WaitingResume};
 
 #[test]
-fn queue_popover_displays_auto_resume_countdown_and_handles_cancel_and_retry() {
+fn inline_queue_displays_auto_resume_countdown_and_handles_cancel_and_retry() {
     let mut rt = design_runtime("composer-long", (1280.0, 900.0));
     let now = caelum_core::application::presentation::now();
     rt.update(|s, _| {

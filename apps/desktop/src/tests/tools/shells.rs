@@ -3,6 +3,48 @@ use caelum_core::application::{Event, Provider};
 use serde_json::json;
 
 #[test]
+fn closing_a_secondary_output_reader_does_not_stop_either_command() {
+    use crate::split::{self, ActivePane, SplitOrientation};
+    use caelum_core::application::{Command, Task};
+    let mut rt = design_runtime("shells", (1440.0, 900.0));
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        l.app.sessions[1].scope = l.app.sessions[0].scope.clone();
+        l.app.sessions[1].remote_id = Some("ses_other".into());
+        l.app.sessions[1].shells = l.app.sessions[0].shells.clone();
+        l.app.select(1);
+        split::open_session(s, 0, SplitOrientation::Horizontal);
+    });
+    advance(&mut rt, 0.1);
+    click(&mut rt, "view-shell-output");
+    rt.update(|s, _| split::focus_pane(s, ActivePane::Primary));
+    advance(&mut rt, 0.4);
+    assert!(element(&rt, "output-stop-shell-shell_fixture").focusable);
+    click(&mut rt, "output-stop-shell-shell_fixture");
+    let commands = crate::live::live_mut(&mut rt.state).app.commands();
+    let stopped: Vec<_> = commands
+        .iter()
+        .filter_map(|(_, command)| match command {
+            Command::Task(Task::Shell {
+                session,
+                stop: true,
+                ..
+            }) => Some(session.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(stopped, ["ses_fixture"], "{commands:?}");
+    click(&mut rt, "workspace-back");
+    let l = crate::live::live_mut(&mut rt.state);
+    assert!(!l.app.commands().iter().any(|(_, c)| matches!(
+        c,
+        Command::Task(Task::Shell { stop: true, .. }) | Command::Cancel(_)
+    )));
+    assert!(!l.app.sessions[0].shells.is_empty());
+    assert!(!l.app.sessions[1].shells.is_empty());
+}
+
+#[test]
 fn background_completion_output_is_expandable_and_copyable_live_and_restored() {
     let families = spec().families;
     let _fonts = rune::text::with_families(families.0, families.1);

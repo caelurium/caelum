@@ -1,4 +1,5 @@
 //! Global command palette (`⌘K`) for jumping to sessions, projects, worktrees, settings, and actions.
+pub(crate) mod destinations;
 mod execute;
 mod projects;
 
@@ -18,13 +19,18 @@ use rune_kit::{Kit, ScrollBar};
 pub struct State {
     pub query: TextEdit,
     pub active: usize,
+    pub(crate) destinations: bool,
 }
 
 impl State {
     pub fn new() -> Self {
         let mut query = TextEdit::new("");
         query.focused = true;
-        Self { query, active: 0 }
+        Self {
+            query,
+            active: 0,
+            destinations: false,
+        }
     }
 }
 
@@ -158,7 +164,9 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
     let filtering = !tokens.is_empty();
     let mut entries = Vec::new();
 
-    let active_session = l.app.selected.and_then(|i| l.app.sessions.get(i));
+    let active_session = crate::split::composer_target(l)
+        .or(l.app.selected)
+        .and_then(|i| l.app.sessions.get(i));
     let has_project = l.app.active_project.is_some();
     let provider = active_session.map(|sess| sess.scope.provider);
     let provider_available = active_session.is_some_and(|sess| sess.scope.provider_available());
@@ -309,17 +317,15 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
             ),
         ]);
     }
-    if (active_session.is_some() && provider_available) || l.app.remote.saved.selected.is_some() {
-        entries.push(Entry::new(
-            Section::Commands,
-            "Statistics",
-            "Inspect token usage, cost, and activity history",
-            None,
-            None,
-            "tokens cost metrics stats",
-            Action::Stats,
-        ));
-    }
+    entries.push(Entry::new(
+        Section::Commands,
+        "Statistics",
+        "Inspect token usage, cost, and activity history",
+        None,
+        None,
+        "tokens cost metrics stats",
+        Action::Stats,
+    ));
     if crate::models::can_open_composer(l) {
         entries.push(Entry::cmd(
             "Choose model",
@@ -357,15 +363,17 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
             "branch split",
             Action::Fork,
         ));
-        entries.push(Entry::new(
-            Section::Commands,
-            "Rename session",
-            "Set a custom title saved with the provider",
-            None,
-            None,
-            "title label",
-            Action::Rename,
-        ));
+        if has_remote_session && crate::split::composer_target(l).is_some() {
+            entries.push(Entry::new(
+                Section::Commands,
+                "Rename session",
+                "Set a custom title saved with the provider",
+                None,
+                None,
+                "title label",
+                Action::Rename,
+            ));
+        }
         if matches!(provider, Some(Provider::OpenCode | Provider::Antigravity)) {
             entries.push(Entry::new(
                 Section::Commands,
@@ -431,15 +439,7 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
         "peaceful quiet focus hide tool calls reasoning clean",
         Action::TogglePeacefulMode,
     ));
-    if let Some(id) = crate::remote::login::target(l) {
-        entries.push(Entry::cmd(
-            "Sign in to ChatGPT on VM",
-            "Use this VM's OpenCode service without changing your local login",
-            None,
-            "vm opencode openai chatgpt device login reconnect",
-            Action::VmChatGptLogin(id),
-        ));
-    }
+    projects::append_vm_login(l, &mut entries);
     entries.push(Entry::new(
         Section::Commands,
         "Settings",
@@ -580,6 +580,9 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(state) = live(s).panels.palette() else {
         return false;
     };
+    if state.destinations {
+        return destinations::on_key(s, ev, tx);
+    }
     let entries = build_entries(s, &state.query.text);
     let count = entries.len();
     let current = state.active.min(count.saturating_sub(1));
@@ -620,6 +623,9 @@ pub fn view(s: &Workspace, k: &Kit) -> El {
     let Some(state) = live(s).panels.palette() else {
         return col();
     };
+    if state.destinations {
+        return destinations::view(s, k, state);
+    }
     let entries = build_entries(s, &state.query.text);
     let count = entries.len();
     let active = state.active.min(count.saturating_sub(1));

@@ -43,18 +43,37 @@ fn settings_project(s: &Workspace) -> Option<String> {
 }
 
 pub(crate) fn provider_project(l: &crate::live::Live) -> Option<String> {
-    l.app.active_project.clone().or_else(|| {
-        (l.panels.screen == panels::Screen::Remote)
-            .then(|| {
-                l.app
-                    .remote
-                    .saved
-                    .selected
-                    .as_deref()
-                    .map(caelum_core::remote::native::project_key)
-            })
-            .flatten()
-    })
+    l.panels.settings_project.clone()
+}
+
+fn picker_owner(s: &Workspace, route: Option<u64>, page: Page) -> bool {
+    let p = &live(s).panels;
+    p.route_id() == route
+        && p.overlay() == Some(panels::Screen::Settings)
+        && p.settings_page == page
+}
+
+pub(crate) fn open(l: &mut crate::live::Live) {
+    if l.panels.overlay() != Some(panels::Screen::Settings) {
+        l.panels.settings_project = match l.panels.screen {
+            panels::Screen::Home => l.app.home.draft.project.clone(),
+            panels::Screen::Remote => l
+                .app
+                .remote
+                .saved
+                .selected
+                .as_deref()
+                .map(caelum_core::remote::native::project_key),
+            _ => crate::split::composer_target(l)
+                .and_then(|i| l.app.sessions.get(i))
+                .map(|s| s.scope.project.clone())
+                .or_else(|| l.app.active_project.clone()),
+        };
+        panels::open_page(l, panels::Screen::Settings);
+    }
+    if l.panels.settings_page == Page::Remote && !l.fixture {
+        l.app.list_machines();
+    }
 }
 
 pub(crate) fn heading(title: &str, detail: &str, k: &Kit) -> El {
@@ -83,17 +102,20 @@ pub(crate) fn setting_row(title: &str, detail: &str, control: El, k: &Kit) -> El
 
 pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let page = live(s).panels.settings_page;
-    let mut nav = col()
-        .w_frac(0.23)
-        .max_w(154.0)
-        .gap(4.0)
-        .role("tablist")
-        .label("Settings sections")
-        .focus_group()
-        .key("settings-navigation");
+    let compact = rune::memo::window_layout("main-pane").is_some_and(|r| r[2] < 680.);
+    let mut nav = if compact {
+        row().w_full().flex_wrap()
+    } else {
+        col().w(154.)
+    }
+    .gap(4.0)
+    .role("tablist")
+    .label("Settings sections")
+    .focus_group()
+    .key("settings-navigation");
     for (name, target, glyph) in [
         ("Appearance", Page::Appearance, &crate::APPEARANCE),
-        ("Providers", Page::Providers, &ui::AGENT),
+        ("Providers", Page::Providers, &ui::SLIDERS),
         ("Remote machines", Page::Remote, &ui::SERVER),
         ("Worktrees", Page::Worktrees, &ui::BRANCH),
         ("Notifications", Page::Notifications, &ui::BELL),
@@ -102,7 +124,6 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         nav = nav.child(
             k.interactive(
                 row()
-                    .w_full()
                     .h(34.0)
                     .px(8.0)
                     .gap(8.0)
@@ -118,7 +139,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                     } else {
                         k.c.icon_muted
                     }))
-                    .child(
+                    .children((!compact || page == target).then(|| {
                         text(name)
                             .font(k.ty.ui_medium)
                             .color(if page == target {
@@ -126,11 +147,12 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                             } else {
                                 k.c.text_muted
                             })
-                            .truncate(),
-                    ),
+                            .truncate()
+                    })),
             )
             .role("tab")
             .label(name)
+            .help(name)
             .focusable(true)
             .focus_selected(page == target)
             .focus_ring(1.5, 0.0, k.c.border_focus)
@@ -144,7 +166,6 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 }
                 tx.scroll_to_y("settings-scroll", 0.0);
             })
-            .w_full()
             .key(format!("settings-{}", name.to_lowercase())),
         );
     }
@@ -156,7 +177,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         Page::Notifications => notifications(s, k),
         Page::About => about(s, k),
     };
-    let mut content = col().w_full().gap(12.0).pr(6.0).child(body);
+    let mut content = col().w_full().max_w(680.0).gap(12.0).pr(6.0).child(body);
     if let Some(error) = live(s).app.persistence_error() {
         content = content.child(
             ui::notice("Couldn’t save settings", error, k)
@@ -171,13 +192,19 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 ),
         );
     }
-    row()
+    let surface = if compact { col() } else { row() };
+    surface
+        .key("settings-page")
         .w_full()
-        .shrink()
+        .h_full()
         .min_h(0.0)
-        .gap(16.0)
+        .gap(12.0)
         .child(nav)
-        .child(rune::el().w(1.0).self_stretch().fill(k.c.border_muted))
+        .child(if compact {
+            ui::divider(k)
+        } else {
+            rune::el().w(1.0).self_stretch().fill(k.c.border_muted)
+        })
         .child(
             col()
                 .grow(1.0)
@@ -246,73 +273,86 @@ fn worktrees(s: &Workspace, k: &Kit) -> El {
     col()
         .w_full()
         .gap(12.0)
-        .child(heading(
-            "Worktrees",
-            "Choose where Caelum creates independent checkouts.",
-            k,
-        ))
+        .child(heading("Worktrees", "", k))
         .child(ui::caption("Storage directory", k))
-        .child(
-            ui::field(
-                &live(s).panels.directory,
-                "Worktree storage directory",
-                "~/.caelum/worktrees",
-                k,
-            )
-            .edit_menu("worktree-directory", |s| {
-                Some(&mut live_mut(s).panels.directory)
-            }),
-        )
-        .child(ui::divider(k))
         .child(
             row()
                 .w_full()
-                .flex_wrap()
                 .gap(8.0)
                 .center_y()
                 .child(
-                    Button::new("Choose folder…")
-                        .variant(ButtonVariant::Outline)
-                        .on_press_tx(|_: &mut Workspace, tx| {
+                    ui::field(
+                        &live(s).panels.directory,
+                        "Worktree storage directory",
+                        "~/.caelum/worktrees",
+                        k,
+                    )
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .edit_menu("worktree-directory", |s| {
+                        Some(&mut live_mut(s).panels.directory)
+                    }),
+                )
+                .child(
+                    Button::new("Browse…")
+                        .variant(ButtonVariant::Neutral)
+                        .on_press_tx(|s: &mut Workspace, tx| {
+                            let route = live(s).panels.route_id();
                             tx.open_folder(
                                 FileDialogOptions::default(),
-                                |s: &mut Workspace, result, _| match result {
-                                    Ok(Some(path)) => live_mut(s)
-                                        .panels
-                                        .directory
-                                        .replace_text(path.to_string_lossy().into_owned()),
-                                    Err(error) => live_mut(s).app.error = Some(error.to_string()),
-                                    _ => {}
+                                move |s: &mut Workspace, result, _| {
+                                    if !picker_owner(s, route, Page::Worktrees) {
+                                        return;
+                                    }
+                                    match result {
+                                        Ok(Some(path)) => live_mut(s)
+                                            .panels
+                                            .directory
+                                            .replace_text(path.to_string_lossy().into_owned()),
+                                        Err(error) => live_mut(s).app.error = Some(error.to_string()),
+                                        _ => {}
+                                    }
                                 },
                             )
                         })
-                        .build(k),
-                )
-                .child(
-                    Button::new("Use default location")
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press(|s: &mut Workspace| {
-                            let l = live_mut(s);
-                            l.panels.directory.clear();
-                            l.app.preferences.worktree_directory.clear();
-                        })
-                        .build(k),
-                )
-                .child(rune::el().grow(1.0))
-                .child(
-                    Button::new("Save directory")
-                        .variant(ButtonVariant::Contrast)
-                        .disabled(
-                            live(s).panels.directory.text
-                                == live(s).app.preferences.worktree_directory,
-                        )
-                        .on_press(|s: &mut Workspace| {
-                            let l = live_mut(s);
-                            l.app.preferences.worktree_directory = l.panels.directory.text.clone();
-                        })
-                        .build(k),
+                        .build(k)
+                        .self_center(),
                 ),
         )
+        .children({
+            let dirty =
+                live(s).panels.directory.text != live(s).app.preferences.worktree_directory;
+            let custom = !live(s).app.preferences.worktree_directory.is_empty()
+                || !live(s).panels.directory.text.is_empty();
+            (dirty || custom).then(|| {
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(8.0)
+                    .center_y()
+                    .children(custom.then(|| {
+                        Button::new("Use default location")
+                            .variant(ButtonVariant::Neutral)
+                            .on_press(|s: &mut Workspace| {
+                                let l = live_mut(s);
+                                l.panels.directory.clear();
+                                l.app.preferences.worktree_directory.clear();
+                            })
+                            .build(k)
+                    }))
+                    .child(rune::el().grow(1.0))
+                    .children(dirty.then(|| {
+                        Button::new("Save directory")
+                            .variant(ButtonVariant::Contrast)
+                            .on_press(|s: &mut Workspace| {
+                                let l = live_mut(s);
+                                l.app.preferences.worktree_directory =
+                                    l.panels.directory.text.clone();
+                            })
+                            .build(k)
+                    }))
+            })
+        })
         .child(ui::divider(k))
         .child(setting_row(
             "Stale threshold",
@@ -342,11 +382,7 @@ fn worktrees(s: &Workspace, k: &Kit) -> El {
 
 fn notifications(s: &Workspace, k: &Kit) -> El {
     let p = &live(s).app.preferences;
-    let mut body = col().w_full().child(heading(
-        "Notifications",
-        "Choose when Caelum plays a sound.",
-        k,
-    ));
+    let mut body = col().w_full().child(heading("Notifications", "", k));
     let mut modes = ui::segmented_track();
     for (name, detail, mode) in [
         ("Off", "Keep the workspace quiet", "off"),
@@ -382,42 +418,52 @@ fn notifications(s: &Workspace, k: &Kit) -> El {
             k,
         ))
         .child(ui::divider(k));
-    let mut volume = row().gap(6.0).center_y();
-    for (name, delta) in [("−", -10i16), ("+", 10)] {
-        volume = volume.child(
-            Button::new(name)
-                .variant(ButtonVariant::Outline)
-                .disabled(if delta < 0 {
-                    p.sound_volume == 0
-                } else {
-                    p.sound_volume == 100
-                })
-                .on_press(move |s: &mut Workspace| {
-                    let p = &mut live_mut(s).app.preferences;
-                    p.sound_volume = (p.sound_volume as i16 + delta).clamp(0, 100) as u8;
-                })
-                .build(k)
-                .label(if delta < 0 {
-                    "Decrease volume"
-                } else {
-                    "Increase volume"
-                }),
-        );
-    }
-    volume = volume.child(
-        Button::new("Test sound")
-            .variant(ButtonVariant::GhostMuted)
-            .disabled(p.sound_volume == 0)
-            .on_press(|s: &mut Workspace| live_mut(s).app.test_sound())
-            .build(k),
+    const VOLUME_STOPS: [(u8, &str); 5] = [
+        (0, "Mute"),
+        (25, "25%"),
+        (50, "50%"),
+        (75, "75%"),
+        (100, "100%"),
+    ];
+    let stops: Vec<ui::slider::Stop> = VOLUME_STOPS
+        .iter()
+        .map(|(v, label)| ui::slider::Stop {
+            key: format!("notification-volume-{v}"),
+            label,
+            description: None,
+        })
+        .collect();
+    let position = ui::slider::Position::Explicit(((p.sound_volume as usize + 12) / 25).min(4));
+    let volume_slider = ui::slider::stepped_slider(
+        "Volume",
+        &format!("{}%", p.sound_volume),
+        "notification-volume-slider",
+        &stops,
+        position,
+        |s, idx| {
+            if let Some(&(value, _)) = idx.and_then(|i| VOLUME_STOPS.get(i)) {
+                live_mut(s).app.preferences.sound_volume = value;
+            }
+        },
+        k,
     );
     body = body
-        .child(setting_row(
-            "Volume",
-            &format!("{}%", p.sound_volume),
-            volume,
-            k,
-        ))
+        .child(
+            col()
+                .w_full()
+                .py(12.0)
+                .gap(10.0)
+                .child(volume_slider)
+                .child(
+                    row().w_full().justify_end().child(
+                        Button::new("Test sound")
+                            .variant(ButtonVariant::Neutral)
+                            .disabled(p.sound_volume == 0)
+                            .on_press(|s: &mut Workspace| live_mut(s).app.test_sound())
+                            .build(k),
+                    ),
+                ),
+        )
         .child(ui::divider(k));
     for (name, shell) in [
         ("Background shell completions", true),
@@ -483,8 +529,8 @@ fn about(s: &Workspace, k: &Kit) -> El {
                     .size(64.0, 64.0)
                     .center()
                     .radius(14.0)
-                    .fill(k.c.bg_base)
-                    .border(1.0, k.c.border_muted)
+                    .fill(k.c.layer_01)
+                    .border(1.0, k.c.border_base)
                     .child(icon(&crate::ORBIT, 34.0).color(k.c.text_accent)),
             )
             .child(
@@ -554,16 +600,22 @@ fn about(s: &Workspace, k: &Kit) -> El {
         "From a legacy Caelum settings file.",
         row().justify_end().child(
             Button::new("Import JSON…")
-                .variant(ButtonVariant::Outline)
-                .on_press_tx(|_: &mut Workspace, tx| {
+                .variant(ButtonVariant::Neutral)
+                .on_press_tx(|s: &mut Workspace, tx| {
+                    let route = live(s).panels.route_id();
                     tx.open_file(
                         FileDialogOptions::default(),
-                        |s: &mut Workspace, result, _| match result {
-                            Ok(Some(path)) => live_mut(s).app.task(Task::ImportSettings {
-                                path: path.to_string_lossy().into_owned(),
-                            }),
-                            Err(error) => live_mut(s).app.error = Some(error.to_string()),
-                            _ => {}
+                        move |s: &mut Workspace, result, _| {
+                            if !picker_owner(s, route, Page::About) {
+                                return;
+                            }
+                            match result {
+                                Ok(Some(path)) => live_mut(s).app.task(Task::ImportSettings {
+                                    path: path.to_string_lossy().into_owned(),
+                                }),
+                                Err(error) => live_mut(s).app.error = Some(error.to_string()),
+                                _ => {}
+                            }
                         },
                     )
                 })

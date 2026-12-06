@@ -1,18 +1,6 @@
-use crate::{
-    Workspace,
-    context::EditMenu,
-    live::{live, live_mut},
-    panels::Screen,
-    ui::{self, Button},
-};
+use crate::{Workspace, live::live_mut};
 use caelum_core::application::{ExportFormat, HistoryAction, SessionKey, commands::LocalCommand};
-use rune::{El, FileDialogOptions, TextEdit, Tx, col, row};
-use rune_kit::{ButtonVariant, Kit};
-
-pub(super) struct RenameForm {
-    owner: SessionKey,
-    title: TextEdit,
-}
+use rune::{FileDialogOptions, Tx};
 
 pub(super) fn dispatch(
     s: &mut Workspace,
@@ -32,7 +20,7 @@ pub(super) fn dispatch(
         }
         LocalCommand::Rename => {
             if args.is_empty() {
-                rename(s, index)
+                super::rename::heading(s, index, tx)
             } else if let Some(owner) = owner(s, index) {
                 live_mut(s).app.rename_session(index, &owner, args)
             } else {
@@ -55,9 +43,7 @@ pub(super) fn dispatch(
     };
     if accepted {
         let l = live_mut(s);
-        let draft = l.commands.previous_drafts[index].clone();
-        l.drafts[index].replace_text(&draft);
-        l.app.sessions[index].draft = draft;
+        super::restore_draft(l, index);
     }
     true
 }
@@ -81,12 +67,7 @@ pub(crate) fn history(
     if !l.app.open_history_action(index, action, entry) {
         return false;
     }
-    l.drafts[index].focused = false;
-    l.commands.owner = Some(index);
-    l.commands.search.clear();
-    l.commands.search.focused = true;
-    l.commands.fork_selected = None;
-    l.panels.set_overlay(Some(Screen::Fork));
+    super::browse_turns(l, index, Some(action));
     true
 }
 
@@ -124,72 +105,4 @@ pub(crate) fn export(s: &mut Workspace, index: usize, format: ExportFormat, tx: 
         },
     );
     true
-}
-
-pub(crate) fn rename(s: &mut Workspace, index: usize) -> bool {
-    let Some(owner) = owner(s, index) else {
-        return false;
-    };
-    let l = live_mut(s);
-    let mut title = TextEdit::new(&l.app.sessions[index].title);
-    title.focused = true;
-    title.set_selection(0, title.text.len());
-    l.commands.rename = Some(RenameForm { owner, title });
-    l.commands.owner = Some(index);
-    l.panels.set_overlay(Some(Screen::Rename));
-    true
-}
-
-fn submit(s: &mut Workspace, _: &mut Tx) {
-    let l = live_mut(s);
-    let (Some(index), Some(form)) = (l.commands.owner, l.commands.rename.as_ref()) else {
-        return;
-    };
-    if l.app.rename_session(index, &form.owner, &form.title.text) {
-        l.panels.set_overlay(None);
-        l.commands.rename = None;
-        l.focus();
-    }
-}
-
-pub(super) fn rename_view(s: &Workspace, k: &Kit) -> El {
-    let l = live(s);
-    let Some(form) = &l.commands.rename else {
-        return col();
-    };
-    let i = l.commands.owner.expect("rename owner");
-    col()
-        .w_full()
-        .gap(12.0)
-        .child(
-            ui::field(&form.title, "Session title", "Session title", k)
-                .single_line()
-                .edit_menu("rename-title", |s| {
-                    Some(&mut live_mut(s).commands.rename.as_mut()?.title)
-                })
-                .on_submit(submit),
-        )
-        .children(
-            l.app.sessions[i]
-                .error
-                .as_ref()
-                .map(|e| ui::caption(e, k).color(k.c.danger.fg).wrap()),
-        )
-        .child(ui::divider(k))
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_between()
-                .gap(8.0)
-                .child(ui::caption("Enter to save · Esc to cancel", k))
-                .child(
-                    Button::new("Save title")
-                        .variant(ButtonVariant::Contrast)
-                        .disabled(form.title.text.trim().is_empty())
-                        .on_press_tx(submit)
-                        .build(k)
-                        .key("rename-save"),
-                ),
-        )
 }

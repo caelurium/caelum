@@ -12,7 +12,7 @@ use caelum_core::application::{
 };
 use rune::{El, ScrollSpec, TextEdit, col, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
@@ -26,18 +26,29 @@ pub enum Filter {
 
 #[derive(Default)]
 pub struct State {
+    pub(super) owner: Option<usize>,
     pub filter: Filter,
     pub search: TextEdit,
-    pub expanded: HashSet<String>,
+    expanded: HashMap<(usize, String), usize>,
+    pub(super) return_to: HashMap<usize, usize>,
     pub composer_expanded: HashSet<usize>,
 }
 
-pub fn open(s: &mut Workspace) {
+impl State {
+    pub(crate) fn peeking(&self, index: usize) -> bool {
+        self.expanded.values().any(|child| *child == index)
+    }
+}
+
+pub fn open(s: &mut Workspace, index: usize) {
     let l = live_mut(s);
+    l.subagents.owner = Some(index);
+    l.subagents.expanded.clear();
     l.subagents.filter = Filter::All;
     l.subagents.search.clear();
     l.subagents.search.focused = true;
-    l.panels.set_overlay(Some(Screen::Subagents));
+    crate::panels::open_detail(l, Screen::Subagents);
+    l.panels.focus_route("subagent-search");
 }
 
 pub(super) struct Counts {
@@ -140,7 +151,7 @@ fn collect_tree(
     visited: &mut HashSet<usize>,
     out: &mut Vec<RowItem>,
 ) {
-    if depth > 3 || !visited.insert(owner_index) {
+    if !visited.insert(owner_index) {
         return;
     }
     let l = live(s);
@@ -281,7 +292,7 @@ pub(super) fn progress_bar(completed: usize, total: usize, fill: rune::Color, k:
 
 pub fn panel(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
-    let Some(index) = l.app.selected else {
+    let Some(index) = l.subagents.owner else {
         return ui::caption("Select a session to inspect its subagents.", k);
     };
     let current_now = now();
@@ -309,8 +320,13 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         k.c.success.fg
     };
 
-    let mut toolbar = row().w_full().center_y().gap(8.0);
-    let mut filters = ui::segmented_track();
+    let mut toolbar = row().w_full().center_y().gap(6.0).child(
+        ui::caption(&l.app.sessions[index].title, k)
+            .min_w(0.0)
+            .grow(1.0)
+            .truncate(),
+    );
+    let mut filters = row().w_full().flex_wrap().gap(2.0);
     let tabs: &[(Filter, String, &str)] = &[
         (
             Filter::All,
@@ -351,7 +367,6 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
                 .on_press(move |s: &mut Workspace| live_mut(s).subagents.filter = tab),
         );
     }
-    toolbar = toolbar.child(filters).child(rune::el().grow(1.0));
     if counts.running > 0 {
         toolbar = toolbar.child(
             ui::Button::new(format!("Stop all ({})", counts.running))
@@ -366,7 +381,7 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         );
     }
 
-    let search = ui::field(
+    let search = ui::search_field(
         &l.subagents.search,
         "Filter subagents",
         "Search by task, agent or model…",
@@ -374,13 +389,10 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
     )
     .edit_menu("subagent-search", |s| {
         Some(&mut live_mut(s).subagents.search)
-    });
+    })
+    .on_input_key(crate::on_key);
 
-    let mut list = col()
-        .w_full()
-        .radius(8.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base);
+    let mut list = col().w_full();
     if visible.is_empty() {
         list = list.child(ui::caption("No subagents match this filter.", k).padding(12.0));
     } else {
@@ -397,9 +409,10 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         .h_full()
         .min_h(0.0)
         .gap(8.0)
-        .child(progress_bar(counts.completed, counts.total, accent, k))
         .child(toolbar)
+        .child(progress_bar(counts.completed, counts.total, accent, k))
         .child(search)
+        .child(filters)
         .child(
             col()
                 .key("subagents-scroll")
@@ -416,9 +429,10 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
 
 fn render_row(s: &Workspace, k: &Kit, item: RowItem) -> El {
     let parent = item.owner_index;
-    let indent = 12.0 + 16.0 * item.depth as f32;
+    let indent = 4.0 + 12.0 * item.depth.min(3) as f32;
     let l = live(s);
-    let expanded = l.subagents.expanded.contains(&item.entry_id);
+    let key = (parent, item.entry_id.clone());
+    let expanded = l.subagents.expanded.contains_key(&key);
     let ink = status_color(&item, k);
     let meta = match (item.model.as_deref(), item.timing.is_empty()) {
         (Some(m), false) => format!("{} · {} · {}", item.agent, short_model(m), item.timing),
@@ -435,16 +449,17 @@ fn render_row(s: &Workspace, k: &Kit, item: RowItem) -> El {
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(move |s: &mut Workspace| {
                     let l = live_mut(s);
-                    if !l.subagents.expanded.remove(&peek_id) {
-                        l.subagents.expanded.insert(peek_id.clone());
-                        l.app.peek_subagent(parent, &peek_id);
+                    if l.subagents.expanded.remove(&key).is_none()
+                        && let Some(child) = l.app.peek_subagent(parent, &peek_id)
+                    {
+                        l.subagents.expanded.insert(key.clone(), child);
                         l.sync_editors();
                     }
                 })
                 .build(k)
                 .h(24.0)
                 .px(7.0)
-                .key(format!("subagent-drawer-peek-{}", item.entry_id)),
+                .key(format!("subagent-drawer-peek-{parent}-{}", item.entry_id)),
         );
         if item.outcome == Outcome::Running {
             let stop_id = item.entry_id.clone();
@@ -457,29 +472,25 @@ fn render_row(s: &Workspace, k: &Kit, item: RowItem) -> El {
                     .build(k)
                     .h(24.0)
                     .px(7.0)
-                    .key(format!("subagent-drawer-stop-{}", item.entry_id)),
+                    .key(format!("subagent-drawer-stop-{parent}-{}", item.entry_id)),
             );
         }
         let open_id = item.entry_id.clone();
+        let origin = l.subagents.owner.unwrap_or(parent);
         actions = actions.child(
             ui::Button::new(if item.needs_input { "Respond" } else { "Open" })
                 .variant(if item.needs_input {
                     ButtonVariant::Contrast
                 } else {
-                    ButtonVariant::Outline
+                    ButtonVariant::GhostMuted
                 })
-                .on_press(move |s: &mut Workspace| {
-                    let l = live_mut(s);
-                    if l.app.open_subagent(parent, &open_id).is_some() {
-                        l.sync_editors();
-                        l.panels.screen = Screen::Conversation;
-                        l.panels.set_overlay(None);
-                    }
+                .on_press_tx(move |s: &mut Workspace, tx| {
+                    super::open_child(s, origin, parent, &open_id, tx)
                 })
                 .build(k)
                 .h(24.0)
                 .px(8.0)
-                .key(format!("subagent-drawer-open-{}", item.entry_id)),
+                .key(format!("subagent-drawer-open-{parent}-{}", item.entry_id)),
         );
     }
 
@@ -489,7 +500,7 @@ fn render_row(s: &Workspace, k: &Kit, item: RowItem) -> El {
         .pl(indent)
         .pr(12.0)
         .py(8.0)
-        .key(format!("subagent-drawer-row-{}", item.entry_id))
+        .key(format!("subagent-drawer-row-{parent}-{}", item.entry_id))
         .child(
             row()
                 .w_full()
@@ -515,9 +526,9 @@ fn render_row(s: &Workspace, k: &Kit, item: RowItem) -> El {
                         )
                         .child(ui::caption(meta, k).truncate()),
                 )
-                .child(text(status_label(&item)).font(k.ty.small).color(ink))
-                .child(actions),
-        );
+                .child(text(status_label(&item)).font(k.ty.small).color(ink)),
+        )
+        .child(actions.pl(14.0));
 
     if !item.error.is_empty() {
         container = container.child(

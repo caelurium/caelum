@@ -12,9 +12,18 @@ fn swatch_card(name: &str, min_width: f32, preview: El, selected: bool, k: &Kit)
         .gap(6.0)
         .padding(8.0);
     if selected {
-        card = card.border(1.0, k.c.border_focus);
+        card = card
+            .fill(k.alpha(k.c.text_accent, 0.10))
+            .border(1.0, k.alpha(k.c.text_accent, 0.45));
     }
-    k.interactive(card.child(preview).child(ui::caption(name, k)))
+    let label = if selected {
+        ui::caption(name, k)
+            .font(k.ty.small_medium)
+            .color(k.c.text_base)
+    } else {
+        ui::caption(name, k)
+    };
+    k.interactive(card.child(preview).child(label))
         .role("button")
         .label(name)
         .focusable(true)
@@ -140,13 +149,14 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit) -> El {
             .radius(5.0)
             .gradient(top, bottom);
         backgrounds = backgrounds.child(
-            swatch_card(preset.name, 128.0, preview, selected_bg == id, k)
+            swatch_card(preset.name, 120.0, preview, selected_bg == id, k)
                 .on_press(move |s: &mut Workspace| {
                     live_mut(s).app.preferences.home_background = id.into();
                 })
                 .key(format!("home-bg-{id}")),
         );
     }
+    backgrounds = backgrounds.child(rune::el().w(120.0).min_w(120.0).grow(1.0).a11y_hidden());
     let peaceful = row().justify_end().child(
         Switch::new(preferences.peaceful_mode)
             .label("Peaceful mode")

@@ -1,295 +1,298 @@
 use crate::{
-    Workspace,
-    context::EditMenu,
-    live::{live, live_mut},
-    panels::Screen,
-    ui::{self, Button},
+    Workspace, checkouts,
+    live::{Live, live, live_mut},
+    quiet_button, ui,
 };
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
-use rune_kit::{ButtonVariant, Kit};
+use caelum_core::{
+    application::{FeedSession, Scope},
+    remote::VmLink,
+};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, row};
+use rune_kit::{Kit, glyphs, shell::SidebarHeader};
 
-fn session_matches(s: &Workspace, index: usize) -> Vec<usize> {
-    let l = live(s);
-    let current = &l.app.sessions[index];
-    let query = l.commands.sessions_search.text.to_lowercase();
-    let project_group = l.app.group_path(&current.scope.project);
-    let matches: Vec<_> = l
-        .app
-        .sessions
-        .iter()
-        .enumerate()
-        .filter(|(_, session)| {
-            !session.forgotten()
-                && session.remote_id.is_some()
-                && session.scope.provider == current.scope.provider
-                && l.app.group_path(&session.scope.project) == project_group
-                && format!(
+enum Source {
+    History(Scope),
+    Machine(String),
+}
+
+pub(crate) struct Filter {
+    source: Source,
+    pub search: TextEdit,
+    pub cursor: Option<FeedSession>,
+    sidebar_was_open: bool,
+}
+
+impl Filter {
+    pub fn rows(&self, l: &Live) -> Vec<FeedSession> {
+        let query = self.search.text.trim().to_lowercase();
+        let local = l.app.sessions.iter().enumerate().filter(|(_, s)| {
+            !s.forgotten()
+                && match &self.source {
+                    Source::History(scope) => {
+                        s.remote_id.is_some()
+                            && s.scope.provider == scope.provider
+                            && l.app.group_path(&s.scope.project)
+                                == l.app.group_path(&scope.project)
+                    }
+                    Source::Machine(id) => {
+                        caelum_core::remote::native::checkout_id(&s.scope.project)
+                            == Some(id.as_str())
+                    }
+                }
+        });
+        let has_local = local.clone().next().is_some();
+        let local = local
+            .filter(|(_, session)| {
+                format!(
                     "{} {} {} {}",
                     session.title,
-                    session.scope.provider.as_str(),
                     session.scope.project,
+                    session.scope.provider.name(),
                     session.remote_id.as_deref().unwrap_or_default()
                 )
                 .to_lowercase()
                 .contains(&query)
-        })
-        .map(|(index, _)| index)
-        .collect();
-    matches
-}
-
-pub(super) fn sessions(s: &Workspace, k: &Kit, index: usize) -> El {
-    let l = live(s);
-    let owner = &l.app.sessions[index];
-    let project = owner.scope.project.clone();
-    let scope = owner.scope.clone();
-    let matches = session_matches(s, index);
-    let selected = l.commands.sessions_selected.clone();
-    let rows = col()
-        .w_full()
-        .gap(3.0)
-        .key("provider-sessions")
-        .role("list")
-        .focus_group();
-    let mut rows = rows;
-    let now = l.feed.displayed_at();
-    for session_index in &matches {
-        let session_index = *session_index;
-        let session = &l.app.sessions[session_index];
-        let id = session.remote_id.as_deref().unwrap_or_default().to_owned();
-        let title = if session.title.trim().is_empty() {
-            "Untitled session"
-        } else {
-            &session.title
-        };
-        let project_name = session
-            .scope
-            .project
-            .rsplit('/')
-            .next()
-            .unwrap_or("Project");
-        let branch = l.app.session_branch(session);
-        let age = session_age(session.last_activity, now);
-        let mut meta = vec![project_name.to_owned()];
-        if let Some(branch) = branch {
-            meta.push(branch.to_owned());
-        }
-        if !age.is_empty() {
-            meta.push(age);
-        }
-        let detail = meta.join(" · ");
-        let badge = if session.working() {
-            Some(("Working", k.c.text_accent))
-        } else if session.archived() {
-            Some(("Archived", k.c.text_muted))
-        } else if session_index == index {
-            Some(("Current", k.c.text_muted))
-        } else {
-            None
-        };
-        let selected = selected.as_deref() == Some(&id);
-        rows = rows.child(
-            session_row(title, &detail, badge, selected, k)
-                .key(format!("provider-session-{session_index}"))
-                .on_press(move |s: &mut Workspace| select_provider_session(s, session_index)),
-        );
-    }
-
-    let mut body = col()
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .gap(10.0)
-        .child(
-            ui::field(
-                &l.commands.sessions_search,
-                "Search provider sessions",
-                "Search sessions…",
-                k,
-            )
-            .w_full()
-            .single_line()
-            .edit_menu_changed(
-                "provider-session-search",
-                |s| Some(&mut live_mut(s).commands.sessions_search),
-                |s, _| live_mut(s).commands.sessions_selected = None,
-            )
-            .on_input_key(sessions_key),
-        )
-        .child(
-            col()
-                .key("provider-sessions-scroll")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(rows),
-        );
-    if matches.is_empty() {
-        body = body.child(ui::empty(
-            "No matching sessions",
-            "Refresh to search this provider’s active and archived sessions.",
-            k,
-        ));
-    }
-    if let Some(error) = l.app.notices.get(&scope) {
-        body = body.child(ui::caption(error, k).color(k.c.danger.fg));
-    }
-    let refresh_scope = scope.clone();
-    let project_label = project.rsplit('/').next().unwrap_or(&project);
-    let count = matches.len();
-    body.child(ui::divider(k)).child(
-        row()
-            .w_full()
-            .center_y()
-            .justify_between()
-            .gap(8.0)
-            .child(
-                ui::caption(
-                    format!(
-                        "{} · {count} {} · {project_label} · ↑↓ Navigate · ↵ Open",
-                        scope.provider.name(),
-                        if count == 1 { "session" } else { "sessions" },
-                    ),
-                    k,
-                )
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-            )
-            .child(
-                Button::new("Refresh")
-                    .icon(&ui::REFRESH)
-                    .variant(ButtonVariant::Outline)
-                    .on_press(move |s: &mut Workspace| {
-                        live_mut(s).app.discover_sessions(refresh_scope.clone())
-                    })
-                    .build(k),
-            ),
-    )
-}
-
-fn session_age(at: Option<u64>, now: u64) -> String {
-    let Some(at) = at else {
-        return String::new();
-    };
-    let mins = now.saturating_sub(at) / 60_000;
-    if mins < 1 {
-        "now".into()
-    } else if mins < 60 {
-        format!("{mins}m ago")
-    } else if mins < 1_440 {
-        format!("{}h ago", mins / 60)
-    } else {
-        format!("{}d ago", mins / 1_440)
-    }
-}
-
-fn session_row(
-    title: &str,
-    detail: &str,
-    badge: Option<(&str, rune::Color)>,
-    selected: bool,
-    k: &Kit,
-) -> El {
-    k.interactive(
-        row()
-            .w_full()
-            .min_h(44.0)
-            .px(10.0)
-            .py(7.0)
-            .gap(10.0)
-            .center_y()
-            .radius(6.0)
-            .fill(if selected {
-                k.c.hover
-            } else {
-                rune::Color::TRANSPARENT
             })
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .gap(2.0)
-                    .child(
-                        row()
-                            .w_full()
-                            .center_y()
-                            .gap(8.0)
-                            .child(
-                                text(title)
-                                    .font(k.ty.ui_medium)
-                                    .color(k.c.text_base)
-                                    .truncate()
-                                    .grow(1.0)
-                                    .min_w(0.0),
-                            )
-                            .children(badge.map(|(label, color)| {
-                                text(label)
-                                    .font(k.ty.small)
-                                    .color(color)
-                                    .px(6.0)
-                                    .py(1.0)
-                                    .radius(4.0)
-                                    .fill(k.c.layer_02)
-                            })),
-                    )
-                    .child(ui::caption(detail, k).truncate()),
-            )
-            .child(
-                text("↵")
-                    .font(k.ty.small)
-                    .color(k.c.text_muted)
-                    .opacity(if selected { 1.0 } else { 0.0 })
-                    .a11y_hidden(),
+            .map(|(i, _)| FeedSession::Local(i));
+        let Source::Machine(id) = &self.source else {
+            return local.collect();
+        };
+        let Some(c) = l.app.remote.saved.checkouts.get(id) else {
+            return vec![];
+        };
+        std::iter::once(&c.thread)
+            .chain(&c.other_threads)
+            .filter(|t| !(has_local && t.local_id.is_none() && t.is_blank()))
+            .filter(|t| {
+                format!("{} {}", t.title(), t.provider.name())
+                    .to_lowercase()
+                    .contains(&query)
+            })
+            .map(|t| {
+                FeedSession::Vm(VmLink {
+                    checkout: id.clone(),
+                    thread: t.editor_key(id).to_owned(),
+                })
+            })
+            .chain(local)
+            .collect()
+    }
+
+    pub fn can_switch(&self, l: &Live) -> bool {
+        !matches!(&self.source, Source::Machine(id) if !l.app.can_switch_vm_thread(id))
+    }
+
+    pub fn notice<'a>(&self, l: &'a Live) -> Option<&'a str> {
+        match &self.source {
+            Source::History(scope) => l.app.notices.get(scope).map(String::as_str),
+            Source::Machine(id) if !l.app.can_switch_vm_thread(id) => {
+                Some("Finish the current VM operation before switching conversations.")
+            }
+            _ => None,
+        }
+    }
+
+    pub fn header(&self, l: &Live, count: usize, k: &Kit) -> El {
+        let (label, action) = match &self.source {
+            Source::History(scope) => (
+                format!(
+                    "{} · {}",
+                    scope.provider.name(),
+                    checkouts::project_name(&l.app, l.app.group_path(&scope.project))
+                ),
+                quiet_button(&ui::REFRESH, "Refresh provider history")
+                    .on_press(refresh)
+                    .build(k)
+                    .key("refresh-provider-history"),
             ),
-    )
-    .role("button")
-    .label(title)
-    .description(detail)
-    .focusable(true)
-    .focus_ring(1.5, 0.0, k.c.border_focus)
+            Source::Machine(id) => (
+                l.app
+                    .remote
+                    .saved
+                    .checkouts
+                    .get(id)
+                    .map_or("VM", |c| c.title())
+                    .to_owned(),
+                quiet_button(&crate::PLUS, "New Boat conversation")
+                    .disabled(!l.app.can_start_vm_session(id))
+                    .on_press(new_conversation)
+                    .build(k)
+                    .key("new-vm-session"),
+            ),
+        };
+        SidebarHeader::new(label)
+            .count(count)
+            .action(
+                row().child(action).child(
+                    quiet_button(&glyphs::CLOSE, "Clear session filter")
+                        .on_press(close)
+                        .build(k)
+                        .key("clear-session-filter"),
+                ),
+            )
+            .build(k)
+            .key("sessions-heading")
+    }
 }
 
-fn select_provider_session(s: &mut Workspace, index: usize) {
+pub fn open_history(s: &mut Workspace, index: usize, tx: &mut Tx) {
+    let scope = live(s).app.sessions[index].scope.clone();
+    open(s, Source::History(scope), tx);
+    refresh(s);
+}
+
+pub fn open_machine(s: &mut Workspace, id: String, tx: &mut Tx) {
+    open(s, Source::Machine(id), tx);
+}
+
+fn open(s: &mut Workspace, source: Source, tx: &mut Tx) {
+    let sidebar_was_open = live(s)
+        .commands
+        .sessions
+        .as_ref()
+        .map_or_else(|| s.sidebar.is_open(), |f| f.sidebar_was_open);
+    s.sidebar.set_open(true);
     let l = live_mut(s);
-    l.app.select(index);
-    l.panels.set_overlay(None);
-    l.panels.screen = Screen::Conversation;
-    l.commands.sessions_search.focused = false;
-    l.commands.sessions_selected = None;
-    l.current_prompt = None;
+    for editor in &mut l.drafts {
+        editor.focused = false;
+    }
+    let mut search = TextEdit::new("");
+    search.focused = true;
+    l.commands.sessions = Some(Filter {
+        source,
+        search,
+        cursor: None,
+        sidebar_was_open,
+    });
+    tx.focus_when_shown("scoped-session-search", true);
+    tx.scroll_to_instant("scoped-sidebar-scroll", 0., 0.);
 }
 
-pub fn sessions_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let Some(owner) = live(s).commands.owner else {
+fn refresh(s: &mut Workspace) {
+    let l = live_mut(s);
+    let Some(Filter {
+        source: Source::History(scope),
+        ..
+    }) = &l.commands.sessions
+    else {
+        return;
+    };
+    let provider = scope.provider;
+    let group = l.app.group_path(&scope.project);
+    let mut paths: Vec<_> = l
+        .app
+        .projects
+        .iter()
+        .filter(|p| l.app.group_path(&p.path) == group)
+        .map(|p| p.path.clone())
+        .collect();
+    paths.push(scope.project.clone());
+    paths.sort();
+    paths.dedup();
+    for project in paths {
+        l.app.discover_sessions(Scope { project, provider });
+    }
+}
+
+fn close(s: &mut Workspace) {
+    if let Some(filter) = live_mut(s).commands.sessions.take() {
+        s.sidebar.set_open(filter.sidebar_was_open);
+        live_mut(s).focus();
+    }
+}
+
+fn new_conversation(s: &mut Workspace) {
+    let Some(Filter {
+        source: Source::Machine(id),
+        ..
+    }) = &live(s).commands.sessions
+    else {
+        return;
+    };
+    let id = id.clone();
+    if crate::remote::new_boat_conversation(s, &id) {
+        close(s);
+    }
+}
+
+pub fn choose(s: &mut Workspace, target: &FeedSession, tx: &mut Tx) {
+    let l = live(s);
+    if l.commands
+        .sessions
+        .as_ref()
+        .is_none_or(|f| !f.can_switch(l))
+    {
+        return;
+    }
+    match target {
+        FeedSession::Local(index) if l.app.sessions.get(*index).is_some_and(|s| !s.forgotten()) => {
+            let index = *index;
+            let l = live_mut(s);
+            l.panels.clear_routes();
+            if l.split.is_visible(l.window_width.get())
+                && l.split.active == crate::split::ActivePane::Secondary
+                && l.app.selected != Some(index)
+            {
+                let l = live_mut(s);
+                if !l.app.sessions[index].loaded() || l.app.sessions[index].disconnected {
+                    l.app.refresh_session(index);
+                }
+                l.split.push_pane(
+                    crate::split::SecondaryPane::Session(index),
+                    l.split.orientation,
+                );
+                crate::split::focus_pane(s, crate::split::ActivePane::Secondary);
+            } else {
+                crate::live::select_session(s, index);
+                live_mut(s).split.active = crate::split::ActivePane::Primary;
+                live(s).restore_reading(index, tx);
+            }
+            live_mut(s).current_prompt = None;
+        }
+        FeedSession::Vm(link) if l.app.can_open_vm_thread(link) => {
+            live_mut(s).panels.clear_routes();
+            crate::remote::open_session_row(s, link);
+        }
+        _ => return,
+    }
+    close(s);
+}
+
+pub fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let l = live(s);
+    let Some(filter) = &l.commands.sessions else {
         return false;
     };
-    let matches = session_matches(s, owner);
-    let selected = live(s).commands.sessions_selected.as_ref();
-    let current = matches
-        .iter()
-        .position(|index| live(s).app.sessions[*index].remote_id.as_ref() == selected);
+    if ev.key == Key::Escape
+        && (l.panels.route_id().is_none()
+            || tx.focus_within("scoped-session-search")
+            || tx.focus_within("scoped-sidebar-scroll"))
+    {
+        close(s);
+        return true;
+    }
+    if tx.focused() != Some("scoped-session-search")
+        || !matches!(ev.key, Key::Enter | Key::Up | Key::Down)
+    {
+        return false;
+    }
+    let rows = filter.rows(l);
+    let current = rows.iter().position(|r| Some(r) == filter.cursor.as_ref());
     let at = match ev.key {
-        Key::Down => Some(current.map_or(0, |i| (i + 1).min(matches.len().saturating_sub(1)))),
-        Key::Up => Some(current.unwrap_or(0).saturating_sub(1)),
-        Key::Enter if !matches.is_empty() => {
-            let index = matches[current.unwrap_or(0)];
-            select_provider_session(s, index);
-            return true;
-        }
-        _ => return false,
+        Key::Down => current.map_or(0, |i| (i + 1).min(rows.len().saturating_sub(1))),
+        Key::Up => current.unwrap_or(0).saturating_sub(1),
+        _ => current.unwrap_or(0),
     };
-    if let Some(index) = matches.get(at.unwrap_or_default()) {
-        let id = live(s).app.sessions[*index].remote_id.clone();
-        live_mut(s).commands.sessions_selected = id;
-        live_mut(s).commands.sessions_search.focused = true;
-        tx.scroll_center_in_instant(
-            "provider-sessions-scroll",
-            format!("provider-session-{index}"),
-        );
+    if let Some(target) = rows.get(at) {
+        if ev.key == Key::Enter {
+            choose(s, target, tx);
+        } else {
+            live_mut(s).commands.sessions.as_mut().unwrap().cursor = Some(target.clone());
+            tx.scroll_key_center_at(
+                "scoped-sidebar-scroll",
+                (at as f32 + 0.5) * crate::live::SESSION_ROW_HEIGHT,
+            );
+        }
     }
     true
 }

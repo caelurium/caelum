@@ -1,0 +1,103 @@
+use super::*;
+
+pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.key == Key::Escape && tx.key_repeat() {
+        return true;
+    }
+    if lifecycle::on_key(s, ev, tx) {
+        return true;
+    }
+    if context::is_open(s) {
+        return context::key(s, ev);
+    }
+    if let Some(l) = s.live.as_mut().filter(|l| l.attach_menu.is_some()) {
+        if ev.key == Key::Escape {
+            l.attach_menu = None;
+            return true;
+        }
+        return false;
+    }
+    if s.live.as_ref().is_some_and(|l| l.session_menu.is_some()) {
+        if ev.key == Key::Escape {
+            live::close_session_menu(s);
+            return true;
+        }
+        return false;
+    }
+    if s.live.as_ref().is_some_and(|l| l.models.is_open()) {
+        return models::key(s, ev, tx);
+    }
+    if s.live.is_some() && live::live(s).panels.modal().is_some() {
+        return runner::on_key(s, ev, tx) || panels::on_key(s, ev, tx);
+    }
+    if s.live.is_some() && tx.focus_within("rename-title") {
+        return commands::rename::key(s, ev, tx);
+    }
+    if s.live.is_some() && commands::sessions::key(s, ev, tx) {
+        return true;
+    }
+    if let Some(l) = &s.live
+        && l.panels.route_id().is_some()
+    {
+        if ev.key == Key::Escape {
+            if l.panels.overlay() == Some(panels::Screen::Stats) && l.commands.stats_projects_open {
+                let c = &mut live::live_mut(s).commands;
+                c.stats_projects_open = false;
+                c.stats_search.focused = false;
+                tx.focus_when_shown("stats-project-trigger", true);
+                return true;
+            }
+            if !l.base_obscured() && !tx.focus_within("workspace-route") {
+                if completion::on_key(s, ev, tx) {
+                    return true;
+                }
+                if s.working() {
+                    s.stop();
+                    return true;
+                }
+            }
+            panels::back(s, tx);
+            return true;
+        }
+        if l.base_obscured() || tx.focus_within("workspace-route") {
+            return runner::on_key(s, ev, tx) || panels::route_key(s, ev, tx);
+        }
+    }
+    if s.live.is_some()
+        && ev.key == Key::Escape
+        && ["review-composer", "review-line-editor", "thread-reply-form"]
+            .iter()
+            .any(|k| tx.focus_within(k))
+        && panels::close_review_editor(s, tx)
+    {
+        return true;
+    }
+    if s.live.is_some()
+        && (overview::on_key(s, ev, tx)
+            || questions::on_key(s, ev, tx)
+            || split::on_key(s, ev, tx)
+            || live::sidebar_key(s, ev, tx)
+            || completion::on_key(s, ev, tx)
+            || panels::on_key(s, ev, tx)
+            || commands::side_key(s, ev, tx))
+    {
+        return true;
+    } else if shell::is_sidebar_toggle(ev) || ev.is_command('\\') {
+        s.sidebar.toggle();
+    } else if ev.is_command('i') && ev.mods.alt {
+        s.inspector.toggle();
+    } else if ev.is_command('n') && ev.mods.shift && s.live.is_some() {
+        panels::open_launcher(s);
+    } else if ev.is_command('n') {
+        s.new_session();
+    } else if ev.is_command('o') && s.live.is_some() {
+        live::open_project(s, tx);
+    } else if ev.is_command('l') {
+        s.focus();
+    } else if ev.key == Key::Escape && s.working() {
+        s.stop();
+    } else {
+        return false;
+    }
+    true
+}

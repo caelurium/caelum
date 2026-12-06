@@ -122,8 +122,8 @@ impl Task {
             Self::Search { .. } => "search".into(),
             Self::Git { .. } => "git".into(),
             Self::Diff { path, .. } => format!("diff:{path}"),
-            Self::CheckpointDiff { tree_oid, .. } => format!("checkpoint-diff:{tree_oid}"),
-            Self::RestoreCheckpoint { tree_oid, .. } => format!("checkpoint-restore:{tree_oid}"),
+            Self::CheckpointDiff { .. } => "checkpoint-diff".into(),
+            Self::RestoreCheckpoint { .. } => "checkpoint-restore".into(),
             Self::Worktrees { .. } => "worktrees".into(),
             Self::CreateWorktree { .. } => "worktree-create".into(),
             Self::RemoveWorktree { path, .. } => format!("worktree-remove:{path}"),
@@ -329,9 +329,16 @@ impl Task {
             Self::CheckpointDiff { project, tree_oid } => {
                 crate::checkpoints::diff_since(project, tree_oid).map(TaskReply::CheckpointDiff)
             }
-            Self::RestoreCheckpoint { project, tree_oid } => {
-                crate::checkpoints::restore(project, tree_oid).map(TaskReply::CheckpointRestored)
-            }
+            Self::RestoreCheckpoint {
+                project,
+                tree_oid,
+                expected_worktree,
+            } => crate::checkpoints::restore_reviewed(
+                project,
+                tree_oid,
+                expected_worktree.as_deref(),
+            )
+            .map(TaskReply::CheckpointRestored),
             Self::Worktrees { project, directory } => {
                 reply!(worktrees.list(project, directory), Worktrees)
             }
@@ -619,6 +626,11 @@ impl Services {
         self.invalidate_review_reads(&key);
     }
     pub(super) fn start(&mut self, task: &Task, id: u64) {
+        if matches!(task, Task::CheckpointDiff { .. }) {
+            let checkout = self.checkouts.entry(task.project().into()).or_default();
+            checkout.checkpoint_diff = None;
+            checkout.checkpoint_restored = None;
+        }
         if let Task::SetAutoMerge { project, url, .. } = task {
             self.invalidate_details(project, url);
             self.reviews

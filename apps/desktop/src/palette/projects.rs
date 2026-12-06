@@ -51,3 +51,15 @@ pub(super) fn append_entries(app: &Workspace, entries: &mut Vec<Entry>) {
         }
     }
 }
+
+pub(super) fn append_vm_login(l: &crate::live::Live, entries: &mut Vec<Entry>) {
+    if let Some(id) = crate::remote::login::target(l) {
+        entries.push(Entry::cmd(
+            "Sign in to ChatGPT on VM",
+            "Use this VM's OpenCode service without changing your local login",
+            None,
+            "vm opencode openai chatgpt device login reconnect",
+            Action::VmChatGptLogin(id),
+        ));
+    }
+}
