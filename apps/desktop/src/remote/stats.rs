@@ -131,14 +131,17 @@ pub(super) fn pinned(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> Option<E
 fn info(label: &str, value: impl Into<String>, k: &Kit) -> El {
     row()
         .w_full()
-        .gap(8.0)
-        .child(ui::caption(label, k).w(76.0))
+        .center_y()
+        .justify_between()
+        .gap(12.0)
+        .py(6.0)
+        .child(ui::caption(label, k))
         .child(
             text(value.into())
                 .font(k.ty.small_medium)
                 .color(k.c.text_base)
-                .wrap()
-                .grow(1.0)
+                .truncate()
+                .shrink()
                 .min_w(0.0),
         )
 }
@@ -214,10 +217,12 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
             },
         )
     };
-    let mut metrics = col()
-        .w_full()
-        .gap(6.0)
+    let mut metrics = ui::card(k)
+        .px(12.0)
+        .py(4.0)
+        .gap(0.0)
         .child(info("Auto-stop", ttl, k))
+        .child(ui::divider(k))
         .child(info(
             "Active thread",
             super::status::status(r, id, c).label,
@@ -226,7 +231,11 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
     let sample = r.monitor.sample(id);
     if let Some(sample) = sample {
         if let (Some(cpu), Some(ram)) = (sample.vcpu, sample.memory_gb) {
-            metrics = metrics.child(info("Capacity", format!("{cpu} vCPU · {ram} GB RAM"), k));
+            metrics = metrics.child(ui::divider(k)).child(info(
+                "Capacity",
+                format!("{cpu} vCPU · {ram} GB RAM"),
+                k,
+            ));
         }
         let (label, p) = match &sample.activity {
             Activity::Live(p) => ("Busy now", p.as_ref()),
@@ -241,7 +250,7 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                     .map_or(cpu.clone(), |ram| format!("{cpu} · {ram:.0} MB RAM"))
             },
         );
-        metrics = metrics.child(info(label, value, k));
+        metrics = metrics.child(ui::divider(k)).child(info(label, value, k));
     }
     box_ = box_.child(metrics);
     if let Monitor::Failed { owner, error } = &r.monitor
@@ -347,9 +356,7 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                     .build(k)
             }))
             .child(
-                ui::Button::new("Refresh")
-                    .icon(&ui::REFRESH)
-                    .variant(ButtonVariant::GhostMuted)
+                crate::quiet_button(&ui::REFRESH, "Refresh machine stats")
                     .on_press({
                         let owner = owner.clone();
                         move |s: &mut Workspace| {
