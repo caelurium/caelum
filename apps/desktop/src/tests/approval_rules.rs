@@ -52,7 +52,7 @@ fn approval_controls_show_matches_in_the_transcript_and_revoke_from_the_heading(
     });
     click(&mut rt, "session-approval-rules");
     assert!(rt.elements().iter().any(|e| e.text.as_deref()
-        == Some("Run `git status` in the checkout root")
+        == Some("Run git status in the checkout root")
         && e.visible[3] > 0.));
     click(&mut rt, "revoke-rule-0");
     key(&mut rt, Key::Escape, Mods::default());
