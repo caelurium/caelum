@@ -536,10 +536,10 @@ pub static CHOICE: Icon = Icon {
     view: 16.0,
     body: r#"<path d="m5 6 3-3 3 3m-6 4 3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
-pub static AGENT: Icon = Icon {
-    name: "agent",
+pub static SLIDERS: Icon = Icon {
+    name: "sliders",
     view: 16.0,
-    body: r#"<rect x="3" y="5" width="10" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 2v3M1 8v2M15 8v2M6 11h4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="6" cy="8" r=".7" fill="currentColor"/><circle cx="10" cy="8" r=".7" fill="currentColor"/>"#,
+    body: r#"<path d="M2.5 4h2m4 0h5M2.5 8h6m4 0h1M2.5 12h3m4 0h4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="6.5" cy="4" r="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="10.5" cy="8" r="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="7.5" cy="12" r="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/>"#,
 };
 pub static SUBAGENTS: Icon = Icon {
     name: "subagents",
