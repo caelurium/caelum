@@ -393,8 +393,20 @@ pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let cached = checkout.is_some_and(|c| c.stats.is_some());
     if !cached && l.app.services.busy(&task) {
         body = body
-            .child(ui::card(k).child(ui::skeleton("Loading summary", 2, k)))
-            .child(ui::card(k).child(ui::skeleton("Loading activity", 3, k)));
+            .child(ui::divider(k))
+            .child(
+                col()
+                    .w_full()
+                    .py(4.0)
+                    .child(ui::skeleton("Loading summary", 2, k)),
+            )
+            .child(ui::divider(k))
+            .child(
+                col()
+                    .w_full()
+                    .py(4.0)
+                    .child(ui::skeleton("Loading activity", 3, k)),
+            );
     } else if !cached && l.app.services.error(&task).is_none() {
         body = body.child(ui::empty(
             "No statistics yet",
