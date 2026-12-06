@@ -686,7 +686,7 @@ pub(super) fn timeline_row(
                 .padding(16.0)
                 .radius(10.0)
                 .fill(k.c.layer_01)
-                .border(1.0, k.c.warning.border)
+                .border(1.0, k.c.border_base)
                 .child(
                     col()
                         .w_full()
@@ -723,8 +723,7 @@ pub(super) fn timeline_row(
                         .px(12.0)
                         .py(10.0)
                         .radius(6.0)
-                        .fill(k.c.bg_base)
-                        .border(1.0, k.c.border_base)
+                        .fill(ui::tonal_fill(k))
                         .child(
                             text(prompt.description.clone())
                                 .key(format!("approval-description-text-{}", prompt.attempt))

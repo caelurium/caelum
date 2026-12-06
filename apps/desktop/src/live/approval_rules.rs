@@ -61,7 +61,12 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                 .w_full()
                 .center_y()
                 .gap(6.0)
-                .child(ui::caption(rule.to_string(), k).wrap().grow(1.0).min_w(0.0))
+                .child(
+                    ui::caption(rule.to_string().replace('`', ""), k)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
                 .child(
                     Button::new("Remove")
                         .variant(ButtonVariant::GhostMuted)
@@ -74,22 +79,23 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
         );
     }
     let key = owner.clone();
-    list.child(
-        Button::new("Clear rules")
-            .variant(ButtonVariant::GhostMuted)
-            .on_press(move |s: &mut Workspace| {
-                let l = live_mut(s);
-                l.app.revoke_approval_rules(&key, None);
-            })
-            .build(k)
-            .key("clear-approval-rules"),
-    )
-    .h_full()
-    .min_h(0.0)
-    .scroll(ScrollSpec {
-        stick_bottom: false,
-    })
-    .scroll_bar(k)
+    list.child(ui::divider(k))
+        .child(
+            Button::new("Clear rules")
+                .variant(ButtonVariant::Neutral)
+                .on_press(move |s: &mut Workspace| {
+                    let l = live_mut(s);
+                    l.app.revoke_approval_rules(&key, None);
+                })
+                .build(k)
+                .key("clear-approval-rules"),
+        )
+        .h_full()
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .scroll_bar(k)
 }
 
 pub(crate) fn actions(l: &Live, prompt: &ApprovalPrompt, k: &Kit) -> El {
@@ -98,7 +104,10 @@ pub(crate) fn actions(l: &Live, prompt: &ApprovalPrompt, k: &Kit) -> El {
     let allow = prompt.clone();
     let grant = prompt.clone();
     let deny = prompt.clone();
-    let detail = prompt.repeatable.as_ref().map(ToString::to_string);
+    let detail = prompt
+        .repeatable
+        .as_ref()
+        .map(|r| r.to_string().replace('`', ""));
     col()
         .w_full()
         .gap(6.0)
