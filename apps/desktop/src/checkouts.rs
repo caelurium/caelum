@@ -332,16 +332,16 @@ pub(crate) fn section(
             .build(k)
             .key(key("manager-new-worktree"))
     });
-    let mut body = col().w_full().gap(8.0).child(
-        row()
-            .w_full()
-            .px(12.0)
-            .py(10.0)
-            .gap(10.0)
-            .center_y()
-            .radius(8.0)
-            .fill(k.c.layer_01)
-            .flex_wrap()
+    let mut body = col()
+        .w_full()
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .py(6.0)
+                .gap(10.0)
+                .center_y()
+                .flex_wrap()
             .child(
                 k.interactive(
                     row()
@@ -394,7 +394,8 @@ pub(crate) fn section(
                 .key(key("prune-worktrees")),
             )
             .children(add),
-    );
+    )
+    .child(ui::divider(k));
     if editing_form {
         body = body.child(ui::card(k).child(crate::worktree::view(s, k, layers)));
     }
@@ -529,15 +530,6 @@ pub(crate) fn section(
             },
         );
     }
-    let rows = if count > 0 {
-        rows.px(12.0)
-            .py(4.0)
-            .radius(10.0)
-            .fill(k.c.layer_01)
-            .border(1.0, k.c.border_base)
-    } else {
-        rows
-    };
     let mut content = col().w_full().gap(12.0);
     if let Some(report) = report {
         content = content.children(lifecycle::report_view(report, k));

@@ -168,6 +168,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
         .key("checkpoints-panel")
         .w_full()
         .max_w(860.0)
+        .self_center()
         .h_full()
         .min_h(0.0)
         .gap(8.0)
