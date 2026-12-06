@@ -319,37 +319,40 @@ fn worktrees(s: &Workspace, k: &Kit) -> El {
                         .self_center(),
                 ),
         )
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    Button::new("Use default location")
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press(|s: &mut Workspace| {
-                            let l = live_mut(s);
-                            l.panels.directory.clear();
-                            l.app.preferences.worktree_directory.clear();
-                        })
-                        .build(k),
-                )
-                .child(rune::el().grow(1.0))
-                .child(
-                    Button::new("Save directory")
-                        .variant(ButtonVariant::Contrast)
-                        .disabled(
-                            live(s).panels.directory.text
-                                == live(s).app.preferences.worktree_directory,
-                        )
-                        .on_press(|s: &mut Workspace| {
-                            let l = live_mut(s);
-                            l.app.preferences.worktree_directory = l.panels.directory.text.clone();
-                        })
-                        .build(k),
-                ),
-        )
+        .children({
+            let dirty =
+                live(s).panels.directory.text != live(s).app.preferences.worktree_directory;
+            let custom = !live(s).app.preferences.worktree_directory.is_empty()
+                || !live(s).panels.directory.text.is_empty();
+            (dirty || custom).then(|| {
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(8.0)
+                    .center_y()
+                    .children(custom.then(|| {
+                        Button::new("Use default location")
+                            .variant(ButtonVariant::Neutral)
+                            .on_press(|s: &mut Workspace| {
+                                let l = live_mut(s);
+                                l.panels.directory.clear();
+                                l.app.preferences.worktree_directory.clear();
+                            })
+                            .build(k)
+                    }))
+                    .child(rune::el().grow(1.0))
+                    .children(dirty.then(|| {
+                        Button::new("Save directory")
+                            .variant(ButtonVariant::Contrast)
+                            .on_press(|s: &mut Workspace| {
+                                let l = live_mut(s);
+                                l.app.preferences.worktree_directory =
+                                    l.panels.directory.text.clone();
+                            })
+                            .build(k)
+                    }))
+            })
+        })
         .child(ui::divider(k))
         .child(setting_row(
             "Stale threshold",
@@ -415,42 +418,52 @@ fn notifications(s: &Workspace, k: &Kit) -> El {
             k,
         ))
         .child(ui::divider(k));
-    let mut volume = row().gap(6.0).center_y();
-    for (name, delta) in [("−", -10i16), ("+", 10)] {
-        volume = volume.child(
-            Button::new(name)
-                .variant(ButtonVariant::Neutral)
-                .disabled(if delta < 0 {
-                    p.sound_volume == 0
-                } else {
-                    p.sound_volume == 100
-                })
-                .on_press(move |s: &mut Workspace| {
-                    let p = &mut live_mut(s).app.preferences;
-                    p.sound_volume = (p.sound_volume as i16 + delta).clamp(0, 100) as u8;
-                })
-                .build(k)
-                .label(if delta < 0 {
-                    "Decrease volume"
-                } else {
-                    "Increase volume"
-                }),
-        );
-    }
-    volume = volume.child(
-        Button::new("Test sound")
-            .variant(ButtonVariant::GhostMuted)
-            .disabled(p.sound_volume == 0)
-            .on_press(|s: &mut Workspace| live_mut(s).app.test_sound())
-            .build(k),
+    const VOLUME_STOPS: [(u8, &str); 5] = [
+        (0, "Mute"),
+        (25, "25%"),
+        (50, "50%"),
+        (75, "75%"),
+        (100, "100%"),
+    ];
+    let stops: Vec<ui::slider::Stop> = VOLUME_STOPS
+        .iter()
+        .map(|(v, label)| ui::slider::Stop {
+            key: format!("notification-volume-{v}"),
+            label,
+            description: None,
+        })
+        .collect();
+    let position = ui::slider::Position::Explicit(((p.sound_volume as usize + 12) / 25).min(4));
+    let volume_slider = ui::slider::stepped_slider(
+        "Volume",
+        &format!("{}%", p.sound_volume),
+        "notification-volume-slider",
+        &stops,
+        position,
+        |s, idx| {
+            if let Some(&(value, _)) = idx.and_then(|i| VOLUME_STOPS.get(i)) {
+                live_mut(s).app.preferences.sound_volume = value;
+            }
+        },
+        k,
     );
     body = body
-        .child(setting_row(
-            "Volume",
-            &format!("{}%", p.sound_volume),
-            volume,
-            k,
-        ))
+        .child(
+            col()
+                .w_full()
+                .py(12.0)
+                .gap(10.0)
+                .child(volume_slider)
+                .child(
+                    row().w_full().justify_end().child(
+                        Button::new("Test sound")
+                            .variant(ButtonVariant::Neutral)
+                            .disabled(p.sound_volume == 0)
+                            .on_press(|s: &mut Workspace| live_mut(s).app.test_sound())
+                            .build(k),
+                    ),
+                ),
+        )
         .child(ui::divider(k));
     for (name, shell) in [
         ("Background shell completions", true),
