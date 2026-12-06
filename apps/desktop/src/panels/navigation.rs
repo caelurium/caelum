@@ -315,7 +315,7 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>, rule: run
     let Some(route) = l.panels.route().filter(|_| !l.panels.stale_page(l)) else {
         return col();
     };
-    let Some((title, _, body)) = super::overlays::body(s, k, &route.content, layers) else {
+    let Some((title, body)) = super::overlays::body(s, k, &route.content, layers) else {
         return col();
     };
     let id = route.id;
