@@ -437,13 +437,17 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
                 .gap(7.0)
                 .center_y()
                 .radius(6.0)
-                .fill(k.c.bg_base)
+                .fill(if search.focused {
+                    k.c.bg_base
+                } else {
+                    ui::tonal_fill(k)
+                })
                 .border(
                     1.0,
                     if search.focused {
                         k.c.border_focus
                     } else {
-                        k.c.border_muted
+                        rune::Color::TRANSPARENT
                     },
                 )
                 .child(
