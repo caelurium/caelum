@@ -165,7 +165,8 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
     let mut settings = col()
         .w_full()
         .gap(12.0)
-        .child(repository(source, standalone, existing, k));
+        .child(repository(source, standalone, existing, k))
+        .child(ui::divider(k));
     if existing {
         settings = settings.child(machines(s, k, source, handoff));
     } else {
@@ -305,11 +306,7 @@ fn repository(source: &Source, standalone: bool, existing: bool, k: &Kit) -> El 
                 .child(ui::caption(&environment, k).truncate().help(help)),
         )
         .children(standalone.then(|| super::create::change_button(k)));
-    ui::card(k)
-        .key("vm-repository")
-        .px(10.0)
-        .py(8.0)
-        .child(summary)
+    col().key("vm-repository").w_full().py(2.0).child(summary)
 }
 
 fn has_machines(s: &Workspace, source: &Source) -> bool {
@@ -384,7 +381,7 @@ fn machines(s: &Workspace, k: &Kit, source: &Source, handoff: bool) -> El {
         };
         list = list.child(
             k.interactive(
-                ui::card(k).px(10.0).py(8.0).child(
+                col().w_full().px(8.0).py(8.0).radius(8.0).child(
                     row()
                         .w_full()
                         .min_h(32.0)
