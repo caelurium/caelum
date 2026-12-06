@@ -216,13 +216,20 @@ pub fn popup<S: 'static>(
         .focus_group()
         .modal(true, close)
         .focus_return(anchor);
-    layers.push(rune_kit::popover::anchored(
-        k,
-        rune_kit::popover::raised(k, content, POPUP_RADIUS),
-        anchor,
-        placement,
-        POPUP_OFFSET,
-    ));
+    layers.push(
+        rune_kit::popover::anchored(
+            k,
+            rune_kit::popover::raised(k, content, POPUP_RADIUS),
+            anchor,
+            placement,
+            POPUP_OFFSET,
+        )
+        .transition(rune::Transition::offset(0.0, 4.0).combined(rune::Transition::opacity()))
+        .transition_motion(
+            rune::Curve::tween(0.13, rune::Easing::EASE_OUT),
+            rune::Curve::tween(0.09, rune::Easing::EASE_IN),
+        ),
+    );
 }
 
 pub fn choice(title: &str, detail: &str, selected: bool, k: &Kit) -> El {
