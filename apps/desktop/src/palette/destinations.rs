@@ -132,7 +132,10 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
             .child(
                 row()
                     .w_full()
-                    .gap(6.0)
+                    .gap(4.0)
+                    .pr(6.0)
+                    .radius(6.0)
+                    .fill(focus_fill(active == Some(&Choice::Local(&project.path)), k))
                     .center_y()
                     .child(
                         ui::choice(
@@ -142,7 +145,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
                             k,
                         )
                         .disabled(!l.app.checkout_available(&project.path))
-                        .fill(focus_fill(active == Some(&Choice::Local(&project.path)), k))
+                        .fill(rune::Color::TRANSPARENT)
                         .on_press(move |s: &mut Workspace| launch(s, &path))
                         .h(50.0)
                         .grow(1.0)
