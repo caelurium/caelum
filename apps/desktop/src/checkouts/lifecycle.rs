@@ -289,16 +289,16 @@ pub(crate) fn preview_view(s: &Workspace, project: &str, k: &Kit) -> Option<El> 
         .filter(|preview| preview.project == project)?;
     let idle = live(s).app.worktree_idle_days();
     let count = preview.targets.len();
-    let mut rows = col().w_full().gap(5.0);
-    for worktree in &preview.targets {
+    let mut rows = col().w_full().gap(6.0);
+    for (index, worktree) in preview.targets.iter().enumerate() {
+        if index > 0 {
+            rows = rows.child(ui::divider(k));
+        }
         rows = rows.child(
             col()
                 .w_full()
                 .gap(1.0)
-                .px(8.0)
-                .py(5.0)
-                .radius(6.0)
-                .fill(ui::tonal_fill(k))
+                .py(2.0)
                 .child(
                     text(&worktree.path)
                         .font(k.ty.mono)
@@ -332,22 +332,29 @@ pub(crate) fn preview_view(s: &Workspace, project: &str, k: &Kit) -> Option<El> 
         }
     }
     Some(
-        ui::card(k)
-            .gap(8.0)
+        col()
+            .w_full()
+            .py(4.0)
+            .gap(10.0)
             .child(
-                text(format!(
-                    "Prune {count} worktree{}?",
-                    if count == 1 { "" } else { "s" }
-                ))
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-            )
-            .child(
-                ui::caption(
-                    "Captured from the current eligibility snapshot. All branches and commits are kept; only these checkout directories are removed. Eligibility is checked again before deletion.",
-                    k,
-                )
-                .wrap(),
+                col()
+                    .w_full()
+                    .gap(2.0)
+                    .child(
+                        text(format!(
+                            "Prune {count} worktree{}?",
+                            if count == 1 { "" } else { "s" }
+                        ))
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base),
+                    )
+                    .child(
+                        ui::caption(
+                            "All branches and commits are kept; only these checkout directories are removed.",
+                            k,
+                        )
+                        .wrap(),
+                    ),
             )
             .child(rows)
             .children((!preview.skipped.is_empty()).then(|| {
@@ -384,7 +391,8 @@ pub(crate) fn preview_view(s: &Workspace, project: &str, k: &Kit) -> Option<El> 
                         .build(k)
                         .key("prune-preview-confirm"),
                     ),
-            ),
+            )
+            .child(ui::divider(k)),
     )
 }
 
@@ -423,7 +431,9 @@ pub(crate) fn report_view(report: &WorktreePruneReport, k: &Kit) -> Option<El> {
         "Worktree cleanup complete"
     };
     Some(
-        ui::card(k)
+        col()
+            .w_full()
+            .py(4.0)
             .gap(7.0)
             .key("worktree-cleanup-report")
             .child(
@@ -450,6 +460,7 @@ pub(crate) fn report_view(report: &WorktreePruneReport, k: &Kit) -> Option<El> {
                     .gap(3.0)
                     .child(ui::caption("Skipped", k))
                     .child(skipped)
-            })),
+            }))
+            .child(ui::divider(k)),
     )
 }
