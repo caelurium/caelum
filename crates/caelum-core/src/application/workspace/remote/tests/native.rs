@@ -455,10 +455,11 @@ fn vm_routing_refuses_opencode_operations_even_with_a_codex_session_key() {
             },
             "draft".into(),
             Options::default(),
+            Vec::new(),
         ),
         Command::Commands(key.scope.clone()),
         Command::Shells(key.clone()),
-        Command::Enqueue(key.clone(), "queued".into(), "text".into()),
+        Command::Enqueue(key.clone(), "queued".into(), "text".into(), Vec::new()),
         Command::Generate(key, "side question".into()),
         Command::Task(Task::Usage {
             project: project.clone(),

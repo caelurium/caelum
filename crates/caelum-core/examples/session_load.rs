@@ -165,6 +165,7 @@ fn read_kind(command: &Command) -> Option<&'static str> {
         Command::ListArchived(_) => "archived",
         Command::Choices(_) => "choices",
         Command::Commands(_) => "commands",
+        Command::Skills(_) => "skills",
         Command::Shells(_) => "shells",
         Command::Inbox(_) => "inbox",
         Command::Open(_) => "open",

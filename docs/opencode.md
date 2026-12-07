@@ -88,6 +88,8 @@ OpenCode's managed v2 server always uses Basic authentication: when `OPENCODE_SE
 
 ## Protocol behavior
 
+Type `$` in the Home or session composer to choose an OpenCode skill for the active checkout. Tab or Enter completes the skill ID. You can also type the exact ID yourself, for example `$review check this diff`. Caelum sends matching IDs as native skill attachments and keeps the text as written, including in queued prompts.
+
 - Sending while a turn is running queues the prompt with `delivery: "queue"`. The queue panel reconciles inbox snapshots and enqueue/deliver/cancel events by message ID, restores native pending inputs on reconnect, and supports cancellation and idempotent retry. Messages with pending model/effort/agent overrides are held in the desktop until the current turn completes, so the running turn keeps its settings; subsequent messages retain their order behind those inputs. Desktop-held queues (including Codex) survive navigation while Caelum is open. Stop and failed sends pause desktop-held inputs until Resume queue.
 
 - Chat displays image attachments, Markdown images, and image tool results with expandable previews. Project images use scoped, bounded native reads; `media:` references use the authenticated provider connection. Internal system messages and reminder envelopes are filtered at the presentation boundary, including copy and recall.

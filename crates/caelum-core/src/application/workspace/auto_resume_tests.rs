@@ -48,6 +48,7 @@ fn poll_dispatches_at_deadline_and_rejects_stale_attempts() {
     let index = workspace.new_session(scope);
     workspace.sessions[index].remote_id = Some("sess-1".into());
     workspace.sessions[index].queue.push(QueuedPrompt {
+        skills: Vec::new(),
         provider_command: false,
         text: "Continue refactoring".into(),
         options: Default::default(),
@@ -85,6 +86,7 @@ fn manual_cancel_and_retry_invalidate_pending_attempts_and_caps_retries() {
     let index = workspace.new_session(scope);
     workspace.sessions[index].remote_id = Some("sess-2".into());
     workspace.sessions[index].queue.push(QueuedPrompt {
+        skills: Vec::new(),
         provider_command: false,
         text: "Check offline queue".into(),
         options: Default::default(),
@@ -120,6 +122,7 @@ fn snapshot_persists_waiting_auto_resume_state() {
     };
     let index = workspace.new_session(scope);
     workspace.sessions[index].queue.push(QueuedPrompt {
+        skills: Vec::new(),
         provider_command: false,
         text: "Resume after restart".into(),
         options: Default::default(),

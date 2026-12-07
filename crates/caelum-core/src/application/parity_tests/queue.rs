@@ -1,11 +1,43 @@
 use super::*;
 
 #[test]
+fn skill_ids_are_resolved_from_the_draft_and_retained_for_inbox_retry() {
+    let mut app = workspace();
+    let scope = app.sessions[0].scope.clone();
+    let catalog = ["review", "review notes", "internal"].map(|id| crate::opencode::Skill {
+        id: id.into(),
+        name: id.into(),
+        description: String::new(),
+    });
+    app.skills.insert(scope.clone(), Ok(catalog.into()));
+    app.sessions[0].attachments.push(Attachment::new(
+        "notes".into(),
+        "$internal".into(),
+        None,
+        false,
+    ));
+    app.sessions[0].conversation.set_working(true);
+    let draft = "$review café $review $HOME $20 $Internal $review notes";
+    assert!(app.send(0, draft.into()));
+    let (request, Command::Enqueue(_, id, text, skills)) = app.commands().pop().unwrap() else {
+        panic!("expected a queued prompt");
+    };
+    assert_eq!(split_context(&text).0, draft);
+    assert_eq!(skills, ["review", "review notes"]);
+    app.skills.clear();
+    app.apply(Event::Completed(request, Err("offline".into())));
+    app.retry_queued(0, &id);
+    assert!(
+        matches!(app.commands().pop().unwrap().1, Command::Enqueue(_, retry_id, _, retry_skills) if retry_id == id && retry_skills == skills)
+    );
+}
+
+#[test]
 fn delayed_enqueue_error_cannot_replace_an_in_flight_removal() {
     let mut app = workspace();
     app.sessions[0].conversation.set_working(true);
     assert!(app.send(0, "Queued prompt".into()));
-    let (enqueue, Command::Enqueue(_, id, _)) = app.commands().pop().unwrap() else {
+    let (enqueue, Command::Enqueue(_, id, ..)) = app.commands().pop().unwrap() else {
         panic!("expected enqueue");
     };
     app.apply(opencode(
@@ -41,7 +73,7 @@ fn provider_inbox_retries_keep_identity_and_late_snapshots_cannot_resurrect_deli
     let (snapshot, _) = app.commands().pop().unwrap();
     assert!(app.send(0, "Queued café".into()));
     let (admission, command) = app.commands().pop().unwrap();
-    let Command::Enqueue(_, id, text) = command else {
+    let Command::Enqueue(_, id, text, ..) = command else {
         panic!("provider queue")
     };
     assert_eq!(text, "Queued café");
@@ -51,7 +83,7 @@ fn provider_inbox_retries_keep_identity_and_late_snapshots_cannot_resurrect_deli
     app.apply(Event::Completed(admission, Err("lost response".into())));
     app.retry_queued(0, &id);
     let (retry, command) = app.commands().pop().unwrap();
-    assert!(matches!(command,Command::Enqueue(_,ref same,_) if same == &id));
+    assert!(matches!(command,Command::Enqueue(_,ref same,..) if same == &id));
     app.apply(opencode(
         "session.inbox.delivered",
         json!({"sessionID":"session-0","inboxID":id}),
@@ -111,7 +143,7 @@ fn local_prompts_wait_for_provider_inbox_reconciliation() {
     let (remove, _) = app.commands().pop().unwrap();
     app.apply(Event::Completed(remove, Ok(Reply::Done)));
     assert!(
-        matches!(app.commands().pop().unwrap().1, Command::Send(_, ref text, _) if text == "After the remote queue")
+        matches!(app.commands().pop().unwrap().1, Command::Send(_, ref text, ..) if text == "After the remote queue")
     );
 }
 
@@ -133,7 +165,7 @@ fn failed_local_queue_retries_its_original_options_before_later_prompts() {
     app.resume_queue(1);
     let (_, command) = app.commands().pop().unwrap();
     assert!(
-        matches!(command,Command::Send(_,ref text,ref options) if text == "First" && options.model.as_deref() == Some("queued-model"))
+        matches!(command,Command::Send(_,ref text,ref options, ..) if text == "First" && options.model.as_deref() == Some("queued-model"))
     );
     assert_eq!(
         app.sessions[1].options.model.as_deref(),

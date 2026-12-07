@@ -317,6 +317,7 @@ fn queued_work_and_checkout_commands_block_pruning_and_new_turns() {
     app.managed_worktrees.insert("/linked".into());
     let index = app.new_session(scope("/linked"));
     app.sessions[index].queue.push(QueuedPrompt {
+        skills: Vec::new(),
         text: "next".into(),
         options: Default::default(),
         provider_command: false,

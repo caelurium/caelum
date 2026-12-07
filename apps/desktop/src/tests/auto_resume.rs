@@ -11,6 +11,7 @@ fn inline_queue_displays_auto_resume_countdown_and_handles_cancel_and_retry() {
         session.remote_id = Some("sess-1".into());
         session.queue_paused = true;
         session.queue.push(QueuedPrompt {
+            skills: Vec::new(),
             provider_command: false,
             text: "Continue after quota resets".into(),
             options: Default::default(),

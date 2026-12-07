@@ -200,6 +200,9 @@ impl Workspace {
                     Pending::Commands(scope) => {
                         self.notices.insert(scope, error);
                     }
+                    Pending::Skills(scope) => {
+                        self.skills.insert(scope, Err(error));
+                    }
                     Pending::Shells(index, _) => self.sessions[index].error = Some(error),
                     Pending::Archive(index) => self.complete_archive(index, request, Err(error)),
                     Pending::DeleteSession(index) => {
@@ -399,6 +402,9 @@ impl Workspace {
             (Pending::Save, Reply::Done) => self.store_saved(request, Ok(())),
             (Pending::Commands(scope), Reply::Commands(commands)) => {
                 self.provider_commands.insert(scope, commands);
+            }
+            (Pending::Skills(scope), Reply::Skills(skills)) => {
+                self.skills.insert(scope, Ok(skills));
             }
             (Pending::Shells(index, revision), Reply::Shells(shells)) => {
                 let session = &mut self.sessions[index];

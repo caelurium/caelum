@@ -148,6 +148,7 @@ impl Attachment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionKind {
     Command,
+    Skill,
     File,
     PullRequest,
 }
@@ -173,10 +174,22 @@ impl Completion {
         let kind = match word.as_bytes().first()? {
             b'/' if start == 0 && !word.starts_with("//") => CompletionKind::Command,
             b'@' => CompletionKind::File,
+            b'$' => CompletionKind::Skill,
             b'#' => CompletionKind::PullRequest,
             _ => return None,
         };
         let query = word.get(1..)?;
+        if kind == CompletionKind::Skill {
+            let end = text[caret..]
+                .find(char::is_whitespace)
+                .map_or(text.len(), |n| caret + n);
+            return Some(Self {
+                kind,
+                start,
+                end,
+                query: query.into(),
+            });
+        }
         if query.contains(['@', '#', '`', '"']) {
             return None;
         }
@@ -206,6 +219,8 @@ impl Completion {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedPrompt {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub provider_command: bool,
     pub text: String,

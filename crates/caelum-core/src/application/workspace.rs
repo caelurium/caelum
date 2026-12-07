@@ -23,6 +23,7 @@ mod review;
 mod scratch;
 mod sessions;
 mod side_question;
+mod skills;
 mod subagents;
 mod submission;
 mod tasks;
@@ -311,6 +312,7 @@ enum Pending {
     Save,
     Task(Task),
     Commands(Scope),
+    Skills(Scope),
     Shells(usize, u64),
     ListArchived(Scope),
     Archive(usize),
@@ -363,6 +365,7 @@ pub struct Workspace {
     pub selected: Option<usize>,
     pub active_project: Option<String>,
     pub choices: HashMap<Scope, ProviderChoices>,
+    pub skills: HashMap<Scope, Result<Vec<crate::opencode::Skill>, String>>,
     pub notices: HashMap<Scope, String>,
     dirty_checkouts: std::collections::HashSet<String>,
     refresh_after: HashMap<String, Task>,

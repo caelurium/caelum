@@ -1,4 +1,4 @@
-//! Caret-aware native command/file/PR completion. Requests and captured context are core-owned.
+//! Caret-aware command, skill, file and PR completion.
 mod commands;
 mod owner;
 use crate::{
@@ -15,6 +15,7 @@ use rune_kit::{Kit, Placement, ScrollBar, popover};
 pub struct Menu {
     pub active: usize,
     phase: Phase,
+    skill_scope: Option<caelum_core::application::Scope>,
 }
 
 #[derive(Default)]
@@ -59,6 +60,24 @@ impl Capture {
 
 pub fn sync(l: &mut crate::live::Live) {
     sync_templates(l);
+    let skill_scope = EditorOwner::current(l).and_then(|owner| {
+        let editor = owner.editor(l)?;
+        (editor.focused
+            && editor.text.contains('$')
+            && !editor.text.trim_start().starts_with('/')
+            && editor
+                .text
+                .split_whitespace()
+                .any(|word| word.starts_with('$')))
+        .then(|| owner.skill_scope(l))
+        .flatten()
+    });
+    if skill_scope != l.completion.skill_scope {
+        if let Some(scope) = &skill_scope {
+            l.app.load_skills(scope.clone());
+        }
+        l.completion.skill_scope = skill_scope;
+    }
     if let Phase::Applying { request, capture } = &l.completion.phase {
         if !l.app.mention_pending(*request) {
             l.completion.phase = Phase::Available;
@@ -114,8 +133,13 @@ pub fn token(s: &Workspace) -> Option<Completion> {
     if matches!(&l.completion.phase, Phase::Dismissed(capture) if capture.matches(l)) {
         return None;
     }
-    Completion::at(&editor.text, editor.anchor, editor.focus)
-        .filter(|t| owner.index().is_some() || t.kind == CompletionKind::Command)
+    Completion::at(&editor.text, editor.anchor, editor.focus).filter(|t| match t.kind {
+        CompletionKind::Skill => {
+            !editor.text.trim_start().starts_with('/') && owner.skill_scope(l).is_some()
+        }
+        CompletionKind::Command => owner.index().is_some() || owner.target(l).is_some(),
+        _ => owner.index().is_some(),
+    })
 }
 
 fn choices(s: &Workspace, token: &Completion) -> Vec<Choice> {
@@ -127,13 +151,41 @@ fn choices(s: &Workspace, token: &Completion) -> Vec<Choice> {
     if token.kind == CompletionKind::Command {
         return commands::choices(l, &owner, &query);
     }
+    if token.kind == CompletionKind::Skill {
+        let Some(scope) = owner.skill_scope(l) else {
+            return Vec::new();
+        };
+        let mut items: Vec<_> = l
+            .app
+            .skills
+            .get(&scope)
+            .and_then(|r| r.as_ref().ok())
+            .into_iter()
+            .flatten()
+            .filter(|s| {
+                s.id.to_lowercase().contains(&query) || s.name.to_lowercase().contains(&query)
+            })
+            .map(|s| Choice {
+                title: format!("${}", s.id),
+                detail: s.description.clone(),
+                value: s.id.clone(),
+                project: scope.project.clone(),
+                args: String::new(),
+                badge: None,
+            })
+            .collect();
+        items.sort_by(|a, b| {
+            (a.value != token.query, &a.value).cmp(&(b.value != token.query, &b.value))
+        });
+        return items;
+    }
     let Some(index) = l.app.selected else {
         return Vec::new();
     };
     let session = &l.app.sessions[index];
     let project = session.scope.project.clone();
     match token.kind {
-        CompletionKind::Command => unreachable!(),
+        CompletionKind::Command | CompletionKind::Skill => unreachable!(),
         CompletionKind::File => l
             .app
             .services
@@ -243,15 +295,19 @@ fn choose(s: &mut Workspace, choice: Choice, token: Completion, execute: bool, t
     {
         return;
     }
-    if token.kind == CompletionKind::Command {
+    if matches!(token.kind, CompletionKind::Command | CompletionKind::Skill) {
         let l = live_mut(s);
-        let (text, caret) = token.replace(
-            &owner.editor(l).unwrap().text,
-            &format!("/{}", choice.value),
-        );
+        if token.kind == CompletionKind::Skill
+            && owner
+                .skill_scope(l)
+                .is_none_or(|s| s.project != choice.project)
+        {
+            return;
+        }
+        let (text, caret) = token.replace(&owner.editor(l).unwrap().text, &choice.title);
         owner.replace(l, text, caret);
         dismiss(s);
-        if execute {
+        if execute && token.kind == CompletionKind::Command {
             if let EditorOwner::Boat { thread, .. } = owner {
                 crate::remote::send_draft(s, tx, &thread);
             } else {
@@ -348,7 +404,7 @@ pub fn on_key(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
                     choose(s, choice.clone(), token, event.key == Key::Enter, tx);
                     return true;
                 }
-                return token.kind != CompletionKind::Command;
+                return !matches!(token.kind, CompletionKind::Command | CompletionKind::Skill);
             }
             _ => {}
         }
@@ -426,6 +482,7 @@ fn panel(s: &Workspace, k: &Kit) -> El {
     let selected = live(s).completion.active.min(count.saturating_sub(1));
     let (heading, hint) = match token.kind {
         CompletionKind::Command => ("Slash commands", "↑↓ Navigate · Tab Complete · ↵ Run"),
+        CompletionKind::Skill => ("OpenCode skills", "↑↓ Navigate · Tab / ↵ Complete"),
         CompletionKind::File => ("Attach file", "↑↓ Navigate · Tab / ↵ Attach"),
         CompletionKind::PullRequest => ("Attach pull request", "↑↓ Navigate · Tab / ↵ Attach"),
     };
@@ -445,7 +502,12 @@ fn panel(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     let owner = EditorOwner::current(l).unwrap();
     let session = owner.index().map(|i| &l.app.sessions[i]);
+    let skill_scope = (token.kind == CompletionKind::Skill)
+        .then(|| owner.skill_scope(l))
+        .flatten();
+    let skill_catalog = skill_scope.as_ref().and_then(|s| l.app.skills.get(s));
     let busy = session.is_some_and(|s| s.attaching > 0)
+        || skill_scope.is_some() && skill_catalog.is_none()
         || token.kind == CompletionKind::File
             && l.app.services.busy(&Task::Completions {
                 project: session.unwrap().scope.project.clone(),
@@ -462,15 +524,18 @@ fn panel(s: &Workspace, k: &Kit) -> El {
     {
         content = content.child(ui::caption("Loading prompt templates…", k).px(8.0));
     }
-    if let Some(error) = session
-        .and_then(|s| {
-            s.error.as_ref().or_else(|| {
-                l.app
-                    .services
-                    .checkouts
-                    .get(&s.scope.project)?
-                    .error
-                    .as_ref()
+    if let Some(error) = skill_catalog
+        .and_then(|r| r.as_ref().err())
+        .or_else(|| {
+            session.and_then(|s| {
+                s.error.as_ref().or_else(|| {
+                    l.app
+                        .services
+                        .checkouts
+                        .get(&s.scope.project)?
+                        .error
+                        .as_ref()
+                })
             })
         })
         .or_else(|| match &l.app.templates {
@@ -487,6 +552,7 @@ fn panel(s: &Workspace, k: &Kit) -> El {
     if items.is_empty() && !busy {
         let empty_title = match token.kind {
             CompletionKind::Command => "No matching commands",
+            CompletionKind::Skill => "No matching skills",
             CompletionKind::File => "No matching files",
             CompletionKind::PullRequest => "No matching pull requests",
         };
@@ -571,7 +637,7 @@ fn command_args(command: caelum_core::application::commands::LocalCommand) -> &'
 
 fn completion_row(item: &Choice, kind: CompletionKind, selected: bool, k: &Kit) -> El {
     let leading = match kind {
-        CompletionKind::Command => None,
+        CompletionKind::Command | CompletionKind::Skill => None,
         CompletionKind::File => Some(&ui::FILE),
         CompletionKind::PullRequest => Some(&ui::BRANCH),
     };
@@ -635,7 +701,7 @@ fn completion_row(item: &Choice, kind: CompletionKind, selected: bool, k: &Kit) 
                         .then(|| ui::caption(parent, k).truncate().grow(1.0).min_w(0.0)),
                 )
         }
-        CompletionKind::PullRequest => row()
+        CompletionKind::PullRequest | CompletionKind::Skill => row()
             .grow(1.0)
             .min_w(0.0)
             .gap(8.0)
