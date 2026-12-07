@@ -105,7 +105,6 @@ pub fn removal(app: &Application, project: &str, path: &str) -> Option<Task> {
                         | caelum_protocol::WorktreeLifecycleFlag::Running
                         | caelum_protocol::WorktreeLifecycleFlag::Queued
                         | caelum_protocol::WorktreeLifecycleFlag::Runner
-                        | caelum_protocol::WorktreeLifecycleFlag::Ignored
                         | caelum_protocol::WorktreeLifecycleFlag::Locked
                 )
             })
