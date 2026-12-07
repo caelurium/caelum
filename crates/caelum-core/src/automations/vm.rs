@@ -1,0 +1,281 @@
+//! Fresh automation-owned Boat VMs and provider-native headless transports.
+//!
+//! Each run provisions a uniquely named, short-lived VM, pins a published
+//! commit, executes once without interactive approvals, captures a bounded
+//! diff and provider log, and deletes the VM on every exit path. Local files are
+//! never used as the execution checkout.
+
+mod antigravity;
+pub(super) mod artifact;
+mod codex;
+mod install;
+mod opencode;
+mod provision;
+
+#[cfg(test)]
+mod tests;
+
+use super::executor::Outcome;
+use super::{AutomationProvider, Policy};
+use std::{path::Path, time::Duration};
+
+const RUN_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const MAX_PROMPT_BYTES: usize = 256 * 1024;
+const MAX_DETAIL_BYTES: usize = 64 * 1024;
+
+pub(super) fn quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+struct Turn {
+    message: String,
+    session_id: String,
+}
+
+struct Failure {
+    message: String,
+    session_id: Option<String>,
+    root: Option<String>,
+    summary: Option<artifact::Summary>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn execute(
+    project: &Path,
+    run_id: &str,
+    prompt: &str,
+    policy: Policy,
+    base_oid: Option<&str>,
+    repository: Option<&str>,
+    pull_request: Option<u64>,
+    provider: AutomationProvider,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Outcome {
+    if prompt.trim().is_empty() {
+        return failed("Automation prompt cannot be empty.");
+    }
+    if prompt.len() > MAX_PROMPT_BYTES {
+        return failed(format!(
+            "Automation prompt must be at most {MAX_PROMPT_BYTES} bytes."
+        ));
+    }
+    if prompt.contains('\0') {
+        return failed("Automation prompt cannot contain NUL bytes.");
+    }
+    let artifact = match artifact::Artifact::begin(run_id) {
+        Ok(artifact) => artifact,
+        Err(error) => {
+            return failed(format!(
+                "Could not prepare a durable local run artifact: {error}"
+            ))
+        }
+    };
+
+    let result = run(
+        project,
+        prompt,
+        policy,
+        base_oid,
+        repository,
+        pull_request,
+        provider,
+        model,
+        effort,
+        &artifact,
+    );
+    let (status, message, session_id, root, summary) = match &result {
+        Ok((turn, summary)) => (
+            "succeeded",
+            turn.message.trim().to_owned(),
+            Some(turn.session_id.as_str()),
+            None,
+            Some(summary),
+        ),
+        Err(failure) => (
+            "failed",
+            failure.message.clone(),
+            failure.session_id.as_deref(),
+            failure.root.as_deref(),
+            failure.summary.as_ref(),
+        ),
+    };
+    let saved = artifact::write_session(
+        &artifact,
+        &artifact::Session {
+            run_id,
+            provider,
+            prompt,
+            status,
+            message: &message,
+            session_id,
+            root,
+            summary,
+        },
+    );
+
+    match result {
+        Ok((turn, summary)) => {
+            let mut detail = bounded(turn.message.trim(), MAX_DETAIL_BYTES);
+            if detail.is_empty() {
+                detail.push_str("The automation provider completed without a response.");
+            }
+            detail.push_str(&format!(
+                "\n\nFresh VM · {} · {}\nArtifact: {}\nProvider session: {} (deleted with the VM)",
+                provider.as_str(),
+                summary.detail,
+                artifact.directory.display(),
+                turn.session_id,
+            ));
+            if let Err(error) = saved {
+                detail.push_str(&format!(
+                    "\n\nThe local session artifact was not saved: {error}"
+                ));
+            }
+            Outcome {
+                result: Ok(detail),
+                checkout: None,
+                session_id: Some(turn.session_id),
+            }
+        }
+        Err(failure) => {
+            let mut detail = format!(
+                "Fresh VM automation failed. Saved local artifact: {}",
+                artifact.directory.display()
+            );
+            if let Some(summary) = &failure.summary {
+                detail.push_str(&format!("\n{}", summary.detail));
+            }
+            detail.push_str("\n\n");
+            detail.push_str(failure.message.trim());
+            if let Err(error) = saved {
+                detail.push_str(&format!(
+                    "\n\nThe local session artifact was not saved: {error}"
+                ));
+            }
+            Outcome {
+                result: Err(detail),
+                checkout: None,
+                session_id: failure.session_id,
+            }
+        }
+    }
+}
+
+fn failed(message: impl Into<String>) -> Outcome {
+    Outcome {
+        result: Err(message.into()),
+        checkout: None,
+        session_id: None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run(
+    project: &Path,
+    prompt: &str,
+    policy: Policy,
+    base_oid: Option<&str>,
+    repository: Option<&str>,
+    pull_request: Option<u64>,
+    provider: AutomationProvider,
+    model: Option<&str>,
+    effort: Option<&str>,
+    artifact: &artifact::Artifact,
+) -> Result<(Turn, artifact::Summary), Failure> {
+    let mut checkout =
+        provision::Checkout::new(project, base_oid, repository, pull_request).map_err(setup)?;
+    let mut vm = provision::Vm::create(&mut checkout).map_err(setup)?;
+    let (machine, root) = vm.prepare(&checkout).map_err(setup)?;
+    vm.open(&checkout, &machine, &root, artifact.transcript().as_path())
+        .map_err(setup)?;
+    let session = vm.session().map_err(setup)?;
+    let turn = match provider {
+        AutomationProvider::Codex => {
+            codex::execute(session, &root, prompt, policy, model, effort, RUN_TIMEOUT).map(|turn| {
+                Turn {
+                    message: turn.message,
+                    session_id: turn.session_id,
+                }
+            })
+        }
+        AutomationProvider::OpenCode => {
+            opencode::execute(session, &root, prompt, policy, model, effort, RUN_TIMEOUT).map(
+                |turn| Turn {
+                    message: turn.message,
+                    session_id: turn.session_id,
+                },
+            )
+        }
+        AutomationProvider::Antigravity => {
+            antigravity::execute(session, &root, prompt, policy, model, effort, RUN_TIMEOUT).map(
+                |turn| Turn {
+                    message: turn.message,
+                    session_id: turn.session_id,
+                },
+            )
+        }
+    };
+    let captured = artifact::capture(session, &root, &checkout.pin, artifact, policy);
+    let outcome = match (turn, captured) {
+        (Ok(turn), Ok(summary)) => Ok((turn, summary)),
+        (Err(message), Ok(summary)) => Err(Failure {
+            message,
+            session_id: None,
+            root: Some(root.clone()),
+            summary: Some(summary),
+        }),
+        (Ok(turn), Err(error)) => Err(Failure {
+            message: format!(
+                "The provider completed but its local artifact could not be saved: {error}"
+            ),
+            session_id: Some(turn.session_id),
+            root: Some(root.clone()),
+            summary: None,
+        }),
+        (Err(message), Err(error)) => Err(Failure {
+            message: format!("{message}\n\nThe local artifact could not be saved: {error}"),
+            session_id: None,
+            root: Some(root.clone()),
+            summary: None,
+        }),
+    };
+    match (outcome, vm.cleanup()) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(failure), Ok(())) => Err(failure),
+        (Ok((turn, summary)), Err(error)) => Err(Failure {
+            message: format!(
+                "The provider completed successfully, but the fresh VM was not cleaned up: {error}. The run is not considered complete."
+            ),
+            session_id: Some(turn.session_id),
+            root: Some(root.clone()),
+            summary: Some(summary),
+        }),
+        (Err(mut failure), Err(error)) => {
+            failure.message.push_str(&format!(
+                "\n\nThe fresh VM was also not cleaned up: {error}."
+            ));
+            Err(failure)
+        }
+    }
+}
+
+fn setup(message: impl Into<String>) -> Failure {
+    Failure {
+        message: message.into(),
+        session_id: None,
+        root: None,
+        summary: None,
+    }
+}
+
+fn bounded(value: &str, limit: usize) -> String {
+    if value.len() <= limit {
+        return value.to_owned();
+    }
+    let mut end = limit.saturating_sub('…'.len_utf8()).min(value.len());
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &value[..end])
+}

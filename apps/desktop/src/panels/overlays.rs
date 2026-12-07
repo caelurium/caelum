@@ -47,6 +47,7 @@ standard_overlays!(
     Context,
     ApprovalRules,
     RestoreCheckpoint,
+    Automations,
     VmSetup,
     Fork,
     Runner,
@@ -56,6 +57,7 @@ standard_overlays!(
     Subagents,
     Timeline,
     Worktrees,
+    Automations,
 );
 
 pub(crate) struct Removal {
@@ -306,6 +308,7 @@ pub(super) fn body<'a>(
             },
             crate::remote::removal(s, k),
         ),
+        Screen::Automations => ("Automations", crate::automations::view(s, k, menus)),
         Screen::Worktrees => ("Worktrees", crate::overview::worktrees::scoped(s, k, menus)),
         Screen::Shells => ("Background commands", crate::shells::panel(s, k)),
         Screen::Subagents => ("Subagents", crate::subagents::panel(s, k)),
@@ -413,7 +416,10 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         let available = shell.map_or(height, |r| (r[3] - 170.0).max(220.0));
         (width, frame.h(height.min(available)))
     };
-    let width = if matches!(screen, Screen::RestoreCheckpoint | Screen::Palette) {
+    let width = if matches!(
+        screen,
+        Screen::Automations | Screen::RestoreCheckpoint | Screen::Palette
+    ) {
         shell.map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
     } else {
         width
@@ -446,6 +452,7 @@ fn fixed_dialog_size(s: &Workspace, screen: Screen) -> (f32, f32) {
                 276.0
             },
         ),
+        Screen::Automations => (760.0, crate::automations::height(s)),
         Screen::Fork => (580.0, 420.0),
         _ => (660.0, 420.0),
     }

@@ -184,6 +184,14 @@ fn transcript_diagram_can_show_source_copy_either_form_and_zoom() {
         1,
         "appending prose must not hide a settled diagram"
     );
+    advance(&mut rt, 0.5);
+    let card = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.role == "figure" && e.label.as_deref() == Some("Mermaid"))
+        .and_then(|e| e.key)
+        .unwrap();
+    reveal(&mut rt, &card);
     press(&mut rt, "Copy diagram source");
     assert_eq!(
         clipboard.text().as_deref().map(String::as_str),

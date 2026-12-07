@@ -1,5 +1,6 @@
 mod activity;
 mod app;
+mod automations;
 mod checkouts;
 mod code_view;
 mod commands;

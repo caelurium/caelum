@@ -25,7 +25,9 @@ pub use menus::delete_confirmation;
 pub use menus::new_general_session;
 pub use menus::overlays;
 pub(crate) use reading::Bookmark;
-pub use runtime::setup;
+#[cfg(test)]
+pub use runtime::presented_focus;
+pub use runtime::{frame_drawn, setup};
 pub(crate) use sidebar::SESSION_ROW_HEIGHT;
 pub use sidebar::on_key as sidebar_key;
 pub(crate) use sidebar::select as select_session;
@@ -62,6 +64,7 @@ pub struct Live {
     pub runner: crate::runner::State,
     pub split: crate::split::SplitLayout,
     pub subagents: crate::subagents::State,
+    pub automations: crate::automations::State,
     pub window_width: Cell<f32>,
     pub commands: crate::commands::State,
     pub models: crate::models::Picker,
@@ -128,6 +131,7 @@ impl Live {
             runner: Default::default(),
             split: Default::default(),
             subagents: Default::default(),
+            automations: Default::default(),
             window_width: Cell::new(1280.0),
             commands: Default::default(),
             models: Default::default(),
@@ -464,6 +468,7 @@ impl Live {
             .feed
             .poll(&mut self.app, &self.panels, tx, !self.fixture);
         changed |= crate::overview::sync(self, tx);
+        changed |= crate::automations::sync(self);
         changed |= crate::panels::poll_task_rail(self, tx);
         if self.panels.overlay() == Some(crate::panels::Screen::Shells)
             && let Some(panel) = &mut self.shell_panel
@@ -765,38 +770,4 @@ pub fn open_project(s: &mut Workspace, tx: &mut Tx) {
             Err(error) => live_mut(s).app.error = Some(error.to_string()),
         },
     );
-}
-
-/// Rune's Tx exposes focus only during key handlers. Read the presented focus after
-/// navigation (including Tab, pointer and accessibility moves), never from a timer.
-pub fn presented_focus(rt: &rune::Runtime<Workspace>) -> Option<Option<String>> {
-    let l = rt.state.live.as_ref()?;
-
-    let observation = (rt.stats.commits, rt.has_focus());
-    if l.focus_observation.replace(Some(observation)) == Some(observation) {
-        return None;
-    }
-    let focused = rt.presented_focus_key();
-    (l.focus_key.as_deref() != focused).then(|| focused.map(str::to_owned))
-}
-
-pub fn frame_drawn(rt: &rune::Runtime<Workspace>) {
-    crate::latency::drawn(rt);
-    crate::updates::drawn(rt);
-    if let Some(live) = &rt.state.live
-        && !live.fixture
-        && !live.evaluation
-        && live.provider_probe.get() == ProviderProbe::Frame
-        && let Some(handle) = &rt.state.handle
-    {
-        live.provider_probe.set(ProviderProbe::Pending);
-        handle.update(|_, _| {});
-    }
-    if let Some(focused) = presented_focus(rt)
-        && let Some(handle) = &rt.state.handle
-    {
-        handle.update(move |s, _| {
-            live_mut(s).focus_key = focused;
-        });
-    }
 }

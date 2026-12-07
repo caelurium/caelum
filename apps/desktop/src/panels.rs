@@ -77,6 +77,7 @@ pub enum Screen {
     Runner,
     Review,
     Remote,
+    Automations,
     VmSetup,
     RemoveVm,
     VmStats,
@@ -174,7 +175,7 @@ pub struct Panels {
     change_hash: u64,
     change_positions: std::collections::HashMap<Target, crate::code_view::Position>,
     selection: Option<Selection>,
-    preview_page: usize,
+    pub(crate) preview_page: usize,
     pub rename_worktree: Option<crate::worktree::RenameForm>,
     pub(crate) worktree_form: Option<Box<crate::worktree::Form>>,
     pub(crate) directory: TextEdit,
@@ -638,7 +639,9 @@ pub fn show(s: &mut Workspace, screen: Screen) {
     let live = live_mut(s);
     match screen {
         Screen::Files | Screen::Changes => live.panels.inspector = screen,
-        Screen::Fork | Screen::Timeline => live.panels.set_overlay(Some(screen)),
+        Screen::Automations | Screen::Fork | Screen::Timeline => {
+            live.panels.set_overlay(Some(screen))
+        }
         _ => live.panels.screen = screen,
     }
     let Some(project) = live.app.active_project.clone() else {

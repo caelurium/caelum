@@ -1,5 +1,6 @@
 //! Native workspace protocol. Agent/provider processes and project operations live on the VM.
 //! The desktop owns editors, its workspace snapshot, and Boat lifecycle credentials.
+mod automation;
 mod binding;
 mod client;
 mod commands;
@@ -8,6 +9,9 @@ mod runner;
 mod ssh;
 mod workspace;
 
+pub(crate) use automation::delete_environment as automation_delete_environment;
+pub(crate) use automation::diagnostic as automation_diagnostic;
+pub(crate) use automation::AutomationSession;
 pub use binding::checkout_id;
 pub use binding::lane;
 pub use binding::project_key;

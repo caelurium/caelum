@@ -1,4 +1,4 @@
-use super::Live;
+use super::{Live, ProviderProbe, live_mut};
 use crate::Workspace;
 use caelum_core::application::{Runtime, Store};
 use rune::Waker;
@@ -33,6 +33,7 @@ impl Live {
         }
         self.wake = Some(wake.clone());
         self.media = crate::media::State::new(wake.clone());
+        self.automations.attach(wake.clone());
         self.runtime = Some(Runtime::new(move || wake()));
         self.app.enable_store(store.0);
     }
@@ -50,5 +51,39 @@ impl Drop for Live {
             self.updates.abort_restart();
             eprintln!("{error}");
         }
+    }
+}
+
+/// Rune's Tx exposes focus only during key handlers. Read the presented focus after
+/// navigation (including Tab, pointer and accessibility moves), never from a timer.
+pub fn presented_focus(rt: &rune::Runtime<Workspace>) -> Option<Option<String>> {
+    let l = rt.state.live.as_ref()?;
+
+    let observation = (rt.stats.commits, rt.has_focus());
+    if l.focus_observation.replace(Some(observation)) == Some(observation) {
+        return None;
+    }
+    let focused = rt.presented_focus_key();
+    (l.focus_key.as_deref() != focused).then(|| focused.map(str::to_owned))
+}
+
+pub fn frame_drawn(rt: &rune::Runtime<Workspace>) {
+    crate::latency::drawn(rt);
+    crate::updates::drawn(rt);
+    if let Some(live) = &rt.state.live
+        && !live.fixture
+        && !live.evaluation
+        && live.provider_probe.get() == ProviderProbe::Frame
+        && let Some(handle) = &rt.state.handle
+    {
+        live.provider_probe.set(ProviderProbe::Pending);
+        handle.update(|_, _| {});
+    }
+    if let Some(focused) = presented_focus(rt)
+        && let Some(handle) = &rt.state.handle
+    {
+        handle.update(move |s, _| {
+            live_mut(s).focus_key = focused;
+        });
     }
 }

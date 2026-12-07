@@ -34,6 +34,13 @@ interactions = {
     "composer-focus": ("", [{"t": 0.25, "key": "live-draft-0"}]),
     "check-details": ("merge-ready", [{"t": 0.25, "key": "review-checks-toggle"}]),
     "worktree-base": ("worktree-create", [{"t": 0.25, "key": "worktree-base-trigger"}]),
+    "automations-create": ("automations", [{"t": 0.25, "key": "automation-new"}]),
+    "automations-edit": ("automations", [{"t": 0.25, "key": "automation-edit-nightly-audit"}]),
+    "automations-trigger": ("automations-editor", [{"t": 0.25, "key": "automation-trigger-trigger"}]),
+    "automations-target": ("automations-editor", [
+        {"t": 0.1, "type": "scroll", "key": "automations-scroll", "dy": -260, "dur": 0.2},
+        {"t": 0.4, "key": "automation-target-trigger"},
+    ]),
     "user-copy": ("messages", [{"t": 0.25, "type": "move", "key": "copy-user-0-opencode-formatted"}]),
     "merge-method": ("checks", [{"t": 0.25, "key": "merge-method-trigger"}]),
     "auto-merge-enabling": ("merge-blocked", [{"t": 0.25, "key": "set-auto-merge"}]),
@@ -113,6 +120,7 @@ scenes += ("subagent-running", "subagent-completed", "subagent-failed", "subagen
 scenes += ("session-feed", "session-feed-current", "session-feed-empty", "session-feed-many", "session-feed-colours", "session-review-feedback")
 scenes += ("conversation-overview",)
 scenes += ("sidebar-worktrees", "sidebar-worktrees-many", "sidebar-worktrees-projects", "sidebar-worktrees-vercel", "worktrees-empty")
+scenes += ("automations", "automations-empty", "automations-editor", "automations-gate", "automations-attention", "automations-artifact")
 scenes += ("vercel-worktrees", "vercel-worktrees-empty")
 scenes += ("vercel-timeline",)
 scenes += ("patch-short", "patch-long", "patch-multi", "vercel-patch-short", "vercel-patch-long", "vercel-patch-multi")
@@ -148,6 +156,14 @@ class Expect(NamedTuple):
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 EXPECTATIONS = {
+    "automations": Expect((
+        ("button", "New automation"),
+        ("button", "Run Nightly dependency audit now"),
+    )),
+    "automations-attention": Expect((
+        ("button", "Show all automations"),
+        ("button", "Nightly VM audit"),
+    )),
     "diagram-inspector": Expect((("region", "Mermaid diagram"), ("img", "Mermaid diagram"))),
     "mermaid": Expect(MERMAID),
     "mermaid-architecture": Expect(MERMAID),
@@ -164,7 +180,7 @@ class NotReady(ValueError):
 
 
 def expectation(command):
-    if "--scene" not in command:
+    if "--scene" not in command or "--script" in command:
         return None
     return EXPECTATIONS.get(command[command.index("--scene") + 1])
 
