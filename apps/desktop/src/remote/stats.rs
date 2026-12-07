@@ -217,10 +217,10 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
             },
         )
     };
-    let mut metrics = ui::card(k)
-        .px(12.0)
-        .py(4.0)
+    let mut metrics = col()
+        .w_full()
         .gap(0.0)
+        .child(ui::divider(k))
         .child(info("Auto-stop", ttl, k))
         .child(ui::divider(k))
         .child(info(
@@ -252,7 +252,7 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
         );
         metrics = metrics.child(ui::divider(k)).child(info(label, value, k));
     }
-    box_ = box_.child(metrics);
+    box_ = box_.child(metrics.child(ui::divider(k)));
     if let Monitor::Failed { owner, error } = &r.monitor
         && owner == id
     {
