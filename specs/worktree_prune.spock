@@ -1,0 +1,268 @@
+// Formal specification of Caelum's WorktreePruneGuard & worktree lifecycle
+// (crates/caelum-core/src/application/workspace/worktree_lifecycle.rs).
+//
+// Models concurrent reducer turns, prune reservations with monotonic generation tokens,
+// background worker busy checks, completion/error release, and lifecycle refresh coalescing.
+
+type Path;
+
+const MAX_GEN: Int;
+const CHECK_RESERVED_ON_TURN: Bool;
+const CHECK_BUSY_ON_WORKER: Bool;
+const RELEASE_GUARD_ON_ERR: Bool;
+
+type Gen = 0..=MAX_GEN;
+
+struct Reservation {
+    token: Gen,
+    paths: Set<Path>,
+    busy: Set<Path>,
+}
+
+struct PruneJob {
+    token: Gen,
+    targets: Set<Path>,
+    removed: Set<Path>,
+}
+
+struct State {
+    generation: Gen,
+    active_turn: Map<Path, Bool>,
+    removed_on_disk: Set<Path>,
+    reservation: Option<Reservation>,
+    prune_job: Option<PruneJob>,
+    lifecycle_gen: Option<Gen>,
+    refresh_pending: Bool,
+}
+
+fn is_reserved(res: Option<Reservation>, p: Path) -> Bool {
+    match res {
+        Some(r) => p in r.paths,
+        None => false,
+    }
+}
+
+fn is_busy_in_guard(res: Option<Reservation>, p: Path) -> Bool {
+    match res {
+        Some(r) => p in r.busy,
+        None => false,
+    }
+}
+
+impl State {
+    action init() -> State {
+        State {
+            generation: 0,
+            active_turn: { p -> false for p: Path },
+            removed_on_disk: {},
+            reservation: None,
+            prune_job: None,
+            lifecycle_gen: None,
+            refresh_pending: false,
+        }
+    }
+
+    // Reducer starts a turn on worktree `p` (blocked by worktree_prune_blocker).
+    action start_turn(self, p: Path) -> State {
+        require !(p in self.removed_on_disk);
+        require !self.active_turn[p];
+        require !CHECK_RESERVED_ON_TURN || !is_reserved(self.reservation, p);
+        Self {
+            ..self,
+            active_turn: self.active_turn.update(p, true),
+        }
+    }
+
+    // Active turn finishes on worktree `p`.
+    action finish_turn(self, p: Path) -> State {
+        require self.active_turn[p];
+        Self {
+            ..self,
+            active_turn: self.active_turn.update(p, false),
+        }
+    }
+
+    // Workspace::start_prune() reserves target paths and snapshots busy paths.
+    action start_prune(self, targets: Set<Path>) -> State {
+        require self.prune_job == None;
+        require targets.len() > 0;
+        require targets & self.removed_on_disk == {};
+        require self.generation < MAX_GEN;
+        let gen = self.generation + 1;
+        let busy = { p for p in targets if self.active_turn[p] };
+        Self {
+            ..self,
+            generation: gen,
+            refresh_pending: false,
+            reservation: Some(Reservation { token: gen, paths: targets, busy }),
+            prune_job: Some(PruneJob { token: gen, targets, removed: {} }),
+        }
+    }
+
+    // Background worker checks guard.busy(p) immediately before removing `p`.
+    action worker_remove_path(self, p: Path) -> State {
+        require let Some(job) = self.prune_job;
+        require p in job.targets;
+        require !(p in job.removed);
+        require !CHECK_BUSY_ON_WORKER || !is_busy_in_guard(self.reservation, p);
+        Self {
+            ..self,
+            removed_on_disk: self.removed_on_disk | {p},
+            prune_job: Some(PruneJob { ..job, removed: job.removed | {p} }),
+        }
+    }
+
+    // Workspace::note_worktree_completion(Ok(WorktreePruned)) releases guard and queues refresh.
+    action complete_prune_ok(self) -> State {
+        require let Some(job) = self.prune_job;
+        let next_res = match self.reservation {
+            Some(r) => if r.token == job.token { None } else { Some(r) },
+            None => None,
+        };
+        Self {
+            ..self,
+            reservation: next_res,
+            prune_job: None,
+            refresh_pending: true,
+        }
+    }
+
+    // Workspace::note_worktree_completion(Err(_)) releases guard without setting refresh_pending.
+    action complete_prune_err(self) -> State {
+        require let Some(job) = self.prune_job;
+        let next_res = if RELEASE_GUARD_ON_ERR {
+            match self.reservation {
+                Some(r) => if r.token == job.token { None } else { Some(r) },
+                None => None,
+            }
+        } else {
+            self.reservation
+        };
+        Self {
+            ..self,
+            reservation: next_res,
+            prune_job: None,
+        }
+    }
+
+    // Workspace::refresh_worktree_lifecycle() coalesces when a lifecycle read or prune is busy.
+    action refresh_lifecycle(self) -> State {
+        require self.generation < MAX_GEN;
+        let gen = self.generation + 1;
+        if self.lifecycle_gen != None || self.prune_job != None {
+            Self {
+                ..self,
+                generation: gen,
+                refresh_pending: true,
+            }
+        } else {
+            Self {
+                ..self,
+                generation: gen,
+                refresh_pending: false,
+                lifecycle_gen: Some(gen),
+            }
+        }
+    }
+
+    // Lifecycle read completes; if refresh_pending was set, finish_worktree_completion starts a new one.
+    action complete_lifecycle(self) -> State {
+        require self.lifecycle_gen != None;
+        if self.refresh_pending && self.prune_job == None && self.generation < MAX_GEN {
+            let gen = self.generation + 1;
+            Self {
+                ..self,
+                generation: gen,
+                refresh_pending: false,
+                lifecycle_gen: Some(gen),
+            }
+        } else {
+            Self {
+                ..self,
+                lifecycle_gen: None,
+            }
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any p: Path {
+                any {
+                    self.start_turn(p),
+                    self.finish_turn(p),
+                    self.worker_remove_path(p),
+                }
+            },
+            any targets in ({ p for p: Path }).subsets() {
+                self.start_prune(targets)
+            },
+            self.complete_prune_ok(),
+            self.complete_prune_err(),
+            self.refresh_lifecycle(),
+            self.complete_lifecycle(),
+        }
+    }
+
+    // --- Safety invariants ---
+
+    // 1. A worktree with an active turn is never removed on disk.
+    fn never_prune_active_worktree(self) -> Bool {
+        all p: Path {
+            !(p in self.removed_on_disk && self.active_turn[p])
+        }
+    }
+
+    // 2. No reservation leaks once the prune job finishes.
+    fn no_leaked_reservation(self) -> Bool {
+        self.prune_job == None ==> self.reservation == None
+    }
+
+    // 3. Every in-flight prune job holds a matching reservation token.
+    fn prune_holds_matching_reservation(self) -> Bool {
+        match self.prune_job {
+            Some(job) => match self.reservation {
+                Some(r) => r.token == job.token && job.targets <= r.paths,
+                None => false,
+            },
+            None => true,
+        }
+    }
+}
+
+model small {
+    type Path = {w1, w2};
+    const MAX_GEN = 3;
+    const CHECK_RESERVED_ON_TURN = true;
+    const CHECK_BUSY_ON_WORKER = true;
+    const RELEASE_GUARD_ON_ERR = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::never_prune_active_worktree,
+        State::no_leaked_reservation,
+        State::prune_holds_matching_reservation,
+    ];
+    symmetry = [Path];
+    deadlock = false;
+}
+
+// Negative control 1: starting a turn without checking worktree_prune_blocker races with prune.
+model bug_unblocked_turn {
+    ..small;
+    const CHECK_RESERVED_ON_TURN = false;
+    expect = invariant(State::never_prune_active_worktree);
+}
+
+// Negative control 2: worker removing without checking guard.busy(p) prunes an active worktree.
+model bug_worker_ignores_busy {
+    ..small;
+    const CHECK_BUSY_ON_WORKER = false;
+    expect = invariant(State::never_prune_active_worktree);
+}
+
+// Negative control 3: forgetting to release guard on error leaks the reservation.
+model bug_leaked_guard {
+    ..small;
+    const RELEASE_GUARD_ON_ERR = false;
+    expect = invariant(State::no_leaked_reservation);
+}

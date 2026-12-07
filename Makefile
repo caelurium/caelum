@@ -5,7 +5,9 @@ PACKAGES := --workspace
 HOST := $(shell uname -s)
 TEST_SESSION := $(if $(filter Linux,$(HOST)),dbus-run-session --,)
 
-.PHONY: help dev app build cli cli-run format lint structure test check previews
+SPOCK ?= spock
+
+.PHONY: help dev app build cli cli-run format lint structure test specs check previews
 help:
 	@printf '%s\n' \
 	  'Caelum native development:' \
@@ -14,6 +16,7 @@ help:
 	  '  make cli               Build the standalone CLI' \
 	  '  make cli-run PROJECT=. Open a project in the installed app' \
 	  '  make previews          Capture native reference screens' \
+	  '  make specs             Run Spock formal specs' \
 	  '  make check             Structure, format, lint and test'
 ifeq ($(HOST),Darwin)
 dev:
@@ -45,6 +48,8 @@ test:
 	python3 -m unittest discover -s scripts/profile -p 'test_*.py'
 	python3 -m unittest discover -s scripts/dev -p 'test_*.py'
 	python3 -m unittest discover -s apps/desktop/preview -p 'test_*.py'
+specs:
+	$(SPOCK) test specs/
 check: structure format lint test
 previews:
 	python3 apps/desktop/preview/capture.py $(PREVIEW_ARGS)

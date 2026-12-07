@@ -1,0 +1,256 @@
+// Formal specification of Caelum's ApprovalBroker (crates/caelum-core/src/approvals.rs).
+//
+// Models one-shot approval requests, attempt-scoped prompt resolution,
+// provider dismissal, waiter timeout/drop retirement, and broker shutdown.
+
+type Key;
+
+const MAX_ATTEMPTS: Int;
+const CHECK_ATTEMPT_ON_RETIRE: Bool;
+
+type Attempt = 0..MAX_ATTEMPTS;
+
+type Decision = | AllowOnce | Deny
+
+type Waiter =
+    | Unused
+    | Waiting(Key)
+    | Settled(Decision)
+    | TimedOut
+    | Dismissed
+
+struct State {
+    open: Bool,
+    next_attempt: 0..=MAX_ATTEMPTS,
+    pending: Map<Key, Attempt>,
+    waiters: Map<Attempt, Waiter>,
+    waiter_key: Map<Attempt, Key>,
+    live_waiters: Set<Attempt>,
+    explicitly_allowed: Set<Attempt>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            open: true,
+            next_attempt: 0,
+            pending: {},
+            waiters: { a -> Unused for a: Attempt },
+            waiter_key: {},
+            live_waiters: {},
+            explicitly_allowed: {},
+        }
+    }
+
+    // Provider submits a new approval request for `k` (fails if closed or duplicate).
+    action request(self, k: Key) -> State {
+        require self.open;
+        require !(k in self.pending.keys());
+        require self.next_attempt < MAX_ATTEMPTS;
+        let a = self.next_attempt;
+        Self {
+            ..self,
+            next_attempt: a + 1,
+            pending: self.pending.update(k, a),
+            waiters: self.waiters.update(a, Waiting(k)),
+            waiter_key: self.waiter_key.update(a, k),
+            live_waiters: self.live_waiters | {a},
+        }
+    }
+
+    // UI resolves the currently pending request for `k` with `d`.
+    action resolve(self, k: Key, d: Decision) -> State {
+        require self.open;
+        require k in self.pending.keys();
+        let a = self.pending[k];
+        let allowed = if d == AllowOnce {
+            self.explicitly_allowed | {a}
+        } else {
+            self.explicitly_allowed
+        };
+        Self {
+            ..self,
+            pending: self.pending.remove(k),
+            waiters: self.waiters.update(a, Settled(d)),
+            explicitly_allowed: allowed,
+        }
+    }
+
+    // UI resolves a specific published prompt attempt `(k, a)` with `d`.
+    // Rejects stale attempts even if `k` was reissued under a newer attempt.
+    action resolve_prompt(self, k: Key, a: Attempt, d: Decision) -> State {
+        require self.open;
+        require k in self.pending.keys();
+        require self.pending[k] == a;
+        let allowed = if d == AllowOnce {
+            self.explicitly_allowed | {a}
+        } else {
+            self.explicitly_allowed
+        };
+        Self {
+            ..self,
+            pending: self.pending.remove(k),
+            waiters: self.waiters.update(a, Settled(d)),
+            explicitly_allowed: allowed,
+        }
+    }
+
+    // Provider (or another client) settled `k`; discard without sending a second decision.
+    action dismiss(self, k: Key) -> State {
+        require self.open;
+        require k in self.pending.keys();
+        let a = self.pending[k];
+        Self {
+            ..self,
+            pending: self.pending.remove(k),
+            waiters: self.waiters.update(a, Dismissed),
+        }
+    }
+
+    // Waiter times out or is dropped, calling `ApprovalWaiter::retire()`.
+    action retire_waiter(self, a: Attempt) -> State {
+        require a in self.live_waiters;
+        let k = self.waiter_key[a];
+        let matches_pending = self.open
+            && (k in self.pending.keys())
+            && (!CHECK_ATTEMPT_ON_RETIRE || self.pending[k] == a);
+        if matches_pending {
+            let victim = self.pending[k];
+            Self {
+                ..self,
+                pending: self.pending.remove(k),
+                waiters: self.waiters.update(victim, TimedOut),
+                live_waiters: self.live_waiters - {a},
+            }
+        } else {
+            Self {
+                ..self,
+                live_waiters: self.live_waiters - {a},
+            }
+        }
+    }
+
+    // App shutdown: close broker and deny every pending request.
+    action shutdown(self) -> State {
+        require self.open;
+        let pending_attempts = { self.pending[k] for k in self.pending.keys() };
+        Self {
+            ..self,
+            open: false,
+            pending: {},
+            waiters: {
+                a -> if a in pending_attempts { Settled(Deny) } else { self.waiters[a] }
+                for a: Attempt
+            },
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any k: Key {
+                any {
+                    self.request(k),
+                    self.dismiss(k),
+                    any d: Decision { self.resolve(k, d) },
+                    any a: Attempt, d: Decision { self.resolve_prompt(k, a, d) },
+                }
+            },
+            any a: Attempt { self.retire_waiter(a) },
+            self.shutdown(),
+        }
+    }
+
+    // --- Safety invariants ---
+
+    // Every pending entry points to an issued, live waiter still waiting on that exact key.
+    fn pending_matches_waiting(self) -> Bool {
+        all k in self.pending.keys() {
+            let a = self.pending[k];
+            a < self.next_attempt
+                && a in self.live_waiters
+                && self.waiters[a] == Waiting(k)
+        }
+    }
+
+    // Every waiting waiter is still present in `pending` under its key.
+    fn waiting_is_pending(self) -> Bool {
+        all a: Attempt {
+            match self.waiters[a] {
+                Waiting(k) => self.open && (k in self.pending.keys()) && self.pending[k] == a,
+                _ => true,
+            }
+        }
+    }
+
+    // Once closed, no pending requests remain and no waiter is left waiting.
+    fn closed_has_no_pending(self) -> Bool {
+        !self.open ==> self.pending.keys().len() == 0
+    }
+
+    // AllowOnce is only ever delivered by an explicit resolve or resolve_prompt.
+    fn allow_only_explicit(self) -> Bool {
+        all a: Attempt {
+            self.waiters[a] == Settled(AllowOnce) ==> a in self.explicitly_allowed
+        }
+    }
+
+    // Only a waiter's own retirement can time it out (never a stale waiter's drop).
+    fn no_stale_waiter_interference(self) -> Bool {
+        all a: Attempt {
+            self.waiters[a] == TimedOut ==> !(a in self.live_waiters)
+        }
+    }
+
+    // --- Step properties ---
+
+    // Decisions are one-shot: once settled, timed out, or dismissed, a waiter's outcome never changes.
+    fn one_shot_outcomes(self, next: State) -> Bool {
+        all a: Attempt {
+            match self.waiters[a] {
+                Settled(d) => next.waiters[a] == Settled(d),
+                TimedOut => next.waiters[a] == TimedOut,
+                Dismissed => next.waiters[a] == Dismissed,
+                _ => true,
+            }
+        }
+    }
+
+    // Shutdown is permanent.
+    fn closed_stays_closed(self, next: State) -> Bool {
+        !self.open ==> !next.open
+    }
+
+    // Valid terminal state: broker is closed and all waiters have been dropped.
+    fn is_done(self) -> Bool {
+        !self.open && self.live_waiters.len() == 0
+    }
+}
+
+model small {
+    type Key = {k1, k2};
+    const MAX_ATTEMPTS = 3;
+    const CHECK_ATTEMPT_ON_RETIRE = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::pending_matches_waiting,
+        State::waiting_is_pending,
+        State::closed_has_no_pending,
+        State::allow_only_explicit,
+        State::no_stale_waiter_interference,
+    ];
+    step_properties = [
+        State::one_shot_outcomes,
+        State::closed_stays_closed,
+    ];
+    symmetry = [Key];
+    terminal = State::is_done;
+}
+
+// Negative control: if ApprovalWaiter::retire() forgets to check `self.attempt`,
+// dropping a resolved/dismissed waiter denies a reissued request with the same key.
+model bug_unscoped_retire {
+    ..small;
+    const CHECK_ATTEMPT_ON_RETIRE = false;
+    expect = invariant(State::no_stale_waiter_interference);
+}

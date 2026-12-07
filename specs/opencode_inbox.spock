@@ -1,0 +1,317 @@
+// Formal specification of Caelum's OpenCode Inbox reconciliation
+// (crates/caelum-core/src/application/inbox.rs).
+//
+// Models client-side optimistic Enqueue / RemoveQueued mutations, server-side
+// queue state, SSE events (enqueued / delivered / cancelled), and revision-guarded
+// inbox snapshots.
+
+type ItemId;
+
+const MAX_REV: Int;
+const CHECK_SNAPSHOT_REV: Bool;
+const CHECK_SETTLED_FILTER: Bool;
+
+type Rev = 0..=MAX_REV;
+
+type Phase =
+    | Absent
+    | Enqueuing(Rev)
+    | Queued
+    | EnqueueFailed
+    | Removing(Rev)
+    | RemoveFailed
+
+struct SnapshotReq {
+    rev: Rev,
+    server_items: Set<ItemId>,
+}
+
+struct State {
+    rev: Rev,
+    local: Map<ItemId, Phase>,
+    settled: Set<ItemId>,
+    // Server-side truth: items currently queued on OpenCode, and items ever delivered/cancelled.
+    server_queued: Set<ItemId>,
+    server_done: Set<ItemId>,
+    // In-flight snapshot read (at most one at a time, enforced by queue.rs:18-23).
+    in_flight_snapshot: Option<SnapshotReq>,
+}
+
+fn is_pending(p: Phase) -> Bool {
+    match p {
+        Enqueuing(_) => true,
+        Removing(_) => true,
+        _ => false,
+    }
+}
+
+fn is_removing(p: Phase) -> Bool {
+    match p {
+        Removing(_) => true,
+        RemoveFailed => true,
+        _ => false,
+    }
+}
+
+fn has_error(p: Phase) -> Bool {
+    match p {
+        EnqueueFailed => true,
+        RemoveFailed => true,
+        _ => false,
+    }
+}
+
+fn reconcile_item(cur: Phase, in_remote: Bool) -> Phase {
+    if in_remote {
+        if is_removing(cur) { cur } else { Queued }
+    } else if is_pending(cur) || has_error(cur) {
+        cur
+    } else {
+        Absent
+    }
+}
+
+impl State {
+    action init() -> State {
+        State {
+            rev: 0,
+            local: { id -> Absent for id: ItemId },
+            settled: {},
+            server_queued: {},
+            server_done: {},
+            in_flight_snapshot: None,
+        }
+    }
+
+    // Inbox::enqueue(id, req) — starts optimistic enqueue (inbox.rs:108-115)
+    action enqueue(self, id: ItemId) -> State {
+        require self.local[id] == Absent;
+        require !(id in self.settled);
+        require !(id in self.server_queued);
+        require !(id in self.server_done);
+        require self.rev < MAX_REV;
+        let next_rev = self.rev + 1;
+        Self {
+            ..self,
+            rev: next_rev,
+            local: self.local.update(id, Enqueuing(next_rev)),
+        }
+    }
+
+    // Server accepts enqueue and emits complete_mutation(Ok) (inbox.rs:137)
+    action complete_enqueue_ok(self, id: ItemId) -> State {
+        require let Enqueuing(_) = self.local[id];
+        require self.rev < MAX_REV;
+        Self {
+            ..self,
+            rev: self.rev + 1,
+            local: self.local.update(id, Queued),
+            server_queued: self.server_queued | {id},
+        }
+    }
+
+    // Enqueue HTTP request fails (inbox.rs:138-140)
+    action complete_enqueue_err(self, id: ItemId) -> State {
+        require let Enqueuing(_) = self.local[id];
+        require self.rev < MAX_REV;
+        Self {
+            ..self,
+            rev: self.rev + 1,
+            local: self.local.update(id, EnqueueFailed),
+        }
+    }
+
+    // User retries a failed enqueue (queue.rs:51-66, inbox.rs:117-130)
+    action retry_enqueue(self, id: ItemId) -> State {
+        require self.local[id] == EnqueueFailed;
+        require self.rev < MAX_REV;
+        let next_rev = self.rev + 1;
+        Self {
+            ..self,
+            rev: next_rev,
+            local: self.local.update(id, Enqueuing(next_rev)),
+        }
+    }
+
+    // User removes a non-pending item (queue.rs:69-89, inbox.rs:117-130)
+    action start_remove(self, id: ItemId) -> State {
+        require self.local[id] == Queued || self.local[id] == EnqueueFailed || self.local[id] == RemoveFailed;
+        require self.rev < MAX_REV;
+        let next_rev = self.rev + 1;
+        Self {
+            ..self,
+            rev: next_rev,
+            local: self.local.update(id, Removing(next_rev)),
+        }
+    }
+
+    // Remove succeeds: settles item locally and removes from server (inbox.rs:142-145)
+    action complete_remove_ok(self, id: ItemId) -> State {
+        require let Removing(_) = self.local[id];
+        require self.rev < MAX_REV;
+        Self {
+            ..self,
+            rev: self.rev + 1,
+            local: self.local.update(id, Absent),
+            settled: self.settled | {id},
+            server_queued: self.server_queued - {id},
+            server_done: self.server_done | {id},
+        }
+    }
+
+    // Remove fails (inbox.rs:141)
+    action complete_remove_err(self, id: ItemId) -> State {
+        require let Removing(_) = self.local[id];
+        require self.rev < MAX_REV;
+        Self {
+            ..self,
+            rev: self.rev + 1,
+            local: self.local.update(id, RemoveFailed),
+        }
+    }
+
+    // SSE: session.inbox.delivered / session.inbox.cancelled (inbox.rs:218-221)
+    action sse_deliver_or_cancel(self, id: ItemId) -> State {
+        require id in self.server_queued;
+        let was_present = self.local[id] != Absent;
+        require !was_present || self.rev < MAX_REV;
+        Self {
+            ..self,
+            rev: if was_present { self.rev + 1 } else { self.rev },
+            local: self.local.update(id, Absent),
+            settled: self.settled | {id},
+            server_queued: self.server_queued - {id},
+            server_done: self.server_done | {id},
+        }
+    }
+
+    // SSE: session.inbox.enqueued (late or out-of-order) (inbox.rs:200-217)
+    action sse_enqueued(self, id: ItemId) -> State {
+        require id in self.server_queued || id in self.server_done;
+        require self.rev < MAX_REV;
+        let cur = self.local[id];
+        let next_phase = if CHECK_SETTLED_FILTER && (id in self.settled) {
+            cur
+        } else if is_removing(cur) {
+            cur
+        } else {
+            Queued
+        };
+        Self {
+            ..self,
+            rev: self.rev + 1,
+            local: self.local.update(id, next_phase),
+        }
+    }
+
+    // Start Inbox snapshot read (queue.rs:14-31)
+    action start_snapshot(self) -> State {
+        require self.in_flight_snapshot == None;
+        Self {
+            ..self,
+            in_flight_snapshot: Some(SnapshotReq {
+                rev: self.rev,
+                server_items: self.server_queued,
+            }),
+        }
+    }
+
+    // Apply Inbox::snapshot() (inbox.rs:174-195)
+    action apply_snapshot(self) -> State {
+        require let Some(snap) = self.in_flight_snapshot;
+        if CHECK_SNAPSHOT_REV && snap.rev != self.rev {
+            Self { ..self, in_flight_snapshot: None }
+        } else {
+            let next_local = {
+                id -> reconcile_item(
+                    self.local[id],
+                    (id in snap.server_items) && (!CHECK_SETTLED_FILTER || !(id in self.settled)),
+                )
+                for id: ItemId
+            };
+            Self {
+                ..self,
+                local: next_local,
+                in_flight_snapshot: None,
+            }
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any id: ItemId {
+                any {
+                    self.enqueue(id),
+                    self.complete_enqueue_ok(id),
+                    self.complete_enqueue_err(id),
+                    self.retry_enqueue(id),
+                    self.start_remove(id),
+                    self.complete_remove_ok(id),
+                    self.complete_remove_err(id),
+                    self.sse_deliver_or_cancel(id),
+                    self.sse_enqueued(id),
+                }
+            },
+            self.start_snapshot(),
+            self.apply_snapshot(),
+        }
+    }
+
+    // --- Safety invariants ---
+
+    // 1. A settled item can never be resurrected into `local` by a late SSE or snapshot.
+    fn settled_never_resurrected(self) -> Bool {
+        all id: ItemId {
+            (id in self.settled) ==> self.local[id] == Absent
+        }
+    }
+
+    // 2. A local Queued item must exist on the server (unless not yet settled).
+    fn queued_exists_on_server(self) -> Bool {
+        all id: ItemId {
+            self.local[id] == Queued ==> (id in self.server_queued)
+        }
+    }
+
+    // 3. A snapshot never drops an in-flight Enqueuing or Removing mutation.
+    fn pending_not_dropped_by_snapshot(self, next: State) -> Bool {
+        all id: ItemId {
+            (is_pending(self.local[id]) && !(id in next.settled)) ==> next.local[id] != Absent
+        }
+    }
+}
+
+model small {
+    type ItemId = {m1, m2};
+    const MAX_REV = 5;
+    const CHECK_SNAPSHOT_REV = true;
+    const CHECK_SETTLED_FILTER = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::settled_never_resurrected,
+        State::queued_exists_on_server,
+    ];
+    step_properties = [
+        State::pending_not_dropped_by_snapshot,
+    ];
+    symmetry = [ItemId];
+    deadlock = false;
+}
+
+// Negative control 1: applying a stale snapshot without checking `revision == self.revision`
+// can resurrect a delivered/removed item or overwrite newer local state.
+model bug_stale_snapshot {
+    ..small;
+    const CHECK_SNAPSHOT_REV = false;
+    const CHECK_SETTLED_FILTER = false;
+    expect = invariant(State::settled_never_resurrected);
+}
+
+// Negative control 2: omitting the `settled` filter lets a late `session.inbox.enqueued` SSE
+// resurrect an already-delivered prompt.
+model bug_late_sse_resurrection {
+    ..small;
+    const CHECK_SETTLED_FILTER = false;
+    expect = invariant(State::settled_never_resurrected);
+}

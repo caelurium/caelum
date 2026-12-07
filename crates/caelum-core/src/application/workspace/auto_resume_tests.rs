@@ -142,3 +142,96 @@ fn snapshot_persists_waiting_auto_resume_state() {
         workspace.sessions[index].auto_resume
     );
 }
+
+#[test]
+fn disconnected_auto_resume_reschedules_on_retryable_refresh_failure_and_pauses_on_fatal() {
+    use crate::application::{Command, Event};
+
+    let mut workspace = Workspace::default();
+    let scope = Scope {
+        project: "/tmp/demo".into(),
+        provider: Provider::Codex,
+    };
+    let index = workspace.new_session(scope);
+    workspace.sessions[index].remote_id = Some("sess-offline".into());
+    workspace.sessions[index].disconnected = true;
+    workspace.sessions[index].queue.push(QueuedPrompt {
+        skills: Vec::new(),
+        provider_command: false,
+        text: "Continue when back online".into(),
+        options: Default::default(),
+    });
+
+    assert!(workspace.schedule_auto_resume(index, "network unreachable", 10_000));
+    let deadline = workspace.sessions[index]
+        .auto_resume
+        .waiting()
+        .unwrap()
+        .resume_at_ms;
+
+    let poll = workspace.poll_auto_resume(deadline);
+    assert_eq!(poll.resumed, 1);
+    let (resume_req, _) = workspace
+        .commands()
+        .into_iter()
+        .find(|(_, cmd)| matches!(cmd, Command::Resume(_)))
+        .expect("resume_queue triggers refresh when disconnected");
+
+    // Retryable failure during reconnect reschedules auto-resume instead of abandoning it.
+    workspace.apply(Event::Completed(
+        resume_req,
+        Err("connection refused".into()),
+    ));
+    let rescheduled = workspace.sessions[index]
+        .auto_resume
+        .waiting()
+        .expect("auto-resume rescheduled")
+        .clone();
+    assert_eq!(rescheduled.retries, 1);
+    assert!(workspace.sessions[index].queue_paused);
+    assert!(workspace.sessions[index].error.is_none());
+
+    // Fatal failure during reconnect pauses the queue and clears pending_auto_retry.
+    let poll = workspace.poll_auto_resume(rescheduled.resume_at_ms);
+    assert_eq!(poll.resumed, 1);
+    let (resume_req, _) = workspace
+        .commands()
+        .into_iter()
+        .find(|(_, cmd)| matches!(cmd, Command::Resume(_)))
+        .expect("second refresh triggered");
+    workspace.apply(Event::Completed(resume_req, Err("Invalid API key".into())));
+    assert_eq!(workspace.sessions[index].auto_resume, AutoResume::Idle);
+    assert_eq!(workspace.sessions[index].pending_auto_retry, 0);
+    assert!(workspace.sessions[index].queue_paused);
+    assert_eq!(
+        workspace.sessions[index].error.as_deref(),
+        Some("Invalid API key")
+    );
+}
+
+#[test]
+fn manual_resume_queue_clears_waiting_auto_resume_and_retry_counter() {
+    let mut workspace = Workspace::default();
+    let scope = Scope {
+        project: "/tmp/demo".into(),
+        provider: Provider::Codex,
+    };
+    let index = workspace.new_session(scope);
+    workspace.sessions[index].remote_id = Some("sess-manual".into());
+    workspace.sessions[index].pending_auto_retry = 2;
+    workspace.sessions[index].queue.push(QueuedPrompt {
+        skills: Vec::new(),
+        provider_command: false,
+        text: "Run immediately".into(),
+        options: Default::default(),
+    });
+
+    assert!(workspace.schedule_auto_resume(index, "429 rate limit", 1_000));
+    assert!(workspace.sessions[index].auto_resume.waiting().is_some());
+
+    workspace.resume_queue(index);
+    assert_eq!(workspace.sessions[index].auto_resume, AutoResume::Idle);
+    assert_eq!(workspace.sessions[index].pending_auto_retry, 0);
+    assert!(!workspace.sessions[index].queue_paused);
+    assert!(workspace.sessions[index].submitting());
+}

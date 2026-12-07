@@ -296,12 +296,13 @@ impl Workspace {
             || session.submitting()
         {
             session.auto_resume = AutoResume::Idle;
+            session.pending_auto_retry = 0;
             return false;
         }
         session.auto_resume = AutoResume::Idle;
         session.pending_auto_retry = waiting.retries.saturating_add(1);
         session.error = None;
-        self.resume_queue(index);
+        self.resume_queue_inner(index);
         true
     }
 

@@ -97,6 +97,10 @@ impl Workspace {
     }
 
     pub fn ask(&mut self, index: usize, question: String) -> bool {
+        if let Some(blocker) = self.worktree_prune_blocker(&self.sessions[index].scope.project) {
+            self.sessions[index].error = Some(blocker.into());
+            return false;
+        }
         let request = self.next_request_id();
         let session = &mut self.sessions[index];
         if !session.scope.provider_available()

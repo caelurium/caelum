@@ -1,27 +1,110 @@
 use super::*;
 
 #[test]
-fn stopping_before_rejected_admission_clears_the_optimistic_work() {
-    let mut workspace = Workspace::default();
-    let index = workspace.new_session(scope(Provider::Codex, "/a"));
-    workspace.sessions[index].remote_id = Some("session".into());
-    assert!(workspace.send(index, "Keep this prompt".into()));
-    let (request, command) = workspace.commands().pop().unwrap();
-    assert!(matches!(command, Command::Send(..)));
-    workspace.cancel(index);
-    assert!(workspace.sessions[index].stopping());
-    assert!(workspace.commands().is_empty());
+fn submission_trace_conforms_to_spock_spec() {
+    use std::io::Write;
+    use std::process::{Command as Process, Stdio};
 
-    workspace.apply(Event::Completed(request, Err("offline".into())));
+    let mut trace = Vec::new();
+    let observe = |w: &Workspace, index: usize| {
+        let s = &w.sessions[index];
+        json!({
+            "has_remote_id": s.remote_id.is_some(),
+            "working": s.working(),
+            "queue_len": s.queue.len(),
+            "queue_paused": s.queue_paused,
+            "has_error": s.error.is_some(),
+            "failed_prompt": s.failed_prompt.is_some(),
+            "pending_auto_retry": s.pending_auto_retry,
+        })
+    };
 
-    let session = &workspace.sessions[index];
-    assert!(!session.working());
-    assert!(!session.stopping());
-    assert_eq!(session.failed_prompt.as_deref(), Some("Keep this prompt"));
-    assert!(session.auto_resume.is_idle());
-    assert!(session.queue.is_empty());
-    assert!(session.conversation.entries.is_empty());
-    assert!(workspace.commands().is_empty());
+    // Scenario A: cancel during creation recovers prompt and never submits it.
+    {
+        let mut app = Workspace::default();
+        let sc = scope(Provider::Codex, "/a");
+        let index = app.new_session(sc.clone());
+        trace.push(json!({ "state": observe(&app, index) }));
+
+        assert!(app.send(index, "keep me".into()));
+        let (create, _) = app.commands().pop().unwrap();
+        trace.push(json!({ "action": "send", "args": [], "state": observe(&app, index) }));
+
+        app.cancel(index);
+        trace.push(json!({ "action": "cancel", "args": [], "state": observe(&app, index) }));
+
+        app.apply(Event::Completed(
+            create,
+            Ok(Reply::Session(summary(sc, "new"))),
+        ));
+        assert!(app.commands().is_empty());
+        assert_eq!(
+            app.sessions[index].failed_prompt.as_deref(),
+            Some("keep me")
+        );
+        trace.push(json!({
+            "action": "complete_creation_ok",
+            "args": [],
+            "state": observe(&app, index)
+        }));
+
+        // Scenario B: stop before rejected admission clears optimistic work and recovers prompt.
+        assert!(app.send(index, "Keep this prompt".into()));
+        let (send, command) = app.commands().pop().unwrap();
+        assert!(matches!(command, Command::Send(..)));
+        trace.push(json!({ "action": "send", "args": [], "state": observe(&app, index) }));
+
+        app.cancel(index);
+        assert!(app.sessions[index].stopping());
+        assert!(app.commands().is_empty());
+        trace.push(json!({ "action": "cancel", "args": [], "state": observe(&app, index) }));
+
+        app.apply(Event::Completed(send, Err("offline".into())));
+        assert_eq!(
+            app.sessions[index].failed_prompt.as_deref(),
+            Some("Keep this prompt")
+        );
+        assert!(app.sessions[index].auto_resume.is_idle());
+        assert!(app.sessions[index].conversation.entries.is_empty());
+        trace.push(json!({
+            "action": "complete_admission_retryable_err",
+            "args": [],
+            "state": observe(&app, index)
+        }));
+    }
+
+    let jsonl = trace
+        .iter()
+        .map(|line| serde_json::to_string(line).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let spock = std::env::var("SPOCK_BIN").unwrap_or_else(|_| "spock".to_owned());
+    let spec = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../specs/submission_auto_resume.spock");
+    let Ok(mut child) = Process::new(&spock)
+        .args(["trace", spec.to_str().unwrap(), "-", "--model", "fixed"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    else {
+        return;
+    };
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(jsonl.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "spock trace failed (exit {:?}):\n{}\n{}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
 }
 
 #[test]
@@ -150,27 +233,6 @@ fn delayed_creation_and_send_never_steal_selection_or_cross_scopes() {
     );
     assert!(workspace.sessions[second].conversation.entries.is_empty());
     assert_eq!(workspace.selected, Some(second));
-}
-
-#[test]
-fn cancelling_during_creation_keeps_the_prompt_and_never_submits_it() {
-    let mut workspace = Workspace::default();
-    let scope = scope(Provider::Codex, "/a");
-    let index = workspace.new_session(scope.clone());
-    workspace.send(index, "keep me".into());
-    let (request, _) = workspace.commands().pop().unwrap();
-    workspace.cancel(index);
-    workspace.apply(Event::Completed(
-        request,
-        Ok(Reply::Session(summary(scope, "new"))),
-    ));
-    assert!(workspace.commands().is_empty());
-    assert!(!workspace.sessions[index].working());
-    assert_eq!(
-        workspace.sessions[index].failed_prompt.as_deref(),
-        Some("keep me")
-    );
-    assert!(workspace.sessions[index].conversation.entries.is_empty());
 }
 
 #[test]

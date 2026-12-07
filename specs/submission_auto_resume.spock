@@ -1,0 +1,550 @@
+// Faithful model of Caelum's Session submission + queue + auto-resume state machine
+// derived directly from:
+//   - crates/caelum-core/src/application/workspace/submission.rs
+//   - crates/caelum-core/src/application/workspace/queue.rs
+//   - crates/caelum-core/src/application/workspace/auto_resume.rs
+
+const MAX_PROMPTS: Int;
+const MAX_RETRIES: Int;
+const FIX_RESUME_QUEUE: Bool;
+const FIX_FAIL_HISTORY: Bool;
+
+type Intent = | Continue | Stop
+type Origin = | Direct | Queue
+
+type SubState =
+    | SubIdle
+    | Creating { intent: Intent, origin: Origin }
+    | Admitting { intent: Intent, origin: Origin, rev_matches: Bool }
+    | Stopping
+
+type AutoResumeState =
+    | ArIdle
+    | ArWaiting(0..MAX_RETRIES)
+
+struct State {
+    has_remote_id: Bool,
+    disconnected: Bool,
+    history_loading: Bool,
+    working: Bool,
+    optimistic: Bool,
+    submission: SubState,
+    queue_len: 0..=MAX_PROMPTS,
+    queue_paused: Bool,
+    has_error: Bool,
+    failed_prompt: Bool,
+    auto_resume: AutoResumeState,
+    pending_auto_retry: 0..=MAX_RETRIES,
+    // Ghost counter: total prompts created by user, and prompts delivered or recovered.
+    sent_count: 0..=MAX_PROMPTS,
+    delivered_count: 0..=MAX_PROMPTS,
+}
+
+fn is_submitting(sub: SubState) -> Bool {
+    match sub {
+        Creating { .. } => true,
+        Admitting { .. } => true,
+        _ => false,
+    }
+}
+
+fn is_stopping(sub: SubState) -> Bool {
+    match sub {
+        Stopping => true,
+        Creating { intent: Stop, .. } => true,
+        Admitting { intent: Stop, .. } => true,
+        _ => false,
+    }
+}
+
+impl State {
+    action init() -> State {
+        State {
+            has_remote_id: false,
+            disconnected: false,
+            history_loading: false,
+            working: false,
+            optimistic: false,
+            submission: SubIdle,
+            queue_len: 0,
+            queue_paused: false,
+            has_error: false,
+            failed_prompt: false,
+            auto_resume: ArIdle,
+            pending_auto_retry: 0,
+            sent_count: 0,
+            delivered_count: 0,
+        }
+    }
+
+    // Provider process disconnects (events.rs:262-277)
+    action disconnect(self) -> State {
+        require self.has_remote_id && !self.disconnected;
+        Self { ..self, disconnected: true }
+    }
+
+    // Workspace::fail_history() (history.rs:150-169)
+    action fail_history_retryable(self) -> State {
+        require self.history_loading;
+        let retrying = FIX_FAIL_HISTORY
+            && self.pending_auto_retry > 0
+            && self.queue_len > 0
+            && !self.queue_paused;
+        if retrying {
+            if self.pending_auto_retry >= MAX_RETRIES {
+                Self {
+                    ..self,
+                    history_loading: false,
+                    pending_auto_retry: 0,
+                    auto_resume: ArIdle,
+                    queue_paused: true,
+                    has_error: true,
+                }
+            } else {
+                Self {
+                    ..self,
+                    history_loading: false,
+                    queue_paused: true,
+                    auto_resume: ArWaiting(self.pending_auto_retry),
+                    has_error: false,
+                }
+            }
+        } else {
+            Self { ..self, history_loading: false, has_error: true }
+        }
+    }
+
+    // Workspace::complete_history() + Event::Completed advance_queue() (history.rs:285-286, events.rs:68)
+    action complete_history_ok(self) -> State {
+        require self.history_loading;
+        let loaded = Self { ..self, history_loading: false, disconnected: false };
+        if !loaded.queue_paused
+            && !loaded.working
+            && !is_submitting(loaded.submission)
+            && !is_stopping(loaded.submission)
+            && loaded.queue_len > 0
+            && !loaded.has_error
+        {
+            let next_sub = if loaded.has_remote_id {
+                Admitting { intent: Continue, origin: Queue, rev_matches: true }
+            } else {
+                Creating { intent: Continue, origin: Queue }
+            };
+            Self {
+                ..loaded,
+                queue_len: loaded.queue_len - 1,
+                working: true,
+                optimistic: true,
+                submission: next_sub,
+            }
+        } else {
+            loaded
+        }
+    }
+
+    // Workspace::send() (submission.rs:129-246)
+    action send(self) -> State {
+        require self.sent_count < MAX_PROMPTS;
+        let will_queue = self.working || self.queue_len > 0;
+        if will_queue {
+            Self {
+                ..self,
+                queue_len: self.queue_len + 1,
+                sent_count: self.sent_count + 1,
+            }
+        } else {
+            // submit_prompt(..., Origin::Direct)
+            require !self.working && !is_submitting(self.submission) && !is_stopping(self.submission);
+            let next_sub = if self.has_remote_id {
+                Admitting { intent: Continue, origin: Direct, rev_matches: true }
+            } else {
+                Creating { intent: Continue, origin: Direct }
+            };
+            Self {
+                ..self,
+                working: true,
+                optimistic: true,
+                has_error: false,
+                submission: next_sub,
+                sent_count: self.sent_count + 1,
+            }
+        }
+    }
+
+    // Workspace::cancel() (submission.rs:433-462)
+    action cancel(self) -> State {
+        if !self.working || is_stopping(self.submission) {
+            Self {
+                ..self,
+                auto_resume: ArIdle,
+                pending_auto_retry: 0,
+            }
+        } else {
+            let next_sub = match self.submission {
+                Creating { origin, .. } => Creating { intent: Stop, origin },
+                Admitting { origin, rev_matches, .. } => Admitting { intent: Stop, origin, rev_matches },
+                SubIdle => if self.has_remote_id { Stopping } else { SubIdle },
+                Stopping => Stopping,
+            };
+            Self {
+                ..self,
+                auto_resume: ArIdle,
+                pending_auto_retry: 0,
+                queue_paused: true,
+                submission: next_sub,
+            }
+        }
+    }
+
+    // Workspace::complete_creation(Ok) (submission.rs:487-498)
+    action complete_creation_ok(self) -> State {
+        require let Creating { intent, origin } = self.submission;
+        match intent {
+            Continue => Self {
+                ..self,
+                has_remote_id: true,
+                submission: Admitting { intent: Continue, origin, rev_matches: true },
+            },
+            Stop => Self {
+                ..self,
+                has_remote_id: true,
+                submission: SubIdle,
+                working: false,
+                optimistic: false,
+                queue_len: if origin == Queue { self.queue_len + 1 } else { self.queue_len },
+                failed_prompt: if origin == Direct { true } else { self.failed_prompt },
+            },
+        }
+    }
+
+    // Workspace::complete_creation(Err(retryable)) (submission.rs:499-514)
+    action complete_creation_retryable_err(self) -> State {
+        require let Creating { intent, origin } = self.submission;
+        if intent == Continue {
+            // queue.insert(0, attempt.prompt); schedule_auto_resume(...)
+            let new_q = self.queue_len + 1;
+            if self.pending_auto_retry >= MAX_RETRIES {
+                Self {
+                    ..self,
+                    submission: SubIdle,
+                    queue_paused: true,
+                    working: false,
+                    optimistic: false,
+                    queue_len: new_q,
+                    pending_auto_retry: 0,
+                    auto_resume: ArIdle,
+                    has_error: true,
+                }
+            } else {
+                Self {
+                    ..self,
+                    submission: SubIdle,
+                    queue_paused: true,
+                    working: false,
+                    optimistic: false,
+                    queue_len: new_q,
+                    auto_resume: ArWaiting(self.pending_auto_retry),
+                    has_error: false,
+                }
+            }
+        } else {
+            Self {
+                ..self,
+                submission: SubIdle,
+                queue_paused: true,
+                working: false,
+                optimistic: false,
+                pending_auto_retry: 0,
+                queue_len: if origin == Queue { self.queue_len + 1 } else { self.queue_len },
+                failed_prompt: if origin == Direct { true } else { self.failed_prompt },
+                has_error: true,
+            }
+        }
+    }
+
+    // Workspace::complete_admission(Ok) (submission.rs:532-543)
+    action complete_admission_ok(self) -> State {
+        require let Admitting { intent, .. } = self.submission;
+        if intent == Stop {
+            Self {
+                ..self,
+                submission: Stopping,
+                pending_auto_retry: 0,
+                auto_resume: ArIdle,
+                delivered_count: self.delivered_count + 1,
+            }
+        } else {
+            Self {
+                ..self,
+                submission: SubIdle,
+                pending_auto_retry: 0,
+                auto_resume: ArIdle,
+                delivered_count: self.delivered_count + 1,
+            }
+        }
+    }
+
+    // Workspace::complete_admission(Err(retryable)) (submission.rs:544-570)
+    action complete_admission_retryable_err(self) -> State {
+        require let Admitting { intent, origin, rev_matches } = self.submission;
+        let next_working = if rev_matches { false } else { self.working };
+        if self.optimistic && intent == Continue {
+            let new_q = self.queue_len + 1;
+            if self.pending_auto_retry >= MAX_RETRIES {
+                Self {
+                    ..self,
+                    submission: SubIdle,
+                    queue_paused: true,
+                    working: next_working,
+                    optimistic: false,
+                    queue_len: new_q,
+                    pending_auto_retry: 0,
+                    auto_resume: ArIdle,
+                    has_error: true,
+                }
+            } else {
+                Self {
+                    ..self,
+                    submission: SubIdle,
+                    queue_paused: true,
+                    working: next_working,
+                    optimistic: false,
+                    queue_len: new_q,
+                    auto_resume: ArWaiting(self.pending_auto_retry),
+                    has_error: false,
+                }
+            }
+        } else {
+            let recover_q = if self.optimistic && origin == Queue { self.queue_len + 1 } else { self.queue_len };
+            let recover_fp = if self.optimistic && origin == Direct { true } else { self.failed_prompt };
+            Self {
+                ..self,
+                submission: SubIdle,
+                queue_paused: true,
+                working: next_working,
+                optimistic: false,
+                queue_len: recover_q,
+                failed_prompt: recover_fp,
+                pending_auto_retry: 0,
+                has_error: true,
+            }
+        }
+    }
+
+    // Workspace::complete_stop(Ok) (submission.rs:574-585)
+    action complete_stop_ok(self) -> State {
+        require self.submission == Stopping;
+        Self {
+            ..self,
+            submission: SubIdle,
+            working: false,
+            optimistic: false,
+        }
+    }
+
+    // Provider finishes an admitted turn and triggers advance_queue()
+    action provider_turn_done(self) -> State {
+        require self.working && self.submission == SubIdle;
+        let settled = Self { ..self, working: false, optimistic: false };
+        if !settled.queue_paused && settled.queue_len > 0 && !settled.has_error {
+            let next_sub = if settled.has_remote_id {
+                Admitting { intent: Continue, origin: Queue, rev_matches: true }
+            } else {
+                Creating { intent: Continue, origin: Queue }
+            };
+            Self {
+                ..settled,
+                queue_len: settled.queue_len - 1,
+                working: true,
+                optimistic: true,
+                submission: next_sub,
+            }
+        } else {
+            settled
+        }
+    }
+
+    // Workspace::resume_queue() (queue.rs:5-12)
+    action resume_queue(self) -> State {
+        require self.queue_paused || self.has_error;
+        let cleared = if FIX_RESUME_QUEUE {
+            Self { ..self, queue_paused: false, has_error: false, auto_resume: ArIdle, pending_auto_retry: 0 }
+        } else {
+            Self { ..self, queue_paused: false, has_error: false }
+        };
+        if !cleared.working
+            && !is_submitting(cleared.submission)
+            && !is_stopping(cleared.submission)
+            && cleared.queue_len > 0
+        {
+            let next_sub = if cleared.has_remote_id {
+                Admitting { intent: Continue, origin: Queue, rev_matches: true }
+            } else {
+                Creating { intent: Continue, origin: Queue }
+            };
+            Self {
+                ..cleared,
+                queue_len: cleared.queue_len - 1,
+                working: true,
+                optimistic: true,
+                submission: next_sub,
+            }
+        } else {
+            cleared
+        }
+    }
+
+    // Workspace::trigger_auto_resume_attempt() (auto_resume.rs:279-306)
+    // calls resume_queue(), which calls refresh() when disconnected (making can_send() false!).
+    action trigger_auto_resume(self) -> State {
+        require let ArWaiting(retries) = self.auto_resume;
+        if self.queue_len == 0 || self.working || is_submitting(self.submission) {
+            Self {
+                ..self,
+                auto_resume: ArIdle,
+            }
+        } else if self.disconnected && self.has_remote_id && !self.history_loading {
+            // resume_queue() starts refresh() -> history_loading = true, so advance_queue() skips!
+            Self {
+                ..self,
+                auto_resume: ArIdle,
+                pending_auto_retry: retries + 1,
+                queue_paused: false,
+                has_error: false,
+                history_loading: true,
+            }
+        } else if self.history_loading {
+            Self {
+                ..self,
+                auto_resume: ArIdle,
+                pending_auto_retry: retries + 1,
+                queue_paused: false,
+                has_error: false,
+            }
+        } else {
+            let next_sub = if self.has_remote_id {
+                Admitting { intent: Continue, origin: Queue, rev_matches: true }
+            } else {
+                Creating { intent: Continue, origin: Queue }
+            };
+            Self {
+                ..self,
+                auto_resume: ArIdle,
+                pending_auto_retry: retries + 1,
+                queue_paused: false,
+                has_error: false,
+                queue_len: self.queue_len - 1,
+                working: true,
+                optimistic: true,
+                submission: next_sub,
+            }
+        }
+    }
+
+    // Workspace::cancel_auto_resume() (auto_resume.rs:265-276)
+    action cancel_auto_resume(self) -> State {
+        require self.auto_resume != ArIdle;
+        Self {
+            ..self,
+            auto_resume: ArIdle,
+            pending_auto_retry: 0,
+            queue_paused: true,
+        }
+    }
+
+    // Workspace::retry_auto_resume() (auto_resume.rs:250-262)
+    action retry_auto_resume(self) -> State {
+        require self.auto_resume != ArIdle || self.queue_paused;
+        let cleared = Self {
+            ..self,
+            auto_resume: ArIdle,
+            pending_auto_retry: 0,
+            queue_paused: false,
+            has_error: false,
+        };
+        if !cleared.working
+            && !is_submitting(cleared.submission)
+            && !is_stopping(cleared.submission)
+            && cleared.queue_len > 0
+        {
+            let next_sub = if cleared.has_remote_id {
+                Admitting { intent: Continue, origin: Queue, rev_matches: true }
+            } else {
+                Creating { intent: Continue, origin: Queue }
+            };
+            Self {
+                ..cleared,
+                queue_len: cleared.queue_len - 1,
+                working: true,
+                optimistic: true,
+                submission: next_sub,
+            }
+        } else {
+            cleared
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.send(),
+            self.cancel(),
+            self.disconnect(),
+            self.complete_history_ok(),
+            self.fail_history_retryable(),
+            self.complete_creation_ok(),
+            self.complete_creation_retryable_err(),
+            self.complete_admission_ok(),
+            self.complete_admission_retryable_err(),
+            self.complete_stop_ok(),
+            self.provider_turn_done(),
+            self.resume_queue(),
+            self.trigger_auto_resume(),
+            self.cancel_auto_resume(),
+            self.retry_auto_resume(),
+        }
+    }
+
+    // --- Invariants ---
+
+    // 1. Auto-resume waiting phase must never coexist with an active turn or unpaused queue.
+    fn waiting_means_idle_and_paused(self) -> Bool {
+        self.auto_resume != ArIdle ==> (!self.working && !is_submitting(self.submission) && self.queue_paused && self.queue_len > 0)
+    }
+
+    // 2. Retry counter should be reset whenever we are neither waiting, loading, nor actively retrying.
+    fn no_stale_retry_counter(self) -> Bool {
+        (!self.working && !self.history_loading && self.auto_resume == ArIdle && !self.queue_paused) ==> self.pending_auto_retry == 0
+    }
+
+    // 3. Submitting implies working.
+    fn submitting_implies_working(self) -> Bool {
+        is_submitting(self.submission) ==> self.working
+    }
+}
+
+model fixed {
+    const MAX_PROMPTS = 2;
+    const MAX_RETRIES = 2;
+    const FIX_RESUME_QUEUE = true;
+    const FIX_FAIL_HISTORY = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::waiting_means_idle_and_paused,
+        State::no_stale_retry_counter,
+        State::submitting_implies_working,
+    ];
+    deadlock = false;
+}
+
+model bug_resume_queue {
+    ..fixed;
+    const FIX_RESUME_QUEUE = false;
+    expect = invariant(State::waiting_means_idle_and_paused);
+}
+
+model bug_fail_history {
+    ..fixed;
+    const FIX_FAIL_HISTORY = false;
+    expect = invariant(State::no_stale_retry_counter);
+}

@@ -33,13 +33,27 @@ fn skill_ids_are_resolved_from_the_draft_and_retained_for_inbox_retry() {
 }
 
 #[test]
-fn delayed_enqueue_error_cannot_replace_an_in_flight_removal() {
+fn inbox_trace_conforms_to_spock_spec() {
+    use std::io::Write;
+    use std::process::{Command as Process, Stdio};
+
     let mut app = workspace();
     app.sessions[0].conversation.set_working(true);
+    let mut trace = vec![json!({
+        "state": { "rev": 0 }
+    })];
+
+    // Enqueue m1 -> SSE enqueued -> start_remove -> delayed enqueue error ignored -> remove ok.
     assert!(app.send(0, "Queued prompt".into()));
     let (enqueue, Command::Enqueue(_, id, ..)) = app.commands().pop().unwrap() else {
         panic!("expected enqueue");
     };
+    trace.push(json!({
+        "action": "enqueue",
+        "args": ["m1"],
+        "state": { "rev": app.sessions[0].inbox.revision }
+    }));
+
     app.apply(opencode(
         "session.inbox.enqueued",
         json!({
@@ -48,11 +62,23 @@ fn delayed_enqueue_error_cannot_replace_an_in_flight_removal() {
             "item":{"type":"user","payload":{"text":"Queued prompt"}}
         }),
     ));
+    trace.push(json!({
+        "action": "complete_enqueue_ok",
+        "args": ["m1"],
+        "state": { "rev": app.sessions[0].inbox.revision }
+    }));
+
     app.remove_queued(0, &id);
     let (remove, Command::RemoveQueued(..)) = app.commands().pop().unwrap() else {
         panic!("expected removal");
     };
+    trace.push(json!({
+        "action": "start_remove",
+        "args": ["m1"],
+        "state": { "rev": app.sessions[0].inbox.revision }
+    }));
 
+    // Delayed enqueue error must not replace an in-flight removal.
     app.apply(Event::Completed(
         enqueue,
         Err("Enqueue response lost".into()),
@@ -61,8 +87,63 @@ fn delayed_enqueue_error_cannot_replace_an_in_flight_removal() {
     assert!(item.pending());
     assert!(item.removing());
     assert!(item.error().is_none());
+
     app.apply(Event::Completed(remove, Ok(Reply::Done)));
     assert!(app.sessions[0].inbox.items.is_empty());
+    trace.push(json!({
+        "action": "complete_remove_ok",
+        "args": ["m1"],
+        "state": { "rev": app.sessions[0].inbox.revision }
+    }));
+
+    // Snapshot after settlement cannot resurrect m1.
+    app.refresh_inbox(0);
+    let (snapshot, _) = app.commands().pop().unwrap();
+    trace.push(json!({
+        "action": "start_snapshot",
+        "args": [],
+        "state": { "rev": app.sessions[0].inbox.revision }
+    }));
+    app.apply(Event::Completed(snapshot, Ok(Reply::Inbox(vec![]))));
+    assert!(app.sessions[0].inbox.items.is_empty());
+    trace.push(json!({
+        "action": "apply_snapshot",
+        "args": [],
+        "state": { "rev": app.sessions[0].inbox.revision }
+    }));
+
+    let jsonl = trace
+        .iter()
+        .map(|line| serde_json::to_string(line).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let spock = std::env::var("SPOCK_BIN").unwrap_or_else(|_| "spock".to_owned());
+    let spec =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../specs/opencode_inbox.spock");
+    let Ok(mut child) = Process::new(&spock)
+        .args(["trace", spec.to_str().unwrap(), "-", "--model", "small"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    else {
+        return;
+    };
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(jsonl.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "spock trace failed (exit {:?}):\n{}\n{}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
 }
 
 #[test]
