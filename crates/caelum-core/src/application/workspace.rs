@@ -272,6 +272,24 @@ impl Session {
             && self.attaching == 0
             && !self.commanding()
     }
+
+    /// Whether a pending provider question or approval can still be answered here.
+    /// The session may be mid-turn, but it must be connected and not busy with a
+    /// lifecycle operation that would discard the reply.
+    pub fn can_answer_request(&self) -> bool {
+        self.scope.provider_available()
+            && self.remote_id.is_some()
+            && !self.rewinding()
+            && !self.relocation.pending()
+            && self.loaded()
+            && !self.loading()
+            && !self.disconnected
+            && !self.stopping()
+            && !self.archived()
+            && !self.forgotten()
+            && !self.archiving()
+            && !self.deleting()
+    }
 }
 
 enum Pending {
@@ -320,6 +338,7 @@ enum Pending {
     Send(usize),
     Cancel(usize),
     Request {
+        approval_attempt: Option<String>,
         provider: String,
         project: String,
         session: Option<String>,

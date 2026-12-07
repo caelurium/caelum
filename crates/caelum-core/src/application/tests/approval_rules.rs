@@ -23,6 +23,19 @@ fn decisions(app: &mut Workspace) -> Vec<(u64, ApprovalPrompt, ApprovalDecision)
         .collect()
 }
 
+fn one_shot(owner: &SessionKey, token: &str) -> ApprovalPrompt {
+    ApprovalPrompt {
+        attempt: token.into(),
+        repeatable: None,
+        provider: owner.scope.provider.as_str().into(),
+        project_path: owner.scope.project.clone(),
+        session_id: Some(owner.id.clone()),
+        request_id: format!("request-{token}"),
+        summary: "Run the checks".into(),
+        description: "Command: cargo test --workspace".into(),
+    }
+}
+
 #[test]
 fn grants_are_session_scoped_one_shot_audited_and_revocable() {
     let mut app = Workspace::default();
@@ -92,6 +105,76 @@ fn grants_are_session_scoped_one_shot_audited_and_revocable() {
         .contains("ExactCommand"));
     app.revoke_approval_rules(owner, None);
     assert!(app.approval_rules(owner).is_empty());
+}
+
+#[test]
+fn overview_approval_answers_require_the_current_ready_owner_and_are_one_shot() {
+    let mut app = Workspace::default();
+    let first = started(&mut app, scope(Provider::Codex, "/a"), "one");
+    let second = started(&mut app, scope(Provider::Codex, "/b"), "two");
+    let owner = app.sessions[first].key().unwrap();
+    let prompt = one_shot(&owner, "first");
+    app.apply(Event::Approvals(vec![prompt.clone()]));
+    app.commands();
+
+    assert!(
+        !app.respond_to_approval(second, prompt.clone(), ApprovalDecision::AllowOnce),
+        "a request must not be answered from another session"
+    );
+    let mut stale = prompt.clone();
+    stale.request_id = "expired".into();
+    assert!(
+        !app.respond_to_approval(first, stale, ApprovalDecision::AllowOnce),
+        "a stale request must not be answered"
+    );
+    assert!(decisions(&mut app).is_empty());
+
+    assert!(app.respond_to_approval(first, prompt.clone(), ApprovalDecision::AllowOnce));
+    let issued = decisions(&mut app);
+    assert_eq!(issued.len(), 1);
+    assert!(
+        !app.respond_to_approval(first, prompt.clone(), ApprovalDecision::AllowOnce),
+        "a repeated click must not send a second one-shot decision"
+    );
+    assert!(decisions(&mut app).is_empty());
+
+    app.apply(Event::Completed(issued[0].0, Err("offline".into())));
+    assert!(app.respond_to_approval(first, prompt, ApprovalDecision::Deny));
+    assert_eq!(decisions(&mut app).len(), 1);
+
+    app.apply(Event::Approvals(vec![]));
+    let next = one_shot(&owner, "second");
+    app.apply(Event::Approvals(vec![next.clone()]));
+    app.commands();
+    app.sessions[first].disconnected = true;
+    assert!(
+        !app.respond_to_approval(first, next, ApprovalDecision::Deny),
+        "a disconnected provider must not receive a decision"
+    );
+    assert!(decisions(&mut app).is_empty());
+}
+
+#[test]
+fn project_wide_approvals_answer_only_from_an_active_session() {
+    let mut app = Workspace::default();
+    let first = started(&mut app, scope(Provider::Codex, "/a"), "one");
+    let second = started(&mut app, scope(Provider::Codex, "/a"), "two");
+    app.sessions[first].conversation.set_working(false);
+    app.sessions[second].conversation.set_working(false);
+    let owner = app.sessions[first].key().unwrap();
+    let mut prompt = one_shot(&owner, "project");
+    prompt.session_id = None;
+    app.apply(Event::Approvals(vec![prompt.clone()]));
+    app.commands();
+
+    assert!(
+        !app.respond_to_approval(first, prompt.clone(), ApprovalDecision::AllowOnce),
+        "an idle session must not answer a project-wide request"
+    );
+    app.sessions[first].conversation.set_working(true);
+    assert!(!app.respond_to_approval(second, prompt.clone(), ApprovalDecision::AllowOnce));
+    assert!(app.respond_to_approval(first, prompt, ApprovalDecision::AllowOnce));
+    assert_eq!(decisions(&mut app).len(), 1);
 }
 
 #[test]

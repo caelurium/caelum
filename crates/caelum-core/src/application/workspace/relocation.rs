@@ -338,6 +338,7 @@ impl Pending {
                 provider,
                 project,
                 session,
+                ..
             } => {
                 provider == key.scope.provider.as_str()
                     && project == &key.scope.project
