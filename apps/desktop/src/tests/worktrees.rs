@@ -685,10 +685,12 @@ fn prune_preview_captures_eligible_paths_branches_and_skip_reasons() {
     };
     let preview =
         crate::checkouts::lifecycle::PrunePreview::capture("/projects/caelum", &snapshot).unwrap();
-    assert_eq!(preview.targets.len(), 1);
+    assert_eq!(preview.targets.len(), 2);
     assert_eq!(preview.targets[0].path, "/worktrees/caelum/merged");
     assert_eq!(preview.targets[0].branch.as_deref(), Some("feat/merged"));
-    assert_eq!(preview.skipped.len(), 10);
+    assert_eq!(preview.targets[1].path, "/worktrees/caelum/ignored");
+    assert_eq!(preview.targets[1].branch.as_deref(), Some("feat/ignored"));
+    assert_eq!(preview.skipped.len(), 9);
 
     let mut rt = design_runtime("worktrees", (800.0, 620.0));
     rt.update(|s, _| {
@@ -715,7 +717,6 @@ fn prune_preview_captures_eligible_paths_branches_and_skip_reasons() {
         "agent turn is running",
         "queued work is waiting",
         "checkout command is running",
-        "ignored files that would be deleted",
         "locked",
         "unavailable",
     ] {
