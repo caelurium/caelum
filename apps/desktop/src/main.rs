@@ -28,6 +28,7 @@ mod select;
 mod settings;
 mod shells;
 mod split;
+mod starters;
 mod state;
 mod subagents;
 mod theme;
