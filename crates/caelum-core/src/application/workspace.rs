@@ -35,6 +35,7 @@ mod worktree_lifecycle_tests;
 pub use auto_resume::AutoResume;
 pub use auto_resume::AutoResumePoll;
 pub use auto_resume::AutoResumeReason;
+pub use auto_resume::QueueState;
 pub use auto_resume::WaitingResume;
 pub use fork::FilePreview;
 pub use fork::ForkBoundary;
@@ -93,9 +94,7 @@ pub struct Session {
     pub completion_generation: u64,
     pub queue: Vec<QueuedPrompt>,
     pub inbox: super::Inbox,
-    pub queue_paused: bool,
-    pub auto_resume: AutoResume,
-    pub(super) pending_auto_retry: u8,
+    pub queue_state: QueueState,
     archive_status: archive::Status,
     pub reading: f32,
     pub unread: bool,
@@ -175,9 +174,7 @@ impl Session {
             completion_generation: 0,
             queue: Vec::new(),
             inbox: Default::default(),
-            queue_paused: false,
-            auto_resume: AutoResume::Idle,
-            pending_auto_retry: 0,
+            queue_state: QueueState::Active,
             archive_status: Default::default(),
             reading: -1.0,
             unread: false,
@@ -199,6 +196,22 @@ impl Session {
             seen_events: Default::default(),
             usage: Default::default(),
         }
+    }
+
+    pub fn queue_paused(&self) -> bool {
+        self.queue_state.is_paused()
+    }
+
+    pub fn pause_queue(&mut self) {
+        self.queue_state = QueueState::Paused;
+    }
+
+    pub fn waiting_resume(&self) -> Option<&WaitingResume> {
+        self.queue_state.waiting()
+    }
+
+    pub fn auto_resume(&self) -> AutoResume {
+        self.queue_state.auto_resume()
     }
 
     pub fn key(&self) -> Option<SessionKey> {

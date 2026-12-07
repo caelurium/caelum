@@ -34,7 +34,7 @@ pub(super) fn worktree_sessions(l: &mut Live) {
                 text: "Review the reconnect changes".into(),
                 options: Default::default(),
             });
-            session.queue_paused = true;
+            session.pause_queue();
         }
     }
 }

@@ -316,7 +316,7 @@ fn local_excerpt(s: &Workspace, index: usize, k: &Kit) -> Option<(String, Color)
             k.c.warning.fg,
         ));
     }
-    if session.queue_paused && !session.queue.is_empty() {
+    if session.queue_paused() && !session.queue.is_empty() {
         return Some((
             format!("{} queued (paused)", session.queue.len()),
             k.c.warning.fg,

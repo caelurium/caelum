@@ -16,23 +16,36 @@ use crate::{
     ui::{self, Button},
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Destination {
+    Unset,
+    Selected(usize),
+    Choosing,
+}
+
+struct ActivePanel {
+    project: String,
+    destination: Destination,
+    history_open: bool,
+}
+
 pub struct State {
     pub command: TextEdit,
-    pub project: Option<String>,
-    destination: Option<usize>,
-    choosing_destination: bool,
-    history_open: bool,
+    active: Option<ActivePanel>,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
             command: TextEdit::new(""),
-            project: None,
-            destination: None,
-            choosing_destination: false,
-            history_open: false,
+            active: None,
         }
+    }
+}
+
+impl State {
+    pub fn project(&self) -> Option<&str> {
+        self.active.as_ref().map(|a| a.project.as_str())
     }
 }
 
@@ -63,14 +76,17 @@ pub fn open(s: &mut Workspace) {
 
 pub fn open_for(s: &mut Workspace, project: String) {
     let l = live_mut(s);
-    if l.runner.project.as_ref() != Some(&project) {
+    if l.runner.project() != Some(project.as_str()) {
         l.runner.command.clear();
     }
-    l.runner.destination =
-        crate::split::composer_target(l).filter(|&i| l.app.sessions[i].scope.project == project);
-    l.runner.choosing_destination = false;
-    l.runner.history_open = false;
-    l.runner.project = Some(project.clone());
+    let destination = crate::split::composer_target(l)
+        .filter(|&i| l.app.sessions[i].scope.project == project)
+        .map_or(Destination::Unset, Destination::Selected);
+    l.runner.active = Some(ActivePanel {
+        project: project.clone(),
+        destination,
+        history_open: false,
+    });
     l.app.refresh_project_config(&project);
     if l.runner.command.text.trim().is_empty()
         && let Some(last) = l
@@ -89,7 +105,7 @@ pub fn open_for(s: &mut Workspace, project: String) {
 
 pub fn run(s: &mut Workspace) {
     let l = live_mut(s);
-    let Some(project) = l.runner.project.clone() else {
+    let Some(project) = l.runner.project().map(str::to_owned) else {
         return;
     };
     if l.app.runner.running_id(&project).is_none() {
@@ -100,7 +116,7 @@ pub fn run(s: &mut Workspace) {
 
 pub fn stop(s: &mut Workspace) {
     let l = live_mut(s);
-    let Some(project) = l.runner.project.clone() else {
+    let Some(project) = l.runner.project().map(str::to_owned) else {
         return;
     };
     l.app.stop_checkout_command(&project);
@@ -108,7 +124,7 @@ pub fn stop(s: &mut Workspace) {
 
 pub fn rerun(s: &mut Workspace) {
     let l = live_mut(s);
-    let Some(project) = l.runner.project.clone() else {
+    let Some(project) = l.runner.project().map(str::to_owned) else {
         return;
     };
     let command = l
@@ -137,7 +153,7 @@ fn valid_draft(l: &crate::live::Live, index: usize, project: &str) -> bool {
 fn attach(s: &mut Workspace, index: usize, project: &str, tx: &mut Tx) {
     let l = live_mut(s);
     if l.panels.overlay() == Some(Screen::Runner)
-        && l.runner.project.as_deref() == Some(project)
+        && l.runner.project() == Some(project)
         && valid_draft(l, index, project)
         && l.app.attach_runner_output(index, project)
     {
@@ -195,18 +211,23 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 pub fn panel(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
-    let Some(project) = l.runner.project.as_deref() else {
+    let Some(active) = l.runner.active.as_ref() else {
         return ui::empty(
             "No local checkout selected",
             "Open a project to run commands.",
             k,
         );
     };
+    let project = active.project.as_str();
     let checkout = l.app.runner.get(project);
     let state = checkout.map(|c| &c.state).unwrap_or(&RunState::Idle);
     let running = state.running();
     let has_output = state.output().is_some();
-    let destination = l.runner.destination.filter(|&i| valid_draft(l, i, project));
+    let destination = match active.destination {
+        Destination::Selected(i) if valid_draft(l, i, project) => Destination::Selected(i),
+        Destination::Choosing => Destination::Choosing,
+        _ => Destination::Unset,
+    };
     let can_rerun =
         !running && (state.command().is_some() || checkout.is_some_and(|c| !c.history.is_empty()));
 
@@ -301,16 +322,17 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
             Button::new(format!("History ({})", history.len()))
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(|s: &mut Workspace| {
-                    let state = &mut live_mut(s).runner;
-                    state.history_open = !state.history_open;
+                    if let Some(active) = live_mut(s).runner.active.as_mut() {
+                        active.history_open = !active.history_open;
+                    }
                 })
                 .build(k)
                 .px(6.0)
                 .h(24.0)
-                .expanded(l.runner.history_open)
+                .expanded(active.history_open)
                 .key("runner-history-toggle"),
         );
-        if l.runner.history_open {
+        if active.history_open {
             for (i, cmd) in history.iter().enumerate() {
                 let cmd_run = cmd.clone();
                 body = body.child(
@@ -449,14 +471,16 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
     }
 
     if has_output {
-        if l.runner.choosing_destination && destination.is_none() {
+        if destination == Destination::Choosing {
             body = body.child(destinations(s, project, k));
         } else {
             let project = project.to_owned();
-            let label = destination.map_or_else(
-                || "Choose destination draft…".into(),
-                |index| format!("Attach output to {}", l.app.sessions[index].title),
-            );
+            let label = match destination {
+                Destination::Selected(index) => {
+                    format!("Attach output to {}", l.app.sessions[index].title)
+                }
+                Destination::Unset | Destination::Choosing => "Choose destination draft…".into(),
+            };
             body = body.child(
                 k.interactive(
                     row().w_full().center_y().min_h(32.0).child(
@@ -473,11 +497,12 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
                 .key("runner-attach")
                 .focusable(true)
                 .focus_ring(1.5, 0.0, k.c.border_focus)
-                .on_press_tx(move |s: &mut Workspace, tx| {
-                    if let Some(index) = destination {
-                        attach(s, index, &project, tx);
-                    } else {
-                        live_mut(s).runner.choosing_destination = true;
+                .on_press_tx(move |s: &mut Workspace, tx| match destination {
+                    Destination::Selected(index) => attach(s, index, &project, tx),
+                    Destination::Unset | Destination::Choosing => {
+                        if let Some(active) = live_mut(s).runner.active.as_mut() {
+                            active.destination = Destination::Choosing;
+                        }
                     }
                 }),
             );
