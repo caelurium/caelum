@@ -226,7 +226,7 @@ fn disconnect_while_saving_does_not_release_an_old_turn_on_the_next_attachment()
         Some("One explicit turn")
     );
     assert_eq!(app.sessions[i].draft, "Keep editing offline");
-    assert!(app.sessions[i].queue_paused);
+    assert!(app.sessions[i].queue_paused());
 }
 
 #[test]

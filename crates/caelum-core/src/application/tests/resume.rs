@@ -130,7 +130,7 @@ fn bundled_resume_cannot_resurrect_cancelled_activity() {
     ));
     assert!(!workspace.sessions[index].working());
     assert!(!workspace.sessions[index].stopping());
-    assert!(workspace.sessions[index].queue_paused);
+    assert!(workspace.sessions[index].queue_paused());
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn bundled_refresh_preserves_exhausted_pagination_and_restores_failure_notice() 
     workspace.apply(Event::Completed(refresh, Ok(Reply::Resumed(summary, page))));
     let session = &workspace.sessions[index];
     assert!(session.next_cursor().is_none());
-    assert!(session.queue_paused);
+    assert!(session.queue_paused());
     assert_eq!(
         session.conversation.failure.notice().unwrap().message,
         "Provider failure"

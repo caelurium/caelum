@@ -1,5 +1,5 @@
 use super::*;
-use caelum_core::application::{AutoResume, AutoResumeReason, QueuedPrompt, WaitingResume};
+use caelum_core::application::{AutoResumeReason, QueueState, QueuedPrompt, WaitingResume};
 
 #[test]
 fn inline_queue_displays_auto_resume_countdown_and_handles_cancel_and_retry() {
@@ -9,14 +9,13 @@ fn inline_queue_displays_auto_resume_countdown_and_handles_cancel_and_retry() {
         let l = s.live.as_mut().unwrap();
         let session = &mut l.app.sessions[0];
         session.remote_id = Some("sess-1".into());
-        session.queue_paused = true;
         session.queue.push(QueuedPrompt {
             skills: Vec::new(),
             provider_command: false,
             text: "Continue after quota resets".into(),
             options: Default::default(),
         });
-        session.auto_resume = AutoResume::Waiting(WaitingResume {
+        session.queue_state = QueueState::Waiting(WaitingResume {
             attempt: 42,
             reason: AutoResumeReason::RateLimited {
                 reset_at_ms: Some(now + 14 * 60_000),
@@ -46,10 +45,8 @@ fn inline_queue_displays_auto_resume_countdown_and_handles_cancel_and_retry() {
     click(&mut rt, "cancel-auto-resume");
     advance(&mut rt, 0.2);
     assert!(rt.find("auto-resume-banner").is_none());
-    assert!(
-        rt.state.live.as_ref().unwrap().app.sessions[0]
-            .auto_resume
-            .is_idle()
+    assert_eq!(
+        rt.state.live.as_ref().unwrap().app.sessions[0].queue_state,
+        QueueState::Paused
     );
-    assert!(rt.state.live.as_ref().unwrap().app.sessions[0].queue_paused);
 }

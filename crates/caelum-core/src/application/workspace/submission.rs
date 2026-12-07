@@ -212,7 +212,7 @@ impl Workspace {
             && session.scope.provider == Provider::OpenCode
             && !session.options_dirty
             && session.queue.is_empty()
-            && !session.queue_paused
+            && !session.queue_paused()
         {
             if let Some(key) = session.key() {
                 let stamp = std::time::SystemTime::now()
@@ -436,7 +436,7 @@ impl Workspace {
 
     pub(super) fn fail_submission(&mut self, index: usize, attempt: Attempt, error: String) {
         let session = &mut self.sessions[index];
-        session.queue_paused = true;
+        session.pause_queue();
         session.conversation.settle();
         session.conversation.remove_optimistic();
         session.recover_prompt(attempt);
@@ -445,12 +445,16 @@ impl Workspace {
 
     pub fn cancel(&mut self, index: usize) {
         let session = &mut self.sessions[index];
-        session.auto_resume = super::AutoResume::Idle;
-        session.pending_auto_retry = 0;
         if !session.working() || session.stopping() {
+            if matches!(
+                session.queue_state,
+                super::QueueState::Waiting(_) | super::QueueState::Retrying { .. }
+            ) {
+                session.queue_state = super::QueueState::Paused;
+            }
             return;
         }
-        session.queue_paused = true;
+        session.pause_queue();
         let previous_revision = session.revision;
         session.revision += 1;
         match &mut session.submission {
@@ -510,7 +514,6 @@ impl Workspace {
                 }
             }
             Err(error) => {
-                session.queue_paused = true;
                 session.conversation.settle();
                 session.conversation.remove_optimistic();
                 let now = crate::application::presentation::now();
@@ -520,7 +523,7 @@ impl Workspace {
                     session.queue.insert(0, attempt.prompt);
                     self.schedule_auto_resume(index, &error, now);
                 } else {
-                    session.pending_auto_retry = 0;
+                    session.pause_queue();
                     session.recover_prompt(attempt);
                     session.error = Some(error);
                 }
@@ -544,8 +547,12 @@ impl Workspace {
         };
         if result.is_ok() {
             session.provider_switch.needs_context = false;
-            session.pending_auto_retry = 0;
-            session.auto_resume = super::AutoResume::Idle;
+            if matches!(
+                session.queue_state,
+                super::QueueState::Waiting(_) | super::QueueState::Retrying { .. }
+            ) {
+                session.queue_state = super::QueueState::Active;
+            }
         }
         match result {
             Ok(()) if matches!(attempt.intent, Intent::Stop) => self.stop_provider(index, key),
@@ -555,7 +562,6 @@ impl Workspace {
                 }
             }
             Err(error) => {
-                session.queue_paused = true;
                 if session.revision == revision {
                     session.conversation.set_working(false);
                 }
@@ -577,7 +583,7 @@ impl Workspace {
                         session.conversation.remove_optimistic();
                         session.recover_prompt(attempt);
                     }
-                    session.pending_auto_retry = 0;
+                    session.pause_queue();
                     session.error = Some(error);
                 }
             }

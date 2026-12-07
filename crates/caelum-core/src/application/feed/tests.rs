@@ -124,7 +124,7 @@ fn overview_keeps_queued_and_background_work_only_while_it_is_live() {
     );
     assert_eq!(app.overview_sessions(""), [0, 1, 2].map(FeedSession::Local));
 
-    app.sessions[0].queue_paused = true;
+    app.sessions[0].pause_queue();
     let inbox = &mut app.sessions[1].inbox;
     inbox.settle("next");
     inbox.enqueue("failed".into(), "Undelivered prompt".into(), Vec::new(), 12);

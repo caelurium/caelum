@@ -1,4 +1,6 @@
-use crate::application::{AutoResume, AutoResumeReason, Provider, QueuedPrompt, Scope, Workspace};
+use crate::application::{
+    AutoResume, AutoResumeReason, Provider, QueueState, QueuedPrompt, Scope, Workspace,
+};
 
 use super::auto_resume::{backoff_ms, classify_retryable_error, MAX_AUTO_RETRIES, MAX_BACKOFF_MS};
 
@@ -56,8 +58,7 @@ fn poll_dispatches_at_deadline_and_rejects_stale_attempts() {
 
     assert!(workspace.schedule_auto_resume(index, "429 rate limit: try again in 2m", 10_000));
     let waiting = workspace.sessions[index]
-        .auto_resume
-        .waiting()
+        .waiting_resume()
         .expect("waiting state set")
         .clone();
     assert_eq!(waiting.resume_at_ms, 10_000 + 120_000);
@@ -67,12 +68,12 @@ fn poll_dispatches_at_deadline_and_rejects_stale_attempts() {
     assert_eq!(before.next_deadline_ms, Some(130_000));
 
     assert!(!workspace.trigger_auto_resume_attempt(index, waiting.attempt + 99, 130_000));
-    assert!(workspace.sessions[index].auto_resume.waiting().is_some());
+    assert!(workspace.sessions[index].waiting_resume().is_some());
 
     let at_deadline = workspace.poll_auto_resume(130_000);
     assert_eq!(at_deadline.resumed, 1);
     assert_eq!(at_deadline.next_deadline_ms, None);
-    assert!(workspace.sessions[index].auto_resume.is_idle());
+    assert!(workspace.sessions[index].auto_resume().is_idle());
     assert!(workspace.sessions[index].queue.is_empty());
 }
 
@@ -93,20 +94,18 @@ fn manual_cancel_and_retry_invalidate_pending_attempts_and_caps_retries() {
     });
 
     assert!(workspace.schedule_auto_resume(index, "network unreachable", 5_000));
-    let stale_attempt = workspace.sessions[index]
-        .auto_resume
-        .waiting()
-        .unwrap()
-        .attempt;
+    let stale_attempt = workspace.sessions[index].waiting_resume().unwrap().attempt;
 
     assert!(workspace.cancel_auto_resume(index));
-    assert_eq!(workspace.sessions[index].auto_resume, AutoResume::Idle);
-    assert!(workspace.sessions[index].queue_paused);
+    assert_eq!(workspace.sessions[index].queue_state, QueueState::Paused);
+    assert!(workspace.sessions[index].queue_paused());
     assert!(!workspace.trigger_auto_resume_attempt(index, stale_attempt, 999_999));
 
-    workspace.sessions[index].pending_auto_retry = MAX_AUTO_RETRIES;
+    workspace.sessions[index].queue_state = QueueState::Retrying {
+        retries: MAX_AUTO_RETRIES,
+    };
     assert!(!workspace.schedule_auto_resume(index, "network unreachable", 10_000));
-    assert_eq!(workspace.sessions[index].auto_resume, AutoResume::Idle);
+    assert_eq!(workspace.sessions[index].queue_state, QueueState::Paused);
     assert!(workspace.sessions[index]
         .error
         .as_deref()
@@ -132,15 +131,16 @@ fn snapshot_persists_waiting_auto_resume_state() {
     let snapshot = workspace.snapshot();
     assert_eq!(
         snapshot.sessions[index].auto_resume,
-        workspace.sessions[index].auto_resume
+        workspace.sessions[index].auto_resume()
     );
     let json = serde_json::to_string(&snapshot).expect("serialize snapshot");
     let decoded: crate::application::Snapshot =
         serde_json::from_str(&json).expect("deserialize snapshot");
     assert_eq!(
         decoded.sessions[index].auto_resume,
-        workspace.sessions[index].auto_resume
+        workspace.sessions[index].auto_resume()
     );
+    assert_ne!(decoded.sessions[index].auto_resume, AutoResume::Idle);
 }
 
 #[test]
@@ -164,8 +164,7 @@ fn disconnected_auto_resume_reschedules_on_retryable_refresh_failure_and_pauses_
 
     assert!(workspace.schedule_auto_resume(index, "network unreachable", 10_000));
     let deadline = workspace.sessions[index]
-        .auto_resume
-        .waiting()
+        .waiting_resume()
         .unwrap()
         .resume_at_ms;
 
@@ -183,15 +182,14 @@ fn disconnected_auto_resume_reschedules_on_retryable_refresh_failure_and_pauses_
         Err("connection refused".into()),
     ));
     let rescheduled = workspace.sessions[index]
-        .auto_resume
-        .waiting()
+        .waiting_resume()
         .expect("auto-resume rescheduled")
         .clone();
     assert_eq!(rescheduled.retries, 1);
-    assert!(workspace.sessions[index].queue_paused);
+    assert!(workspace.sessions[index].queue_paused());
     assert!(workspace.sessions[index].error.is_none());
 
-    // Fatal failure during reconnect pauses the queue and clears pending_auto_retry.
+    // Fatal failure during reconnect pauses the queue and clears retries.
     let poll = workspace.poll_auto_resume(rescheduled.resume_at_ms);
     assert_eq!(poll.resumed, 1);
     let (resume_req, _) = workspace
@@ -200,9 +198,9 @@ fn disconnected_auto_resume_reschedules_on_retryable_refresh_failure_and_pauses_
         .find(|(_, cmd)| matches!(cmd, Command::Resume(_)))
         .expect("second refresh triggered");
     workspace.apply(Event::Completed(resume_req, Err("Invalid API key".into())));
-    assert_eq!(workspace.sessions[index].auto_resume, AutoResume::Idle);
-    assert_eq!(workspace.sessions[index].pending_auto_retry, 0);
-    assert!(workspace.sessions[index].queue_paused);
+    assert_eq!(workspace.sessions[index].queue_state, QueueState::Paused);
+    assert_eq!(workspace.sessions[index].queue_state.retries(), 0);
+    assert!(workspace.sessions[index].queue_paused());
     assert_eq!(
         workspace.sessions[index].error.as_deref(),
         Some("Invalid API key")
@@ -218,7 +216,7 @@ fn manual_resume_queue_clears_waiting_auto_resume_and_retry_counter() {
     };
     let index = workspace.new_session(scope);
     workspace.sessions[index].remote_id = Some("sess-manual".into());
-    workspace.sessions[index].pending_auto_retry = 2;
+    workspace.sessions[index].queue_state = QueueState::Retrying { retries: 2 };
     workspace.sessions[index].queue.push(QueuedPrompt {
         skills: Vec::new(),
         provider_command: false,
@@ -227,11 +225,11 @@ fn manual_resume_queue_clears_waiting_auto_resume_and_retry_counter() {
     });
 
     assert!(workspace.schedule_auto_resume(index, "429 rate limit", 1_000));
-    assert!(workspace.sessions[index].auto_resume.waiting().is_some());
+    assert!(workspace.sessions[index].waiting_resume().is_some());
 
     workspace.resume_queue(index);
-    assert_eq!(workspace.sessions[index].auto_resume, AutoResume::Idle);
-    assert_eq!(workspace.sessions[index].pending_auto_retry, 0);
-    assert!(!workspace.sessions[index].queue_paused);
+    assert_eq!(workspace.sessions[index].queue_state, QueueState::Active);
+    assert_eq!(workspace.sessions[index].queue_state.retries(), 0);
+    assert!(!workspace.sessions[index].queue_paused());
     assert!(workspace.sessions[index].submitting());
 }

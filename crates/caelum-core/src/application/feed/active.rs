@@ -39,7 +39,7 @@ impl Workspace {
                     ) => SessionBucket::Running,
                     None => {
                         if self.requested_changes(session).is_some()
-                            || (session.queue_paused && !session.queue.is_empty())
+                            || (session.queue_paused() && !session.queue.is_empty())
                             || session.error.is_some()
                             || session.conversation.failure.notice().is_some()
                         {
@@ -95,7 +95,7 @@ impl Session {
             .or_else(|| {
                 self.queue
                     .first()
-                    .filter(|_| !self.queue_paused)
+                    .filter(|_| !self.queue_paused())
                     .map(|p| p.text.as_str())
             })
             .map(OverviewActivity::Queued)

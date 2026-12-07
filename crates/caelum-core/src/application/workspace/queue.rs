@@ -3,13 +3,14 @@ use crate::application::{inbox::Mutation, Command, Provider};
 
 impl Workspace {
     pub fn resume_queue(&mut self, index: usize) {
-        self.sessions[index].auto_resume = super::AutoResume::Idle;
-        self.sessions[index].pending_auto_retry = 0;
+        self.sessions[index].queue_state = super::QueueState::Active;
         self.resume_queue_inner(index);
     }
 
     pub(super) fn resume_queue_inner(&mut self, index: usize) {
-        self.sessions[index].queue_paused = false;
+        if self.sessions[index].queue_state.is_paused() {
+            self.sessions[index].queue_state = super::QueueState::Active;
+        }
         self.sessions[index].error = None;
         if !self.sessions[index].loaded() || self.sessions[index].disconnected {
             self.refresh(index);
@@ -104,7 +105,7 @@ impl Workspace {
             return;
         }
         let session = &mut self.sessions[index];
-        if !session.queue_paused
+        if !session.queue_paused()
             && session.inbox.items.is_empty()
             && session.can_send()
             && !session.queue.is_empty()

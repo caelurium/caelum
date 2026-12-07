@@ -327,7 +327,6 @@ impl Workspace {
                                 session.attachments = saved.attachments;
                                 session.failed_prompt = saved.failed_prompt;
                                 session.queue = saved.queue;
-                                session.auto_resume = saved.auto_resume;
                                 session.inbox.items = saved
                                     .inbox
                                     .into_iter()
@@ -336,7 +335,12 @@ impl Workspace {
                                 if let Some(pending) = saved.pending_submission {
                                     session.queue.insert(0, pending);
                                 }
-                                session.queue_paused = true;
+                                session.queue_state = match saved.auto_resume {
+                                    super::AutoResume::Waiting(waiting) => {
+                                        super::QueueState::Waiting(waiting)
+                                    }
+                                    super::AutoResume::Idle => super::QueueState::Paused,
+                                };
                                 session.restore_archive(saved.archived, 0);
                                 session.reading = saved.reading;
                                 session.unread = saved.unread;

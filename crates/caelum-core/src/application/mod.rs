@@ -54,6 +54,7 @@ pub use workspace::Home;
 pub use workspace::HomeDraft;
 pub use workspace::PendingWorktreeSetup;
 pub use workspace::ProjectMove;
+pub use workspace::QueueState;
 pub use workspace::Session;
 pub use workspace::VmDestination;
 pub use workspace::VmHandoff;

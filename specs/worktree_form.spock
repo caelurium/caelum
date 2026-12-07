@@ -1,0 +1,114 @@
+// Formal specification of Caelum's desktop worktree creation Form
+// (apps/desktop/src/worktree.rs).
+//
+// Encodes Loading -> Editing { menu } -> Submitted(req) -> Created { pending_open } -> Closed
+// so base-branch menu state can only exist in Editing and pending_open only in Created.
+
+const MAX_REQ: Int;
+type Req = 1..=MAX_REQ;
+
+type FormPhase =
+    | Loading
+    | Editing { menu: Bool }
+    | Submitted(Req)
+    | Created { pending_open: Option<Req> }
+    | Closed
+
+struct State {
+    next_req: 0..=MAX_REQ,
+    phase: FormPhase,
+    dismissed: Set<Req>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            next_req: 0,
+            phase: Loading,
+            dismissed: {},
+        }
+    }
+
+    action listing_loaded(self) -> State {
+        require self.phase == Loading;
+        Self { ..self, phase: Editing { menu: false } }
+    }
+
+    action toggle_menu(self) -> State {
+        require let Editing { menu } = self.phase;
+        Self { ..self, phase: Editing { menu: !menu } }
+    }
+
+    action submit(self) -> State {
+        require let Editing { .. } = self.phase;
+        require self.next_req < MAX_REQ;
+        let req = self.next_req + 1;
+        Self { ..self, next_req: req, phase: Submitted(req) }
+    }
+
+    action create_failed(self) -> State {
+        require let Submitted(_) = self.phase;
+        Self { ..self, phase: Editing { menu: false } }
+    }
+
+    action create_succeeded(self) -> State {
+        require let Submitted(_) = self.phase;
+        Self { ..self, phase: Created { pending_open: None } }
+    }
+
+    action start_open_primary(self) -> State {
+        require self.phase == Created { pending_open: None };
+        require self.next_req < MAX_REQ;
+        let req = self.next_req + 1;
+        Self { ..self, next_req: req, phase: Created { pending_open: Some(req) } }
+    }
+
+    action opened_primary(self) -> State {
+        require let Created { pending_open: Some(_) } = self.phase;
+        Self { ..self, phase: Closed }
+    }
+
+    action cancel(self) -> State {
+        require self.phase != Closed;
+        let next_dismissed = match self.phase {
+            Submitted(req) => self.dismissed | {req},
+            Created { pending_open: Some(req) } => self.dismissed | {req},
+            _ => self.dismissed,
+        };
+        Self { ..self, phase: Closed, dismissed: next_dismissed }
+    }
+
+    action next(self) -> State {
+        any {
+            self.listing_loaded(),
+            self.toggle_menu(),
+            self.submit(),
+            self.create_failed(),
+            self.create_succeeded(),
+            self.start_open_primary(),
+            self.opened_primary(),
+            self.cancel(),
+        }
+    }
+
+    // Active request IDs are never already dismissed and always within issued range.
+    fn active_request_not_dismissed(self) -> Bool {
+        match self.phase {
+            Submitted(req) => req <= self.next_req && !(req in self.dismissed),
+            Created { pending_open: Some(req) } => req <= self.next_req && !(req in self.dismissed),
+            _ => true,
+        }
+    }
+
+    fn closed_is_terminal(self) -> Bool {
+        self.phase == Closed
+    }
+}
+
+model small {
+    const MAX_REQ = 3;
+    init = State::init;
+    next = State::next;
+    invariants = [State::active_request_not_dismissed];
+    terminal = State::closed_is_terminal;
+}

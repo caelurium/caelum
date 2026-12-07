@@ -262,7 +262,7 @@ fn title_failures_preserve_chat_and_wait_another_interval_before_retrying() {
     ));
     assert_eq!(app.snapshot(), before);
     assert!(app.sessions[index].error.is_none());
-    assert!(!app.sessions[index].queue_paused);
+    assert!(!app.sessions[index].queue_paused());
     assert!(app.sessions[index].working());
     assert!(requests(&mut app).is_empty());
     for turn in 4..=5 {

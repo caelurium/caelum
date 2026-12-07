@@ -117,7 +117,7 @@ fn moved_session_preserves_its_local_slot_and_reconnects_in_the_verified_checkou
     assert_eq!(session.options.model.as_deref(), Some("local/chosen"));
     assert_eq!(session.conversation.entries[0].text, "History");
     assert_eq!(session.queue.len(), 1);
-    assert!(session.queue_paused);
+    assert!(session.queue_paused());
     assert!(session.loading());
     let commands = app.commands();
     assert!(commands.iter().any(|(_, command)| matches!(command, Command::Resume(key) if key.scope.project == "/new" && key.id == "ses_moved")));
@@ -279,7 +279,7 @@ fn the_latest_move_supersedes_a_verified_destination_waiting_for_a_mutation() {
         assert!(app.commands().is_empty());
         app.apply(Event::Completed(second, Ok(Reply::SessionMoved(change))));
         assert_eq!(app.sessions[index].scope.project, last);
-        assert!(app.sessions[index].queue_paused);
+        assert!(app.sessions[index].queue_paused());
         assert_eq!(app.sessions[index].draft, "Keep the draft");
         assert!(app
             .commands()
