@@ -97,8 +97,11 @@ pub fn transcript_for(
     let rows = visible.clone();
     let reading = live.reading[index].position.clone();
     let kit = k.clone();
+    let transcript_key = format!("{prefix}-transcript-{index}");
+    let far_from_bottom = live.reading[index].far_from_bottom;
+    let working = session.working();
     let container = col()
-        .key(format!("{prefix}-transcript-{index}"))
+        .key(transcript_key.clone())
         .role("region")
         .label(if split {
             "Split conversation"
@@ -110,6 +113,10 @@ pub fn transcript_for(
         .min_h(0.0)
         .items_center()
         .scroll(ScrollSpec { stick_bottom: true })
+        .scroll_edge_fade(20.0)
+        .on_far_from_bottom_if(160.0, None, move |s, far| {
+            super::reading::set_far_from_bottom(s, index, far)
+        })
         .on_scroll_offset(move |position| reading.set(position));
     let container = container.child(
         col()
@@ -193,7 +200,7 @@ pub fn transcript_for(
                 requested
             }),
     );
-    if let Some(rail) = crate::panels::task_rail(s, k, index, padding, split) {
+    let body = if let Some(rail) = crate::panels::task_rail(s, k, index, padding, split) {
         col()
             .w_full()
             .grow(1.0)
@@ -202,7 +209,17 @@ pub fn transcript_for(
             .child(container)
     } else {
         container
-    }
+    };
+    super::reading::wrap_with_jump(
+        body,
+        transcript_key,
+        prefix,
+        index,
+        far_from_bottom,
+        working,
+        (transcript_clearance(live) + 12.0).max(16.0),
+        k,
+    )
 }
 
 pub(super) fn timeline_row(
