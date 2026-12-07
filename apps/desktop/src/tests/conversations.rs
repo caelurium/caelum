@@ -197,24 +197,21 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
 }
 
 #[test]
-fn narrow_overview_keeps_its_title_counters_and_feed_in_view() {
+fn narrow_overview_keeps_its_counters_and_feed_in_view() {
     let mut rt = design_runtime("conversation-overview", (610.0, 620.0));
-    let title = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.path.contains("conversation-overview") && e.text.as_deref() == Some("Overview"))
-        .unwrap();
-    let [x, y, ..] = title.rect;
-    let [width, height] = title.text_size.unwrap();
-    for key in [
+    let keys = [
         "overview-requests",
         "overview-filter-running",
         "overview-filter-settled",
-    ] {
-        let [left, top, ..] = element(&rt, key).rect;
+    ];
+    for pair in keys.windows(2) {
+        let [x, y, width, height] = element(&rt, pair[0]).rect;
+        let [left, top, ..] = element(&rt, pair[1]).rect;
         assert!(
             x + width <= left || y + height <= top,
-            "title overlaps {key}"
+            "{} overlaps {}",
+            pair[0],
+            pair[1]
         );
     }
     let scroll = element(&rt, "overview-scroll");

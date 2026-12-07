@@ -1,6 +1,6 @@
 use crate::{
     Workspace,
-    commands::service_status,
+    commands::{service_refresh, service_status},
     context::EditMenu,
     live::{Live, live, live_mut},
     panels::Screen,
@@ -126,47 +126,50 @@ pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .iter()
         .find(|p| p.1 == l.commands.stats_project)
         .map(|p| p.0.as_str());
-    let ranges = ranges.child(rune::el().grow(1.0)).child(
-        crate::select::Select::new("stats-project", &options)
-            .current(current)
-            .display(project_name)
-            .label("Statistics project")
-            .appearance(rune_kit::SelectAppearance::Field)
-            .width(180.0)
-            .open(l.commands.stats_projects_open)
-            .on_toggle(|s: &mut Workspace| {
-                let c = &mut live_mut(s).commands;
-                c.stats_projects_open = !c.stats_projects_open;
-                c.stats_search.clear();
-                c.stats_search.focused = c.stats_projects_open;
-            })
-            .on_close(|s: &mut Workspace| {
-                live_mut(s).commands.stats_projects_open = false;
-                live_mut(s).commands.stats_search.focused = false;
-            })
-            .on_choose(move |s: &mut Workspace, value, _| {
-                let c = &mut live_mut(s).commands;
-                c.stats_project = projects
-                    .iter()
-                    .find(|p| p.0 == value)
-                    .and_then(|p| p.1.clone());
-                c.stats_projects_open = false;
-                c.stats_search.focused = false;
-                refresh_stats(s);
-            })
-            .search(
-                ui::field(
-                    &l.commands.stats_search,
-                    "Find statistics project",
-                    "Search projects…",
-                    k,
+    let ranges = ranges
+        .child(rune::el().grow(1.0))
+        .child(
+            crate::select::Select::new("stats-project", &options)
+                .current(current)
+                .display(project_name)
+                .label("Statistics project")
+                .appearance(rune_kit::SelectAppearance::Field)
+                .width(180.0)
+                .open(l.commands.stats_projects_open)
+                .on_toggle(|s: &mut Workspace| {
+                    let c = &mut live_mut(s).commands;
+                    c.stats_projects_open = !c.stats_projects_open;
+                    c.stats_search.clear();
+                    c.stats_search.focused = c.stats_projects_open;
+                })
+                .on_close(|s: &mut Workspace| {
+                    live_mut(s).commands.stats_projects_open = false;
+                    live_mut(s).commands.stats_search.focused = false;
+                })
+                .on_choose(move |s: &mut Workspace, value, _| {
+                    let c = &mut live_mut(s).commands;
+                    c.stats_project = projects
+                        .iter()
+                        .find(|p| p.0 == value)
+                        .and_then(|p| p.1.clone());
+                    c.stats_projects_open = false;
+                    c.stats_search.focused = false;
+                    refresh_stats(s);
+                })
+                .search(
+                    ui::field(
+                        &l.commands.stats_search,
+                        "Find statistics project",
+                        "Search projects…",
+                        k,
+                    )
+                    .edit_menu("stats-project-search", |s| {
+                        Some(&mut live_mut(s).commands.stats_search)
+                    }),
                 )
-                .edit_menu("stats-project-search", |s| {
-                    Some(&mut live_mut(s).commands.stats_search)
-                }),
-            )
-            .build(k, layers),
-    );
+                .build(k, layers),
+        )
+        .child(service_refresh(s, k, task.clone()));
     let mut providers = ui::segmented_track();
     for choice in [
         None,

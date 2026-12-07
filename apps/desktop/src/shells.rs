@@ -201,6 +201,11 @@ fn header(
 }
 pub fn view(s: &Workspace, k: &Kit, index: usize) -> El {
     let l = live(s);
+    if l.panels.overlay() == Some(Screen::Shells)
+        && l.shell_panel.as_ref().is_some_and(|p| p.index == index)
+    {
+        return col();
+    }
     let session = &l.app.sessions[index];
     let (Some(shell), Some(remote)) = (session.shells.first(), session.remote_id.as_ref()) else {
         return col();
@@ -325,7 +330,7 @@ pub fn view(s: &Workspace, k: &Kit, index: usize) -> El {
             break;
         }
     }
-    body
+    body.child(ui::divider(k))
 }
 pub fn panel(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
@@ -417,7 +422,10 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .fill(k.c.layer_01)
+            .radius(8.0)
+            .fill(k.c.bg_base)
+            .border(1.0, k.c.border_base)
+            .clip_rounded(8.0)
             .scroll(rune::ScrollSpec { stick_bottom: true })
             .child(
                 text(if !output.is_empty() {

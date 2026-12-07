@@ -149,16 +149,24 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
             row()
                 .w_full()
                 .flex_wrap()
+                .justify_between()
                 .center_y()
                 .gap(8.)
                 .child(destinations)
-                .children((existing && handoff).then(|| harness(l.remote.form.provider, true, k))),
+                .children((existing && handoff).then(|| {
+                    row()
+                        .center_y()
+                        .gap(6.0)
+                        .child(ui::caption("Harness", k))
+                        .child(harness(l.remote.form.provider, true, k))
+                })),
         );
     }
     let mut settings = col()
         .w_full()
         .gap(12.0)
-        .child(repository(source, standalone, existing, k));
+        .child(repository(source, standalone, existing, k))
+        .child(ui::divider(k));
     if existing {
         settings = settings.child(machines(s, k, source, handoff));
     } else {
@@ -298,11 +306,7 @@ fn repository(source: &Source, standalone: bool, existing: bool, k: &Kit) -> El 
                 .child(ui::caption(&environment, k).truncate().help(help)),
         )
         .children(standalone.then(|| super::create::change_button(k)));
-    ui::card(k)
-        .key("vm-repository")
-        .px(10.0)
-        .py(8.0)
-        .child(summary)
+    col().key("vm-repository").w_full().py(2.0).child(summary)
 }
 
 fn has_machines(s: &Workspace, source: &Source) -> bool {
@@ -377,7 +381,7 @@ fn machines(s: &Workspace, k: &Kit, source: &Source, handoff: bool) -> El {
         };
         list = list.child(
             k.interactive(
-                ui::card(k).px(10.0).py(8.0).child(
+                col().w_full().px(8.0).py(8.0).radius(8.0).child(
                     row()
                         .w_full()
                         .min_h(32.0)
@@ -406,7 +410,19 @@ fn machines(s: &Workspace, k: &Kit, source: &Source, handoff: bool) -> El {
                                 ),
                         )
                         .child(state_badge)
-                        .child(ui::caption(action, k)),
+                        .child(
+                            text(action)
+                                .font(k.ty.small_medium)
+                                .color(if blocker.is_some() {
+                                    k.c.text_muted
+                                } else {
+                                    k.c.text_base
+                                })
+                                .px(8.0)
+                                .py(4.0)
+                                .radius(6.0)
+                                .fill(ui::tonal_fill(k)),
+                        ),
                 ),
             )
             .role("button")

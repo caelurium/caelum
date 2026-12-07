@@ -114,6 +114,8 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             notices.child(ui::skeleton("Loading overview", 6, k))
         }));
     };
+    let authoring_summary =
+        authoring::Editor::active(s).is_some_and(|e| e.field == authoring::Field::Summary);
     let head = &details.head_ref_oid;
     if live(s).panels.review_tab == 1 {
         if review.error.is_some() || review.notice.is_some() {
@@ -122,7 +124,7 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         return content
             .child(review_files_view(s, k, project, url, review))
             .children(
-                (!review.selected_comments.is_empty())
+                (!review.selected_comments.is_empty() && !authoring_summary)
                     .then(|| review_actions(s, k, project, url, review)),
             );
     }
@@ -170,11 +172,20 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .py(12.0)
         });
     }
-    let mut discussion = col().w_full().gap(10.0);
+    let mut discussion = col().w_full().gap(4.0);
+    let mut first = true;
     for comment in review.discussion.iter().chain(&review.reviews) {
+        if !first {
+            discussion = discussion.child(ui::divider(k));
+        }
+        first = false;
         discussion = discussion.child(comment_view(s, k, project, url, comment));
     }
     for thread in &review.threads {
+        if !first {
+            discussion = discussion.child(ui::divider(k));
+        }
+        first = false;
         discussion = discussion.child(thread_view(s, k, project, url, thread));
     }
     content = content.child(discussion);
@@ -202,7 +213,7 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     header
         .child(scroll(content).key("review-overview-scroll").scroll_bar(k))
         .children(
-            (!review.selected_comments.is_empty())
+            (!review.selected_comments.is_empty() && !authoring_summary)
                 .then(|| review_actions(s, k, project, url, review)),
         )
 }

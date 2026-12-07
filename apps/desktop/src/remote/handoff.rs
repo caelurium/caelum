@@ -111,9 +111,11 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                     if n == 1 { "message" } else { "messages" }
                 )
             };
-            body = body.child(ui::card(k).gap(4.0).padding(10.0).child(header_row).child(
-                ui::caption(format!("{summary} Unpublished Git work stays local."), k).wrap(),
-            ));
+            body = body
+                .child(col().w_full().gap(4.0).pb(2.0).child(header_row).child(
+                    ui::caption(format!("{summary} Unpublished Git work stays local."), k).wrap(),
+                ))
+                .child(ui::divider(k));
         }
     }
     if l.app.remote.inventory.is_none() {

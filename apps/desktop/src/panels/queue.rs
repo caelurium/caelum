@@ -108,45 +108,74 @@ pub fn queue_summary(s: &Workspace, k: &Kit, index: usize) -> El {
             k.c.icon_muted,
         )
     };
-    k.interactive(
-        row()
-            .center_y()
-            .gap(5.0)
-            .h(24.0)
-            .px(8.0)
-            .radius(999.0)
-            .fill(fill)
-            .border(1.0, border)
-            .child(icon(&ui::QUEUE, 12.0).color(icon_fg).a11y_hidden())
-            .child(
-                text(&title)
-                    .font(k.ty.small_medium)
-                    .color(fg)
-                    .truncate()
-                    .min_w(0.0),
-            )
-            .child(ui::disclosure(open, k)),
-    )
-    .key("toggle-queued-messages")
-    .role("button")
-    .label(&title)
-    .help(if open {
-        "Hide queued messages"
-    } else {
-        "Show queued messages"
-    })
-    .expanded(open)
-    .focusable(true)
-    .focus_ring(1.5, 0.0, k.c.border_focus)
-    .on_press(move |s: &mut Workspace| {
-        let expanded = &mut live_mut(s).panels.expanded_queues;
-        if !expanded.remove(&index) {
-            expanded.insert(index);
+    let pill = k
+        .interactive(
+            row()
+                .center_y()
+                .gap(5.0)
+                .h(24.0)
+                .px(8.0)
+                .radius(999.0)
+                .fill(fill)
+                .border(1.0, border)
+                .child(icon(&ui::QUEUE, 12.0).color(icon_fg).a11y_hidden())
+                .child(
+                    text(&title)
+                        .font(k.ty.small_medium)
+                        .color(fg)
+                        .truncate()
+                        .min_w(0.0),
+                )
+                .child(ui::disclosure(open, k)),
+        )
+        .key("toggle-queued-messages")
+        .role("button")
+        .label(&title)
+        .help(if open {
+            "Hide queued messages"
+        } else {
+            "Show queued messages"
+        })
+        .expanded(open)
+        .focusable(true)
+        .focus_ring(1.5, 0.0, k.c.border_focus)
+        .on_press(move |s: &mut Workspace| {
+            let expanded = &mut live_mut(s).panels.expanded_queues;
+            if !expanded.remove(&index) {
+                expanded.insert(index);
+            }
+        })
+        .on_key(move |s: &mut Workspace, ev, _| {
+            ev.key == Key::Escape && live_mut(s).panels.expanded_queues.remove(&index)
+        });
+    let pause_action = (open && waiting.is_none() && !session.queue.is_empty()).then(|| {
+        if paused {
+            Button::new("Resume")
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(move |s: &mut Workspace| live_mut(s).app.resume_queue(index))
+                .build(k)
+                .h(24.0)
+                .px(8.0)
+                .label("Resume queued messages")
+                .key("resume-queued-messages")
+        } else {
+            Button::new("Pause")
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(move |s: &mut Workspace| {
+                    live_mut(s).app.sessions[index].queue_paused = true;
+                })
+                .build(k)
+                .h(24.0)
+                .px(8.0)
+                .label("Pause queue")
+                .key("pause-queued-messages")
         }
-    })
-    .on_key(move |s: &mut Workspace, ev, _| {
-        ev.key == Key::Escape && live_mut(s).panels.expanded_queues.remove(&index)
-    })
+    });
+    if let Some(action) = pause_action {
+        row().center_y().gap(4.0).child(action).child(pill)
+    } else {
+        pill
+    }
 }
 
 pub fn queue_details(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
@@ -189,36 +218,6 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
     let session = &live(s).app.sessions[index];
     let total = session.queue.len() + session.inbox.items.len();
     let waiting = session.auto_resume.waiting();
-    let paused = session.queue_paused && !session.queue.is_empty();
-    let trailing = if waiting.is_some() {
-        None
-    } else if paused {
-        Some(
-            Button::new("Resume")
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(move |s: &mut Workspace| live_mut(s).app.resume_queue(index))
-                .build(k)
-                .h(24.0)
-                .px(8.0)
-                .label("Resume queued messages")
-                .key("resume-queued-messages"),
-        )
-    } else if !session.queue.is_empty() {
-        Some(
-            Button::new("Pause")
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(move |s: &mut Workspace| {
-                    live_mut(s).app.sessions[index].queue_paused = true;
-                })
-                .build(k)
-                .h(24.0)
-                .px(8.0)
-                .label("Pause queue")
-                .key("pause-queued-messages"),
-        )
-    } else {
-        None
-    };
 
     let mut list = col().w_full().gap(4.0);
     if let Some(waiting) = waiting {
@@ -387,8 +386,7 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
         );
     }
 
-    list.children(trailing.map(|action| action.self_end()))
-        .child(ui::divider(k).opacity(0.6).mt(4.0))
+    list.child(ui::divider(k).opacity(0.6).mt(4.0))
 }
 
 fn auto_resume_banner(

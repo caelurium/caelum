@@ -1,4 +1,4 @@
-use rune::{El, Key, KeyEvent, Tx, col, row};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row};
 use rune_kit::{Kit, ScrollBar};
 
 use crate::context::EditMenu;
@@ -7,7 +7,7 @@ use crate::ui::Button;
 use crate::{Workspace, quiet_button, ui};
 
 use crate::live::Live;
-use crate::panels::{Screen, scroll};
+use crate::panels::Screen;
 use caelum_protocol::{GitWorktree, ProjectInfo};
 
 pub fn open_launcher(s: &mut Workspace) {
@@ -48,7 +48,7 @@ fn resolved_launch_provider(l: &crate::live::Live) -> caelum_core::application::
 
 pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
     let l = live(s);
-    let mut body = col().w_full().h_full().min_h(0.0).gap(12.0);
+    let mut body = col().w_full().min_h(0.0).gap(12.0);
     let available = l.app.available_providers(None);
     let launch_provider = resolved_launch_provider(l);
     let home = crate::home::is_home(s);
@@ -243,7 +243,15 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
         projects = projects.child(group);
     }
     body.child(
-        scroll(projects)
+        col()
+            .w_full()
+            .shrink()
+            .min_h(0.0)
+            .max_h(300.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(projects)
             .key("launcher-projects-scroll")
             .scroll_bar(k),
     )
