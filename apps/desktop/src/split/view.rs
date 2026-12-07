@@ -101,6 +101,7 @@ pub fn toolbar_heading(
         return crate::live::heading(s, k);
     };
     let primary_active = l.split.active == ActivePane::Primary;
+    let dim_inactive = l.app.preferences.dim_inactive_split;
 
     let primary_slot = row()
         .min_w(0.0)
@@ -114,7 +115,11 @@ pub fn toolbar_heading(
             rune::Color::TRANSPARENT
         })
         .center_y()
-        .opacity(if primary_active { 1.0 } else { 0.62 })
+        .opacity(if primary_active || !dim_inactive {
+            1.0
+        } else {
+            0.58
+        })
         .on_press(|s: &mut Workspace| {
             if live(s).split.active != ActivePane::Primary {
                 focus_pane(s, ActivePane::Primary);
@@ -141,7 +146,11 @@ pub fn toolbar_heading(
             rune::Color::TRANSPARENT
         })
         .center_y()
-        .opacity(if !primary_active { 1.0 } else { 0.62 })
+        .opacity(if !primary_active || !dim_inactive {
+            1.0
+        } else {
+            0.58
+        })
         .on_press(|s: &mut Workspace| {
             if live(s).split.active != ActivePane::Secondary {
                 focus_pane(s, ActivePane::Secondary);
@@ -308,12 +317,18 @@ pub fn wrap_main(
     };
     let ratio = l.split.ratio.clamp(0.25, 0.75);
     let orientation = l.split.orientation;
+    let dim_inactive = l.app.preferences.dim_inactive_split;
 
     let primary_el = col()
         .key("split-primary-pane")
         .w_full()
         .h_full()
         .min_h(0.0)
+        .opacity(if l.split.active == ActivePane::Primary || !dim_inactive {
+            1.0
+        } else {
+            0.72
+        })
         .on_press(|s: &mut Workspace| {
             if live(s).split.active != ActivePane::Primary {
                 focus_pane(s, ActivePane::Primary);
@@ -484,12 +499,18 @@ fn secondary_pane(
         SecondaryPane::Overview => crate::overview::view(s, k, layers),
     };
     let secondary_active = live(s).split.active == ActivePane::Secondary;
+    let dim_inactive = live(s).app.preferences.dim_inactive_split;
 
     let mut pane = col()
         .key("split-secondary-pane")
         .w_full()
         .h_full()
         .min_h(0.0)
+        .opacity(if secondary_active || !dim_inactive {
+            1.0
+        } else {
+            0.72
+        })
         .on_press(|s: &mut Workspace| {
             if live(s).split.active != ActivePane::Secondary {
                 focus_pane(s, ActivePane::Secondary);
@@ -509,7 +530,11 @@ fn secondary_pane(
                         .px(16.0)
                         .gap(6.0)
                         .center_y()
-                        .opacity(if secondary_active { 1.0 } else { 0.7 })
+                        .opacity(if secondary_active || !dim_inactive {
+                            1.0
+                        } else {
+                            0.65
+                        })
                         .children(secondary_active.then(|| active_dot(k)))
                         .child(sec_heading)
                         .child(rune::el().grow(1.0))

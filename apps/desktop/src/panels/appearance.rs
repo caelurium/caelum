@@ -168,6 +168,17 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit) -> El {
             .build(k)
             .key("peaceful-mode-switch"),
     );
+    let dim_split = row().justify_end().child(
+        Switch::new(preferences.dim_inactive_split)
+            .label("Dim inactive split pane")
+            .hide_label()
+            .on_toggle(|s: &mut Workspace| {
+                let p = &mut live_mut(s).app.preferences;
+                p.dim_inactive_split = !p.dim_inactive_split;
+            })
+            .build(k)
+            .key("dim-inactive-split-switch"),
+    );
     content
         .child(ui::divider(k).mt(8.0))
         .child(ui::caption("Home background", k).pt(8.0))
@@ -184,6 +195,13 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit) -> El {
             "Peaceful mode",
             "Hide tool calls and reasoning in conversations.",
             peaceful,
+            k,
+        ))
+        .child(ui::divider(k))
+        .child(crate::settings::setting_row(
+            "Dim inactive split pane",
+            "Fade the unfocused pane while working in split view.",
+            dim_split,
             k,
         ))
 }
