@@ -342,12 +342,17 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         let bottom = rune::memo::window_layout("message-composer")
             .zip(rune::memo::window_layout("shell"))
             .map_or(18.0, |(composer, shell)| shell[3] - composer[1] + 12.0);
-        layers.push(rune_kit::popover::raised(k, toast, ui::POPUP_RADIUS).pin(
-            Some(x),
-            None,
-            None,
-            Some(bottom),
-        ));
+        layers.push(
+            rune_kit::popover::raised(k, toast, ui::POPUP_RADIUS)
+                .transition(
+                    rune::Transition::offset(0.0, 6.0).combined(rune::Transition::opacity()),
+                )
+                .transition_motion(
+                    rune::Curve::tween(0.14, rune::Easing::EASE_OUT),
+                    rune::Curve::tween(0.10, rune::Easing::EASE_IN),
+                )
+                .pin(Some(x), None, None, Some(bottom)),
+        );
     }
     if let Some(index) = l.session_menu {
         ui::popup(

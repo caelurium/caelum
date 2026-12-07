@@ -375,7 +375,7 @@ pub(crate) fn section(
                     .key(key("manager-refresh-worktrees")),
             )
             .child(
-                ui::Button::new("Prune merged…")
+                ui::Button::new("Prune merged")
                 .variant(ButtonVariant::Neutral)
                 .disabled(eligible == 0 || preview_open)
                 .on_press({
@@ -397,7 +397,14 @@ pub(crate) fn section(
     )
     .child(ui::divider(k));
     if editing_form {
-        body = body.child(ui::card(k).child(crate::worktree::view(s, k, layers)));
+        body = body.child(
+            col()
+                .w_full()
+                .py(4.0)
+                .gap(12.0)
+                .child(crate::worktree::view(s, k, layers))
+                .child(ui::divider(k)),
+        );
     }
     if let Some(error) = error(app, project) {
         body = body.child(ui::notice("Couldn't update worktrees", error, k));

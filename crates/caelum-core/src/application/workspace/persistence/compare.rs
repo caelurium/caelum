@@ -84,6 +84,7 @@ impl Workspace {
             accent_color,
             home_background,
             peaceful_mode,
+            dim_inactive_split,
             session_scope,
             default_provider,
             worktree_directory,
@@ -107,6 +108,7 @@ impl Workspace {
             || *accent_color != saved.accent_color
             || *home_background != saved.home_background
             || *peaceful_mode != saved.peaceful_mode
+            || *dim_inactive_split != saved.dim_inactive_split
             || *session_scope != saved.session_scope
             || *default_provider != saved.default_provider
             || *worktree_directory != saved.worktree_directory

@@ -70,6 +70,9 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
             field["options"].as_array().cloned().unwrap_or_default()
         };
         for (i, option) in options.iter().enumerate() {
+            if i > 0 {
+                choices = choices.child(ui::divider(k));
+            }
             let value = option["value"].clone();
             let owner = owner.clone();
             let name = name.to_owned();
@@ -173,20 +176,12 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
                     prompt.request_id,
                     field["key"].as_str().unwrap_or_default()
                 ))
-                .radius(8.0)
-                .fill(if selected {
-                    k.alpha(k.c.text_accent, 0.10)
-                } else {
-                    k.alpha(k.c.text_base, 0.025)
-                })
-                .border(
-                    1.0,
-                    if selected {
-                        k.alpha(k.c.text_accent, 0.34)
-                    } else {
-                        k.alpha(k.c.text_base, 0.06)
-                    },
-                );
+                .radius(6.0);
+            let choice = if selected {
+                choice.fill(k.alpha(k.c.text_accent, 0.10))
+            } else {
+                choice
+            };
             choices = choices.child(choice);
         }
         if !options.is_empty() {

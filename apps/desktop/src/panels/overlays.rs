@@ -404,6 +404,9 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     let shell = rune::memo::window_layout("shell");
     let (width, frame) = if screen == Screen::RestoreCheckpoint {
         (520.0, frame.shrink())
+    } else if screen == Screen::RemoveVm {
+        let available = shell.map_or(420.0, |r| (r[3] - 170.0).max(220.0));
+        (460.0, frame.shrink().max_h(available))
     } else if screen == Screen::Palette && crate::palette::destinations::shown(live(s)) {
         let (width, height) = fixed_dialog_size(s, screen);
         let available = shell.map_or(height, |r| (r[3] - 170.0).max(220.0));
@@ -413,7 +416,10 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         let available = shell.map_or(height, |r| (r[3] - 170.0).max(220.0));
         (width, frame.h(height.min(available)))
     };
-    let width = if matches!(screen, Screen::RestoreCheckpoint | Screen::Palette) {
+    let width = if matches!(
+        screen,
+        Screen::RestoreCheckpoint | Screen::RemoveVm | Screen::Palette
+    ) {
         shell.map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
     } else {
         width

@@ -4,7 +4,7 @@ use rune_kit::{ButtonVariant, Kit};
 
 pub(super) fn button(id: &str, k: &Kit) -> El {
     let id = id.to_owned();
-    ui::Button::new("Conversations…")
+    ui::Button::new("Conversations")
         .variant(ButtonVariant::GhostMuted)
         .on_press_tx(move |s, tx| crate::commands::sessions::open_machine(s, id.clone(), tx))
         .build(k)

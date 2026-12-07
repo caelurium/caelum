@@ -21,6 +21,7 @@ pub struct Preferences {
     pub accent_color: String,
     pub home_background: String,
     pub peaceful_mode: bool,
+    pub dim_inactive_split: bool,
     pub session_scope: super::SessionScope,
     pub default_provider: Provider,
     pub worktree_directory: String,
@@ -49,6 +50,7 @@ impl Default for Preferences {
             accent_color: "violet".into(),
             home_background: "default".into(),
             peaceful_mode: false,
+            dim_inactive_split: true,
             session_scope: super::SessionScope::default(),
             default_provider: Provider::Codex,
             worktree_directory: String::new(),
@@ -114,8 +116,9 @@ impl Preferences {
         if let Some(theme @ ("light" | "dark" | "system")) = value["theme"].as_str() {
             settings.theme = theme.into();
         }
-        if let Some(family @ ("caelum" | "vercel" | "catppuccin" | "nord" | "tokyo-night")) =
-            value["themeFamily"].as_str()
+        if let Some(
+            family @ ("caelum" | "vercel" | "linear" | "catppuccin" | "nord" | "tokyo-night"),
+        ) = value["themeFamily"].as_str()
         {
             settings.theme_family = family.into();
         }
