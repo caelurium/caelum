@@ -47,6 +47,7 @@ standard_overlays!(
     Context,
     ApprovalRules,
     RestoreCheckpoint,
+    VmLogin,
     VmSetup,
     Fork,
     Runner,
@@ -217,6 +218,7 @@ pub(super) fn close(s: &mut Workspace) {
 
 pub(super) fn dismiss(l: &mut crate::live::Live, overlay: Option<Screen>) {
     match overlay {
+        Some(Screen::VmLogin) => crate::remote::login::cancel(l),
         Some(Screen::Shells) => l.shell_panel = None,
         Some(Screen::Fork) => l.app.cancel_rewind_confirmation(),
         Some(Screen::Timeline) => l.app.dismiss_fork(),
@@ -306,6 +308,7 @@ pub(super) fn body<'a>(
             },
             crate::remote::removal(s, k),
         ),
+        Screen::VmLogin => ("ChatGPT sign-in on VM", crate::remote::login::view(s, k)),
         Screen::Worktrees => ("Worktrees", crate::overview::worktrees::scoped(s, k, menus)),
         Screen::Shells => ("Background commands", crate::shells::panel(s, k)),
         Screen::Subagents => ("Subagents", crate::subagents::panel(s, k)),
@@ -413,7 +416,10 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         let available = shell.map_or(height, |r| (r[3] - 170.0).max(220.0));
         (width, frame.h(height.min(available)))
     };
-    let width = if matches!(screen, Screen::RestoreCheckpoint | Screen::Palette) {
+    let width = if matches!(
+        screen,
+        Screen::VmLogin | Screen::RestoreCheckpoint | Screen::Palette
+    ) {
         shell.map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
     } else {
         width
@@ -446,6 +452,7 @@ fn fixed_dialog_size(s: &Workspace, screen: Screen) -> (f32, f32) {
                 276.0
             },
         ),
+        Screen::VmLogin => (520.0, 330.0),
         Screen::Fork => (580.0, 420.0),
         _ => (660.0, 420.0),
     }

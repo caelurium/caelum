@@ -25,7 +25,9 @@ pub use menus::delete_confirmation;
 pub use menus::new_general_session;
 pub use menus::overlays;
 pub(crate) use reading::Bookmark;
-pub use runtime::setup;
+#[cfg(test)]
+pub use runtime::presented_focus;
+pub use runtime::{frame_drawn, setup};
 pub(crate) use sidebar::SESSION_ROW_HEIGHT;
 pub use sidebar::on_key as sidebar_key;
 pub(crate) use sidebar::select as select_session;
@@ -536,10 +538,12 @@ impl Live {
         for event in &mut events {
             self.app.merge_broker_event(None, event);
         }
+        changed |= crate::remote::login::events(self, &events);
         changed |= self.apply_events(events);
         if had_events {
             crate::completion::sync(self);
         }
+        changed |= crate::remote::login::poll(self, tx);
         changed |= crate::remote::sync(self, tx);
         changed |= crate::remote::native::poll(self);
         changed |= self.app.acknowledge();
@@ -624,10 +628,12 @@ impl Live {
                     }
                     continue;
                 }
+                crate::remote::login::observe_command(self, id, &command);
                 let wake = self.waker();
                 let app = &self.app;
                 let runtime = self.runtime.as_mut().unwrap();
                 if let Err(error) = self.native.submit(runtime, app, wake, id, command) {
+                    crate::remote::login::submit_failed(self, id, &error);
                     self.apply(Event::Completed(id, Err(error)));
                     changed = true;
                 }
@@ -765,38 +771,4 @@ pub fn open_project(s: &mut Workspace, tx: &mut Tx) {
             Err(error) => live_mut(s).app.error = Some(error.to_string()),
         },
     );
-}
-
-/// Rune's Tx exposes focus only during key handlers. Read the presented focus after
-/// navigation (including Tab, pointer and accessibility moves), never from a timer.
-pub fn presented_focus(rt: &rune::Runtime<Workspace>) -> Option<Option<String>> {
-    let l = rt.state.live.as_ref()?;
-
-    let observation = (rt.stats.commits, rt.has_focus());
-    if l.focus_observation.replace(Some(observation)) == Some(observation) {
-        return None;
-    }
-    let focused = rt.presented_focus_key();
-    (l.focus_key.as_deref() != focused).then(|| focused.map(str::to_owned))
-}
-
-pub fn frame_drawn(rt: &rune::Runtime<Workspace>) {
-    crate::latency::drawn(rt);
-    crate::updates::drawn(rt);
-    if let Some(live) = &rt.state.live
-        && !live.fixture
-        && !live.evaluation
-        && live.provider_probe.get() == ProviderProbe::Frame
-        && let Some(handle) = &rt.state.handle
-    {
-        live.provider_probe.set(ProviderProbe::Pending);
-        handle.update(|_, _| {});
-    }
-    if let Some(focused) = presented_focus(rt)
-        && let Some(handle) = &rt.state.handle
-    {
-        handle.update(move |s, _| {
-            live_mut(s).focus_key = focused;
-        });
-    }
 }

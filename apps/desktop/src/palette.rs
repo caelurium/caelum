@@ -90,6 +90,7 @@ enum Action {
     Fork,
     Rename,
     SideQuestion,
+    VmChatGptLogin(String),
     SelectSession(usize),
     SelectProject(String),
     SelectWorktree(String),
@@ -438,6 +439,7 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
         "peaceful quiet focus hide tool calls reasoning clean",
         Action::TogglePeacefulMode,
     ));
+    projects::append_vm_login(l, &mut entries);
     entries.push(Entry::new(
         Section::Commands,
         "Settings",

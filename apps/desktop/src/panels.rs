@@ -77,6 +77,7 @@ pub enum Screen {
     Runner,
     Review,
     Remote,
+    VmLogin,
     VmSetup,
     RemoveVm,
     VmStats,

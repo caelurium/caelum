@@ -41,6 +41,13 @@ pub enum Task {
         #[serde(default = "default_usage_provider")]
         provider: crate::application::Provider,
     },
+    VmChatGptLoginStart {
+        project: String,
+    },
+    VmChatGptLoginPoll {
+        project: String,
+        attempt_id: String,
+    },
     Stats {
         project: String,
         filter: OpenCodeStatsFilter,
@@ -209,6 +216,8 @@ pub enum TaskReply {
     InstalledProviders(Vec<crate::application::Provider>),
     Image(String),
     Usage(serde_json::Value),
+    VmChatGptLogin(VmChatGptLoginAttempt),
+    VmChatGptLoginStatus(VmChatGptLoginStatus),
     Stats(OpenCodeStats, Vec<OpenCodeStatsProject>),
     Directory(ProjectDirectoryListing),
     File(ProjectFileContent),

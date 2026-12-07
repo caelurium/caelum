@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 mod github_review;
+mod login;
 mod stats;
 mod worktree;
 pub use github_review::GitHubDiffSide;
@@ -11,6 +12,7 @@ pub use github_review::GitHubReviewDraft;
 pub use github_review::GitHubReviewEvent;
 pub use github_review::GitHubReviewWrite;
 pub use github_review::GitHubReviewWriteResult;
+pub use login::*;
 pub use stats::*;
 pub use worktree::*;
 

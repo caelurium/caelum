@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    application::{Event, Options, Provider, Scope, Workspace},
+    application::{Event, Options, Provider, Scope, Task, Workspace},
     remote::{Host, MachineId},
 };
 use std::{sync::mpsc, time::Duration};
@@ -27,6 +27,34 @@ fn request(
     };
     assert_eq!(owner, id);
     result
+}
+
+#[test]
+fn vm_chatgpt_login_never_runs_on_the_laptop() {
+    let temp = tempfile::tempdir().unwrap();
+    let parent = temp.path().join("workspace.json");
+    let target = NativeTarget {
+        machine: MachineId {
+            host: Host::Boat,
+            account: "account-1".into(),
+            id: "vm-example".into(),
+        },
+        repository: "example/project".into(),
+        checkout_root: "/workspace/checkout".into(),
+    };
+    let mut local = local(&target, &parent);
+    for task in [
+        Task::VmChatGptLoginStart {
+            project: target.checkout_root.clone(),
+        },
+        Task::VmChatGptLoginPoll {
+            project: target.checkout_root.clone(),
+            attempt_id: "con_0123456789ABCDEFGHIJKLMNOP".into(),
+        },
+    ] {
+        let error = request(&mut local, 1, Command::Task(task)).unwrap_err();
+        assert!(error.contains("cannot run on the laptop"));
+    }
 }
 
 #[test]

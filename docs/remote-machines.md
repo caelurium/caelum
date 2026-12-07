@@ -70,12 +70,40 @@ stop that service on the VM, then choose **Refresh checkout**. This retries
 on the same machine. A ready runner confirms API compatibility; provider
 credentials and model access are configured on the VM.
 
+### Sign in to ChatGPT on the VM
+
+The VM's OpenCode service owns its ChatGPT credential. Caelum does not copy
+your laptop's OpenCode login to the VM. After the runner is ready, choose
+**Sign in on VM…** in its setup card. You can also use **ChatGPT sign-in on
+VM** from a VM session's **…** menu, the VM row's context menu, the command
+palette, or **Settings → Providers → OpenCode** while that VM is selected.
+
+Caelum asks the VM's OpenCode service for a device sign-in, then shows a
+one-time code and the ChatGPT sign-in page. Open that page on your computer,
+enter the code there, and leave Caelum open while it waits. On success the
+new credential is active in the VM's OpenCode service and Caelum refreshes
+the VM's model catalogue. **Cancel** stops waiting; the code expires on its
+own. A failed or expired attempt can be retried from the same surface.
+
+This is separate from your laptop's provider login. Signing in on the VM does
+not sign this computer in or out, and signing in locally does not change the
+VM. To reconnect an existing runner, use the same action even if its old
+credential still appears active. This is useful when an earlier credential
+was copied from another machine or is rejected by OpenAI. You do not need to
+sign out on this computer or remove the VM's old credential first. Starting a
+new sign-in does not delete the VM's previous credentials; OpenCode activates
+the newly created one. If the VM's OpenCode service restarts before the
+attempt finishes, start a new sign-in because the old attempt no longer
+exists.
+
+![ChatGPT device sign-in waiting for its one-time code on a VM](design/previews/rune-dark-remote-login-small.png)
+
 When the checkout says **OpenCode runner ready**, Caelum opens an OpenCode
 session directly on the remote checkout (and selecting the VM from the sidebar
 or **New session** opens straight into that OpenCode lane). **Local → Remote VM…**
 also supports handing off a local conversation to an OpenCode VM.
 
-![Ready Boat runner with the Open OpenCode session action](design/previews/rune-dark-remote-runner-small.png)
+![Ready Boat runner with sign-in and Open OpenCode session actions](design/previews/rune-dark-remote-runner-small.png)
 
 You can disconnect while the VM is running and return to the same session;
 Caelum reconciles existing history and pending input. **Stop machine** stops

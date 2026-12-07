@@ -142,6 +142,7 @@ fn actions(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
             .key("refresh-remote-checkout"),
     );
     if c.shows_runner_setup() && app.can_open_vm_session(id) && !app.remote.jobs.contains_key(id) {
+        actions = actions.child(super::login::setup_button(s, k, id));
         let lane = format!("{id}/opencode");
         actions = actions.child(
             ui::Button::new("Open OpenCode session")
