@@ -57,6 +57,7 @@ interactions = {
     "composer-queue-expanded": ("composer-queued", [{"t": 0.25, "key": "toggle-queued-messages"}]),
     "turn-timing-expanded": ("turn-timing", [{"t": 0.25, "key": "output-details-0-reply"}]),
     "subagents-expanded": ("subagents-mixed", [{"t": 0.25, "key": "subagents-composer-toggle"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
+    "subagents-hover": ("subagents-mixed", [{"t": 0.25, "type": "move", "key": "subagents-composer-toggle"}]),
     "subagents-transcript-expanded": ("subagents-mixed", [{"t": 0.25, "key": "subagent-0-batch-opencode-tool-explore"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
     "subagents-inspector": ("subagents-mixed", [{"t": 0.25, "key": "subagents-composer-inspect"}]),
     "composer-grow": ("composer-empty", [{"t": 0.15, "key": "live-draft-0"}, {"t": 0.25, "paste": "Keep the conversation visible above the editor.\nLet the draft grow naturally as I write.\nPreserve selection and undo history.\n\nReview the captured file snapshots before sending.\nUse the same syntax colours as the file viewer.\nKeep the toolbar quiet and compact.\n"}]),

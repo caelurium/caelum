@@ -89,7 +89,9 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
                 .grow(1.0)
                 .center_y()
                 .gap(7.0)
+                .px(4.0)
                 .py(2.0)
+                .radius(5.0)
                 .child(ui::disclosure(expanded, k))
                 .child(
                     text(&heading)
