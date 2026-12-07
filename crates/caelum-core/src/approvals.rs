@@ -470,4 +470,167 @@ mod tests {
         assert_eq!(broker.pending()[0].project_path, "/workspace/one");
         drop(first_waiter);
     }
+
+    #[test]
+    fn trace_conforms_to_spock_spec() {
+        use std::collections::HashMap;
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        let broker = ApprovalBroker::default();
+        let mut attempt_ids: HashMap<String, usize> = HashMap::new();
+        let mut next_attempt = 0usize;
+        let mut trace = vec![json!({
+            "state": { "open": true, "pending": [] }
+        })];
+
+        let snapshot_pending = |broker: &ApprovalBroker, attempts: &HashMap<String, usize>| {
+            let mut entries: Vec<_> = broker
+                .pending()
+                .into_iter()
+                .map(|p| json!([p.request_id, attempts[&p.attempt]]))
+                .collect();
+            entries.sort_by_key(|v| v[0].as_str().unwrap_or_default().to_owned());
+            entries
+        };
+
+        // 1. request("k1") -> attempt 0
+        let w0 = broker.request(request("k1")).unwrap();
+        let prompt0 = broker.pending().pop().unwrap();
+        let a0 = next_attempt;
+        next_attempt += 1;
+        attempt_ids.insert(prompt0.attempt.clone(), a0);
+        trace.push(json!({
+            "action": "request",
+            "args": ["k1"],
+            "state": { "open": true, "pending": snapshot_pending(&broker, &attempt_ids) }
+        }));
+
+        // 2. resolve_prompt("k1", 0, AllowOnce)
+        broker
+            .resolve_prompt(&prompt0, ApprovalDecision::AllowOnce)
+            .unwrap();
+        trace.push(json!({
+            "action": "resolve_prompt",
+            "args": ["k1", a0, "AllowOnce"],
+            "state": { "pending": snapshot_pending(&broker, &attempt_ids) }
+        }));
+
+        // 3. request("k1") -> attempt 1
+        let w1 = broker.request(request("k1")).unwrap();
+        let prompt1 = broker.pending().pop().unwrap();
+        let a1 = next_attempt;
+        next_attempt += 1;
+        attempt_ids.insert(prompt1.attempt.clone(), a1);
+        trace.push(json!({
+            "action": "request",
+            "args": ["k1"],
+            "state": { "pending": snapshot_pending(&broker, &attempt_ids) }
+        }));
+
+        // 4. dismiss("k1")
+        broker.dismiss("test-provider", "/workspace/test", "k1");
+        trace.push(json!({
+            "action": "dismiss",
+            "args": ["k1"],
+            "state": { "pending": snapshot_pending(&broker, &attempt_ids) }
+        }));
+
+        // 5. request("k1") -> attempt 2 (reissued while w0 and w1 are still live)
+        let w2 = broker.request(request("k1")).unwrap();
+        let prompt2 = broker.pending().pop().unwrap();
+        let a2 = next_attempt;
+        attempt_ids.insert(prompt2.attempt.clone(), a2);
+        trace.push(json!({
+            "action": "request",
+            "args": ["k1"],
+            "state": { "pending": snapshot_pending(&broker, &attempt_ids) }
+        }));
+
+        // 6. retire_waiter(0): dropping old waiter must not touch reissued attempt 2
+        assert_eq!(w0.wait(Duration::ZERO), ApprovalDecision::AllowOnce);
+        trace.push(json!({
+            "action": "retire_waiter",
+            "args": [a0],
+            "state": { "pending": snapshot_pending(&broker, &attempt_ids) }
+        }));
+
+        // 7. resolve("k1", Deny)
+        broker
+            .resolve(
+                "test-provider",
+                "/workspace/test",
+                "k1",
+                ApprovalDecision::Deny,
+            )
+            .unwrap();
+        trace.push(json!({
+            "action": "resolve",
+            "args": ["k1", "Deny"],
+            "state": { "pending": snapshot_pending(&broker, &attempt_ids) }
+        }));
+
+        // 8. retire_waiter(1) and retire_waiter(2)
+        assert_eq!(w1.decision(Duration::ZERO), None);
+        trace.push(json!({
+            "action": "retire_waiter",
+            "args": [a1],
+            "state": { "pending": snapshot_pending(&broker, &attempt_ids) }
+        }));
+        assert_eq!(w2.wait(Duration::ZERO), ApprovalDecision::Deny);
+        trace.push(json!({
+            "action": "retire_waiter",
+            "args": [a2],
+            "state": { "pending": snapshot_pending(&broker, &attempt_ids) }
+        }));
+
+        // 9. shutdown()
+        broker.shutdown();
+        trace.push(json!({
+            "action": "shutdown",
+            "args": [],
+            "state": { "open": false, "pending": snapshot_pending(&broker, &attempt_ids) }
+        }));
+
+        let jsonl = trace
+            .iter()
+            .map(|line| serde_json::to_string(line).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let spock = std::env::var("SPOCK_BIN").unwrap_or_else(|_| "spock".to_owned());
+        let spec = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../specs/approval_broker.spock");
+        let Ok(mut child) = Command::new(&spock)
+            .args([
+                "trace",
+                spec.to_str().unwrap(),
+                "-",
+                "--model",
+                "small",
+                "--require-all-actions",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        else {
+            return;
+        };
+
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(jsonl.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "spock trace failed (exit {:?}):\n{}\n{}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
 }

@@ -151,7 +151,19 @@ impl Workspace {
         let session = &mut self.sessions[index];
         if session.history.request() == Some(request) {
             session.cancel_history_read();
-            session.error = Some(error);
+            let retrying_auto_resume = session.pending_auto_retry > 0
+                && !session.queue.is_empty()
+                && !session.queue_paused;
+            if retrying_auto_resume {
+                let now = crate::application::presentation::now();
+                if super::auto_resume::classify_retryable_error(&error, now).is_some() {
+                    self.schedule_auto_resume(index, &error, now);
+                    return;
+                }
+                self.sessions[index].pending_auto_retry = 0;
+                self.sessions[index].queue_paused = true;
+            }
+            self.sessions[index].error = Some(error);
         }
     }
 

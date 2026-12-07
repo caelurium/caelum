@@ -461,3 +461,31 @@ fn worktree_cleanup_settings_are_clamped_and_persisted() {
     assert!(restored.preferences.weekly_worktree_cleanup);
     assert_eq!(restored.preferences.worktree_cleanup_last_run_ms, Some(123));
 }
+
+#[test]
+fn side_question_is_blocked_while_worktree_prune_is_reserved() {
+    let mut app = Workspace::default();
+    app.projects.push(ProjectInfo {
+        path: "/main".into(),
+        name: "Main".into(),
+    });
+    app.project_roots.insert("/linked".into(), "/main".into());
+    app.managed_worktrees.insert("/linked".into());
+    let index = app.new_session(scope("/linked"));
+    app.sessions[index].remote_id = Some("sess-1".into());
+    app.commands();
+
+    app.prune_merged_worktrees(
+        "/main",
+        vec![lifecycle("/linked", vec![WorktreeLifecycleFlag::Merged])],
+    );
+    assert!(
+        !app.ask(index, "Explain this diff".into()),
+        "side question must be blocked while /linked is reserved for pruning"
+    );
+    assert!(!app.sessions[index].generating_side_answer());
+    assert!(app.sessions[index]
+        .error
+        .as_deref()
+        .is_some_and(|e| e.contains("being cleaned up")));
+}
