@@ -107,6 +107,18 @@ jobs:
           path: target/cargo-timings/*.html
           if-no-files-found: ignore
           retention-days: 14
+  spock-specs:
+    name: spock-specs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+      - name: Install Spock
+        run: |
+          bash scripts/dev/install_spock.sh "${{ runner.temp }}/spock-bin"
+          echo "${{ runner.temp }}/spock-bin" >> "$GITHUB_PATH"
+      - run: make specs
   rust-test:
     name: rust-tests
     runs-on: ubuntu-24.04
@@ -120,6 +132,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: rust-test
+      - name: Install Spock for trace validation tests
+        run: |
+          bash scripts/dev/install_spock.sh "${{ runner.temp }}/spock-bin"
+          echo "${{ runner.temp }}/spock-bin" >> "$GITHUB_PATH"
       - run: cargo test --locked --timings -p caelum-core -p caelum-protocol -p caelum-cli -- --test-threads=4
       - name: Exercise the native workspace and fake Codex over OpenSSH
         run: |
