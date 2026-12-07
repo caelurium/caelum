@@ -31,6 +31,7 @@ mod session_feed;
 mod sessions;
 mod settings;
 mod smoke;
+mod starters;
 mod subagents;
 mod task_rail;
 mod tools;
