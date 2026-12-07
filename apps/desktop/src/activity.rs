@@ -368,13 +368,22 @@ pub fn tool(
                                                 file_owner.1
                                             )),
                                     )
-                                    .child(
-                                        quiet_button(&glyphs::COPY, "Copy patch")
-                                            .on_press_tx(move |_: &mut Workspace, tx| {
-                                                tx.copy(copy.clone())
+                                    .child({
+                                        let copy_key =
+                                            format!("copy-patch-{index}-{}-{file}", file_owner.1);
+                                        let feedback_key = copy_key.clone();
+                                        crate::copy_feedback::button(s, &copy_key, "Copy patch")
+                                            .on_press_tx(move |s: &mut Workspace, tx| {
+                                                crate::copy_feedback::text(
+                                                    s,
+                                                    tx,
+                                                    feedback_key.clone(),
+                                                    copy.clone(),
+                                                );
                                             })
-                                            .build(&kit),
-                                    )
+                                            .build(&kit)
+                                            .key(copy_key)
+                                    })
                             }
                         })
                         .build(s, &palette)
@@ -544,6 +553,8 @@ fn tool_output(
         .flatten();
     let spans = syntax::SyntaxTheme::from_kit(k).spans(&syntax::highlight(language, displayed), 0);
     let entry_id = entry.id.clone();
+    let copy_key = format!("{key}-copy");
+    let feedback_key = copy_key.clone();
     let mut body = col().w_full().gap(4.0).child(
         col()
             .w_full()
@@ -573,17 +584,26 @@ fn tool_output(
                     .scroll_bar(k),
             )
             .child(
-                quiet_button(&glyphs::COPY, &format!("Copy {}", name.to_lowercase()))
-                    .on_press_tx(move |s: &mut Workspace, tx| {
-                        let entries = &live(s).app.sessions[index].conversation.entries;
-                        if let Some(e) = entries.iter().rev().find(|e| e.id == entry_id) {
-                            let t = Tool::from_entry(e, 0);
-                            tx.copy(if error { t.error } else { t.output });
-                        }
-                    })
-                    .build(k)
-                    .key(format!("{key}-copy"))
-                    .pin(None, Some(0.0), Some(0.0), None),
+                crate::copy_feedback::button(
+                    s,
+                    &copy_key,
+                    &format!("Copy {}", name.to_lowercase()),
+                )
+                .on_press_tx(move |s: &mut Workspace, tx| {
+                    let entries = &live(s).app.sessions[index].conversation.entries;
+                    if let Some(e) = entries.iter().rev().find(|e| e.id == entry_id) {
+                        let t = Tool::from_entry(e, 0);
+                        crate::copy_feedback::text(
+                            s,
+                            tx,
+                            feedback_key.clone(),
+                            if error { t.error } else { t.output },
+                        );
+                    }
+                })
+                .build(k)
+                .key(copy_key)
+                .pin(None, Some(0.0), Some(0.0), None),
             ),
     );
     let lines = value.lines().count();

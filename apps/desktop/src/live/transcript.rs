@@ -413,6 +413,7 @@ pub(super) fn timeline_row(
                     bubble = bubble.child(attachments);
                 }
                 let copy_key = format!("copy-user-{index}-{row_id}");
+                let feedback_key = copy_key.clone();
                 let focused = live
                     .focus_key
                     .as_ref()
@@ -420,8 +421,15 @@ pub(super) fn timeline_row(
                 let mut turn = row().w_full().justify_end().gap(6.0);
                 if !message.is_empty() {
                     turn = turn.child(
-                        quiet_button(&glyphs::COPY, "Copy message")
-                            .on_press_tx(move |_: &mut Workspace, tx| tx.copy(message.clone()))
+                        crate::copy_feedback::button(s, &copy_key, "Copy message")
+                            .on_press_tx(move |s: &mut Workspace, tx| {
+                                crate::copy_feedback::text(
+                                    s,
+                                    tx,
+                                    feedback_key.clone(),
+                                    message.clone(),
+                                );
+                            })
                             .build(k)
                             .key(copy_key)
                             .self_end()
@@ -434,6 +442,8 @@ pub(super) fn timeline_row(
                 let id = entry.id.clone();
                 let bookmark_id = entry.id.clone();
                 let bookmarked = session.is_bookmarked(&entry.id);
+                let copy_key = format!("copy-response-{index}-{row_id}");
+                let feedback_key = copy_key.clone();
                 item = item
                     .child(
                         row()
@@ -482,7 +492,7 @@ pub(super) fn timeline_row(
                                         .key(format!("bookmark-response-{index}-{row_id}")),
                                     )
                                     .child(
-                                        quiet_button(&glyphs::COPY, "Copy response")
+                                        crate::copy_feedback::button(s, &copy_key, "Copy response")
                                             .on_press_tx(move |s: &mut Workspace, tx| {
                                                 if let Some(entry) = live_mut(s).app.sessions
                                                     [index]
@@ -491,15 +501,19 @@ pub(super) fn timeline_row(
                                                     .iter()
                                                     .find(|entry| entry.id == id)
                                                 {
-                                                    tx.copy(
-                                                        caelum_core::application::presentation::entry_text(
-                                                            entry,
-                                                        ),
+                                                    let text = caelum_core::application::presentation::entry_text(
+                                                        entry,
+                                                    );
+                                                    crate::copy_feedback::text(
+                                                        s,
+                                                        tx,
+                                                        feedback_key.clone(),
+                                                        text,
                                                     );
                                                 }
                                             })
                                             .build(k)
-                                            .key(format!("copy-response-{index}-{row_id}")),
+                                            .key(copy_key),
                                     ),
                             ),
                     )

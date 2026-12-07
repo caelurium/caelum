@@ -11,6 +11,7 @@ mod context;
 mod context_breakdown;
 mod conversation_controls;
 mod conversations;
+mod copy_feedback;
 mod diagrams;
 mod files;
 mod home;
