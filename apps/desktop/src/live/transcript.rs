@@ -264,6 +264,20 @@ pub(super) fn timeline_row(
                     dismissible_notice(
                         &format!("Connect {}", ui::provider_name(session.scope.provider)),
                         error,
+                        Some(
+                            Button::new("Provider settings")
+                                .variant(ButtonVariant::Neutral)
+                                .on_press(move |s: &mut Workspace| {
+                                    let l = live_mut(s);
+                                    l.panels.settings_page = crate::settings::Page::Providers;
+                                    l.panels.settings_provider =
+                                        l.app.sessions[index].scope.provider;
+                                    crate::panels::show(s, crate::panels::Screen::Settings);
+                                })
+                                .build(k)
+                                .h(28.0)
+                                .px(10.0),
+                        ),
                         "Dismiss connection notice",
                         format!("dismiss-provider-notice-{index}"),
                         move |s: &mut Workspace| {
@@ -271,20 +285,7 @@ pub(super) fn timeline_row(
                         },
                         k,
                     )
-                    .key(format!("provider-notice-{index}"))
-                    .child(
-                        Button::new("Provider settings")
-                            .variant(ButtonVariant::Neutral)
-                            .on_press(move |s: &mut Workspace| {
-                                let l = live_mut(s);
-                                l.panels.settings_page = crate::settings::Page::Providers;
-                                l.panels.settings_provider = l.app.sessions[index].scope.provider;
-                                crate::panels::show(s, crate::panels::Screen::Settings);
-                            })
-                            .build(k)
-                            .mt(4.0)
-                            .self_start(),
-                    ),
+                    .key(format!("provider-notice-{index}")),
                 );
             }
         }
@@ -626,6 +627,7 @@ pub(super) fn timeline_row(
             dismissible_notice(
                 "Session needs attention",
                 error,
+                None,
                 "Dismiss session notice",
                 format!("dismiss-session-error-{index}"),
                 move |s: &mut Workspace| live_mut(s).app.dismiss_session_error(index),
@@ -755,32 +757,46 @@ fn transcript_clearance(l: &super::Live) -> f32 {
 fn dismissible_notice(
     title: &str,
     detail: &str,
+    action: Option<El>,
     dismiss_label: &str,
     dismiss_key: impl Into<String>,
     on_dismiss: impl Fn(&mut Workspace) + 'static,
     k: &Kit,
 ) -> El {
-    ui::card(k)
-        .gap(4.0)
+    row()
+        .w_full()
+        .center_y()
+        .gap(12.0)
+        .px(14.0)
+        .py(10.0)
+        .radius(8.0)
+        .fill(k.c.layer_01)
         .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
                 .child(
-                    text(title)
-                        .font(k.ty.ui_medium)
-                        .color(k.c.danger.fg)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .wrap(),
+                    row()
+                        .center_y()
+                        .gap(7.0)
+                        .child(rune::el().size(6.0, 6.0).radius(3.0).fill(k.c.danger.fg))
+                        .child(
+                            text(title)
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_base)
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .wrap(),
+                        ),
                 )
-                .child(
-                    quiet_button(&glyphs::CLOSE, dismiss_label)
-                        .on_press(on_dismiss)
-                        .build(k)
-                        .key(dismiss_key),
-                ),
+                .child(ui::caption(detail, k).selectable(true).wrap()),
         )
-        .child(ui::caption(detail, k).selectable(true))
+        .children(action)
+        .child(
+            quiet_button(&glyphs::CLOSE, dismiss_label)
+                .on_press(on_dismiss)
+                .build(k)
+                .key(dismiss_key),
+        )
 }
