@@ -310,7 +310,7 @@ impl Workspace {
             .filter(|s| s.scope.project == project)
         {
             s.forget();
-            s.queue_paused = true;
+            s.pause_queue();
         }
         if self.active_project.as_ref() == Some(&project) {
             self.leave_conversation();

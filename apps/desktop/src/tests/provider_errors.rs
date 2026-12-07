@@ -66,7 +66,7 @@ fn provider_errors_are_readable_copyable_and_dismissible_without_changing_the_dr
         let l = rt.state.live.as_ref().unwrap();
         assert_eq!(l.drafts[0].text, "Keep this café draft");
         assert_eq!(l.drafts[0].focus, caret);
-        assert!(l.app.sessions[0].queue_paused);
+        assert!(l.app.sessions[0].queue_paused());
         click(&mut rt, "live-draft-0");
         key(
             &mut rt,

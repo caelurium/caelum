@@ -17,11 +17,9 @@ pub struct Form {
     pub(crate) project: String,
     provider: Provider,
     embedded: bool,
-    pending_open: Option<u64>,
     destination: Destination,
     branch: TextEdit,
     search: TextEdit,
-    menu: bool,
     phase: Phase,
 }
 
@@ -51,10 +49,12 @@ enum Phase {
     Editing {
         base: String,
         failure: Option<String>,
+        menu: bool,
     },
     Submitted(u64, Create),
     Created {
         base: String,
+        pending_open: Option<u64>,
     },
 }
 
@@ -89,9 +89,11 @@ impl Form {
                     Some(error) => Phase::Editing {
                         base: create.base.clone(),
                         failure: Some(error.to_owned()),
+                        menu: false,
                     },
                     None => Phase::Created {
                         base: create.base.clone(),
+                        pending_open: None,
                     },
                 };
                 return true;
@@ -114,6 +116,7 @@ impl Form {
                 .unwrap_or(&listing.default_base)
                 .clone(),
             failure: None,
+            menu: false,
         };
         self.branch
             .replace_text(caelum_core::worktrees::suggested_branch(listing));
@@ -135,7 +138,7 @@ impl Form {
 
     fn base(&self) -> Option<&str> {
         match &self.phase {
-            Phase::Editing { base, .. } | Phase::Created { base } => Some(base),
+            Phase::Editing { base, .. } | Phase::Created { base, .. } => Some(base),
             Phase::Submitted(_, create) => Some(&create.base),
             Phase::Loading(_) => None,
         }
@@ -194,11 +197,13 @@ fn overview_list(l: &Live, project: &str) -> bool {
 
 pub(crate) fn cancel(l: &mut Live) {
     if let Some(form) = l.panels.worktree_form.take() {
-        if let Phase::Submitted(request, _) = form.phase {
-            l.app.dismiss_worktree_destination(request);
-        }
-        if let Some(request) = form.pending_open {
-            l.app.dismiss_project_open(request);
+        match form.phase {
+            Phase::Submitted(request, _) => l.app.dismiss_worktree_destination(request),
+            Phase::Created {
+                pending_open: Some(request),
+                ..
+            } => l.app.dismiss_project_open(request),
+            _ => {}
         }
     }
     l.panels.rename_worktree = None;
@@ -248,11 +253,9 @@ fn start(
         project: project.clone(),
         provider,
         embedded,
-        pending_open: None,
         destination,
         branch: TextEdit::new(""),
         search: TextEdit::new(""),
-        menu: false,
         phase: Phase::Loading(base.map(str::to_owned)),
     };
     form.sync(&l.app);
@@ -432,7 +435,11 @@ pub(super) enum Completion {
 impl Completion {
     pub(super) fn capture(l: &crate::live::Live, event: &Event) -> Option<Self> {
         let form = l.panels.worktree()?;
-        if matches!(event, Event::Completed(id, Ok(Reply::Project(_))) if Some(*id) == form.pending_open)
+        if let Phase::Created {
+            pending_open: Some(open_id),
+            ..
+        } = form.phase
+            && matches!(event, Event::Completed(id, Ok(Reply::Project(_))) if *id == open_id)
         {
             return Some(Self::OpenedPrimary(l.app.selected));
         }
@@ -457,10 +464,14 @@ impl Completion {
     pub(super) fn reveal(self, l: &mut crate::live::Live) {
         match self {
             Self::CreatedPrimary(previous) => {
-                if previous != l.app.project_open_request()
-                    && let Some(form) = l.panels.worktree_mut()
-                {
-                    form.pending_open = l.app.project_open_request();
+                if previous != l.app.project_open_request() {
+                    let open_request = l.app.project_open_request();
+                    if let Some(form) = l.panels.worktree_form.as_deref_mut() {
+                        form.sync(&l.app);
+                        if let Phase::Created { pending_open, .. } = &mut form.phase {
+                            *pending_open = open_request;
+                        }
+                    }
                 }
                 return;
             }
@@ -529,36 +540,41 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             branches.insert(0, listing.default_base.clone());
         }
         branches.retain(|b| b.to_lowercase().contains(&query));
+        let menu_open = matches!(form.phase, Phase::Editing { menu: true, .. });
         let picker = Select::new("worktree-base", &branches)
             .label("Start from")
             .current(form.base())
             .appearance(SelectAppearance::Field)
             .width(360.0)
             .disabled(!editable)
-            .open(form.menu)
+            .open(menu_open)
             .on_toggle(|s: &mut Workspace| {
                 let Some(f) = live_mut(s).panels.worktree_mut() else {
                     return;
                 };
-                f.menu = !f.menu;
-                f.search.clear();
-                f.search.focused = f.menu;
+                if let Phase::Editing { menu, .. } = &mut f.phase {
+                    *menu = !*menu;
+                    f.search.clear();
+                    f.search.focused = *menu;
+                }
             })
             .on_close(|s: &mut Workspace| {
                 let Some(f) = live_mut(s).panels.worktree_mut() else {
                     return;
                 };
-                f.menu = false;
+                if let Phase::Editing { menu, .. } = &mut f.phase {
+                    *menu = false;
+                }
                 f.search.focused = false;
             })
             .on_choose(|s: &mut Workspace, value, _| {
                 let Some(f) = live_mut(s).panels.worktree_mut() else {
                     return;
                 };
-                if let Phase::Editing { base, .. } = &mut f.phase {
+                if let Phase::Editing { base, menu, .. } = &mut f.phase {
                     *base = value.into();
+                    *menu = false;
                 }
-                f.menu = false;
                 f.search.focused = false;
             })
             .search(

@@ -38,7 +38,7 @@ impl WaitingResume {
     }
 }
 
-/// Mutually exclusive lifecycle phases for automatic queue resumption.
+/// Mutually exclusive lifecycle phases for automatic queue resumption (persisted wire form).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AutoResume {
@@ -56,6 +56,47 @@ impl AutoResume {
         match self {
             Self::Waiting(waiting) => Some(waiting),
             Self::Idle => None,
+        }
+    }
+}
+
+/// Type-safe queue & auto-resume controller state.
+/// Makes illegal combinations (waiting while unpaused, stale retry counters) unrepresentable.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum QueueState {
+    #[default]
+    Active,
+    Paused,
+    Waiting(WaitingResume),
+    Retrying {
+        retries: u8,
+    },
+}
+
+impl QueueState {
+    pub fn is_paused(&self) -> bool {
+        matches!(self, Self::Paused | Self::Waiting(_))
+    }
+
+    pub fn waiting(&self) -> Option<&WaitingResume> {
+        match self {
+            Self::Waiting(waiting) => Some(waiting),
+            _ => None,
+        }
+    }
+
+    pub fn retries(&self) -> u8 {
+        match self {
+            Self::Waiting(waiting) => waiting.retries,
+            Self::Retrying { retries } => *retries,
+            Self::Active | Self::Paused => 0,
+        }
+    }
+
+    pub fn auto_resume(&self) -> AutoResume {
+        match self {
+            Self::Waiting(waiting) => AutoResume::Waiting(waiting.clone()),
+            _ => AutoResume::Idle,
         }
     }
 }
@@ -196,11 +237,9 @@ impl Workspace {
                 *reset_at_ms = self.cached_quota_reset_ms(index, now_ms);
             }
         }
-        let retries = self.sessions[index].pending_auto_retry;
+        let retries = self.sessions[index].queue_state.retries();
         if retries >= MAX_AUTO_RETRIES {
-            self.sessions[index].pending_auto_retry = 0;
-            self.sessions[index].auto_resume = AutoResume::Idle;
-            self.sessions[index].queue_paused = true;
+            self.sessions[index].queue_state = QueueState::Paused;
             self.sessions[index].error = Some(format!(
                 "Auto-resume paused after {MAX_AUTO_RETRIES} attempts: {error}"
             ));
@@ -215,8 +254,7 @@ impl Workspace {
         self.next_request += 1;
         let attempt = self.next_request;
         let session = &mut self.sessions[index];
-        session.queue_paused = true;
-        session.auto_resume = AutoResume::Waiting(WaitingResume {
+        session.queue_state = QueueState::Waiting(WaitingResume {
             attempt,
             reason,
             resume_at_ms,
@@ -251,11 +289,9 @@ impl Workspace {
         let Some(session) = self.sessions.get_mut(index) else {
             return false;
         };
-        if session.auto_resume.is_idle() && !session.queue_paused {
+        if !session.queue_state.is_paused() {
             return false;
         }
-        session.auto_resume = AutoResume::Idle;
-        session.pending_auto_retry = 0;
         session.error = None;
         self.resume_queue(index);
         true
@@ -266,12 +302,10 @@ impl Workspace {
         let Some(session) = self.sessions.get_mut(index) else {
             return false;
         };
-        if session.auto_resume.is_idle() {
+        if session.queue_state.waiting().is_none() {
             return false;
         }
-        session.auto_resume = AutoResume::Idle;
-        session.pending_auto_retry = 0;
-        session.queue_paused = true;
+        session.queue_state = QueueState::Paused;
         true
     }
 
@@ -280,7 +314,7 @@ impl Workspace {
         let Some(waiting) = self
             .sessions
             .get(index)
-            .and_then(|s| s.auto_resume.waiting())
+            .and_then(|s| s.queue_state.waiting())
             .cloned()
         else {
             return false;
@@ -295,12 +329,16 @@ impl Workspace {
             || session.working()
             || session.submitting()
         {
-            session.auto_resume = AutoResume::Idle;
-            session.pending_auto_retry = 0;
+            session.queue_state = if session.queue.is_empty() {
+                QueueState::Active
+            } else {
+                QueueState::Paused
+            };
             return false;
         }
-        session.auto_resume = AutoResume::Idle;
-        session.pending_auto_retry = waiting.retries.saturating_add(1);
+        session.queue_state = QueueState::Retrying {
+            retries: waiting.retries.saturating_add(1),
+        };
         session.error = None;
         self.resume_queue_inner(index);
         true
@@ -312,12 +350,11 @@ impl Workspace {
         let mut next_deadline_ms: Option<u64> = None;
 
         for (index, session) in self.sessions.iter_mut().enumerate() {
-            let Some(waiting) = session.auto_resume.waiting() else {
+            let Some(waiting) = session.queue_state.waiting() else {
                 continue;
             };
             if session.queue.is_empty() || session.archived() || session.forgotten() {
-                session.auto_resume = AutoResume::Idle;
-                session.pending_auto_retry = 0;
+                session.queue_state = QueueState::Active;
                 continue;
             }
             if session.working() || session.submitting() {

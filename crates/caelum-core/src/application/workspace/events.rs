@@ -270,7 +270,7 @@ impl Workspace {
                 }
                 session.revision += 1;
                 session.conversation.set_working(false);
-                session.queue_paused = true;
+                session.pause_queue();
                 session.disconnected = true;
                 session.error = Some(
                     "Provider disconnected. Refresh this session to reconnect and recover history."
@@ -432,7 +432,7 @@ impl Workspace {
             ) || (method == "turn/completed" && !data["turn"]["error"].is_null())
                 || (method == "antigravity/turnCompleted" && !data["error"].is_null())
             {
-                session.queue_paused = true;
+                session.pause_queue();
             }
             if was_working && !session.working() && session.loaded() && !awaiting_question {
                 completed.push(index);

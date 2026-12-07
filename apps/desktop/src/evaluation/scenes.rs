@@ -153,7 +153,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("checkout-output", |s| {
         crate::runner::open(s);
         let l = crate::live::live_mut(s);
-        let project = l.runner.project.clone().unwrap();
+        let project = l.runner.project().unwrap().to_owned();
         l.runner.command.replace_text("cargo test --workspace");
         let run_id = l
             .app
@@ -608,7 +608,7 @@ pub(super) fn composer_queue(session: &mut caelum_core::application::Session, na
         })
         .into();
         if name == "composer-queue-error" {
-            session.queue_paused = true;
+            session.pause_queue();
             session.error = Some("The provider is unavailable. Resume when it reconnects.".into());
         }
     }

@@ -24,7 +24,7 @@ pub fn poll_auto_resume(live: &mut crate::live::Live, now: u64, tx: &mut rune::T
         let remaining = deadline_ms.saturating_sub(now);
         let visible_waiting = crate::split::composer_target(live)
             .and_then(|i| live.app.sessions.get(i))
-            .is_some_and(|s| s.auto_resume.waiting().is_some())
+            .is_some_and(|s| s.waiting_resume().is_some())
             && live.panels.screen == crate::panels::Screen::Conversation;
         let wake_ms = if visible_waiting {
             remaining.clamp(250, 1_000)
@@ -50,14 +50,14 @@ pub fn queue_summary(s: &Workspace, k: &Kit, index: usize) -> El {
     if count == 0 {
         return rune::el();
     }
-    let waiting = session.auto_resume.waiting();
+    let waiting = session.waiting_resume();
     let failed = session
         .inbox
         .items
         .iter()
         .any(|item| item.error().is_some())
         || (!session.queue.is_empty() && session.error.is_some());
-    let paused = session.queue_paused && !session.queue.is_empty();
+    let paused = session.queue_paused() && !session.queue.is_empty();
     let now = caelum_core::application::presentation::now();
     let title = if let Some(waiting) = waiting {
         let remaining = format_countdown(waiting.remaining_ms(now));
@@ -162,7 +162,7 @@ pub fn queue_summary(s: &Workspace, k: &Kit, index: usize) -> El {
             Button::new("Pause")
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(move |s: &mut Workspace| {
-                    live_mut(s).app.sessions[index].queue_paused = true;
+                    live_mut(s).app.sessions[index].pause_queue();
                 })
                 .build(k)
                 .h(24.0)
@@ -217,7 +217,7 @@ pub(crate) fn queued_preview(text: &str) -> &str {
 fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
     let session = &live(s).app.sessions[index];
     let total = session.queue.len() + session.inbox.items.len();
-    let waiting = session.auto_resume.waiting();
+    let waiting = session.waiting_resume();
 
     let mut list = col().w_full().gap(4.0);
     if let Some(waiting) = waiting {
