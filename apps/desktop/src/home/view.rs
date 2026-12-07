@@ -52,6 +52,7 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
                 .a11y_hidden(),
         )
         .child(composer(s, k, layers))
+        .children(crate::starters::home(s, k))
         .children(
             l.app
                 .home

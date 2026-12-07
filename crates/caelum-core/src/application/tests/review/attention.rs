@@ -120,3 +120,39 @@ fn latest_live_decision_wins_even_when_details_arrive_after_rediscovery() {
     ));
     assert!(app.requested_changes(&app.sessions[owner]).is_none());
 }
+
+#[test]
+fn checkout_requested_changes_uses_the_loaded_current_branch() {
+    let mut app = Workspace::default();
+    let project = "/repo";
+    let git = caelum_protocol::GitRepositoryStatus {
+        project_path: project.into(),
+        repository_root: Some(project.into()),
+        branch: Some("feature".into()),
+        changes: vec![],
+    };
+    app.services
+        .checkouts
+        .entry(project.into())
+        .or_default()
+        .git = Some(git);
+    let pr = requested();
+    discover_pull_request(&mut app, project, "feature", &pr);
+
+    assert_eq!(app.checkout_requested_changes(project), Some(&pr));
+    assert_eq!(app.checkout_requested_changes("/other"), None);
+
+    app.services
+        .checkouts
+        .get_mut(project)
+        .unwrap()
+        .git
+        .as_mut()
+        .unwrap()
+        .branch = Some("unrelated".into());
+    assert_eq!(
+        app.checkout_requested_changes(project),
+        None,
+        "another branch's feedback must not leak into the checkout"
+    );
+}
