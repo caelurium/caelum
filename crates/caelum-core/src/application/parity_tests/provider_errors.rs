@@ -30,17 +30,17 @@ fn provider_failures_are_scoped_notices_and_clear_on_new_submission() {
     );
     assert!(session.conversation.entries.is_empty());
     assert!(session.unread);
-    assert!(session.queue_paused);
+    assert!(session.queue_paused());
     assert_eq!(session.draft, "Keep this draft");
     assert!(app.sessions[1].conversation.failure.notice().is_none());
     assert!(app.sessions[other].conversation.failure.notice().is_none());
     assert!(app.send(0, "Try again".into()));
     assert!(app.sessions[0].conversation.failure.notice().is_none());
     assert!(app.sessions[0].working());
-    app.sessions[0].queue_paused = false;
+    app.sessions[0].queue_state = QueueState::Active;
     app.apply(failed(150));
     assert!(app.sessions[0].conversation.failure.notice().is_none());
-    assert!(!app.sessions[0].queue_paused);
+    assert!(!app.sessions[0].queue_paused());
     assert!(app.sessions[0].working());
 }
 
@@ -72,11 +72,11 @@ fn dismissal_recovery_and_late_events_cannot_replace_a_newer_failure_or_turn() {
         "session.execution.started",
         json!({"sessionID":"session-0", "_created":400}),
     ));
-    app.sessions[0].queue_paused = false;
+    app.sessions[0].queue_state = QueueState::Active;
     app.apply(failed(350));
     assert!(app.sessions[0].conversation.failure.notice().is_none());
     assert!(app.sessions[0].working());
-    assert!(!app.sessions[0].queue_paused);
+    assert!(!app.sessions[0].queue_paused());
     for (index, method) in [
         "session.retry.scheduled",
         "session.text.delta",
@@ -185,7 +185,7 @@ fn current_history_restores_failures_but_an_obsolete_refresh_cannot_resurrect_th
     };
     let request = history(&mut app);
     app.apply(Event::Completed(request, Ok(page())));
-    assert!(app.sessions[0].queue_paused);
+    assert!(app.sessions[0].queue_paused());
     let generation = app.sessions[0]
         .conversation
         .failure

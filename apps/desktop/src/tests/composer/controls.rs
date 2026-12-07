@@ -280,7 +280,7 @@ fn composer_submission_matches_enter_and_stop_keeps_the_next_draft() {
                         click(&mut rt, "stop");
                         let l = rt.state.live.as_mut().unwrap();
                         assert_eq!(l.drafts[0].text, "Keep this newer draft");
-                        assert!(l.app.sessions[0].queue_paused);
+                        assert!(l.app.sessions[0].queue_paused());
                         assert!(
                             l.app
                                 .commands()

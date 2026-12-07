@@ -210,7 +210,7 @@ fn failed_local_queue_retries_its_original_options_before_later_prompts() {
     let (request, _) = app.commands().pop().unwrap();
     app.apply(Event::Completed(request, Err("offline".into())));
     assert_eq!(app.sessions[1].queue.len(), 2);
-    assert!(app.sessions[1].queue_paused);
+    assert!(app.sessions[1].queue_paused());
     app.resume_queue(1);
     let (_, command) = app.commands().pop().unwrap();
     assert!(
