@@ -38,6 +38,7 @@ mod tools;
 mod transcript;
 mod turn_browser;
 mod turn_latency;
+mod turn_summary;
 #[cfg(target_os = "macos")]
 mod typography;
 mod updates;

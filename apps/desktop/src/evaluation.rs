@@ -713,6 +713,17 @@ pub fn scene(state: &mut Workspace, name: &str) {
     if name == "turn-timing" {
         return scenes::timed_turn(state);
     }
+    if matches!(name, "turn-summary" | "turn-summary-compact") {
+        return scenes::turn_summary(
+            state,
+            if name == "turn-summary" {
+                "patch-multi"
+            } else {
+                "patch-short"
+            },
+            name == "turn-summary",
+        );
+    }
     if mermaid::scene(state, name) {
         return;
     }
