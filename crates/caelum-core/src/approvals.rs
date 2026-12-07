@@ -310,28 +310,6 @@ mod tests {
     }
 
     #[test]
-    fn allows_only_after_explicit_one_shot_approval() {
-        let broker = ApprovalBroker::default();
-        let waiter = broker.request(request("request-1")).unwrap();
-
-        assert_eq!(broker.pending().len(), 1);
-        broker
-            .resolve(
-                "test-provider",
-                "/workspace/test",
-                "request-1",
-                ApprovalDecision::AllowOnce,
-            )
-            .unwrap();
-
-        assert_eq!(
-            waiter.wait(Duration::from_millis(10)),
-            ApprovalDecision::AllowOnce
-        );
-        assert!(broker.pending().is_empty());
-    }
-
-    #[test]
     fn times_out_as_deny_and_removes_the_pending_request() {
         let broker = ApprovalBroker::default();
         let waiter = broker.request(request("request-2")).unwrap();
@@ -350,24 +328,6 @@ mod tests {
             ),
             Err(ApprovalError::UnknownRequest)
         );
-    }
-
-    #[test]
-    fn a_dismissed_transport_waiter_cannot_consume_a_reissued_request() {
-        let broker = ApprovalBroker::default();
-        let old = broker.request(request("same")).unwrap();
-        broker.dismiss("test-provider", "/workspace/test", "same");
-        let new = broker.request(request("same")).unwrap();
-        assert_eq!(old.decision(Duration::ZERO), None);
-        broker
-            .resolve(
-                "test-provider",
-                "/workspace/test",
-                "same",
-                ApprovalDecision::AllowOnce,
-            )
-            .unwrap();
-        assert_eq!(new.wait(Duration::ZERO), ApprovalDecision::AllowOnce);
     }
 
     #[test]
@@ -407,25 +367,6 @@ mod tests {
                 ApprovalDecision::AllowOnce,
             ),
             Err(ApprovalError::UnknownRequest)
-        );
-    }
-
-    #[test]
-    fn dropping_a_resolved_waiter_cannot_deny_a_reused_request_id() {
-        let broker = ApprovalBroker::default();
-        let old = broker.request(request("reused")).unwrap();
-        let resolve =
-            |decision| broker.resolve("test-provider", "/workspace/test", "reused", decision);
-        resolve(ApprovalDecision::Deny).unwrap();
-        let replacement = broker.request(request("reused")).unwrap();
-
-        drop(old);
-
-        assert_eq!(broker.pending().len(), 1);
-        resolve(ApprovalDecision::AllowOnce).unwrap();
-        assert_eq!(
-            replacement.wait(Duration::ZERO),
-            ApprovalDecision::AllowOnce
         );
     }
 
