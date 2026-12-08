@@ -139,7 +139,7 @@ fn a_new_worktree_opens_in_the_requesting_split_with_the_original_draft_parked()
         advance(&mut rt, 0.2);
         fill(&mut rt, "live-draft-1", "Parked with the old checkout");
         click(&mut rt, "composer-branch");
-        click(&mut rt, "branch-base-feature");
+        click(&mut rt, "checkout-new");
         fill(&mut rt, "worktree-branch", "work/example");
         key(&mut rt, Key::Enter, Mods::default());
         let req = live_mut(&mut rt.state)
@@ -148,7 +148,7 @@ fn a_new_worktree_opens_in_the_requesting_split_with_the_original_draft_parked()
             .into_iter()
             .find_map(|(r, c)| match c {
                 Command::Task(Task::CreateWorktree { base, branch, .. })
-                    if base == "feature" && branch == "work/example" =>
+                    if base == "main" && branch == "work/example" =>
                 {
                     Some(r)
                 }
@@ -285,8 +285,101 @@ fn branch_popover_omits_prunable_unavailable_and_unopened_worktrees() {
     advance(&mut rt, 0.2);
     click(&mut rt, "composer-branch");
     assert!(rt.find(&format!("branch-checkout-{project}")).is_some());
-    assert!(rt.find("branch-base-feat/live").is_some());
+    assert!(rt.find("branch-switch-feat/live").is_some());
     assert!(rt.find(&format!("branch-checkout-{prunable}")).is_none());
     assert!(rt.find(&format!("branch-checkout-{unavailable}")).is_none());
     assert!(rt.find(&format!("branch-checkout-{external}")).is_none());
+}
+
+#[test]
+fn branch_popover_switches_branches_in_current_checkout_and_shows_errors() {
+    use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
+    let mut rt = live_runtime_size((1280., 900.));
+    let project = live(&rt.state).app.sessions[0].scope.project.clone();
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app
+            .services
+            .checkouts
+            .entry(project.clone())
+            .or_default()
+            .worktrees = Some(
+            serde_json::from_value(serde_json::json!({
+                "project": {"name": "Project", "path": project},
+                "storageDirectory": "/worktrees",
+                "branches": ["main", "feat/switch-me"],
+                "defaultBase": "main",
+                "worktrees": [
+                    {"path": project, "project": {"name": "Project", "path": project}, "branch": "main", "main": true, "available": true}
+                ]
+            }))
+            .unwrap(),
+        );
+    });
+    advance(&mut rt, 0.2);
+
+    click(&mut rt, "composer-branch");
+    click(&mut rt, "branch-switch-feat/switch-me");
+    let req = live_mut(&mut rt.state)
+        .app
+        .commands()
+        .into_iter()
+        .find_map(|(r, c)| match c {
+            Command::Task(Task::SwitchBranch {
+                project: target,
+                branch,
+            }) if target == project && branch == "feat/switch-me" => Some(r),
+            _ => None,
+        })
+        .expect("dispatches Task::SwitchBranch");
+
+    rt.update(|s, _| {
+        live_mut(s).apply(Event::Completed(
+            req,
+            Err("Git could not switch branch: local changes would be overwritten".into()),
+        ));
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find("composer-branch-error").is_some());
+
+    click(&mut rt, "composer-branch");
+    click(&mut rt, "branch-switch-feat/switch-me");
+    let req = live_mut(&mut rt.state)
+        .app
+        .commands()
+        .into_iter()
+        .find_map(|(r, c)| match c {
+            Command::Task(Task::SwitchBranch {
+                project: target,
+                branch,
+            }) if target == project && branch == "feat/switch-me" => Some(r),
+            _ => None,
+        })
+        .expect("re-dispatches Task::SwitchBranch");
+
+    rt.update(|s, _| {
+        live_mut(s).apply(Event::Completed(
+            req,
+            Ok(Reply::Task(TaskReply::Git(
+                caelum_protocol::GitRepositoryStatus {
+                    project_path: project.clone(),
+                    repository_root: Some(project.clone()),
+                    branch: Some("feat/switch-me".into()),
+                    changes: vec![],
+                },
+                vec![],
+            ))),
+        ));
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find("composer-branch-error").is_none());
+    let branch_chip = element(&rt, "composer-branch").path;
+    assert!(
+        rt.elements().iter().any(
+            |e| e.path.starts_with(&branch_chip) && e.text.as_deref() == Some("feat/switch-me")
+        )
+    );
+    assert!(live_mut(&mut rt.state).app.commands().iter().any(
+        |(_, c)| matches!(c, Command::Task(Task::Worktrees { project: p, .. }) if p == &project)
+    ));
 }

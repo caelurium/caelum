@@ -134,11 +134,20 @@ pub(super) fn branches(s: &Workspace, owner: &Draft) -> Vec<Item> {
     let vm = owner.checkout(l);
     let root = l.app.group_path(vm.map_or(project, |v| &v.source.project));
     let provider = owner.provider(l);
+    let current_branch = branch(l, owner);
+    let switching = l
+        .app
+        .services
+        .busy(&caelum_core::application::Task::SwitchBranch {
+            project: project.into(),
+            branch: String::new(),
+        });
     let mut items = Vec::new();
     if vm.is_none()
         && let Some(listing) = l.app.services.worktrees(root)
     {
         let mut shown_branches = Vec::new();
+        let mut checked_out_elsewhere = Vec::new();
         for tree in &listing.worktrees {
             let path = tree.project.path.clone();
             let current = tree.project.path == project;
@@ -146,6 +155,12 @@ pub(super) fn branches(s: &Workspace, owner: &Draft) -> Vec<Item> {
                 && tree.prunable.is_none()
                 && l.app.projects.iter().any(|p| p.path == path);
             if !switchable && !current {
+                if tree.available
+                    && tree.prunable.is_none()
+                    && let Some(branch) = tree.branch.as_deref()
+                {
+                    checked_out_elsewhere.push((branch, tree.path.as_str()));
+                }
                 continue;
             }
             if let Some(branch) = tree.branch.as_deref() {
@@ -167,14 +182,44 @@ pub(super) fn branches(s: &Workspace, owner: &Draft) -> Vec<Item> {
             if shown_branches.iter().any(|b| *b == base) {
                 continue;
             }
-            let root = root.to_owned();
+            if let Some((_, other_path)) = checked_out_elsewhere.iter().find(|(b, _)| *b == base) {
+                items.push(
+                    Item::new(
+                        format!("branch-external-{base}"),
+                        base,
+                        format!("Checked out in {other_path}"),
+                        |_, _| {},
+                    )
+                    .enabled(false),
+                );
+                continue;
+            }
+            let is_current = current_branch == Some(base.as_str());
+            let checkout = project.to_owned();
             let name = base.clone();
-            items.push(Item::new(
-                format!("branch-base-{name}"),
-                base,
-                "Start a new worktree from this branch",
-                move |s, _| crate::worktree::open_from(s, root.clone(), provider, Some(&name)),
-            ));
+            items.push(
+                Item::new(
+                    format!("branch-switch-{name}"),
+                    base,
+                    if is_current {
+                        "Current checkout"
+                    } else {
+                        "Switch branch"
+                    },
+                    move |s, _| {
+                        if !is_current {
+                            live_mut(s)
+                                .app
+                                .task(caelum_core::application::Task::SwitchBranch {
+                                    project: checkout.clone(),
+                                    branch: name.clone(),
+                                });
+                        }
+                    },
+                )
+                .current(is_current)
+                .enabled(!switching),
+            );
         }
     }
     if items.is_empty() {
