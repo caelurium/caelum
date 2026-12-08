@@ -209,6 +209,9 @@ impl Workspace {
             }
         }
         let id = child.remote_id.as_deref()?;
+        if !crate::application::subagents::valid_id(id) {
+            return None;
+        }
         self.sessions.iter().position(|parent| {
             !parent.forgotten()
                 && !parent.archived()

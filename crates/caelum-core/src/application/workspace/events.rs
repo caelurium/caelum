@@ -316,12 +316,13 @@ impl Workspace {
                     data["shell"]["command"].as_str(),
                     data["shell"]["time"]["started"].as_u64(),
                 ) {
+                    let shell_id = format!("opencode-shell-{id}");
                     if !session.shells.iter().any(|s| s.id == id)
                         && !session
                             .conversation
                             .entries
                             .iter()
-                            .any(|e| e.id == format!("opencode-shell-{id}") && e.complete())
+                            .any(|e| e.id == shell_id && e.complete())
                     {
                         session
                             .shells

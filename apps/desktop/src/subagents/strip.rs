@@ -1,5 +1,5 @@
 use super::drawer::{
-    RowItem, build_item, collect_items, open, short_model, status_color, status_label,
+    RowItem, build_item, collect_composer_items, open, short_model, status_color, status_label,
 };
 use crate::{
     Workspace,
@@ -43,12 +43,17 @@ fn composer_items(mut items: Vec<RowItem>) -> (Vec<RowItem>, usize) {
 
 /// Shows running tasks and children waiting on a live request from a resumed turn.
 pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
-    if live(s).panels.overlay() == Some(crate::panels::Screen::Subagents)
-        && live(s).subagents.owner == Some(index)
+    let l = live(s);
+    if l.panels.overlay() == Some(crate::panels::Screen::Subagents)
+        && l.subagents.owner == Some(index)
     {
         return None;
     }
-    let (mut items, completed) = composer_items(collect_items(s, index, now()));
+    let session = l.app.sessions.get(index)?;
+    if !l.caches.rows.borrow_mut().has_subagents(index, session) {
+        return None;
+    }
+    let (mut items, completed) = composer_items(collect_composer_items(s, index, now()));
     if items.is_empty() {
         return None;
     }

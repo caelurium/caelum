@@ -143,16 +143,52 @@ impl Workspace {
         query: &'a str,
         archived: bool,
     ) -> impl Iterator<Item = (usize, &'a Session)> + 'a {
+        // Pre-index subagent children in a single pass instead of calling `subagent_parent`
+        // (which is O(S * E)) for every session in the filter below.
+        let needs_subagent_scan = self.sessions.iter().any(|s| {
+            !s.forgotten()
+                && s.archived() == archived
+                && !matches!(
+                    s.origin,
+                    Some(caelum_protocol::SessionOrigin::Subagent { .. })
+                )
+                && s.remote_id
+                    .as_deref()
+                    .is_some_and(crate::application::subagents::valid_id)
+        });
+        let hidden_subagents: std::collections::HashSet<(&super::Scope, &str)> =
+            if needs_subagent_scan {
+                let mut set = std::collections::HashSet::new();
+                for parent in &self.sessions {
+                    if parent.forgotten() || parent.archived() {
+                        continue;
+                    }
+                    for entry in &parent.conversation.entries {
+                        if let Some(id) = crate::application::subagents::child_id(entry) {
+                            let scope = parent.previous_scope(entry).unwrap_or(&parent.scope);
+                            if parent.scope != *scope || parent.remote_id.as_deref() != Some(id) {
+                                set.insert((scope, id));
+                            }
+                        }
+                    }
+                }
+                set
+            } else {
+                std::collections::HashSet::new()
+            };
         self.sessions
             .iter()
             .enumerate()
-            .filter(move |(index, session)| {
+            .filter(move |(_, session)| {
                 !session.forgotten()
                     && !matches!(
                         session.origin,
                         Some(caelum_protocol::SessionOrigin::Subagent { .. })
                     )
-                    && self.subagent_parent(*index).is_none()
+                    && !session
+                        .remote_id
+                        .as_deref()
+                        .is_some_and(|id| hidden_subagents.contains(&(&session.scope, id)))
                     && session.archived() == archived
                     && ((session.unbound && include_unbound) || includes(&session.scope.project))
                     && (query.is_empty()
