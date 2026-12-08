@@ -155,7 +155,14 @@ fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let mounted = l.home.mounted;
     let input = text_input(&l.home.editor, TextStyle::new(14.0, 400.0).lh(23.0))
         .label("Home message")
-        .placeholder("Describe a task or ask a question…", k.c.text_muted)
+        .placeholder(
+            if l.app.home_provider() == caelum_core::application::Provider::OpenCode {
+                "Describe a task, ask a question, or use $ for skills…"
+            } else {
+                "Describe a task or ask a question…"
+            },
+            k.c.text_muted,
+        )
         .help("Enter to start a new session · Shift+Enter for a new line")
         .color(k.c.text_base)
         .selection_color(k.selection())

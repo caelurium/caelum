@@ -67,6 +67,7 @@ impl Workspace {
                         | Command::SetOrchestratorPreset { .. }
                         | Command::Details(..)
                         | Command::Commands(..)
+                        | Command::Skills(..)
                         | Command::Shells(..)
                         | Command::Resume(..)
                         | Command::History(..)

@@ -29,7 +29,11 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
     let input = text_input(draft, TextStyle::new(14.0, 400.0).lh(23.0))
         .label("Message")
         .placeholder(
-            "Use / for commands, @ for files, # for PRs.",
+            if session.scope.provider == caelum_core::application::Provider::OpenCode {
+                "Use / for commands, @ for files, # for PRs, $ for skills."
+            } else {
+                "Use / for commands, @ for files, # for PRs."
+            },
             k.c.text_muted,
         )
         .help(if queued {

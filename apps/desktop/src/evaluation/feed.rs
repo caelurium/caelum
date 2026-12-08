@@ -30,6 +30,7 @@ pub(super) fn worktree_sessions(l: &mut Live) {
             session.conversation.set_working(true);
         } else {
             session.queue.push(caelum_core::application::QueuedPrompt {
+                skills: Vec::new(),
                 provider_command: false,
                 text: "Review the reconnect changes".into(),
                 options: Default::default(),
@@ -202,6 +203,7 @@ fn overview(l: &mut Live) {
             "Command: cargo test --workspace --locked\nWorking directory: /projects/website".into(),
     });
     l.app.sessions[5].queue.push(QueuedPrompt {
+        skills: Vec::new(),
         provider_command: false,
         text: "Compare the cold and incremental build times before the next release.".into(),
         options: Default::default(),

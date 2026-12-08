@@ -63,11 +63,8 @@ impl Workspace {
         else {
             return;
         };
-        let text = item.text.clone();
-        let request = self.request(
-            Command::Enqueue(key, id.into(), text),
-            Pending::Enqueue(index, id.into()),
-        );
+        let command = Command::Enqueue(key, id.into(), item.text.clone(), item.skills.clone());
+        let request = self.request(command, Pending::Enqueue(index, id.into()));
         self.sessions[index]
             .inbox
             .start_mutation(id, request, Mutation::Enqueue);

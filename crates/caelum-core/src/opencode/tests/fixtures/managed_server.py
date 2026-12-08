@@ -77,6 +77,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif path == "/api/skill":
+            assert parse_qs(urlsplit(self.path).query) == {"location[directory]": [PROJECT]}
+            self.send_json({"data": [{"id": "review", "name": "Review", "content": "Instructions"}]})
         elif path == "/api/form":
             assert parse_qs(urlsplit(self.path).query) == {"location[directory]": [PROJECT]}
             self.send_json({"data": list(FORMS.values()) + [{"id": "frm_global", "sessionID": "global", "fields": []}]})

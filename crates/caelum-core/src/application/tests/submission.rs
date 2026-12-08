@@ -133,7 +133,7 @@ fn queues_wait_for_reconciled_idle_and_stop_requires_explicit_resume() {
     assert_eq!(app.sessions[index].queue.len(), 1);
     app.resume_queue(index);
     assert!(
-        matches!(app.commands().as_slice(), [(_, Command::Send(_, prompt, _))] if prompt == "queued")
+        matches!(app.commands().as_slice(), [(_, Command::Send(_, prompt, ..))] if prompt == "queued")
     );
 }
 
@@ -156,7 +156,7 @@ fn queued_settings_and_edits_during_creation_keep_their_own_options() {
     ));
     let (send, command) = app.commands().pop().unwrap();
     assert!(
-        matches!(command, Command::Send(_, _, options) if options.model.as_deref() == Some("first"))
+        matches!(command, Command::Send(_, _, options, ..) if options.model.as_deref() == Some("first"))
     );
     app.apply(Event::Completed(send, Ok(Reply::Done)));
     app.apply(codex(
@@ -176,7 +176,7 @@ fn queued_settings_and_edits_during_creation_keep_their_own_options() {
     let (history, _) = app.commands().pop().unwrap();
     app.apply(Event::Completed(history, Ok(page(vec![], false))));
     assert!(
-        matches!(app.commands().as_slice(), [(_, Command::Send(_, text, options))] if text == "queued prompt" && options.model.as_deref() == Some("second"))
+        matches!(app.commands().as_slice(), [(_, Command::Send(_, text, options, ..))] if text == "queued prompt" && options.model.as_deref() == Some("second"))
     );
     assert_eq!(app.sessions[index].options.model.as_deref(), Some("third"));
 }
@@ -195,7 +195,7 @@ fn delayed_creation_and_send_never_steal_selection_or_cross_scopes() {
     ));
     assert_eq!(workspace.selected, Some(second));
     let (send, command) = workspace.commands().pop().unwrap();
-    assert!(matches!(command, Command::Send(key, _, _) if key.scope.project == "/a"));
+    assert!(matches!(command, Command::Send(key, ..) if key.scope.project == "/a"));
     workspace.apply(codex(
         "/b",
         "same-id",
