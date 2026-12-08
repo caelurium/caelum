@@ -13,6 +13,7 @@ pub use view::view;
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -137,6 +138,7 @@ pub struct State {
     pub(super) bucket_filter: Option<SessionBucket>,
     pub cursor: Option<FeedSession>,
     pub collapsed: [bool; 3],
+    hold_approval_position: Rc<Cell<bool>>,
     return_to: Option<Screen>,
     pub(super) pending_bookmark: Cell<Option<usize>>,
     pub(super) captured_bookmark: RefCell<Option<crate::live::Bookmark>>,
@@ -155,6 +157,7 @@ impl Default for State {
             bucket_filter: None,
             cursor: None,
             collapsed: [false; 3],
+            hold_approval_position: Default::default(),
             return_to: None,
             pending_bookmark: Cell::new(None),
             captured_bookmark: RefCell::new(None),
@@ -336,6 +339,7 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
         || l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Overview))
         && !l.base_obscured();
     if !shown {
+        l.overview.hold_approval_position.set(false);
         l.overview.host_poll_at = None;
         l.overview.frame.get_mut().reset();
         return false;
