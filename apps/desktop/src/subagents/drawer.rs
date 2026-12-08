@@ -10,7 +10,7 @@ use caelum_core::application::{
     presentation::{Outcome, Tool, excerpt, latest_assistant_message, now},
     subagents,
 };
-use rune::{El, ScrollSpec, TextEdit, col, row, text};
+use rune::{El, ScrollSpec, TextEdit, col, icon, row, text, text_input};
 use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 use std::collections::{HashMap, HashSet};
 
@@ -353,13 +353,7 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         .filter(|item| item.matches(filter, &query))
         .collect();
 
-    let mut toolbar = row().w_full().center_y().gap(6.0).child(
-        ui::caption(&l.app.sessions[index].title, k)
-            .min_w(0.0)
-            .grow(1.0)
-            .truncate(),
-    );
-    let mut filters = row().w_full().flex_wrap().gap(2.0);
+    let mut filters = row().min_w(0.0).grow(1.0).flex_wrap().gap(2.0);
     let tabs: &[(Filter, String, &str)] = &[
         (
             Filter::All,
@@ -400,9 +394,15 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
                 .on_press(move |s: &mut Workspace| live_mut(s).subagents.filter = tab),
         );
     }
+    let mut filter_bar = row().w_full().center_y().gap(6.0).child(filters);
     if counts.running > 0 {
-        toolbar = toolbar.child(
-            ui::Button::new(format!("Stop all ({})", counts.running))
+        let stop_label = if counts.running == 1 {
+            "Stop".to_owned()
+        } else {
+            format!("Stop all ({})", counts.running)
+        };
+        filter_bar = filter_bar.child(
+            ui::Button::new(stop_label)
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(move |s: &mut Workspace| {
                     live_mut(s).app.stop_all_subagents(index);
@@ -414,16 +414,47 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         );
     }
 
-    let search = ui::search_field(
-        &l.subagents.search,
-        "Filter subagents",
-        "Search by task, agent or model…",
-        k,
-    )
-    .edit_menu("subagent-search", |s| {
-        Some(&mut live_mut(s).subagents.search)
-    })
-    .on_input_key(crate::on_key);
+    let search_edit = &l.subagents.search;
+    let search = row()
+        .w_full()
+        .h(28.0)
+        .center_y()
+        .gap(6.0)
+        .px(8.0)
+        .radius(6.0)
+        .fill(if search_edit.focused {
+            k.c.bg_base
+        } else {
+            ui::tonal_fill(k)
+        })
+        .border(
+            1.0,
+            if search_edit.focused {
+                k.c.border_focus
+            } else {
+                rune::Color::TRANSPARENT
+            },
+        )
+        .child(
+            icon(&glyphs::SEARCH, 13.0)
+                .color(k.c.icon_muted)
+                .a11y_hidden(),
+        )
+        .child(
+            text_input(search_edit, k.ty.small)
+                .single_line()
+                .label("Filter subagents")
+                .placeholder("Filter subagents", k.c.text_muted)
+                .color(k.c.text_base)
+                .selection_color(k.selection())
+                .grow(1.0)
+                .min_w(0.0)
+                .key("subagent-search")
+                .edit_menu("subagent-search", |s| {
+                    Some(&mut live_mut(s).subagents.search)
+                })
+                .on_input_key(crate::on_key),
+        );
 
     let selected_idx = l
         .subagents
@@ -464,10 +495,9 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         .w_full()
         .h_full()
         .min_h(0.0)
-        .gap(8.0)
-        .child(toolbar)
+        .gap(6.0)
         .child(search)
-        .child(filters)
+        .child(filter_bar)
         .child(ui::divider(k))
         .child(if detail.is_some() {
             list_scroll
