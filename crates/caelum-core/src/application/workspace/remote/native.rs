@@ -325,6 +325,7 @@ impl Workspace {
         self.services.reviews.retain(|(p, _), _| p != &project);
         self.services.images.retain(|(p, _), _| p != &project);
         self.choices.retain(|scope, _| scope.project != project);
+        self.skills.retain(|scope, _| scope.project != project);
         self.notices.retain(|scope, _| scope.project != project);
         self.provider_commands
             .retain(|scope, _| scope.project != project);

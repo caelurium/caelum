@@ -83,6 +83,7 @@ fn runner_owner(command: &Command) -> Option<&str> {
         | Command::SetOrchestratorPreset { scope: s, .. }
         | Command::Start(s, _)
         | Command::Commands(s)
+        | Command::Skills(s)
             if s.provider == Provider::OpenCode =>
         {
             Some(&s.project)

@@ -312,7 +312,7 @@ fn general_chat_starts_from_home_and_attaches_to_a_project_from_heading() {
             .app
             .commands()
             .into_iter()
-            .find(|(_, c)| matches!(c, Command::Send(_, _, _)))
+            .find(|(_, c)| matches!(c, Command::Send(..)))
         {
             l.apply(Event::Completed(send_id, Ok(Reply::Done)));
         }

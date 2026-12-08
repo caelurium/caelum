@@ -50,6 +50,7 @@ fn poll_dispatches_at_deadline_and_rejects_stale_attempts() {
     let index = workspace.new_session(scope);
     workspace.sessions[index].remote_id = Some("sess-1".into());
     workspace.sessions[index].queue.push(QueuedPrompt {
+        skills: Vec::new(),
         provider_command: false,
         text: "Continue refactoring".into(),
         options: Default::default(),
@@ -86,6 +87,7 @@ fn manual_cancel_and_retry_invalidate_pending_attempts_and_caps_retries() {
     let index = workspace.new_session(scope);
     workspace.sessions[index].remote_id = Some("sess-2".into());
     workspace.sessions[index].queue.push(QueuedPrompt {
+        skills: Vec::new(),
         provider_command: false,
         text: "Check offline queue".into(),
         options: Default::default(),
@@ -119,6 +121,7 @@ fn snapshot_persists_waiting_auto_resume_state() {
     };
     let index = workspace.new_session(scope);
     workspace.sessions[index].queue.push(QueuedPrompt {
+        skills: Vec::new(),
         provider_command: false,
         text: "Resume after restart".into(),
         options: Default::default(),
@@ -153,6 +156,7 @@ fn disconnected_auto_resume_reschedules_on_retryable_refresh_failure_and_pauses_
     workspace.sessions[index].remote_id = Some("sess-offline".into());
     workspace.sessions[index].disconnected = true;
     workspace.sessions[index].queue.push(QueuedPrompt {
+        skills: Vec::new(),
         provider_command: false,
         text: "Continue when back online".into(),
         options: Default::default(),
@@ -214,6 +218,7 @@ fn manual_resume_queue_clears_waiting_auto_resume_and_retry_counter() {
     workspace.sessions[index].remote_id = Some("sess-manual".into());
     workspace.sessions[index].queue_state = QueueState::Retrying { retries: 2 };
     workspace.sessions[index].queue.push(QueuedPrompt {
+        skills: Vec::new(),
         provider_command: false,
         text: "Run immediately".into(),
         options: Default::default(),

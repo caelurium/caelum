@@ -196,6 +196,7 @@ fn native_fake_codex_over_openssh() {
                 session.key.clone(),
                 "Run over the VM WebSocket.".into(),
                 Options::default(),
+                Vec::new(),
             ),
         )
         .unwrap();
@@ -249,6 +250,7 @@ fn native_pending_approval_over_openssh() {
                 s.key.clone(),
                 "Create the fixture directory.".into(),
                 Options::default(),
+                Vec::new(),
             ),
         )
         .unwrap();
@@ -317,6 +319,7 @@ fn native_new_session_over_openssh() {
                     s.key.clone(),
                     "Confirm the checkout.".into(),
                     Options::default(),
+                    Vec::new(),
                 ),
             )
             .unwrap();

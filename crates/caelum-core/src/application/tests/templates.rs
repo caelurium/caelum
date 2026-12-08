@@ -62,7 +62,7 @@ fn templates_are_ordinary_messages_across_providers_including_leading_slashes() 
             Ok(Reply::Session(summary(scope, "thread"))),
         ));
         let (send, c) = app.commands().pop().unwrap();
-        let Command::Send(_, text, options) = c else {
+        let Command::Send(_, text, options, ..) = c else {
             panic!("unexpected send: {c:?}")
         };
         assert_eq!(text, "/new $1: '$1'");

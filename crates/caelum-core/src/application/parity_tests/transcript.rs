@@ -167,7 +167,7 @@ fn image_inbox_delivery_reconciles_the_real_submission_path_and_later_turns() {
                 .into_iter()
                 .find(|(_, c)| matches!(c, Command::Send(..)))
                 .unwrap();
-            let Command::Send(_, prompt, _) = command else {
+            let Command::Send(_, prompt, ..) = command else {
                 unreachable!()
             };
             let (provider_text, images) = crate::application::provider_prompt(&prompt);

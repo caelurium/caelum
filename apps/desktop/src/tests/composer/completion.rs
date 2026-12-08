@@ -1,6 +1,51 @@
 use super::*;
 
 #[test]
+fn skill_completion_inserts_the_id_in_home_and_conversation_without_sending() {
+    use crate::live::{live, live_mut};
+    use caelum_core::application::{Command, Event, Provider, Reply};
+    for (scene, field) in [("composer-empty", "live-draft-0"), ("home", "home-draft")] {
+        let mut rt = design_runtime(scene, (800., 620.));
+        rt.update(|s, _| {
+            let app = &mut live_mut(s).app;
+            if scene == "home" {
+                app.home_set_provider(Provider::OpenCode);
+            } else {
+                app.sessions[0].scope.provider = Provider::OpenCode;
+            }
+        });
+        fill(&mut rt, field, "café $rev");
+        rt.update(|s, _| {
+            let app = &mut live_mut(s).app;
+            let (id, _) = app
+                .commands()
+                .into_iter()
+                .find(|(_, cmd)| matches!(cmd, Command::Skills(_)))
+                .unwrap();
+            app.apply(Event::Completed(
+                id,
+                Ok(Reply::Skills(vec![caelum_core::opencode::Skill {
+                    id: "review".into(),
+                    name: "Code Review".into(),
+                    description: "Review changes".into(),
+                }])),
+            ));
+        });
+        advance(&mut rt, 0.2);
+        assert_eq!(
+            element(&rt, "completion-0").label.as_deref(),
+            Some("$review")
+        );
+        key(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(
+            crate::completion::editor(&rt.state).unwrap().text,
+            "café $review "
+        );
+        assert!(!live(&rt.state).app.sessions.iter().any(|s| s.submitting()));
+    }
+}
+
+#[test]
 fn template_badge_tab_and_arguments_use_the_editor_that_opened_the_menu() {
     use crate::live::{live, live_mut};
     use caelum_core::{

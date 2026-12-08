@@ -19,7 +19,8 @@ mod workspace;
 
 pub(crate) use composer::provider_prompt;
 pub use composer::{
-    split_context, Attachment, AttachmentKind, Completion, CompletionKind, QueuedPrompt,
+    skill_mentions, split_context, Attachment, AttachmentKind, Completion, CompletionKind,
+    QueuedPrompt,
 };
 pub use conversation::{
     ContextBreakdown, ContextCategory, ContextCategoryShare, ContextItem, ContextLevel,
