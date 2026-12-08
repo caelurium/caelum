@@ -1,5 +1,7 @@
 Run `make check`.
 
+When creating or updating pull requests, follow `.github/PULL_REQUEST_TEMPLATE.md`.
+
 ## UI taste and restraint
 
 - Subtract before adding: never add a second trigger, pill, or header for state
