@@ -46,9 +46,8 @@ pub fn open(s: &mut Workspace, index: usize) {
     l.subagents.expanded.clear();
     l.subagents.filter = Filter::All;
     l.subagents.search.clear();
-    l.subagents.search.focused = true;
+    l.subagents.search.focused = false;
     crate::panels::open_detail(l, Screen::Subagents);
-    l.panels.focus_route("subagent-search");
 }
 
 pub(super) struct Counts {
@@ -274,22 +273,6 @@ pub(super) fn short_model(model: &str) -> &str {
     model.rsplit_once('/').map_or(model, |(_, name)| name)
 }
 
-pub(super) fn progress_bar(completed: usize, total: usize, fill: rune::Color, k: &Kit) -> El {
-    let ratio = if total == 0 {
-        0.0
-    } else {
-        (completed as f32 / total as f32).clamp(0.0, 1.0)
-    };
-    let mut track = row().w_full().h(2.5).fill(k.c.layer_02);
-    if ratio > 0.0 {
-        track = track.child(rune::el().h(2.5).grow(ratio).fill(fill));
-    }
-    if ratio < 1.0 {
-        track = track.child(rune::el().h(2.5).grow(1.0 - ratio));
-    }
-    track
-}
-
 pub fn panel(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     let Some(index) = l.subagents.owner else {
@@ -309,16 +292,6 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         .into_iter()
         .filter(|item| item.matches(filter, &query))
         .collect();
-
-    let accent = if counts.waiting > 0 {
-        k.c.warning.fg
-    } else if counts.running > 0 {
-        k.c.text_accent
-    } else if counts.failed > 0 {
-        k.c.danger.fg
-    } else {
-        k.c.success.fg
-    };
 
     let mut toolbar = row().w_full().center_y().gap(6.0).child(
         ui::caption(&l.app.sessions[index].title, k)
@@ -375,8 +348,8 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
                     live_mut(s).app.stop_all_subagents(index);
                 })
                 .build(k)
-                .h(28.0)
-                .px(10.0)
+                .h(24.0)
+                .px(8.0)
                 .key("subagent-drawer-stop-all"),
         );
     }
@@ -392,7 +365,7 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
     })
     .on_input_key(crate::on_key);
 
-    let mut list = col().w_full();
+    let mut list = col().w_full().gap(2.0);
     if visible.is_empty() {
         list = list.child(ui::caption("No subagents match this filter.", k).padding(12.0));
     } else {
@@ -410,7 +383,6 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         .min_h(0.0)
         .gap(8.0)
         .child(toolbar)
-        .child(progress_bar(counts.completed, counts.total, accent, k))
         .child(search)
         .child(filters)
         .child(
@@ -429,124 +401,178 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
 
 fn render_row(s: &Workspace, k: &Kit, item: RowItem) -> El {
     let parent = item.owner_index;
-    let indent = 4.0 + 12.0 * item.depth.min(3) as f32;
+    let indent = 12.0 * item.depth.min(3) as f32;
     let l = live(s);
     let key = (parent, item.entry_id.clone());
     let expanded = l.subagents.expanded.contains_key(&key);
     let ink = status_color(&item, k);
-    let meta = match (item.model.as_deref(), item.timing.is_empty()) {
-        (Some(m), false) => format!("{} · {} · {}", item.agent, short_model(m), item.timing),
-        (Some(m), true) => format!("{} · {}", item.agent, short_model(m)),
-        (None, false) => format!("{} · {}", item.agent, item.timing),
-        (None, true) => item.agent.clone(),
-    };
+    let status = status_label(&item);
+    let mut meta_parts = vec![item.agent.clone()];
+    if let Some(model) = item.model.as_deref() {
+        meta_parts.push(short_model(model).to_owned());
+    }
+    meta_parts.push(status.to_owned());
+    if !item.timing.is_empty() {
+        meta_parts.push(item.timing.clone());
+    }
+    let meta = meta_parts.join(" · ");
 
-    let mut actions = row().center_y().gap(4.0);
+    let origin = l.subagents.owner.unwrap_or(parent);
+    let mut actions = row().center_y().gap(2.0);
     if item.session_id.is_some() {
-        let peek_id = item.entry_id.clone();
-        actions = actions.child(
-            ui::Button::new(if expanded { "Hide" } else { "Peek" })
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(move |s: &mut Workspace| {
-                    let l = live_mut(s);
-                    if l.subagents.expanded.remove(&key).is_none()
-                        && let Some(child) = l.app.peek_subagent(parent, &peek_id)
-                    {
-                        l.subagents.expanded.insert(key.clone(), child);
-                        l.sync_editors();
-                    }
-                })
-                .build(k)
-                .h(24.0)
-                .px(7.0)
-                .key(format!("subagent-drawer-peek-{parent}-{}", item.entry_id)),
-        );
+        if item.needs_input {
+            let respond_id = item.entry_id.clone();
+            actions = actions.child(
+                ui::Button::new("Respond")
+                    .variant(ButtonVariant::Contrast)
+                    .on_press_tx(move |s: &mut Workspace, tx| {
+                        super::open_child(s, origin, parent, &respond_id, tx)
+                    })
+                    .build(k)
+                    .h(24.0)
+                    .px(8.0)
+                    .key(format!(
+                        "subagent-drawer-respond-{parent}-{}",
+                        item.entry_id
+                    )),
+            );
+        }
         if item.outcome == Outcome::Running {
             let stop_id = item.entry_id.clone();
             actions = actions.child(
-                ui::Button::new("Stop")
-                    .variant(ButtonVariant::GhostMuted)
+                crate::quiet_button(&crate::STOP, "Stop subagent")
                     .on_press(move |s: &mut Workspace| {
                         live_mut(s).app.stop_subagent(parent, &stop_id);
                     })
                     .build(k)
-                    .h(24.0)
-                    .px(7.0)
                     .key(format!("subagent-drawer-stop-{parent}-{}", item.entry_id)),
             );
         }
-        let open_id = item.entry_id.clone();
-        let origin = l.subagents.owner.unwrap_or(parent);
+        let peek_id = item.entry_id.clone();
         actions = actions.child(
-            ui::Button::new(if item.needs_input { "Respond" } else { "Open" })
-                .variant(if item.needs_input {
-                    ButtonVariant::Contrast
-                } else {
-                    ButtonVariant::GhostMuted
-                })
-                .on_press_tx(move |s: &mut Workspace, tx| {
-                    super::open_child(s, origin, parent, &open_id, tx)
-                })
-                .build(k)
-                .h(24.0)
-                .px(8.0)
-                .key(format!("subagent-drawer-open-{parent}-{}", item.entry_id)),
+            k.interactive(
+                row()
+                    .size(24.0, 24.0)
+                    .center()
+                    .radius(6.0)
+                    .child(ui::disclosure(expanded, k)),
+            )
+            .role("button")
+            .label(if expanded {
+                "Hide preview"
+            } else {
+                "Peek activity"
+            })
+            .help(if expanded {
+                "Hide preview"
+            } else {
+                "Peek activity"
+            })
+            .expanded(expanded)
+            .focusable(true)
+            .focus_ring(1.5, 0.0, k.c.border_focus)
+            .key(format!("subagent-drawer-peek-{parent}-{}", item.entry_id))
+            .on_press(move |s: &mut Workspace| {
+                let l = live_mut(s);
+                if l.subagents.expanded.remove(&key).is_none()
+                    && let Some(child) = l.app.peek_subagent(parent, &peek_id)
+                {
+                    l.subagents.expanded.insert(key.clone(), child);
+                    l.sync_editors();
+                }
+            }),
         );
     }
 
+    let summary_inner = row()
+        .min_w(0.0)
+        .grow(1.0)
+        .center_y()
+        .gap(8.0)
+        .px(6.0)
+        .py(6.0)
+        .radius(6.0)
+        .child(
+            rune::el()
+                .size(6.0, 6.0)
+                .radius(3.0)
+                .fill(ink)
+                .a11y_hidden(),
+        )
+        .child(
+            col()
+                .min_w(0.0)
+                .grow(1.0)
+                .gap(1.0)
+                .child(
+                    text(&item.description)
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_base)
+                        .help(&item.description)
+                        .truncate(),
+                )
+                .child(ui::caption(meta, k).truncate()),
+        );
+    let summary = if item.session_id.is_some() {
+        let open_id = item.entry_id.clone();
+        k.interactive(summary_inner)
+            .role("button")
+            .label(format!("Open subagent {}", item.description))
+            .help("Open subagent")
+            .focusable(true)
+            .focus_ring(1.5, 0.0, k.c.border_focus)
+            .key(format!("subagent-drawer-open-{parent}-{}", item.entry_id))
+            .on_press_tx(move |s: &mut Workspace, tx| {
+                super::open_child(s, origin, parent, &open_id, tx)
+            })
+    } else {
+        summary_inner
+    };
+
     let mut container = col()
         .w_full()
-        .gap(4.0)
+        .gap(2.0)
         .pl(indent)
-        .pr(12.0)
-        .py(8.0)
+        .pr(10.0)
+        .py(2.0)
         .key(format!("subagent-drawer-row-{parent}-{}", item.entry_id))
         .child(
             row()
                 .w_full()
                 .center_y()
-                .gap(8.0)
-                .child(
-                    rune::el()
-                        .size(6.0, 6.0)
-                        .radius(3.0)
-                        .fill(ink)
-                        .a11y_hidden(),
-                )
-                .child(
-                    col()
-                        .min_w(0.0)
-                        .grow(1.0)
-                        .gap(1.0)
-                        .child(
-                            text(&item.description)
-                                .font(k.ty.small_medium)
-                                .color(k.c.text_base)
-                                .truncate(),
-                        )
-                        .child(ui::caption(meta, k).truncate()),
-                )
-                .child(text(status_label(&item)).font(k.ty.small).color(ink)),
-        )
-        .child(actions.pl(14.0));
+                .gap(4.0)
+                .child(summary)
+                .child(actions),
+        );
 
     if !item.error.is_empty() {
         container = container.child(
             ui::caption(excerpt(&item.error), k)
                 .color(k.c.danger.fg)
-                .pl(14.0),
+                .pl(20.0)
+                .pr(6.0)
+                .pb(4.0),
         );
     } else if expanded {
         let body = item
             .preview
             .or_else(|| (!item.output.is_empty()).then(|| excerpt(&item.output)))
             .unwrap_or_else(|| "Loading child activity…".into());
-        container = container.child(ui::caption(body, k).color(k.c.text_base).pl(14.0).wrap());
+        container = container.child(
+            ui::caption(body, k)
+                .color(k.c.text_base)
+                .pl(20.0)
+                .pr(6.0)
+                .pb(4.0)
+                .wrap(),
+        );
     } else if let Some(preview) = item.preview.filter(|_| item.needs_input) {
         container = container.child(
             ui::caption(preview, k)
                 .color(k.c.warning.fg)
-                .pl(14.0)
+                .pl(20.0)
+                .pr(6.0)
+                .pb(4.0)
                 .truncate(),
         );
     }

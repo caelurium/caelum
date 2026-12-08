@@ -582,13 +582,15 @@ impl OpenCodeProvider {
     }
 }
 
+const HISTORY_PAGE_LIMIT: usize = 50;
+
 fn history_on(
     server: &OpenCodeServer,
     session: &OpenCodeSession,
     cursor: Option<&str>,
 ) -> Result<SessionHistoryPage, OpenCodeError> {
     let path = format!("/api/session/{}/message", session.id);
-    let mut query = vec![("limit", "50".to_owned())];
+    let mut query = vec![("limit", HISTORY_PAGE_LIMIT.to_string())];
     if let Some(cursor) = cursor {
         query.push(("cursor", cursor.to_owned()));
     } else {
@@ -599,15 +601,26 @@ fn history_on(
         .get("data")
         .and_then(Value::as_array)
         .ok_or_else(|| OpenCodeError::Protocol("session history has no data array".into()))?;
+    let raw_cursor: Option<String> = serde_json::from_value(response["cursor"]["next"].clone())
+        .map_err(|_| {
+            OpenCodeError::Protocol("Session history returned an invalid cursor".into())
+        })?;
+    let has_more = response
+        .pointer("/cursor/hasMore")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let next_cursor = if !has_more || messages.len() < HISTORY_PAGE_LIMIT {
+        None
+    } else {
+        raw_cursor.filter(|c| !c.is_empty())
+    };
     Ok(SessionHistoryPage {
         is_working: Some(session.is_working),
         model: session.model.clone(),
         effort: session.effort.clone(),
         agent: session.agent.clone(),
         data: messages.iter().rev().cloned().collect(),
-        next_cursor: serde_json::from_value(response["cursor"]["next"].clone()).map_err(|_| {
-            OpenCodeError::Protocol("Session history returned an invalid cursor".into())
-        })?,
+        next_cursor,
     })
 }
 
