@@ -151,7 +151,18 @@ impl RowItem {
 pub(super) fn collect_items(s: &Workspace, root_index: usize, current_now: u64) -> Vec<RowItem> {
     let mut visited = HashSet::new();
     let mut out = Vec::new();
-    collect_tree(s, root_index, 0, current_now, &mut visited, &mut out);
+    collect_tree(s, root_index, 0, current_now, true, &mut visited, &mut out);
+    out
+}
+
+pub(super) fn collect_composer_items(
+    s: &Workspace,
+    root_index: usize,
+    current_now: u64,
+) -> Vec<RowItem> {
+    let mut visited = HashSet::new();
+    let mut out = Vec::new();
+    collect_tree(s, root_index, 0, current_now, false, &mut visited, &mut out);
     out
 }
 
@@ -160,6 +171,7 @@ fn collect_tree(
     owner_index: usize,
     depth: usize,
     current_now: u64,
+    include_preview: bool,
     visited: &mut HashSet<usize>,
     out: &mut Vec<RowItem>,
 ) {
@@ -176,7 +188,17 @@ fn collect_tree(
         .iter()
         .filter(|e| e.kind() == EntryKind::Tool && e.name == "subagent")
         .enumerate()
-        .filter_map(|(order, entry)| build_item(s, owner_index, depth, order, entry, current_now))
+        .filter_map(|(order, entry)| {
+            build_item_with_preview(
+                s,
+                owner_index,
+                depth,
+                order,
+                entry,
+                current_now,
+                include_preview,
+            )
+        })
         .collect();
     siblings.sort_by_key(RowItem::sort_rank);
     for item in siblings {
@@ -186,7 +208,15 @@ fn collect_tree(
             .and_then(|id| l.app.subagent_session(owner_index, id));
         out.push(item);
         if let Some(child_idx) = child_idx {
-            collect_tree(s, child_idx, depth + 1, current_now, visited, out);
+            collect_tree(
+                s,
+                child_idx,
+                depth + 1,
+                current_now,
+                include_preview,
+                visited,
+                out,
+            );
         }
     }
 }
@@ -210,6 +240,18 @@ pub(super) fn build_item(
     entry: &Entry,
     current_now: u64,
 ) -> Option<RowItem> {
+    build_item_with_preview(s, index, depth, order, entry, current_now, true)
+}
+
+fn build_item_with_preview(
+    s: &Workspace,
+    index: usize,
+    depth: usize,
+    order: usize,
+    entry: &Entry,
+    current_now: u64,
+    include_preview: bool,
+) -> Option<RowItem> {
     let l = live(s);
     let task = subagents::Subagent::from_entry(entry)?;
     let tool = Tool::from_entry(entry, current_now);
@@ -228,14 +270,18 @@ pub(super) fn build_item(
         && (tool.outcome == Outcome::Running
             || child_index
                 .is_some_and(|child| resumed_after_launch(&l.app.sessions[child], entry)));
-    let preview = child_index.and_then(|child_idx| {
-        if needs_input && let Some(question) = crate::questions::preview(l, child_idx) {
-            return Some(format!("Question · {question}"));
-        }
-        let child = &l.app.sessions[child_idx];
-        latest_assistant_message(&child.conversation.entries)
-            .or_else(|| child.error.as_deref().map(excerpt))
-    });
+    let preview = include_preview
+        .then(|| {
+            child_index.and_then(|child_idx| {
+                if needs_input && let Some(question) = crate::questions::preview(l, child_idx) {
+                    return Some(format!("Question · {question}"));
+                }
+                let child = &l.app.sessions[child_idx];
+                latest_assistant_message(&child.conversation.entries)
+                    .or_else(|| child.error.as_deref().map(excerpt))
+            })
+        })
+        .flatten();
     Some(RowItem {
         owner_index: index,
         depth,
