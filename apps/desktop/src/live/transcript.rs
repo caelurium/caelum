@@ -2,7 +2,6 @@ use std::{
     collections::{HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     ops::Range,
-    rc::Rc,
 };
 
 use caelum_core::application::EntryKind;
@@ -70,28 +69,15 @@ pub fn transcript_for(
     let prefix = if split { "split" } else { "live" };
     let peaceful = live.app.preferences.peaceful_mode;
     let clearance = transcript_clearance(live);
-    let mut version = DefaultHasher::new();
-    index.hash(&mut version);
-    peaceful.hash(&mut version);
-    (clearance.round() as u32).hash(&mut version);
     let session = &live.app.sessions[index];
-    let entries = &session.conversation.entries;
-    let visible: Rc<Vec<_>> = Rc::new(
-        crate::subagents::transcript_rows(entries)
-            .filter(|row| {
-                caelum_core::application::presentation::entry_visible_in_mode(
-                    &entries[row.start],
-                    peaceful,
-                )
-            })
-            .inspect(|row| {
-                session
-                    .transcript_id(&entries[row.start])
-                    .hash(&mut version);
-                row.len().hash(&mut version);
-            })
-            .collect(),
-    );
+    let (visible, rows_hash) = live
+        .caches
+        .rows
+        .borrow_mut()
+        .get_or_build(index, session, peaceful);
+    let mut version = DefaultHasher::new();
+    rows_hash.hash(&mut version);
+    (clearance.round() as u32).hash(&mut version);
     let count = visible.len();
     let keys = visible.clone();
     let rows = visible.clone();

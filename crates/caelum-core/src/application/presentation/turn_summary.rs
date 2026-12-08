@@ -1,7 +1,7 @@
 //! Provider-independent turn summary: recorded edits and completed check results.
 use serde_json::Value;
 
-use super::{entry_visible, outcome, Entry, EntryKind, Outcome, Tool};
+use super::{entry_outcome, entry_visible, outcome, Entry, EntryKind, Outcome, Tool};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TurnSummary {
@@ -133,16 +133,15 @@ fn collect_edits(entry: &Entry, files: &mut Vec<TurnFile>) {
     if !is_edit_entry(entry) || !entry.complete() {
         return;
     }
-    let tool = Tool::from_entry(entry, 0);
     if matches!(
-        tool.outcome,
+        entry_outcome(entry),
         Outcome::Running | Outcome::Failure | Outcome::Interrupted
     ) {
         return;
     }
 
     let mut patches = Vec::new();
-    let mut paths = tool.paths.clone();
+    let mut paths = Vec::new();
     if let Ok(input) = serde_json::from_str::<Value>(&entry.input) {
         gather_edit_value(&input, &mut patches, &mut paths);
     } else if looks_like_patch(&entry.input) {
@@ -153,8 +152,12 @@ fn collect_edits(entry: &Entry, files: &mut Vec<TurnFile>) {
             gather_edit_value(value, &mut patches, &mut paths);
         }
     }
-    if patches.is_empty() && !tool.patch.trim().is_empty() {
-        patches.push(tool.patch);
+    if patches.is_empty() && paths.is_empty() {
+        let tool = Tool::from_entry(entry, 0);
+        paths = tool.paths;
+        if !tool.patch.trim().is_empty() {
+            patches.push(tool.patch);
+        }
     }
     patches.sort();
     patches.dedup();
