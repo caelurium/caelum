@@ -479,8 +479,14 @@ fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> 
         || format!("Deny: {detail}"),
         |reason| format!("Cannot deny: {reason}"),
     );
-    let allow = prompt.clone();
-    let deny = prompt;
+    let answer = move |prompt: ApprovalPrompt, decision| {
+        move |s: &mut Workspace| {
+            let l = live_mut(s);
+            if l.app.respond_to_approval(index, prompt.clone(), decision) {
+                l.overview.hold_approval_position.set(true);
+            }
+        }
+    };
     row()
         .center_y()
         .gap(5.0)
@@ -490,13 +496,7 @@ fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> 
             k.c.success.fg,
             format!("overview-approve-{index}"),
             blocker.is_some(),
-            move |s: &mut Workspace| {
-                live_mut(s).app.respond_to_approval(
-                    index,
-                    allow.clone(),
-                    ApprovalDecision::AllowOnce,
-                );
-            },
+            answer(prompt.clone(), ApprovalDecision::AllowOnce),
             k,
         ))
         .child(action_pill(
@@ -505,11 +505,7 @@ fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> 
             k.c.danger.fg,
             format!("overview-deny-{index}"),
             blocker.is_some(),
-            move |s: &mut Workspace| {
-                live_mut(s)
-                    .app
-                    .respond_to_approval(index, deny.clone(), ApprovalDecision::Deny);
-            },
+            answer(prompt, ApprovalDecision::Deny),
             k,
         ))
 }
