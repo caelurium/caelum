@@ -89,7 +89,7 @@ fn summary(s: &Workspace, k: &Kit, index: usize, position: usize, row_id: &str) 
                     .font(k.ty.small_medium)
                     .color(k.c.text_base),
             )
-            .children(counts(&summary).map(|counts| ui::caption(counts, k)))
+            .children(summary_counts(&summary, k))
             .children(checks)
             .child(rune::el().grow(1.0))
             .child(ui::disclosure(open, k));
@@ -149,6 +149,9 @@ fn file_row(
     let key = format!("turn-summary-file-{index}-{row_id}-{ordinal}");
     let open = live(s).expanded.contains(&(index, key.clone()));
     let patch = !file.patch.trim().is_empty();
+    let (directory, name) = file
+        .path
+        .split_at(file.path.rfind('/').map_or(0, |i| i + 1));
     let mut line = row()
         .w_full()
         .min_w(0.0)
@@ -157,16 +160,34 @@ fn file_row(
         .py(2.0)
         .child(icon(&ui::FILE, 13.0).color(k.c.icon_muted).a11y_hidden())
         .child(
-            text(&file.path)
-                .font(k.ty.small)
-                .color(k.c.text_muted)
-                .truncate()
+            row()
                 .grow(1.0)
-                .min_w(0.0),
+                .min_w(0.0)
+                .center_y()
+                .gap(6.0)
+                .child(
+                    text(name)
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_base)
+                        .truncate(),
+                )
+                .children((!directory.is_empty()).then(|| {
+                    ui::caption(directory, k)
+                        .truncate_head()
+                        .grow(1.0)
+                        .min_w(0.0)
+                })),
         )
-        .children(counts_file(file).map(|counts| ui::caption(counts, k)))
+        .children(
+            file.counts()
+                .map(|(added, removed)| line_counts(added, removed, k)),
+        )
         .children(patch.then(|| ui::disclosure(open, k)));
-    line = line.pl(20.0).key(key.clone()).role("group");
+    line = line
+        .pl(20.0)
+        .key(key.clone())
+        .role("group")
+        .help(&file.path);
     if !patch {
         return line;
     }
@@ -176,7 +197,6 @@ fn file_row(
         .key(key.clone())
         .role("button")
         .label(format!("Open recorded diff for {}", file.path))
-        .help("Open the recorded patch from this turn")
         .expanded(open)
         .focusable(true)
         .focus_ring(1.5, 0.0, k.c.border_focus)
@@ -314,19 +334,30 @@ fn check_row(summary: &TurnSummary, k: &Kit) -> Option<El> {
     )
 }
 
-fn counts(summary: &TurnSummary) -> Option<String> {
-    let additions = summary.files.iter().filter_map(|file| file.additions);
-    let deletions = summary.files.iter().filter_map(|file| file.deletions);
-    let additions: u64 = additions.sum();
-    let deletions: u64 = deletions.sum();
-    (summary.files.iter().any(|file| file.additions.is_some())
-        || summary.files.iter().any(|file| file.deletions.is_some()))
-    .then(|| format!("+{additions} −{deletions}"))
+fn summary_counts(summary: &TurnSummary, k: &Kit) -> Option<El> {
+    summary
+        .files
+        .iter()
+        .any(|file| file.additions.is_some() || file.deletions.is_some())
+        .then(|| line_counts(summary.additions(), summary.deletions(), k))
 }
 
-fn counts_file(file: &TurnFile) -> Option<String> {
-    file.counts()
-        .map(|(additions, deletions)| format!("+{additions} −{deletions}"))
+fn line_counts(added: u64, removed: u64, k: &Kit) -> El {
+    row()
+        .center_y()
+        .gap(6.0)
+        .child(ui::caption(format!("+{added}"), k).color(if added == 0 {
+            k.c.text_muted
+        } else {
+            k.c.success.fg
+        }))
+        .child(
+            ui::caption(format!("−{removed}"), k).color(if removed == 0 {
+                k.c.text_muted
+            } else {
+                k.c.danger.fg
+            }),
+        )
 }
 
 fn plural(count: usize) -> &'static str {
