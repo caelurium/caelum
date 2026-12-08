@@ -663,6 +663,7 @@ fn inspecting_secondary_children_survives_focus_change_and_returns_in_the_same_p
     advance(&mut rt, 0.2);
     fill(&mut rt, "live-draft-0", "Keep secondary draft");
     click(&mut rt, "subagents-composer-inspect");
+    advance(&mut rt, 0.2);
     assert!(live::live(&rt.state).panels.modal().is_none());
     rt.update(|s, _| split::focus_pane(s, ActivePane::Primary));
     click(&mut rt, "subagent-drawer-peek-0-opencode-tool-explore");

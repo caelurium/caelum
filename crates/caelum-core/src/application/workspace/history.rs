@@ -287,7 +287,9 @@ impl Workspace {
                 session.options.agent = page.agent;
             }
         }
-        let cursor = if older || !loaded {
+        let cursor = if older && page.data.is_empty() {
+            None
+        } else if older || !loaded {
             page.next_cursor
         } else {
             session.active_cursor().map(str::to_owned)

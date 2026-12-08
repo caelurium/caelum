@@ -166,16 +166,16 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
         );
 
     if expanded {
+        let mut rows = col().w_full().py(3.0).gap(2.0);
         for item in items.into_iter().take(INLINE_PREVIEW_LIMIT) {
             let detail = if item.needs_input {
                 ui::caption("Waiting", k).color(k.c.warning.fg)
             } else {
                 ui::caption(&item.timing, k)
             };
-            strip = strip
-                .child(ui::divider(k))
-                .child(task_row(k, index, item, detail));
+            rows = rows.child(task_row(k, index, item, detail));
         }
+        strip = strip.child(ui::divider(k)).child(rows);
     }
 
     Some(strip.child(ui::divider(k)))
@@ -408,7 +408,8 @@ fn task_row(k: &Kit, index: usize, item: RowItem, detail: El) -> El {
         .gap(8.0)
         .pl(indent)
         .pr(12.0)
-        .py(7.0)
+        .py(6.0)
+        .radius(6.0)
         .child(
             rune::el()
                 .size(6.0, 6.0)
@@ -431,6 +432,7 @@ fn task_row(k: &Kit, index: usize, item: RowItem, detail: El) -> El {
             .role("button")
             .label(format!("Open subagent {}", item.description))
             .focusable(true)
+            .focus_ring(1.5, 0.0, k.c.border_focus)
             .on_press_tx(move |s: &mut Workspace, tx| {
                 super::open_child(s, index, parent, &open_id, tx)
             })
