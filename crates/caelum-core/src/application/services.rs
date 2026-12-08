@@ -32,6 +32,7 @@ macro_rules! project_field {
             | Task::File { project, .. }
             | Task::Search { project, .. }
             | Task::Git { project }
+            | Task::SwitchBranch { project, .. }
             | Task::Diff { project, .. }
             | Task::CheckpointDiff { project, .. }
             | Task::RestoreCheckpoint { project, .. }
@@ -112,6 +113,7 @@ impl Task {
             Self::File { path, .. } => format!("file:{path}"),
             Self::Search { .. } => "search".into(),
             Self::Git { .. } => "git".into(),
+            Self::SwitchBranch { .. } => "switch-branch".into(),
             Self::Diff { path, .. } => format!("diff:{path}"),
             Self::CheckpointDiff { .. } => "checkpoint-diff".into(),
             Self::RestoreCheckpoint { .. } => "checkpoint-restore".into(),
@@ -290,6 +292,13 @@ impl Task {
             } => reply!(files::search_project(project, query, *mode, false), Search),
             Self::Git { project } => {
                 let status = git.repository_status(project).map_err(|e| e.to_string())?;
+                let branches = runtime.branches.refresh_checkout(&status);
+                Ok(TaskReply::Git(status, branches))
+            }
+            Self::SwitchBranch { project, branch } => {
+                let status = git
+                    .switch_branch(project, branch)
+                    .map_err(|e| e.to_string())?;
                 let branches = runtime.branches.refresh_checkout(&status);
                 Ok(TaskReply::Git(status, branches))
             }

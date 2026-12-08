@@ -564,6 +564,9 @@ fn sidebar_badges_preview_and_report_follow_the_workspace_snapshot() {
         .collect();
     assert!(texts.iter().any(|text| text == "Worktree cleanup complete"));
     assert!(texts.iter().any(|text| text == path));
+    let dismiss = crate::code_view::source_key("/projects/caelum", "dismiss-cleanup-report");
+    click(&mut rt, &dismiss);
+    assert!(rt.find("worktree-cleanup-report").is_none());
 }
 
 #[test]
@@ -876,5 +879,64 @@ fn leaving_inline_creation_ignores_both_pending_creation_and_pending_open() {
         }
         assert_eq!(live(&rt.state).app.selected, selected);
         assert!(live(&rt.state).panels.overlay().is_none());
+    }
+}
+
+#[test]
+fn external_and_missing_worktrees_are_removable_in_the_manager() {
+    use crate::live::live_mut;
+    use caelum_core::application::{Command, Task};
+
+    let mut rt = design_runtime("sidebar-worktrees-projects", (1280., 900.));
+    let missing = "/scratch/missing-checkout";
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        let listing = l
+            .app
+            .services
+            .checkouts
+            .get_mut("/projects/caelum")
+            .unwrap()
+            .worktrees
+            .as_mut()
+            .unwrap();
+        listing.worktrees.push(
+            serde_json::from_value(serde_json::json!({
+                "path": missing,
+                "project": {"path": missing, "name": "missing-checkout"},
+                "branch": "fix/missing",
+                "main": false,
+                "locked": null,
+                "prunable": "gitdir file points to non-existent location",
+                "available": false
+            }))
+            .unwrap(),
+        );
+    });
+    advance(&mut rt, 0.2);
+
+    click(
+        &mut rt,
+        &crate::code_view::source_key("/projects/caelum", "manage-worktrees"),
+    );
+
+    for path in ["/scratch/external-review", missing] {
+        let remove_key = crate::code_view::source_key(path, "remove-worktree");
+        let rename_key = crate::code_view::source_key(path, "rename-worktree");
+        assert!(rt.find(&rename_key).is_none());
+        reveal(&mut rt, &remove_key);
+        click(&mut rt, &remove_key);
+        assert!(
+            live_mut(&mut rt.state)
+                .app
+                .commands()
+                .iter()
+                .any(|(_, c)| matches!(
+                    c,
+                    Command::Task(Task::RemoveWorktree { project, path: target })
+                        if project == "/projects/caelum" && target == path
+                )),
+            "expected RemoveWorktree for {path}"
+        );
     }
 }

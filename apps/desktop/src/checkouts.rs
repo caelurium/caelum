@@ -109,9 +109,11 @@ pub fn removal(app: &Application, project: &str, path: &str) -> Option<Task> {
                 )
             })
         })
-        || !app
-            .managed_worktrees(project)
-            .any(|tree| tree.path == path && tree.locked.is_none())
+        || !app.services.worktrees(project).is_some_and(|list| {
+            list.worktrees
+                .iter()
+                .any(|tree| !tree.main && tree.path == path && tree.locked.is_none())
+        })
     {
         return None;
     }
@@ -368,7 +370,11 @@ pub(crate) fn section(
                     .disabled(app.services.busy(&refresh_job))
                     .on_press({
                         let project = project.to_owned();
-                        move |s: &mut Workspace| refresh(live_mut(s), &project)
+                        move |s: &mut Workspace| {
+                            let l = live_mut(s);
+                            l.app.dismiss_worktree_prune_report(&project);
+                            refresh(l, &project);
+                        }
                     })
                     .build(k)
                     .key(key("manager-refresh-worktrees")),
@@ -465,11 +471,7 @@ pub(crate) fn section(
                 tree.path.clone(),
                 crate::code_view::source_key(&tree.project.path, "manage-checkout"),
             ));
-        if !managed {
-            rows = rows.child(line);
-            continue;
-        }
-        if !editing && !tree_busy && tree.locked.is_none() {
+        if managed && !editing && !tree_busy && tree.locked.is_none() {
             line = line.child(crate::worktree::rename_control(
                 s,
                 k,
@@ -496,18 +498,18 @@ pub(crate) fn section(
                 .h(28.0)
                 .px(8.0)
                 .label(format!("Remove worktree {tree_name} from {parent}"))
-                .help(
-                    tree.locked
-                        .as_deref()
-                        .unwrap_or("Remove worktree; keep its branch and commits"),
-                )
+                .help(tree.locked.as_deref().unwrap_or(if tree.available {
+                    "Remove worktree; keep its branch and commits"
+                } else {
+                    "Remove missing worktree entry; keep its branch and commits"
+                }))
                 .key(crate::code_view::source_key(
                     &tree.project.path,
                     "remove-worktree",
                 )),
         );
         rows = rows.child(line);
-        if editing {
+        if managed && editing {
             rows = rows.child(crate::worktree::rename_control(
                 s,
                 k,
@@ -538,7 +540,7 @@ pub(crate) fn section(
     }
     let mut content = col().w_full().gap(12.0);
     if let Some(report) = report {
-        content = content.children(lifecycle::report_view(report, k));
+        content = content.children(lifecycle::report_view(project, report, k));
     }
     if preview_open {
         content = content.children(lifecycle::preview_view(s, project, k));
