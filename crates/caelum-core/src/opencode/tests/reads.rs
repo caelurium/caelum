@@ -223,6 +223,21 @@ fn resume_failure_and_older_pages_read_fresh_metadata_and_activity() {
     );
 }
 
+#[test]
+fn short_history_page_ignores_trailing_cursor() {
+    let service = Service::new();
+    let provider = &service.provider;
+    service.configure(json!({"short_history": true}));
+    let (_, page) = provider
+        .resume_with_history(service.path(), "ses_read")
+        .unwrap();
+    assert_eq!(page.data.len(), 2);
+    assert!(
+        page.next_cursor.is_none(),
+        "fewer than 50 messages must not prompt to load older messages"
+    );
+}
+
 fn ownership_operations(
     provider: &OpenCodeProvider,
     path: &Path,

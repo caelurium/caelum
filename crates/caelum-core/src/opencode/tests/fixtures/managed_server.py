@@ -145,6 +145,8 @@ class Handler(BaseHTTPRequestHandler):
                 with open(os.path.join(PROJECT, "prompt-request.json")) as sent:
                     history[:0] = [{"id": "msg_smoke_reply", "type": "assistant", "content": [{"type": "text", "text": "SSH smoke answer"}]},
                                    {"id": "msg_smoke", "type": "user", "text": json.load(sent)["text"]}]
+            while len(history) < 50:
+                history.insert(0, {"id": f"msg_pad_{len(history)}", "type": "user", "text": f"pad {len(history)}"})
             self.send_json({"data": history, "cursor": {"previous": None, "next": "older+opaque/=="}})
         elif path == "/api/model":
             self.send_json({"data": [

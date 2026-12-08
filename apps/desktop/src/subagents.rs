@@ -308,10 +308,9 @@ fn show_in_pane(s: &mut Workspace, origin: usize, target: usize, tx: &mut rune::
     focus_pane(s, pane);
 }
 
-pub fn parent(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
+pub(crate) fn parent_target(s: &Workspace, index: usize) -> Option<usize> {
     let l = live(s);
-    if let Some(parent) = l
-        .subagents
+    l.subagents
         .return_to
         .get(&index)
         .copied()
@@ -322,20 +321,35 @@ pub fn parent(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
                 .is_some_and(|s| !s.archived() && !s.forgotten())
         })
         .or_else(|| l.app.subagent_parent(index))
-    {
-        return Some(
-            ui::Button::new("Back to parent session")
-                .variant(ButtonVariant::GhostMuted)
-                .on_press_tx(move |s: &mut Workspace, tx| {
-                    live_mut(s).subagents.return_to.remove(&index);
-                    show_in_pane(s, index, parent, tx);
-                })
-                .build(k)
-                .help(&l.app.sessions[parent].title)
-                .key("subagent-parent")
-                .self_start(),
-        );
-    }
+}
+
+pub(crate) fn parent_back_button(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
+    let parent = parent_target(s, index)?;
+    let title = live(s).app.sessions[parent].title.trim();
+    let help = if title.is_empty() {
+        "Back to parent session".to_owned()
+    } else {
+        format!("Back to {title}")
+    };
+    Some(
+        ui::Button::new("Back")
+            .icon(&ui::BACK)
+            .variant(ButtonVariant::GhostMuted)
+            .on_press_tx(move |s: &mut Workspace, tx| {
+                live_mut(s).subagents.return_to.remove(&index);
+                show_in_pane(s, index, parent, tx);
+            })
+            .build(k)
+            .h(26.0)
+            .px(7.0)
+            .self_center()
+            .help(help)
+            .key("subagent-parent"),
+    )
+}
+
+pub fn parent(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
+    let l = live(s);
     if let Some(caelum_protocol::SessionOrigin::PullRequestCheck {
         project,
         pr_url,
