@@ -63,12 +63,9 @@ pub fn sync(l: &mut crate::live::Live) {
     let skill_scope = EditorOwner::current(l).and_then(|owner| {
         let editor = owner.editor(l)?;
         (editor.focused
-            && editor.text.contains('$')
-            && !editor.text.trim_start().starts_with('/')
-            && editor
-                .text
-                .split_whitespace()
-                .any(|word| word.starts_with('$')))
+            && caelum_core::application::skill_mentions(&editor.text)
+                .next()
+                .is_some())
         .then(|| owner.skill_scope(l))
         .flatten()
     });
@@ -369,26 +366,31 @@ pub fn on_key(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
     {
         return true;
     }
+    if event.mods.shift
+        || event.mods.cmd
+        || event.mods.ctrl
+        || event.mods.alt
+        || !matches!(
+            event.key,
+            Key::Escape | Key::Up | Key::Down | Key::Enter | Key::Tab
+        )
+    {
+        return false;
+    }
     let Some(editor) = editor(s) else {
         return false;
     };
     if !editor.focused || editor.preedit().is_some() || live(s).base_obscured() {
         return false;
     }
-    let active = token(s);
-    if let Some(token) = active
-        && !event.mods.shift
-        && !event.mods.cmd
-        && !event.mods.ctrl
-        && !event.mods.alt
-    {
+    if let Some(token) = token(s) {
+        if event.key == Key::Escape {
+            dismiss(s);
+            return true;
+        }
         let items = choices(s, &token);
         let selected = live(s).completion.active.min(items.len().saturating_sub(1));
         match event.key {
-            Key::Escape => {
-                dismiss(s);
-                return true;
-            }
             Key::Down => {
                 live_mut(s).completion.active = (selected + 1).min(items.len().saturating_sub(1));
                 tx.scroll_into_view(format!("completion-{}", live(s).completion.active));
@@ -412,13 +414,7 @@ pub fn on_key(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(EditorOwner::Composer(index)) = EditorOwner::current(live(s)) else {
         return false;
     };
-    if !event.mods.cmd
-        && !event.mods.ctrl
-        && !event.mods.alt
-        && event.key == Key::Up
-        && !event.mods.shift
-        && live(s).drafts[index].text.is_empty()
-    {
+    if event.key == Key::Up && live(s).drafts[index].text.is_empty() {
         let last = live(s).app.sessions[index]
             .conversation
             .entries
@@ -437,14 +433,13 @@ pub fn on_key(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    let _ = live_mut(s);
     false
 }
 
 pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
-    if token(s).is_none() {
+    let Some(token) = token(s) else {
         return;
-    }
+    };
     let anchor = if crate::home::is_home(s) {
         "home-editor"
     } else {
@@ -456,7 +451,7 @@ pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
 
     layers.push(popover::anchored(
         k,
-        popover::raised(k, panel(s, k).w(width), ui::POPUP_RADIUS),
+        popover::raised(k, panel(s, k, token).w(width), ui::POPUP_RADIUS),
         anchor,
         Placement::TopStart,
         ui::POPUP_OFFSET,
@@ -464,19 +459,16 @@ pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
 }
 
 pub fn view(s: &Workspace, k: &Kit) -> El {
-    if token(s).is_none() {
+    let Some(token) = token(s) else {
         return col();
-    }
-    panel(s, k)
+    };
+    panel(s, k, token)
         .fill(k.c.layer_01)
         .border(1.0, k.c.border_base)
         .radius(ui::POPUP_RADIUS)
 }
 
-fn panel(s: &Workspace, k: &Kit) -> El {
-    let Some(token) = token(s) else {
-        return col();
-    };
+fn panel(s: &Workspace, k: &Kit, token: Completion) -> El {
     let items = choices(s, &token);
     let count = items.len();
     let selected = live(s).completion.active.min(count.saturating_sub(1));

@@ -161,6 +161,19 @@ pub struct Completion {
     pub query: String,
 }
 
+/// Word-initial `$` positions and the remaining text after each one. A bare
+/// trigger opens completion; submission needs an ID after it.
+pub fn skill_mentions(draft: &str) -> impl Iterator<Item = (usize, &str)> {
+    let text = if draft.trim_start().starts_with('/') {
+        ""
+    } else {
+        draft
+    };
+    text.match_indices('$')
+        .filter(move |&(start, _)| start == 0 || text[..start].ends_with(char::is_whitespace))
+        .map(move |(start, _)| (start, &text[start + 1..]))
+}
+
 impl Completion {
     pub fn at(text: &str, anchor: usize, caret: usize) -> Option<Self> {
         if anchor != caret || !text.is_char_boundary(caret) {
@@ -179,27 +192,20 @@ impl Completion {
             _ => return None,
         };
         let query = word.get(1..)?;
-        if kind == CompletionKind::Skill {
-            let end = text[caret..]
-                .find(char::is_whitespace)
-                .map_or(text.len(), |n| caret + n);
-            return Some(Self {
-                kind,
-                start,
-                end,
-                query: query.into(),
-            });
-        }
-        if query.contains(['@', '#', '`', '"']) {
-            return None;
-        }
-        let end = text[caret..]
-            .find(|c: char| c.is_whitespace() || matches!(c, '@' | '#' | '`' | '"'))
-            .map_or(text.len(), |n| caret + n);
+        let suffix = &text[caret..];
+        let boundary = if kind == CompletionKind::Skill {
+            suffix.find(char::is_whitespace)
+        } else {
+            let punctuation = ['@', '#', '`', '"'];
+            if query.contains(punctuation) {
+                return None;
+            }
+            suffix.find(|c: char| c.is_whitespace() || punctuation.contains(&c))
+        };
         Some(Self {
             kind,
             start,
-            end,
+            end: boundary.map_or(text.len(), |n| caret + n),
             query: query.into(),
         })
     }

@@ -311,32 +311,28 @@ impl Workspace {
             return None;
         }
         let unbound = self.home.draft.project.is_none();
-        let choices_scope = self.home_scope()?;
+        let mut scope = self.home_scope()?;
         let prompt = self.home.draft.text.clone();
-        let skills = match self.resolve_skills(&choices_scope, &prompt) {
+        let skills = match self.resolve_skills(&scope, &prompt) {
             Ok(ids) => ids,
             Err(error) => {
                 self.home.error = Some(error);
                 return None;
             }
         };
-        let scope = if unbound {
-            Scope {
-                project: super::scratch::new_session_dir(),
-                provider: self.home_provider(),
-            }
-        } else {
-            choices_scope.clone()
-        };
-        let mut session = Session::new(scope.clone());
-        session.unbound = unbound;
-        session.options = self.home_options();
-        if session.options.model.is_none() {
-            session.options.model = self
+        let mut options = self.home_options();
+        if options.model.is_none() {
+            options.model = self
                 .choices
-                .get(&choices_scope)
+                .get(&scope)
                 .and_then(|c| c.default_model.clone());
         }
+        if unbound {
+            scope.project = super::scratch::new_session_dir();
+        }
+        let mut session = Session::new(scope);
+        session.unbound = unbound;
+        session.options = options;
         session.attachments = self.home.draft.attachments.clone();
         let index = self.sessions.len();
         self.sessions.push(session);

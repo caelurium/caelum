@@ -18,24 +18,18 @@ impl Workspace {
         scope: &Scope,
         draft: &str,
     ) -> Result<Vec<String>, String> {
-        let mut ids = Vec::new();
-        let mut mentions = draft
-            .match_indices('$')
-            .filter_map(|(start, _)| {
-                let tail = &draft[start + 1..];
-                (tail.starts_with(|c: char| !c.is_whitespace())
-                    && (start == 0 || draft[..start].ends_with(char::is_whitespace)))
-                .then_some((start, tail))
-            })
+        if scope.provider != Provider::OpenCode {
+            return Ok(Vec::new());
+        }
+        let mut mentions = crate::application::skill_mentions(draft)
+            .filter(|(_, tail)| tail.starts_with(|c: char| !c.is_whitespace()))
             .peekable();
-        if scope.provider != Provider::OpenCode
-            || mentions.peek().is_none()
-            || draft.trim_start().starts_with('/')
-        {
-            return Ok(ids);
+        if mentions.peek().is_none() {
+            return Ok(Vec::new());
         }
         match self.skills.get(scope) {
             Some(Ok(skills)) => {
+                let mut ids = Vec::new();
                 let mut end = 0;
                 for (start, tail) in mentions {
                     if start < end {
