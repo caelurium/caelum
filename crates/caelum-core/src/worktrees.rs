@@ -1,5 +1,7 @@
 mod branches;
 mod lifecycle;
+#[cfg(test)]
+mod removal_tests;
 
 use std::{
     collections::{BTreeMap, BTreeSet},

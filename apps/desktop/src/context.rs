@@ -449,13 +449,15 @@ pub fn file(
 pub fn worktree(el: El, project: String, path: String, origin: String) -> El {
     el.on_secondary_press(move |s: &mut Workspace, at, _| {
         let app = &live(s).app;
-        let Some(tree) = app
-            .managed_worktrees(&project)
-            .find(|tree| tree.path == path)
-        else {
+        let Some(tree) = app.services.worktrees(&project).and_then(|list| {
+            list.worktrees
+                .iter()
+                .find(|tree| !tree.main && tree.path == path)
+        }) else {
             return;
         };
         let directory = tree.project.path.clone();
+        let can_open = tree.available && app.projects.iter().any(|p| p.path == directory);
         let project = project.clone();
         let path = path.clone();
         let current_name = crate::checkouts::name(tree).to_owned();
@@ -463,12 +465,12 @@ pub fn worktree(el: El, project: String, path: String, origin: String) -> El {
             .item(
                 Item::new("split-vertical", "Open in split right")
                     .icon(&rune_kit::shell::INSPECTOR)
-                    .enabled(tree.available),
+                    .enabled(can_open),
             )
             .item(
                 Item::new("split-horizontal", "Open in split below")
                     .icon(&rune_kit::shell::INSPECTOR)
-                    .enabled(tree.available),
+                    .enabled(can_open),
             )
             .separator()
             .item(Item::new("copy", "Copy worktree path").icon(&glyphs::COPY))

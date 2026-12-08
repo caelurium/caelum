@@ -178,6 +178,13 @@ impl Workspace {
             .and_then(|state| state.report.as_ref())
     }
 
+    pub fn dismiss_worktree_prune_report(&mut self, project: &str) {
+        let project = self.group_path(project).to_owned();
+        if let Some(state) = self.worktree_lifecycle.projects.get_mut(&project) {
+            state.report = None;
+        }
+    }
+
     /// Inspect Git, GitHub and provider state for the project's worktrees. The
     /// result replaces the previous snapshot only when no newer request exists.
     pub fn refresh_worktree_lifecycle(&mut self, project: &str) {
