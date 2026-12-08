@@ -299,6 +299,46 @@ fn overview_approval_shows_the_pending_command_and_answers_once() {
 }
 
 #[test]
+fn overview_keeps_the_next_approval_in_reach_when_a_session_changes_groups() {
+    let mut rt = design_runtime("conversation-overview", (800.0, 620.0));
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        app.questions.clear();
+        let scope = app.sessions[4].scope.clone();
+        for i in 0..24 {
+            let index = app.new_session(scope.clone());
+            app.sessions[index].title = format!("Running session {i}");
+            app.sessions[index].conversation.set_working(true);
+            app.sessions[index].last_activity = Some(u64::MAX);
+        }
+        app.sessions[4].conversation.set_working(true);
+    });
+    advance(&mut rt, 0.4);
+    rt.update(|_, tx| tx.scroll_key_to("overview-session-4", 0.0));
+    advance(&mut rt, 0.3);
+    let before = element(&rt, "overview-rows").rect[1];
+    let mut next = live(&rt.state).app.approvals[0].clone();
+    next.attempt = "follow-up".into();
+    next.request_id = "follow-up".into();
+    click(&mut rt, "overview-approve-4");
+    rt.update(|s, _| live_mut(s).app.apply(Event::Approvals(vec![])));
+    advance(&mut rt, 0.4);
+    let after = element(&rt, "overview-rows").rect[1];
+    assert!(
+        (before - after).abs() < 1.0,
+        "list moved: {before} → {after}"
+    );
+
+    rt.update(|s, _| live_mut(s).app.apply(Event::Approvals(vec![next])));
+    advance(&mut rt, 0.4);
+    click(&mut rt, "overview-approve-4");
+    assert!(live_mut(&mut rt.state).app.commands().iter().any(|(_, command)| {
+        matches!(command, Command::Approve(prompt, caelum_protocol::ApprovalDecision::AllowOnce)
+            if prompt.request_id == "follow-up")
+    }));
+}
+
+#[test]
 fn overview_excerpts_wrap_within_their_rows_and_settled_rows_stay_compact() {
     let mut rt = design_runtime("conversation-overview", (800.0, 620.0));
     let summary = "Allow the agent to read the build configuration, start the local preview server, and check the new keyboard shortcuts in both themes before continuing with the review?";
