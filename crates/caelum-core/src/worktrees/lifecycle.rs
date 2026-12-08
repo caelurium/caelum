@@ -42,21 +42,54 @@ pub(super) fn inspect(
         .repo_pull_request_states(project.path())
         .unwrap_or_default();
     let default_ref = default_branch_ref(&root);
-    let worktrees = entries
+    let candidates: Vec<_> = entries
         .iter()
         .filter(|entry| !entry.main && managed.contains(&entry.path))
-        .map(|entry| {
-            classify(
-                entry,
-                &common,
-                now,
-                window,
-                activity,
-                &repo_prs,
-                default_ref.as_deref(),
-            )
-        })
         .collect();
+    let worktrees = if candidates.len() <= 1 {
+        candidates
+            .into_iter()
+            .map(|entry| {
+                classify(
+                    entry,
+                    &common,
+                    now,
+                    window,
+                    activity,
+                    &repo_prs,
+                    default_ref.as_deref(),
+                )
+            })
+            .collect()
+    } else {
+        let mut results = Vec::with_capacity(candidates.len());
+        for chunk in candidates.chunks(6) {
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .map(|entry| {
+                        scope.spawn(|| {
+                            classify(
+                                entry,
+                                &common,
+                                now,
+                                window,
+                                activity,
+                                &repo_prs,
+                                default_ref.as_deref(),
+                            )
+                        })
+                    })
+                    .collect();
+                for handle in handles {
+                    if let Ok(item) = handle.join() {
+                        results.push(item);
+                    }
+                }
+            });
+        }
+        results
+    };
     Ok(WorktreeLifecycleSnapshot {
         project: project.path().to_string_lossy().into_owned(),
         worktrees,

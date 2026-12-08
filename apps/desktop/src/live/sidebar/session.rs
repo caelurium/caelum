@@ -43,8 +43,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
         && activity
             .as_ref()
             .is_some_and(|activity| activity.kind == ActivityKind::Background);
-    let subagents =
-        waiting && caelum_core::application::subagents::running(&session.conversation.entries) > 0;
+    let subagents = waiting && l.caches.rows.borrow_mut().running_subagents(index, session) > 0;
     let status = if pending {
         "Needs input"
     } else if session.archiving() {

@@ -16,6 +16,7 @@ impl Conversation {
                 };
                 Entry::new(format!("handoff-{i}"), kind, text.clone(), true)
             }));
+        self.touch_rows();
     }
 
     /// Keep the captured chat at the beginning when the peer rehydrates or paginates.
