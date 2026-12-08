@@ -120,15 +120,15 @@ pub(crate) fn badge_label(flag: WorktreeLifecycleFlag) -> &'static str {
 fn tone(flag: WorktreeLifecycleFlag, k: &Kit) -> rune::Color {
     match flag {
         WorktreeLifecycleFlag::Merged => k.c.success.fg,
-        WorktreeLifecycleFlag::Closed | WorktreeLifecycleFlag::Locked => k.c.text_muted,
+        WorktreeLifecycleFlag::Closed
+        | WorktreeLifecycleFlag::Ignored
+        | WorktreeLifecycleFlag::Locked => k.c.text_muted,
         WorktreeLifecycleFlag::CleanIdle
         | WorktreeLifecycleFlag::Unpushed
         | WorktreeLifecycleFlag::Running
         | WorktreeLifecycleFlag::Queued
         | WorktreeLifecycleFlag::Runner => k.c.warning.fg,
-        WorktreeLifecycleFlag::Dirty
-        | WorktreeLifecycleFlag::Ignored
-        | WorktreeLifecycleFlag::Unavailable => k.c.danger.fg,
+        WorktreeLifecycleFlag::Dirty | WorktreeLifecycleFlag::Unavailable => k.c.danger.fg,
     }
 }
 
@@ -172,7 +172,7 @@ fn flag_help(worktree: &WorktreeLifecycle, flag: WorktreeLifecycleFlag) -> Strin
         }
         WorktreeLifecycleFlag::Dirty => "The checkout has uncommitted changes.".into(),
         WorktreeLifecycleFlag::Ignored => {
-            "The checkout contains ignored files that would be deleted.".into()
+            "Contains gitignored files (such as build artifacts).".into()
         }
         WorktreeLifecycleFlag::Unpushed => "The branch has commits that are not pushed.".into(),
         WorktreeLifecycleFlag::Running => "An agent turn is currently running.".into(),
@@ -204,9 +204,6 @@ pub(crate) fn note(worktree: &WorktreeLifecycle, idle_days: u32) -> Option<Strin
     }
     if worktree.flags.contains(&WorktreeLifecycleFlag::Dirty) {
         parts.push("Uncommitted changes".into());
-    }
-    if worktree.flags.contains(&WorktreeLifecycleFlag::Ignored) {
-        parts.push("Ignored files would be deleted".into());
     }
     if worktree.flags.contains(&WorktreeLifecycleFlag::Unpushed) {
         parts.push("Unpushed commits".into());
@@ -252,9 +249,6 @@ pub(crate) fn skip_reason(worktree: &WorktreeLifecycle, idle_days: u32) -> Optio
     }
     if worktree.flags.contains(&WorktreeLifecycleFlag::Dirty) {
         reasons.push("It has uncommitted changes.");
-    }
-    if worktree.flags.contains(&WorktreeLifecycleFlag::Ignored) {
-        reasons.push("It has ignored files that would be deleted.");
     }
     if worktree.flags.contains(&WorktreeLifecycleFlag::Unpushed) {
         reasons.push("It has unpushed commits.");
