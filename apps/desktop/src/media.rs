@@ -8,8 +8,9 @@ use caelum_core::application::{Attachment, Task, presentation::Media};
 use rune::{El, Image, ImageCache, SurfaceFit, Waker, col, row};
 use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 use std::{
-    cell::Cell,
-    collections::HashMap,
+    cell::{Cell, RefCell},
+    collections::{HashMap, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
     rc::Rc,
     sync::{
         Arc, Mutex,
@@ -19,8 +20,24 @@ use std::{
 
 const MAX_DECODED_ENTRIES: usize = 32;
 const MAX_DECODED_BYTES: usize = 64 * 1024 * 1024;
+const MAX_HASH_CACHE: usize = 64;
 
 type Decoded = HashMap<blake3::Hash, (u64, Option<Result<Image, String>>)>;
+
+fn sample_signature(bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    bytes.len().hash(&mut hasher);
+    let head = bytes.len().min(64);
+    bytes[..head].hash(&mut hasher);
+    if bytes.len() > 128 {
+        let mid = bytes.len() / 2;
+        bytes[mid - 32..mid + 32].hash(&mut hasher);
+    }
+    if bytes.len() > 64 {
+        bytes[bytes.len() - 64..].hash(&mut hasher);
+    }
+    hasher.finish()
+}
 
 fn decoded_bytes(entry: &Option<Result<Image, String>>) -> usize {
     entry
@@ -33,6 +50,7 @@ fn decoded_bytes(entry: &Option<Result<Image, String>>) -> usize {
 pub struct State {
     cache: Arc<ImageCache>,
     decoded: Arc<Mutex<Decoded>>,
+    hashes: RefCell<HashMap<(usize, usize, u64), blake3::Hash>>,
     changed: Arc<AtomicBool>,
     wake: Waker,
 }
@@ -79,6 +97,7 @@ impl State {
                 redraw();
             }))),
             decoded: Default::default(),
+            hashes: Default::default(),
             changed,
             wake,
         }
@@ -89,8 +108,26 @@ impl State {
     pub(crate) fn home_background(&self, id: &str, dark: bool) -> Image {
         self.cache.load(crate::home::backgrounds::bytes(id, dark))
     }
+    fn hash_data(&self, data: &str) -> blake3::Hash {
+        let bytes = data.as_bytes();
+        let key = (
+            bytes.as_ptr() as usize,
+            bytes.len(),
+            sample_signature(bytes),
+        );
+        if let Some(&id) = self.hashes.borrow().get(&key) {
+            return id;
+        }
+        let id = blake3::hash(bytes);
+        let mut hashes = self.hashes.borrow_mut();
+        if hashes.len() >= MAX_HASH_CACHE {
+            hashes.clear();
+        }
+        hashes.insert(key, id);
+        id
+    }
     fn image(&self, data: &str, fixture: bool) -> Result<Option<Image>, String> {
-        let id = blake3::hash(data.as_bytes());
+        let id = self.hash_data(data);
         let generation = rune::runtime::commit_generation();
         let mut decoded = self.decoded.lock().unwrap();
         if let Some((used, result)) = decoded.get_mut(&id) {

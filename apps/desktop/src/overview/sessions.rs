@@ -91,13 +91,22 @@ pub(super) fn ordered_sessions(l: &Live) -> Vec<FeedSession> {
 pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
     let l = live(s);
     let filter = l.overview.bucket_filter;
-    let all: Vec<_> = l
+    let (mut waiting, mut running, mut settled) = (Vec::new(), Vec::new(), Vec::new());
+    for id in l
         .app
         .dashboard_sessions(&l.overview.search.text, l.overview.archived)
-        .into_iter()
-        .filter(|id| filter.is_none_or(|only| l.app.session_bucket(id) == only))
-        .collect();
-    if all.is_empty() {
+    {
+        let bucket = l.app.session_bucket(&id);
+        if filter.is_some_and(|only| only != bucket) {
+            continue;
+        }
+        match bucket {
+            SessionBucket::Waiting => waiting.push(id),
+            SessionBucket::Running => running.push(id),
+            SessionBucket::Settled => settled.push(id),
+        }
+    }
+    if waiting.is_empty() && running.is_empty() && settled.is_empty() {
         let (title, detail) = if let Some(bucket) = filter {
             match bucket {
                 SessionBucket::Running => (
@@ -135,14 +144,6 @@ pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
             )
         };
         return ui::empty(title, detail, k);
-    }
-    let (mut waiting, mut running, mut settled) = (Vec::new(), Vec::new(), Vec::new());
-    for id in all {
-        match l.app.session_bucket(&id) {
-            SessionBucket::Waiting => waiting.push(id),
-            SessionBucket::Running => running.push(id),
-            SessionBucket::Settled => settled.push(id),
-        }
     }
     sort_waiting(l, &mut waiting);
     let mut flat = Vec::new();

@@ -1,3 +1,5 @@
+use std::{collections::HashMap, rc::Rc};
+
 use caelum_core::application::Entry;
 use caelum_core::application::presentation::{self, TurnFile, TurnSummary};
 use rune::{El, col, icon, row, text};
@@ -7,7 +9,63 @@ use crate::live::{live, live_mut};
 use crate::{Workspace, theme, ui};
 
 const MAX_RECORDED_DIFFS: usize = 48;
+const MAX_CACHED_SUMMARIES: usize = 64;
 const RECORDED_DIFF_HEIGHT: f32 = 240.0;
+
+#[derive(Default)]
+pub(crate) struct SummaryCache {
+    entries: HashMap<(usize, usize), CachedSummary>,
+}
+
+struct CachedSummary {
+    key: SummaryKey,
+    summary: Option<Rc<TurnSummary>>,
+}
+
+#[derive(PartialEq, Eq)]
+struct SummaryKey {
+    rows_generation: u64,
+    entries_len: usize,
+    entries_ptr: usize,
+    entry_id_ptr: usize,
+}
+
+impl SummaryCache {
+    fn get_or_build(
+        &mut self,
+        index: usize,
+        position: usize,
+        session: &caelum_core::application::Session,
+    ) -> Option<Rc<TurnSummary>> {
+        let entries = &session.conversation.entries;
+        let entry = entries.get(position)?;
+        let key = SummaryKey {
+            rows_generation: session.conversation.rows_generation(),
+            entries_len: entries.len(),
+            entries_ptr: entries.as_ptr() as usize,
+            entry_id_ptr: entry.id.as_ptr() as usize,
+        };
+        if let Some(cached) = self.entries.get(&(index, position))
+            && cached.key == key
+        {
+            return cached.summary.clone();
+        }
+        let summary = presentation::turn_summary(entries, position).map(Rc::new);
+        if self.entries.len() >= MAX_CACHED_SUMMARIES
+            && !self.entries.contains_key(&(index, position))
+        {
+            self.entries.clear();
+        }
+        self.entries.insert(
+            (index, position),
+            CachedSummary {
+                key,
+                summary: summary.clone(),
+            },
+        );
+        summary
+    }
+}
 
 /// Assistant-turn footer: timing plus the recorded edit/check summary for the turn.
 pub fn footer(
@@ -70,15 +128,20 @@ fn latency(
 }
 
 fn summary(s: &Workspace, k: &Kit, index: usize, position: usize, row_id: &str) -> Option<El> {
-    let entries = &live(s).app.sessions.get(index)?.conversation.entries;
-    let summary = presentation::turn_summary(entries, position)?;
+    let live = live(s);
+    let session = live.app.sessions.get(index)?;
+    let summary = live
+        .caches
+        .turn_summaries
+        .borrow_mut()
+        .get_or_build(index, position, session)?;
     let root = format!("turn-summary-{index}-{row_id}");
     let checks = check_row(&summary, k);
     let mut strip = col().w_full().gap(4.0).key(root);
 
     if summary.files.len() >= 3 {
         let toggle = format!("turn-summary-toggle-{index}-{row_id}");
-        let open = live(s).expanded.contains(&(index, toggle.clone()));
+        let open = live.expanded.contains(&(index, toggle.clone()));
         let mut header = row()
             .w_full()
             .center_y()
@@ -127,10 +190,10 @@ fn summary(s: &Workspace, k: &Kit, index: usize, position: usize, row_id: &str) 
     Some(strip)
 }
 
-fn file_list(s: &Workspace, k: &Kit, index: usize, row_id: &str, summary: &TurnSummary) -> El {
+fn file_list(s: &Workspace, k: &Kit, index: usize, row_id: &str, summary: &Rc<TurnSummary>) -> El {
     let mut list = col().w_full().gap(1.0);
     for (ordinal, file) in summary.files.iter().enumerate() {
-        list = list.child(file_row(s, k, index, row_id, ordinal, file));
+        list = list.child(file_row(s, k, index, row_id, ordinal, summary, file));
         if let Some(diff) = recorded_diff(s, k, index, row_id, ordinal, file) {
             list = list.child(diff);
         }
@@ -144,6 +207,7 @@ fn file_row(
     index: usize,
     row_id: &str,
     ordinal: usize,
+    summary: &Rc<TurnSummary>,
     file: &TurnFile,
 ) -> El {
     let key = format!("turn-summary-file-{index}-{row_id}-{ordinal}");
@@ -191,7 +255,7 @@ fn file_row(
     if !patch {
         return line;
     }
-    let file = file.clone();
+    let summary = Rc::clone(summary);
     let owner_id = row_id.to_owned();
     k.interactive(line)
         .key(key.clone())
@@ -200,7 +264,11 @@ fn file_row(
         .expanded(open)
         .focusable(true)
         .focus_ring(1.5, 0.0, k.c.border_focus)
-        .on_press(move |s: &mut Workspace| toggle_file(s, index, &owner_id, &key, &file))
+        .on_press(move |s: &mut Workspace| {
+            if let Some(file) = summary.files.get(ordinal) {
+                toggle_file(s, index, &owner_id, &key, file);
+            }
+        })
 }
 
 fn toggle_file(s: &mut Workspace, index: usize, row_id: &str, key: &str, file: &TurnFile) {
