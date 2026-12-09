@@ -666,6 +666,7 @@ fn settings_restore_defaults_preserves_credentials_and_worktrees() {
         p.accent_color = "rose".into();
         p.density = "compact".into();
         p.contrast = 1;
+        p.translucent_sidebar = true;
         p.notifications = false;
         p.notification_mode = "off".into();
         p.sound_volume = 0;
@@ -691,6 +692,7 @@ fn settings_restore_defaults_preserves_credentials_and_worktrees() {
     assert_eq!(p.accent_color, "theme");
     assert_eq!(p.density, "default");
     assert_eq!(p.contrast, 0);
+    assert!(!p.translucent_sidebar);
     assert!(p.notifications);
     assert_eq!(p.notification_mode, defaults.notification_mode);
     assert_eq!(p.sound_volume, defaults.sound_volume);
