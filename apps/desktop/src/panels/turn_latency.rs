@@ -23,6 +23,11 @@ pub fn disclosure(
     }
     let target = (index, row_id.to_owned());
     let close_target = target.clone();
+    let prefix = if live(s).app.selected == Some(index) {
+        "live"
+    } else {
+        "split"
+    };
     let open = live(s).panels.expanded_timings.contains(&target);
     let trigger = k
         .interactive(
@@ -47,11 +52,6 @@ pub fn disclosure(
         })
         .on_press_tx(move |s: &mut Workspace, tx| {
             let l = live_mut(s);
-            let prefix = if l.app.selected == Some(index) {
-                "live"
-            } else {
-                "split"
-            };
             if let (Some(row), Some(viewport)) = (
                 rune::memo::window_layout(&key),
                 rune::memo::window_layout(&format!("{prefix}-transcript-{index}")),
@@ -66,12 +66,16 @@ pub fn disclosure(
     if !open {
         return trigger;
     }
+    let width = rune::memo::window_layout(&format!("{prefix}-transcript-{index}"))
+        .or_else(|| rune::memo::window_layout("main-pane"))
+        .map_or(360.0, |rect| rect[2]);
+    let width = (width - 24.0).clamp(220.0, 360.0);
     let timing = live(s).app.sessions[index]
         .conversation
         .turn_latency_at(position)
         .map_or_else(
             || ui::caption("Phase timing unavailable", k),
-            |measured| breakdown_view(&measured, k),
+            |measured| breakdown_view(&measured, k, width),
         );
     col()
         .w_full()
@@ -80,7 +84,7 @@ pub fn disclosure(
         .child(timing.key(format!("turn-timing-{index}-{row_id}")))
 }
 
-fn breakdown_view(breakdown: &TurnLatencyBreakdown, k: &Kit) -> El {
+fn breakdown_view(breakdown: &TurnLatencyBreakdown, k: &Kit, width: f32) -> El {
     let active_label = caelum_core::application::presentation::duration(breakdown.active_ms);
     let subtitle = if breakdown.user_wait_ms > 0 {
         format!(
@@ -92,7 +96,7 @@ fn breakdown_view(breakdown: &TurnLatencyBreakdown, k: &Kit) -> El {
     };
     let mut content = col()
         .w_full()
-        .max_w(360.0)
+        .max_w(width)
         .min_w(0.0)
         .gap(8.0)
         .child(ui::caption(subtitle, k).px(8.0))
@@ -147,11 +151,13 @@ fn breakdown_view(breakdown: &TurnLatencyBreakdown, k: &Kit) -> El {
                             .min_w(0.0),
                     )
                     .child(
-                        text(caelum_core::application::presentation::duration(
-                            tool.duration_ms,
-                        ))
-                        .font(k.ty.mono)
-                        .color(k.c.text_base),
+                        row().w(52.0).justify_end().child(
+                            text(caelum_core::application::presentation::duration(
+                                tool.duration_ms,
+                            ))
+                            .font(k.ty.mono)
+                            .color(k.c.text_base),
+                        ),
                     ),
             );
         }
@@ -215,15 +221,18 @@ fn phase_row(label: &str, ms: u64, pct: u64, color: Color, k: &Kit) -> El {
                 .min_w(0.0),
         )
         .child(
-            text(caelum_core::application::presentation::duration(ms))
-                .font(k.ty.mono)
-                .color(k.c.text_muted),
+            row().w(52.0).justify_end().child(
+                text(caelum_core::application::presentation::duration(ms))
+                    .font(k.ty.mono)
+                    .color(k.c.text_muted),
+            ),
         )
         .child(
-            text(format!("{pct}%"))
-                .font(k.ty.mono)
-                .color(k.c.text_faint)
-                .w(32.0),
+            row().w(32.0).justify_end().child(
+                text(format!("{pct}%"))
+                    .font(k.ty.mono)
+                    .color(k.c.text_faint),
+            ),
         )
 }
 
@@ -248,8 +257,10 @@ fn wait_row(wait_ms: u64, k: &Kit) -> El {
                 .min_w(0.0),
         )
         .child(
-            text(caelum_core::application::presentation::duration(wait_ms))
-                .font(k.ty.mono)
-                .color(k.c.text_faint),
+            row().w(52.0).justify_end().child(
+                text(caelum_core::application::presentation::duration(wait_ms))
+                    .font(k.ty.mono)
+                    .color(k.c.text_faint),
+            ),
         )
 }

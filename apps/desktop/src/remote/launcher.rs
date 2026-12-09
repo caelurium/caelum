@@ -62,6 +62,7 @@ pub(crate) fn group(k: &Kit, project: &str, ids: Vec<String>, focused: Option<&s
                         } else {
                             rune::Color::TRANSPARENT
                         })
+                        .h(48.0)
                         .grow(1.)
                         .min_w(0.)
                         .disabled(!ready)

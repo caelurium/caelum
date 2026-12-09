@@ -820,6 +820,61 @@ fn worktree_form_searches_bases_and_captures_project_provider_and_branch() {
 }
 
 #[test]
+fn worktree_form_scrolls_error_and_setup_preview_without_clipping() {
+    let mut rt = design_runtime("worktrees-error", (800.0, 620.0));
+    rt.update(|s, _| {
+        crate::worktree::open(
+            s,
+            "/projects/caelum".into(),
+            caelum_core::application::Provider::OpenCode,
+        );
+        let app = &mut crate::live::live_mut(s).app;
+        let request = app
+            .commands()
+            .into_iter()
+            .find_map(|(id, command)| {
+                matches!(
+                    command,
+                    caelum_core::application::Command::Task(
+                        caelum_core::application::Task::Worktrees { .. }
+                    )
+                )
+                .then_some(id)
+            })
+            .expect("worktree refresh request");
+        app.apply(caelum_core::application::Event::Completed(
+            request,
+            Err("Couldn't read branches".into()),
+        ));
+        let checkout = app.services.checkouts.get_mut("/projects/caelum").unwrap();
+        checkout.project_config = Some(
+            caelum_core::project_config::ProjectConfig::parse(
+                "[worktree]\nsetup = [\"pnpm install\", \"direnv allow\"]\n",
+            )
+            .unwrap(),
+        );
+    });
+    advance(&mut rt, 0.3);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| { e.text.as_deref() == Some("Couldn't create worktree") })
+    );
+    reveal(&mut rt, "worktree-setup-preview");
+    let preview = element(&rt, "worktree-setup-preview");
+    assert!(
+        preview
+            .rect
+            .into_iter()
+            .zip(preview.visible)
+            .all(|(a, b)| (a - b).abs() < 1.0),
+        "setup preview clipped: {preview:?}"
+    );
+    reveal(&mut rt, "create-worktree");
+    assert!(element(&rt, "create-worktree").visible[3] > 0.0);
+}
+
+#[test]
 fn leaving_inline_creation_ignores_both_pending_creation_and_pending_open() {
     use crate::live::{live, live_mut};
     use caelum_core::application::{Command, Event, Reply, Task, TaskReply};

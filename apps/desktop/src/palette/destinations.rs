@@ -107,11 +107,16 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
         );
     }
     if results.groups.is_empty() && !results.general {
-        projects = projects.child(ui::empty(
-            "No matching destinations",
-            "Try another name or open a folder.",
-            k,
-        ));
+        projects = projects.child(
+            ui::empty(
+                "No matching destinations",
+                "Try another name or open a folder.",
+                k,
+            )
+            .key("launcher-empty")
+            .role("status")
+            .label("No matching destinations"),
+        );
     }
     for Group {
         project,
@@ -147,7 +152,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
                         .disabled(!l.app.checkout_available(&project.path))
                         .fill(rune::Color::TRANSPARENT)
                         .on_press(move |s: &mut Workspace| launch(s, &path))
-                        .h(50.0)
+                        .h(48.0)
                         .grow(1.0)
                         .min_w(0.0)
                         .key(crate::code_view::source_key(&project.path, "launch")),
@@ -211,7 +216,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
                         k,
                     ))
                     .disabled(!l.app.checkout_available(&checkout.path))
-                    .h(46.0)
+                    .h(48.0)
                     .label(if home {
                         format!("Use {} / {name} for this draft", project.name)
                     } else {
@@ -266,7 +271,13 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
                     .build(k)
                     .key("launch-open-folder"),
             )
-            .child(rune::el().grow(1.0))
+            .child(
+                ui::caption("↑↓ Navigate · ↵ Open · Esc Close", k)
+                    .key("launcher-hints")
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
             .child(crate::remote::create_button(k))
     })
 }
