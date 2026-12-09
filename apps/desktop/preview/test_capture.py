@@ -7,7 +7,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from capture import EXPECTATIONS, READINESS_AT, Expect, capture_all, capture_plan, check_expectations
+from capture import EXPECTATIONS, READINESS_AT, Expect, capture_all, capture_plan, check_expectations, check_window_chrome
 
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
@@ -129,6 +129,20 @@ class CaptureTests(unittest.TestCase):
         self.assertTrue(all("-mermaid" in item[0] or "-markdown-preview" in item[0] for item in plan))
         with self.assertRaisesRegex(ValueError, "Unknown preview labels: missing"):
             capture_plan(Path("caelum-desktop"), output, only=("missing",))
+
+    def test_window_chrome_includes_the_native_controls_and_checks_the_divider(self):
+        plan = capture_plan(Path("caelum-desktop"), Path("previews"),
+                            only=("window-chrome", "window-chrome-collapsed"))
+        self.assertEqual(len(plan), 8)
+        self.assertTrue(all("--chrome" in command for _, command, _ in plan))
+        titlebar = {"key": "workspace-titlebar", "rect": [0, 0, 1280, 44]}
+        toggle = {"key": "sidebar-toggle", "rect": [90, 4, 28, 32], "expanded": True}
+        divider = {"key": "activity-rail-divider", "rect": [43, 44, 1, 956]}
+        tree = {"elements": [titlebar, toggle, divider]}
+        check_window_chrome(tree, False, "")
+        divider["rect"][1] = 0
+        with self.assertRaisesRegex(ValueError, "divider crosses the titlebar"):
+            check_window_chrome(tree, False, "")
 
     def test_mermaid_expectations_need_a_visible_image(self):
         elements = [
