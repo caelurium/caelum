@@ -56,6 +56,10 @@ fn approval_controls_show_matches_in_the_transcript_and_revoke_from_the_heading(
         && e.visible[3] > 0.));
     click(&mut rt, "revoke-rule-0");
     key(&mut rt, Key::Escape, Mods::default());
+    // Let the route settle before aiming at the heading again: while the page
+    // leaves, the trigger is still moving and its drawn centre is not the
+    // control's real hit target until the transition finishes.
+    advance(&mut rt, 0.2);
     assert_eq!(live(&rt.state).app.approvals[0].attempt, "still-pending");
     assert!(
         live_mut(&mut rt.state)
@@ -69,6 +73,7 @@ fn approval_controls_show_matches_in_the_transcript_and_revoke_from_the_heading(
         Some("1 auto-allow rule")
     );
     click(&mut rt, "session-approval-rules");
+    advance(&mut rt, 0.2);
     click(&mut rt, "clear-approval-rules");
     assert!(rt.find("session-approval-rules").is_none());
     key(&mut rt, Key::Escape, Mods::default());
