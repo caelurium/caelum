@@ -169,7 +169,7 @@ fn restart_preserves_unsent_and_unacknowledged_prompts_and_pauses_all_queues() {
             .collect::<Vec<_>>(),
         ["pending admission", "queued after admission"]
     );
-    assert!(restored.sessions[index].queue_paused);
+    assert!(restored.sessions[index].queue_paused());
     assert!(!restored
         .commands()
         .iter()

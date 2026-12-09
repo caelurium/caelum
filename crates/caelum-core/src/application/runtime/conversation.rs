@@ -7,6 +7,7 @@ impl ProviderRuntime {
         key: &SessionKey,
         prompt: &str,
         options: &Options,
+        skills: &[String],
     ) -> Result<Reply, String> {
         let excerpt = crate::application::split_context(prompt).0;
         let mut checkpoint = self
@@ -42,13 +43,13 @@ impl ProviderRuntime {
                         .map_err(|e| e.to_string())?;
                 }
                 self.opencode
-                    .send_prompt_with_options(
+                    .send_with_skills(
                         &key.scope.project,
                         &key.id,
                         prompt,
                         None,
-                        options.model.as_deref(),
-                        options.effort.as_deref(),
+                        (options.model.as_deref(), options.effort.as_deref()),
+                        skills,
                     )
                     .map_err(|e| e.to_string())
             }

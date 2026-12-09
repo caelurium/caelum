@@ -50,7 +50,8 @@ impl Binding {
             | Command::SetSubagentModel { scope: s, .. }
             | Command::SetOrchestratorPreset { scope: s, .. }
             | Command::Start(s, _)
-            | Command::Commands(s) => Some(&mut s.project),
+            | Command::Commands(s)
+            | Command::Skills(s) => Some(&mut s.project),
             Command::Inbox(k)
             | Command::Enqueue(k, ..)
             | Command::RemoveQueued(k, _)

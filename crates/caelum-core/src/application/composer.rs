@@ -148,6 +148,7 @@ impl Attachment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionKind {
     Command,
+    Skill,
     File,
     PullRequest,
 }
@@ -158,6 +159,19 @@ pub struct Completion {
     pub start: usize,
     pub end: usize,
     pub query: String,
+}
+
+/// Word-initial `$` positions and the remaining text after each one. A bare
+/// trigger opens completion; submission needs an ID after it.
+pub fn skill_mentions(draft: &str) -> impl Iterator<Item = (usize, &str)> {
+    let text = if draft.trim_start().starts_with('/') {
+        ""
+    } else {
+        draft
+    };
+    text.match_indices('$')
+        .filter(move |&(start, _)| start == 0 || text[..start].ends_with(char::is_whitespace))
+        .map(move |(start, _)| (start, &text[start + 1..]))
 }
 
 impl Completion {
@@ -173,20 +187,25 @@ impl Completion {
         let kind = match word.as_bytes().first()? {
             b'/' if start == 0 && !word.starts_with("//") => CompletionKind::Command,
             b'@' => CompletionKind::File,
+            b'$' => CompletionKind::Skill,
             b'#' => CompletionKind::PullRequest,
             _ => return None,
         };
         let query = word.get(1..)?;
-        if query.contains(['@', '#', '`', '"']) {
-            return None;
-        }
-        let end = text[caret..]
-            .find(|c: char| c.is_whitespace() || matches!(c, '@' | '#' | '`' | '"'))
-            .map_or(text.len(), |n| caret + n);
+        let suffix = &text[caret..];
+        let boundary = if kind == CompletionKind::Skill {
+            suffix.find(char::is_whitespace)
+        } else {
+            let punctuation = ['@', '#', '`', '"'];
+            if query.contains(punctuation) {
+                return None;
+            }
+            suffix.find(|c: char| c.is_whitespace() || punctuation.contains(&c))
+        };
         Some(Self {
             kind,
             start,
-            end,
+            end: boundary.map_or(text.len(), |n| caret + n),
             query: query.into(),
         })
     }
@@ -206,6 +225,8 @@ impl Completion {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedPrompt {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub provider_command: bool,
     pub text: String,

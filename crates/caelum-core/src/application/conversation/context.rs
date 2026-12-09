@@ -190,9 +190,9 @@ impl Conversation {
         let mut raw_tools = 0u64;
         let mut raw_reasoning = 0u64;
         let mut raw_attachments = 0u64;
-        let mut items = Vec::new();
+        let mut candidates: Vec<(usize, u64, ContextCategory)> = Vec::new();
 
-        for entry in active {
+        for (offset, entry) in active.iter().enumerate() {
             if entry.kind() == EntryKind::Status {
                 continue;
             }
@@ -203,24 +203,31 @@ impl Conversation {
             raw_attachments = raw_attachments.saturating_add(est.attachments);
             let total = est.total();
             if total > 0 {
-                let (title, preview) = item_labels(entry);
-                items.push(ContextItem {
-                    entry_id: entry.id.clone(),
-                    kind: entry.kind(),
-                    category: est.primary_category(entry.kind()),
-                    title,
-                    preview,
-                    estimated_tokens: total,
-                });
+                candidates.push((offset, total, est.primary_category(entry.kind())));
             }
         }
 
-        items.sort_by(|a, b| {
-            b.estimated_tokens
-                .cmp(&a.estimated_tokens)
-                .then_with(|| a.entry_id.cmp(&b.entry_id))
+        candidates.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| active[a.0].id.cmp(&active[b.0].id))
         });
-        items.truncate(MAX_LARGEST_ITEMS);
+        candidates.truncate(MAX_LARGEST_ITEMS);
+
+        let items: Vec<ContextItem> = candidates
+            .into_iter()
+            .map(|(offset, estimated_tokens, category)| {
+                let entry = &active[offset];
+                let (title, preview) = item_labels(entry);
+                ContextItem {
+                    entry_id: entry.id.clone(),
+                    kind: entry.kind(),
+                    category,
+                    title,
+                    preview,
+                    estimated_tokens,
+                }
+            })
+            .collect();
 
         let estimated_visible_tokens = raw_conversation
             .saturating_add(raw_tools)

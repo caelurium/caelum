@@ -97,6 +97,52 @@ impl GitClient {
         }))
     }
 
+    pub fn switch_branch(
+        &self,
+        project_path: impl AsRef<Path>,
+        branch: &str,
+    ) -> Result<GitRepositoryStatus, GitError> {
+        let project = Project::open(project_path)?;
+        let branch = branch.trim();
+        if branch.is_empty() || branch.starts_with('-') {
+            return Err(command_error(
+                "switch branch",
+                format!("invalid branch name '{branch}'"),
+            ));
+        }
+        let Some(repository_root) = self.repository_root(&project)? else {
+            return Err(GitError::NotRepository);
+        };
+        let repository_project = Project::open(&repository_root)?;
+        let local_ref = format!("refs/heads/{branch}");
+        let has_local = self
+            .run(
+                &repository_project,
+                &["show-ref", "--verify", "--quiet", &local_ref],
+            )?
+            .status
+            .success();
+        let output = if has_local {
+            self.run(&repository_project, &["switch", branch])?
+        } else {
+            let remote_ref = format!("refs/remotes/{branch}");
+            let has_remote = self
+                .run(
+                    &repository_project,
+                    &["show-ref", "--verify", "--quiet", &remote_ref],
+                )?
+                .status
+                .success();
+            if has_remote {
+                self.run(&repository_project, &["switch", "--track", branch])?
+            } else {
+                self.run(&repository_project, &["switch", branch])?
+            }
+        };
+        self.require_success(&output, "switch branch")?;
+        self.repository_status(project.path())
+    }
+
     pub(crate) fn github_origin(&self, path: &str) -> Result<String, String> {
         let project = Project::open(path).map_err(|e| e.to_string())?;
         let read = |args: &[&str]| {
@@ -779,5 +825,37 @@ mod tests {
             GitClient::new().file_diff(&project, "linked.txt"),
             Err(GitError::Project(ProjectError::OutsideProject { .. }))
         ));
+    }
+
+    #[test]
+    fn switches_to_local_and_remote_branches_and_rejects_invalid_names() {
+        let directory = TestDirectory::new("switch-branch");
+        let project = directory.init_repository();
+        fs::write(project.join("readme.md"), "base\n").unwrap();
+        git(&project, &["add", "readme.md"]);
+        git(&project, &["commit", "-m", "init"]);
+        git(&project, &["branch", "feat/local"]);
+
+        let remote = directory.0.join("remote.git");
+        fs::create_dir(&remote).unwrap();
+        git(&remote, &["init", "--bare"]);
+        git(
+            &project,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        git(&project, &["push", "origin", "HEAD:refs/heads/feat/remote"]);
+        git(&project, &["fetch", "origin"]);
+
+        let client = GitClient::new();
+        let status = client.switch_branch(&project, "feat/local").unwrap();
+        assert_eq!(status.branch.as_deref(), Some("feat/local"));
+
+        let status = client
+            .switch_branch(&project, "origin/feat/remote")
+            .unwrap();
+        assert_eq!(status.branch.as_deref(), Some("feat/remote"));
+
+        assert!(client.switch_branch(&project, "--force").is_err());
+        assert!(client.switch_branch(&project, "   ").is_err());
     }
 }

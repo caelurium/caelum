@@ -200,6 +200,9 @@ impl Workspace {
                     Pending::Commands(scope) => {
                         self.notices.insert(scope, error);
                     }
+                    Pending::Skills(scope) => {
+                        self.skills.insert(scope, Err(error));
+                    }
                     Pending::Shells(index, _) => self.sessions[index].error = Some(error),
                     Pending::Archive(index) => self.complete_archive(index, request, Err(error)),
                     Pending::DeleteSession(index) => {
@@ -324,7 +327,6 @@ impl Workspace {
                                 session.attachments = saved.attachments;
                                 session.failed_prompt = saved.failed_prompt;
                                 session.queue = saved.queue;
-                                session.auto_resume = saved.auto_resume;
                                 session.inbox.items = saved
                                     .inbox
                                     .into_iter()
@@ -333,7 +335,12 @@ impl Workspace {
                                 if let Some(pending) = saved.pending_submission {
                                     session.queue.insert(0, pending);
                                 }
-                                session.queue_paused = true;
+                                session.queue_state = match saved.auto_resume {
+                                    super::AutoResume::Waiting(waiting) => {
+                                        super::QueueState::Waiting(waiting)
+                                    }
+                                    super::AutoResume::Idle => super::QueueState::Paused,
+                                };
                                 session.restore_archive(saved.archived, 0);
                                 session.reading = saved.reading;
                                 session.unread = saved.unread;
@@ -399,6 +406,9 @@ impl Workspace {
             (Pending::Save, Reply::Done) => self.store_saved(request, Ok(())),
             (Pending::Commands(scope), Reply::Commands(commands)) => {
                 self.provider_commands.insert(scope, commands);
+            }
+            (Pending::Skills(scope), Reply::Skills(skills)) => {
+                self.skills.insert(scope, Ok(skills));
             }
             (Pending::Shells(index, revision), Reply::Shells(shells)) => {
                 let session = &mut self.sessions[index];

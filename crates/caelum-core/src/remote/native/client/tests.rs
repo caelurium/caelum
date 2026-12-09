@@ -109,7 +109,7 @@ fn losing_a_link_retires_the_send_and_only_admits_new_work_after_its_connected_n
     client
         .submit(
             1,
-            Command::Send(key.clone(), "Once".into(), Options::default()),
+            Command::Send(key.clone(), "Once".into(), Options::default(), Vec::new()),
         )
         .unwrap();
     assert!(matches!(first.recv().unwrap(), (1, Command::Send(..))));

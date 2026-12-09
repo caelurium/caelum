@@ -54,7 +54,11 @@ pub fn entry_text(entry: &Entry) -> String {
 pub fn entry_visible(entry: &Entry) -> bool {
     matches!(entry.kind(), EntryKind::Tool | EntryKind::Compaction)
         || (entry.kind() == EntryKind::Reasoning && !entry.complete())
-        || (!entry.text.contains('<') && !entry.text.trim().is_empty())
+        || (!entry.text.contains("<system-reminder>")
+            && !entry.text.contains("![")
+            && (entry.complete() || !entry.text.contains('<'))
+            && (entry.kind() != EntryKind::User || !entry.text.contains("\n\n<caelum-"))
+            && !entry.text.trim().is_empty())
         || !entry_text(entry).trim().is_empty()
         || !entry.media.is_empty()
         || (entry.kind() == EntryKind::User && !super::split_context(&entry.text).1.is_empty())
@@ -80,9 +84,18 @@ pub fn search_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
 }
 
 fn markdown_parts(text: &str, streaming: bool) -> (String, Vec<Media>) {
+    let has_streaming_prefix = streaming
+        && text
+            .rsplit('\n')
+            .next()
+            .and_then(|tail| tail.rfind('<').map(|pos| &tail[pos..]))
+            .is_some_and(|suffix| !suffix.is_empty() && "<system-reminder>".starts_with(suffix));
+    if !has_streaming_prefix && !text.contains("<system-reminder>") && !text.contains("![") {
+        return (text.to_owned(), Vec::new());
+    }
     let mut fence: Option<(char, usize)> = None;
     let mut reminder = false;
-    let mut output = String::new();
+    let mut output = String::with_capacity(text.len());
     let mut media = Vec::new();
     for line in text.split_inclusive('\n') {
         if !reminder && (line.starts_with("    ") || line.starts_with('\t')) {
@@ -149,8 +162,11 @@ fn markdown_parts(text: &str, streaming: bool) -> (String, Vec<Media>) {
                 continue;
             }
             let c = rest.chars().next().unwrap();
-            output.push(c);
-            rest = &rest[c.len_utf8()..];
+            let next = rest[c.len_utf8()..]
+                .find(['<', '`', '!'])
+                .map_or(rest.len(), |offset| c.len_utf8() + offset);
+            output.push_str(&rest[..next]);
+            rest = &rest[next..];
         }
     }
     (output, media)
@@ -267,29 +283,45 @@ pub struct Tool {
     pub timing: String,
 }
 
+pub(super) fn entry_outcome(entry: &Entry) -> Outcome {
+    if !entry.error.is_empty()
+        || entry.metadata["exitCode"]
+            .as_i64()
+            .or(entry.metadata["exit"].as_i64())
+            .is_some_and(|exit| exit != 0)
+    {
+        Outcome::Failure
+    } else {
+        outcome(entry.status(), entry.complete())
+    }
+}
+
+pub(super) fn tool_label(entry: &Entry) -> &str {
+    match entry.kind() {
+        EntryKind::Reasoning => {
+            if entry.complete() {
+                "Thought"
+            } else {
+                "Thinking"
+            }
+        }
+        EntryKind::Compaction => "Context compaction",
+        _ => match entry.name.as_str() {
+            "commandExecution" | "shell" | "bash" | "execute" | "Background shell" => "Run",
+            "fileChange" | "apply_patch" | "edit" | "patch" | "write" => "Patch",
+            "read" | "read_file" => "Read",
+            "grep" | "glob" | "search" | "webSearch" | "websearch" => "Search",
+            "" => "Tool",
+            other => other,
+        },
+    }
+}
+
 impl Tool {
     pub fn from_entry(entry: &Entry, now: u64) -> Self {
         let mut input: Value =
             serde_json::from_str(&entry.input).unwrap_or(Value::String(entry.input.clone()));
-        let name = match entry.kind() {
-            EntryKind::Reasoning => {
-                if entry.complete() {
-                    "Thought"
-                } else {
-                    "Thinking"
-                }
-            }
-            EntryKind::Compaction => "Context compaction",
-            _ => match entry.name.as_str() {
-                "commandExecution" | "shell" | "bash" | "execute" | "Background shell" => "Run",
-                "fileChange" | "apply_patch" | "edit" | "patch" | "write" => "Patch",
-                "read" | "read_file" => "Read",
-                "grep" | "glob" | "search" | "webSearch" | "websearch" => "Search",
-                "" => "Tool",
-                other => other,
-            },
-        }
-        .to_owned();
+        let name = tool_label(entry).to_owned();
         if name == "Run" {
             match &mut input {
                 Value::Object(fields) => {
@@ -381,16 +413,7 @@ impl Tool {
             Value::String(text) => text,
             value => serde_json::to_string_pretty(&value).unwrap_or_default(),
         };
-        let state = if !entry.error.is_empty()
-            || entry.metadata["exitCode"]
-                .as_i64()
-                .or(entry.metadata["exit"].as_i64())
-                .is_some_and(|exit| exit != 0)
-        {
-            Outcome::Failure
-        } else {
-            outcome(entry.status(), entry.complete())
-        };
+        let state = entry_outcome(entry);
         let output = if name == "Run" {
             hide_shell_ids(&entry.output)
         } else {
