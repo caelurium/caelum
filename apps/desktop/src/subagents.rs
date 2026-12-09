@@ -1,4 +1,5 @@
 //! Named, session-linked tasks using the transcript's existing disclosure state.
+mod detail;
 mod drawer;
 mod strip;
 
