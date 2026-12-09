@@ -7,7 +7,8 @@ use rune_kit::{ButtonVariant, Kit, ScrollBar};
 use crate::{
     Workspace,
     context::EditMenu,
-    live::{live, live_mut},
+    live::{Live, live, live_mut},
+    panels::Screen,
     ui,
 };
 
@@ -105,15 +106,20 @@ pub(crate) fn local_cwd(app: &Application, project: Option<&str>) -> Result<Stri
     Ok(project.to_owned())
 }
 
-fn run_current(s: &mut Workspace) {
+fn console_project(l: &Live) -> Option<&str> {
+    if l.panels.screen == Screen::Remote {
+        return None;
+    }
+    crate::checkouts::navigation_path(l)
+}
+
+fn run_current(s: &mut Workspace, owner: &str) {
     let l = live_mut(s);
     let command = l.panels.terminal.input.text.trim().to_owned();
-    if command.is_empty() {
+    if command.is_empty() || console_project(l) != Some(owner) {
         return;
     }
-    // Recheck ownership here as well as in `view`: a key event can arrive after
-    // the active checkout switched to a VM or was removed.
-    let Ok(cwd) = local_cwd(&l.app, l.app.active_project.as_deref()) else {
+    let Ok(cwd) = local_cwd(&l.app, Some(owner)) else {
         return;
     };
     l.panels.terminal.input.clear();
@@ -154,13 +160,11 @@ fn run_current(s: &mut Workspace) {
 
 pub(super) fn view(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
-    let project = l
-        .app
-        .active_project
-        .as_deref()
+    let path = console_project(l);
+    let project = path
         .map(|p| crate::checkouts::project_name(&l.app, l.app.group_path(p)))
         .unwrap_or("workspace");
-    let local = owned_local_checkout(&l.app, l.app.active_project.as_deref());
+    let local = owned_local_checkout(&l.app, path);
     let mono = TextStyle {
         size: 11.5,
         line_height: 17.0,
@@ -232,7 +236,8 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                 .key("terminal-clear")
         }));
 
-    let prompt = if local.is_ok() {
+    let prompt = if let Ok(owner) = local {
+        let owner = owner.to_owned();
         row()
             .w_full()
             .px(10.0)
@@ -254,9 +259,9 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                     .edit_menu("terminal-input", |s| {
                         Some(&mut live_mut(s).panels.terminal.input)
                     })
-                    .on_input_key(|s: &mut Workspace, ev, _| {
+                    .on_input_key(move |s: &mut Workspace, ev, _| {
                         if ev.key == Key::Enter {
-                            run_current(s);
+                            run_current(s, &owner);
                             true
                         } else {
                             false
@@ -303,6 +308,31 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stale_console_cannot_run_in_the_previous_conversations_checkout() {
+        let mut state = crate::evaluation::design();
+        let previous = checkout("previous");
+        let previous = previous.to_str().unwrap();
+        let l = live_mut(&mut state);
+        l.app.projects.push(caelum_protocol::ProjectInfo {
+            name: "Previous checkout".into(),
+            path: previous.into(),
+        });
+        l.app.active_project = Some(previous.into());
+        l.panels.terminal.input.replace_text("pwd");
+        l.panels.screen = Screen::Home;
+        for owner in [Some("boat://checkout/example"), None] {
+            live_mut(&mut state).app.home.draft.project = owner.map(str::to_owned);
+            run_current(&mut state, previous);
+            assert!(live(&state).panels.terminal.entries.is_empty());
+        }
+        live_mut(&mut state).panels.screen = Screen::Remote;
+        run_current(&mut state, previous);
+        assert_eq!(live(&state).panels.terminal.input.text, "pwd");
+        assert!(live(&state).panels.terminal.entries.is_empty());
+        std::fs::remove_dir(previous).unwrap();
+    }
 
     fn checkout(name: &str) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!(
