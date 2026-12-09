@@ -1,7 +1,9 @@
 //! Caelum's shared visual vocabulary, used by live views and deterministic previews.
 mod composer;
 pub(crate) mod project_group;
+pub(crate) mod rail;
 pub(crate) mod slider;
+pub(crate) mod tabs;
 
 pub(crate) use composer::composer;
 pub(crate) use composer::composer_card;

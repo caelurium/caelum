@@ -684,6 +684,23 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let mut shell_kit = k.clone();
     shell_kit.radius.lg = 0.0;
     shell_kit.c.border_muted = k.c.bg_base;
+    let split_active = s
+        .live
+        .as_ref()
+        .is_some_and(|l| l.split.is_visible(window_width));
+    let main = if let Some(tab_bar) = (window_width >= 960.0 && !split_active)
+        .then(|| ui::tabs::bar(s, &k))
+        .flatten()
+    {
+        col()
+            .w_full()
+            .h_full()
+            .min_h(0.)
+            .child(tab_bar)
+            .child(main.grow(1.).min_h(0.))
+    } else {
+        main
+    };
     let main = if let Some(bar) = s.live.as_ref().and_then(|_| remote::native::banner(s, &k)) {
         col()
             .w_full()
@@ -741,12 +758,24 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         context::overlay(s, &k, &mut layers);
         live::delete_confirmation(s, &k, &mut layers);
     }
+    let body = if let Some(rail) = (window_width >= 1040.0)
+        .then(|| ui::rail::view(s, &k, cx.titlebar_inset()))
+        .flatten()
+    {
+        row()
+            .w_full()
+            .h_full()
+            .child(rail)
+            .child(shell.grow(1.0).min_w(0.0))
+    } else {
+        shell
+    };
     col()
         .w_full()
         .h_full()
         .on_key(on_key)
         .on_secondary_press(context::workspace)
-        .child(shell)
+        .child(body)
         .children(layers)
 }
 
