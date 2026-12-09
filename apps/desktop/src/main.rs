@@ -486,6 +486,9 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         k.c.border_base
     };
     let mut layers = Vec::new();
+    if settings::is_open(s) {
+        return settings::window(s, &k, cx.titlebar_inset(), &mut layers);
+    }
     let window_width = cx.layout("shell").map_or(1280.0, |r| r[2]);
 
     let mut sidebar_pane = s.sidebar;

@@ -564,3 +564,214 @@ fn reopening_settings_after_external_dismissal_leaves_the_picker_closed() {
     assert!(element(&rt, "Default effort-trigger").visible[3] > 0.0);
     assert!(rt.find("option1").is_none());
 }
+
+#[test]
+fn settings_is_one_full_window_page_with_search_and_keyboard_results() {
+    for size in [(800.0, 620.0), (1280.0, 1000.0)] {
+        let mut rt = design_runtime("", size);
+        key(
+            &mut rt,
+            Key::Command(','),
+            Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        );
+        advance(&mut rt, 0.3);
+        assert_eq!(
+            crate::live::live(&rt.state).panels.overlay(),
+            Some(crate::panels::Screen::Settings)
+        );
+        assert!(rt.find("settings-navigation").is_some());
+        assert!(rt.find("workspace-back").is_some());
+        assert!(rt.find("workspace-route-title").is_none());
+        assert!(rt.find("activity-rail").is_none());
+        assert!(rt.find("sidebar-toggle").is_none());
+        let page = element(&rt, "settings-page");
+        assert!(page.rect[2] <= size.0 && page.rect[3] <= size.1);
+
+        key(
+            &mut rt,
+            Key::Command('f'),
+            Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        );
+        advance(&mut rt, 0.2);
+        assert!(element(&rt, "settings-search").focused);
+        fill(&mut rt, "settings-search", "contrast");
+        advance(&mut rt, 0.2);
+        let result = element(&rt, "settings-result-0");
+        assert_eq!(result.label.as_deref(), Some("Contrast in Appearance"));
+        assert!(result.item_selected);
+        key(&mut rt, Key::Enter, Mods::default());
+        advance(&mut rt, 0.3);
+        assert_eq!(
+            crate::live::live(&rt.state).panels.settings_page,
+            crate::settings::Page::Appearance
+        );
+        assert!(
+            crate::live::live(&rt.state)
+                .panels
+                .settings_search
+                .text
+                .is_empty()
+        );
+        key(&mut rt, Key::Escape, Mods::default());
+        advance(&mut rt, 0.3);
+        assert!(crate::live::live(&rt.state).panels.overlay().is_none());
+    }
+}
+
+#[test]
+fn settings_search_matches_control_names_and_moves_through_results() {
+    let mut rt = design_runtime("vercel-settings", (800.0, 620.0));
+    key(
+        &mut rt,
+        Key::Command('f'),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, "settings-search").focused);
+    rt.paste("copy");
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        element(&rt, "settings-result-0").label.as_deref(),
+        Some("Copy JSON in Appearance")
+    );
+    key(&mut rt, Key::Down, Mods::default());
+    advance(&mut rt, 0.2);
+    let second = element(&rt, "settings-result-1");
+    assert_eq!(second.label.as_deref(), Some("Copy app details in About"));
+    assert!(second.item_selected);
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.3);
+    let l = crate::live::live(&rt.state);
+    assert_eq!(l.panels.settings_page, crate::settings::Page::About);
+    assert!(l.panels.settings_search.text.is_empty());
+}
+
+#[test]
+fn settings_restore_defaults_preserves_credentials_and_worktrees() {
+    use caelum_core::application::Preferences;
+
+    let mut rt = design_runtime("vercel-settings", (800.0, 620.0));
+    rt.update(|s, _| {
+        let p = &mut crate::live::live_mut(s).app.preferences;
+        p.theme = "dark".into();
+        p.accent_color = "rose".into();
+        p.density = "compact".into();
+        p.contrast = 1;
+        p.translucent_sidebar = true;
+        p.notifications = false;
+        p.notification_mode = "off".into();
+        p.sound_volume = 0;
+        p.background_shells = false;
+        p.input_needed = false;
+        p.worktree_idle_days = 30;
+        p.weekly_worktree_cleanup = true;
+        p.worktree_directory = "/tmp/keep-worktrees".into();
+        p.trusted_worktree_setup
+            .insert("/project".into(), "setup".into());
+        p.providers.entry("codex".into()).or_default().model = Some("secret-model".into());
+        p.favorite_models
+            .entry("codex".into())
+            .or_default()
+            .push("secret-model".into());
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "settings-restore-defaults");
+    advance(&mut rt, 0.3);
+    let defaults = Preferences::default();
+    let p = &crate::live::live(&rt.state).app.preferences;
+    assert_eq!(p.theme, "system");
+    assert_eq!(p.accent_color, "theme");
+    assert_eq!(p.density, "default");
+    assert_eq!(p.contrast, 0);
+    assert!(!p.translucent_sidebar);
+    assert!(p.notifications);
+    assert_eq!(p.notification_mode, defaults.notification_mode);
+    assert_eq!(p.sound_volume, defaults.sound_volume);
+    assert!(p.background_shells);
+    assert!(p.input_needed);
+    assert_eq!(p.worktree_idle_days, defaults.worktree_idle_days);
+    assert!(!p.weekly_worktree_cleanup);
+    assert_eq!(p.worktree_directory, "/tmp/keep-worktrees");
+    assert_eq!(
+        p.trusted_worktree_setup.get("/project").map(String::as_str),
+        Some("setup")
+    );
+    assert_eq!(p.providers["codex"].model.as_deref(), Some("secret-model"));
+    assert_eq!(p.favorite_models["codex"], vec!["secret-model".to_string()]);
+}
+
+#[test]
+fn settings_section_resets_only_touch_their_own_controls() {
+    let mut rt = design_runtime("vercel-settings", (800.0, 620.0));
+    click(&mut rt, "settings-worktrees");
+    advance(&mut rt, 0.2);
+    rt.update(|s, _| {
+        let p = &mut crate::live::live_mut(s).app.preferences;
+        p.worktree_idle_days = 30;
+        p.weekly_worktree_cleanup = true;
+        p.worktree_directory = "/tmp/keep-worktrees".into();
+        p.accent_color = "rose".into();
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "reset-worktrees");
+    advance(&mut rt, 0.2);
+    let p = &crate::live::live(&rt.state).app.preferences;
+    assert_eq!(p.worktree_idle_days, 7);
+    assert!(!p.weekly_worktree_cleanup);
+    assert_eq!(p.worktree_directory, "/tmp/keep-worktrees");
+    assert_eq!(p.accent_color, "rose");
+
+    click(&mut rt, "settings-notifications");
+    advance(&mut rt, 0.2);
+    rt.update(|s, _| {
+        let p = &mut crate::live::live_mut(s).app.preferences;
+        p.notifications = false;
+        p.notification_mode = "off".into();
+        p.sound_volume = 0;
+        p.input_needed = false;
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "reset-notifications");
+    advance(&mut rt, 0.2);
+    let p = &crate::live::live(&rt.state).app.preferences;
+    assert!(p.notifications);
+    assert_eq!(p.notification_mode, "background");
+    assert_eq!(p.sound_volume, 50);
+    assert!(p.input_needed);
+    assert_eq!(p.accent_color, "rose");
+}
+
+#[test]
+fn settings_back_and_escape_restore_the_previous_focus() {
+    for escape in [false, true] {
+        let mut rt = design_runtime("", (1280.0, 1000.0));
+        rt.update(|s, _| {
+            crate::live::live_mut(s).focus_key = Some("rail-settings".into());
+        });
+        rt.update(|s, _| crate::settings::open(crate::live::live_mut(s)));
+        advance(&mut rt, 0.3);
+        assert_eq!(
+            crate::live::live(&rt.state).panels.overlay(),
+            Some(crate::panels::Screen::Settings)
+        );
+        if escape {
+            key(&mut rt, Key::Escape, Mods::default());
+        } else {
+            click(&mut rt, "workspace-back");
+        }
+        advance(&mut rt, 0.3);
+        let l = crate::live::live(&rt.state);
+        assert!(l.panels.route_id().is_none());
+        assert!(l.panels.overlay().is_none());
+        assert!(element(&rt, "rail-settings").focused);
+    }
+}
