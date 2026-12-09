@@ -162,6 +162,26 @@ fn compact_live_inspector_and_modals_preserve_the_composer_and_focus() {
 }
 
 #[test]
+fn wide_overlays_clamp_to_narrow_windows() {
+    let mut rt = live_runtime_size((600.0, 620.0));
+    rt.update(|s, _| crate::palette::open(s));
+    advance(&mut rt, 0.2);
+    let dialog = element(&rt, "workspace-dialog");
+    assert!(
+        dialog.rect[2] <= 600.0 - 24.0 + 0.5,
+        "palette overflowed: {dialog:?}"
+    );
+    assert!(
+        dialog
+            .rect
+            .into_iter()
+            .zip(dialog.visible)
+            .all(|(a, b)| (a - b).abs() < 1.0),
+        "palette clipped: {dialog:?}"
+    );
+}
+
+#[test]
 fn two_thousand_entries_and_six_streams_keep_the_native_tree_bounded() {
     let app = spec();
     let mut rt = Runtime::new(
