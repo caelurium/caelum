@@ -1,6 +1,6 @@
 use crate::live::Live;
 use caelum_core::{
-    application::{Command, Event, Reply},
+    application::{Command, Event, Provider, Reply},
     templates::{Catalog, Target, Template},
 };
 use caelum_protocol::{ApprovalPrompt, ApprovalRule, QuestionPrompt};
@@ -20,8 +20,50 @@ pub(super) fn scene(l: &mut Live, project: &str, name: &str) -> bool {
         };
         return true;
     }
-    if !matches!(name, "questions" | "approval" | "approval-rules") {
+    if !matches!(
+        name,
+        "questions" | "approval" | "approval-rules" | "approval-floating"
+    ) {
         return false;
+    }
+    if name == "approval-floating" {
+        l.app.select(0);
+        l.app.sessions[0].remote_id = Some("thread-active".into());
+        l.app.sessions[1].scope.project = "/projects/rune".into();
+        l.app.sessions[1].scope.provider = Provider::OpenCode;
+        l.app.sessions[1].title = "Restore keyboard focus".into();
+        l.app.sessions[1].remote_id = Some("thread-rune".into());
+        l.app.sessions[2].title = "Verify the release build".into();
+        l.app.sessions[2].remote_id = Some("thread-release".into());
+        l.app.projects.push(caelum_protocol::ProjectInfo {
+            name: "rune".into(),
+            path: "/projects/rune".into(),
+        });
+        l.app.approvals = vec![
+            ApprovalPrompt {
+                provider: "opencode".into(),
+                project_path: "/projects/rune".into(),
+                session_id: Some("thread-rune".into()),
+                request_id: "floating-rune".into(),
+                summary: "Run the focused keyboard tests?".into(),
+                description: "cargo test -p rune --lib keyboard_focus -- --nocapture".into(),
+                attempt: "floating-rune-attempt".into(),
+                repeatable: Some(ApprovalRule::ExactCommand(
+                    "cargo test -p rune --lib keyboard_focus -- --nocapture".into(),
+                )),
+            },
+            ApprovalPrompt {
+                provider: "codex".into(),
+                project_path: project.into(),
+                session_id: Some("thread-release".into()),
+                request_id: "floating-release".into(),
+                summary: "Package the release build?".into(),
+                description: "cargo build --release -p caelum-desktop".into(),
+                attempt: "floating-release-attempt".into(),
+                repeatable: None,
+            },
+        ];
+        return true;
     }
     l.app.sessions[0].remote_id = Some("thread-fixture".into());
     l.app.sessions[0].conversation = Default::default();
