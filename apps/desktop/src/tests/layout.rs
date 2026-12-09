@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn resizing_across_the_activity_rail_breakpoint_keeps_one_navigation_surface() {
+    let mut rt = design_runtime("inspector", (1280., 900.));
+    for (width, wide) in [(1039., false), (1040., true), (1060., true), (800., false)] {
+        rt.set_viewport((width, 900.), 1.);
+        advance(&mut rt, 0.3);
+        for _ in 0..4 {
+            rt.frame(1. / 60.);
+            assert_eq!(rt.find("activity-rail").is_some(), wide, "{width}pt");
+            let elements = rt.elements();
+            for destination in ["Home", "Overview"] {
+                let count = elements
+                    .iter()
+                    .filter(|e| {
+                        !e.exiting
+                            && e.focusable
+                            && e.visible[2] > 0.
+                            && e.visible[3] > 0.
+                            && e.label.as_deref() == Some(destination)
+                    })
+                    .count();
+                assert_eq!(count, 1, "{destination} at {width}pt");
+            }
+        }
+    }
+}
+
+#[test]
 fn separate_projects_and_sessions_scroll_independently_with_compact_rows() {
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("sidebar-projects", size);
