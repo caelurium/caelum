@@ -122,7 +122,7 @@ fn compact_live_inspector_and_modals_preserve_the_composer_and_focus() {
             if screen == "session-actions-0" {
                 "session-menu"
             } else if screen == "Settings…" {
-                "workspace-route"
+                "settings-page"
             } else {
                 "workspace-dialog"
             },

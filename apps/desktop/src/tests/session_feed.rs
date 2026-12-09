@@ -1,6 +1,33 @@
 use super::*;
 use caelum_core::application::SessionScope;
 
+fn click_row(rt: &mut Runtime<Workspace>, key: &str) {
+    let row = element(rt, key);
+    let (x, y) = (row.rect[0] + 12.0, row.rect[1] + 10.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    advance(rt, 0.1);
+}
+
+#[test]
+fn session_row_center_does_not_open_the_nested_pull_request_button() {
+    let rt = design_runtime("session-feed", (800.0, 620.0));
+    let row = element(&rt, "live-session-3");
+    let (x, y) = (
+        row.rect[0] + row.rect[2] / 2.0,
+        row.rect[1] + row.rect[3] / 2.0,
+    );
+    let hit = rt
+        .element_at_with(x, y, rune::Pick::new().interactive(true))
+        .expect("interactive row surface");
+    assert_eq!(
+        hit.key(),
+        Some("live-session-3"),
+        "row centre landed on {hit:?}"
+    );
+}
+
 #[test]
 fn sidebar_pr_opens_the_review_without_selecting_its_session() {
     let mut rt = design_runtime("session-review-feedback", (800.0, 620.0));
@@ -23,7 +50,7 @@ fn sidebar_pr_opens_the_review_without_selecting_its_session() {
             "https://github.com/example/caelum/pull/95".into()
         ))
     );
-    click(&mut rt, "live-session-0");
+    click_row(&mut rt, "live-session-0");
     assert_eq!(
         crate::live::live(&rt.state).panels.screen,
         crate::panels::Screen::Conversation
@@ -314,7 +341,7 @@ fn feed_filters_and_scope_keep_session_identity_drafts_and_saved_preferences() {
         let mut rt = design_runtime("session-feed", size);
         fill(&mut rt, "live-draft-0", "Keep café draft");
         reveal(&mut rt, "live-session-3");
-        click(&mut rt, "live-session-3");
+        click_row(&mut rt, "live-session-3");
         assert_eq!(
             rt.state
                 .live
@@ -390,7 +417,7 @@ fn thousands_of_sessions_mount_only_a_window_and_keyboard_reaches_later_rows() {
         .app
         .session_feed(None, "", false);
     reveal(&mut rt, &format!("live-session-{}", order[0]));
-    click(&mut rt, &format!("live-session-{}", order[0]));
+    click_row(&mut rt, &format!("live-session-{}", order[0]));
     for _ in 0..35 {
         key(&mut rt, Key::Down, Mods::default());
         advance(&mut rt, 0.05);

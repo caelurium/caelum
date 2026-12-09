@@ -86,6 +86,10 @@ impl Panels {
         self.navigation.stack.last()
     }
 
+    pub(crate) fn route_screen(&self) -> Option<Screen> {
+        self.route().map(|r| r.content.screen())
+    }
+
     fn stale_page(&self, l: &Live) -> bool {
         self.navigation
             .stack
@@ -316,6 +320,9 @@ pub(crate) fn route_toolbar(s: &Workspace, k: &Kit) -> Option<El> {
         return None;
     }
     let route = l.panels.route().filter(|_| !l.panels.stale_page(l))?;
+    if route.content.screen() == Screen::Settings {
+        return None;
+    }
     let title = super::overlays::title(s, &route.content)?;
     let id = route.id;
     let close = move |s: &mut Workspace, tx: &mut Tx| {
