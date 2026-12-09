@@ -1,5 +1,6 @@
-use std::process::Command;
+use std::{path::Path, process::Command};
 
+use caelum_core::application::Workspace as Application;
 use rune::{El, Key, ScrollSpec, TextEdit, TextStyle, col, row, text, text_input};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
@@ -80,19 +81,42 @@ impl Default for State {
     }
 }
 
+/// A console command always runs on the local machine. VM project keys and
+/// checkouts that are no longer present must never fall back to a local process.
+fn owned_local_checkout<'a>(
+    app: &Application,
+    project: Option<&'a str>,
+) -> Result<&'a str, &'static str> {
+    let project = project.ok_or("No local checkout is selected.")?;
+    if caelum_core::remote::native::checkout_id(project).is_some() {
+        return Err("This checkout runs on a VM. Local commands are unavailable.");
+    }
+    if !app.project_is_open(project) || !app.checkout_available(project) {
+        return Err("This checkout is no longer available locally.");
+    }
+    Ok(project)
+}
+
+pub(crate) fn local_cwd(app: &Application, project: Option<&str>) -> Result<String, &'static str> {
+    let project = owned_local_checkout(app, project)?;
+    if !Path::new(project).is_dir() {
+        return Err("This checkout is no longer available locally.");
+    }
+    Ok(project.to_owned())
+}
+
 fn run_current(s: &mut Workspace) {
     let l = live_mut(s);
     let command = l.panels.terminal.input.text.trim().to_owned();
     if command.is_empty() {
         return;
     }
+    // Recheck ownership here as well as in `view`: a key event can arrive after
+    // the active checkout switched to a VM or was removed.
+    let Ok(cwd) = local_cwd(&l.app, l.app.active_project.as_deref()) else {
+        return;
+    };
     l.panels.terminal.input.clear();
-    let cwd = l
-        .app
-        .active_project
-        .as_deref()
-        .map(|p| l.app.checkout_directory(p).into_owned())
-        .unwrap_or_else(|| ".".to_owned());
     let (output, exit_code) = match Command::new("sh")
         .arg("-c")
         .arg(&command)
@@ -136,6 +160,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         .as_deref()
         .map(|p| crate::checkouts::project_name(&l.app, l.app.group_path(p)))
         .unwrap_or("workspace");
+    let local = owned_local_checkout(&l.app, l.app.active_project.as_deref());
     let mono = TextStyle {
         size: 11.5,
         line_height: 17.0,
@@ -144,11 +169,13 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
 
     let mut log = col().w_full().gap(10.0).padding(12.0);
     if l.panels.terminal.entries.is_empty() {
-        log = log.child(
-            ui::caption(format!("Run commands in {project}."), k)
-                .color(k.c.text_faint)
-                .wrap(),
-        );
+        if local.is_ok() {
+            log = log.child(
+                ui::caption(format!("Run commands in {project}."), k)
+                    .color(k.c.text_faint)
+                    .wrap(),
+            );
+        }
     } else {
         for (idx, entry) in l.panels.terminal.entries.iter().enumerate() {
             let ok = entry.exit_code.unwrap_or(0) == 0;
@@ -205,36 +232,52 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                 .key("terminal-clear")
         }));
 
-    let prompt = row()
-        .w_full()
-        .px(10.0)
-        .py(8.0)
-        .gap(6.0)
-        .center_y()
-        .fill(k.c.bg_base)
-        .child(text("$").font(mono).color(k.c.text_faint))
-        .child(
-            text_input(&l.panels.terminal.input, mono)
-                .single_line()
-                .label("Terminal command")
-                .placeholder("Run command…", k.c.text_faint)
-                .color(k.c.text_base)
-                .selection_color(k.selection())
-                .grow(1.0)
-                .min_w(0.0)
-                .h(24.0)
-                .edit_menu("terminal-input", |s| {
-                    Some(&mut live_mut(s).panels.terminal.input)
-                })
-                .on_input_key(|s: &mut Workspace, ev, _| {
-                    if ev.key == Key::Enter {
-                        run_current(s);
-                        true
-                    } else {
-                        false
-                    }
-                }),
-        );
+    let prompt = if local.is_ok() {
+        row()
+            .w_full()
+            .px(10.0)
+            .py(8.0)
+            .gap(6.0)
+            .center_y()
+            .fill(k.c.bg_base)
+            .child(text("$").font(mono).color(k.c.text_faint))
+            .child(
+                text_input(&l.panels.terminal.input, mono)
+                    .single_line()
+                    .label("Terminal command")
+                    .placeholder("Run command…", k.c.text_faint)
+                    .color(k.c.text_base)
+                    .selection_color(k.selection())
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .h(24.0)
+                    .edit_menu("terminal-input", |s| {
+                        Some(&mut live_mut(s).panels.terminal.input)
+                    })
+                    .on_input_key(|s: &mut Workspace, ev, _| {
+                        if ev.key == Key::Enter {
+                            run_current(s);
+                            true
+                        } else {
+                            false
+                        }
+                    }),
+            )
+    } else {
+        row()
+            .w_full()
+            .px(10.0)
+            .py(8.0)
+            .gap(6.0)
+            .center_y()
+            .fill(k.c.bg_base)
+            .child(text("$").font(mono).color(k.c.text_faint))
+            .child(
+                ui::caption("Local terminal unavailable", k)
+                    .color(k.c.text_faint)
+                    .grow(1.0),
+            )
+    };
 
     col()
         .key("inspector-terminal")
@@ -255,4 +298,67 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         )
         .child(ui::divider(k))
         .child(prompt)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn checkout(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "caelum-terminal-guard-{}-{name}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn app(project: &Path) -> Application {
+        let mut app = Application::default();
+        app.projects.push(caelum_protocol::ProjectInfo {
+            name: "fixture".into(),
+            path: project.to_string_lossy().into_owned(),
+        });
+        app
+    }
+
+    #[test]
+    fn local_commands_never_run_at_a_vm_project_key() {
+        let app = Application::default();
+        assert!(local_cwd(&app, Some("boat://checkout/machine/project")).is_err());
+    }
+
+    #[test]
+    fn local_commands_require_an_open_checkout() {
+        let app = Application::default();
+        assert!(local_cwd(&app, Some("/tmp/caelum-not-open")).is_err());
+        assert!(local_cwd(&app, None).is_err());
+    }
+
+    #[test]
+    fn local_commands_reject_a_checkout_that_disappeared() {
+        let path = checkout("disappeared");
+        let app = app(&path);
+        std::fs::remove_dir_all(&path).unwrap();
+        assert!(local_cwd(&app, Some(path.to_str().unwrap())).is_err());
+    }
+
+    #[test]
+    fn local_commands_accept_an_open_checkout_on_disk() {
+        let path = checkout("open");
+        let app = app(&path);
+        assert_eq!(
+            local_cwd(&app, Some(path.to_str().unwrap())).unwrap(),
+            path.to_string_lossy()
+        );
+    }
+
+    #[test]
+    fn handler_rechecks_before_each_run() {
+        let path = checkout("recheck");
+        let app = app(&path);
+        assert!(local_cwd(&app, Some(path.to_str().unwrap())).is_ok());
+        // The active checkout can change between drawing the prompt and Enter.
+        assert!(local_cwd(&app, Some("boat://checkout/machine/project")).is_err());
+    }
 }
