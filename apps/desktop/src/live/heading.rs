@@ -1,5 +1,5 @@
 use crate::{Workspace, checkouts, panels::Screen, ui};
-use rune::{El, TextStyle, col, el, icon, row, text};
+use rune::{El, TextStyle, el, icon, row, text};
 use rune_kit::{Kit, glyphs};
 
 pub(crate) fn heading(s: &Workspace, k: &Kit) -> El {
@@ -71,97 +71,74 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
         return base;
     };
     let path = &session.scope.project;
-    let (project, branch, ink) = if session.unbound {
-        ("General".to_owned(), None, k.c.border_strong)
+    let (project, ink) = if session.unbound {
+        ("General".to_owned(), k.c.border_strong)
     } else {
         let name = checkouts::project_name(&l.app, l.app.group_path(path));
         let project = l
             .app
             .session_worktree(session)
             .map_or_else(|| name.to_owned(), |tree| format!("{name} / {tree}"));
-        let branch = l.app.session_branch(session);
         let ink = l.feed.project_ink(&l.app, path, k);
-        (project, branch, ink)
+        (project, ink)
     };
     let vm_permissions = (session.scope.provider == caelum_core::application::Provider::Codex
         && caelum_core::remote::native::checkout_id(path).is_some())
     .then_some(session.options.permissions)
     .flatten()
     .filter(|p| *p != caelum_core::application::CodexPermissions::Ask);
-    let eyebrow = row()
-        .center_y()
-        .min_w(0.0)
-        .gap(6.0)
-        .child(
-            text(project)
-                .font(k.ty.small)
-                .color(k.c.text_muted)
-                .truncate(),
-        )
-        .children(branch.map(|branch| {
-            row()
-                .center_y()
-                .gap(3.0)
-                .px(5.0)
-                .py(1.0)
-                .radius(4.0)
-                .fill(k.c.layer_02)
-                .child(icon(&ui::BRANCH, 10.0).color(k.c.icon_muted).a11y_hidden())
-                .child(
-                    text(branch)
-                        .font(rune::TextStyle::new(10.5, 450.0))
-                        .color(k.c.text_muted)
-                        .truncate(),
-                )
-        }))
-        .children(vm_permissions.map(|permissions| {
-            let full = permissions == caelum_core::application::CodexPermissions::FullAccess;
-            row()
-                .key("session-vm-permissions")
-                .center_y()
-                .px(5.0)
-                .py(1.0)
-                .radius(4.0)
-                .fill(if full {
-                    k.alpha(k.c.warning.fg, 0.14)
-                } else {
-                    k.c.layer_02
-                })
-                .child(
-                    text(permissions.short_label())
-                        .font(rune::TextStyle::new(10.5, 500.0))
-                        .color(if full { k.c.warning.fg } else { k.c.text_muted }),
-                )
-        }));
     let session_title = session
         .title
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or_else(|| session.title.trim());
-    let title_body = col()
+    let title_body = row()
+        .center_y()
         .min_w(0.0)
         .shrink()
+        .gap(6.0)
         .px(5.0)
+        .py(3.0)
         .radius(5.0)
-        .child(eyebrow)
         .child(
-            row()
-                .center_y()
+            text(project)
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .max_w(140.0)
                 .min_w(0.0)
-                .gap(6.0)
-                .child(
-                    text(session_title)
-                        .font(TextStyle::new(15.0, 570.0).lh(20.0))
-                        .color(k.c.text_base)
-                        .min_w(0.0)
-                        .shrink()
-                        .truncate(),
-                )
-                .children(
-                    (!split).then(|| icon(&glyphs::CHEVRON_DOWN, 11.0).color(k.c.icon_muted)),
-                ),
-        );
+                .truncate()
+                .shrink(),
+        )
+        .child(text("/").font(k.ty.ui).color(k.c.text_faint))
+        .child(
+            text(session_title)
+                .font(TextStyle::new(13.5, 550.0).lh(18.0))
+                .color(k.c.text_base)
+                .min_w(0.0)
+                .shrink()
+                .truncate(),
+        )
+        .children((!split).then(|| icon(&glyphs::CHEVRON_DOWN, 11.0).color(k.c.icon_muted)));
+    let vm_badge = vm_permissions.map(|permissions| {
+        let full = permissions == caelum_core::application::CodexPermissions::FullAccess;
+        row()
+            .key("session-vm-permissions")
+            .center_y()
+            .px(5.0)
+            .py(1.0)
+            .radius(4.0)
+            .fill(if full {
+                k.alpha(k.c.warning.fg, 0.14)
+            } else {
+                k.c.layer_02
+            })
+            .child(
+                text(permissions.short_label())
+                    .font(rune::TextStyle::new(10.5, 500.0))
+                    .color(if full { k.c.warning.fg } else { k.c.text_muted }),
+            )
+    });
     let title = if let Some(editor) =
         crate::commands::rename::view(s, index, crate::commands::rename::Place::Heading, k)
     {
@@ -203,8 +180,9 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
             .key("attach-project")
             .help("Attach this general chat to a project or worktree")
     });
-    base.child(el().size(3.0, 26.0).radius(1.5).fill(ink))
+    base.child(el().size(6.0, 6.0).radius(3.0).fill(ink))
         .child(title)
+        .children(vm_badge)
         .children(attach_btn)
         .children(super::approval_rules::trigger(l, index, k))
         .children(

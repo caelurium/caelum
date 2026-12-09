@@ -399,7 +399,10 @@ fn thousands_of_sessions_mount_only_a_window_and_keyboard_reaches_later_rows() {
         rt.state.live.as_ref().unwrap().app.selected,
         Some(order[35])
     );
-    assert!(element(&rt, &format!("live-session-{}", order[35])).visible[3] > 72.0);
+    assert!(
+        element(&rt, &format!("live-session-{}", order[35])).visible[3]
+            > crate::live::SESSION_ROW_HEIGHT - 12.0
+    );
     eprintln!("2,006 sessions at 800×620: {mounted} mounted rows; keyboard reached row 36");
 }
 

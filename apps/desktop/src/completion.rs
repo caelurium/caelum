@@ -509,7 +509,7 @@ fn panel(s: &Workspace, k: &Kit) -> El {
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
             count,
-            36.0,
+            30.0,
             |_: &Workspace, i| format!("completion-{i}").into(),
             move |_: &Workspace, i| {
                 let choice = items[i].clone();
@@ -523,7 +523,7 @@ fn panel(s: &Workspace, k: &Kit) -> El {
                         }
                     })
                     .w_full()
-                    .h(36.0)
+                    .h(30.0)
             },
         );
     content
@@ -662,9 +662,9 @@ fn completion_row(item: &Choice, kind: CompletionKind, selected: bool, k: &Kit) 
     k.interactive(
         row()
             .w_full()
-            .min_h(34.0)
+            .min_h(30.0)
             .px(8.0)
-            .py(6.0)
+            .py(4.0)
             .gap(8.0)
             .center_y()
             .radius(6.0)

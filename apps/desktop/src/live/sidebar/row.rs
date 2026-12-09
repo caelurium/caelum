@@ -2,7 +2,7 @@ use caelum_core::application::FeedSession;
 use rune::{Color, El, col, row, text};
 use rune_kit::Kit;
 
-pub(super) const HEIGHT: f32 = 84.0;
+pub(super) const HEIGHT: f32 = 58.0;
 
 pub(super) fn key(session: &FeedSession) -> String {
     match session {
@@ -30,14 +30,41 @@ impl Card<'_> {
             .find(|line| !line.is_empty())
             .unwrap_or_else(|| self.title.trim());
         let has_project = !self.project.is_empty();
+        let _ = self.ink;
+        let description = if has_project {
+            format!("{} · {}", self.provider, self.project)
+        } else {
+            self.provider.to_owned()
+        };
         k.interactive(
             col()
                 .w_full()
                 .h(HEIGHT - 4.0)
-                .px(10.)
-                .py(8.)
-                .gap(3.)
+                .px(8.)
+                .py(6.)
+                .gap(2.)
                 .hover_group()
+                .child(
+                    row()
+                        .w_full()
+                        .gap(6.)
+                        .center_y()
+                        .children(self.mark)
+                        .child(
+                            text(title)
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_base)
+                                .truncate()
+                                .min_w(0.)
+                                .grow(1.),
+                        )
+                        .child(
+                            text(self.age)
+                                .key("session-age")
+                                .font(k.ty.small)
+                                .color(k.c.text_faint),
+                        ),
+                )
                 .child(
                     row()
                         .w_full()
@@ -48,35 +75,15 @@ impl Card<'_> {
                             text(self.project)
                                 .font(k.ty.small)
                                 .color(k.c.text_muted)
+                                .max_w(88.)
                                 .truncate()
-                                .min_w(0.)
-                                .grow(1.)
                         }))
-                        .children(self.mark)
-                        .child(
-                            text(self.provider)
-                                .font(rune::TextStyle::new(10., 400.))
-                                .color(self.ink),
-                        )
-                        .children((!has_project).then(|| rune::el().grow(1.)))
-                        .child(
-                            text(self.age)
-                                .key("session-age")
-                                .font(k.ty.small)
-                                .color(k.c.text_faint),
-                        ),
-                )
-                .child(
-                    text(title)
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_base)
-                        .truncate()
-                        .w_full(),
-                )
-                .child(bottom),
+                        .child(bottom.grow(1.).min_w(0.)),
+                ),
         )
         .role("listitem")
         .label(title)
+        .description(description)
         .focusable(true)
         .focus_selected(selected)
         .focus_group()

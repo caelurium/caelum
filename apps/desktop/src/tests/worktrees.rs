@@ -312,7 +312,7 @@ fn selecting_a_session_keeps_its_worktree_group_collapsed_by_default() {
     assert!(rt.find(&other_expanded_worktree).is_some());
     rt.update(|_, tx| tx.scroll_into_view("live-session-1"));
     advance(&mut rt, 0.2);
-    assert!(element(&rt, "live-session-1").visible[3] >= 80.0);
+    assert!(element(&rt, "live-session-1").visible[3] >= crate::live::SESSION_ROW_HEIGHT - 4.0);
     click(&mut rt, "live-session-1");
 
     assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(1));
@@ -335,7 +335,7 @@ fn selecting_a_worktree_session_does_not_reopen_its_collapsed_group() {
     assert!(rt.find(&selected_worktree).is_some());
     rt.update(|_, tx| tx.scroll_into_view("live-session-3"));
     advance(&mut rt, 0.2);
-    assert!(element(&rt, "live-session-3").visible[3] >= 80.0);
+    assert!(element(&rt, "live-session-3").visible[3] >= crate::live::SESSION_ROW_HEIGHT - 4.0);
     click(&mut rt, "live-session-3");
 
     let live = rt.state.live.as_ref().unwrap();

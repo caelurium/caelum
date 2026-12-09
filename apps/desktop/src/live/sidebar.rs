@@ -459,7 +459,7 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
                     text_input(search, k.ty.ui)
                         .single_line()
                         .label("Search sessions")
-                        .placeholder("Search sessions", k.c.text_muted)
+                        .placeholder("Search sessions", k.c.text_faint)
                         .color(k.c.text_base)
                         .selection_color(k.selection())
                         .grow(1.0)
