@@ -142,25 +142,27 @@ fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() 
         assert_eq!(restored.preferences.theme_family, "vercel");
         assert_eq!(restored.preferences.accent_color, "teal");
     }
-    let luminance = |c: rune::Color| {
-        let linear = |v: f32| {
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+    let contrast = |fg: rune::Color, bg: rune::Color| {
+        let (fg, bg) = (fg.luminance(), bg.luminance());
+        (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05)
     };
     for dark in [false, true] {
+        let k = crate::theme::kit(dark);
+        for surface in [k.c.bg_base, k.c.bg_deep, k.c.layer_01, k.c.layer_03] {
+            for ink in [k.c.text_muted, k.c.text_faint] {
+                assert!(
+                    contrast(ink, surface) >= 4.5,
+                    "{} on {}",
+                    ink.hex(),
+                    surface.hex()
+                );
+            }
+        }
         for family in ["caelum", "vercel"] {
             for accent in crate::theme::ACCENTS {
                 let k = crate::theme::appearance(dark, family, accent);
-                let foreground = luminance(k.c.submit_fg);
-                let background = luminance(k.c.bg_icon_button_contrast);
                 assert!(
-                    (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05)
-                        >= 4.5,
+                    contrast(k.c.submit_fg, k.c.bg_icon_button_contrast) >= 4.5,
                     "unreadable {family} submit control: {dark}, {accent}"
                 );
             }
