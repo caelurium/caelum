@@ -12,14 +12,24 @@ mod migration;
 mod native_profiles;
 mod remote_history;
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ModeThemes {
+    pub light_theme_family: Option<String>,
+    pub dark_theme_family: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
     pub files: BTreeMap<String, FileWorkspace>,
     pub theme: String,
     pub theme_family: String,
+    #[serde(flatten)]
+    pub mode_themes: Box<ModeThemes>,
     pub accent_color: String,
     pub density: String,
+    pub contrast: i8,
     pub home_background: String,
     pub peaceful_mode: bool,
     pub dim_inactive_split: bool,
@@ -48,8 +58,10 @@ impl Default for Preferences {
             files: BTreeMap::new(),
             theme: "system".into(),
             theme_family: "caelum".into(),
+            mode_themes: Box::default(),
             accent_color: "theme".into(),
             density: "default".into(),
+            contrast: 0,
             home_background: "default".into(),
             peaceful_mode: false,
             dim_inactive_split: true,
@@ -85,6 +97,46 @@ pub struct FileWorkspace {
 }
 
 impl Preferences {
+    pub fn theme_family_for(&self, dark: bool) -> &str {
+        let override_family = if dark {
+            self.mode_themes.dark_theme_family.as_deref()
+        } else {
+            self.mode_themes.light_theme_family.as_deref()
+        };
+        override_family.unwrap_or(&self.theme_family)
+    }
+
+    pub fn set_theme_family_for(&mut self, dark: bool, family: &str) {
+        self.theme_family = family.into();
+        if dark {
+            self.mode_themes.dark_theme_family = Some(family.into());
+        } else {
+            self.mode_themes.light_theme_family = Some(family.into());
+        }
+    }
+
+    pub fn reset_appearance(&mut self) {
+        self.theme = "system".into();
+        self.theme_family = "caelum".into();
+        *self.mode_themes = Default::default();
+        self.accent_color = "theme".into();
+        self.density = "default".into();
+        self.contrast = 0;
+    }
+
+    pub fn export_appearance_json(&self) -> String {
+        serde_json::to_string_pretty(&serde_json::json!({
+            "theme": self.theme,
+            "themeFamily": self.theme_family,
+            "lightThemeFamily": self.mode_themes.light_theme_family,
+            "darkThemeFamily": self.mode_themes.dark_theme_family,
+            "accentColor": self.accent_color,
+            "density": self.density,
+            "contrast": self.contrast,
+        }))
+        .unwrap_or_default()
+    }
+
     pub fn context_thresholds(&self) -> super::ContextThresholds {
         super::ContextThresholds {
             warning_percent: self.context_warning_percent,

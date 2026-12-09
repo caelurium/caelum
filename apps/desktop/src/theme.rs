@@ -190,6 +190,26 @@ pub fn with_density(mut k: Kit, density: &str) -> Kit {
     k
 }
 
+pub fn with_contrast(mut k: Kit, contrast: i8) -> Kit {
+    if contrast > 0 {
+        let boost = (contrast.min(2) as f32) * 0.10;
+        k.c.border_weak = k.c.border_weak.mix(k.c.text_base, boost * 0.7);
+        k.c.border_muted = k.c.border_weak;
+        k.c.border_base = k.c.border_base.mix(k.c.text_base, boost);
+        k.c.std_border = k.c.border_base;
+        k.c.border_strong = k.c.border_strong.mix(k.c.text_base, boost);
+        k.c.text_muted = k.c.text_muted.mix(k.c.text_base, boost * 1.2);
+        k.c.text_weak = k.c.text_muted;
+    } else if contrast < 0 {
+        let soften = ((-contrast).min(2) as f32) * 0.25;
+        k.c.border_weak = k.c.border_weak.mix(k.c.bg_base, soften);
+        k.c.border_muted = k.c.border_weak;
+        k.c.border_base = k.c.border_base.mix(k.c.bg_base, soften * 0.8);
+        k.c.std_border = k.c.border_base;
+    }
+    k
+}
+
 pub fn markdown(k: &Kit) -> MarkdownStyle {
     let compact = k.ty.body.size <= 13.2;
     let (h1, h2, h3, h4) = if compact {

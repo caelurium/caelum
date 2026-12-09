@@ -170,6 +170,18 @@ fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() 
     let compact_k = crate::theme::with_density(crate::theme::kit(true), "compact");
     assert!(compact_k.ty.body.size < default_k.ty.body.size);
     assert!(compact_k.ty.body.line_height < default_k.ty.body.line_height);
+    let high_k = crate::theme::with_contrast(crate::theme::kit(true), 1);
+    assert_ne!(high_k.c.border_base, default_k.c.border_base);
+    let mut prefs = caelum_core::application::Preferences::default();
+    prefs.set_theme_family_for(true, "vercel");
+    prefs.set_theme_family_for(false, "linear");
+    assert_eq!(prefs.theme_family_for(true), "vercel");
+    assert_eq!(prefs.theme_family_for(false), "linear");
+    assert!(prefs.export_appearance_json().contains("\"vercel\""));
+    prefs.reset_appearance();
+    assert_eq!(prefs.theme_family_for(true), "caelum");
+    assert_eq!(prefs.theme_family_for(false), "caelum");
+    assert_eq!(prefs.contrast, 0);
 }
 
 #[test]

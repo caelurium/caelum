@@ -81,8 +81,10 @@ impl Workspace {
             files,
             theme,
             theme_family,
+            mode_themes,
             accent_color,
             density,
+            contrast,
             home_background,
             peaceful_mode,
             dim_inactive_split,
@@ -106,8 +108,10 @@ impl Workspace {
         } = &self.preferences;
         if *theme != saved.theme
             || *theme_family != saved.theme_family
+            || *mode_themes != saved.mode_themes
             || *accent_color != saved.accent_color
             || *density != saved.density
+            || *contrast != saved.contrast
             || *home_background != saved.home_background
             || *peaceful_mode != saved.peaceful_mode
             || *dim_inactive_split != saved.dim_inactive_split
