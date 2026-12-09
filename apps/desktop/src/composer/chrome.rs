@@ -349,16 +349,31 @@ pub(crate) fn dock(
         return card;
     };
     let vm = draft.checkout(l);
+    let branch_project = draft.project(l);
+    let switch_task = branch_project.map(|project| caelum_core::application::Task::SwitchBranch {
+        project: project.into(),
+        branch: String::new(),
+    });
+    let switching_branch = switch_task
+        .as_ref()
+        .is_some_and(|task| l.app.services.busy(task));
+    let branch_error = switch_task
+        .as_ref()
+        .and_then(|task| l.app.services.error(task));
     let left = row()
         .min_w(0.)
         .shrink()
         .center_y()
         .gap(5.)
-        .children(draft.project(l).map(|_| {
+        .children(branch_project.map(|_| {
             chip(
                 Kind::Branch,
                 &ui::BRANCH,
-                targets::branch(l, &draft).unwrap_or("No branch"),
+                if switching_branch {
+                    "Switching…"
+                } else {
+                    targets::branch(l, &draft).unwrap_or("No branch")
+                },
                 k,
             )
         }));
@@ -390,7 +405,19 @@ pub(crate) fn dock(
         .child(el().grow(1.).min_w(0.))
         .child(right);
     popup(s, k, &draft, layers);
-    let stack = col().w_full().min_w(0.).gap(6.).child(card).child(bottom);
+    let stack = col()
+        .w_full()
+        .min_w(0.)
+        .gap(6.)
+        .child(card)
+        .child(bottom)
+        .children(branch_error.map(|error| {
+            ui::caption(error, k)
+                .color(k.c.danger.fg)
+                .wrap()
+                .px(4.)
+                .key("composer-branch-error")
+        }));
     if let Some(p) = padding {
         stack.max_w(840.).px(p).pb(12.)
     } else {

@@ -221,7 +221,7 @@ impl Session {
             && self.failed_prompt == *failed_prompt
             && self.restorable_prompt() == pending_submission.as_ref()
             && self.queue == *queue
-            && self.auto_resume == *auto_resume
+            && self.auto_resume() == *auto_resume
             && self.inbox.matches_saved(inbox)
             && self.archived() == *archived
             && self.reading == *reading

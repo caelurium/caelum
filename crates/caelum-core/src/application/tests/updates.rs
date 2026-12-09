@@ -16,11 +16,12 @@ fn restart_requires_the_latest_drafts_attachments_and_queue_to_be_durable() {
         Attachment::new("file.rs".into(), "captured text".into(), None, false),
     );
     app.sessions[index].queue.push(QueuedPrompt {
+        skills: Vec::new(),
         provider_command: false,
         text: "queued work".into(),
         options: Default::default(),
     });
-    app.sessions[index].queue_paused = true;
+    app.sessions[index].pause_queue();
     app.apply(Event::Completed(first, Ok(Reply::Done)));
     assert!(!app.saved_for_restart());
     let (second, command) = app.commands().pop().unwrap();

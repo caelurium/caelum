@@ -45,7 +45,7 @@ pub use task_rail::State as TaskRailState;
 pub use task_rail::poll as poll_task_rail;
 pub use task_rail::task_rail;
 pub use turn_latency::disclosure as turn_latency;
-pub(crate) use turn_summary::footer as assistant_footer;
+pub(crate) use turn_summary::{SummaryCache, footer as assistant_footer};
 
 use crate::code_view::FileView;
 use crate::ui::Button;

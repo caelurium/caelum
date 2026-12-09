@@ -553,7 +553,7 @@ fn opencode_effort_default_controls_reset_sent_and_queued_prompts() {
                 commands
                     .iter()
                     .find_map(|(_, command)| match command {
-                        Command::Send(_, _, options) => Some(options),
+                        Command::Send(_, _, options, ..) => Some(options),
                         _ => None,
                     })
                     .expect("prompt must reach the provider")

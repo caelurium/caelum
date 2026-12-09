@@ -80,6 +80,10 @@ pub enum Task {
     Git {
         project: String,
     },
+    SwitchBranch {
+        project: String,
+        branch: String,
+    },
     Diff {
         project: String,
         path: String,

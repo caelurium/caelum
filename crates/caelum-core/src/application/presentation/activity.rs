@@ -1,4 +1,4 @@
-use super::Tool;
+use super::tool_label;
 use crate::application::{EntryKind, Session};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,13 +44,13 @@ pub fn activity(session: &Session, needs_input: bool) -> Option<Activity> {
                 EntryKind::Reasoning => (ActivityKind::Thinking, "Thinking…".into()),
                 EntryKind::Assistant => (ActivityKind::Responding, "Responding…".into()),
                 EntryKind::Tool => {
-                    let tool = Tool::from_entry(entry, 0);
+                    let name = tool_label(entry);
                     (
                         ActivityKind::Tool,
-                        if tool.name == "Run" {
+                        if name == "Run" {
                             "Running a command…".into()
                         } else {
-                            format!("{}…", tool.name)
+                            format!("{name}…")
                         },
                     )
                 }

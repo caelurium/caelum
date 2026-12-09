@@ -1,0 +1,126 @@
+// Formal specification of Caelum's TitleState & RefreshPhase
+// (crates/caelum-core/src/application/workspace/titles.rs).
+//
+// Models Initial -> Generated <-> Updating(req) and permanent transition to Manual,
+// plus monotonic barrier guarding stale snapshot overwrites.
+
+const MAX_REQ: Int;
+const TURN_INTERVAL: Int;
+
+type Req = 0..=MAX_REQ;
+type Turns = 0..=TURN_INTERVAL;
+
+type RefreshPhase =
+    | Initial
+    | Generated
+    | Updating(Req)
+
+type TitleMode =
+    | Automatic { turns: Turns, barrier: Req, phase: RefreshPhase }
+    | Manual
+
+struct State {
+    next_req: Req,
+    mode: TitleMode,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            next_req: 0,
+            mode: Automatic { turns: 0, barrier: 0, phase: Initial },
+        }
+    }
+
+    action complete_turn(self) -> State {
+        require let Automatic { turns, barrier, phase } = self.mode;
+        let next_turns = if turns < TURN_INTERVAL { turns + 1 } else { TURN_INTERVAL };
+        Self { ..self, mode: Automatic { turns: next_turns, barrier, phase } }
+    }
+
+    action start_refresh(self) -> State {
+        require let Automatic { turns, barrier, phase } = self.mode;
+        require self.next_req < MAX_REQ;
+        require phase == Initial || phase == Generated;
+        let threshold = if phase == Initial { 1 } else { TURN_INTERVAL };
+        require turns >= threshold;
+        let req = self.next_req + 1;
+        Self {
+            next_req: req,
+            mode: Automatic { turns: 0, barrier, phase: Updating(req) },
+        }
+    }
+
+    action finish_refresh(self) -> State {
+        require let Automatic { turns, barrier, phase } = self.mode;
+        require let Updating(_) = phase;
+        Self { ..self, mode: Automatic { turns, barrier, phase: Generated } }
+    }
+
+    action live_rename(self) -> State {
+        require let Automatic { turns, phase, .. } = self.mode;
+        require self.next_req < MAX_REQ;
+        let req = self.next_req + 1;
+        let next_phase = if phase == Initial { Generated } else { phase };
+        Self {
+            next_req: req,
+            mode: Automatic { turns, barrier: req, phase: next_phase },
+        }
+    }
+
+    action manual_rename(self) -> State {
+        require self.mode != Manual;
+        Self { ..self, mode: Manual }
+    }
+
+    action next(self) -> State {
+        any {
+            self.complete_turn(),
+            self.start_refresh(),
+            self.finish_refresh(),
+            self.live_rename(),
+            self.manual_rename(),
+        }
+    }
+
+    // Manual titles stay manual forever.
+    fn manual_is_permanent(self, next: State) -> Bool {
+        self.mode == Manual ==> next.mode == Manual
+    }
+
+    // Once past Initial, Automatic never reverts to Initial.
+    fn generated_is_monotonic(self, next: State) -> Bool {
+        match self.mode {
+            Automatic { phase: Generated, .. } => match next.mode {
+                Automatic { phase: Initial, .. } => false,
+                _ => true,
+            },
+            Automatic { phase: Updating(_), .. } => match next.mode {
+                Automatic { phase: Initial, .. } => false,
+                _ => true,
+            },
+            _ => true,
+        }
+    }
+
+    // Active update request ID is always issued (> 0 and <= next_req).
+    fn update_request_valid(self) -> Bool {
+        match self.mode {
+            Automatic { phase: Updating(req), .. } => req > 0 && req <= self.next_req,
+            _ => true,
+        }
+    }
+}
+
+model small {
+    const MAX_REQ = 4;
+    const TURN_INTERVAL = 3;
+    init = State::init;
+    next = State::next;
+    invariants = [State::update_request_valid];
+    step_properties = [
+        State::manual_is_permanent,
+        State::generated_is_monotonic,
+    ];
+    deadlock = false;
+}
