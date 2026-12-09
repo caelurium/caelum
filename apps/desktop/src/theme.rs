@@ -210,6 +210,15 @@ pub fn with_contrast(mut k: Kit, contrast: i8) -> Kit {
     k
 }
 
+pub fn with_translucent_sidebar(mut k: Kit, enabled: bool) -> Kit {
+    if enabled {
+        let alpha = if k.dark { 0.86 } else { 0.90 };
+        k.c.bg_deep = k.alpha(k.c.bg_deep, alpha);
+        k.c.surface_weak = k.c.bg_deep;
+    }
+    k
+}
+
 pub fn markdown(k: &Kit) -> MarkdownStyle {
     let compact = k.ty.body.size <= 13.2;
     let (h1, h2, h3, h4) = if compact {

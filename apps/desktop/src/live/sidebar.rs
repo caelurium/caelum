@@ -523,6 +523,7 @@ pub(crate) fn select(s: &mut Workspace, index: usize) {
         .group_path(&l.app.sessions[index].scope.project)
         .to_owned();
     l.app.select(index);
+    l.panels.history.record(index);
     l.app
         .preferences
         .worktree_expanded

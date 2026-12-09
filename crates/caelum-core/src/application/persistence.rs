@@ -30,6 +30,7 @@ pub struct Preferences {
     pub accent_color: String,
     pub density: String,
     pub contrast: i8,
+    pub translucent_sidebar: bool,
     pub home_background: String,
     pub peaceful_mode: bool,
     pub dim_inactive_split: bool,
@@ -62,6 +63,7 @@ impl Default for Preferences {
             accent_color: "theme".into(),
             density: "default".into(),
             contrast: 0,
+            translucent_sidebar: false,
             home_background: "default".into(),
             peaceful_mode: false,
             dim_inactive_split: true,
@@ -122,6 +124,7 @@ impl Preferences {
         self.accent_color = "theme".into();
         self.density = "default".into();
         self.contrast = 0;
+        self.translucent_sidebar = false;
     }
 
     pub fn export_appearance_json(&self) -> String {
@@ -133,6 +136,7 @@ impl Preferences {
             "accentColor": self.accent_color,
             "density": self.density,
             "contrast": self.contrast,
+            "translucentSidebar": self.translucent_sidebar,
         }))
         .unwrap_or_default()
     }

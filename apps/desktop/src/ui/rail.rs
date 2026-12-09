@@ -2,6 +2,18 @@ use crate::{PLUS, Workspace, live::live_mut, panels::Screen};
 use rune::{El, Icon, col, el, icon, row};
 use rune_kit::Kit;
 
+const BACK_ICON: Icon = Icon {
+    name: "rail-back",
+    view: 16.0,
+    body: r#"<path d="M10.5 3.5 6 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+const FORWARD_ICON: Icon = Icon {
+    name: "rail-forward",
+    view: 16.0,
+    body: r#"<path d="M5.5 3.5 10 8l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
 const HOME_ICON: Icon = Icon {
     name: "rail-home",
     view: 16.0,
@@ -67,6 +79,8 @@ pub(crate) fn view(s: &Workspace, k: &Kit, titlebar_inset: f32) -> Option<El> {
     let settings_open = l.panels.overlay() == Some(Screen::Settings);
     let waiting = l.app.waiting_session_count();
     let top_pad = titlebar_inset.max(10.0) + 6.0;
+    let can_back = l.panels.history.can_go_back();
+    let can_forward = l.panels.history.can_go_forward();
     let rail = col()
         .key("activity-rail")
         .role("navigation")
@@ -78,6 +92,26 @@ pub(crate) fn view(s: &Workspace, k: &Kit, titlebar_inset: f32) -> Option<El> {
         .px(6.5)
         .gap(6.0)
         .fill(k.c.bg_deep)
+        .child(
+            rail_button(&BACK_ICON, "Back", false, None, k, |s| {
+                if let Some(idx) = live_mut(s).panels.history.step_back() {
+                    crate::live::select_session(s, idx);
+                }
+            })
+            .disabled(!can_back)
+            .opacity(if can_back { 1.0 } else { 0.35 })
+            .key("rail-back"),
+        )
+        .child(
+            rail_button(&FORWARD_ICON, "Forward", false, None, k, |s| {
+                if let Some(idx) = live_mut(s).panels.history.step_forward() {
+                    crate::live::select_session(s, idx);
+                }
+            })
+            .disabled(!can_forward)
+            .opacity(if can_forward { 1.0 } else { 0.35 })
+            .key("rail-forward"),
+        )
         .child(
             rail_button(
                 &HOME_ICON,

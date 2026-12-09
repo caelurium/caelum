@@ -20,6 +20,7 @@ pub(crate) use overlays::Removal;
 mod queue;
 mod review;
 mod task_rail;
+mod terminal;
 mod turn_latency;
 mod turn_summary;
 
@@ -73,6 +74,7 @@ pub enum Screen {
     Conversation,
     Files,
     Changes,
+    Terminal,
     Worktrees,
     Shells,
     Subagents,
@@ -183,6 +185,8 @@ pub struct Panels {
     pub(crate) worktree_form: Option<Box<crate::worktree::Form>>,
     pub(crate) directory: TextEdit,
     directory_loaded: bool,
+    pub(crate) terminal: terminal::State,
+    pub(crate) history: terminal::SessionHistory,
 }
 
 struct Selection {
@@ -251,6 +255,8 @@ impl Default for Panels {
             worktree_form: None,
             directory: TextEdit::new(""),
             directory_loaded: false,
+            terminal: Default::default(),
+            history: Default::default(),
         }
     }
 }
@@ -636,13 +642,13 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         live_mut(s).session_menu = live(s).app.selected;
         return;
     }
-    if matches!(screen, Screen::Files | Screen::Changes) {
+    if matches!(screen, Screen::Files | Screen::Changes | Screen::Terminal) {
         live_mut(s).panels.clear_routes();
         s.inspector.set_open(true);
     }
     let live = live_mut(s);
     match screen {
-        Screen::Files | Screen::Changes => live.panels.inspector = screen,
+        Screen::Files | Screen::Changes | Screen::Terminal => live.panels.inspector = screen,
         Screen::Fork | Screen::Timeline => live.panels.set_overlay(Some(screen)),
         _ => live.panels.screen = screen,
     }
@@ -720,7 +726,11 @@ pub fn inspector(s: &Workspace, k: &Kit) -> El {
         return crate::remote::inspector(s, k);
     }
     let mut tabs = row().w_full().h(44.0).px(8.0).center_y().gap(4.0);
-    for (name, screen) in [("Files", Screen::Files), ("Changes", Screen::Changes)] {
+    for (name, screen) in [
+        ("Files", Screen::Files),
+        ("Changes", Screen::Changes),
+        ("Terminal", Screen::Terminal),
+    ] {
         let selected = live(s).panels.inspector == screen;
         let tab = ui::tab(name, selected, k)
             .on_press(move |s: &mut Workspace| show(s, screen))
@@ -753,9 +763,9 @@ pub fn inspector(s: &Workspace, k: &Kit) -> El {
     {
         content = content.child(ui::caption(error, k).color(k.c.danger.fg).padding(12.0));
     }
-    content.child(if live(s).panels.inspector == Screen::Changes {
-        changes(s, k)
-    } else {
-        files(s, k).padding(12.0)
+    content.child(match live(s).panels.inspector {
+        Screen::Changes => changes(s, k),
+        Screen::Terminal => terminal::view(s, k),
+        _ => files(s, k).padding(12.0),
     })
 }

@@ -223,11 +223,29 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit) -> El {
                 }),
         );
     }
+    let translucent = row().justify_end().child(
+        Switch::new(preferences.translucent_sidebar)
+            .label("Translucent sidebar")
+            .hide_label()
+            .on_toggle(|s: &mut Workspace| {
+                let p = &mut live_mut(s).app.preferences;
+                p.translucent_sidebar = !p.translucent_sidebar;
+            })
+            .build(k)
+            .key("translucent-sidebar-switch"),
+    );
     content = content
         .child(ui::divider(k))
         .child(crate::settings::setting_row("Density", "", densities, k))
         .child(ui::divider(k))
-        .child(crate::settings::setting_row("Contrast", "", contrasts, k));
+        .child(crate::settings::setting_row("Contrast", "", contrasts, k))
+        .child(ui::divider(k))
+        .child(crate::settings::setting_row(
+            "Translucent sidebar",
+            "",
+            translucent,
+            k,
+        ));
     let mut scopes = ui::segmented_track();
     for (scope, key, label) in [
         (
