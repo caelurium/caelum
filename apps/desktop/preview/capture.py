@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import subprocess
+import sys
 import time
 from typing import NamedTuple
 
@@ -255,19 +256,46 @@ def check_expectations(tree, expect):
 
 def check_window_chrome(tree, collapsed, diagnostics):
     """Check the rail itself: Rune's traffic-light report only covers text and controls."""
+    if sys.platform == "darwin" and "rune: chrome: traffic lights at " not in diagnostics:
+        raise ValueError("Missing native traffic-light geometry")
     if " overlaps the traffic lights at " in diagnostics:
         raise ValueError("Titlebar control overlaps the native traffic lights")
-    elements = [e for e in tree["elements"] if e.get("key") and visible(e)]
-    titlebars = [e for e in elements if e["key"] == "workspace-titlebar"]
+    elements = [e for e in tree["elements"] if visible(e) and not e.get("inert")]
+    titlebars = [e for e in elements if e.get("key") == "workspace-titlebar"]
     if len(titlebars) != 1:
         raise ValueError(f"Expected one workspace titlebar, found {len(titlebars)}")
-    toggles = [e for e in elements if e["key"] == "sidebar-toggle"]
+    toggles = [e for e in elements if e.get("key") == "sidebar-toggle"]
     if len(toggles) != 1 or toggles[0].get("expanded") != (not collapsed):
         raise ValueError("Sidebar toggle did not reach the expected state")
     _, y, _, height = titlebars[0]["rect"]
-    for e in elements:
-        if e["key"] in ("activity-rail", "activity-rail-divider") and e["rect"][1] < y + height - 0.5:
+    rail = [e for e in elements if e.get("key") in ("activity-rail", "activity-rail-divider")]
+    wide = tree["viewport"][0] >= 1040
+    if len(rail) != (2 if wide else 0):
+        raise ValueError("Activity rail and divider do not match the window width")
+    for e in rail:
+        if e["rect"][1] < y + height - 0.5:
             raise ValueError(f"{e['key']} crosses the titlebar")
+    for destination in ("Home", "Overview"):
+        controls = [e for e in elements if e.get("label") == destination
+                    and e.get("role") in ("tab", "button", "link")]
+        if len(controls) > 1 or (not controls and (wide or not collapsed)):
+            raise ValueError(f"Expected a single {destination} destination, found {len(controls)}")
+
+
+def check_turn_summary(tree, events):
+    toggle_key = "turn-summary-toggle-0-reply"
+    file_key = "turn-summary-file-0-reply-0"
+    clicked = {event.get("key") for event in events or ()}
+    if not clicked.issubset({toggle_key, file_key}):
+        return  # Other actions can navigate away from the turn.
+    elements = {e["key"]: e for e in tree["elements"] if e.get("key") and visible(e)}
+    summary = elements.get("turn-summary-0-reply")
+    if not summary or summary.get("borderColor", "#00000000")[-2:] != "00":
+        raise ValueError("Expected a visible, borderless turn edit summary")
+    if (elements.get(toggle_key, {}).get("expanded") != (toggle_key in clicked)
+            or (file_key in elements) != (toggle_key in clicked)
+            or ("turn-summary-diff-0-reply-0" in elements) != (file_key in clicked)):
+        raise ValueError("Turn summary did not show the expected files or recorded diff")
 
 
 def capture_one(item, output, timeout):
@@ -310,6 +338,8 @@ def capture_one(item, output, timeout):
                 check_expectations(tree, expect)
                 if "--chrome" in command:
                     check_window_chrome(tree, "window-chrome-collapsed" in name, result.stderr)
+                if "--scene" in command and command[command.index("--scene") + 1] == "turn-summary":
+                    check_turn_summary(tree, events)
             except NotReady as failure:
                 if attempt == len(schedule):
                     raise

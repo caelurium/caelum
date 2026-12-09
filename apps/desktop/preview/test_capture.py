@@ -137,12 +137,18 @@ class CaptureTests(unittest.TestCase):
         self.assertTrue(all("--chrome" in command for _, command, _ in plan))
         titlebar = {"key": "workspace-titlebar", "rect": [0, 0, 1280, 44]}
         toggle = {"key": "sidebar-toggle", "rect": [90, 4, 28, 32], "expanded": True}
+        rail = {"key": "activity-rail", "rect": [0, 44, 43, 956]}
         divider = {"key": "activity-rail-divider", "rect": [43, 44, 1, 956]}
-        tree = {"elements": [titlebar, toggle, divider]}
-        check_window_chrome(tree, False, "")
+        home = {"role": "button", "label": "Home", "rect": [6, 50, 30, 30]}
+        overview = {"role": "button", "label": "Overview", "rect": [6, 86, 30, 30]}
+        tree = {"elements": [titlebar, toggle, rail, divider, home, overview], "viewport": [1280, 1000]}
+        diagnostic = "rune: chrome: traffic lights at [16.0, 17.0, 14.0, 14.0], 0 overlapping elements"
+        check_window_chrome(tree, False, diagnostic)
+        with self.assertRaisesRegex(ValueError, "single Home destination"):
+            check_window_chrome({**tree, "elements": [*tree["elements"], home]}, False, diagnostic)
         divider["rect"][1] = 0
         with self.assertRaisesRegex(ValueError, "divider crosses the titlebar"):
-            check_window_chrome(tree, False, "")
+            check_window_chrome(tree, False, diagnostic)
 
     def test_mermaid_expectations_need_a_visible_image(self):
         elements = [
