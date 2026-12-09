@@ -6,7 +6,7 @@ use crate::{
     ui,
 };
 use caelum_protocol::QuestionPrompt;
-use rune::{El, ScrollSpec, col, row, text, text_input};
+use rune::{El, ScrollSpec, col, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
 use serde_json::Value;
 
@@ -32,8 +32,7 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
     );
     if let Status::Failed(error) = &draft.status {
         fields = fields.child(
-            ui::caption(error, k)
-                .color(k.c.danger.fg)
+            ui::notice("Couldn't submit answers", error, k)
                 .role("alert")
                 .key("question-error"),
         );
@@ -195,66 +194,57 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
                 let url = url.to_owned();
                 group = group.child(
                     ui::Button::new("Open link")
+                        .icon(&ui::EXTERNAL)
                         .variant(ButtonVariant::GhostMuted)
                         .on_press_tx(move |_: &mut Workspace, tx| {
                             let _ = tx.open_url(&url);
                         })
-                        .build(k),
+                        .build(k)
+                        .key(format!(
+                            "question-external-{}-{}",
+                            prompt.request_id,
+                            field["key"].as_str().unwrap_or_default()
+                        )),
                 );
             }
         } else if has_input(field) {
             let owner = owner.clone();
             let name = name.to_owned();
             let submit_prompt = prompt.clone();
-            let input = text_input(&draft.editors[&name], k.ty.ui)
-                .label(if field["custom"] == true {
+            let input = ui::field(
+                &draft.editors[&name],
+                if field["custom"] == true {
                     "Custom answer"
                 } else {
                     label
-                })
-                .placeholder(
-                    if field["custom"] == true {
-                        "Other answer…"
-                    } else {
-                        "Your answer…"
-                    },
-                    k.c.text_muted,
-                )
-                .color(k.c.text_base)
-                .w_full()
-                .selection_color(k.selection())
-                .min_h(36.0)
-                .padding(8.0)
-                .radius(7.0)
-                .fill(k.alpha(k.c.text_base, 0.025))
-                .border(
-                    1.0,
-                    if draft.editors[&name].focused {
-                        k.c.border_focus
-                    } else {
-                        k.c.border_base
-                    },
-                )
-                .disabled(pending)
-                .edit_menu(
-                    format!("question-input-{}-{name}", prompt.request_id),
-                    move |s| {
-                        live_mut(s)
-                            .forms
-                            .drafts
-                            .get_mut(&owner)?
-                            .editors
-                            .get_mut(&name)
-                    },
-                )
-                .on_input_key(crate::on_key)
-                .on_submit(move |s: &mut Workspace, tx| submit(s, &submit_prompt, false, tx));
+                },
+                if field["custom"] == true {
+                    "Other answer…"
+                } else {
+                    "Your answer…"
+                },
+                k,
+            )
+            .disabled(pending)
+            .edit_menu(
+                format!("question-input-{}-{name}", prompt.request_id),
+                move |s| {
+                    live_mut(s)
+                        .forms
+                        .drafts
+                        .get_mut(&owner)?
+                        .editors
+                        .get_mut(&name)
+                },
+            )
+            .on_input_key(crate::on_key)
+            .on_submit(move |s: &mut Workspace, tx| submit(s, &submit_prompt, false, tx));
             group = group.child(if pending { input.inert() } else { input });
         }
         if matches!(draft.status, Status::Invalid)
             && let Some(error) = checked.errors.get(name)
         {
-            group = group.child(ui::caption(error, k).color(k.c.danger.fg).role("alert"));
+            group = group.child(ui::notice("Check this answer", error, k).role("alert"));
         }
         fields = fields.child(group);
     }

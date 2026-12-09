@@ -115,7 +115,7 @@ pub fn queue_summary(s: &Workspace, k: &Kit, index: usize) -> El {
                 .gap(5.0)
                 .h(24.0)
                 .px(8.0)
-                .radius(999.0)
+                .radius(12.0)
                 .fill(fill)
                 .border(1.0, border)
                 .child(icon(&ui::QUEUE, 12.0).color(icon_fg).a11y_hidden())
@@ -228,8 +228,10 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
         let retry = id.clone();
         let mut entry = row()
             .w_full()
-            .gap(4.0)
-            .px(4.0)
+            .min_h(32.0)
+            .gap(6.0)
+            .px(6.0)
+            .py(2.0)
             .center_y()
             .child(
                 label(
@@ -274,14 +276,14 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
                     .px(8.0)
                     .key(format!("retry-queued-{}", item.id)),
             );
-            item_view = item_view.child(label(error, k).color(k.c.danger.fg).px(4.0).wrap());
+            item_view = item_view.child(queue_notice("Couldn't queue message", error, k));
         }
         list = list.child(item_view.child(entry));
     }
     if !session.queue.is_empty()
         && let Some(error) = &session.error
     {
-        list = list.child(label(error, k).color(k.c.danger.fg).px(4.0).wrap());
+        list = list.child(queue_notice("Queue needs attention", error, k));
     }
     let count = session.queue.len();
     for (position, queued) in session.queue.iter().enumerate() {
@@ -293,10 +295,11 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
         list = list.child(
             row()
                 .w_full()
+                .min_h(32.0)
                 .center_y()
-                .gap(4.0)
-                .px(4.0)
-                .py(2.0)
+                .gap(6.0)
+                .px(6.0)
+                .py(3.0)
                 .radius(6.0)
                 .child(
                     text(format!("{}", position + 1))
@@ -466,6 +469,14 @@ fn auto_resume_banner(
                 .then(|| ui::caption(waiting.detail.trim(), k).wrap()),
         )
         .child(actions)
+}
+
+fn queue_notice(title: &str, detail: &str, k: &Kit) -> El {
+    ui::notice(title, detail, k)
+        .gap(2.0)
+        .padding(8.0)
+        .radius(8.0)
+        .role("alert")
 }
 
 fn format_countdown(ms: u64) -> String {

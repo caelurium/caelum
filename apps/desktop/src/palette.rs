@@ -729,7 +729,7 @@ pub fn view(s: &Workspace, k: &Kit) -> El {
         list = list.child(row_el);
     }
 
-    let mut body = col()
+    let body = col()
         .w_full()
         .h_full()
         .min_h(0.0)
@@ -755,7 +755,24 @@ pub fn view(s: &Workspace, k: &Kit) -> El {
             )
             .on_input_key(on_key),
         )
-        .child(
+        .child(if count == 0 {
+            col()
+                .key("palette-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .justify_center()
+                .child(
+                    ui::empty(
+                        "No matching results",
+                        "Try a different query or press Esc to close.",
+                        k,
+                    )
+                    .key("palette-empty")
+                    .role("status")
+                    .label("No matching results"),
+                )
+        } else {
             col()
                 .key("palette-scroll")
                 .w_full()
@@ -765,16 +782,8 @@ pub fn view(s: &Workspace, k: &Kit) -> El {
                     stick_bottom: false,
                 })
                 .child(list)
-                .scroll_bar(k),
-        );
-
-    if count == 0 {
-        body = body.child(ui::empty(
-            "No matching results",
-            "Try a different query or press Esc to close.",
-            k,
-        ));
-    }
+                .scroll_bar(k)
+        });
 
     body.child(ui::divider(k)).child(
         row()
