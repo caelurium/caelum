@@ -1,5 +1,5 @@
 use super::drawer::{
-    RowItem, build_item, collect_items, open, short_model, status_color, status_label,
+    RowItem, build_item, collect_composer_items, open, short_model, status_color, status_label,
 };
 use crate::{
     Workspace,
@@ -43,12 +43,17 @@ fn composer_items(mut items: Vec<RowItem>) -> (Vec<RowItem>, usize) {
 
 /// Shows running tasks and children waiting on a live request from a resumed turn.
 pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
-    if live(s).panels.overlay() == Some(crate::panels::Screen::Subagents)
-        && live(s).subagents.owner == Some(index)
+    let l = live(s);
+    if l.panels.overlay() == Some(crate::panels::Screen::Subagents)
+        && l.subagents.owner == Some(index)
     {
         return None;
     }
-    let (mut items, completed) = composer_items(collect_items(s, index, now()));
+    let session = l.app.sessions.get(index)?;
+    if !l.caches.rows.borrow_mut().has_subagents(index, session) {
+        return None;
+    }
+    let (mut items, completed) = composer_items(collect_composer_items(s, index, now()));
     if items.is_empty() {
         return None;
     }
@@ -166,16 +171,16 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
         );
 
     if expanded {
+        let mut rows = col().w_full().py(3.0).gap(2.0);
         for item in items.into_iter().take(INLINE_PREVIEW_LIMIT) {
             let detail = if item.needs_input {
                 ui::caption("Waiting", k).color(k.c.warning.fg)
             } else {
                 ui::caption(&item.timing, k)
             };
-            strip = strip
-                .child(ui::divider(k))
-                .child(task_row(k, index, item, detail));
+            rows = rows.child(task_row(k, index, item, detail));
         }
+        strip = strip.child(ui::divider(k)).child(rows);
     }
 
     Some(strip.child(ui::divider(k)))
@@ -408,7 +413,8 @@ fn task_row(k: &Kit, index: usize, item: RowItem, detail: El) -> El {
         .gap(8.0)
         .pl(indent)
         .pr(12.0)
-        .py(7.0)
+        .py(6.0)
+        .radius(6.0)
         .child(
             rune::el()
                 .size(6.0, 6.0)
@@ -431,6 +437,7 @@ fn task_row(k: &Kit, index: usize, item: RowItem, detail: El) -> El {
             .role("button")
             .label(format!("Open subagent {}", item.description))
             .focusable(true)
+            .focus_ring(1.5, 0.0, k.c.border_focus)
             .on_press_tx(move |s: &mut Workspace, tx| {
                 super::open_child(s, index, parent, &open_id, tx)
             })

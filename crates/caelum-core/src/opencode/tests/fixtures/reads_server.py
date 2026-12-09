@@ -94,9 +94,15 @@ class Handler(BaseHTTPRequestHandler):
             ], query
             if state.get('history_error'):
                 self.reply({'error': 'history unavailable'}, 503)
-            else:
+            elif state.get('short_history'):
                 self.reply({
                     'data': [{'id': name, 'type': 'user', 'text': name} for name in ['newer', 'older']],
+                    'cursor': {'next': 'opaque/+?='},
+                })
+            else:
+                filler = [{'id': f'msg_{i}', 'type': 'user', 'text': f'msg_{i}'} for i in range(48)]
+                self.reply({
+                    'data': filler + [{'id': name, 'type': 'user', 'text': name} for name in ['newer', 'older']],
                     'cursor': {'next': 'opaque/+?=' if 'order' in query else None},
                 })
         elif path == '/api/session/ses_read/fork':

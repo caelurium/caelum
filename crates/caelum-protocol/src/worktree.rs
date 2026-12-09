@@ -43,6 +43,7 @@ pub enum WorktreeLifecycleFlag {
 
 impl WorktreeLifecycle {
     /// Only a clean, idle-safe worktree whose pull request was merged is eligible.
+    /// Gitignored files (such as build artifacts) do not block pruning.
     pub fn eligible(&self) -> bool {
         self.flags.contains(&WorktreeLifecycleFlag::Merged)
             && !self.flags.iter().any(|flag| {
@@ -53,7 +54,6 @@ impl WorktreeLifecycle {
                         | WorktreeLifecycleFlag::Running
                         | WorktreeLifecycleFlag::Queued
                         | WorktreeLifecycleFlag::Runner
-                        | WorktreeLifecycleFlag::Ignored
                         | WorktreeLifecycleFlag::Locked
                         | WorktreeLifecycleFlag::Unavailable
                 )
@@ -101,13 +101,17 @@ mod tests {
             WorktreeLifecycleFlag::CleanIdle
         ])
         .eligible());
+        assert!(lifecycle(vec![
+            WorktreeLifecycleFlag::Merged,
+            WorktreeLifecycleFlag::Ignored
+        ])
+        .eligible());
         for flag in [
             WorktreeLifecycleFlag::Dirty,
             WorktreeLifecycleFlag::Unpushed,
             WorktreeLifecycleFlag::Running,
             WorktreeLifecycleFlag::Queued,
             WorktreeLifecycleFlag::Runner,
-            WorktreeLifecycleFlag::Ignored,
             WorktreeLifecycleFlag::Locked,
             WorktreeLifecycleFlag::Unavailable,
         ] {

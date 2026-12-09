@@ -52,15 +52,46 @@ impl RawPullRequest {
     }
 }
 
-/// Recent pull requests for this repository's branch, newest first. Cross-repository
-/// fork heads are excluded so a same-named branch can never supply a merge state.
-pub(crate) fn pull_request_states(
-    project_path: &Path,
-    branch: &str,
-) -> Result<Vec<WorktreePullRequest>, GitHubError> {
-    pull_request_states_with(&gh_executable(), project_path, branch)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MergedPullRequestCheck {
+    ExactHead,
+    BranchMergedDifferentHead,
+    Rejected(String),
 }
 
+/// Recent pull requests across the repository, newest first. Cross-repository
+/// fork heads are excluded so a same-named branch can never supply a merge state.
+pub(crate) fn repo_pull_request_states(
+    project_path: &Path,
+) -> Result<Vec<WorktreePullRequest>, GitHubError> {
+    repo_pull_request_states_with(&gh_executable(), project_path)
+}
+
+pub(super) fn repo_pull_request_states_with(
+    executable: &(impl Gh + ?Sized),
+    project_path: &Path,
+) -> Result<Vec<WorktreePullRequest>, GitHubError> {
+    let project = executable.project(project_path)?;
+    let mut command = github_command(executable, project.path());
+    command.args([
+        "pr",
+        "list",
+        "--state=all",
+        "--limit=200",
+        "--json",
+        "number,state,headRefName,headRefOid,isCrossRepository",
+    ]);
+    let output = executable.output(command, TIMEOUT)?;
+    let requests: Vec<RawPullRequest> = serde_json::from_slice(&output)?;
+    Ok(requests
+        .into_iter()
+        .filter_map(RawPullRequest::into_worktree)
+        .collect())
+}
+
+/// Recent pull requests for this repository's branch, newest first. Cross-repository
+/// fork heads are excluded so a same-named branch can never supply a merge state.
+#[cfg(test)]
 pub(super) fn pull_request_states_with(
     executable: &(impl Gh + ?Sized),
     project_path: &Path,
@@ -88,13 +119,15 @@ pub(super) fn pull_request_states_with(
 }
 
 /// Re-read a pull request and confirm it is merged from this repository's exact
-/// branch and head commit. Any mismatch or fork head is treated as unverifiable.
+/// branch. Distinguishes an exact head match from a merged branch whose head was
+/// rebased or auto-updated on GitHub, while explicitly rejecting forks, closed,
+/// open, or mismatched-branch PRs.
 pub(crate) fn verify_merged_pull_request(
     project_path: &Path,
     number: u64,
     branch: &str,
     head_oid: &str,
-) -> Result<(), GitHubError> {
+) -> Result<MergedPullRequestCheck, GitHubError> {
     verify_merged_pull_request_with(&gh_executable(), project_path, number, branch, head_oid)
 }
 
@@ -104,9 +137,9 @@ pub(super) fn verify_merged_pull_request_with(
     number: u64,
     branch: &str,
     head_oid: &str,
-) -> Result<(), GitHubError> {
+) -> Result<MergedPullRequestCheck, GitHubError> {
     if number == 0 || branch.is_empty() {
-        return Err(GitHubError::Command(
+        return Ok(MergedPullRequestCheck::Rejected(
             "Pull request identity is incomplete; refresh the worktree list.".into(),
         ));
     }
@@ -120,20 +153,23 @@ pub(super) fn verify_merged_pull_request_with(
     let output = executable.output(command, TIMEOUT)?;
     let request: RawPullRequest = serde_json::from_slice(&output)?;
     let Some(request) = request.into_worktree() else {
-        return Err(GitHubError::Command(
+        return Ok(MergedPullRequestCheck::Rejected(
             "Pull request head is from another repository; refusing to prune.".into(),
         ));
     };
     if request.number != number
         || request.state != WorktreePullRequestState::Merged
         || request.head_ref_name != branch
-        || !request.head_oid.eq_ignore_ascii_case(head_oid)
     {
-        return Err(GitHubError::Command(
+        return Ok(MergedPullRequestCheck::Rejected(
             "Pull request is not the merged head for this worktree; refresh and try again.".into(),
         ));
     }
-    Ok(())
+    if request.head_oid.eq_ignore_ascii_case(head_oid) {
+        Ok(MergedPullRequestCheck::ExactHead)
+    } else {
+        Ok(MergedPullRequestCheck::BranchMergedDifferentHead)
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -178,7 +214,12 @@ esac
             pull_request_states_with(&self.0.join("gh"), &self.0, branch)
         }
 
-        fn verify(&self, number: u64, branch: &str, head: &str) -> Result<(), GitHubError> {
+        fn verify(
+            &self,
+            number: u64,
+            branch: &str,
+            head: &str,
+        ) -> Result<MergedPullRequestCheck, GitHubError> {
             verify_merged_pull_request_with(&self.0.join("gh"), &self.0, number, branch, head)
         }
     }
@@ -240,14 +281,27 @@ esac
         for value in [
             request(9, "CLOSED", "feature/one", &head, false),
             request(9, "MERGED", "other", &head, false),
-            request(9, "MERGED", "feature/one", &"c".repeat(40), false),
             request(8, "MERGED", "feature/one", &head, false),
             request(9, "MERGED", "feature/one", &head, true),
         ] {
             let fixture = Fixture::new(json!([]), value);
-            assert!(fixture.verify(9, "feature/one", &head).is_err());
+            assert!(matches!(
+                fixture.verify(9, "feature/one", &head).unwrap(),
+                MergedPullRequestCheck::Rejected(_)
+            ));
         }
+        let different_head = Fixture::new(
+            json!([]),
+            request(9, "MERGED", "feature/one", &"c".repeat(40), false),
+        );
+        assert_eq!(
+            different_head.verify(9, "feature/one", &head).unwrap(),
+            MergedPullRequestCheck::BranchMergedDifferentHead
+        );
         let fixture = Fixture::new(json!([]), request(9, "MERGED", "feature/one", &head, false));
-        assert!(fixture.verify(9, "feature/one", &head).is_ok());
+        assert_eq!(
+            fixture.verify(9, "feature/one", &head).unwrap(),
+            MergedPullRequestCheck::ExactHead
+        );
     }
 }

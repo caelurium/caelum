@@ -125,7 +125,7 @@ fn inline_handoff_checks_the_published_base_then_sends_bounded_context_on_first_
             options: Options::default(),
         })),
     ));
-    let (req, Command::Send(owner, text, _)) = app.commands().pop().unwrap() else {
+    let (req, Command::Send(owner, text, ..)) = app.commands().pop().unwrap() else {
         panic!()
     };
     assert_eq!(owner, key);

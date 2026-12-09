@@ -151,9 +151,9 @@ impl ProviderRuntime {
                     .map(Reply::Inbox)
                     .map_err(|e| e.to_string())
             }
-            Command::Enqueue(key, id, text) => self
+            Command::Enqueue(key, id, text, skills) => self
                 .opencode
-                .enqueue_prompt(&key.scope.project, &key.id, id, text)
+                .enqueue_with_skills(&key.scope.project, &key.id, id, text, skills)
                 .map_err(|e| e.to_string()),
             Command::RemoveQueued(key, id) => self
                 .opencode
@@ -256,6 +256,13 @@ impl ProviderRuntime {
                         .map_err(|e| e.to_string()),
                     Provider::Codex => Ok(Reply::Commands(Vec::new())),
                 };
+            }
+            Command::Skills(scope) => {
+                return self
+                    .opencode
+                    .skills(&scope.project)
+                    .map(Reply::Skills)
+                    .map_err(|e| e.to_string());
             }
             Command::Shells(key) => {
                 return self
@@ -561,7 +568,9 @@ impl ProviderRuntime {
             Command::RunOpenCodeCommand(key, prompt, options) => {
                 self.run_opencode_command(key, prompt, options)
             }
-            Command::Send(key, prompt, options) => return self.send_prompt(key, prompt, options),
+            Command::Send(key, prompt, options, skills) => {
+                return self.send_prompt(key, prompt, options, skills)
+            }
             Command::Cancel(key) => match key.scope.provider {
                 Provider::Codex => self
                     .codex

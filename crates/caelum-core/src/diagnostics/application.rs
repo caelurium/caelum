@@ -39,6 +39,7 @@ pub(crate) fn command(phase: &'static str, id: u64, command: &Command) {
         Command::SetSubagentModel { .. } => ("subagent-model", None),
         Command::SetOrchestratorPreset { .. } => ("orchestrator-preset", None),
         Command::Commands(_) => ("commands", None),
+        Command::Skills(_) => ("skills", None),
         Command::Task(_) => ("task", None),
         _ => ("other", None),
     };

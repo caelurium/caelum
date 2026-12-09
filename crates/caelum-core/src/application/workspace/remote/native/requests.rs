@@ -32,7 +32,7 @@ impl Workspace {
         };
         for session in self.sessions.iter_mut().filter(|s| owns(&s.scope.project)) {
             session.revision += 1;
-            session.queue_paused = true;
+            session.pause_queue();
             session.usage = Default::default();
             session.interrupt_side_question("VM connection closed.");
             session.disconnected = session.remote_id.is_some();

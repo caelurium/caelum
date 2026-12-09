@@ -47,6 +47,9 @@ impl Workspace {
     pub fn turn_preview(&self, session: &Session) -> TurnPreview {
         let c = &session.conversation;
         let root = self.checkout_directory(&session.scope.project);
+        let running_subagent = (session.scope.provider == Provider::OpenCode)
+            .then(|| subagents::running_entries(&c.entries).next_back())
+            .flatten();
         let mut preview = TurnPreview {
             label: if session.stopping() {
                 "Stopping"
@@ -54,10 +57,7 @@ impl Workspace {
                 "Retrying"
             } else if session.submitting() {
                 "Sending"
-            } else if !c.working()
-                && session.scope.provider == Provider::OpenCode
-                && subagents::running_entries(&c.entries).next_back().is_some()
-            {
+            } else if !c.working() && running_subagent.is_some() {
                 "Background"
             } else {
                 "Running"
@@ -88,10 +88,7 @@ impl Workspace {
                 }
             }
         }
-        if let Some(task) = (session.scope.provider == Provider::OpenCode)
-            .then(|| subagents::running_entries(&c.entries).next_back())
-            .flatten()
-        {
+        if let Some(task) = running_subagent {
             preview.text = live_tool(task, &root);
             preview.started_at = preview.started_at.or(task.started_at);
         } else if let Some(shell) = session.shells.last() {

@@ -200,29 +200,45 @@ fn managed_server_lists_creates_restores_prompts_streams_and_shuts_down() {
     assert!(provider.read_image(&project_path, "../info").is_err());
     let image =
         crate::application::Attachment::image("café.png".into(), b"\x89PNG\r\n\x1a\n").unwrap();
+    let skills: Vec<_> = provider
+        .skills(&project_path)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(skills, ["review"]);
     let prompt = format!(
-        "Describe this\n\n<caelum-image-context>\n{}\n</caelum-image-context>",
+        "$review describe this\n\n<caelum-image-context>\n{}\n</caelum-image-context>",
         json!({"version":1,"images":[image.clone()]})
     );
     provider
-        .send_prompt(&project_path, "ses_fake", &prompt)
+        .send_with_skills(
+            &project_path,
+            "ses_fake",
+            &prompt,
+            None,
+            (None, None),
+            &skills,
+        )
         .unwrap();
     let body: Value =
         serde_json::from_slice(&fs::read(project_path.join("prompt-request.json")).unwrap())
             .unwrap();
-    assert_eq!(body["text"], "Describe this");
+    assert_eq!(body["text"], "$review describe this");
+    assert_eq!(body["skills"], json!([{"id": "review"}]));
     assert_eq!(
         body["files"],
         json!([{"uri":image.content,"name":"café.png"}])
     );
     provider
-        .enqueue_prompt(&project_path, "ses_fake", "msg_image", &prompt)
+        .enqueue_with_skills(&project_path, "ses_fake", "msg_image", &prompt, &skills)
         .unwrap();
     let body: Value =
         serde_json::from_slice(&fs::read(project_path.join("prompt-request.json")).unwrap())
             .unwrap();
     assert_eq!(body["delivery"], "queue");
-    assert_eq!(body["text"], "Describe this");
+    assert_eq!(body["text"], "$review describe this");
+    assert_eq!(body["skills"], json!([{"id": "review"}]));
     assert_eq!(body["files"][0]["uri"], image.content);
     provider
         .cancel_queued_prompt(&project_path, "ses_fake", "msg_image")
@@ -491,7 +507,7 @@ fn managed_server_lists_creates_restores_prompts_streams_and_shuts_down() {
     workspace.set_effort(index, None);
     assert!(workspace.send(index, "Default effort".into()));
     let (_, command) = workspace.commands().pop().unwrap();
-    let crate::application::Command::Send(key, prompt, options) = command else {
+    let crate::application::Command::Send(key, prompt, options, ..) = command else {
         panic!("expected a prompt with the explicit effort reset");
     };
     provider

@@ -153,7 +153,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("checkout-output", |s| {
         crate::runner::open(s);
         let l = crate::live::live_mut(s);
-        let project = l.runner.project.clone().unwrap();
+        let project = l.runner.project().unwrap().to_owned();
         l.runner.command.replace_text("cargo test --workspace");
         let run_id = l
             .app
@@ -259,6 +259,22 @@ pub(crate) const SCENES: &[Scene] = &[
     ("vercel-about", |s| scene(s, "vercel-about")),
     ("vercel-about-update", |s| scene(s, "vercel-about-update")),
     ("models", |s| scene(s, "models")),
+    ("composer-skills", |s| {
+        scene(s, "composer-empty");
+        let l = crate::live::live_mut(s);
+        let scope = l.app.sessions[0].scope.clone();
+        l.app.skills.insert(
+            scope,
+            Ok(vec![caelum_core::opencode::Skill {
+                id: "review".into(),
+                name: "Code Review".into(),
+                description: "Review a change for correctness and regressions".into(),
+            }]),
+        );
+        l.drafts[0].replace_text("Use $rev");
+        l.drafts[0].set_caret("Use $rev".len());
+        l.drafts[0].focused = true;
+    }),
     ("composer-split", |s| {
         scene(s, "composer-multiline");
         crate::split::open_session(s, 1, crate::split::SplitOrientation::Horizontal);
@@ -602,13 +618,14 @@ pub(super) fn composer_queue(session: &mut caelum_core::application::Session, na
             "Check attachments and multiline drafts.",
         ]
         .map(|text| caelum_core::application::QueuedPrompt {
+            skills: Vec::new(),
             provider_command: false,
             text: text.into(),
             options: session.options.clone(),
         })
         .into();
         if name == "composer-queue-error" {
-            session.queue_paused = true;
+            session.pause_queue();
             session.error = Some("The provider is unavailable. Resume when it reconnects.".into());
         }
     }

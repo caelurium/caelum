@@ -61,7 +61,7 @@ fn next_turn_changes_backend_in_place_and_delivers_context_until_admitted() {
         start,
         Ok(Reply::Session(summary(scope.clone(), "new"))),
     ));
-    let first = |c: &Command| matches!(c, Command::Send(owner, text, _) if owner.scope == scope && text.contains("The timeout test.") && text.ends_with("What changed?"));
+    let first = |c: &Command| matches!(c, Command::Send(owner, text, ..) if owner.scope == scope && text.contains("The timeout test.") && text.ends_with("What changed?"));
     let send = request(&mut app, first);
     app.apply(Event::Completed(
         send,
@@ -69,7 +69,7 @@ fn next_turn_changes_backend_in_place_and_delivers_context_until_admitted() {
     ));
     assert!(app.send(i, "What changed?".into()));
     let commands = app.commands();
-    let (send, Command::Send(_, envelope, _)) = commands.iter().find(|(_, c)| first(c)).unwrap()
+    let (send, Command::Send(_, envelope, ..)) = commands.iter().find(|(_, c)| first(c)).unwrap()
     else {
         unreachable!()
     };
@@ -83,7 +83,7 @@ fn next_turn_changes_backend_in_place_and_delivers_context_until_admitted() {
     assert!(app.send(i, "Next".into()));
     request(
         &mut app,
-        |c| matches!(c, Command::Send(_, text, _) if text == "Next"),
+        |c| matches!(c, Command::Send(_, text, ..) if text == "Next"),
     );
 }
 
@@ -182,7 +182,7 @@ fn switching_back_keeps_both_providers_turns_and_their_row_identity() {
     ));
     request(
         &mut app,
-        |c| matches!(c, Command::Send(key, text, _) if key.id == "third" && text.contains("The timeout test.") && text.contains("The retry fixed it.") && text.ends_with("Summarize")),
+        |c| matches!(c, Command::Send(key, text, ..) if key.id == "third" && text.contains("The timeout test.") && text.contains("The retry fixed it.") && text.ends_with("Summarize")),
     );
 }
 
