@@ -60,7 +60,7 @@ fn foldable_step(entries: &[Entry], range: &Range<usize>) -> bool {
 
 pub(super) fn fold(
     entries: &[Entry],
-    rows: Vec<Range<usize>>,
+    rows: &[Range<usize>],
     expanded: &HashSet<(usize, String)>,
     session: &Session,
     index: usize,

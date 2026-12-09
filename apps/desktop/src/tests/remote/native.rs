@@ -164,7 +164,7 @@ fn first_send_keeps_its_vm_and_options_when_the_user_switches_back_to_a_boat_cha
         })
         .collect::<Vec<_>>();
     assert!(
-        matches!(sends.as_slice(), [(_, Command::Send(k,text,opts))] if k==&key && text=="First explicit message" && opts==options)
+        matches!(sends.as_slice(), [(_, Command::Send(k,text,opts, ..))] if k==&key && text=="First explicit message" && opts==options)
     );
 }
 

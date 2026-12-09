@@ -59,6 +59,7 @@ impl Mailboxes {
                         | Task::RenameWorktree { .. }
                         | Task::CreateWorktree { .. }
                         | Task::PruneMerged { .. }
+                        | Task::SwitchBranch { .. }
                 )
         ) {
             &self.actions

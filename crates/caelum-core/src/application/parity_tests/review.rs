@@ -57,7 +57,7 @@ fn addressing_review_feedback_submits_to_the_target_and_preserves_its_draft() {
     assert!(!app.address_review(1, "/other", url));
     assert!(app.address_review(1, "/project", url));
     let requests = app.commands();
-    assert!(requests.iter().any(|(_, c)| matches!(c, Command::Send(key, prompt, _) if key.id == "session-1" && prompt.contains("Preserve the newer draft.") && !prompt.contains("not feedback"))));
+    assert!(requests.iter().any(|(_, c)| matches!(c, Command::Send(key, prompt, ..) if key.id == "session-1" && prompt.contains("Preserve the newer draft.") && !prompt.contains("not feedback"))));
     assert_eq!(app.selected, Some(0));
     assert_eq!(app.sessions[1].draft, "Independent draft");
     assert_eq!(app.sessions[1].attachments.len(), 1);

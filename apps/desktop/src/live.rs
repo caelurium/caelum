@@ -12,18 +12,15 @@ mod patches;
 #[cfg(test)]
 mod polling_tests;
 mod reading;
+pub(crate) mod rows_cache;
 mod runtime;
 mod sidebar;
 mod transcript;
 
 pub use composer::composer;
-pub(crate) use heading::heading;
-pub(crate) use heading::session_heading;
+pub(crate) use heading::{heading, session_heading};
 pub(crate) use menus::archive_disabled;
-pub use menus::close_session_menu;
-pub use menus::delete_confirmation;
-pub use menus::new_general_session;
-pub use menus::overlays;
+pub use menus::{close_session_menu, delete_confirmation, new_general_session, overlays};
 pub(crate) use reading::Bookmark;
 pub use runtime::setup;
 pub(crate) use sidebar::SESSION_ROW_HEIGHT;
@@ -87,6 +84,7 @@ pub struct Live {
     pub(crate) secondary_prompt: Option<(usize, String)>,
     pub(crate) patches: std::collections::HashMap<(usize, String), crate::code_view::Document>,
     patch_inputs: patches::Inputs,
+    pub(crate) caches: rows_cache::Caches,
     pub(crate) menu: Option<(&'static str, usize)>,
     pub session_menu: Option<usize>,
     pub attach_menu: Option<usize>,
@@ -153,6 +151,7 @@ impl Live {
             secondary_prompt: None,
             patches: Default::default(),
             patch_inputs: Default::default(),
+            caches: Default::default(),
             menu: None,
             session_menu: None,
             attach_menu: None,
@@ -697,7 +696,8 @@ impl Live {
             changed |= self.settle_reading(tx);
         }
         self.last_screen = self.panels.screen;
-        if crate::remote::native::ready(self)
+        if !self.app.window_background
+            && crate::remote::native::ready(self)
             && self
                 .app
                 .sessions

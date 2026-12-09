@@ -28,16 +28,16 @@ pub use cache::CachedReview;
 pub use checks::{parse_actions_run, pull_request_check_logs};
 use host::Gh;
 pub(crate) use worktree::{
-    pull_request_states, verify_merged_pull_request, WorktreePullRequest, WorktreePullRequestState,
+    repo_pull_request_states, verify_merged_pull_request, MergedPullRequestCheck,
+    WorktreePullRequest, WorktreePullRequestState,
 };
 
 #[cfg(test)]
-pub(crate) fn pull_request_states_with_executable(
+pub(crate) fn repo_pull_request_states_with_executable(
     executable: &Path,
     project_path: &Path,
-    branch: &str,
 ) -> Result<Vec<WorktreePullRequest>, GitHubError> {
-    worktree::pull_request_states_with(executable, project_path, branch)
+    worktree::repo_pull_request_states_with(executable, project_path)
 }
 
 #[cfg(test)]
@@ -47,7 +47,7 @@ pub(crate) fn verify_merged_pull_request_with_executable(
     number: u64,
     branch: &str,
     head_oid: &str,
-) -> Result<(), GitHubError> {
+) -> Result<MergedPullRequestCheck, GitHubError> {
     worktree::verify_merged_pull_request_with(executable, project_path, number, branch, head_oid)
 }
 pub(crate) use review::write::write_review;

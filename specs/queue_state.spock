@@ -1,0 +1,254 @@
+// Formal specification of Caelum's type-safe QueueState enum
+// (crates/caelum-core/src/application/workspace/auto_resume.rs).
+//
+// Because QueueState encodes Active | Paused | Waiting(retries) | Retrying(retries)
+// as mutually exclusive variants, illegal combinations (waiting while unpaused,
+// stale retry counters in Active/Paused) are unrepresentable at compile time.
+
+const MAX_PROMPTS: Int;
+const MAX_RETRIES: Int;
+
+type QueueState =
+    | Active
+    | Paused
+    | Waiting(0..MAX_RETRIES)
+    | Retrying(1..=MAX_RETRIES)
+
+type SubPhase =
+    | SubIdle
+    | Submitting
+    | Running
+
+struct State {
+    disconnected: Bool,
+    history_loading: Bool,
+    sub: SubPhase,
+    queue_len: 0..=MAX_PROMPTS,
+    queue_state: QueueState,
+    has_error: Bool,
+}
+
+fn is_paused(q: QueueState) -> Bool {
+    match q {
+        Paused => true,
+        Waiting(_) => true,
+        _ => false,
+    }
+}
+
+fn retries_of(q: QueueState) -> Int {
+    match q {
+        Waiting(r) => r,
+        Retrying(r) => r,
+        _ => 0,
+    }
+}
+
+impl State {
+    action init() -> State {
+        State {
+            disconnected: false,
+            history_loading: false,
+            sub: SubIdle,
+            queue_len: 0,
+            queue_state: Active,
+            has_error: false,
+        }
+    }
+
+    action send(self) -> State {
+        require self.queue_len < MAX_PROMPTS;
+        if self.sub != SubIdle || self.history_loading || self.queue_len > 0 {
+            Self { ..self, queue_len: self.queue_len + 1 }
+        } else {
+            Self { ..self, sub: Submitting, has_error: false }
+        }
+    }
+
+    action disconnect(self) -> State {
+        require !self.disconnected;
+        Self { ..self, disconnected: true }
+    }
+
+    // Submission admitted successfully: clears Waiting/Retrying back to Active.
+    action complete_admit_ok(self) -> State {
+        require self.sub == Submitting;
+        let next_q = match self.queue_state {
+            Waiting(_) => Active,
+            Retrying(_) => Active,
+            other => other,
+        };
+        Self { ..self, sub: Running, queue_state: next_q }
+    }
+
+    // Submission fails with retryable error: re-queues and schedules Waiting or pauses at cap.
+    action complete_admit_retryable_err(self) -> State {
+        require self.sub == Submitting;
+        require self.queue_len < MAX_PROMPTS;
+        let r = retries_of(self.queue_state);
+        if r >= MAX_RETRIES {
+            Self {
+                ..self,
+                sub: SubIdle,
+                queue_len: self.queue_len + 1,
+                queue_state: Paused,
+                has_error: true,
+            }
+        } else {
+            Self {
+                ..self,
+                sub: SubIdle,
+                queue_len: self.queue_len + 1,
+                queue_state: Waiting(r),
+                has_error: false,
+            }
+        }
+    }
+
+    // Auto-resume timer fires: Waiting(r) -> Retrying(r + 1).
+    action trigger_auto_resume(self) -> State {
+        require let Waiting(r) = self.queue_state;
+        if self.queue_len == 0 || self.sub != SubIdle {
+            Self {
+                ..self,
+                queue_state: if self.queue_len == 0 { Active } else { Paused },
+            }
+        } else if self.disconnected && !self.history_loading {
+            Self {
+                ..self,
+                queue_state: Retrying(r + 1),
+                has_error: false,
+                history_loading: true,
+            }
+        } else if self.history_loading {
+            Self {
+                ..self,
+                queue_state: Retrying(r + 1),
+                has_error: false,
+            }
+        } else {
+            Self {
+                ..self,
+                queue_state: Retrying(r + 1),
+                has_error: false,
+                queue_len: self.queue_len - 1,
+                sub: Submitting,
+            }
+        }
+    }
+
+    // Reconnect fails with retryable error while Retrying(r).
+    action fail_history_retryable(self) -> State {
+        require self.history_loading;
+        match self.queue_state {
+            Retrying(r) => if self.queue_len > 0 {
+                if r >= MAX_RETRIES {
+                    Self {
+                        ..self,
+                        history_loading: false,
+                        queue_state: Paused,
+                        has_error: true,
+                    }
+                } else {
+                    Self {
+                        ..self,
+                        history_loading: false,
+                        queue_state: Waiting(r),
+                        has_error: false,
+                    }
+                }
+            } else {
+                Self { ..self, history_loading: false, queue_state: Active, has_error: true }
+            },
+            _ => Self { ..self, history_loading: false, has_error: true },
+        }
+    }
+
+    // Reconnect succeeds and advances queue if unpaused.
+    action complete_history_ok(self) -> State {
+        require self.history_loading;
+        let loaded = Self { ..self, history_loading: false, disconnected: false };
+        if !is_paused(loaded.queue_state) && loaded.sub == SubIdle && loaded.queue_len > 0 && !loaded.has_error {
+            Self { ..loaded, queue_len: loaded.queue_len - 1, sub: Submitting }
+        } else {
+            loaded
+        }
+    }
+
+    // Provider turn completes and advances queue if unpaused.
+    action turn_done(self) -> State {
+        require self.sub == Running;
+        let idle = Self { ..self, sub: SubIdle };
+        if !is_paused(idle.queue_state) && !idle.history_loading && idle.queue_len > 0 && !idle.has_error {
+            Self { ..idle, queue_len: idle.queue_len - 1, sub: Submitting }
+        } else {
+            idle
+        }
+    }
+
+    // Manual resume_queue: always sets QueueState::Active (impossible to leave Waiting/Retrying).
+    action resume_queue(self) -> State {
+        require is_paused(self.queue_state) || self.has_error;
+        let cleared = Self { ..self, queue_state: Active, has_error: false };
+        if cleared.sub == SubIdle && !cleared.history_loading && cleared.queue_len > 0 {
+            if cleared.disconnected {
+                Self { ..cleared, history_loading: true }
+            } else {
+                Self { ..cleared, queue_len: cleared.queue_len - 1, sub: Submitting }
+            }
+        } else {
+            cleared
+        }
+    }
+
+    // Manual cancel or cancel_auto_resume.
+    action cancel_auto_resume(self) -> State {
+        require let Waiting(_) = self.queue_state;
+        Self { ..self, queue_state: Paused }
+    }
+
+    action next(self) -> State {
+        any {
+            self.send(),
+            self.disconnect(),
+            self.complete_admit_ok(),
+            self.complete_admit_retryable_err(),
+            self.trigger_auto_resume(),
+            self.fail_history_retryable(),
+            self.complete_history_ok(),
+            self.turn_done(),
+            self.resume_queue(),
+            self.cancel_auto_resume(),
+        }
+    }
+
+    // --- Safety invariants ---
+
+    // Waiting always implies paused, idle submission, non-empty queue, and no error banner.
+    fn waiting_is_consistent(self) -> Bool {
+        match self.queue_state {
+            Waiting(_) => is_paused(self.queue_state) && self.sub == SubIdle && self.queue_len > 0 && !self.has_error,
+            _ => true,
+        }
+    }
+
+    // Retrying only exists while a reconnect or submission attempt is actively in flight.
+    fn retrying_is_in_flight(self) -> Bool {
+        match self.queue_state {
+            Retrying(_) => self.history_loading || self.sub == Submitting,
+            _ => true,
+        }
+    }
+}
+
+model small {
+    const MAX_PROMPTS = 2;
+    const MAX_RETRIES = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::waiting_is_consistent,
+        State::retrying_is_in_flight,
+    ];
+    deadlock = false;
+}
