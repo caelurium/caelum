@@ -242,6 +242,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("changes-empty", |s| scene(s, "changes-empty")),
     ("approval", |s| scene(s, "approval")),
     ("approval-rules", |s| scene(s, "approval-rules")),
+    ("approval-floating", |s| scene(s, "approval-floating")),
     ("prompt-templates", |s| scene(s, "prompt-templates")),
     ("questions", |s| scene(s, "questions")),
     ("image-preview", |s| scene(s, "image-preview")),

@@ -1,7 +1,7 @@
 use super::*;
 use crate::live::{live, live_mut};
 use caelum_core::application::{Command, Event, Reply};
-use caelum_protocol::{ApprovalDecision, ApprovalRule};
+use caelum_protocol::{ApprovalDecision, ApprovalPrompt, ApprovalRule};
 
 fn settle(rt: &mut Runtime<Workspace>) {
     rt.update(|s, _| {
@@ -106,5 +106,233 @@ fn approval_description_wraps_long_unbroken_tokens_within_the_card() {
     assert!(
         body[3] > 24.0,
         "long unbroken token should wrap onto multiple lines: body={body:?}"
+    );
+}
+
+fn approval_prompt(
+    scope: &caelum_core::application::Scope,
+    session: &str,
+    request: &str,
+    summary: &str,
+    command: &str,
+    attempt: &str,
+) -> ApprovalPrompt {
+    ApprovalPrompt {
+        provider: scope.provider.as_str().into(),
+        project_path: scope.project.clone(),
+        session_id: Some(session.into()),
+        request_id: request.into(),
+        summary: summary.into(),
+        description: command.into(),
+        attempt: attempt.into(),
+        repeatable: None,
+    }
+}
+
+#[test]
+fn floating_approval_queues_background_requests_and_guards_repeated_clicks() {
+    let mut rt = live_runtime_size((1280.0, 1000.0));
+    let (first, release) = {
+        let l = live(&rt.state);
+        (
+            approval_prompt(
+                &l.app.sessions[1].scope,
+                "thread-build",
+                "float-build",
+                "Run the workspace checks?",
+                "cargo test --workspace --locked",
+                "attempt-build",
+            ),
+            approval_prompt(
+                &l.app.sessions[2].scope,
+                "thread-release",
+                "float-release",
+                "Package the release build?",
+                "cargo build --release -p caelum-desktop",
+                "attempt-release",
+            ),
+        )
+    };
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.select(0);
+        l.app.sessions[0].remote_id = Some("thread-main".into());
+        for (index, session) in [(1, "thread-build"), (2, "thread-release")] {
+            l.app.sessions[index].remote_id = Some(session.into());
+            l.app.sessions[index].title = format!("Background session {index}");
+        }
+        l.app
+            .apply(Event::Approvals(vec![first.clone(), release.clone()]));
+    });
+    advance(&mut rt, 0.3);
+    assert!(rt.find("floating-approval-overlay").is_some());
+    let owner = element(&rt, "floating-approval-owner");
+    assert!(
+        owner
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("Background session 1")),
+        "floating approval should name its thread: {owner:?}"
+    );
+    assert_eq!(
+        element(&rt, "floating-approval-project").text.as_deref(),
+        Some("Project")
+    );
+    assert_eq!(
+        element(&rt, "floating-approval-command").text.as_deref(),
+        Some("cargo test --workspace --locked")
+    );
+    assert_eq!(
+        element(&rt, "floating-approval-count").text.as_deref(),
+        Some("1 of 2")
+    );
+
+    click(&mut rt, "floating-approval-approve");
+    let first: Vec<_> = live_mut(&mut rt.state)
+        .app
+        .commands()
+        .into_iter()
+        .filter(|(_, command)| {
+            matches!(
+                command,
+                Command::Approve(prompt, ApprovalDecision::AllowOnce)
+                    if prompt.request_id == "float-build"
+            )
+        })
+        .collect();
+    assert_eq!(first.len(), 1, "one click must answer exactly one request");
+    let first_id = first[0].0;
+    assert!(
+        element(&rt, "floating-approval-blocked").text.as_deref()
+            == Some("Waiting for the current decision.")
+    );
+    assert!(!element(&rt, "floating-approval-approve").focusable);
+    click(&mut rt, "floating-approval-approve");
+    assert!(
+        live_mut(&mut rt.state)
+            .app
+            .commands()
+            .iter()
+            .all(|(_, command)| !matches!(command, Command::Approve(..))),
+        "a repeated click must not send another decision"
+    );
+
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        app.apply(Event::Approvals(vec![release.clone()]));
+        app.apply(Event::Completed(first_id, Ok(Reply::Done)));
+    });
+    advance(&mut rt, 0.3);
+    assert!(rt.find("floating-approval-count").is_none());
+    assert!(
+        element(&rt, "floating-approval-owner")
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("Background session 2"))
+    );
+    assert_eq!(
+        element(&rt, "floating-approval-command").text.as_deref(),
+        Some("cargo build --release -p caelum-desktop")
+    );
+
+    click(&mut rt, "floating-approval-deny");
+    let deny: Vec<_> = live_mut(&mut rt.state).app.commands();
+    assert_eq!(deny.len(), 1);
+    assert!(matches!(
+        &deny[0].1,
+        Command::Approve(prompt, ApprovalDecision::Deny)
+            if prompt.request_id == "float-release"
+    ));
+    let deny_id = deny[0].0;
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        app.apply(Event::Approvals(vec![]));
+        app.apply(Event::Completed(deny_id, Ok(Reply::Done)));
+    });
+    advance(&mut rt, 0.3);
+    assert!(rt.find("floating-approval-overlay").is_none());
+}
+
+#[test]
+fn floating_approval_yields_to_inline_split_and_overview_prompts() {
+    let mut rt = live_runtime_size((1280.0, 1000.0));
+    let (selected, background) = {
+        let l = live(&rt.state);
+        (
+            approval_prompt(
+                &l.app.sessions[0].scope,
+                "thread-main",
+                "inline-selected",
+                "Run the selected checks?",
+                "cargo test -p caelum-desktop",
+                "attempt-selected",
+            ),
+            approval_prompt(
+                &l.app.sessions[1].scope,
+                "thread-background",
+                "inline-background",
+                "Run the background checks?",
+                "cargo test -p caelum-core",
+                "attempt-background",
+            ),
+        )
+    };
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.select(0);
+        l.app.sessions[0].remote_id = Some("thread-main".into());
+        l.app.sessions[1].remote_id = Some("thread-background".into());
+        l.app.sessions[1].title = "Background session".into();
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "live-draft-0");
+    rt.update(|s, _| {
+        live_mut(s)
+            .app
+            .apply(Event::Approvals(vec![selected.clone(), background.clone()]));
+    });
+    advance(&mut rt, 0.3);
+    assert!(
+        element(&rt, "live-draft-0").focused,
+        "a background approval must not steal the editor's focus"
+    );
+    assert_eq!(
+        element(&rt, "floating-approval-command").text.as_deref(),
+        Some("cargo test -p caelum-core"),
+        "the selected session already shows its prompt inline"
+    );
+    assert!(element(&rt, "allow-once-inline-selected").focusable);
+
+    rt.update(|s, _| crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical));
+    advance(&mut rt, 0.3);
+    assert!(
+        rt.find("floating-approval-overlay").is_none(),
+        "the split pane shows its prompt inline"
+    );
+
+    rt.update(|s, _| crate::split::close(s));
+    advance(&mut rt, 0.3);
+    assert!(rt.find("floating-approval-overlay").is_some());
+    click(&mut rt, "nav-overview");
+    advance(&mut rt, 0.3);
+    assert!(
+        rt.find("floating-approval-overlay").is_none(),
+        "overview shows every pending request inline"
+    );
+    assert!(rt.find("overview-approve-0").is_some() || rt.find("overview-approve-1").is_some());
+    rt.update(|s, _| crate::overview::close(s, &mut rune::Tx::default()));
+    advance(&mut rt, 0.3);
+    assert!(rt.find("floating-approval-overlay").is_some());
+    rt.update(|s, _| crate::panels::show(s, crate::panels::Screen::Files));
+    advance(&mut rt, 0.3);
+    assert!(
+        rt.find("floating-approval-overlay").is_some(),
+        "the approval stays reachable while browsing files"
+    );
+    rt.update(|s, _| crate::panels::show(s, crate::panels::Screen::Settings));
+    advance(&mut rt, 0.3);
+    assert!(
+        rt.find("floating-approval-overlay").is_none(),
+        "modal settings own the surface above the floating approval"
     );
 }
