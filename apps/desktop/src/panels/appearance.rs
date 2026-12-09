@@ -115,6 +115,22 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit) -> El {
         accents,
         k,
     ));
+    let mut densities = ui::segmented_track();
+    for (mode, label) in [("default", "Default"), ("compact", "Compact")] {
+        let active = (mode == "compact" && preferences.density == "compact")
+            || (mode == "default" && preferences.density != "compact");
+        densities = densities.child(
+            ui::segment(label, active, k)
+                .key(format!("density-{mode}"))
+                .grow(1.0)
+                .on_press(move |s: &mut Workspace| {
+                    live_mut(s).app.preferences.density = mode.into();
+                }),
+        );
+    }
+    content = content
+        .child(ui::divider(k))
+        .child(crate::settings::setting_row("Density", "", densities, k));
     let mut scopes = ui::segmented_track();
     for (scope, key, label) in [
         (
