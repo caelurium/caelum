@@ -153,16 +153,23 @@ fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() 
         0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
     };
     for dark in [false, true] {
-        for accent in crate::theme::ACCENTS {
-            let k = crate::theme::appearance(dark, "vercel", accent);
-            let foreground = luminance(k.c.submit_fg);
-            let background = luminance(k.c.bg_icon_button_contrast);
-            assert!(
-                (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05) >= 4.5,
-                "unreadable Vercel submit control: {dark}, {accent}"
-            );
+        for family in ["caelum", "vercel"] {
+            for accent in crate::theme::ACCENTS {
+                let k = crate::theme::appearance(dark, family, accent);
+                let foreground = luminance(k.c.submit_fg);
+                let background = luminance(k.c.bg_icon_button_contrast);
+                assert!(
+                    (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05)
+                        >= 4.5,
+                    "unreadable {family} submit control: {dark}, {accent}"
+                );
+            }
         }
     }
+    let default_k = crate::theme::with_density(crate::theme::kit(true), "default");
+    let compact_k = crate::theme::with_density(crate::theme::kit(true), "compact");
+    assert!(compact_k.ty.body.size < default_k.ty.body.size);
+    assert!(compact_k.ty.body.line_height < default_k.ty.body.line_height);
 }
 
 #[test]

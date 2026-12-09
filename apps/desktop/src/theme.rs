@@ -2,7 +2,7 @@ use rune::{Color, TextStyle, color::hex};
 use rune_kit::{Kit, MarkdownStyle};
 
 pub fn kit(dark: bool) -> Kit {
-    appearance(dark, "caelum", "violet")
+    appearance(dark, "caelum", "theme")
 }
 
 pub const FAMILIES: [(&str, &str); 6] = [
@@ -61,12 +61,12 @@ pub fn appearance(dark: bool, family: &str, accent_name: &str) -> Kit {
             "#343b58", "#526078", "#748096", "#2e5f9d", "#34548a", "#385f0d", "#9f2240",
         ],
         (_, true) => [
-            "#0e0e0e", "#141414", "#171717", "#1e1e1e", "#262626", "#232323", "#303030", "#424242",
-            "#e7e8ec", "#9698a3", "#6f727e", "#a39af6", "#6659b0", "#89bc9b", "#efa4ab",
+            "#0c0c0d", "#111113", "#161618", "#1c1c1f", "#242428", "#1f1f23", "#2a2a30", "#3c3c44",
+            "#f2f2f4", "#9698a3", "#6f727e", "#f2f2f4", "#f2f2f4", "#46c983", "#ff6369",
         ],
         (_, false) => [
-            "#fafafa", "#f2f2f2", "#f6f6f6", "#ffffff", "#e9e9e9", "#e8e8e8", "#dcdcdc", "#c6c6c6",
-            "#252630", "#656776", "#8a8c9b", "#6c56b0", "#6659b0", "#337348", "#b53a51",
+            "#ffffff", "#f5f5f6", "#f7f7f8", "#ffffff", "#ececef", "#ebebee", "#dcdce0", "#c4c4ca",
+            "#16161a", "#61636e", "#8b8d98", "#16161a", "#16161a", "#007a43", "#c92035",
         ],
     };
     let [
@@ -113,13 +113,10 @@ pub fn appearance(dark: bool, family: &str, accent_name: &str) -> Kit {
     k.c.bg_accent = solid;
     k.c.bg_icon_button_contrast = k.c.bg_accent;
     k.c.submit_highlight = Color::TRANSPARENT;
-    k.c.submit_fg = if family == "vercel" && dark && custom_accent.is_none() {
-        bg
-    } else {
-        Color::WHITE
-    };
+    let monochrome = matches!(family, "caelum" | "vercel") && custom_accent.is_none();
+    k.c.submit_fg = if monochrome && dark { bg } else { Color::WHITE };
     k.c.submit_icon = k.c.submit_fg;
-    if family == "vercel" {
+    if monochrome {
         k.c.bg_contrast = solid;
         k.c.text_contrast = k.c.submit_fg;
         k.c.knob_on = k.c.submit_fg;
@@ -165,10 +162,10 @@ pub fn appearance(dark: bool, family: &str, accent_name: &str) -> Kit {
     k.c.warning.bg = k.alpha(k.c.warning.fg, tint_alpha);
     k.radius.md = 6.0;
     k.radius.lg = 14.0;
-    k.ty.body = TextStyle::new(15.0, 400.0).lh(26.0);
-    k.ty.body_medium = TextStyle::new(15.0, 550.0).lh(26.0);
-    k.ty.ui = TextStyle::new(12.0, 400.0).lh(20.0);
-    k.ty.ui_medium = TextStyle::new(12.0, 500.0).lh(20.0);
+    k.ty.body = TextStyle::new(14.0, 400.0).lh(22.0);
+    k.ty.body_medium = TextStyle::new(14.0, 550.0).lh(22.0);
+    k.ty.ui = TextStyle::new(12.0, 400.0).lh(19.0);
+    k.ty.ui_medium = TextStyle::new(12.0, 500.0).lh(19.0);
     k.ty.ui_compact = TextStyle::new(12.0, 400.0).lh(16.0);
     k.ty.small = TextStyle::new(11.0, 400.0).lh(16.0);
     k.ty.small_medium = TextStyle::new(11.0, 550.0).lh(16.0);
@@ -180,31 +177,65 @@ pub fn appearance(dark: bool, family: &str, accent_name: &str) -> Kit {
     k
 }
 
+pub fn with_density(mut k: Kit, density: &str) -> Kit {
+    if density == "compact" {
+        k.ty.body = TextStyle::new(13.0, 400.0).lh(20.0);
+        k.ty.body_medium = TextStyle::new(13.0, 550.0).lh(20.0);
+        k.ty.ui = TextStyle::new(11.5, 400.0).lh(17.0);
+        k.ty.ui_medium = TextStyle::new(11.5, 500.0).lh(17.0);
+        k.ty.ui_compact = TextStyle::new(11.5, 400.0).lh(15.0);
+        k.ty.text_small = k.ty.ui;
+        k.ty.text_small_medium = k.ty.ui_medium;
+    }
+    k
+}
+
 pub fn markdown(k: &Kit) -> MarkdownStyle {
+    let compact = k.ty.body.size <= 13.2;
+    let (h1, h2, h3, h4) = if compact {
+        (
+            TextStyle::new(17.0, 620.0).lh(23.0),
+            TextStyle::new(15.0, 600.0).lh(21.0),
+            TextStyle::new(13.5, 600.0).lh(19.0),
+            TextStyle::new(13.0, 600.0).lh(18.0),
+        )
+    } else {
+        (
+            TextStyle::new(18.0, 620.0).lh(25.0),
+            TextStyle::new(16.0, 600.0).lh(23.0),
+            TextStyle::new(14.5, 600.0).lh(21.0),
+            TextStyle::new(13.5, 600.0).lh(19.0),
+        )
+    };
+    let (code_size, code_lh, code_pad, list_indent, list_gap) = if compact {
+        (11.5, 18.0, 10.0, 18.0, 3.0)
+    } else {
+        (12.0, 19.0, 12.0, 20.0, 4.0)
+    };
     MarkdownStyle::from_kit(k)
         .body_font(k.ty.body)
         .strong_weight(600.0)
-        .heading_font(1, TextStyle::new(20.0, 620.0).lh(28.0))
-        .heading_font(2, TextStyle::new(17.0, 600.0).lh(25.0))
-        .heading_font(3, TextStyle::new(15.0, 600.0).lh(23.0))
-        .heading_font(4, TextStyle::new(13.5, 600.0).lh(20.0))
-        .inline_code_bg(k.alpha(k.c.text_base, if k.dark { 0.08 } else { 0.06 }))
+        .heading_font(1, h1)
+        .heading_font(2, h2)
+        .heading_font(3, h3)
+        .heading_font(4, h4)
+        .inline_code_bg(k.alpha(k.c.text_base, if k.dark { 0.10 } else { 0.07 }))
         .inline_code_text(k.c.text_base)
-        .inline_code_font(0.86, 450.0)
-        .inline_code_pad(4.0)
+        .inline_code_font(0.88, 450.0)
+        .inline_code_pad(4.5)
         .code_block_font(TextStyle {
-            size: 12.5,
-            line_height: 20.0,
+            size: code_size,
+            line_height: code_lh,
             ..k.ty.mono
         })
-        .code_block_padding(14.0, 14.0)
+        .code_block_padding(code_pad, code_pad)
         .code_block_radius(8.0)
         .code_block(k.c.bg_deep, k.c.border_weak)
-        .quote(k.c.border_strong, 2.5, 14.0, k.c.text_muted)
+        .quote(k.c.border_strong, 2.5, 12.0, k.c.text_muted)
         .rule(k.c.border_weak)
         .link(k.c.text_accent)
         .link_underline(k.alpha(k.c.text_accent, 0.35))
-        .list(24.0, 5.0)
+        .list(list_indent, list_gap)
 }
 
 /// Inline patches sit on the conversation surface, with the theme's own selection colour.

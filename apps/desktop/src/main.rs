@@ -463,10 +463,13 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let k = s.live.as_ref().map_or_else(
         || theme::kit(dark),
         |live| {
-            theme::appearance(
-                dark,
-                &live.app.preferences.theme_family,
-                &live.app.preferences.accent_color,
+            theme::with_density(
+                theme::appearance(
+                    dark,
+                    &live.app.preferences.theme_family,
+                    &live.app.preferences.accent_color,
+                ),
+                &live.app.preferences.density,
             )
         },
     );
