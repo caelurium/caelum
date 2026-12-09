@@ -416,14 +416,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         let available = shell.map_or(height, |r| (r[3] - 170.0).max(220.0));
         (width, frame.h(height.min(available)))
     };
-    let width = if matches!(
-        screen,
-        Screen::RestoreCheckpoint | Screen::RemoveVm | Screen::Palette
-    ) {
-        shell.map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
-    } else {
-        width
-    };
+    let width = shell.map_or(width, |r| width.min((r[2] - 24.).max(1.0)));
     Dialog::new("workspace", title)
         .open(true)
         .click_outside(screen == Screen::Palette)
@@ -453,6 +446,7 @@ fn fixed_dialog_size(s: &Workspace, screen: Screen) -> (f32, f32) {
             },
         ),
         Screen::Fork => (580.0, 420.0),
+        Screen::Worktrees => (660.0, 560.0),
         _ => (660.0, 420.0),
     }
 }

@@ -97,6 +97,16 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(command[command.index("--at") + 1], "1")
         self.assertNotIn("--realtime", command)
         for label, expect in (
+            (
+                "approval-floating",
+                Expect(
+                    (
+                        ("alertdialog", "Approval needed"),
+                        ("button", "Approve"),
+                        ("button", "Deny"),
+                    )
+                ),
+            ),
             ("mermaid", Expect(MERMAID)),
             ("mermaid-architecture", Expect(MERMAID)),
             ("mermaid-sequence", Expect(MERMAID)),
