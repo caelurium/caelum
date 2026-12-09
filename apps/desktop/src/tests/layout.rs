@@ -2,7 +2,8 @@ use super::*;
 
 #[test]
 fn resizing_across_the_activity_rail_breakpoint_keeps_one_navigation_surface() {
-    let mut rt = design_runtime("inspector", (1280., 900.));
+    let mut rt = design_runtime("messages", (1280., 900.));
+    choose_workspace_action(&mut rt, "View local changes");
     for (width, wide) in [(1039., false), (1040., true), (1060., true), (800., false)] {
         rt.set_viewport((width, 900.), 1.);
         advance(&mut rt, 0.3);
@@ -11,17 +12,23 @@ fn resizing_across_the_activity_rail_breakpoint_keeps_one_navigation_surface() {
             assert_eq!(rt.find("activity-rail").is_some(), wide, "{width}pt");
             let elements = rt.elements();
             for destination in ["Home", "Overview"] {
-                let count = elements
+                let controls: Vec<_> = elements
                     .iter()
                     .filter(|e| {
                         !e.exiting
                             && e.focusable
+                            && matches!(e.role, "button" | "tab" | "link")
                             && e.visible[2] > 0.
                             && e.visible[3] > 0.
                             && e.label.as_deref() == Some(destination)
                     })
-                    .count();
-                assert_eq!(count, 1, "{destination} at {width}pt");
+                    .map(|e| &e.path)
+                    .collect();
+                assert_eq!(
+                    controls.len(),
+                    1,
+                    "{destination} at {width}pt: {controls:?}"
+                );
             }
         }
     }

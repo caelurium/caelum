@@ -260,11 +260,11 @@ def check_window_chrome(tree, collapsed, diagnostics):
         raise ValueError("Missing native traffic-light geometry")
     if " overlaps the traffic lights at " in diagnostics:
         raise ValueError("Titlebar control overlaps the native traffic lights")
-    elements = [e for e in tree["elements"] if visible(e) and not e.get("inert")]
+    elements = [e for e in tree["elements"] if visible(e)]
     titlebars = [e for e in elements if e.get("key") == "workspace-titlebar"]
     if len(titlebars) != 1:
         raise ValueError(f"Expected one workspace titlebar, found {len(titlebars)}")
-    toggles = [e for e in elements if e.get("key") == "sidebar-toggle"]
+    toggles = [e for e in elements if e.get("key") == "sidebar-toggle" and not e.get("inert")]
     if len(toggles) != 1 or toggles[0].get("expanded") != (not collapsed):
         raise ValueError("Sidebar toggle did not reach the expected state")
     _, y, _, height = titlebars[0]["rect"]
@@ -277,7 +277,7 @@ def check_window_chrome(tree, collapsed, diagnostics):
             raise ValueError(f"{e['key']} crosses the titlebar")
     for destination in ("Home", "Overview"):
         controls = [e for e in elements if e.get("label") == destination
-                    and e.get("role") in ("tab", "button", "link")]
+                    and e.get("role") in ("tab", "button", "link") and not e.get("inert")]
         if len(controls) > 1 or (not controls and (wide or not collapsed)):
             raise ValueError(f"Expected a single {destination} destination, found {len(controls)}")
 
