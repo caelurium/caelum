@@ -6,6 +6,7 @@ mod commands;
 mod profile;
 mod runner;
 mod ssh;
+pub mod terminal;
 mod workspace;
 
 pub use binding::checkout_id;
