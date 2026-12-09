@@ -207,7 +207,7 @@ impl Workspace {
             session.error = Some("Provider returned a different session location".into());
             return;
         }
-        session.queue_paused = true;
+        session.pause_queue();
         if !change.linked_worktree && !open {
             session.error = Some(format!(
                 "This OpenCode session is now in '{}'. Open that directory and refresh sessions to reconnect.",
@@ -269,7 +269,7 @@ impl Workspace {
         session.shell_revision += 1;
         session.inbox.revision += 1;
         session.completion_generation += 1;
-        session.queue_paused = true;
+        session.pause_queue();
         let scope = session.scope.clone();
         self.remembered.retain(|_, remembered| *remembered != index);
         self.remembered_checkouts

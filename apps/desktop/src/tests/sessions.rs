@@ -686,7 +686,7 @@ fn live_creation_streaming_and_failed_submissions_preserve_independent_editors()
         .commands()
         .pop()
         .unwrap();
-    assert!(matches!(command, Command::Send(_, ref prompt, _) if prompt == "First real prompt"));
+    assert!(matches!(command, Command::Send(_, ref prompt, ..) if prompt == "First real prompt"));
     rt.update(|s, _| {
         let app = &mut s.live.as_mut().unwrap().app;
         app.apply(Event::Completed(send, Ok(Reply::Done)));

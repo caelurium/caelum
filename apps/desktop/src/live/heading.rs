@@ -87,6 +87,23 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
     .then_some(session.options.permissions)
     .flatten()
     .filter(|p| *p != caelum_core::application::CodexPermissions::Ask);
+    let parent_index = crate::subagents::parent_target(s, index);
+    let project = parent_index
+        .and_then(|p| l.app.sessions.get(p))
+        .map(|parent| {
+            let parent_title = parent
+                .title
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or_else(|| parent.title.trim());
+            if parent_title.is_empty() {
+                "Subagent".to_owned()
+            } else {
+                format!("Subagent · {parent_title}")
+            }
+        })
+        .unwrap_or(project);
     let session_title = session
         .title
         .lines()
@@ -180,7 +197,8 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
             .key("attach-project")
             .help("Attach this general chat to a project or worktree")
     });
-    base.child(el().size(6.0, 6.0).radius(3.0).fill(ink))
+    base.children(crate::subagents::parent_back_button(s, k, index))
+        .child(el().size(6.0, 6.0).radius(3.0).fill(ink))
         .child(title)
         .children(vm_badge)
         .children(attach_btn)

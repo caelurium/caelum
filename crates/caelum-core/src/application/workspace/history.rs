@@ -151,17 +151,15 @@ impl Workspace {
         let session = &mut self.sessions[index];
         if session.history.request() == Some(request) {
             session.cancel_history_read();
-            let retrying_auto_resume = session.pending_auto_retry > 0
-                && !session.queue.is_empty()
-                && !session.queue_paused;
-            if retrying_auto_resume {
+            let retrying = matches!(session.queue_state, super::QueueState::Retrying { .. })
+                && !session.queue.is_empty();
+            if retrying {
                 let now = crate::application::presentation::now();
                 if super::auto_resume::classify_retryable_error(&error, now).is_some() {
                     self.schedule_auto_resume(index, &error, now);
                     return;
                 }
-                self.sessions[index].pending_auto_retry = 0;
-                self.sessions[index].queue_paused = true;
+                self.sessions[index].pause_queue();
             }
             self.sessions[index].error = Some(error);
         }
@@ -275,7 +273,7 @@ impl Workspace {
                     .failure
                     .history(&page.data, page.is_working.unwrap_or(session.working()));
                 if session.conversation.failure.notice().is_some() {
-                    session.queue_paused = true;
+                    session.pause_queue();
                 }
             }
             if let Some(working) = page.is_working {
@@ -289,7 +287,9 @@ impl Workspace {
                 session.options.agent = page.agent;
             }
         }
-        let cursor = if older || !loaded {
+        let cursor = if older && page.data.is_empty() {
+            None
+        } else if older || !loaded {
             page.next_cursor
         } else {
             session.active_cursor().map(str::to_owned)

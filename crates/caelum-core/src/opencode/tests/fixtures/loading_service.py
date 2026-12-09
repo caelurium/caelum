@@ -58,7 +58,8 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == '/api/session/active':
             self.reply({'data': {}})
         elif url.path.endswith('/message'):
-            self.reply({'data': [{'id': 'msg_old', 'type': 'user', 'text': 'Saved'}],
+            filler = [{'id': f'msg_pad_{i}', 'type': 'user', 'text': f'Pad {i}'} for i in range(49)]
+            self.reply({'data': filler + [{'id': 'msg_old', 'type': 'user', 'text': 'Saved'}],
                         'cursor': {'next': 'opaque'}})
         elif url.path.startswith('/api/session/ses_'):
             name = url.path.rsplit('ses_', 1)[1]

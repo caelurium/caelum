@@ -102,11 +102,58 @@ pub(super) struct State {
 }
 
 #[derive(Default)]
+enum ProjectPhase {
+    #[default]
+    Idle,
+    RefreshDue,
+    Refreshing {
+        generation: u64,
+        follow_up: bool,
+    },
+    Pruning {
+        generation: u64,
+        follow_up: bool,
+    },
+}
+
+impl ProjectPhase {
+    fn queue_refresh(&mut self) {
+        match self {
+            Self::Refreshing { follow_up, .. } | Self::Pruning { follow_up, .. } => {
+                *follow_up = true;
+            }
+            Self::Idle | Self::RefreshDue => *self = Self::RefreshDue,
+        }
+    }
+
+    fn finish_in_flight(&mut self, generation: u64, force_refresh: bool) {
+        match *self {
+            Self::Refreshing {
+                generation: active,
+                follow_up,
+            }
+            | Self::Pruning {
+                generation: active,
+                follow_up,
+            } if active == generation => {
+                *self = if force_refresh || follow_up {
+                    Self::RefreshDue
+                } else {
+                    Self::Idle
+                };
+            }
+            _ if force_refresh => *self = Self::RefreshDue,
+            _ => {}
+        }
+    }
+}
+
+#[derive(Default)]
 struct Project {
     generation: u64,
     lifecycle: Option<WorktreeLifecycleSnapshot>,
     report: Option<WorktreePruneReport>,
-    refresh_pending: bool,
+    phase: ProjectPhase,
 }
 
 #[derive(Default)]
@@ -131,6 +178,13 @@ impl Workspace {
             .and_then(|state| state.report.as_ref())
     }
 
+    pub fn dismiss_worktree_prune_report(&mut self, project: &str) {
+        let project = self.group_path(project).to_owned();
+        if let Some(state) = self.worktree_lifecycle.projects.get_mut(&project) {
+            state.report = None;
+        }
+    }
+
     /// Inspect Git, GitHub and provider state for the project's worktrees. The
     /// result replaces the previous snapshot only when no newer request exists.
     pub fn refresh_worktree_lifecycle(&mut self, project: &str) {
@@ -144,7 +198,6 @@ impl Workspace {
             .entry(project.clone())
             .or_default();
         state.generation = state.generation.wrapping_add(1);
-        state.refresh_pending = false;
         let generation = state.generation;
         let task = Task::WorktreeLifecycle {
             project: project.clone(),
@@ -155,9 +208,15 @@ impl Workspace {
         };
         if self.services.busy(&task) || self.prune_busy(&project) {
             if let Some(state) = self.worktree_lifecycle.projects.get_mut(&project) {
-                state.refresh_pending = true;
+                state.phase.queue_refresh();
             }
             return;
+        }
+        if let Some(state) = self.worktree_lifecycle.projects.get_mut(&project) {
+            state.phase = ProjectPhase::Refreshing {
+                generation,
+                follow_up: false,
+            };
         }
         self.task(task);
     }
@@ -283,8 +342,11 @@ impl Workspace {
             .entry(project.clone())
             .or_default();
         state.generation = state.generation.wrapping_add(1);
-        state.refresh_pending = false;
         let generation = state.generation;
+        state.phase = ProjectPhase::Pruning {
+            generation,
+            follow_up: false,
+        };
         self.worktree_lifecycle
             .guard
             .reserve(&project, generation, &paths, busy);
@@ -329,7 +391,7 @@ impl Workspace {
                 || self.needs_input(session);
             entry.queued |= !session.queue.is_empty()
                 || !session.inbox.items.is_empty()
-                || session.auto_resume.waiting().is_some();
+                || session.waiting_resume().is_some();
         }
         for path in &self.managed_worktrees {
             if self.runner.running_id(path).is_some() {
@@ -424,6 +486,7 @@ impl Workspace {
                 let Some(state) = self.worktree_lifecycle.projects.get_mut(project) else {
                     return;
                 };
+                state.phase.finish_in_flight(*generation, false);
                 if state.generation != *generation {
                     return;
                 }
@@ -446,10 +509,11 @@ impl Workspace {
                     if let Ok(TaskReply::WorktreePruned(report)) = result {
                         state.lifecycle = None;
                         state.report = Some(report.clone());
-                        state.refresh_pending = true;
+                        state.phase.finish_in_flight(*generation, true);
                         removed = report.removed.clone();
                     } else if result.is_err() {
                         state.report = None;
+                        state.phase.finish_in_flight(*generation, false);
                     }
                 }
                 for path in removed {
@@ -470,7 +534,7 @@ impl Workspace {
             .worktree_lifecycle
             .projects
             .iter()
-            .filter(|(_, state)| state.refresh_pending)
+            .filter(|(_, state)| matches!(state.phase, ProjectPhase::RefreshDue))
             .map(|(project, _)| project.clone())
             .collect();
         for project in projects {

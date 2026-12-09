@@ -127,14 +127,22 @@ impl Workspace {
     }
 
     pub fn send(&mut self, index: usize, prompt: String) -> bool {
-        let accepted = self.send_draft(index, prompt);
+        let scope = self.sessions[index].scope.clone();
+        let skills = match self.resolve_skills(&scope, &prompt) {
+            Ok(ids) => ids,
+            Err(error) => {
+                self.sessions[index].error = Some(error);
+                return false;
+            }
+        };
+        let accepted = self.send_draft(index, prompt, skills);
         if accepted {
             self.sessions[index].paste = Default::default();
         }
         accepted
     }
 
-    fn send_draft(&mut self, index: usize, prompt: String) -> bool {
+    pub(super) fn send_draft(&mut self, index: usize, prompt: String, skills: Vec<String>) -> bool {
         if let Some(blocker) = self.worktree_prune_blocker(&self.sessions[index].scope.project) {
             self.sessions[index].error = Some(blocker.into());
             return false;
@@ -194,7 +202,7 @@ impl Workspace {
             let command = if provider_command {
                 Command::RunOpenCodeCommand(key, prompt.clone(), session.options.clone())
             } else {
-                Command::Send(key, prompt.clone(), session.options.clone())
+                Command::Send(key, prompt.clone(), session.options.clone(), skills)
             };
             let request = self.request(command, Pending::Control(index));
             self.sessions[index].native_command = Some(NativeCommand { request, prompt });
@@ -204,7 +212,7 @@ impl Workspace {
             && session.scope.provider == Provider::OpenCode
             && !session.options_dirty
             && session.queue.is_empty()
-            && !session.queue_paused
+            && !session.queue_paused()
         {
             if let Some(key) = session.key() {
                 let stamp = std::time::SystemTime::now()
@@ -215,28 +223,27 @@ impl Workspace {
                 session.attachments.clear();
                 session.draft.clear();
                 let request = self.request(
-                    Command::Enqueue(key, id.clone(), prompt.clone()),
+                    Command::Enqueue(key, id.clone(), prompt.clone(), skills.clone()),
                     Pending::Enqueue(index, id.clone()),
                 );
-                self.sessions[index].inbox.enqueue(id, prompt, request);
+                self.sessions[index]
+                    .inbox
+                    .enqueue(id, prompt, skills, request);
                 return true;
             }
         }
-        if queued {
-            session.queue.push(QueuedPrompt {
-                provider_command,
-                text: prompt,
-                options: session.options.clone(),
-            });
-            session.attachments.clear();
-            session.draft.clear();
-            return true;
-        }
         let prompt = QueuedPrompt {
+            skills,
             text: prompt,
             options: session.options.clone(),
             provider_command,
         };
+        if queued {
+            session.queue.push(prompt);
+            session.attachments.clear();
+            session.draft.clear();
+            return true;
+        }
         let accepted = self.submit_prompt(index, prompt, origin);
         if accepted {
             self.sessions[index].attachments.clear();
@@ -316,6 +323,7 @@ impl Workspace {
 
     pub(super) fn send_raw(&mut self, index: usize, text: String) -> bool {
         let prompt = QueuedPrompt {
+            skills: Vec::new(),
             provider_command: false,
             text,
             options: self.sessions[index].options.clone(),
@@ -410,7 +418,12 @@ impl Workspace {
         {
             Command::RunOpenCodeCommand(key.clone(), text, attempt.prompt.options.clone())
         } else {
-            Command::Send(key.clone(), text, attempt.prompt.options.clone())
+            Command::Send(
+                key.clone(),
+                text,
+                attempt.prompt.options.clone(),
+                attempt.prompt.skills.clone(),
+            )
         };
         let request = self.request(command, Pending::Send(index));
         self.sessions[index].submission = Submission::Admitting {
@@ -423,7 +436,7 @@ impl Workspace {
 
     pub(super) fn fail_submission(&mut self, index: usize, attempt: Attempt, error: String) {
         let session = &mut self.sessions[index];
-        session.queue_paused = true;
+        session.pause_queue();
         session.conversation.settle();
         session.conversation.remove_optimistic();
         session.recover_prompt(attempt);
@@ -432,12 +445,16 @@ impl Workspace {
 
     pub fn cancel(&mut self, index: usize) {
         let session = &mut self.sessions[index];
-        session.auto_resume = super::AutoResume::Idle;
-        session.pending_auto_retry = 0;
         if !session.working() || session.stopping() {
+            if matches!(
+                session.queue_state,
+                super::QueueState::Waiting(_) | super::QueueState::Retrying { .. }
+            ) {
+                session.queue_state = super::QueueState::Paused;
+            }
             return;
         }
-        session.queue_paused = true;
+        session.pause_queue();
         let previous_revision = session.revision;
         session.revision += 1;
         match &mut session.submission {
@@ -497,7 +514,6 @@ impl Workspace {
                 }
             }
             Err(error) => {
-                session.queue_paused = true;
                 session.conversation.settle();
                 session.conversation.remove_optimistic();
                 let now = crate::application::presentation::now();
@@ -507,7 +523,7 @@ impl Workspace {
                     session.queue.insert(0, attempt.prompt);
                     self.schedule_auto_resume(index, &error, now);
                 } else {
-                    session.pending_auto_retry = 0;
+                    session.pause_queue();
                     session.recover_prompt(attempt);
                     session.error = Some(error);
                 }
@@ -531,8 +547,12 @@ impl Workspace {
         };
         if result.is_ok() {
             session.provider_switch.needs_context = false;
-            session.pending_auto_retry = 0;
-            session.auto_resume = super::AutoResume::Idle;
+            if matches!(
+                session.queue_state,
+                super::QueueState::Waiting(_) | super::QueueState::Retrying { .. }
+            ) {
+                session.queue_state = super::QueueState::Active;
+            }
         }
         match result {
             Ok(()) if matches!(attempt.intent, Intent::Stop) => self.stop_provider(index, key),
@@ -542,7 +562,6 @@ impl Workspace {
                 }
             }
             Err(error) => {
-                session.queue_paused = true;
                 if session.revision == revision {
                     session.conversation.set_working(false);
                 }
@@ -564,7 +583,7 @@ impl Workspace {
                         session.conversation.remove_optimistic();
                         session.recover_prompt(attempt);
                     }
-                    session.pending_auto_retry = 0;
+                    session.pause_queue();
                     session.error = Some(error);
                 }
             }

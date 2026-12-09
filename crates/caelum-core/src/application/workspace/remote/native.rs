@@ -310,7 +310,7 @@ impl Workspace {
             .filter(|s| s.scope.project == project)
         {
             s.forget();
-            s.queue_paused = true;
+            s.pause_queue();
         }
         if self.active_project.as_ref() == Some(&project) {
             self.leave_conversation();
@@ -325,6 +325,7 @@ impl Workspace {
         self.services.reviews.retain(|(p, _), _| p != &project);
         self.services.images.retain(|(p, _), _| p != &project);
         self.choices.retain(|scope, _| scope.project != project);
+        self.skills.retain(|scope, _| scope.project != project);
         self.notices.retain(|scope, _| scope.project != project);
         self.provider_commands
             .retain(|scope, _| scope.project != project);

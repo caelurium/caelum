@@ -104,6 +104,18 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
+    if l.overview.tab != Tab::Sessions {
+        l.overview.hold_approval_position.set(false);
+    } else if l.overview.hold_approval_position.get() {
+        // Keep the viewport here as approvals leave and re-enter Waiting.
+        // Resume normal row anchoring once the user navigates elsewhere.
+        let hold = l.overview.hold_approval_position.clone();
+        scroll = scroll.no_scroll_anchor().on_scroll_offset(move |position| {
+            if position.source != rune::ScrollSource::None {
+                hold.set(false);
+            }
+        });
+    }
     let cards = col()
         .w_full()
         .gap(if compact { 8.0 } else { 10.0 })

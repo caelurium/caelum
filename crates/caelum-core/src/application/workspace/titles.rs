@@ -4,11 +4,18 @@ use crate::application::{Command, Provider, SessionKey};
 const TURN_INTERVAL: u8 = 3;
 
 #[derive(Default)]
+enum RefreshPhase {
+    #[default]
+    Initial,
+    Generated,
+    Updating(Update),
+}
+
+#[derive(Default)]
 pub(super) struct Automatic {
     turns: u8,
     barrier: u64,
-    generated: bool,
-    update: Option<Update>,
+    phase: RefreshPhase,
 }
 
 struct Update {
@@ -57,14 +64,18 @@ impl TitleState {
     pub(super) fn note_live_rename(&mut self, request: u64) {
         if let Self::Automatic(state) = self {
             state.barrier = request;
-            state.generated = true;
+            if matches!(state.phase, RefreshPhase::Initial) {
+                state.phase = RefreshPhase::Generated;
+            }
         }
     }
 
     fn due(&self, provider: Provider) -> bool {
         match self {
             Self::Automatic(state) => {
-                let threshold = if provider == Provider::Codex && !state.generated {
+                let threshold = if provider == Provider::Codex
+                    && matches!(state.phase, RefreshPhase::Initial)
+                {
                     1
                 } else {
                     TURN_INTERVAL
@@ -76,7 +87,13 @@ impl TitleState {
     }
 
     pub(super) fn updating(&self, owner: &SessionKey) -> bool {
-        matches!(self, Self::Automatic(Automatic { update: Some(update), .. }) if &update.owner == owner)
+        matches!(
+            self,
+            Self::Automatic(Automatic {
+                phase: RefreshPhase::Updating(update),
+                ..
+            }) if &update.owner == owner
+        )
     }
 
     pub(super) fn completed_turn(&mut self) {
@@ -115,8 +132,7 @@ impl Workspace {
         );
         if let TitleState::Automatic(state) = &mut self.sessions[index].title_state {
             state.turns = 0;
-            state.generated = true;
-            state.update = Some(Update {
+            state.phase = RefreshPhase::Updating(Update {
                 request,
                 owner: key,
             });
@@ -129,12 +145,12 @@ impl Workspace {
         let TitleState::Automatic(state) = &mut session.title_state else {
             return;
         };
-        if state
-            .update
-            .as_ref()
-            .is_some_and(|update| update.request == request)
-        {
-            let update = state.update.take().unwrap();
+        if matches!(&state.phase, RefreshPhase::Updating(update) if update.request == request) {
+            let RefreshPhase::Updating(update) =
+                std::mem::replace(&mut state.phase, RefreshPhase::Generated)
+            else {
+                unreachable!();
+            };
             if key.as_ref() == Some(&update.owner) {
                 self.refresh_title(index);
             }

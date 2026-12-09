@@ -62,6 +62,7 @@ pub(crate) fn capture(s: &mut Workspace, project: &str) -> bool {
     let Some(preview) = PrunePreview::capture(project, snapshot) else {
         return false;
     };
+    l.app.dismiss_worktree_prune_report(project);
     l.checkouts.prune = Some(preview);
     true
 }
@@ -120,15 +121,15 @@ pub(crate) fn badge_label(flag: WorktreeLifecycleFlag) -> &'static str {
 fn tone(flag: WorktreeLifecycleFlag, k: &Kit) -> rune::Color {
     match flag {
         WorktreeLifecycleFlag::Merged => k.c.success.fg,
-        WorktreeLifecycleFlag::Closed | WorktreeLifecycleFlag::Locked => k.c.text_muted,
+        WorktreeLifecycleFlag::Closed
+        | WorktreeLifecycleFlag::Ignored
+        | WorktreeLifecycleFlag::Locked => k.c.text_muted,
         WorktreeLifecycleFlag::CleanIdle
         | WorktreeLifecycleFlag::Unpushed
         | WorktreeLifecycleFlag::Running
         | WorktreeLifecycleFlag::Queued
         | WorktreeLifecycleFlag::Runner => k.c.warning.fg,
-        WorktreeLifecycleFlag::Dirty
-        | WorktreeLifecycleFlag::Ignored
-        | WorktreeLifecycleFlag::Unavailable => k.c.danger.fg,
+        WorktreeLifecycleFlag::Dirty | WorktreeLifecycleFlag::Unavailable => k.c.danger.fg,
     }
 }
 
@@ -172,7 +173,7 @@ fn flag_help(worktree: &WorktreeLifecycle, flag: WorktreeLifecycleFlag) -> Strin
         }
         WorktreeLifecycleFlag::Dirty => "The checkout has uncommitted changes.".into(),
         WorktreeLifecycleFlag::Ignored => {
-            "The checkout contains ignored files that would be deleted.".into()
+            "Contains gitignored files (such as build artifacts).".into()
         }
         WorktreeLifecycleFlag::Unpushed => "The branch has commits that are not pushed.".into(),
         WorktreeLifecycleFlag::Running => "An agent turn is currently running.".into(),
@@ -204,9 +205,6 @@ pub(crate) fn note(worktree: &WorktreeLifecycle, idle_days: u32) -> Option<Strin
     }
     if worktree.flags.contains(&WorktreeLifecycleFlag::Dirty) {
         parts.push("Uncommitted changes".into());
-    }
-    if worktree.flags.contains(&WorktreeLifecycleFlag::Ignored) {
-        parts.push("Ignored files would be deleted".into());
     }
     if worktree.flags.contains(&WorktreeLifecycleFlag::Unpushed) {
         parts.push("Unpushed commits".into());
@@ -252,9 +250,6 @@ pub(crate) fn skip_reason(worktree: &WorktreeLifecycle, idle_days: u32) -> Optio
     }
     if worktree.flags.contains(&WorktreeLifecycleFlag::Dirty) {
         reasons.push("It has uncommitted changes.");
-    }
-    if worktree.flags.contains(&WorktreeLifecycleFlag::Ignored) {
-        reasons.push("It has ignored files that would be deleted.");
     }
     if worktree.flags.contains(&WorktreeLifecycleFlag::Unpushed) {
         reasons.push("It has unpushed commits.");
@@ -396,10 +391,12 @@ pub(crate) fn preview_view(s: &Workspace, project: &str, k: &Kit) -> Option<El> 
     )
 }
 
-pub(crate) fn report_view(report: &WorktreePruneReport, k: &Kit) -> Option<El> {
+pub(crate) fn report_view(project: &str, report: &WorktreePruneReport, k: &Kit) -> Option<El> {
     if report.removed.is_empty() && report.skipped.is_empty() {
         return None;
     }
+    let dismiss_project = project.to_owned();
+    let dismiss_key = crate::code_view::source_key(project, "dismiss-cleanup-report");
     let mut removed = col().w_full().gap(2.0);
     for path in &report.removed {
         removed = removed.child(
@@ -442,7 +439,25 @@ pub(crate) fn report_view(report: &WorktreePruneReport, k: &Kit) -> Option<El> {
                     .center_y()
                     .gap(7.0)
                     .child(icon(&glyphs::CHECK, 13.0).color(k.c.success.fg))
-                    .child(text(title).font(k.ty.ui_medium).color(k.c.text_base)),
+                    .child(
+                        text(title)
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate(),
+                    )
+                    .child(
+                        crate::quiet_button(&glyphs::CLOSE, "Dismiss cleanup report")
+                            .on_press(move |s: &mut Workspace| {
+                                live_mut(s)
+                                    .app
+                                    .dismiss_worktree_prune_report(&dismiss_project);
+                            })
+                            .build(k)
+                            .size(24.0, 24.0)
+                            .key(dismiss_key),
+                    ),
             )
             .children((!report.removed.is_empty()).then(|| {
                 col()
