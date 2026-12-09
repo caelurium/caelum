@@ -201,7 +201,7 @@ pub fn with_contrast(mut k: Kit, contrast: i8) -> Kit {
         k.c.text_muted = k.c.text_muted.mix(k.c.text_base, boost * 1.2);
         k.c.text_weak = k.c.text_muted;
     } else if contrast < 0 {
-        let soften = ((-contrast).min(2) as f32) * 0.25;
+        let soften = f32::from(contrast.unsigned_abs().min(2)) * 0.25;
         k.c.border_weak = k.c.border_weak.mix(k.c.bg_base, soften);
         k.c.border_muted = k.c.border_weak;
         k.c.border_base = k.c.border_base.mix(k.c.bg_base, soften * 0.8);
