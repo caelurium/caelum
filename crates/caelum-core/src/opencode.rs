@@ -23,16 +23,19 @@ pub(crate) mod config;
 mod events;
 mod generate;
 mod permissions;
+mod prompt;
 mod questions;
 mod server;
 mod sessions;
 mod shells;
+mod skills;
 mod stats;
 #[cfg(test)]
 mod tests;
 mod transport;
 
 pub use config::ORCHESTRATOR_AGENT_ID;
+pub use skills::Skill;
 
 use permissions::deny_pending_approvals;
 #[cfg(test)]
@@ -405,65 +408,6 @@ impl OpenCodeProvider {
         Ok(())
     }
 
-    pub fn send_prompt_with_id(
-        &self,
-        project_path: impl AsRef<Path>,
-        session_id: &str,
-        prompt: &str,
-        message_id: Option<&str>,
-    ) -> Result<(), OpenCodeError> {
-        self.send_prompt_with_options(project_path, session_id, prompt, message_id, None, None)
-    }
-
-    pub fn send_prompt_with_options(
-        &self,
-        project_path: impl AsRef<Path>,
-        session_id: &str,
-        prompt: &str,
-        message_id: Option<&str>,
-        model: Option<&str>,
-        effort: Option<&str>,
-    ) -> Result<(), OpenCodeError> {
-        if prompt.trim().is_empty() {
-            return Err(OpenCodeError::EmptyPrompt);
-        }
-        let project = self.project(project_path)?;
-        let server = self.server(&project)?;
-        let session = self.session_metadata(&server, &project, session_id)?;
-        select_model(&server, &project, &session, model, effort)?;
-        server.prompt(session_id, prompt, message_id)
-    }
-
-    pub fn enqueue_prompt(
-        &self,
-        project_path: impl AsRef<Path>,
-        session_id: &str,
-        message_id: &str,
-        prompt: &str,
-    ) -> Result<(), OpenCodeError> {
-        if prompt.trim().is_empty() {
-            return Err(OpenCodeError::EmptyPrompt);
-        }
-        let project = self.project(project_path)?;
-        let server = self.server(&project)?;
-        self.session_metadata(&server, &project, session_id)?;
-        let (text, images) = crate::application::provider_prompt(prompt);
-        let mut body = json!({ "id": message_id, "text": text, "delivery": "queue" });
-        if !images.is_empty() {
-            body["files"] = json!(images
-                .iter()
-                .map(|a| json!({"uri": a.content,"name":a.path}))
-                .collect::<Vec<_>>());
-        }
-        server.request_json(
-            Method::POST,
-            &format!("/api/session/{session_id}/prompt"),
-            &[],
-            Some(body),
-        )?;
-        Ok(())
-    }
-
     pub fn inbox(
         &self,
         project_path: impl AsRef<Path>,
@@ -679,27 +623,6 @@ fn model_id(model: &Value) -> Option<String> {
         model.get("providerID")?.as_str()?,
         model.get("id")?.as_str()?
     ))
-}
-
-impl OpenCodeServer {
-    fn prompt(
-        &self,
-        session_id: &str,
-        prompt: &str,
-        message_id: Option<&str>,
-    ) -> Result<(), OpenCodeError> {
-        let path = format!("/api/session/{session_id}/prompt");
-        let (prompt, images) = crate::application::provider_prompt(prompt);
-        let mut body = json!({"text":prompt,"id":message_id});
-        if !images.is_empty() {
-            body["files"] = json!(images
-                .iter()
-                .map(|a| json!({"uri":a.content,"name":a.path}))
-                .collect::<Vec<_>>());
-        }
-        self.request_json(Method::POST, &path, &[], Some(body))?;
-        Ok(())
-    }
 }
 
 fn directory_matches(directory: &str, project_path: &Path) -> bool {

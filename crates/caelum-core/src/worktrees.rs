@@ -1,5 +1,7 @@
 mod branches;
 mod lifecycle;
+#[cfg(test)]
+mod removal_tests;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -373,16 +375,15 @@ impl WorktreePaths {
         Ok(entry)
     }
 
-    fn pull_request_states(
+    fn repo_pull_request_states(
         &self,
         project: &Path,
-        branch: &str,
     ) -> Result<Vec<crate::github::WorktreePullRequest>, crate::github::GitHubError> {
         #[cfg(test)]
         if let Some(github) = &self.github {
-            return crate::github::pull_request_states_with_executable(github, project, branch);
+            return crate::github::repo_pull_request_states_with_executable(github, project);
         }
-        crate::github::pull_request_states(project, branch)
+        crate::github::repo_pull_request_states(project)
     }
 
     fn verify_merged_pull_request(
@@ -391,7 +392,7 @@ impl WorktreePaths {
         number: u64,
         branch: &str,
         head_oid: &str,
-    ) -> Result<(), crate::github::GitHubError> {
+    ) -> Result<crate::github::MergedPullRequestCheck, crate::github::GitHubError> {
         #[cfg(test)]
         if let Some(github) = &self.github {
             return crate::github::verify_merged_pull_request_with_executable(
@@ -1621,10 +1622,20 @@ mod tests {
             )
             .unwrap();
         assert!(report.automatic);
-        assert_eq!(report.removed, vec![target("merged/ok").path.clone()]);
-        assert_eq!(report.skipped.len(), branches.len() - 1);
+        assert_eq!(
+            report.removed,
+            vec![
+                target("merged/ignored").path.clone(),
+                target("merged/ok").path.clone(),
+            ]
+        );
+        assert_eq!(report.skipped.len(), branches.len() - 2);
         assert!(!path("merged/ok").exists());
-        for branch in branches.iter().filter(|branch| **branch != "merged/ok") {
+        assert!(!path("merged/ignored").exists());
+        for branch in branches
+            .iter()
+            .filter(|branch| **branch != "merged/ok" && **branch != "merged/ignored")
+        {
             assert!(path(branch).is_dir(), "{branch}");
             assert!(report
                 .skipped
@@ -1642,7 +1653,6 @@ mod tests {
         assert!(reason("merged/head").contains("HEAD"));
         assert!(reason("merged/dirty").contains("changes"));
         assert!(reason("merged/untracked").contains("changes"));
-        assert!(reason("merged/ignored").contains("ignored"));
         assert!(reason("merged/running").contains("running"));
         assert!(reason("merged/closed").contains("freshly merged"));
         assert!(reason("merged/fork").contains("freshly merged"));

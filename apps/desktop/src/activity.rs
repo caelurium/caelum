@@ -9,17 +9,18 @@ use caelum_core::application::{
     presentation::{Outcome, Tool, now},
 };
 use rune::{El, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs, syntax};
+use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 
 pub fn session_activity(
     s: &Workspace,
     index: usize,
 ) -> Option<caelum_core::application::presentation::Activity> {
-    let app = &live(s).app;
+    let l = live(s);
+    let app = &l.app;
     let session = &app.sessions[index];
     let input = app.needs_input(session);
     let activity = caelum_core::application::presentation::activity(session, input);
-    let running = caelum_core::application::subagents::running(&session.conversation.entries);
+    let running = l.caches.rows.borrow_mut().running_subagents(index, session);
     use caelum_core::application::presentation::{Activity, ActivityKind};
     if running > 0
         && !session.submitting()
@@ -551,7 +552,7 @@ fn tool_output(
     let language = (!error && tool.name == "Read" && tool.paths.len() == 1)
         .then(|| std::path::Path::new(&tool.paths[0]).extension()?.to_str())
         .flatten();
-    let spans = syntax::SyntaxTheme::from_kit(k).spans(&syntax::highlight(language, displayed), 0);
+    let spans = crate::live::rows_cache::highlight(k, language, displayed);
     let entry_id = entry.id.clone();
     let copy_key = format!("{key}-copy");
     let feedback_key = copy_key.clone();

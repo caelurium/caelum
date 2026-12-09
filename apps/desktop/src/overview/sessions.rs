@@ -91,13 +91,22 @@ pub(super) fn ordered_sessions(l: &Live) -> Vec<FeedSession> {
 pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
     let l = live(s);
     let filter = l.overview.bucket_filter;
-    let all: Vec<_> = l
+    let (mut waiting, mut running, mut settled) = (Vec::new(), Vec::new(), Vec::new());
+    for id in l
         .app
         .dashboard_sessions(&l.overview.search.text, l.overview.archived)
-        .into_iter()
-        .filter(|id| filter.is_none_or(|only| l.app.session_bucket(id) == only))
-        .collect();
-    if all.is_empty() {
+    {
+        let bucket = l.app.session_bucket(&id);
+        if filter.is_some_and(|only| only != bucket) {
+            continue;
+        }
+        match bucket {
+            SessionBucket::Waiting => waiting.push(id),
+            SessionBucket::Running => running.push(id),
+            SessionBucket::Settled => settled.push(id),
+        }
+    }
+    if waiting.is_empty() && running.is_empty() && settled.is_empty() {
         let (title, detail) = if let Some(bucket) = filter {
             match bucket {
                 SessionBucket::Running => (
@@ -135,14 +144,6 @@ pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
             )
         };
         return ui::empty(title, detail, k);
-    }
-    let (mut waiting, mut running, mut settled) = (Vec::new(), Vec::new(), Vec::new());
-    for id in all {
-        match l.app.session_bucket(&id) {
-            SessionBucket::Waiting => waiting.push(id),
-            SessionBucket::Running => running.push(id),
-            SessionBucket::Settled => settled.push(id),
-        }
     }
     sort_waiting(l, &mut waiting);
     let mut flat = Vec::new();
@@ -316,7 +317,7 @@ fn local_excerpt(s: &Workspace, index: usize, k: &Kit) -> Option<(String, Color)
             k.c.warning.fg,
         ));
     }
-    if session.queue_paused && !session.queue.is_empty() {
+    if session.queue_paused() && !session.queue.is_empty() {
         return Some((
             format!("{} queued (paused)", session.queue.len()),
             k.c.warning.fg,
@@ -479,8 +480,14 @@ fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> 
         || format!("Deny: {detail}"),
         |reason| format!("Cannot deny: {reason}"),
     );
-    let allow = prompt.clone();
-    let deny = prompt;
+    let answer = move |prompt: ApprovalPrompt, decision| {
+        move |s: &mut Workspace| {
+            let l = live_mut(s);
+            if l.app.respond_to_approval(index, prompt.clone(), decision) {
+                l.overview.hold_approval_position.set(true);
+            }
+        }
+    };
     row()
         .center_y()
         .gap(5.0)
@@ -490,13 +497,7 @@ fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> 
             k.c.success.fg,
             format!("overview-approve-{index}"),
             blocker.is_some(),
-            move |s: &mut Workspace| {
-                live_mut(s).app.respond_to_approval(
-                    index,
-                    allow.clone(),
-                    ApprovalDecision::AllowOnce,
-                );
-            },
+            answer(prompt.clone(), ApprovalDecision::AllowOnce),
             k,
         ))
         .child(action_pill(
@@ -505,11 +506,7 @@ fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> 
             k.c.danger.fg,
             format!("overview-deny-{index}"),
             blocker.is_some(),
-            move |s: &mut Workspace| {
-                live_mut(s)
-                    .app
-                    .respond_to_approval(index, deny.clone(), ApprovalDecision::Deny);
-            },
+            answer(prompt, ApprovalDecision::Deny),
             k,
         ))
 }

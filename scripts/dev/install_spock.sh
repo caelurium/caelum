@@ -10,7 +10,7 @@ arch="$(uname -m)"
 case "${os}:${arch}" in
   Linux:x86_64)
     asset="spock-x86_64-unknown-linux-musl.tar.gz"
-    sha256="39376294f2be3d9941abfba63be57b356c8475687f0330fe99413e66aaba8d2"
+    sha256="39376294f2be3d9941abfba63be657b356c8475687f0330fe99413e66aaba8d2"
     ;;
   Linux:aarch64|Linux:arm64)
     asset="spock-aarch64-unknown-linux-musl.tar.gz"

@@ -19,7 +19,8 @@ mod workspace;
 
 pub(crate) use composer::provider_prompt;
 pub use composer::{
-    split_context, Attachment, AttachmentKind, Completion, CompletionKind, QueuedPrompt,
+    skill_mentions, split_context, Attachment, AttachmentKind, Completion, CompletionKind,
+    QueuedPrompt,
 };
 pub use conversation::{
     ContextBreakdown, ContextCategory, ContextCategoryShare, ContextItem, ContextLevel,
@@ -54,6 +55,7 @@ pub use workspace::Home;
 pub use workspace::HomeDraft;
 pub use workspace::PendingWorktreeSetup;
 pub use workspace::ProjectMove;
+pub use workspace::QueueState;
 pub use workspace::Session;
 pub use workspace::VmDestination;
 pub use workspace::VmHandoff;

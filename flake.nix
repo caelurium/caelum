@@ -28,7 +28,7 @@
             };
             x86_64-linux = {
               url = "https://github.com/leostera/spock/releases/download/v0.13.0/spock-x86_64-unknown-linux-musl.tar.gz";
-              sha256 = "39376294f2be3d9941abfba63be57b356c8475687f0330fe99413e66aaba8d2";
+              sha256 = "39376294f2be3d9941abfba63be657b356c8475687f0330fe99413e66aaba8d2";
             };
             aarch64-linux = {
               url = "https://github.com/leostera/spock/releases/download/v0.13.0/spock-aarch64-unknown-linux-musl.tar.gz";

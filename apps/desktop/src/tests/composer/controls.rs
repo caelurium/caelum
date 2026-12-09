@@ -260,8 +260,8 @@ fn composer_submission_matches_enter_and_stop_keeps_the_next_draft() {
                         commands
                             .iter()
                             .find_map(|(_, command)| match command {
-                                Command::Enqueue(_, _, text) if working => Some(text.clone()),
-                                Command::Send(_, text, _) if !working => Some(text.clone()),
+                                Command::Enqueue(_, _, text, ..) if working => Some(text.clone()),
+                                Command::Send(_, text, ..) if !working => Some(text.clone()),
                                 _ => None,
                             })
                             .expect("the primary action must submit rather than cancel")
@@ -280,7 +280,7 @@ fn composer_submission_matches_enter_and_stop_keeps_the_next_draft() {
                         click(&mut rt, "stop");
                         let l = rt.state.live.as_mut().unwrap();
                         assert_eq!(l.drafts[0].text, "Keep this newer draft");
-                        assert!(l.app.sessions[0].queue_paused);
+                        assert!(l.app.sessions[0].queue_paused());
                         assert!(
                             l.app
                                 .commands()
@@ -378,7 +378,7 @@ fn composer_inbox_errors_stay_visible_when_collapsed_and_retry_the_same_message(
         .commands()
         .into_iter()
         .find_map(|(request, command)| match command {
-            Command::Enqueue(_, id, _) => Some((request, id)),
+            Command::Enqueue(_, id, ..) => Some((request, id)),
             _ => None,
         })
         .unwrap();
@@ -411,7 +411,7 @@ fn composer_inbox_errors_stay_visible_when_collapsed_and_retry_the_same_message(
         .into_iter()
         .find(|(_, c)| matches!(c, Command::Enqueue(..)))
         .unwrap();
-    assert!(matches!(command, Command::Enqueue(_, current, _) if current == id));
+    assert!(matches!(command, Command::Enqueue(_, current, ..) if current == id));
     assert!(!element(&rt, &format!("remove-queued-{id}")).focusable);
     rt.update(|s, _| {
         s.live
