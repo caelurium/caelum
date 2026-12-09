@@ -619,7 +619,11 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .project_config(&form.project)
             .filter(|c| !c.worktree.setup.is_empty())
         {
-            let trusted = l.app.is_worktree_setup_trusted(&form.project);
+            let (policy, ink) = if l.app.is_worktree_setup_trusted(&form.project) {
+                ("Trusted · auto-runs", k.c.success.fg)
+            } else {
+                ("Prompts before running", k.c.text_muted)
+            };
             let mut setup = ui::card(k).gap(4.0).padding(10.0).child(
                 row()
                     .w_full()
@@ -630,19 +634,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                             .font(k.ty.small_medium)
                             .color(k.c.text_base),
                     )
-                    .child(
-                        text(if trusted {
-                            "Trusted · auto-runs"
-                        } else {
-                            "Prompts before running"
-                        })
-                        .font(k.ty.small)
-                        .color(if trusted {
-                            k.c.success.fg
-                        } else {
-                            k.c.text_muted
-                        }),
-                    ),
+                    .child(text(policy).font(k.ty.small).color(ink)),
             );
             for cmd in &cfg.worktree.setup {
                 setup = setup.child(
@@ -725,14 +717,11 @@ pub(crate) fn setup_banner(s: &Workspace, k: &Kit, project: &str) -> Option<El> 
     let worktree_dismiss = pending.worktree.clone();
     let commands = pending.commands.join(" && ");
     Some(
-        col()
+        ui::card(k)
             .key("worktree-setup-banner")
-            .w_full()
             .gap(6.0)
             .padding(10.0)
             .radius(8.0)
-            .fill(k.c.layer_01)
-            .border(1.0, k.c.border_base)
             .child(
                 row()
                     .w_full()
