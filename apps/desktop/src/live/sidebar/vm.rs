@@ -44,6 +44,8 @@ pub(super) fn view(s: &Workspace, k: &Kit, link: &VmLink, position: usize, count
         > 1;
     let card = Card {
         badge: multi_project.then(|| l.feed.badges.view(app, &c.source.project, k)),
+        glyph: crate::models::brand_glyph(provider)
+            .map(|g| icon(g, 12.0).color(k.c.icon_muted).a11y_hidden()),
         project: if multi_project { project } else { "" },
         title,
         provider,

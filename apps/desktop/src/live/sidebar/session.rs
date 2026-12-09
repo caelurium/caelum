@@ -192,6 +192,8 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
         > 1;
     let item = super::row::Card {
         badge: multi_project.then(|| l.feed.badges.view(app, &session.scope.project, k)),
+        glyph: crate::models::brand_glyph(provider)
+            .map(|g| icon(g, 12.0).color(k.c.icon_muted).a11y_hidden()),
         project: if multi_project { project } else { "" },
         title: &session.title,
         provider,
@@ -220,6 +222,8 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
 fn pull_request_button(pr: &GitHubPullRequest, project: &str, k: &Kit) -> El {
     let (kind, ink) = if pr.is_draft {
         ("draft pull request", k.c.text_muted)
+    } else if pr.review_decision.as_deref() == Some("CHANGES_REQUESTED") {
+        ("pull request", k.c.warning.fg)
     } else {
         ("pull request", k.c.success.fg)
     };
@@ -231,10 +235,10 @@ fn pull_request_button(pr: &GitHubPullRequest, project: &str, k: &Kit) -> El {
         row()
             .h(20.0)
             .px(4.0)
-            .gap(4.0)
+            .gap(3.0)
             .center_y()
             .radius(4.0)
-            .child(icon(&ui::PULL_REQUEST, 16.0).color(ink))
+            .child(icon(&ui::PULL_REQUEST, 12.0).color(ink))
             .child(text(number).font(k.ty.small_medium).color(ink)),
     )
     .role("button")

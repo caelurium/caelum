@@ -74,7 +74,15 @@ fn summary(s: &Workspace, k: &Kit, index: usize, position: usize, row_id: &str) 
     let summary = presentation::turn_summary(entries, position)?;
     let root = format!("turn-summary-{index}-{row_id}");
     let checks = check_row(&summary, k);
-    let mut strip = col().w_full().gap(4.0).key(root);
+    let mut strip = col()
+        .w_full()
+        .gap(4.0)
+        .px(10.0)
+        .py(6.0)
+        .radius(8.0)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_weak)
+        .key(root);
 
     if summary.files.len() >= 3 {
         let toggle = format!("turn-summary-toggle-{index}-{row_id}");
@@ -85,11 +93,11 @@ fn summary(s: &Workspace, k: &Kit, index: usize, position: usize, row_id: &str) 
             .gap(7.0)
             .child(icon(&ui::EDIT, 14.0).color(k.c.icon_muted).a11y_hidden())
             .child(
-                text(format!("{} files", summary.files.len()))
+                text(format!("Edited {} files", summary.files.len()))
                     .font(k.ty.small_medium)
                     .color(k.c.text_base),
             )
-            .children(counts(&summary).map(|counts| ui::caption(counts, k)))
+            .children(counts(&summary).map(|(a, d)| diff_counts(a, d, k)))
             .children(checks)
             .child(rune::el().grow(1.0))
             .child(ui::disclosure(open, k));
@@ -164,7 +172,7 @@ fn file_row(
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .children(counts_file(file).map(|counts| ui::caption(counts, k)))
+        .children(file.counts().map(|(a, d)| diff_counts(a, d, k)))
         .children(patch.then(|| ui::disclosure(open, k)));
     line = line.pl(20.0).key(key.clone()).role("group");
     if !patch {
@@ -314,19 +322,30 @@ fn check_row(summary: &TurnSummary, k: &Kit) -> Option<El> {
     )
 }
 
-fn counts(summary: &TurnSummary) -> Option<String> {
+fn diff_counts(additions: u64, deletions: u64, k: &Kit) -> El {
+    row()
+        .center_y()
+        .gap(5.0)
+        .child(
+            text(format!("+{additions}"))
+                .font(k.ty.small_medium)
+                .color(k.c.success.fg),
+        )
+        .child(
+            text(format!("-{deletions}"))
+                .font(k.ty.small_medium)
+                .color(k.c.danger.fg),
+        )
+}
+
+fn counts(summary: &TurnSummary) -> Option<(u64, u64)> {
     let additions = summary.files.iter().filter_map(|file| file.additions);
     let deletions = summary.files.iter().filter_map(|file| file.deletions);
     let additions: u64 = additions.sum();
     let deletions: u64 = deletions.sum();
     (summary.files.iter().any(|file| file.additions.is_some())
         || summary.files.iter().any(|file| file.deletions.is_some()))
-    .then(|| format!("+{additions} −{deletions}"))
-}
-
-fn counts_file(file: &TurnFile) -> Option<String> {
-    file.counts()
-        .map(|(additions, deletions)| format!("+{additions} −{deletions}"))
+    .then_some((additions, deletions))
 }
 
 fn plural(count: usize) -> &'static str {

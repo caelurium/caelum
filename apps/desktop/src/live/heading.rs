@@ -93,6 +93,8 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or_else(|| session.title.trim());
+    let provider_glyph = crate::models::brand_glyph(ui::provider_name(session.scope.provider))
+        .map(|g| icon(g, 13.0).color(k.c.icon_muted).a11y_hidden());
     let title_body = row()
         .center_y()
         .min_w(0.0)
@@ -101,6 +103,7 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
         .px(5.0)
         .py(3.0)
         .radius(5.0)
+        .children(provider_glyph)
         .child(
             text(project)
                 .font(k.ty.ui)

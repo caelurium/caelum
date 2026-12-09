@@ -13,6 +13,7 @@ pub(super) fn key(session: &FeedSession) -> String {
 
 pub(super) struct Card<'a> {
     pub badge: Option<El>,
+    pub glyph: Option<El>,
     pub project: &'a str,
     pub title: &'a str,
     pub provider: &'a str,
@@ -50,6 +51,7 @@ impl Card<'_> {
                         .gap(6.)
                         .center_y()
                         .children(self.mark)
+                        .children(self.glyph)
                         .child(
                             text(title)
                                 .font(k.ty.ui_medium)

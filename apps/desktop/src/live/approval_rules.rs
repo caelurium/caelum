@@ -161,3 +161,118 @@ pub(crate) fn actions(l: &Live, prompt: &ApprovalPrompt, k: &Kit) -> El {
                 ),
         )
 }
+
+pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
+    let l = live(s);
+    if l.base_obscured() || l.panels.screen == Screen::Overview {
+        return;
+    }
+    let Some((index, prompt)) = l.app.sessions.iter().enumerate().find_map(|(i, session)| {
+        let on_screen = l.panels.screen == Screen::Conversation && l.app.selected == Some(i);
+        if on_screen || session.archived() || session.forgotten() {
+            return None;
+        }
+        l.app.pending_approval_for(i).map(|p| (i, p.clone()))
+    }) else {
+        return;
+    };
+    let session = &l.app.sessions[index];
+    let project = crate::checkouts::project_name(&l.app, l.app.group_path(&session.scope.project));
+    let provider = ui::provider_name(session.scope.provider);
+    let detail = if prompt.description.trim().is_empty() {
+        prompt.summary.trim()
+    } else {
+        prompt.description.trim()
+    };
+    let allow = prompt.clone();
+    let deny = prompt.clone();
+    let card = col()
+        .key("floating-approval-overlay")
+        .role("alertdialog")
+        .label("Approval needed")
+        .pin(None, Some(52.0), Some(16.0), None)
+        .w(324.0)
+        .padding(14.0)
+        .gap(10.0)
+        .radius(12.0)
+        .fill(k.alpha(k.c.layer_02, 0.96))
+        .border(1.0, k.c.border_strong)
+        .shadow(
+            8.0,
+            28.0,
+            k.alpha(rune::Color::BLACK, if k.dark { 0.45 } else { 0.14 }),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(8.0)
+                .child(
+                    rune::text("APPROVAL NEEDED")
+                        .font(rune::TextStyle::new(10.5, 650.0))
+                        .color(k.c.warning.fg),
+                )
+                .child(ui::caption(project, k).truncate().max_w(140.0)),
+        )
+        .child(
+            rune::text(format!("{provider} · {}", prompt.summary))
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base)
+                .wrap(),
+        )
+        .children((!detail.is_empty()).then(|| {
+            rune::text(detail)
+                .font(rune::TextStyle {
+                    size: 11.5,
+                    line_height: 17.0,
+                    ..k.ty.mono
+                })
+                .color(k.c.text_muted)
+                .truncate()
+                .w_full()
+                .px(8.0)
+                .py(6.0)
+                .radius(6.0)
+                .fill(k.c.bg_base)
+                .border(1.0, k.c.border_weak)
+        }))
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(6.0)
+                .child(
+                    Button::new("Deny")
+                        .variant(ButtonVariant::GhostMuted)
+                        .on_press(move |s: &mut Workspace| {
+                            live_mut(s).app.respond_to_approval(
+                                index,
+                                deny.clone(),
+                                ApprovalDecision::Deny,
+                            );
+                        })
+                        .build(k)
+                        .h(28.0)
+                        .px(12.0)
+                        .key("floating-approval-deny"),
+                )
+                .child(
+                    Button::new("Approve")
+                        .variant(ButtonVariant::Contrast)
+                        .on_press(move |s: &mut Workspace| {
+                            live_mut(s).app.respond_to_approval(
+                                index,
+                                allow.clone(),
+                                ApprovalDecision::AllowOnce,
+                            );
+                        })
+                        .build(k)
+                        .h(28.0)
+                        .px(12.0)
+                        .key("floating-approval-approve"),
+                ),
+        )
+        .on_press(|_: &mut Workspace| {});
+    layers.push(card);
+}
