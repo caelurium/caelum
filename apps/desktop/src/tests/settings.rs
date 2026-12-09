@@ -187,6 +187,17 @@ fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() 
 }
 
 #[test]
+fn out_of_range_saved_contrast_uses_the_nearest_supported_value() {
+    for (saved, limit) in [(i8::MIN, -2), (i8::MAX, 2)] {
+        let kit = crate::theme::kit(true);
+        assert_eq!(
+            crate::theme::with_contrast(kit.clone(), saved).c.border_base,
+            crate::theme::with_contrast(kit, limit).c.border_base
+        );
+    }
+}
+
+#[test]
 fn settings_pages_keep_controls_visible_and_reset_scrolling_on_navigation() {
     for size in [(704.0, 620.0), (800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("vercel-settings", size);
