@@ -12,6 +12,9 @@ use rune_kit::{ButtonVariant, Kit, glyphs};
 use crate::ui::Button;
 use crate::{Workspace, quiet_button, theme, ui};
 
+mod work_fold;
+use work_fold::{Row as FoldedRow, dismissible_notice};
+
 use super::{live, live_mut, open_project};
 
 pub fn transcript(s: &Workspace, k: &Kit, reduced: bool, padding: f32, layers: &mut Vec<El>) -> El {
@@ -76,17 +79,20 @@ pub fn transcript_for(
     (clearance.round() as u32).hash(&mut version);
     let session = &live.app.sessions[index];
     let entries = &session.conversation.entries;
-    let visible: Rc<Vec<_>> = Rc::new(
-        crate::subagents::transcript_rows(entries)
-            .filter(|row| {
-                caelum_core::application::presentation::entry_visible_in_mode(
-                    &entries[row.start],
-                    peaceful,
-                )
-            })
+    let raw_visible: Vec<_> = crate::subagents::transcript_rows(entries)
+        .filter(|row| {
+            caelum_core::application::presentation::entry_visible_in_mode(
+                &entries[row.start],
+                peaceful,
+            )
+        })
+        .collect();
+    let visible: Rc<Vec<FoldedRow>> = Rc::new(
+        work_fold::fold(entries, raw_visible, &live.expanded, session, index)
+            .into_iter()
             .inspect(|row| {
                 session
-                    .transcript_id(&entries[row.start])
+                    .transcript_id(&entries[row.start()])
                     .hash(&mut version);
                 row.len().hash(&mut version);
             })
@@ -135,7 +141,7 @@ pub fn transcript_for(
                     match session
                         .conversation
                         .entries
-                        .get(keys.get(row - 1).map_or(usize::MAX, |r| r.start))
+                        .get(keys.get(row - 1).map_or(usize::MAX, FoldedRow::start))
                     {
                         Some(entry) => {
                             format!("{prefix}-entry-{index}-{}", session.transcript_id(entry))
@@ -145,6 +151,23 @@ pub fn transcript_for(
                     }
                 },
                 move |s: &Workspace, row| {
+                    if let Some(FoldedRow::FoldedWork {
+                        key,
+                        steps,
+                        duration_ms,
+                        ..
+                    }) = row.checked_sub(1).and_then(|i| rows.get(i))
+                    {
+                        return work_fold::folded_row(
+                            index,
+                            key.clone(),
+                            *steps,
+                            *duration_ms,
+                            padding,
+                            prefix,
+                            &kit,
+                        );
+                    }
                     timeline_row(
                         s,
                         &kit,
@@ -152,8 +175,10 @@ pub fn transcript_for(
                         padding,
                         prefix,
                         index,
-                        (row != 0)
-                            .then(|| rows.get(row - 1).cloned().unwrap_or(usize::MAX..usize::MAX)),
+                        (row != 0).then(|| match rows.get(row - 1) {
+                            Some(FoldedRow::Entry(range)) => range.clone(),
+                            _ => usize::MAX..usize::MAX,
+                        }),
                     )
                 },
             )
@@ -163,7 +188,7 @@ pub fn transcript_for(
                     .filter_map(|row| {
                         row.checked_sub(1)
                             .and_then(|i| visible.get(i))
-                            .map(|r| r.start)
+                            .map(FoldedRow::start)
                     })
                     .collect();
                 let l = s.live.as_mut().unwrap();
@@ -760,51 +785,4 @@ fn transcript_clearance(l: &super::Live) -> f32 {
     } else {
         crate::composer::clearance()
     }
-}
-
-fn dismissible_notice(
-    title: &str,
-    detail: &str,
-    action: Option<El>,
-    dismiss_label: &str,
-    dismiss_key: impl Into<String>,
-    on_dismiss: impl Fn(&mut Workspace) + 'static,
-    k: &Kit,
-) -> El {
-    row()
-        .w_full()
-        .center_y()
-        .gap(12.0)
-        .px(14.0)
-        .py(10.0)
-        .radius(8.0)
-        .fill(k.c.layer_01)
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(
-                    row()
-                        .center_y()
-                        .gap(7.0)
-                        .child(rune::el().size(6.0, 6.0).radius(3.0).fill(k.c.danger.fg))
-                        .child(
-                            text(title)
-                                .font(k.ty.ui_medium)
-                                .color(k.c.text_base)
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .wrap(),
-                        ),
-                )
-                .child(ui::caption(detail, k).selectable(true).wrap()),
-        )
-        .children(action)
-        .child(
-            quiet_button(&glyphs::CLOSE, dismiss_label)
-                .on_press(on_dismiss)
-                .build(k)
-                .key(dismiss_key),
-        )
 }
