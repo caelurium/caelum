@@ -265,6 +265,53 @@ fn palette_shows_general_instead_of_the_scratch_directory() {
 }
 
 #[test]
+fn command_palette_centers_its_empty_state_in_the_results_area() {
+    let mut rt = live_runtime();
+    rt.update(|s, _| crate::palette::open(s));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "palette-search", "no such command or session");
+    let empty = element(&rt, "palette-empty");
+    let scroll = element(&rt, "palette-scroll");
+    let empty_center = empty.rect[1] + empty.rect[3] / 2.0;
+    let scroll_center = scroll.rect[1] + scroll.rect[3] / 2.0;
+    assert!(
+        (empty_center - scroll_center).abs() < 8.0,
+        "empty state was not centered: empty={empty:?} scroll={scroll:?}"
+    );
+    assert!(empty.visible[3] > 0.0);
+}
+
+#[test]
+fn launcher_keeps_uniform_rows_and_shows_hints_and_empty_state() {
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800.0, 620.0));
+    rt.update(|s, _| crate::panels::open_launcher(s));
+    advance(&mut rt, 0.3);
+    let project = element(
+        &rt,
+        &crate::code_view::source_key("/projects/caelum", "launch"),
+    );
+    let worktree = element(
+        &rt,
+        &crate::code_view::source_key("/projects/caelum-native", "launch"),
+    );
+    for row in [project, worktree] {
+        assert!(
+            (row.rect[3] - 48.0).abs() < 0.5,
+            "launcher rows must share one height: {row:?}"
+        );
+    }
+    assert!(element(&rt, "launcher-hints").visible[2] > 0.0);
+
+    fill(&mut rt, "launch-search", "no such destination");
+    let empty = element(&rt, "launcher-empty");
+    assert!(empty.visible[3] > 0.0);
+    assert!(
+        rt.find(&crate::code_view::source_key("/projects/caelum", "launch"))
+            .is_none()
+    );
+}
+
+#[test]
 fn command_palette_opens_filters_executes_and_closes() {
     use crate::panels::Screen;
     let mut rt = live_runtime();
