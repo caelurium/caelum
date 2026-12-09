@@ -57,11 +57,6 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
     },
     SearchEntry {
         page: Page::Appearance,
-        title: "Translucent sidebar",
-        terms: "appearance transparency blur sidebar",
-    },
-    SearchEntry {
-        page: Page::Appearance,
         title: "Home background",
         terms: "appearance home background gradient",
     },
