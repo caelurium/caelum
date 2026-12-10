@@ -190,10 +190,9 @@ fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() 
 fn out_of_range_saved_contrast_uses_the_nearest_supported_value() {
     for (saved, limit) in [(i8::MIN, -2), (i8::MAX, 2)] {
         let kit = crate::theme::kit(true);
-        assert_eq!(
-            crate::theme::with_contrast(kit.clone(), saved).c.border_base,
-            crate::theme::with_contrast(kit, limit).c.border_base
-        );
+        let restored = crate::theme::with_contrast(kit.clone(), saved);
+        let expected = crate::theme::with_contrast(kit, limit);
+        assert_eq!(restored.c.border_base, expected.c.border_base);
     }
 }
 
