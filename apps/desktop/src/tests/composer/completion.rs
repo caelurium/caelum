@@ -46,7 +46,7 @@ fn skill_completion_inserts_the_id_in_home_and_conversation_without_sending() {
 }
 
 #[test]
-fn template_badge_tab_and_arguments_use_the_editor_that_opened_the_menu() {
+fn template_group_tab_and_arguments_use_the_editor_that_opened_the_menu() {
     use crate::live::{live, live_mut};
     use caelum_core::{
         application::{Command, Event, Reply, Task, TaskReply},
@@ -98,7 +98,7 @@ fn template_badge_tab_and_arguments_use_the_editor_that_opened_the_menu() {
         assert!(
             rt.elements()
                 .iter()
-                .any(|e| e.text.as_deref() == Some("Template") && e.visible[3] > 0.),
+                .any(|e| e.text.as_deref() == Some("<topic>") && e.visible[3] > 0.),
             "{scene}"
         );
         key(&mut rt, Key::Tab, Mods::default());
@@ -178,6 +178,233 @@ fn command_completions_overlay_background_output_without_moving_the_editor() {
             assert!(element(&rt, "live-draft-0").focused);
         }
     }
+}
+
+#[test]
+fn slash_completion_groups_commands_templates_and_custom_with_right_hints() {
+    use crate::live::live_mut;
+    use caelum_core::templates::{Catalog, Target, Template};
+
+    let mut rt = design_runtime("composer-options", (800., 620.));
+    let scope = live_mut(&mut rt.state).app.sessions[0].scope.clone();
+    fill(&mut rt, "live-draft-0", "/");
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        l.app.templates = Catalog::Ready {
+            target: Target::Checkout(scope.project.clone()),
+            items: vec![Template::parse("review".into(), "Review $ARGUMENTS".into()).unwrap()],
+        };
+        l.app.provider_commands.insert(
+            scope.clone(),
+            vec![caelum_protocol::OpenCodeCommandInfo {
+                name: "house-style".into(),
+                description: Some("Apply the project voice".into()),
+            }],
+        );
+    });
+    advance(&mut rt, 0.2);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Commands") && e.visible[3] > 0.)
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("[level]") && e.visible[3] > 0.),
+        "command arguments stay visible on the right"
+    );
+    rt.update(|_, tx| tx.scroll_into_view("completion-section-templates"));
+    advance(&mut rt, 0.2);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Templates") && e.visible[3] > 0.)
+    );
+    rt.update(|_, tx| tx.scroll_into_view("completion-section-custom"));
+    advance(&mut rt, 0.2);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Custom") && e.visible[3] > 0.)
+    );
+    assert!(rt.find("completion-menu").is_some());
+}
+
+#[test]
+fn split_secondary_file_and_pr_choices_use_its_own_checkout() {
+    use crate::live::{live, live_mut};
+    use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
+    use caelum_protocol::{GitHubPullRequest, ProjectSearchMatch, ProjectSearchResults};
+
+    let mut rt = live_runtime_size((1280., 900.));
+    let other = "/other";
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.projects.push(caelum_protocol::ProjectInfo {
+            name: "Other".into(),
+            path: other.into(),
+        });
+        l.app.sessions[1].scope.project = other.into();
+        let checkout = l.app.services.checkouts.entry(other.into()).or_default();
+        checkout.completion_query = "secondary".into();
+        checkout.completions = Some(ProjectSearchResults {
+            matches: vec![ProjectSearchMatch {
+                path: "src/secondary.rs".into(),
+                line: None,
+                column: None,
+                preview: None,
+            }],
+            truncated: false,
+            skipped: 0,
+        });
+        checkout.pull_requests.push(GitHubPullRequest {
+            number: 8,
+            title: "Secondary pull request".into(),
+            url: "https://github.com/example/other/pull/8".into(),
+            is_draft: false,
+            base_ref_name: "main".into(),
+            review_decision: None,
+        });
+        let primary = l
+            .app
+            .services
+            .checkouts
+            .entry("/project".into())
+            .or_default();
+        primary.completion_query = "secondary".into();
+        primary.completions = Some(ProjectSearchResults {
+            matches: vec![ProjectSearchMatch {
+                path: "src/primary.rs".into(),
+                line: None,
+                column: None,
+                preview: None,
+            }],
+            truncated: false,
+            skipped: 0,
+        });
+        primary.pull_requests.push(GitHubPullRequest {
+            number: 2,
+            title: "Primary pull request".into(),
+            url: "https://github.com/example/project/pull/2".into(),
+            is_draft: false,
+            base_ref_name: "main".into(),
+            review_decision: None,
+        });
+        crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical);
+    });
+    advance(&mut rt, 0.3);
+
+    fill(&mut rt, "live-draft-1", "#");
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        element(&rt, "completion-0").label.as_deref(),
+        Some("#8"),
+        "the secondary PR list must not come from the primary checkout"
+    );
+    key(&mut rt, Key::Escape, Mods::default());
+
+    fill(&mut rt, "live-draft-1", "@secondary");
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        element(&rt, "completion-0").label.as_deref(),
+        Some("src/secondary.rs")
+    );
+    click(&mut rt, "completion-0");
+    let request = live_mut(&mut rt.state)
+        .app
+        .commands()
+        .into_iter()
+        .find_map(|(request, command)| {
+            matches!(command, Command::Task(Task::File { project, .. }) if project == other)
+                .then_some(request)
+        })
+        .expect("secondary checkout file read");
+    assert!(live(&rt.state).drafts[0].text.is_empty());
+    rt.update(|s, _| {
+        live_mut(s).apply(Event::Completed(
+            request,
+            Ok(Reply::Task(TaskReply::File(
+                caelum_protocol::ProjectFileContent {
+                    path: "src/secondary.rs".into(),
+                    content: "fn secondary() {}\n".into(),
+                    size_bytes: 20,
+                    truncated: false,
+                },
+            ))),
+        ));
+    });
+    let l = live(&rt.state);
+    assert_eq!(l.drafts[1].text, "@src/secondary.rs ");
+    assert!(l.drafts[0].text.is_empty());
+    assert_eq!(l.app.sessions[1].attachments[0].path, "src/secondary.rs");
+    assert!(l.app.sessions[0].attachments.is_empty());
+}
+
+#[test]
+fn stale_split_secondary_mention_returns_do_not_insert_into_the_previous_editor() {
+    use crate::live::{live, live_mut};
+    use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
+
+    let mut rt = live_runtime_size((1280., 900.));
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app
+            .services
+            .checkouts
+            .entry("/project".into())
+            .or_default()
+            .completion_query = "stale".into();
+        l.app
+            .services
+            .checkouts
+            .entry("/project".into())
+            .or_default()
+            .completions = Some(caelum_protocol::ProjectSearchResults {
+            matches: vec![caelum_protocol::ProjectSearchMatch {
+                path: "src/stale.rs".into(),
+                line: None,
+                column: None,
+                preview: None,
+            }],
+            truncated: false,
+            skipped: 0,
+        });
+        crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical);
+    });
+    advance(&mut rt, 0.3);
+    fill(&mut rt, "live-draft-1", "@stale");
+    advance(&mut rt, 0.2);
+    click(&mut rt, "completion-0");
+    let request = live_mut(&mut rt.state)
+        .app
+        .commands()
+        .into_iter()
+        .find_map(|(request, command)| {
+            matches!(command, Command::Task(Task::File { .. })).then_some(request)
+        })
+        .expect("mention request");
+    rt.update(|s, _| {
+        crate::split::focus_pane(s, crate::split::ActivePane::Primary);
+    });
+    rt.update(|s, _| {
+        live_mut(s).apply(Event::Completed(
+            request,
+            Ok(Reply::Task(TaskReply::File(
+                caelum_protocol::ProjectFileContent {
+                    path: "src/stale.rs".into(),
+                    content: "fn stale() {}\n".into(),
+                    size_bytes: 15,
+                    truncated: false,
+                },
+            ))),
+        ));
+    });
+    advance(&mut rt, 0.2);
+    let l = live(&rt.state);
+    assert_eq!(l.drafts[1].text, "@stale");
+    assert!(l.app.sessions[1].attachments.is_empty());
+    assert!(element(&rt, "live-draft-0").focused);
 }
 
 #[test]

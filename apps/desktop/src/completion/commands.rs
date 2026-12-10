@@ -1,4 +1,5 @@
-use super::{Choice, EditorOwner, command_args};
+use super::menu::{Section, command_args};
+use super::{Choice, EditorOwner};
 use crate::live::Live;
 use caelum_core::{application::commands::COMMANDS, templates::Target};
 
@@ -9,12 +10,18 @@ pub(super) fn choices(l: &Live, owner: &EditorOwner, query: &str) -> Vec<Choice>
     let project = match &target {
         Target::Checkout(p) | Target::Boat(p) => p,
     };
-    let make = |name: &str, detail: &str, args: &str, badge| Choice {
+    let make = |name: &str, detail: &str, args: &str, section: Section| Choice {
         title: format!("/{name}"),
         value: name.into(),
         detail: detail.into(),
-        args: args.into(),
-        badge,
+        section,
+        hint: if !args.is_empty() {
+            args.into()
+        } else if section == Section::Templates {
+            "Insert".into()
+        } else {
+            "Run".into()
+        },
         project: project.clone(),
     };
     let session = owner.index().map(|i| &l.app.sessions[i]);
@@ -24,16 +31,17 @@ pub(super) fn choices(l: &Live, owner: &EditorOwner, query: &str) -> Vec<Choice>
             COMMANDS
                 .iter()
                 .filter(|(_, _, c)| c.available(session.scope.provider))
-                .map(|(n, d, c)| make(n, d, command_args(*c), None)),
+                .map(|(n, d, c)| make(n, d, command_args(*c), Section::Commands)),
         );
     }
-    items.extend(
-        l.app
-            .templates
-            .items(&target)
-            .iter()
-            .map(|t| make(&t.name, &t.description, &t.argument_hint, Some("Template"))),
-    );
+    items.extend(l.app.templates.items(&target).iter().map(|t| {
+        make(
+            &t.name,
+            &t.description,
+            &t.argument_hint,
+            Section::Templates,
+        )
+    }));
     if let Some(s) = session
         && let Some(commands) = l.app.provider_commands.get(&s.scope)
     {
@@ -43,7 +51,7 @@ pub(super) fn choices(l: &Live, owner: &EditorOwner, query: &str) -> Vec<Choice>
                     &c.name,
                     c.description.as_deref().unwrap_or_default(),
                     "",
-                    Some("Custom"),
+                    Section::Custom,
                 ));
             }
         }
@@ -53,6 +61,10 @@ pub(super) fn choices(l: &Live, owner: &EditorOwner, query: &str) -> Vec<Choice>
             .to_lowercase()
             .contains(query)
     });
-    items.sort_by_key(|i| !i.value.eq_ignore_ascii_case(query));
+    items.sort_by(|a, b| {
+        a.section
+            .cmp(&b.section)
+            .then_with(|| (a.value != query).cmp(&(b.value != query)))
+    });
     items
 }

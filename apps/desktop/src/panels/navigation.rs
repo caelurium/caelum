@@ -371,7 +371,7 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>, rule: run
     let page = l.panels.placement(l.window_width.get()) == Some(Placement::Page);
     // Vercel docks routes flush on the shell like Files/Changes. Caelum and the
     // other families keep the raised layer that separates a temporary reader.
-    let vercel = l.app.preferences.theme_family == "vercel";
+    let vercel = l.app.preferences.theme_family_for(k.dark) == "vercel";
     let mut view = col()
         .key("workspace-route")
         .role("region")

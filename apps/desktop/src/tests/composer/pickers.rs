@@ -138,7 +138,7 @@ fn a_new_worktree_opens_in_the_requesting_split_with_the_original_draft_parked()
         });
         advance(&mut rt, 0.2);
         fill(&mut rt, "live-draft-1", "Parked with the old checkout");
-        click(&mut rt, "composer-branch");
+        click(&mut rt, "composer-target");
         click(&mut rt, "checkout-new");
         fill(&mut rt, "worktree-branch", "work/example");
         key(&mut rt, Key::Enter, Mods::default());
@@ -283,7 +283,7 @@ fn branch_popover_omits_prunable_unavailable_and_unopened_worktrees() {
         );
     });
     advance(&mut rt, 0.2);
-    click(&mut rt, "composer-branch");
+    click(&mut rt, "composer-target");
     assert!(rt.find(&format!("branch-checkout-{project}")).is_some());
     assert!(rt.find("branch-switch-feat/live").is_some());
     assert!(rt.find(&format!("branch-checkout-{prunable}")).is_none());
@@ -318,7 +318,7 @@ fn branch_popover_switches_branches_in_current_checkout_and_shows_errors() {
     });
     advance(&mut rt, 0.2);
 
-    click(&mut rt, "composer-branch");
+    click(&mut rt, "composer-target");
     click(&mut rt, "branch-switch-feat/switch-me");
     let req = live_mut(&mut rt.state)
         .app
@@ -342,7 +342,7 @@ fn branch_popover_switches_branches_in_current_checkout_and_shows_errors() {
     advance(&mut rt, 0.2);
     assert!(rt.find("composer-branch-error").is_some());
 
-    click(&mut rt, "composer-branch");
+    click(&mut rt, "composer-target");
     click(&mut rt, "branch-switch-feat/switch-me");
     let req = live_mut(&mut rt.state)
         .app
@@ -373,12 +373,15 @@ fn branch_popover_switches_branches_in_current_checkout_and_shows_errors() {
     });
     advance(&mut rt, 0.2);
     assert!(rt.find("composer-branch-error").is_none());
-    let branch_chip = element(&rt, "composer-branch").path;
-    assert!(
-        rt.elements().iter().any(
-            |e| e.path.starts_with(&branch_chip) && e.text.as_deref() == Some("feat/switch-me")
-        )
+    assert!(rt.find("composer-branch").is_none());
+    click(&mut rt, "composer-target");
+    assert_eq!(
+        element(&rt, "branch-switch-feat/switch-me")
+            .description
+            .as_deref(),
+        Some("Current checkout")
     );
+    key(&mut rt, Key::Escape, Mods::default());
     assert!(live_mut(&mut rt.state).app.commands().iter().any(
         |(_, c)| matches!(c, Command::Task(Task::Worktrees { project: p, .. }) if p == &project)
     ));
