@@ -115,6 +115,39 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
     let url = "https://github.com/caelurium/caelum/pull/95";
     if name == "session-review-feedback" {
         use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
+        // Reuse the loaded review fixture, then re-key it to the PR the sidebar row
+        // actually opens. Opening it from the row must not depend on a network read.
+        scene(state, "review");
+        let l = state.live.as_mut().unwrap();
+        let url = "https://github.com/example/caelum/pull/95";
+        let previous = "https://github.com/caelurium/caelum/pull/95";
+        if let Some(mut review) = l
+            .app
+            .services
+            .reviews
+            .remove(&(project.into(), previous.into()))
+        {
+            let mut details = review.details().cloned().unwrap();
+            details.pull_request.url = url.into();
+            details.pull_request.title = "Refine session navigation".into();
+            review.set_details(details);
+            l.app
+                .services
+                .reviews
+                .insert((project.into(), url.into()), review);
+        }
+        if let Some(checkout) = l.app.services.checkouts.get_mut(project) {
+            checkout.pull_requests.retain(|pr| pr.url != previous);
+        }
+        if let Some(index) = l.app.sessions.iter().position(|session| !session.unbound) {
+            l.app.select(index);
+        }
+        l.sync_editors();
+        l.panels.clear_routes();
+        l.panels.set_overlay(None);
+        l.panels.review = None;
+        l.panels.review_tab = 0;
+        l.panels.screen = crate::panels::Screen::Conversation;
         let branch = "feat/session-navigation";
         l.app.sessions[0].remote_id = Some("fixture".into());
         l.app.sessions[0].details = Some(caelum_protocol::SessionDetails {
@@ -142,7 +175,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
                 caelum_protocol::GitHubPullRequest {
                     number: 95,
                     title: "Refine session navigation".into(),
-                    url: "https://github.com/example/caelum/pull/95".into(),
+                    url: url.into(),
                     is_draft: false,
                     base_ref_name: "main".into(),
                     review_decision: Some("CHANGES_REQUESTED".into()),
