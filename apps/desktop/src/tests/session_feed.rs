@@ -623,3 +623,91 @@ fn merged_worktree_pull_requests_render_only_from_the_exact_lifecycle_record() {
     );
     assert!(badge.visible[2] > 0.0);
 }
+
+#[test]
+fn stale_discovered_pull_request_keeps_cached_lifecycle_in_the_sidebar() {
+    use caelum_core::application::Review;
+    use serde_json::json;
+
+    for (state, prefix) in [("MERGED", "Merged"), ("CLOSED", "Closed")] {
+        for size in [(800.0, 620.0), (1280.0, 1000.0)] {
+            for dark in [false, true] {
+                let app = spec();
+                let mut workspace = crate::evaluation::design();
+                crate::evaluation::scene(&mut workspace, "session-review-feedback");
+                let mut rt = Runtime::new(workspace, app.view, size, Env::new(dark, 1.0));
+                rt.poll = app.poll;
+                rt.on_key = app.on_key;
+                rt.set_font_families(app.families.0, app.families.1);
+                advance(&mut rt, 0.4);
+                let (project, url) = {
+                    let l = crate::live::live(&rt.state);
+                    let session = &l.app.sessions[0];
+                    let pr = l.app.session_pull_request(session).unwrap();
+                    (session.scope.project.clone(), pr.url.clone())
+                };
+                rt.update(|s, _| {
+                    let l = crate::live::live_mut(s);
+                    let details = serde_json::from_value(json!({
+                        "number": 95,
+                        "title": "Refine session navigation",
+                        "url": url,
+                        "isDraft": false,
+                        "body": "",
+                        "state": state,
+                        "author": {"login": "fixture"},
+                        "baseRefName": "main",
+                        "headRefName": "feat/session-navigation",
+                        "headRefOid": "a".repeat(40),
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "CLEAN",
+                        "additions": 1,
+                        "deletions": 1,
+                        "changedFiles": 1,
+                        "reviewDecision": "APPROVED",
+                        "statusCheckRollup": [],
+                    }))
+                    .unwrap();
+                    let mut review = Review::default();
+                    review.set_details(details);
+                    l.app
+                        .services
+                        .reviews
+                        .insert((project.clone(), url.clone()), review);
+                    l.app.services.revision += 1;
+                });
+                advance(&mut rt, 0.25);
+                let button = element(&rt, "session-pull-request-0");
+                assert_eq!(
+                    button.label.as_deref(),
+                    Some(&format!("{prefix} pull request #95: Refine session navigation")[..]),
+                    "stale discovery must not paint {state} as open ({size:?}, dark={dark})"
+                );
+                let number = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| {
+                        !e.exiting
+                            && e.text.as_deref() == Some("#95")
+                            && e.path.contains("session-pull-request-0")
+                    })
+                    .expect("pull request number");
+                let k = crate::theme::kit(dark);
+                let expected = if state == "MERGED" {
+                    crate::theme::merged_pull_request(&k)
+                } else {
+                    k.c.danger.fg
+                };
+                assert_eq!(
+                    number.text_color,
+                    Some(expected),
+                    "lifecycle ink ({state}, {size:?}, dark={dark})"
+                );
+                click(&mut rt, "session-pull-request-0");
+                let l = crate::live::live(&rt.state);
+                assert_eq!(l.panels.screen, crate::panels::Screen::Review);
+                assert_eq!(l.panels.review, Some((project, url)));
+            }
+        }
+    }
+}

@@ -483,3 +483,19 @@ fn settings_search_reaches_each_modes_active_family_control() {
         "family-dark-nord",
     );
 }
+
+#[test]
+fn focused_settings_font_fields_allow_find_and_escape_back_to_the_workspace() {
+    let mut rt = settings_runtime();
+    choose_search(
+        &mut rt,
+        "code font",
+        "Code font in Appearance",
+        "code-font-field",
+    );
+    choose_search(&mut rt, "ui font", "UI font in Appearance", "ui-font-field");
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.4);
+    assert!(rt.find("settings-page").is_none());
+    assert!(rt.find("live-draft-0").is_some());
+}

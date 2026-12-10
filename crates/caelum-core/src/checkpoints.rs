@@ -12,6 +12,10 @@ use uuid::Uuid;
 #[cfg(test)]
 #[path = "checkpoints_tests.rs"]
 mod tests;
+mod turn;
+
+pub(crate) use turn::restore_turn;
+pub use turn::TurnEdit;
 
 pub const MAX_SESSION_CHECKPOINTS: usize = 32;
 const DIFF_LIMIT: usize = 256 * 1024;
@@ -99,20 +103,28 @@ pub fn for_turn<'a>(
     turn_id: Option<&str>,
 ) -> Option<&'a TurnCheckpoint> {
     if let Some(turn_id) = turn_id {
-        if let Some(checkpoint) = checkpoints
+        let mut matches = checkpoints
             .iter()
-            .find(|checkpoint| checkpoint.turn_id.as_deref() == Some(turn_id))
-        {
-            return Some(checkpoint);
+            .filter(|checkpoint| checkpoint.turn_id.as_deref() == Some(turn_id));
+        if let Some(checkpoint) = matches.next() {
+            return matches.next().is_none().then_some(checkpoint);
         }
     }
     if prompt.trim().is_empty() {
         return None;
     }
     let excerpt = excerpt(prompt);
+    // A snapshot that names another turn is authoritative proof this excerpt
+    // belongs to a different prompt; do not guess past it.
+    if checkpoints
+        .iter()
+        .any(|checkpoint| checkpoint.turn_id.is_some() && checkpoint.prompt_excerpt == excerpt)
+    {
+        return None;
+    }
     let mut matches = checkpoints
         .iter()
-        .filter(|checkpoint| checkpoint.prompt_excerpt == excerpt);
+        .filter(|checkpoint| checkpoint.turn_id.is_none() && checkpoint.prompt_excerpt == excerpt);
     let checkpoint = matches.next()?;
     matches.next().is_none().then_some(checkpoint)
 }

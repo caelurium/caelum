@@ -754,7 +754,7 @@ pub(super) fn input_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if query.is_empty() {
-        return false;
+        return ev.key == Key::Escape && crate::on_key(s, ev, tx);
     }
     let entries = matching_entries(s, &query);
     if entries.is_empty() {

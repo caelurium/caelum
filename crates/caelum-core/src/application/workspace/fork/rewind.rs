@@ -75,6 +75,7 @@ impl Workspace {
                         tree_oid,
                         expected_worktree: Some(expected.clone()),
                         paths: None,
+                        edits: None,
                     })
                 } else {
                     None

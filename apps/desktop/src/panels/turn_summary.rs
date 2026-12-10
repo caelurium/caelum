@@ -304,16 +304,29 @@ fn recorded_actions(
     summary: &Rc<TurnSummary>,
 ) -> Vec<El> {
     let mut actions = Vec::new();
-    if let Some(checkpoint) = checkpoint_for_turn(s, index, position, summary) {
-        let files: Vec<_> = summary.files.iter().map(|file| file.path.clone()).collect();
+    if let Some(checkpoint) = checkpoint_for_turn(s, index, position, summary)
+        && summary
+            .files
+            .iter()
+            .all(|file| turn_edit_verifiable(&file.patch))
+    {
         let checkpoint_id = checkpoint.id.clone();
+        let summary = Rc::clone(summary);
         actions.push(inline_action(
             k,
             "Undo",
             &format!("turn-summary-undo-{index}-{row_id}"),
-            "Review and restore files from before this turn",
+            "Review and restore the edits recorded for this turn",
             move |s: &mut Workspace| {
-                crate::commands::open_turn_checkpoint(s, index, &checkpoint_id, files.clone());
+                let edits = summary
+                    .files
+                    .iter()
+                    .map(|file| caelum_core::checkpoints::TurnEdit {
+                        path: file.path.clone(),
+                        patch: file.patch.clone(),
+                    })
+                    .collect();
+                crate::commands::open_turn_checkpoint(s, index, &checkpoint_id, edits);
             },
         ));
     }
@@ -335,6 +348,16 @@ fn recorded_actions(
     actions
 }
 
+fn turn_edit_verifiable(patch: &str) -> bool {
+    !patch.trim().is_empty()
+        && !patch.contains("GIT binary patch")
+        && !patch.contains("Binary files ")
+        && !patch.contains("rename from ")
+        && !patch.contains("rename to ")
+        && !patch.contains("old mode ")
+        && !patch.contains("new mode ")
+}
+
 fn checkpoint_for_turn(
     s: &Workspace,
     index: usize,
@@ -346,6 +369,7 @@ fn checkpoint_for_turn(
     }
     let session = live(s).app.sessions.get(index)?;
     let entries = &session.conversation.entries;
+    let assistant = entries.get(position)?;
     if entries
         .get(position + 1..)?
         .iter()
@@ -353,11 +377,17 @@ fn checkpoint_for_turn(
     {
         return None;
     }
-    let prompt = presentation::turn_prompt(entries, position)?;
-    if prompt.optimistic() {
+    if assistant.id.starts_with("handoff-") || session.previous_scope(assistant).is_some() {
         return None;
     }
-    let turn_id = entries[position].metadata["turnId"].as_str();
+    let prompt = presentation::turn_prompt(entries, position)?;
+    if prompt.optimistic()
+        || prompt.id.starts_with("handoff-")
+        || session.previous_scope(prompt).is_some()
+    {
+        return None;
+    }
+    let turn_id = assistant.metadata["turnId"].as_str();
     let prompt = caelum_core::application::split_context(&prompt.text).0;
     caelum_core::checkpoints::for_turn(&session.checkpoints, prompt, turn_id).cloned()
 }
