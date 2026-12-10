@@ -85,6 +85,10 @@ soft shadow. The edge stays neutral when editing; text and controls stay crisp.
 The transcript viewport ends above the composer. The flat background needs
 no backdrop-blur pass. A compact activity label follows session state between output
 events, and the queue count expands into bounded controls with per-session disclosure.
+Slash commands, templates, custom commands and `@`/`#` choices float above the
+editor in grouped sections with quiet glyphs and right-aligned hints. A single
+compact bar keeps the execution target, context meter, model controls and Send
+together; branch and worktree actions live in the target menu.
 The docked editor grows naturally with its draft, up to a window-aware 420-point
 limit, and shrinks as text is removed. It preserves native selection and undo;
 each session keeps its scroll position. The height budget reserves conversation
@@ -247,7 +251,7 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Native worktree bases](previews/rune-light-worktree-base-small.png) | ![Native merge methods](previews/rune-dark-merge-method-small.png) |
 
-| Compact composer with branch and execution target | Filename tabs and attachment actions |
+| Compact composer with inline context and target | Filename tabs and attachment actions |
 | --- | --- |
 | ![Native narrow composer](previews/rune-dark-composer-options-small.png) | ![Native file tabs](previews/rune-light-files-tabs.png) |
 

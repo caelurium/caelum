@@ -265,6 +265,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("composer-skills", |s| {
         scene(s, "composer-empty");
         let l = crate::live::live_mut(s);
+        l.app.sessions[0].scope.provider = caelum_core::application::Provider::OpenCode;
         let scope = l.app.sessions[0].scope.clone();
         l.app.skills.insert(
             scope,
@@ -276,6 +277,30 @@ pub(crate) const SCENES: &[Scene] = &[
         );
         l.drafts[0].replace_text("Use $rev");
         l.drafts[0].set_caret("Use $rev".len());
+        l.drafts[0].focused = true;
+    }),
+    ("composer-commands", |s| {
+        use caelum_core::templates::{Catalog, Target, Template};
+        scene(s, "composer-empty");
+        let l = crate::live::live_mut(s);
+        let scope = l.app.sessions[0].scope.clone();
+        l.app.templates = Catalog::Ready {
+            target: Target::Checkout(scope.project.clone()),
+            items: vec![Template::parse(
+                "review".into(),
+                "---\ndescription: Review the current change\nargument_hint: <focus>\n---\nReview $ARGUMENTS".into(),
+            )
+            .unwrap()],
+        };
+        l.app.provider_commands.insert(
+            scope,
+            vec![caelum_protocol::OpenCodeCommandInfo {
+                name: "house-style".into(),
+                description: Some("Apply the project voice".into()),
+            }],
+        );
+        l.drafts[0].replace_text("/");
+        l.drafts[0].set_caret(1);
         l.drafts[0].focused = true;
     }),
     ("composer-split", |s| {
