@@ -112,78 +112,12 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
     }
     let l = state.live.as_mut().unwrap();
     let project = "/projects/caelum";
-    let url = "https://github.com/caelurium/caelum/pull/95";
-    if name == "session-review-feedback" {
-        use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
-        // Reuse the loaded review fixture, then re-key it to the PR the sidebar row
-        // actually opens. Opening it from the row must not depend on a network read.
-        scene(state, "review");
-        let l = state.live.as_mut().unwrap();
-        let url = "https://github.com/example/caelum/pull/95";
-        let previous = "https://github.com/caelurium/caelum/pull/95";
-        if let Some(mut review) = l
-            .app
-            .services
-            .reviews
-            .remove(&(project.into(), previous.into()))
-        {
-            let mut details = review.details().cloned().unwrap();
-            details.pull_request.url = url.into();
-            details.pull_request.title = "Refine session navigation".into();
-            review.set_details(details);
-            l.app
-                .services
-                .reviews
-                .insert((project.into(), url.into()), review);
-        }
-        if let Some(checkout) = l.app.services.checkouts.get_mut(project) {
-            checkout.pull_requests.retain(|pr| pr.url != previous);
-        }
-        if let Some(index) = l.app.sessions.iter().position(|session| !session.unbound) {
-            l.app.select(index);
-        }
-        l.sync_editors();
-        l.panels.clear_routes();
-        l.panels.set_overlay(None);
-        l.panels.review = None;
-        l.panels.review_tab = 0;
-        l.panels.screen = crate::panels::Screen::Conversation;
-        let branch = "feat/session-navigation";
-        l.app.sessions[0].remote_id = Some("fixture".into());
-        l.app.sessions[0].details = Some(caelum_protocol::SessionDetails {
-            branch: Some(branch.into()),
-            branches: vec![],
-            branch_is_current: false,
-            changes: None,
-        });
-        l.app.task(Task::Discover {
-            project: project.into(),
-            branch: branch.into(),
-        });
-        let (request, _) = l
-            .app
-            .commands()
-            .into_iter()
-            .find(|(_, c)| {
-                matches!(c,
-            Command::Task(Task::Discover { branch: b, .. }) if b == branch)
-            })
-            .unwrap();
-        l.apply(Event::Completed(
-            request,
-            Ok(Reply::Task(TaskReply::Discovered(Some(
-                caelum_protocol::GitHubPullRequest {
-                    number: 95,
-                    title: "Refine session navigation".into(),
-                    url: url.into(),
-                    is_draft: false,
-                    base_ref_name: "main".into(),
-                    review_decision: Some("CHANGES_REQUESTED".into()),
-                },
-            )))),
-        ));
-        return;
-    }
+    let feedback = name == "session-review-feedback";
+    let url = if feedback {
+        "https://github.com/example/caelum/pull/95"
+    } else {
+        "https://github.com/caelurium/caelum/pull/95"
+    };
     let review = l
         .app
         .services
@@ -285,6 +219,13 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
             _ => {}
         }
     }
+    if feedback {
+        details.pull_request.title = "Refine session navigation".into();
+        details.pull_request.base_ref_name = "main".into();
+        details.pull_request.review_decision = Some("CHANGES_REQUESTED".into());
+        details.head_ref_name = "feat/session-navigation".into();
+        details.merge_state_status = "BLOCKED".into();
+    }
     review.set_details(details);
     seed_review_files(review, files, None);
     for kind in ["Discussion", "Reviews", "Threads"] {
@@ -298,7 +239,30 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
         .unwrap()
         .pull_requests = vec![review.details().unwrap().pull_request.clone()];
     l.app.services.revision += 1;
-    if name == "mentions" {
+    if feedback {
+        use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
+        let details = review.details().unwrap();
+        let pr = details.pull_request.clone();
+        let branch = details.head_ref_name.clone();
+        l.app.sessions[0].details = Some(caelum_protocol::SessionDetails {
+            branch: Some(branch.clone()),
+            branches: vec![],
+            branch_is_current: false,
+            changes: None,
+        });
+        l.app.task(Task::Discover {
+            project: project.into(),
+            branch: branch.clone(),
+        });
+        let request = l.app.commands().into_iter().find_map(|(id, command)| {
+            matches!(command, Command::Task(Task::Discover { branch: value, .. }) if value == branch)
+                .then_some(id)
+        }).unwrap();
+        l.apply(Event::Completed(
+            request,
+            Ok(Reply::Task(TaskReply::Discovered(Some(pr)))),
+        ));
+    } else if name == "mentions" {
         l.sync_editors();
         l.drafts[0].replace_text("Review #9 before sending this draft");
         l.drafts[0].set_caret(9);

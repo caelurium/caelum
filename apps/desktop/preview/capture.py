@@ -233,7 +233,7 @@ EXPECTATIONS = {
     ),
     "session-feed-pr": Expect(
         (("tab", "Overview"), ("tab", "Files changed (12)")),
-        texts=("Refine session navigation",),
+        texts=("Refine session navigation", "Changes requested"),
     ),
     "diagram-inspector": Expect((("region", "Mermaid diagram"), ("img", "Mermaid diagram"))),
     "mermaid": Expect(MERMAID),
