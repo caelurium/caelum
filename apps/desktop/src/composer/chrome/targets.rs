@@ -123,6 +123,9 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
             .enabled(blocker.is_none()),
         );
     }
+    if !matches!(owner, Draft::Boat(..)) && owner.project(l).is_some() {
+        items.extend(branches(s, owner));
+    }
     items
 }
 
