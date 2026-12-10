@@ -223,6 +223,16 @@ pub fn is_overview(s: &Workspace) -> bool {
         .is_some_and(|l| l.panels.screen == Screen::Overview)
 }
 
+pub(crate) fn visible_session_indices(l: &Live) -> HashSet<usize> {
+    sessions::ordered_sessions(l)
+        .into_iter()
+        .filter_map(|id| match id {
+            FeedSession::Local(index) => Some(index),
+            FeedSession::Vm(_) => None,
+        })
+        .collect()
+}
+
 pub fn needs_bookmark(s: &Workspace) -> bool {
     s.live.as_ref().is_some_and(|l| {
         l.panels.screen == Screen::Overview && l.overview.pending_bookmark.get().is_some()

@@ -4,7 +4,7 @@ use crate::{
     panels::Screen,
     ui::{self, Button},
 };
-use caelum_core::application::SessionKey;
+use caelum_core::application::{OverviewActivity, SessionKey};
 use caelum_protocol::{ApprovalDecision, ApprovalPrompt};
 use rune::{El, ScrollSpec, col, row};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
@@ -26,6 +26,9 @@ pub(super) fn trigger(l: &Live, index: usize, k: &Kit) -> Option<El> {
         .build(k)
         .h(24.0)
         .px(7.0)
+        // Toolbar chrome must not glide under the pointer when its label or the
+        // heading reflows: an immediate click has to reach the badge.
+        .instant_changes()
         .key(if l.app.selected == Some(index) {
             TRIGGER.to_owned()
         } else {
@@ -205,13 +208,15 @@ fn visible_inline(l: &Live, index: usize) -> bool {
         )
 }
 
-fn overview_visible(l: &Live) -> bool {
-    l.panels.screen == Screen::Overview
+fn overview_rows(l: &Live) -> Option<std::collections::HashSet<usize>> {
+    let shown = l.panels.screen == Screen::Overview
         || (l.split.is_visible(l.window_width.get())
             && matches!(
                 l.split.visible_secondary(),
                 Some(crate::split::SecondaryPane::Overview)
-            ))
+            ));
+    (shown && l.overview.tab == crate::overview::Tab::Sessions)
+        .then(|| crate::overview::visible_session_indices(l))
 }
 
 fn session_matches(l: &Live, index: usize, prompt: &ApprovalPrompt) -> bool {
@@ -240,12 +245,39 @@ fn owner_index(l: &Live, prompt: &ApprovalPrompt) -> Option<usize> {
     fallback
 }
 
-fn shown_inline(l: &Live, prompt: &ApprovalPrompt) -> bool {
-    match prompt.session_id {
-        Some(_) => owner_index(l, prompt).is_some_and(|index| visible_inline(l, index)),
-        None => (0..l.app.sessions.len())
-            .any(|index| visible_inline(l, index) && session_matches(l, index, prompt)),
+fn prompt_matches_session(l: &Live, index: usize, prompt: &ApprovalPrompt) -> bool {
+    let session = &l.app.sessions[index];
+    !session.archived()
+        && !session.forgotten()
+        && prompt.project_path == session.scope.project
+        && prompt.provider == session.scope.provider.as_str()
+        && match &prompt.session_id {
+            Some(id) => Some(id) == session.remote_id.as_ref(),
+            None => true,
+        }
+}
+
+fn shown_inline(
+    l: &Live,
+    prompt: &ApprovalPrompt,
+    overview_rows: Option<&std::collections::HashSet<usize>>,
+) -> bool {
+    if (0..l.app.sessions.len())
+        .any(|index| visible_inline(l, index) && prompt_matches_session(l, index, prompt))
+    {
+        return true;
     }
+    let Some(rows) = overview_rows else {
+        return false;
+    };
+    rows.iter().any(|&index| {
+        prompt_matches_session(l, index, prompt)
+            && matches!(
+                l.app.overview_activity(&l.app.sessions[index]),
+                Some(OverviewActivity::Approval(_))
+            )
+            && l.app.pending_approval_for(index) == Some(prompt)
+    })
 }
 
 struct Candidate<'a> {
@@ -255,9 +287,12 @@ struct Candidate<'a> {
 }
 
 fn candidates(l: &Live) -> Vec<Candidate<'_>> {
-    if overview_visible(l) {
+    // The overlay renders every frame. Do not walk a large Overview dashboard
+    // unless there is an approval that might actually need a card.
+    if l.app.approvals.is_empty() {
         return Vec::new();
     }
+    let overview_rows = overview_rows(l);
     let mut seen = std::collections::HashSet::new();
     let mut candidates = Vec::new();
     for prompt in &l.app.approvals {
@@ -267,7 +302,7 @@ fn candidates(l: &Live) -> Vec<Candidate<'_>> {
             prompt.session_id.as_deref(),
             prompt.request_id.as_str(),
         );
-        if !seen.insert(identity) || shown_inline(l, prompt) {
+        if !seen.insert(identity) || shown_inline(l, prompt, overview_rows.as_ref()) {
             continue;
         }
         let Some(owner) = owner_index(l, prompt) else {
