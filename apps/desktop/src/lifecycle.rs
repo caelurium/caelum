@@ -72,7 +72,7 @@ pub fn configure(app: App<Workspace>) -> App<Workspace> {
         )
 }
 
-fn chrome() -> Chrome {
+pub(crate) fn chrome() -> Chrome {
     if cfg!(target_os = "macos") {
         Chrome {
             full_size_content: true,

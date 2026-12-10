@@ -363,15 +363,16 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
     let sidebar = if scoped {
         sidebar
     } else {
+        let compact_nav = !ui::rail::visible(l.window_width.get());
         sidebar
-            .child(
+            .children(compact_nav.then(|| {
                 ui::highlighted_tab("Home", l.panels.screen == crate::panels::Screen::Home, k)
                     .w_full()
                     .on_press(crate::home::open)
                     .key("nav-home")
-                    .label("Home"),
-            )
-            .child(overview_nav)
+                    .label("Home")
+            }))
+            .children(compact_nav.then_some(overview_nav))
             .child(projects::view(s, k))
             .child(ui::divider(k))
     };
@@ -515,6 +516,22 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
 pub(super) fn overlays(_s: &Workspace, _k: &Kit, _layers: &mut Vec<El>) {}
 
 pub(crate) fn select(s: &mut Workspace, index: usize) {
+    select_at(s, index, true);
+}
+
+/// Opening a back/forward entry restores that selection without discarding the
+/// forward branch it came from.
+pub(crate) fn select_history(s: &mut Workspace, index: usize) {
+    select_at(s, index, false);
+}
+
+fn select_at(s: &mut Workspace, index: usize, record: bool) {
+    if s.live
+        .as_ref()
+        .is_none_or(|l| index >= l.app.sessions.len())
+    {
+        return;
+    }
     let l = live_mut(s);
     let trace = l.latency.begin("navigate");
     l.latency.track(trace, Some(index), true);
@@ -523,6 +540,9 @@ pub(crate) fn select(s: &mut Workspace, index: usize) {
         .group_path(&l.app.sessions[index].scope.project)
         .to_owned();
     l.app.select(index);
+    if record {
+        l.panels.history.record(index);
+    }
     l.app
         .preferences
         .worktree_expanded
@@ -530,6 +550,7 @@ pub(crate) fn select(s: &mut Workspace, index: usize) {
         .or_insert(false);
     l.panels.screen = crate::panels::Screen::Conversation;
     l.menu = None;
+    l.sync_tabs();
 }
 
 pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {

@@ -1,0 +1,94 @@
+use crate::{Workspace, context, live, panels, peaceful_toggle, quiet_button, split, ui};
+use rune::{Color, Cx, El, row};
+use rune_kit::{Kit, glyphs, shell};
+
+pub(crate) fn view(
+    s: &Workspace,
+    k: &Kit,
+    cx: &Cx<Workspace>,
+    window_width: f32,
+    pane_border: Color,
+) -> Option<El> {
+    let l = s.live.as_ref()?;
+    let screen = l.panels.screen;
+    let page = l.panels.placement(window_width) == Some(panels::Placement::Page);
+    let split = l.split.is_visible(window_width);
+    let can_back = l.panels.history.can_go_back();
+    let can_forward = l.panels.history.can_go_forward();
+    let sidebar_open = s.sidebar.is_open();
+    let leading = row()
+        .center_y()
+        .gap(2.0)
+        .child(
+            quiet_button(
+                &shell::SIDEBAR,
+                if sidebar_open {
+                    "Hide sidebar"
+                } else {
+                    "Show sidebar"
+                },
+            )
+            .expanded(sidebar_open)
+            .on_press(|s: &mut Workspace| s.sidebar.toggle())
+            .build(k)
+            .key("sidebar-toggle"),
+        )
+        .child(
+            quiet_button(&ui::BACK, "Back")
+                .disabled(!can_back)
+                .on_press(panels::history_back)
+                .build(k)
+                .key("rail-back")
+                .opacity(if can_back { 1.0 } else { 0.35 }),
+        )
+        .child(
+            quiet_button(&glyphs::CARET_RIGHT, "Forward")
+                .disabled(!can_forward)
+                .on_press(panels::history_forward)
+                .build(k)
+                .key("rail-forward")
+                .opacity(if can_forward { 1.0 } else { 0.35 }),
+        );
+    let center = if page {
+        panels::route_toolbar(s, k)
+    } else if split {
+        Some(split::toolbar_heading(s, k, cx, window_width, pane_border))
+    } else if matches!(
+        screen,
+        panels::Screen::Conversation | panels::Screen::Remote
+    ) {
+        Some(ui::tabs::strip(
+            s,
+            k,
+            cx.layout_size("workspace-titlebar-tabs")
+                .map(|size| size[0]),
+        ))
+    } else {
+        None
+    };
+    let mut trailing = row().center_y().gap(4.0);
+    if screen == panels::Screen::Conversation
+        && !page
+        && !split
+        && let Some(index) = l.app.selected
+    {
+        trailing = trailing
+            .children(crate::subagents::parent_back_button(s, k, index))
+            .children(live::browse_button(s, k, index))
+            .child(live::session_badges(s, k, index, false));
+    }
+    let bar = shell::WindowTitlebar::from_insets(cx.chrome_insets())
+        .key("workspace-titlebar")
+        .height(ui::TITLEBAR_HEIGHT)
+        .leading(leading)
+        .trailing(
+            trailing
+                .children(peaceful_toggle(s, k))
+                .child(context::workspace_button(s, k)),
+        );
+    let bar = match center {
+        Some(center) => bar.tabs(center),
+        None => bar,
+    };
+    Some(bar.build(k).absolute(0.0, 0.0).w_full())
+}
