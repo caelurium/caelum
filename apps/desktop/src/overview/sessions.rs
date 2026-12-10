@@ -280,7 +280,7 @@ fn local_excerpt(s: &Workspace, index: usize, k: &Kit) -> Option<(String, Color)
                 let detail = l
                     .app
                     .pending_approval_for(index)
-                    .map(approval_detail)
+                    .map(crate::live::approval_detail)
                     .unwrap_or_else(|| summary.to_owned());
                 Some((
                     format!("Approval needed · {}", excerpt(&detail)),
@@ -347,38 +347,6 @@ fn format_turn_preview(l: &Live, preview: &TurnPreview) -> String {
         Some(snippet) => format!("{head} · {snippet}"),
         None => head,
     }
-}
-
-fn approval_detail(prompt: &ApprovalPrompt) -> String {
-    let description = prompt.description.trim();
-    if let Some(command) = description.lines().find_map(|line| {
-        let line = line.trim();
-        line.strip_prefix("Command:")
-            .or_else(|| line.strip_prefix("command:"))
-            .map(str::trim)
-            .filter(|command| !command.is_empty())
-    }) {
-        return command.to_owned();
-    }
-    let summary = prompt.summary.to_ascii_lowercase();
-    let generic = [
-        "requests approval",
-        "needs your permission",
-        "permission required",
-    ]
-    .iter()
-    .any(|phrase| summary.contains(phrase));
-    if generic
-        && let Some(detail) = description.lines().map(str::trim).find(|line| {
-            !line.is_empty()
-                && !line.starts_with("Working directory:")
-                && !line.starts_with("Requested ")
-                && !line.starts_with(['{', '"', '['])
-        })
-    {
-        return detail.to_owned();
-    }
-    prompt.summary.clone()
 }
 
 fn approval_blocker(l: &Live, index: usize, prompt: &ApprovalPrompt) -> Option<&'static str> {
@@ -470,7 +438,7 @@ fn action_pill(
 }
 
 fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> El {
-    let detail = excerpt(&approval_detail(&prompt));
+    let detail = excerpt(&crate::live::approval_detail(&prompt));
     let blocker = approval_blocker(l, index, &prompt);
     let help = blocker.map_or_else(
         || format!("Allow once: {detail}"),
