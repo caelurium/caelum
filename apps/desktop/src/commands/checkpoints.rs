@@ -16,6 +16,8 @@ pub(super) struct Browser {
     scope: Scope,
     selected: Option<String>,
     restore: Option<Restore>,
+    /// Files recorded by the turn that opened this review. Other checkout edits stay.
+    guard: Option<Vec<String>>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -39,12 +41,30 @@ impl Browser {
         }
     }
 
-    fn restore_task(&self, cp: &TurnCheckpoint, working_tree: Option<String>) -> Task {
+    fn restore_task(
+        &self,
+        cp: &TurnCheckpoint,
+        working_tree: Option<String>,
+        paths: Option<Vec<String>>,
+    ) -> Task {
         Task::RestoreCheckpoint {
             project: self.scope.project.clone(),
             tree_oid: cp.tree_oid.clone(),
             expected_worktree: working_tree,
+            paths,
         }
+    }
+
+    fn restore_paths(&self, diff: &CheckpointDiff) -> Vec<String> {
+        diff.paths
+            .iter()
+            .filter(|path| {
+                self.guard
+                    .as_ref()
+                    .is_none_or(|allowed| allowed.iter().any(|file| file == *path))
+            })
+            .cloned()
+            .collect()
     }
 
     fn diff<'a>(&self, l: &'a Live, cp: &TurnCheckpoint) -> Option<&'a CheckpointDiff> {
@@ -66,12 +86,15 @@ impl Browser {
                 .iter()
                 .any(|session| session.scope.project == self.scope.project && session.working())
             || l.app.services.busy(&self.diff_task(cp))
-            || l.app.services.busy(&self.restore_task(cp, None))
+            || l.app.services.busy(&self.restore_task(cp, None, None))
         {
             return None;
         }
-        self.diff(l, cp)
-            .filter(|diff| !diff.paths.is_empty() && !diff.working_tree.is_empty())
+        self.diff(l, cp).filter(|diff| {
+            !diff.paths.is_empty()
+                && !diff.working_tree.is_empty()
+                && !self.restore_paths(diff).is_empty()
+        })
     }
 }
 
@@ -86,9 +109,39 @@ pub(crate) fn open(s: &mut Workspace) {
         scope: session.scope.clone(),
         selected: session.checkpoints.last().map(|cp| cp.id.clone()),
         restore: None,
+        guard: None,
     };
     if let Some(cp) = session.checkpoints.last() {
         l.app.task(browser.diff_task(cp));
+    }
+    l.commands.checkpoints = Some(browser);
+    panels::open_page(l, Screen::Checkpoints);
+}
+
+/// Opens the checkpoint review for one transcript turn, limiting restore to its files.
+pub(crate) fn open_turn(s: &mut Workspace, index: usize, checkpoint_id: &str, files: Vec<String>) {
+    let l = live_mut(s);
+    let (scope, cp) = {
+        let Some(session) = l.app.sessions.get(index) else {
+            return;
+        };
+        if session.forgotten() {
+            return;
+        }
+        let Some(cp) = session.checkpoints.iter().find(|cp| cp.id == checkpoint_id) else {
+            return;
+        };
+        (session.scope.clone(), cp.clone())
+    };
+    let browser = Browser {
+        index,
+        scope,
+        selected: Some(cp.id.clone()),
+        restore: None,
+        guard: Some(files),
+    };
+    if browser.diff(l, &cp).is_none() {
+        l.app.task(browser.diff_task(&cp));
     }
     l.commands.checkpoints = Some(browser);
     panels::open_page(l, Screen::Checkpoints);
@@ -107,11 +160,16 @@ fn select(s: &mut Workspace, index: usize, id: &str) {
     };
     let task = browser.diff_task(cp);
     if l.panels.overlay() != Some(Screen::Checkpoints)
-        || l.app.services.busy(&browser.restore_task(cp, None))
+        || l.app.services.busy(&browser.restore_task(cp, None, None))
     {
         return;
     }
-    l.commands.checkpoints.as_mut().unwrap().selected = Some(id.to_owned());
+    let browser = l.commands.checkpoints.as_mut().unwrap();
+    if browser.selected.as_deref() != Some(id) {
+        browser.guard = None;
+    }
+    browser.selected = Some(id.to_owned());
+    browser.restore = None;
     l.app.task(task);
 }
 
@@ -187,7 +245,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
         return body.child(ui::caption("Select a checkpoint", k));
     };
     let diff_task = browser.diff_task(cp);
-    let restore_task = browser.restore_task(cp, None);
+    let restore_task = browser.restore_task(cp, None, None);
     let restoring = l.app.services.busy(&restore_task);
     let loading = l.app.services.busy(&diff_task);
     let diff = browser.diff(l, cp);
@@ -196,16 +254,22 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
     } else if loading {
         "Computing diff…".into()
     } else if let Some(diff) = diff {
-        match diff.paths.len() {
-            0 => "Working tree matches checkpoint".into(),
-            1 => "1 changed file".into(),
-            n => format!("{n} changed files"),
+        let selected = browser.restore_paths(diff).len();
+        let kept = diff.paths.len().saturating_sub(selected);
+        match (selected, kept) {
+            (0, 0) => "Working tree matches checkpoint".into(),
+            (0, kept) => format!("Turn files match checkpoint · {kept} other changes kept"),
+            (1, 0) => "1 changed file".into(),
+            (n, 0) => format!("{n} changed files"),
+            (1, kept) => format!("1 turn file · {kept} other changes kept"),
+            (n, kept) => format!("{n} turn files · {kept} other changes kept"),
         }
     } else {
         String::new()
     };
     let id = cp.id.clone();
     let checkpoint = cp.clone();
+    let turn = browser.guard.is_some();
     let mut body = body.child(
         row()
             .w_full()
@@ -222,12 +286,20 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                     .key("checkpoint-refresh"),
             )
             .child(
-                Button::new("Restore files…")
-                    .variant(ButtonVariant::Neutral)
-                    .disabled(browser.restorable(l, cp).is_none())
-                    .on_press(move |s: &mut Workspace| prepare_restore(s, &checkpoint))
-                    .build(k)
-                    .key("checkpoint-restore"),
+                Button::new(if turn {
+                    "Undo turn files…"
+                } else {
+                    "Restore files…"
+                })
+                .variant(if turn {
+                    ButtonVariant::Contrast
+                } else {
+                    ButtonVariant::Neutral
+                })
+                .disabled(browser.restorable(l, cp).is_none())
+                .on_press(move |s: &mut Workspace| prepare_restore(s, &checkpoint))
+                .build(k)
+                .key("checkpoint-restore"),
             ),
     );
     if let Some(error) = l
@@ -337,6 +409,10 @@ fn prepare_restore(s: &mut Workspace, cp: &TurnCheckpoint) {
     let Some(diff) = browser.restorable(l, cp) else {
         return;
     };
+    let paths = browser.restore_paths(diff);
+    if paths.is_empty() {
+        return;
+    }
     let Some(route) = l.panels.route_id() else {
         return;
     };
@@ -344,7 +420,7 @@ fn prepare_restore(s: &mut Workspace, cp: &TurnCheckpoint) {
         route,
         checkpoint: cp.clone(),
         working_tree: diff.working_tree.clone(),
-        paths: diff.paths.clone(),
+        paths,
     };
     l.commands.checkpoints.as_mut().unwrap().restore = Some(confirm);
     l.panels.set_overlay(Some(Screen::RestoreCheckpoint));
@@ -423,6 +499,7 @@ pub(crate) fn confirmation(s: &Workspace, k: &Kit) -> El {
                             let task = browser.restore_task(
                                 &confirm.checkpoint,
                                 Some(confirm.working_tree.clone()),
+                                Some(confirm.paths.clone()),
                             );
                             l.panels.set_overlay(None);
                             l.app.task(task);

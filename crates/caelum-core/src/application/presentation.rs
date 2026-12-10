@@ -9,6 +9,7 @@ mod progress;
 #[cfg(test)]
 mod progress_tests;
 mod tool_hint;
+mod turn_context;
 mod turn_summary;
 
 pub use activity::activity;
@@ -19,6 +20,7 @@ pub use excerpt::latest_assistant_message;
 pub use excerpt::latest_message;
 pub use progress::TurnPreview;
 pub(crate) use tool_hint::tool_detail;
+pub use turn_context::{completed_at, relative, steering, turn_prompt, turn_start};
 pub use turn_summary::{turn_summary, TurnCheck, TurnFile, TurnSummary};
 
 #[derive(Clone, Debug)]
@@ -820,5 +822,69 @@ mod tests {
         assert!(!entry_visible_in_mode(&reasoning, true));
         assert!(entry_visible_in_mode(&compaction, true));
         assert!(entry_visible_in_mode(&status, true));
+    }
+
+    #[test]
+    fn completion_time_requires_a_recorded_end_not_a_synthetic_now() {
+        let mut entry = Entry::new("a".into(), EntryKind::Assistant, "Done".into(), true);
+        entry.started_at = Some(1_000);
+        assert_eq!(completed_at(&entry), None);
+        entry.metadata = serde_json::json!({"ended": 12_000});
+        assert_eq!(completed_at(&entry), Some(12_000));
+        entry.metadata = serde_json::json!({"outputEndedAt": 15_000});
+        assert_eq!(completed_at(&entry), Some(15_000));
+        entry.metadata = serde_json::json!({"ended": 0});
+        assert_eq!(completed_at(&entry), None);
+    }
+
+    #[test]
+    fn relative_time_stays_quiet_and_never_reports_a_future_clock() {
+        assert_eq!(relative(10_000, 9_000), "now");
+        assert_eq!(relative(0, 30_000), "now");
+        assert_eq!(relative(0, 120_000), "2m ago");
+        assert_eq!(relative(0, 7_200_000), "2h ago");
+        assert_eq!(relative(0, 172_800_000), "2d ago");
+        assert_eq!(relative(0, 1_209_600_000), "2w ago");
+    }
+
+    #[test]
+    fn steering_requires_matching_recorded_turn_windows() {
+        let mut first = Entry::new("first".into(), EntryKind::Assistant, "Work".into(), true);
+        first.metadata = serde_json::json!({"outputStartedAt": 1_000, "outputEndedAt": 119_000});
+        let mut answer = Entry::new("answer".into(), EntryKind::Assistant, "Done".into(), true);
+        answer.metadata = serde_json::json!({"outputStartedAt": 1_000, "outputEndedAt": 130_000});
+        let mut follow_up = Entry::new("steer".into(), EntryKind::User, "Also lint".into(), true);
+        follow_up.started_at = Some(119_500);
+        let entries = vec![
+            Entry::new("u1".into(), EntryKind::User, "Build".into(), true),
+            first.clone(),
+            follow_up.clone(),
+            answer,
+        ];
+        assert!(steering(&entries, 2));
+        assert_eq!(turn_start(&entries, 3), Some(0));
+
+        // A normal next turn starts after the previous response window closed.
+        follow_up.started_at = Some(140_000);
+        let mut next = Entry::new("next".into(), EntryKind::Assistant, "Next".into(), true);
+        next.metadata = serde_json::json!({"outputStartedAt": 140_000, "outputEndedAt": 160_000});
+        let entries = vec![
+            Entry::new("u1".into(), EntryKind::User, "Build".into(), true),
+            first,
+            follow_up,
+            next,
+        ];
+        assert!(!steering(&entries, 2));
+        assert_eq!(turn_start(&entries, 3), Some(2));
+
+        // Old histories without the repeated timing stay unlabelled.
+        let mut old = Entry::new("old".into(), EntryKind::User, "Next".into(), true);
+        old.started_at = Some(140_000);
+        let entries = vec![
+            Entry::new("u1".into(), EntryKind::User, "Build".into(), true),
+            Entry::new("a2".into(), EntryKind::Assistant, "Done".into(), true),
+            old,
+        ];
+        assert!(!steering(&entries, 2));
     }
 }
