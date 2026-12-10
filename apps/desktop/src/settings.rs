@@ -409,6 +409,11 @@ fn content(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
+        .on_key_preview(|s: &mut Workspace, ev, tx| {
+            (ev.key == rune::Key::Escape || ev.is_command('f'))
+                && live(s).panels.settings_menu.is_none()
+                && crate::on_key(s, ev, tx)
+        })
         .child(column)
         .key("settings-scroll")
         .scroll_bar(k)
