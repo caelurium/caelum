@@ -8,6 +8,7 @@ mod composer;
 mod events;
 mod heading;
 mod menus;
+mod navigation;
 mod patches;
 #[cfg(test)]
 mod polling_tests;
@@ -18,7 +19,7 @@ mod sidebar;
 mod transcript;
 
 pub use composer::composer;
-pub(crate) use heading::{heading, session_heading};
+pub(crate) use heading::{browse_button, heading, session_badges, session_heading};
 pub(crate) use menus::archive_disabled;
 pub use menus::{close_session_menu, delete_confirmation, new_general_session, overlays};
 pub(crate) use reading::Bookmark;
@@ -26,13 +27,14 @@ pub use runtime::setup;
 pub(crate) use sidebar::SESSION_ROW_HEIGHT;
 pub use sidebar::on_key as sidebar_key;
 pub(crate) use sidebar::select as select_session;
+pub(crate) use sidebar::select_history;
 pub use sidebar::sidebar;
 pub use transcript::transcript;
 pub use transcript::transcript_for;
 
 use std::{cell::Cell, collections::HashSet};
 
-use caelum_core::application::{Event, Runtime, Scope, Workspace as Application};
+use caelum_core::application::{Event, Runtime, Workspace as Application};
 use rune::{FileDialogOptions, TextEdit, Tx, Waker};
 
 use crate::Workspace;
@@ -69,6 +71,7 @@ pub struct Live {
     provider_probe: Cell<ProviderProbe>,
     pub app: Application,
     pub drafts: Vec<TextEdit>,
+    pub tabs: crate::ui::tabs::State,
     pub panels: crate::panels::Panels,
     pub task_rail: crate::panels::TaskRailState,
     pub forms: crate::questions::Forms,
@@ -136,6 +139,7 @@ impl Live {
             provider_probe: Cell::new(ProviderProbe::Frame),
             app,
             drafts: Vec::new(),
+            tabs: Default::default(),
             panels: Default::default(),
             task_rail: Default::default(),
             forms: Default::default(),
@@ -184,25 +188,6 @@ impl Live {
                 .push(TextEdit::new(&session.draft));
             self.reading.push(reading::Place::new(session.reading));
         }
-    }
-
-    pub fn new_session(&mut self) {
-        self.schedule();
-        self.reveal_new_session();
-        let Some(project) = crate::checkouts::navigation_path(self).map(str::to_owned) else {
-            crate::palette::destinations::open(self);
-            return;
-        };
-        if let Some(id) = caelum_core::remote::native::lane(&project) {
-            crate::remote::native::open(self, id, caelum_core::remote::native::SessionIntent::New);
-            return;
-        }
-        let provider = self.app.preferences.default_provider;
-        let index = self.app.project_draft(Scope { project, provider });
-        self.sync_editors();
-        self.drafts[index].focused = true;
-        self.menu = None;
-        self.panels.screen = crate::panels::Screen::Conversation;
     }
 
     pub fn focus(&mut self) {
@@ -447,6 +432,7 @@ impl Live {
 
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
         let stream = self.stream_snapshot();
+        self.sync_tabs();
         let routes_changed = crate::panels::sync_routes(self, tx);
         self.app.conversation_hidden =
             self.panels.screen != crate::panels::Screen::Conversation || self.base_obscured();
