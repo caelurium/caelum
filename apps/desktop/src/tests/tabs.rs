@@ -1,10 +1,28 @@
 use super::*;
 use crate::live::{live, live_mut};
 
-fn tab(rt: &Runtime<Workspace>, index: usize) -> Option<ElementInfo> {
+fn tab(rt: &Runtime<Workspace>, slot: usize) -> Option<ElementInfo> {
     rt.elements()
         .into_iter()
-        .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("t-draft-{index}")))
+        .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("t-local-{slot}")))
+}
+
+fn close_tab(rt: &mut Runtime<Workspace>, slot: usize) {
+    let tab = tab(rt, slot).unwrap_or_else(|| panic!("missing local tab {slot}"));
+    let [x, y, w, h] = tab.rect;
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    advance(rt, 0.1);
+    let close = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("close") && e.path.starts_with(&tab.path))
+        .unwrap_or_else(|| panic!("missing close control for local tab {slot}"));
+    let [x, y, w, h] = close.rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    advance(rt, 0.2);
 }
 
 #[test]
@@ -26,7 +44,7 @@ fn open_threads_are_a_stable_working_set_not_the_recents_feed() {
 }
 
 #[test]
-fn closing_a_thread_tab_keeps_its_draft_and_work_and_does_not_archive() {
+fn the_real_tab_close_control_keeps_the_draft_work_and_reopens_it() {
     let mut rt = live_runtime_size((1280.0, 1000.0));
     click(&mut rt, "live-session-1");
     fill(&mut rt, "live-draft-1", "Keep this open thread draft");
@@ -37,8 +55,7 @@ fn closing_a_thread_tab_keeps_its_draft_and_work_and_does_not_archive() {
     advance(&mut rt, 0.1);
     assert!(tab(&rt, 1).is_some());
 
-    rt.update(|s, _| crate::ui::tabs::close(s, "draft-1"));
-    advance(&mut rt, 0.2);
+    close_tab(&mut rt, 1);
 
     assert!(tab(&rt, 1).is_none());
     assert_eq!(live(&rt.state).app.selected, Some(0), "focus falls back");
@@ -46,34 +63,184 @@ fn closing_a_thread_tab_keeps_its_draft_and_work_and_does_not_archive() {
     assert_eq!(session.draft, "Keep this open thread draft");
     assert!(!session.archived());
     assert!(session.working());
+
+    click(&mut rt, "live-session-1");
+    assert!(tab(&rt, 1).is_some(), "the sidebar reopens the same slot");
+    assert_eq!(
+        live(&rt.state).drafts[1].text,
+        "Keep this open thread draft"
+    );
 }
 
 #[test]
-fn new_thread_reuses_the_active_providers_draft_when_the_default_changes() {
+fn duplicate_provider_ids_do_not_collide_and_close_only_their_own_tab() {
+    let mut rt = live_runtime_size((1280.0, 1000.0));
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.sessions[1].remote_id = Some("duplicate-id".into());
+        l.app.sessions[2].remote_id = Some("duplicate-id".into());
+        l.drafts[1].replace_text("OpenCode duplicate draft");
+        l.drafts[2].replace_text("Antigravity duplicate draft");
+    });
+    advance(&mut rt, 0.1);
+    reveal(&mut rt, "live-session-1");
+    click(&mut rt, "live-session-1");
+    reveal(&mut rt, "live-session-2");
+    click(&mut rt, "live-session-2");
+    assert!(tab(&rt, 1).is_some());
+    assert!(tab(&rt, 2).is_some());
+
+    close_tab(&mut rt, 1);
+    assert!(tab(&rt, 1).is_none());
+    assert!(tab(&rt, 2).is_some());
+    assert_eq!(
+        live(&rt.state).app.sessions[1].draft,
+        "OpenCode duplicate draft"
+    );
+    assert_eq!(
+        live(&rt.state).app.sessions[2].draft,
+        "Antigravity duplicate draft"
+    );
+}
+
+#[test]
+fn attach_transition_keeps_the_local_slot_tab_and_draft() {
+    let mut rt = live_runtime_size((1280.0, 1000.0));
+    rt.update(|s, _| crate::live::new_general_session(s));
+    advance(&mut rt, 0.2);
+    let slot = live(&rt.state).app.selected.unwrap();
+    fill(
+        &mut rt,
+        &format!("live-draft-{slot}"),
+        "General draft survives attach",
+    );
+    assert!(tab(&rt, slot).is_some());
+
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        assert!(l.app.attach_to_project(slot, "/project".into()));
+        l.app.sessions[slot].remote_id = Some("attached-thread".into());
+        l.sync_tabs();
+    });
+    advance(&mut rt, 0.2);
+
+    assert!(tab(&rt, slot).is_some(), "the slot keeps its identity");
+    assert_eq!(live(&rt.state).app.selected, Some(slot));
+    assert_eq!(
+        live(&rt.state).drafts[slot].text,
+        "General draft survives attach"
+    );
+    assert_eq!(live(&rt.state).app.sessions[slot].scope.project, "/project");
+
+    close_tab(&mut rt, slot);
+    assert!(tab(&rt, slot).is_none());
+    click(&mut rt, &format!("live-session-{slot}"));
+    assert!(tab(&rt, slot).is_some());
+    assert_eq!(
+        live(&rt.state).drafts[slot].text,
+        "General draft survives attach"
+    );
+}
+
+#[test]
+fn new_thread_ignores_configured_defaults_and_uses_the_displayed_conversation() {
     use caelum_core::application::Provider;
 
     let mut rt = live_runtime_size((1280.0, 1000.0));
     fill(&mut rt, "live-draft-0", "Keep the Codex draft");
-    let sessions = live(&rt.state).app.sessions.len();
-    click(&mut rt, "thread-tabs-new");
-    assert_eq!(live(&rt.state).app.selected, Some(0));
-    assert_eq!(live(&rt.state).app.sessions.len(), sessions);
-    assert_eq!(
-        live(&rt.state).drafts[0].text,
-        "Keep the Codex draft",
-        "a blank draft in the same scope is reused"
-    );
-
     rt.update(|s, _| {
         live_mut(s).app.preferences.default_provider = Provider::OpenCode;
     });
     click(&mut rt, "thread-tabs-new");
+    assert_eq!(live(&rt.state).app.selected, Some(0));
+    assert_eq!(
+        live(&rt.state).drafts[0].text,
+        "Keep the Codex draft",
+        "the displayed Codex conversation reuses its draft despite the OpenCode default"
+    );
+
+    // Make the displayed conversation no longer reusable: the next tab must still be Codex.
+    rt.update(|s, _| {
+        live_mut(s).app.sessions[0].remote_id = Some("displayed-codex".into());
+    });
+    advance(&mut rt, 0.1);
+    click(&mut rt, "thread-tabs-new");
     let l = live(&rt.state);
     let fresh = l.app.selected.unwrap();
-    assert_eq!(fresh, 0);
+    assert_ne!(fresh, 0);
     assert_eq!(l.app.sessions[fresh].scope.provider, Provider::Codex);
     assert_eq!(l.app.sessions[fresh].scope.project, "/project");
-    assert_eq!(l.drafts[0].text, "Keep the Codex draft");
+
+    // A local worktree follows its own conversation/provider too.
+    reveal(&mut rt, "live-session-1");
+    click(&mut rt, "live-session-1");
+    fill(&mut rt, "live-draft-1", "Keep the OpenCode draft");
+    rt.update(|s, _| {
+        live_mut(s).app.preferences.default_provider = Provider::Codex;
+        live_mut(s).app.sessions[1].remote_id = Some("displayed-opencode".into());
+    });
+    advance(&mut rt, 0.1);
+    let before = live(&rt.state).app.sessions.len();
+    click(&mut rt, "thread-tabs-new");
+    let l = live(&rt.state);
+    let opened = l.app.selected.unwrap();
+    assert_ne!(opened, 1);
+    assert_eq!(l.app.sessions.len(), before + 1);
+    assert_eq!(l.app.sessions[opened].scope.provider, Provider::OpenCode);
+    assert_eq!(l.app.sessions[opened].scope.project, "/project");
+}
+
+#[test]
+fn home_targets_decide_new_threads_instead_of_the_previous_conversation() {
+    use caelum_core::application::{Provider, Scope};
+    use caelum_protocol::ProjectInfo;
+
+    let mut rt = live_runtime_size((1280.0, 1000.0));
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.panels.screen = crate::panels::Screen::Home;
+        l.app.home.draft.project = None;
+        l.app.home.draft.provider = Some(Provider::Codex);
+    });
+    click(&mut rt, "new-session");
+    let l = live(&rt.state);
+    let general = l.app.selected.unwrap();
+    assert!(l.app.sessions[general].unbound);
+    assert_ne!(
+        l.app.sessions[general].scope.project, "/project",
+        "a prior local conversation does not own a Home General draft"
+    );
+
+    // A prior local conversation also does not own a Home VM target.
+    let mut vm = design_runtime("", (1280.0, 1000.0));
+    vm.update(|s, _| crate::remote::scene(s, "remote-machine"));
+    advance(&mut vm, 0.2);
+    vm.update(|s, _| {
+        let l = live_mut(s);
+        l.app.projects.push(ProjectInfo {
+            name: "Remote".into(),
+            path: "/remote".into(),
+        });
+        let local = l.app.new_session(Scope {
+            project: "/remote".into(),
+            provider: Provider::OpenCode,
+        });
+        l.app.select(local);
+        l.sync_editors();
+        l.panels.screen = crate::panels::Screen::Home;
+        l.app.home.draft.project =
+            Some(caelum_core::remote::native::project_key("checkout-example"));
+        l.app.home.draft.provider = Some(Provider::Codex);
+    });
+    advance(&mut vm, 0.2);
+    click(&mut vm, "new-session");
+    let l = live(&vm.state);
+    let fresh = l.app.selected.unwrap();
+    assert_eq!(
+        l.app.sessions[fresh].scope.project,
+        "boat://checkout/checkout-example"
+    );
+    assert_eq!(l.app.sessions[fresh].scope.provider, Provider::Codex);
 }
 
 #[test]

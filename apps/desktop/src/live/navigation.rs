@@ -12,9 +12,12 @@ impl Live {
         {
             self.panels.history.record(index);
         }
-        self.panels
-            .history
-            .retain(|index| index < self.app.sessions.len());
+        self.panels.history.retain(|index| {
+            self.app
+                .sessions
+                .get(index)
+                .is_some_and(|session| !session.forgotten() && !session.archived())
+        });
     }
 
     fn reusable_general(&self, provider: Provider) -> Option<usize> {
@@ -42,7 +45,8 @@ impl Live {
                 self.app.home.draft.project.clone(),
                 self.app.home_provider(),
             )
-        } else if let Some(session) = self.app.selected.and_then(|i| self.app.sessions.get(i))
+        } else if let Some(session) =
+            crate::split::composer_target(self).and_then(|i| self.app.sessions.get(i))
             && !session.archived()
             && !session.forgotten()
         {
