@@ -225,6 +225,7 @@ fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .build_composer_action(k)
                 .key("home-send")
                 .label("Start session"),
+            None,
         ));
-    chrome::dock(s, k, ui::composer_surface(card, k), None, None, layers)
+    chrome::dock(s, k, ui::composer_surface(card, k), None, layers)
 }

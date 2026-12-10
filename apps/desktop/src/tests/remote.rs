@@ -289,7 +289,7 @@ fn remote_composer_and_workspace_menu_target_the_vm_when_the_local_checkout_was_
     rt.update(|s, _| crate::remote::scene(s, "remote"));
     advance(&mut rt, 0.3);
     let target = element(&rt, "composer-target");
-    assert!(target.path.contains("composer-bottom-rail") && target.visible[3] >= 28.);
+    assert!(target.path.contains("composer-controls") && target.visible[3] >= 28.);
     assert!(rt.find("remote-badge").is_none());
     click(&mut rt, "composer-target");
     click(&mut rt, "target-machine-stats");

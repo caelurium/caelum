@@ -18,7 +18,7 @@ use crate::{
     quiet_button, ui,
 };
 
-pub const MIN_CLEARANCE: f32 = 188.0;
+pub const MIN_CLEARANCE: f32 = 148.0;
 const CLEARANCE_GAP: f32 = 24.0;
 
 pub fn clearance() -> f32 {
@@ -69,11 +69,9 @@ pub fn editor(s: &Workspace, index: usize, input: El, strip_space: f32) -> El {
     let support =
         rune::memo::window_layout(&format!("composer-context-{index}")).map_or(0.0, |r| r[3]);
 
-    let footer = rune::memo::window_layout("composer-bottom-rail").map_or(28., |r| r[3]);
-    let height =
-        (pane - controls - support - strip_space - footer - 60.0 - (pane * 0.3).max(140.0))
-            .clamp(56.0, 420.0);
-    ui::composer_editor(input, 56.0, height).on_scroll_offset(move |at| {
+    let height = (pane - controls - support - strip_space - 60.0 - (pane * 0.3).max(140.0))
+        .clamp(48.0, 420.0);
+    ui::composer_editor(input, 48.0, height).on_scroll_offset(move |at| {
         if restored {
             position.set(at);
         }

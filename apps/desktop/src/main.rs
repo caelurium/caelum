@@ -482,7 +482,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let vercel = s
         .live
         .as_ref()
-        .is_some_and(|l| l.app.preferences.theme_family == "vercel");
+        .is_some_and(|l| l.app.preferences.theme_family_for(dark) == "vercel");
     let pane_border = if vercel {
         k.alpha(k.c.text_base, 0.12)
     } else {
