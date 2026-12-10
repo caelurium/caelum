@@ -47,22 +47,25 @@ fn route_header_centres_page_back_and_detail_close_with_the_title() {
 
 #[test]
 fn routed_pages_and_details_use_theme_surfaces_rules_and_ink() {
-    for family in ["caelum", "vercel"] {
-        let scene = if family == "vercel" {
-            "vercel-worktrees"
-        } else {
-            "worktrees"
-        };
-        for dark in [false, true] {
-            let mut rt = design_runtime(scene, (1280., 1000.));
-            let mode = if dark { "dark" } else { "light" };
-            rt.update(|s, _| {
-                let p = &mut live_mut(s).app.preferences;
-                p.theme = mode.into();
-                p.theme_family = family.into();
-                p.accent_color = "theme".into();
+    for (light_family, dark_family) in [("caelum", "vercel"), ("vercel", "caelum")] {
+        let mut rt = design_runtime("worktrees", (1280., 1000.));
+        let mut detail = design_runtime("sidebar-worktrees-vercel", (1280., 1000.));
+        detail.update(|s, _| panels::open_detail(live_mut(s), Screen::Worktrees));
+        for runtime in [&mut rt, &mut detail] {
+            runtime.update(|s, _| {
+                let prefs = &mut live_mut(s).app.preferences;
+                prefs.set_theme_family_for(false, light_family);
+                prefs.set_theme_family_for(true, dark_family);
+                prefs.accent_color = "theme".into();
             });
-            advance(&mut rt, 1.2);
+        }
+        for dark in [false, true] {
+            let mode = if dark { "dark" } else { "light" };
+            let family = if dark { dark_family } else { light_family };
+            for runtime in [&mut rt, &mut detail] {
+                runtime.update(|s, _| live_mut(s).app.preferences.theme = mode.into());
+                advance(runtime, 1.2);
+            }
             let k = crate::theme::appearance(dark, family, "theme");
             let rule = if family == "vercel" {
                 k.alpha(k.c.text_base, 0.12)
@@ -93,15 +96,6 @@ fn routed_pages_and_details_use_theme_surfaces_rules_and_ink() {
                 "{family} {mode} page control ink"
             );
 
-            let mut detail = design_runtime("sidebar-worktrees-vercel", (1280., 1000.));
-            detail.update(|s, _| {
-                panels::open_detail(live_mut(s), Screen::Worktrees);
-                let p = &mut live_mut(s).app.preferences;
-                p.theme = mode.into();
-                p.theme_family = family.into();
-                p.accent_color = "theme".into();
-            });
-            advance(&mut detail, 1.2);
             let panel = element(&detail, "workspace-route");
             let expected = if family == "vercel" {
                 crate::panels::inspector_surface(&k)
