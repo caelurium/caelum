@@ -7,6 +7,7 @@ pub(crate) fn view(
     k: &Kit,
     cx: &Cx<Workspace>,
     window_width: f32,
+    sidebar_open: bool,
     pane_border: Color,
 ) -> Option<El> {
     let l = s.live.as_ref()?;
@@ -15,8 +16,7 @@ pub(crate) fn view(
     let split = l.split.is_visible(window_width);
     let can_back = l.panels.history.can_go_back();
     let can_forward = l.panels.history.can_go_forward();
-    let sidebar_open = s.sidebar.is_open();
-    let leading = row()
+    let mut leading = row()
         .center_y()
         .gap(2.0)
         .child(
@@ -49,6 +49,9 @@ pub(crate) fn view(
                 .key("rail-forward")
                 .opacity(if can_forward { 1.0 } else { 0.35 }),
         );
+    if !sidebar_open && !ui::rail::visible(window_width) {
+        leading = leading.children(ui::rail::destinations(l, k));
+    }
     let center = if page {
         panels::route_toolbar(s, k)
     } else if split {
