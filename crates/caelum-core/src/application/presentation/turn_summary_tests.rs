@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::application::presentation::turn_start;
 use crate::application::{Entry, EntryKind};
 
 fn user(text: &str) -> Entry {
@@ -170,6 +171,31 @@ fn only_completed_recognized_check_runs_and_statuses_count() {
     assert_eq!(summary.failed(), 1);
     assert_eq!(summary.neutral(), 0);
     assert!(summary.files.is_empty());
+}
+
+#[test]
+fn mid_turn_follow_up_keeps_the_original_turn_boundary() {
+    let mut first = assistant("first", "I will check it");
+    first.metadata = json!({"outputStartedAt": 1_000, "outputEndedAt": 119_000});
+    let mut answer = assistant("answer", "Checked");
+    answer.metadata = json!({"outputStartedAt": 1_000, "outputEndedAt": 130_000});
+    let mut steering = user("Also check lint");
+    steering.started_at = Some(119_500);
+    steering.id = "steering".into();
+    let entries = vec![
+        user("Build this"),
+        first,
+        tool(
+            "patch",
+            "apply_patch",
+            json!({"path": "src/session.rs", "patch": MULTI}),
+        ),
+        steering,
+        answer,
+    ];
+    assert_eq!(turn_start(&entries, 4), Some(0));
+    let summary = turn_summary(&entries, 4).expect("summary");
+    assert_eq!(summary.files.len(), 3);
 }
 
 #[test]

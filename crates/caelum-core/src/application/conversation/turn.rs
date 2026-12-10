@@ -19,6 +19,12 @@ pub(super) struct Timing {
     user_wait_spans: Vec<(u64, u64)>,
 }
 
+pub(super) fn tag_turn(entry: &mut Entry, turn: Option<&str>) {
+    if let Some(turn) = turn {
+        set_metadata(entry, "turnId", turn);
+    }
+}
+
 impl Timing {
     fn new(started_at: u64, agent: Option<String>, previous: Option<&Entry>) -> Self {
         Self {

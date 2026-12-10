@@ -14,6 +14,7 @@ pub(crate) use usage::{
 
 pub(crate) use checkpoints::confirmation as restore_confirmation;
 pub(crate) use checkpoints::open as open_checkpoints;
+pub(crate) use checkpoints::open_turn as open_turn_checkpoint;
 pub(crate) use checkpoints::view as checkpoints_view;
 pub(crate) use controls::{export, history};
 pub use dispatch::dispatch;

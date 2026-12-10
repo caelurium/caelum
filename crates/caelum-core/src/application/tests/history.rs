@@ -47,6 +47,40 @@ fn history_reconciles_overlaps_lagging_deltas_and_unicode_for_both_providers() {
 }
 
 #[test]
+fn codex_turn_ids_stay_with_their_history_and_live_entries() {
+    let mut conversation = Conversation::default();
+    conversation.history(
+        Provider::Codex,
+        &[json!({"id":"turn-7","status":"completed","items":[
+            {"id":"prompt","type":"userMessage","content":[{"text":"Build"}]},
+            {"id":"answer","type":"agentMessage","text":"Built"}
+        ]})],
+        false,
+    );
+    assert!(conversation
+        .entries
+        .iter()
+        .all(|entry| entry.metadata["turnId"] == "turn-7"));
+
+    conversation.apply(
+        Provider::Codex,
+        "turn/started",
+        &json!({"turn":{"id":"turn-9"},"_created":1_000}),
+    );
+    conversation.apply(
+        Provider::Codex,
+        "item/completed",
+        &json!({"item":{"id":"live","type":"agentMessage","text":"Done"},"_created":2_000}),
+    );
+    let live = conversation
+        .entries
+        .iter()
+        .find(|entry| entry.id == "codex-live")
+        .unwrap();
+    assert_eq!(live.metadata["turnId"], "turn-9");
+}
+
+#[test]
 fn repeated_prompts_and_older_pages_do_not_duplicate_or_adopt_the_wrong_message() {
     let mut conversation = Conversation::default();
     conversation.optimistic("local-1".into(), "again".into());

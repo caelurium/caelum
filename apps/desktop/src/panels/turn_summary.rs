@@ -6,7 +6,7 @@ use rune::{El, col, icon, row, text};
 use rune_kit::{Kit, diff::DiffView};
 
 use crate::live::{live, live_mut};
-use crate::{Workspace, theme, ui};
+use crate::{Workspace, quiet_button, theme, ui};
 
 const MAX_RECORDED_DIFFS: usize = 48;
 const MAX_CACHED_SUMMARIES: usize = 64;
@@ -67,7 +67,7 @@ impl SummaryCache {
     }
 }
 
-/// Assistant-turn footer: timing plus the recorded edit/check summary for the turn.
+/// Assistant-turn footer: timing, recorded edits and the quiet message actions.
 pub fn footer(
     s: &Workspace,
     k: &Kit,
@@ -77,13 +77,111 @@ pub fn footer(
     entry: &Entry,
 ) -> Option<El> {
     let mut parts = Vec::new();
+    if let Some(actions) = actions(s, k, index, position, row_id, entry) {
+        parts.push(actions);
+    }
     if let Some(latency) = latency(s, k, index, position, row_id, entry) {
         parts.push(latency);
     }
     if let Some(summary) = summary(s, k, index, position, row_id) {
         parts.push(summary);
     }
-    (!parts.is_empty()).then(|| col().w_full().gap(8.0).children(parts))
+    (!parts.is_empty()).then(|| col().w_full().gap(6.0).children(parts))
+}
+
+fn actions(
+    s: &Workspace,
+    k: &Kit,
+    index: usize,
+    position: usize,
+    row_id: &str,
+    entry: &Entry,
+) -> Option<El> {
+    let session = live(s).app.sessions.get(index)?;
+    let copy_key = format!("copy-response-{index}-{row_id}");
+    let feedback_key = copy_key.clone();
+    let body = presentation::entry_text(entry);
+    let mut bar = row()
+        .w_full()
+        .center_y()
+        .gap(2.0)
+        .key(format!("response-actions-{index}-{row_id}"))
+        .child(
+            crate::copy_feedback::button(s, &copy_key, "Copy response")
+                .on_press_tx(move |s: &mut Workspace, tx| {
+                    crate::copy_feedback::text(s, tx, feedback_key.clone(), body.clone());
+                })
+                .build(k)
+                .key(copy_key),
+        );
+    if let Some(target) = fork_target(session, position) {
+        let blocker = live(s).app.history_blocker(index);
+        let mut fork = quiet_button(&ui::FORK, "Fork conversation")
+            .disabled(blocker.is_some())
+            .on_press(move |s: &mut Workspace| {
+                crate::commands::history(
+                    s,
+                    index,
+                    caelum_core::application::HistoryAction::Fork,
+                    Some(target.clone()),
+                );
+            })
+            .build(k)
+            .key(format!("fork-response-{index}-{row_id}"));
+        if let Some(blocker) = blocker {
+            fork = fork.help(blocker);
+        }
+        bar = bar.child(fork);
+    }
+    let bookmarked = session.is_bookmarked(&entry.id);
+    let bookmark_id = entry.id.clone();
+    bar = bar.child(
+        quiet_button(
+            &ui::PIN,
+            if bookmarked {
+                "Unpin message"
+            } else {
+                "Pin message"
+            },
+        )
+        .on_press(move |s: &mut Workspace| {
+            live_mut(s).app.toggle_bookmark(index, bookmark_id.clone());
+        })
+        .build(k)
+        .color(if bookmarked {
+            k.c.text_accent
+        } else {
+            k.c.icon_muted
+        })
+        .key(format!("bookmark-response-{index}-{row_id}")),
+    );
+    if let Some(at) = presentation::completed_at(entry) {
+        bar = bar.child(
+            text(presentation::relative(at, live(s).feed.displayed_at()))
+                .font(k.ty.small)
+                .color(k.c.text_faint)
+                .pl(6.0)
+                .key(format!("response-time-{index}-{row_id}")),
+        );
+    }
+    Some(bar)
+}
+
+/// The history entry that opens this turn, only when the active provider can target it.
+fn fork_target(session: &caelum_core::application::Session, position: usize) -> Option<String> {
+    let prompt = presentation::turn_prompt(&session.conversation.entries, position)?;
+    if session.previous_scope(prompt).is_some() || prompt.optimistic() {
+        return None;
+    }
+    match session.scope.provider {
+        caelum_core::application::Provider::OpenCode if prompt.id.starts_with("opencode-") => {
+            Some(prompt.id.clone())
+        }
+        caelum_core::application::Provider::Codex if prompt.id.starts_with("codex-") => {
+            Some(prompt.id.clone())
+        }
+        _ => None,
+    }
 }
 
 fn latency(
@@ -137,35 +235,29 @@ fn summary(s: &Workspace, k: &Kit, index: usize, position: usize, row_id: &str) 
         .get_or_build(index, position, session)?;
     let root = format!("turn-summary-{index}-{row_id}");
     let checks = check_row(&summary, k);
-    let mut strip = col()
-        .w_full()
-        .gap(4.0)
-        .px(10.0)
-        .py(6.0)
-        .radius(8.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_weak)
-        .key(root);
+    let recorded = recorded_actions(s, k, index, position, row_id, &summary);
+    let mut strip = col().w_full().gap(2.0).key(root);
 
     if summary.files.len() >= 3 {
         let toggle = format!("turn-summary-toggle-{index}-{row_id}");
         let open = live.expanded.contains(&(index, toggle.clone()));
-        let mut header = row()
-            .w_full()
+        let mut toggle_row = row()
             .center_y()
             .gap(7.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .child(ui::disclosure(open, k))
             .child(icon(&ui::EDIT, 14.0).color(k.c.icon_muted).a11y_hidden())
             .child(
                 text(format!("Edited {} files", summary.files.len()))
                     .font(k.ty.small_medium)
-                    .color(k.c.text_base),
+                    .color(k.c.text_base)
+                    .truncate(),
             )
             .children(counts(&summary).map(|(a, d)| diff_counts(a, d, k)))
-            .children(checks)
-            .child(rune::el().grow(1.0))
-            .child(ui::disclosure(open, k));
-        header = k
-            .interactive(header)
+            .children(checks);
+        toggle_row = k
+            .interactive(toggle_row)
             .key(toggle.clone())
             .role("button")
             .label(format!("{} changed files", summary.files.len()))
@@ -183,6 +275,8 @@ fn summary(s: &Workspace, k: &Kit, index: usize, position: usize, row_id: &str) 
                     expanded.insert((index, toggle.clone()));
                 }
             });
+        let mut header = row().w_full().center_y().gap(6.0).child(toggle_row);
+        header = header.children(recorded);
         strip = strip.child(header);
         if open {
             strip = strip.child(file_list(s, k, index, row_id, &summary));
@@ -194,8 +288,115 @@ fn summary(s: &Workspace, k: &Kit, index: usize, position: usize, row_id: &str) 
         if !summary.files.is_empty() {
             strip = strip.child(file_list(s, k, index, row_id, &summary));
         }
+        if !recorded.is_empty() {
+            strip = strip.child(row().w_full().justify_end().gap(2.0).children(recorded));
+        }
     }
     Some(strip)
+}
+
+fn recorded_actions(
+    s: &Workspace,
+    k: &Kit,
+    index: usize,
+    position: usize,
+    row_id: &str,
+    summary: &Rc<TurnSummary>,
+) -> Vec<El> {
+    let mut actions = Vec::new();
+    if let Some(checkpoint) = checkpoint_for_turn(s, index, position, summary) {
+        let files: Vec<_> = summary.files.iter().map(|file| file.path.clone()).collect();
+        let checkpoint_id = checkpoint.id.clone();
+        actions.push(inline_action(
+            k,
+            "Undo",
+            &format!("turn-summary-undo-{index}-{row_id}"),
+            "Review and restore files from before this turn",
+            move |s: &mut Workspace| {
+                crate::commands::open_turn_checkpoint(s, index, &checkpoint_id, files.clone());
+            },
+        ));
+    }
+    if summary
+        .files
+        .iter()
+        .any(|file| !file.patch.trim().is_empty())
+    {
+        let summary = Rc::clone(summary);
+        let owner = row_id.to_owned();
+        actions.push(inline_action(
+            k,
+            "Review",
+            &format!("turn-summary-review-{index}-{row_id}"),
+            "Open every recorded diff from this turn",
+            move |s: &mut Workspace| review_turn(s, index, &owner, &summary),
+        ));
+    }
+    actions
+}
+
+fn checkpoint_for_turn(
+    s: &Workspace,
+    index: usize,
+    position: usize,
+    summary: &TurnSummary,
+) -> Option<caelum_core::checkpoints::TurnCheckpoint> {
+    if summary.files.is_empty() {
+        return None;
+    }
+    let session = live(s).app.sessions.get(index)?;
+    let entries = &session.conversation.entries;
+    if entries
+        .get(position + 1..)?
+        .iter()
+        .any(|entry| entry.kind() == caelum_core::application::EntryKind::User)
+    {
+        return None;
+    }
+    let prompt = presentation::turn_prompt(entries, position)?;
+    if prompt.optimistic() {
+        return None;
+    }
+    let turn_id = entries[position].metadata["turnId"].as_str();
+    let prompt = caelum_core::application::split_context(&prompt.text).0;
+    caelum_core::checkpoints::for_turn(&session.checkpoints, prompt, turn_id).cloned()
+}
+
+fn inline_action(
+    k: &Kit,
+    label: &str,
+    key: &str,
+    help: &str,
+    on_press: impl Fn(&mut Workspace) + 'static,
+) -> El {
+    k.interactive(
+        text(label)
+            .font(k.ty.small_medium)
+            .color(k.c.text_muted)
+            .px(5.0)
+            .py(2.0)
+            .radius(4.0),
+    )
+    .key(key.to_owned())
+    .role("button")
+    .label(label.to_owned())
+    .help(help.to_owned())
+    .focusable(true)
+    .focus_ring(1.5, 0.0, k.c.border_focus)
+    .on_press(on_press)
+}
+
+fn review_turn(s: &mut Workspace, index: usize, row_id: &str, summary: &Rc<TurnSummary>) {
+    live_mut(s)
+        .expanded
+        .insert((index, format!("turn-summary-toggle-{index}-{row_id}")));
+    for (ordinal, file) in summary.files.iter().enumerate() {
+        if file.patch.trim().is_empty() {
+            continue;
+        }
+        let key = format!("turn-summary-file-{index}-{row_id}-{ordinal}");
+        open_file(s, index, row_id, &key, file);
+    }
 }
 
 fn file_list(s: &Workspace, k: &Kit, index: usize, row_id: &str, summary: &Rc<TurnSummary>) -> El {
@@ -259,15 +460,12 @@ fn file_row(
         })
 }
 
-fn toggle_file(s: &mut Workspace, index: usize, row_id: &str, key: &str, file: &TurnFile) {
-    let owner = (index, row_id.to_owned(), file.path.clone());
-    let live = live_mut(s);
-    if live.expanded.remove(&(index, key.to_owned())) {
-        return;
-    }
+fn open_file(s: &mut Workspace, index: usize, row_id: &str, key: &str, file: &TurnFile) {
     if file.patch.trim().is_empty() {
         return;
     }
+    let owner = (index, row_id.to_owned(), file.path.clone());
+    let live = live_mut(s);
     if !live.panels.turn_summary_diffs.contains_key(&owner) {
         if live.panels.turn_summary_diffs.len() >= MAX_RECORDED_DIFFS {
             live.panels.turn_summary_diffs.clear();
@@ -277,6 +475,13 @@ fn toggle_file(s: &mut Workspace, index: usize, row_id: &str, key: &str, file: &
         live.panels.turn_summary_diffs.insert(owner, document);
     }
     live.expanded.insert((index, key.to_owned()));
+}
+
+fn toggle_file(s: &mut Workspace, index: usize, row_id: &str, key: &str, file: &TurnFile) {
+    if live_mut(s).expanded.remove(&(index, key.to_owned())) {
+        return;
+    }
+    open_file(s, index, row_id, key, file);
 }
 
 fn recorded_diff(

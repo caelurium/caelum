@@ -17,6 +17,7 @@ mod files;
 mod home;
 mod layout;
 mod lifecycle;
+mod message_actions;
 mod models;
 mod navigation;
 mod paste_hydration;

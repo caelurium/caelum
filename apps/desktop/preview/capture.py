@@ -62,6 +62,14 @@ interactions = {
         {"t": 0.25, "key": "turn-summary-toggle-0-reply"},
         {"t": 0.5, "key": "turn-summary-file-0-reply-0"},
     ]),
+    "turn-summary-review": ("turn-summary", [
+        {"t": 0.25, "key": "turn-summary-review-0-reply"},
+    ]),
+    "turn-summary-undo": ("turn-summary", [
+        {"t": 0.25, "key": "turn-summary-undo-0-reply"},
+    ]),
+    "message-actions-hover": ("message-actions", [{"t": 0.25, "type": "move", "key": "bookmark-response-0-opencode-action"}]),
+    "message-actions-pinned": ("message-actions", [{"t": 0.25, "key": "bookmark-response-0-opencode-action"}]),
     "subagents-expanded": ("subagents-mixed", [{"t": 0.25, "key": "subagents-composer-toggle"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
     "subagents-hover": ("subagents-mixed", [{"t": 0.25, "type": "move", "key": "subagents-composer-toggle"}]),
     "subagents-transcript-expanded": ("subagents-mixed", [{"t": 0.25, "key": "subagent-0-batch-opencode-tool-explore"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
@@ -117,7 +125,7 @@ scenes += ("composer-options", "composer-commands", "composer-long-command", "co
 scenes += ("merge-auto-enabled", "merge-auto-error")
 scenes += ("overview-cached",)
 scenes += ("provider-timeout", "provider-rejection")
-scenes += ("turn-summary", "turn-summary-compact")
+scenes += ("turn-summary", "turn-summary-compact", "message-actions", "steering")
 scenes += ("composer-skills",)
 scenes += ("shells-collapsed", "vercel", "vercel-settings", "sidebar-projects")
 scenes += ("shell-completed", "shell-output-completed")

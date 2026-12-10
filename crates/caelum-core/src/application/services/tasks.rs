@@ -96,6 +96,8 @@ pub enum Task {
         project: String,
         tree_oid: String,
         expected_worktree: Option<String>,
+        /// `None` restores the whole checkpoint diff; `Some` keeps other edits.
+        paths: Option<Vec<String>>,
     },
     Worktrees {
         project: String,

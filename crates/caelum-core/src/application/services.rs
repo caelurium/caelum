@@ -310,10 +310,12 @@ impl Task {
                 project,
                 tree_oid,
                 expected_worktree,
+                paths,
             } => crate::checkpoints::restore_reviewed(
                 project,
                 tree_oid,
                 expected_worktree.as_deref(),
+                paths.as_deref(),
             )
             .map(TaskReply::CheckpointRestored),
             Self::Worktrees { project, directory } => {
