@@ -1,7 +1,7 @@
 use caelum_core::application::Task;
 use caelum_protocol::GitHubFeedbackKind;
 use rune::{El, Tx, col, row, text};
-use rune_kit::{ButtonVariant, Kit, Markdown, diff, glyphs};
+use rune_kit::{ButtonVariant, Kit, Markdown, diff};
 
 use crate::live::{live, live_mut};
 use crate::ui::Button;
@@ -144,6 +144,49 @@ pub(super) fn comment_view(
         .child(col().w_full().padding(10.0).child(body))
 }
 
+/// A quiet location row whose path can shrink instead of widening the thread.
+fn location_row(
+    id: &str,
+    path: &str,
+    line: u64,
+    tags: &[&str],
+    k: &Kit,
+    on_press: impl Fn(&mut Workspace, &mut Tx) + 'static,
+) -> El {
+    let location = format!("{path}:{line}");
+    let mut label = location.clone();
+    for tag in tags {
+        label.push_str(" · ");
+        label.push_str(tag);
+    }
+    k.interactive(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .px(6.0)
+            .py(3.0)
+            .gap(8.0)
+            .radius(5.0)
+            .center_y()
+            .child(
+                text(&location)
+                    .font(k.ty.small)
+                    .color(k.c.text_muted)
+                    .truncate()
+                    .min_w(0.0)
+                    .grow(1.0),
+            )
+            .children(tags.iter().map(|tag| ui::caption(*tag, k).shrink())),
+    )
+    .role("button")
+    .label(&label)
+    .focusable(true)
+    .focus_ring(1.0, 0.0, k.c.border_focus)
+    .on_press_tx(on_press)
+    .key(format!("thread-location-{id}"))
+    .help(&location)
+}
+
 pub(super) fn thread_view(
     s: &Workspace,
     k: &Kit,
@@ -153,65 +196,66 @@ pub(super) fn thread_view(
 ) -> El {
     let inline = live(s).panels.review_tab == 1;
     let open = !thread.is_resolved || live(s).panels.expanded_threads.contains(&thread.id);
+    let line = thread.line.or(thread.original_line).unwrap_or(0);
     if !open {
         let id = thread.id.clone();
+        let expand = id.clone();
         let count = thread.comments.len();
-        let noun = if count == 1 { "reply" } else { "replies" };
-        let label = if inline {
-            format!("Resolved · {count} {noun}")
-        } else {
-            format!(
-                "Resolved · {}:{} · {count} {noun}",
-                thread.path,
-                thread.line.or(thread.original_line).unwrap_or(0),
-            )
-        };
-        return Button::new(label)
-            .variant(ButtonVariant::GhostMuted)
-            .icon(&glyphs::CARET_RIGHT)
-            .on_press(move |s: &mut Workspace| {
-                live_mut(s).panels.expanded_threads.insert(id.clone());
-            })
-            .build(k)
-            .key(format!("thread-{}", thread.id));
+        let replies = format!("{count} {}", if count == 1 { "reply" } else { "replies" });
+        return location_row(
+            &id,
+            &thread.path,
+            line,
+            &["Resolved", &replies],
+            k,
+            move |s: &mut Workspace, _| {
+                live_mut(s).panels.expanded_threads.insert(expand.clone());
+            },
+        )
+        .key(format!("thread-{}", thread.id));
     }
     let id = thread.id.clone();
     let mut content = col().w_full().gap(8.0);
     if inline {
         content = content.py(6.0);
     }
-    let mut meta = Vec::new();
     if !inline || thread.is_outdated {
-        meta.push(format!(
-            "{}:{}",
-            thread.path,
-            thread.line.or(thread.original_line).unwrap_or(0)
+        let mut tags = Vec::new();
+        if thread.is_resolved {
+            tags.push("Resolved");
+        }
+        if thread.is_outdated {
+            tags.push("Outdated");
+        }
+        let jump = id.clone();
+        content = content.child(location_row(
+            &id,
+            &thread.path,
+            line,
+            &tags,
+            k,
+            move |s: &mut Workspace, tx| jump_thread(s, &jump, tx),
         ));
-    }
-    if thread.is_resolved {
-        meta.push("Resolved".into());
-    }
-    if thread.is_outdated {
-        meta.push("Outdated".into());
-    }
-    if !meta.is_empty() {
-        content = content.child(
-            Button::new(meta.join(" · "))
-                .variant(ButtonVariant::GhostMuted)
-                .on_press_tx(move |s: &mut Workspace, tx| jump_thread(s, &id, tx))
-                .build(k)
-                .key(format!("thread-location-{}", thread.id)),
-        );
     }
     if live(s).panels.review_tab == 0
         && let Some(hunk) = thread.comments.first().and_then(|c| c.diff_hunk.as_ref())
     {
         content = content.child(
-            text(hunk)
-                .font(k.ty.mono)
-                .color(k.c.text_muted)
-                .wrap()
-                .selectable(true),
+            col()
+                .key(format!("thread-hunk-{}", thread.id))
+                .w_full()
+                .min_w(0.0)
+                .padding(8.0)
+                .radius(6.0)
+                .fill(k.c.bg_deep)
+                .border(1.0, k.c.border_weak)
+                .child(
+                    text(hunk)
+                        .font(k.ty.mono)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .selectable(true),
+                ),
         );
     }
     for comment in &thread.comments {

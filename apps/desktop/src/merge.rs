@@ -67,13 +67,19 @@ pub fn view(
         .get(&(project.into(), url.into()))
         .is_some_and(|r| r.cached())
     {
-        return status(
-            "Cached review",
-            "Checks and merge readiness will update when GitHub responds.",
-            Outcome::Neutral,
-            k,
-        )
-        .key("review-cached-readiness");
+        return col()
+            .key("review-merge-box")
+            .w_full()
+            .child(
+                status(
+                    "Cached review",
+                    "Checks and merge readiness will update when GitHub responds.",
+                    Outcome::Neutral,
+                    k,
+                )
+                .key("review-cached-readiness"),
+            )
+            .child(ui::divider(k));
     }
     let owner = (project.to_owned(), url.to_owned());
     let open = l.panels.expanded_checks.contains(&owner);
