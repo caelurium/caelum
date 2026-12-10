@@ -1,14 +1,18 @@
 //! Persistent local terminal tabs, owned by the checkout that opened them.
 mod keys;
+mod screen;
 mod session;
 
 pub(crate) use keys::encode;
+pub(crate) use screen::{CELL_H, CELL_W, ScreenView};
 pub(crate) use session::{MAX_COLS, MAX_ROWS, PtySession, Spawn};
 
 use caelum_core::application::Workspace as Application;
 use rune::Waker;
+use std::time::{Duration, Instant};
 
 pub(crate) const MAX_TABS: usize = 6;
+const EXIT_GRACE: Duration = Duration::from_millis(120);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TerminalId(pub(crate) u64);
@@ -26,6 +30,7 @@ pub(crate) struct Tab {
 pub(crate) struct Terminals {
     next_id: u64,
     tabs: Vec<Tab>,
+    seen: u64,
 }
 
 impl Terminals {
@@ -97,6 +102,20 @@ impl Terminals {
         true
     }
 
+    /// Output and resize revisions are monotonic per session. A waker from the
+    /// reader must make the desktop commit even when no app state changed.
+    pub(crate) fn poll(&mut self) -> bool {
+        let revision = self
+            .tabs
+            .iter()
+            .fold(0u64, |sum, tab| sum.wrapping_add(tab.session.revision()));
+        if self.seen == revision {
+            return false;
+        }
+        self.seen = revision;
+        true
+    }
+
     /// Close terminals whose checkout is no longer open. A removed VM checkout
     /// closes its tabs; a disconnected VM keeps the last screen until reconnect.
     pub(crate) fn retain_open(&mut self, app: &Application) -> bool {
@@ -113,7 +132,16 @@ impl Terminals {
 
     pub(crate) fn shutdown(&mut self) {
         for tab in &mut self.tabs {
-            tab.session.shutdown();
+            tab.session.begin_shutdown();
+        }
+        let deadline = Instant::now() + EXIT_GRACE;
+        while Instant::now() < deadline
+            && !self.tabs.iter_mut().all(|tab| tab.session.child_exited())
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for tab in &mut self.tabs {
+            tab.session.finish_shutdown();
         }
     }
 }

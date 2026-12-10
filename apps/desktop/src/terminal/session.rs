@@ -10,7 +10,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Sender},
     },
     thread::{self, JoinHandle},
@@ -109,10 +109,12 @@ pub(crate) struct PtySession {
     master: Option<Box<dyn MasterPty + Send>>,
     child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
     process_id: Option<u32>,
-    foreground_group: Option<i32>,
     reader: Option<JoinHandle<()>>,
     writer_thread: Option<JoinHandle<()>>,
     eof: Arc<AtomicBool>,
+    revision: Arc<AtomicU64>,
+    reader_done: Arc<AtomicBool>,
+    writer_done: Arc<AtomicBool>,
     closed: bool,
 }
 
@@ -153,10 +155,6 @@ impl PtySession {
         })?;
         drop(pair.slave);
         let process_id = child.process_id();
-        #[cfg(unix)]
-        let foreground_group = pair.master.process_group_leader();
-        #[cfg(not(unix))]
-        let foreground_group = None;
         let mut reader = pair
             .master
             .try_clone_reader()
@@ -172,9 +170,14 @@ impl PtySession {
             SCROLLBACK,
         )));
         let eof = Arc::new(AtomicBool::new(false));
+        let revision = Arc::new(AtomicU64::new(0));
+        let reader_done = Arc::new(AtomicBool::new(false));
+        let writer_done = Arc::new(AtomicBool::new(false));
 
         let read_parser = Arc::clone(&parser);
         let read_eof = Arc::clone(&eof);
+        let read_revision = Arc::clone(&revision);
+        let read_done = Arc::clone(&reader_done);
         let read_wake = wake.clone();
         let reader_thread = thread::Builder::new()
             .name("caelum-terminal-reader".into())
@@ -187,6 +190,7 @@ impl PtySession {
                             if let Ok(mut parser) = read_parser.lock() {
                                 parser.process(&buffer[..read]);
                             }
+                            read_revision.fetch_add(1, Ordering::Relaxed);
                             read_wake();
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -194,11 +198,14 @@ impl PtySession {
                     }
                 }
                 read_eof.store(true, Ordering::Release);
+                read_revision.fetch_add(1, Ordering::Relaxed);
+                read_done.store(true, Ordering::Release);
                 read_wake();
             })
             .map_err(|error| format!("Could not start the terminal reader: {error}"))?;
 
         let (input, receiver) = mpsc::channel();
+        let writer_finished = Arc::clone(&writer_done);
         let writer_thread = thread::Builder::new()
             .name("caelum-terminal-writer".into())
             .spawn(move || {
@@ -212,6 +219,7 @@ impl PtySession {
                         Input::Stop => break,
                     }
                 }
+                writer_finished.store(true, Ordering::Release);
             })
             .map_err(|error| format!("Could not start the terminal writer: {error}"))?;
 
@@ -221,10 +229,12 @@ impl PtySession {
             master: Some(pair.master),
             child: Some(child),
             process_id,
-            foreground_group,
             reader: Some(reader_thread),
             writer_thread: Some(writer_thread),
             eof,
+            revision,
+            reader_done,
+            writer_done,
             closed: false,
         })
     }
@@ -244,10 +254,12 @@ impl PtySession {
             master: None,
             child: None,
             process_id: None,
-            foreground_group: None,
             reader: None,
             writer_thread: None,
             eof: Arc::new(AtomicBool::new(false)),
+            revision: Arc::new(AtomicU64::new(0)),
+            reader_done: Arc::new(AtomicBool::new(true)),
+            writer_done: Arc::new(AtomicBool::new(true)),
             closed: false,
         }
     }
@@ -256,6 +268,46 @@ impl PtySession {
         self.parser
             .lock()
             .unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Monotonic output/resize revision; the desktop polls this so a waker
+    /// alone repaints an otherwise unchanged view.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn process_id(&self) -> Option<u32> {
+        self.process_id
+    }
+
+    #[cfg(test)]
+    fn foreground_group_for_test(&self) -> Option<i32> {
+        self.foreground_group()
+    }
+
+    pub(crate) fn scrollback_len(&self) -> usize {
+        self.parser().screen().scrollback_len()
+    }
+
+    pub(crate) fn child_exited(&mut self) -> bool {
+        self.child
+            .as_mut()
+            .is_none_or(|child| child.try_wait().ok().flatten().is_some())
+    }
+
+    fn foreground_group(&self) -> Option<i32> {
+        #[cfg(unix)]
+        {
+            self.master
+                .as_ref()
+                .and_then(|master| master.process_group_leader())
+                .filter(|group| *group > 0)
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
     }
 
     pub(crate) fn is_running(&self) -> bool {
@@ -300,84 +352,124 @@ impl PtySession {
                 NonZeroU16::new(cols).unwrap_or(NonZeroU16::MIN),
             );
         }
+        self.revision.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Ask the shell and its foreground job to stop, then escalate in the
-    /// background so closing a tab never blocks the UI thread.
+    /// Ask the shell and its current foreground job to stop, then escalate in
+    /// the background so closing a tab never blocks the UI thread. The
+    /// foreground group is read from the live PTY, not remembered from spawn.
     pub(crate) fn close(&mut self) {
         if self.closed {
             return;
         }
         self.closed = true;
-        let foreground = self.foreground_group;
-        let process = self.process_id;
-        signal_groups(foreground, process, Signal::Hangup);
+        let session = self.process_id;
+        let foreground = self.foreground_group();
+        signal_groups(foreground, session, session, Signal::Hangup);
         if let Some(input) = self.writer.take() {
             let _ = input.send(Input::Stop);
         }
-        self.master.take();
+        let master = self.master.take();
         if let Some(mut child) = self.child.take() {
             let _ = thread::Builder::new()
                 .name("caelum-terminal-reaper".into())
                 .spawn(move || {
                     let deadline = Instant::now() + READER_WAIT;
+                    let mut alive = true;
                     while Instant::now() < deadline {
                         if child.try_wait().ok().flatten().is_some() {
-                            return;
+                            alive = false;
+                            break;
                         }
                         thread::sleep(Duration::from_millis(10));
                     }
-                    signal_groups(foreground, process, Signal::Kill);
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    if alive {
+                        let foreground = master
+                            .as_ref()
+                            .and_then(|master| master.process_group_leader())
+                            .filter(|group| *group > 0);
+                        signal_groups(foreground, session, session, Signal::Kill);
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    } else {
+                        let foreground = master
+                            .as_ref()
+                            .and_then(|master| master.process_group_leader())
+                            .filter(|group| *group > 0);
+                        signal_groups(foreground, None, session, Signal::Kill);
+                    }
+                    drop(master);
                 });
         }
     }
 
-    /// Close and wait for the process and reader/writer threads. Used when the
-    /// whole workspace quits, never by a click.
-    pub(crate) fn shutdown(&mut self) {
+    /// First teardown phase for the whole workspace: request HUP and stop input
+    /// without waiting. `Terminals` waits once for every shell together.
+    pub(crate) fn begin_shutdown(&mut self) {
         if self.closed {
-            self.join();
             return;
         }
         self.closed = true;
-        let foreground = self.foreground_group;
-        let process = self.process_id;
+        let foreground = self.foreground_group();
+        signal_groups(foreground, self.process_id, self.process_id, Signal::Hangup);
         if let Some(input) = self.writer.take() {
             let _ = input.send(Input::Stop);
         }
-        if let Some(master) = self.master.take() {
-            let _ = master.resize(PtySize {
-                rows: 2,
-                cols: 2,
-                pixel_width: 0,
-                pixel_height: 0,
-            });
-        }
-        signal_groups(foreground, process, Signal::Hangup);
-        if let Some(mut child) = self.child.take() {
-            let deadline = Instant::now() + READER_WAIT;
-            while Instant::now() < deadline {
-                if child.try_wait().ok().flatten().is_some() {
-                    self.join();
-                    return;
-                }
-                thread::sleep(Duration::from_millis(5));
-            }
-            signal_groups(foreground, process, Signal::Kill);
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        self.join();
     }
 
-    fn join(&mut self) {
-        if let Some(reader) = self.reader.take() {
-            let _ = reader.join();
+    /// Final teardown phase: re-read the live foreground group, kill the
+    /// process session, then join the reader and writer threads.
+    pub(crate) fn finish_shutdown(&mut self) {
+        let session = self.process_id;
+        let foreground = self.foreground_group();
+        signal_groups(foreground, session, session, Signal::Kill);
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let deadline = Instant::now() + Duration::from_millis(100);
+            while Instant::now() < deadline && child.try_wait().ok().flatten().is_none() {
+                thread::sleep(Duration::from_millis(2));
+            }
         }
-        if let Some(writer) = self.writer_thread.take() {
-            let _ = writer.join();
+        self.master.take();
+        self.join_bounded();
+    }
+
+    /// Close and wait for the process and reader/writer threads, bounded so an
+    /// ignored HUP cannot hang a test.
+    #[cfg(test)]
+    pub(crate) fn shutdown(&mut self) {
+        self.begin_shutdown();
+        let deadline = Instant::now() + READER_WAIT;
+        while Instant::now() < deadline {
+            if self.child_exited() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        self.finish_shutdown();
+    }
+
+    fn join_bounded(&mut self) {
+        let deadline = Instant::now() + Duration::from_millis(20);
+        while Instant::now() < deadline
+            && !(self.reader_done.load(Ordering::Acquire)
+                && self.writer_done.load(Ordering::Acquire))
+        {
+            thread::sleep(Duration::from_millis(2));
+        }
+        if self.reader_done.load(Ordering::Acquire) {
+            if let Some(reader) = self.reader.take() {
+                let _ = reader.join();
+            }
+        } else {
+            self.reader.take();
+        }
+        if self.writer_done.load(Ordering::Acquire) {
+            if let Some(writer) = self.writer_thread.take() {
+                let _ = writer.join();
+            }
+        } else {
+            self.writer_thread.take();
         }
     }
 }
@@ -395,25 +487,42 @@ enum Signal {
 }
 
 #[cfg(unix)]
-fn signal_groups(foreground: Option<i32>, process: Option<u32>, signal: Signal) {
+fn signal_groups(
+    foreground: Option<i32>,
+    process: Option<u32>,
+    session: Option<u32>,
+    signal: Signal,
+) {
+    let Some(session) = session.and_then(|sid| i32::try_from(sid).ok()) else {
+        return;
+    };
     let signal = match signal {
         Signal::Hangup => libc::SIGHUP,
         Signal::Kill => libc::SIGKILL,
     };
-    if let Some(group) = foreground.filter(|group| *group > 0) {
+    let signal_group = |group: i32| {
+        if group <= 0 {
+            return;
+        }
+        // A group from this PTY session is safe to signal. A recycled PID in
+        // another session is not, even if tcgetpgrp briefly reported it.
+        if unsafe { libc::getsid(group) } != session {
+            return;
+        }
         unsafe {
             libc::kill(-group, signal);
         }
+    };
+    if let Some(group) = foreground {
+        signal_group(group);
     }
-    if let Some(process) = process.and_then(|pid| i32::try_from(pid).ok()) {
-        unsafe {
-            libc::kill(-process, signal);
-        }
+    if let Some(pid) = process.and_then(|pid| i32::try_from(pid).ok()) {
+        signal_group(pid);
     }
 }
 
 #[cfg(not(unix))]
-fn signal_groups(_: Option<i32>, _: Option<u32>, _: Signal) {}
+fn signal_groups(_: Option<i32>, _: Option<u32>, _: Option<u32>, _: Signal) {}
 
 /// Paste text with the shell's current bracketed-paste mode. Bracketed paste
 /// keeps multi-line text from executing each line while the shell still sees
@@ -541,6 +650,90 @@ mod tests {
         assert!(!two.screen().contents().contains(first.to_str().unwrap()));
         drop((one, two));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_revision_changes_so_the_ui_can_repaint_at_rest() {
+        let session = shell();
+        let before = session.revision();
+        assert!(session.write(b"printf 'revision-ready\\n'\r".to_vec()));
+        wait_for(&session, "revision-ready");
+        assert!(session.revision() > before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scrollback_is_bounded_and_readable() {
+        let session = shell();
+        assert!(
+            session
+                .write(b"i=1; while [ $i -le 60 ]; do echo line-$i; i=$((i+1)); done\r".to_vec())
+        );
+        wait_for(&session, "line-60");
+        assert!(session.scrollback_len() > 0);
+        let mut parser = session.parser();
+        parser.screen_mut().set_scrollback(10);
+        assert!(parser.screen().contents().contains("line-"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn close_reads_the_live_foreground_group_when_a_job_owns_the_pty() {
+        let session = shell();
+        assert!(session.write(b"sleep 30 & echo PID:$!\r".to_vec()));
+        wait_for(&session, "PID:");
+        let pid = {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let contents = {
+                    let parser = session.parser();
+                    parser.screen().contents()
+                };
+                if let Some(pid) = contents.rsplit("PID:").next().and_then(|rest| {
+                    rest.trim_start()
+                        .split(|c: char| !c.is_ascii_digit())
+                        .next()
+                        .filter(|pid| !pid.is_empty())
+                        .and_then(|pid| pid.parse::<u32>().ok())
+                }) {
+                    break pid;
+                }
+                assert!(Instant::now() < deadline, "missing sleep pid: {contents:?}");
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
+        assert!(session.write(b"fg\r".to_vec()));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while session.foreground_group_for_test() != i32::try_from(pid).ok() {
+            assert!(Instant::now() < deadline, "fg did not take the terminal");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let mut session = session;
+        session.shutdown();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while unsafe { libc::kill(pid as i32, 0) } == 0 {
+            assert!(Instant::now() < deadline, "foreground job {pid} survived");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn signalling_ignores_a_group_from_another_session() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        signal_groups(Some(pid as i32), None, Some(pid), Signal::Kill);
+        assert_eq!(
+            unsafe { libc::kill(pid as i32, 0) },
+            0,
+            "an unrelated process group was signalled"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[cfg(unix)]

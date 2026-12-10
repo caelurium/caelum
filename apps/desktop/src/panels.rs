@@ -350,6 +350,7 @@ impl Panels {
     pub fn sync(&mut self, app: &Application) -> bool {
         let mut form_changed = self.worktree_mut().is_some_and(|form| form.sync(app));
         form_changed |= self.terminals.retain_open(app);
+        form_changed |= self.terminals.poll();
         self.terminal.retain(app);
         if self
             .worktree()

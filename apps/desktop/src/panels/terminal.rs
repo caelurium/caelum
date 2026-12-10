@@ -1,7 +1,7 @@
 use std::{collections::HashMap, path::Path, sync::Arc};
 
 use caelum_core::application::Workspace as Application;
-use rune::{Color, El, KeyEvent, Span, TextStyle, Tx, col, row, text};
+use rune::{El, KeyEvent, TextStyle, Tx, col, row};
 use rune_kit::{Kit, ScrollBar, glyphs};
 
 use super::Screen;
@@ -13,8 +13,6 @@ use crate::{
     ui,
 };
 
-const CELL_W: f32 = 6.9;
-const CELL_H: f32 = 17.0;
 const SCREEN_PAD: f32 = 8.0;
 const MIN_COLS: u16 = 20;
 const MIN_ROWS: u16 = 4;
@@ -23,6 +21,7 @@ const MIN_ROWS: u16 = 4;
 pub(crate) struct State {
     active: HashMap<String, TerminalId>,
     focused: Option<(String, TerminalId)>,
+    scrollback: HashMap<TerminalId, f32>,
     notice: Option<String>,
     notice_owner: Option<String>,
 }
@@ -41,6 +40,11 @@ impl State {
                 app.project_is_open(owner)
             }
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn focus_for_test(&mut self, owner: &str, id: TerminalId) {
+        self.focused = Some((owner.to_owned(), id));
     }
 }
 
@@ -73,34 +77,52 @@ pub(crate) fn local_cwd(app: &Application, project: Option<&str>) -> Result<Stri
 /// `active_project`, so its selected checkout is used instead. A runner lane is
 /// pinned to its base checkout; the launch still holds the exact checkout root.
 fn terminal_owner(l: &Live) -> Option<String> {
-    if l.panels.screen == Screen::Remote {
-        return l
+    let project = match l.panels.screen {
+        Screen::Remote => {
+            return l
+                .app
+                .remote
+                .saved
+                .selected
+                .as_deref()
+                .map(caelum_core::remote::native::project_key);
+        }
+        Screen::Home => l.app.home.draft.project.as_deref(),
+        Screen::Conversation => {
+            let index = crate::split::composer_target(l)?;
+            let session = l.app.sessions.get(index)?;
+            (!session.unbound).then_some(session.scope.project.as_str())
+        }
+        _ if l
             .app
-            .remote
-            .saved
-            .selected
-            .as_deref()
-            .map(caelum_core::remote::native::project_key);
-    }
-    // General sessions have an isolated scratch directory, not a checkout. A
-    // previous project must not own their terminal.
-    if l.panels.screen != Screen::Home
-        && l.app
             .selected
             .and_then(|index| l.app.sessions.get(index))
-            .is_some_and(|session| session.unbound)
-    {
-        return None;
-    }
-    let project = crate::checkouts::navigation_path(l)?;
-    match caelum_core::remote::native::checkout_id(project) {
-        Some(id) => Some(caelum_core::remote::native::project_key(id)),
-        None => Some(project.to_owned()),
-    }
+            .is_some_and(|session| session.unbound) =>
+        {
+            None
+        }
+        _ => crate::checkouts::navigation_path(l),
+    }?;
+    Some(match caelum_core::remote::native::checkout_id(project) {
+        Some(id) => caelum_core::remote::native::project_key(id),
+        None => project.to_owned(),
+    })
 }
 
 fn current_owner(l: &Live, owner: &str) -> bool {
     terminal_owner(l).as_deref() == Some(owner)
+}
+
+fn terminal_panel_visible(l: &Live) -> bool {
+    l.panels.screen != Screen::Remote
+        && l.panels.route_id().is_none()
+        && l.panels.inspector == Screen::Terminal
+        && l.panels.overlay().is_none()
+        && l.panels.modal().is_none()
+}
+
+fn terminal_visible(l: &Live, owner: &str, id: TerminalId) -> bool {
+    terminal_panel_visible(l) && current_owner(l, owner) && active_id(l, owner) == Some(id)
 }
 
 fn availability(l: &Live, owner: Option<&str>) -> Result<(), String> {
@@ -142,10 +164,13 @@ fn active_id(l: &Live, owner: &str) -> Option<TerminalId> {
 }
 
 fn new_terminal(s: &mut Workspace, owner: String, tx: &mut Tx) {
+    if !s.inspector.is_open() {
+        return;
+    }
     let l = live_mut(s);
     // A click that was queued before a Home/VM switch must not open a shell in
     // the checkout that happens to be current now.
-    if !current_owner(l, &owner) {
+    if !terminal_panel_visible(l) || !current_owner(l, &owner) {
         return;
     }
     let spawn = match spawn_target(l, &owner) {
@@ -169,13 +194,17 @@ fn new_terminal(s: &mut Workspace, owner: String, tx: &mut Tx) {
 }
 
 fn close_terminal(s: &mut Workspace, owner: String, id: TerminalId, tx: &mut Tx) {
+    if !s.inspector.is_open() {
+        return;
+    }
     let l = live_mut(s);
-    if !current_owner(l, &owner) {
+    if !terminal_visible(l, &owner, id) {
         return;
     }
     if !l.panels.terminals.remove(id) {
         return;
     }
+    l.panels.terminal.scrollback.remove(&id);
     let next = l.panels.terminals.tabs_for(&owner).next().map(|tab| tab.id);
     match next {
         Some(next) => {
@@ -200,8 +229,12 @@ fn close_terminal(s: &mut Workspace, owner: String, id: TerminalId, tx: &mut Tx)
 }
 
 fn select_terminal(s: &mut Workspace, owner: String, id: TerminalId, tx: &mut Tx) {
+    if !s.inspector.is_open() {
+        return;
+    }
     let l = live_mut(s);
-    if !current_owner(l, &owner)
+    if !terminal_panel_visible(l)
+        || !current_owner(l, &owner)
         || l.panels
             .terminals
             .get(id)
@@ -216,17 +249,37 @@ fn select_terminal(s: &mut Workspace, owner: String, id: TerminalId, tx: &mut Tx
     tx.focus_when_shown("terminal-screen", false);
 }
 
-fn resize(s: &mut Workspace, owner: &str, id: TerminalId, [_, _, width, height]: [f32; 4]) {
+fn scroll_terminal(s: &mut Workspace, owner: &str, id: TerminalId, dy: f32) -> bool {
+    if !s.inspector.is_open() {
+        return false;
+    }
     let l = live_mut(s);
-    if !current_owner(l, owner) {
+    if !terminal_visible(l, owner, id) {
+        return false;
+    }
+    let Some(tab) = l.panels.terminals.get(id).filter(|tab| tab.owner == owner) else {
+        return false;
+    };
+    let max = tab.session.scrollback_len() as f32;
+    let scroll = l.panels.terminal.scrollback.entry(id).or_insert(0.0);
+    *scroll = (*scroll + dy / terminal::CELL_H).clamp(0.0, max);
+    true
+}
+
+fn resize(s: &mut Workspace, owner: &str, id: TerminalId, [_, _, width, height]: [f32; 4]) {
+    if !s.inspector.is_open() {
+        return;
+    }
+    let l = live_mut(s);
+    if !terminal_visible(l, owner, id) {
         return;
     }
     let Some(tab) = l.panels.terminals.get(id).filter(|tab| tab.owner == owner) else {
         return;
     };
-    let cols = (((width - SCREEN_PAD * 2.0) / CELL_W).floor() as i64)
+    let cols = (((width - SCREEN_PAD * 2.0) / terminal::CELL_W).floor() as i64)
         .clamp(i64::from(MIN_COLS), i64::from(MAX_COLS)) as u16;
-    let rows = (((height - SCREEN_PAD * 2.0) / CELL_H).floor() as i64)
+    let rows = (((height - SCREEN_PAD * 2.0) / terminal::CELL_H).floor() as i64)
         .clamp(i64::from(MIN_ROWS), i64::from(MAX_ROWS)) as u16;
     tab.session.resize(cols, rows);
 }
@@ -238,8 +291,11 @@ fn terminal_key(
     ev: &KeyEvent,
     tx: &mut Tx,
 ) -> bool {
+    if !s.inspector.is_open() {
+        return false;
+    }
     let l = live_mut(s);
-    if !current_owner(l, owner) {
+    if !terminal_visible(l, owner, id) {
         return false;
     }
     let Some(tab) = l.panels.terminals.get(id).filter(|tab| tab.owner == owner) else {
@@ -253,6 +309,7 @@ fn terminal_key(
         note(l, Some(owner), "This shell has exited.");
         return true;
     }
+    l.panels.terminal.scrollback.remove(&id);
     if !tab.session.write(bytes) {
         note(l, Some(owner), "This shell has exited.");
     }
@@ -261,14 +318,14 @@ fn terminal_key(
 
 /// Paste into the focused terminal, using the shell's bracketed-paste mode.
 pub(crate) fn paste(s: &mut Workspace, text: &str) {
-    if text.is_empty() {
+    if text.is_empty() || !s.inspector.is_open() {
         return;
     }
     let l = live_mut(s);
     let Some((owner, id)) = l.panels.terminal.focused.clone() else {
         return;
     };
-    if !current_owner(l, &owner) {
+    if !terminal_visible(l, &owner, id) {
         return;
     }
     let Some(tab) = l.panels.terminals.get(id).filter(|tab| tab.owner == owner) else {
@@ -278,6 +335,7 @@ pub(crate) fn paste(s: &mut Workspace, text: &str) {
         note(l, Some(&owner), "This shell has exited.");
         return;
     }
+    l.panels.terminal.scrollback.remove(&id);
     if !tab.session.paste(text) {
         note(l, Some(&owner), "This shell has exited.");
     }
@@ -309,7 +367,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         .and_then(|owner| l.panels.terminals.get(active_id(l, owner)?));
     let mono = TextStyle {
         size: 11.5,
-        line_height: CELL_H,
+        line_height: terminal::CELL_H,
         ..k.ty.mono
     };
 
@@ -399,8 +457,12 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
     }
 
     let focused = l.focus_key.as_deref() == Some("terminal-screen");
+    let scroll = active
+        .and_then(|tab| l.panels.terminal.scrollback.get(&tab.id))
+        .copied()
+        .unwrap_or(0.0);
     let screen = if let Some(tab) = active {
-        terminal_screen(tab, &mono, focused, k)
+        terminal_screen(tab, &mono, focused, scroll, k)
     } else if available.is_ok() {
         col()
             .w_full()
@@ -414,17 +476,26 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
     content.child(screen)
 }
 
-fn terminal_screen(tab: &terminal::Tab, mono: &TextStyle, focused: bool, k: &Kit) -> El {
-    let parser = tab.session.parser();
+fn terminal_screen(
+    tab: &terminal::Tab,
+    mono: &TextStyle,
+    focused: bool,
+    scroll: f32,
+    k: &Kit,
+) -> El {
+    let mut parser = tab.session.parser();
+    let max_scroll = parser.screen().scrollback_len();
+    let scroll = scroll.round().clamp(0.0, max_scroll as f32) as usize;
+    parser.screen_mut().set_scrollback(scroll);
     let screen = parser.screen();
     let (rows, cols) = screen.size();
     let (cursor_row, cursor_col) = screen.cursor_position();
-    let view = ScreenView {
+    let view = terminal::ScreenView {
         screen,
         cols: cols.get(),
         cursor_row,
         cursor_col,
-        cursor_visible: !screen.hide_cursor(),
+        cursor_visible: scroll == 0 && !screen.hide_cursor(),
         focused,
         mono,
         k,
@@ -440,6 +511,7 @@ fn terminal_screen(tab: &terminal::Tab, mono: &TextStyle, focused: bool, k: &Kit
     let layout_owner = owner.clone();
     let focus_owner = owner.clone();
     let press_owner = owner.clone();
+    let wheel_owner = owner.clone();
     col()
         .key("terminal-screen")
         .w_full()
@@ -451,6 +523,7 @@ fn terminal_screen(tab: &terminal::Tab, mono: &TextStyle, focused: bool, k: &Kit
         .label("Terminal output")
         .focusable(true)
         .focus_ring(1.0, -1.0, k.c.border_focus)
+        .on_wheel(move |s: &mut Workspace, ev, _| scroll_terminal(s, &wheel_owner, id, ev.dy))
         .on_key(move |s: &mut Workspace, ev, tx| terminal_key(s, &key_owner, id, ev, tx))
         .on_layout_tx(move |s: &mut Workspace, rect, _| resize(s, &layout_owner, id, rect))
         .on_focus_change(move |s: &mut Workspace, focused, _| {
@@ -471,172 +544,6 @@ fn terminal_screen(tab: &terminal::Tab, mono: &TextStyle, focused: bool, k: &Kit
         .scroll(rune::ScrollSpec { stick_bottom: true })
         .child(lines)
         .scroll_bar(k)
-}
-
-#[derive(Clone, Copy, PartialEq)]
-struct CellStyle {
-    fg: Color,
-    bg: Option<Color>,
-    bold: bool,
-    italic: bool,
-    underline: bool,
-}
-
-struct ScreenView<'a> {
-    screen: &'a vt100::Screen,
-    cols: u16,
-    cursor_row: u16,
-    cursor_col: u16,
-    cursor_visible: bool,
-    focused: bool,
-    mono: &'a TextStyle,
-    k: &'a Kit,
-}
-
-impl ScreenView<'_> {
-    fn line(&self, row: u16) -> El {
-        let mut last = 0usize;
-        for col in 0..self.cols {
-            let Some(cell) = self.screen.cell(row, col) else {
-                continue;
-            };
-            if cell.is_wide_continuation() {
-                continue;
-            }
-            if !cell.contents().trim().is_empty()
-                || cell.bgcolor() != vt100::Color::Default
-                || cell.inverse()
-            {
-                last = usize::from(col) + 1;
-            }
-        }
-        if self.cursor_row == row && self.cursor_visible {
-            last = last.max(usize::from(self.cursor_col) + 1);
-        }
-        let mut line = String::new();
-        let mut spans: Vec<(usize, usize, CellStyle)> = Vec::new();
-        for col in 0..last as u16 {
-            let Some(cell) = self.screen.cell(row, col) else {
-                continue;
-            };
-            if cell.is_wide_continuation() {
-                continue;
-            }
-            let cursor = self.cursor_visible && self.cursor_row == row && self.cursor_col == col;
-            let style = style(cell, cursor, self.focused, self.k);
-            let start = line.len();
-            if cell.contents().is_empty() {
-                line.push(' ');
-            } else {
-                line.push_str(cell.contents());
-            }
-            match spans.last_mut() {
-                Some((_, end, previous)) if *previous == style => *end = line.len(),
-                _ => spans.push((start, line.len(), style)),
-            }
-        }
-        let spans: Vec<Span> = spans
-            .into_iter()
-            .map(|(start, end, style)| {
-                let mut span = Span::new(start, end).color(style.fg);
-                if style.bold {
-                    span = span.weight(600.0);
-                }
-                if style.italic {
-                    span = span.italic();
-                }
-                if style.underline {
-                    span = span.underline(style.fg);
-                }
-                if let Some(bg) = style.bg {
-                    span = span.bg(bg, 0.0);
-                }
-                span
-            })
-            .collect();
-        text(line)
-            .font(*self.mono)
-            .color(self.k.c.text_base)
-            .nowrap()
-            .spans(spans)
-            .selectable(true)
-            .w_full()
-            .h(CELL_H)
-    }
-}
-
-fn style(cell: &vt100::Cell, cursor: bool, focused: bool, k: &Kit) -> CellStyle {
-    let mut fg = ansi(cell.fgcolor(), k).unwrap_or(k.c.text_base);
-    let mut bg = ansi(cell.bgcolor(), k);
-    if cell.inverse() {
-        let inverse_bg = bg.unwrap_or(k.c.bg_base);
-        bg = Some(fg);
-        fg = inverse_bg;
-    }
-    if cell.dim() {
-        fg = fg.mix(k.c.bg_base, 0.35);
-    }
-    if cursor {
-        bg = Some(if focused {
-            k.c.text_base
-        } else {
-            k.alpha(k.c.text_base, 0.32)
-        });
-        if focused {
-            fg = k.c.bg_base;
-        }
-    }
-    CellStyle {
-        fg,
-        bg,
-        bold: cell.bold(),
-        italic: cell.italic(),
-        underline: cell.underline(),
-    }
-}
-
-fn ansi(color: vt100::Color, k: &Kit) -> Option<Color> {
-    Some(match color {
-        vt100::Color::Default => return None,
-        vt100::Color::Idx(0) => k.c.text_muted,
-        vt100::Color::Idx(1) => k.c.danger.fg,
-        vt100::Color::Idx(2) => k.c.success.fg,
-        vt100::Color::Idx(3) => k.c.warning.fg,
-        vt100::Color::Idx(4) => k.c.info.fg,
-        vt100::Color::Idx(5) => k.c.danger.fg.mix(k.c.info.fg, 0.5),
-        vt100::Color::Idx(6) => k.c.success.fg.mix(k.c.info.fg, 0.5),
-        vt100::Color::Idx(7) => k.c.text_base,
-        vt100::Color::Idx(8) => k.c.text_faint,
-        vt100::Color::Idx(9) => k.c.danger.fg.mix(k.c.text_base, 0.25),
-        vt100::Color::Idx(10) => k.c.success.fg.mix(k.c.text_base, 0.25),
-        vt100::Color::Idx(11) => k.c.warning.fg.mix(k.c.text_base, 0.25),
-        vt100::Color::Idx(12) => k.c.info.fg.mix(k.c.text_base, 0.25),
-        vt100::Color::Idx(13) => k.c.danger.fg.mix(k.c.info.fg, 0.65),
-        vt100::Color::Idx(14) => k.c.success.fg.mix(k.c.info.fg, 0.65),
-        vt100::Color::Idx(15) => k.c.text_base,
-        vt100::Color::Idx(index) => indexed(index),
-        vt100::Color::Rgb(red, green, blue) => rgb(red, green, blue),
-    })
-}
-
-fn indexed(index: u8) -> Color {
-    let value = match index {
-        16..=231 => {
-            let index = index - 16;
-            let level = |n: u8| if n == 0 { 0 } else { 55 + n * 40 };
-            [level(index / 36), level((index % 36) / 6), level(index % 6)]
-        }
-        232..=255 => {
-            let level = 8 + (index - 232) * 10;
-            [level, level, level]
-        }
-        _ => [128, 128, 128],
-    };
-    rgb(value[0], value[1], value[2])
-}
-
-fn rgb(red: u8, green: u8, blue: u8) -> Color {
-    rune::color::hex(&format!("#{red:02x}{green:02x}{blue:02x}")).unwrap_or(Color::WHITE)
 }
 
 /// Offline first-run scene: a parsed prompt and result, with no child process.
@@ -692,6 +599,7 @@ test terminal::pty::resizes_screen ... \x1b[32mok\x1b[0m\r\n\
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::split::{ActivePane, SecondaryPane};
     use rune::Key;
 
     #[test]
@@ -789,11 +697,22 @@ mod tests {
     }
 
     #[test]
+    fn remote_screen_without_a_selection_never_falls_back_to_a_local_checkout() {
+        let mut state = Workspace::live(None);
+        let l = state.live.as_mut().unwrap();
+        l.app.active_project = Some("/projects/local".into());
+        l.app.remote.saved.selected = None;
+        l.panels.screen = Screen::Remote;
+        assert_eq!(terminal_owner(l), None);
+        assert!(availability(l, None).is_err());
+    }
+
+    #[test]
     fn a_runner_lane_is_pinned_to_its_base_checkout() {
         let mut state = Workspace::live(None);
         let l = state.live.as_mut().unwrap();
         l.app.active_project = Some("boat://checkout/machine/opencode".into());
-        l.panels.screen = Screen::Conversation;
+        l.panels.screen = Screen::Files;
         assert_eq!(
             terminal_owner(l).as_deref(),
             Some("boat://checkout/machine")
@@ -824,6 +743,159 @@ mod tests {
         l.panels.screen = Screen::Home;
         assert_eq!(terminal_owner(l), None);
         assert!(availability(l, None).is_err());
+    }
+
+    #[test]
+    fn wheel_scrolls_the_active_terminal_history_and_returns_to_live() {
+        let mut state = Workspace::live(None);
+        let mut history = String::new();
+        for index in 0..40 {
+            history.push_str(&format!("history-line-{index}\r\n"));
+        }
+        let id = {
+            let l = state.live.as_mut().unwrap();
+            l.app.active_project = Some("/projects/history".into());
+            l.panels.screen = Screen::Files;
+            l.panels.inspector = Screen::Terminal;
+            let id = l.panels.terminals.fixture(
+                "/projects/history",
+                "Terminal 1",
+                40,
+                8,
+                history.as_bytes(),
+            );
+            l.panels
+                .terminal
+                .active
+                .insert("/projects/history".into(), id);
+            id
+        };
+        state.inspector.set_open(true);
+        assert!(scroll_terminal(&mut state, "/projects/history", id, 120.0));
+        let scrolled = *state
+            .live
+            .as_ref()
+            .unwrap()
+            .panels
+            .terminal
+            .scrollback
+            .get(&id)
+            .unwrap();
+        assert!(scrolled > 0.0);
+        assert!(scroll_terminal(
+            &mut state,
+            "/projects/history",
+            id,
+            -10_000.0
+        ));
+        assert_eq!(
+            state
+                .live
+                .as_ref()
+                .unwrap()
+                .panels
+                .terminal
+                .scrollback
+                .get(&id),
+            Some(&0.0)
+        );
+    }
+
+    #[test]
+    fn key_and_paste_from_a_hidden_tab_or_closed_inspector_are_ignored() {
+        let mut state = Workspace::live(None);
+        let (first, second) = {
+            let l = state.live.as_mut().unwrap();
+            l.app.active_project = Some("/projects/history".into());
+            l.panels.screen = Screen::Files;
+            l.panels.inspector = Screen::Terminal;
+            let first = l.panels.terminals.fixture(
+                "/projects/history",
+                "Terminal 1",
+                40,
+                8,
+                b"$ first\r\n",
+            );
+            let second = l.panels.terminals.fixture(
+                "/projects/history",
+                "Terminal 2",
+                40,
+                8,
+                b"$ second\r\n",
+            );
+            l.panels
+                .terminal
+                .active
+                .insert("/projects/history".into(), second);
+            l.panels.terminal.focus_for_test("/projects/history", first);
+            (first, second)
+        };
+        state.inspector.set_open(true);
+        let event = KeyEvent {
+            key: Key::Text("x".into()),
+            mods: Default::default(),
+        };
+        assert!(!terminal_key(
+            &mut state,
+            "/projects/history",
+            first,
+            &event,
+            &mut Tx::default()
+        ));
+        assert!(
+            state
+                .live
+                .as_ref()
+                .unwrap()
+                .panels
+                .terminal
+                .notice
+                .is_none()
+        );
+        state.inspector.set_open(false);
+        paste(&mut state, "hidden paste");
+        assert!(
+            state
+                .live
+                .as_ref()
+                .unwrap()
+                .panels
+                .terminal
+                .notice
+                .is_none()
+        );
+        assert_eq!(
+            state
+                .live
+                .as_ref()
+                .unwrap()
+                .panels
+                .terminals
+                .get(second)
+                .unwrap()
+                .id,
+            second
+        );
+    }
+
+    #[test]
+    fn conversation_follows_the_focused_secondary_checkout() {
+        let mut state = Workspace::live(None);
+        let l = state.live.as_mut().unwrap();
+        l.app.active_project = Some("/projects/primary".into());
+        let primary = l.app.new_session(caelum_core::application::Scope {
+            project: "/projects/primary".into(),
+            provider: caelum_core::application::Provider::Codex,
+        });
+        l.app.select(primary);
+        let secondary = l.app.new_session(caelum_core::application::Scope {
+            project: "/projects/secondary".into(),
+            provider: caelum_core::application::Provider::Codex,
+        });
+        l.split.deck = vec![SecondaryPane::Session(secondary)];
+        l.split.active = ActivePane::Secondary;
+        l.panels.screen = Screen::Conversation;
+        assert_eq!(terminal_owner(l).as_deref(), Some("/projects/secondary"));
     }
 
     #[test]
