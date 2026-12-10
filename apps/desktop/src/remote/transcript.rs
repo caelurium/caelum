@@ -138,7 +138,7 @@ pub(super) fn view(
         .items_center()
         .scroll(ScrollSpec { stick_bottom: true });
     let l = live(s);
-    if matches!(&l.remote.open_when_ready, Some((owner, super::checkout::Open::Native(caelum_core::remote::native::SessionIntent::New) | super::checkout::Open::Pi)) if owner == id)
+    if matches!(&l.remote.open_when_ready, Some((owner, super::checkout::Open::Native(caelum_core::remote::native::SessionIntent::New, _) | super::checkout::Open::Pi)) if owner == id)
     {
         return viewport;
     }

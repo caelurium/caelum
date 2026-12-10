@@ -4,14 +4,18 @@ use crate::{
     panels::Screen,
     ui,
 };
-use caelum_core::remote::{VmLink, native::SessionIntent};
+use caelum_core::{
+    application::Provider,
+    remote::{VmLink, native::SessionIntent},
+};
 use rune::{El, Tx};
 use rune_kit::Kit;
 use std::time::Instant;
 
 #[derive(Clone, Copy)]
 pub(super) enum Open {
-    Native(SessionIntent),
+    /// Native retry keeps the provider the displayed thread asked for.
+    Native(SessionIntent, Option<Provider>),
     Pi,
 }
 
@@ -106,14 +110,18 @@ pub(crate) fn select(s: &mut Workspace, id: &str) {
     session(s, id, SessionIntent::Reopen);
 }
 
-fn native_lane(l: &Live, id: &str) -> String {
-    if l.app
+fn native_lane(l: &Live, id: &str, provider: Option<Provider>) -> String {
+    let runner = l
+        .app
         .remote
         .saved
         .checkouts
         .get(id)
-        .is_some_and(|c| c.opencode_runner)
-    {
+        .is_some_and(|c| c.opencode_runner);
+    // Legacy/explicit calls without a provider keep the checkout's runner lane. A displayed
+    // provider only takes that lane when it is actually OpenCode; Codex on a runner checkout
+    // still uses its own native lane.
+    if runner && provider.is_none_or(|provider| provider == Provider::OpenCode) {
         format!("{id}/opencode")
     } else {
         id.to_owned()
@@ -130,7 +138,7 @@ pub(super) fn session_for(
     intent: SessionIntent,
     provider: Option<caelum_core::application::Provider>,
 ) {
-    let lane = native_lane(live(s), id);
+    let lane = native_lane(live(s), id, provider);
     if super::native::open_for(live_mut(s), &lane, intent, provider) {
         return;
     }
@@ -138,7 +146,7 @@ pub(super) fn session_for(
         live_mut(s).app.select_remote(id);
     }
     show(s, true);
-    live_mut(s).remote.open_when_ready = Some((id.into(), Open::Native(intent)));
+    live_mut(s).remote.open_when_ready = Some((id.into(), Open::Native(intent, provider)));
 }
 
 pub(super) fn launch_pi(s: &mut Workspace, id: &str) {
@@ -202,7 +210,7 @@ pub(crate) fn sync(l: &mut Live, tx: &mut Tx) -> bool {
                 ))
                 || thread.awaiting_native()
             {
-                l.remote.open_when_ready = Some((id, Open::Native(SessionIntent::Reopen)));
+                l.remote.open_when_ready = Some((id, Open::Native(SessionIntent::Reopen, None)));
             }
             changed = true;
         }
@@ -218,9 +226,9 @@ pub(crate) fn sync(l: &mut Live, tx: &mut Tx) -> bool {
         } else if l.panels.overlay().is_none()
             && !l.app.remote.jobs.contains_key(&id)
             && match intent {
-                Open::Native(intent) => {
-                    let lane = native_lane(l, &id);
-                    super::native::open(l, &lane, intent)
+                Open::Native(intent, provider) => {
+                    let lane = native_lane(l, &id, provider);
+                    super::native::open_for(l, &lane, intent, provider)
                 }
                 Open::Pi => {
                     l.app.can_open_vm_session(&id)

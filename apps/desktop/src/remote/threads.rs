@@ -35,35 +35,51 @@ pub(crate) fn start(s: &mut Workspace, id: &str) {
     super::checkout::session(s, id, caelum_core::remote::native::SessionIntent::New);
 }
 
+enum NewThread {
+    Native(Provider),
+    Boat,
+    Picker,
+}
+
 /// The normal titlebar/shortcut entry: a displayed native thread starts another native
-/// editor with its own provider, while a remote-only Boat thread starts another Boat thread
-/// with its true provider. A picker/launcher choice does not come through here.
+/// editor with its own provider, a Boat thread starts another Boat thread with the same
+/// provider, and a lane that genuinely cannot support the displayed provider opens the
+/// existing destination picker instead of silently switching providers.
 pub(crate) fn start_displayed(s: &mut Workspace, id: &str) {
-    let provider =
-        live(s)
-            .app
-            .remote
-            .saved
-            .checkouts
-            .get(id)
-            .map(|checkout| match checkout.thread.provider {
-                VmProvider::Codex => Some(Provider::Codex),
-                VmProvider::OpenCode if checkout.opencode_runner => Some(Provider::OpenCode),
-                _ => None,
-            });
-    match provider {
-        Some(Some(provider)) => {
-            super::checkout::session_for(
-                s,
-                id,
-                caelum_core::remote::native::SessionIntent::New,
-                Some(provider),
-            );
+    let details = {
+        let l = live(s);
+        l.app.remote.saved.checkouts.get(id).map(|checkout| {
+            (
+                checkout.thread.provider,
+                checkout.opencode_runner,
+                l.app.can_open_vm_session(id),
+                l.app.can_start_vm_session(id),
+            )
+        })
+    };
+    let Some((provider, runner, native, boat)) = details else {
+        return crate::palette::destinations::open(live_mut(s));
+    };
+    let action = match provider {
+        VmProvider::Codex if native => NewThread::Native(Provider::Codex),
+        VmProvider::Codex if boat => NewThread::Boat,
+        VmProvider::Pi if boat => NewThread::Boat,
+        VmProvider::OpenCode if runner && native => NewThread::Native(Provider::OpenCode),
+        _ => NewThread::Picker,
+    };
+    match action {
+        NewThread::Native(provider) => super::checkout::session_for(
+            s,
+            id,
+            caelum_core::remote::native::SessionIntent::New,
+            Some(provider),
+        ),
+        NewThread::Boat => {
+            if !new_boat_conversation(s, id) {
+                crate::palette::destinations::open(live_mut(s));
+            }
         }
-        Some(None) => {
-            new_boat_conversation(s, id);
-        }
-        None => {}
+        NewThread::Picker => crate::palette::destinations::open(live_mut(s)),
     }
 }
 
