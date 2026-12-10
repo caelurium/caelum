@@ -98,6 +98,38 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
         .scroll_bar(k)
 }
 
+pub(crate) fn approval_detail(prompt: &ApprovalPrompt) -> String {
+    let description = prompt.description.trim();
+    if let Some(command) = description.lines().find_map(|line| {
+        let line = line.trim();
+        line.strip_prefix("Command:")
+            .or_else(|| line.strip_prefix("command:"))
+            .map(str::trim)
+            .filter(|command| !command.is_empty())
+    }) {
+        return command.to_owned();
+    }
+    let summary = prompt.summary.to_ascii_lowercase();
+    let generic = [
+        "requests approval",
+        "needs your permission",
+        "permission required",
+    ]
+    .iter()
+    .any(|phrase| summary.contains(phrase));
+    if generic
+        && let Some(detail) = description.lines().map(str::trim).find(|line| {
+            !line.is_empty()
+                && !line.starts_with("Working directory:")
+                && !line.starts_with("Requested ")
+                && !line.starts_with(['{', '"', '['])
+        })
+    {
+        return detail.to_owned();
+    }
+    prompt.summary.clone()
+}
+
 pub(crate) fn actions(l: &Live, prompt: &ApprovalPrompt, k: &Kit) -> El {
     let busy = l.app.scoped_approval_pending(prompt)
         || !crate::remote::native::project_ready(l, &prompt.project_path);
@@ -182,35 +214,76 @@ fn overview_visible(l: &Live) -> bool {
             ))
 }
 
-fn pending(l: &Live) -> Vec<(usize, ApprovalPrompt)> {
+fn session_matches(l: &Live, index: usize, prompt: &ApprovalPrompt) -> bool {
+    let session = &l.app.sessions[index];
+    !session.archived()
+        && !session.forgotten()
+        && prompt.project_path == session.scope.project
+        && prompt.provider == session.scope.provider.as_str()
+        && match &prompt.session_id {
+            Some(id) => Some(id) == session.remote_id.as_ref(),
+            None => session.working() || session.stopping() || !session.shells.is_empty(),
+        }
+}
+
+fn owner_index(l: &Live, prompt: &ApprovalPrompt) -> Option<usize> {
+    let mut fallback = None;
+    for index in 0..l.app.sessions.len() {
+        if !session_matches(l, index, prompt) {
+            continue;
+        }
+        if prompt.session_id.is_some() || l.app.sessions[index].can_answer_request() {
+            return Some(index);
+        }
+        fallback.get_or_insert(index);
+    }
+    fallback
+}
+
+fn shown_inline(l: &Live, prompt: &ApprovalPrompt) -> bool {
+    match prompt.session_id {
+        Some(_) => owner_index(l, prompt).is_some_and(|index| visible_inline(l, index)),
+        None => (0..l.app.sessions.len())
+            .any(|index| visible_inline(l, index) && session_matches(l, index, prompt)),
+    }
+}
+
+struct Candidate<'a> {
+    prompt: &'a ApprovalPrompt,
+    owner: usize,
+    blocked: Option<&'static str>,
+}
+
+fn candidates(l: &Live) -> Vec<Candidate<'_>> {
     if overview_visible(l) {
         return Vec::new();
     }
     let mut seen = std::collections::HashSet::new();
-    let mut pending = Vec::new();
-    for (index, session) in l.app.sessions.iter().enumerate() {
-        if session.archived() || session.forgotten() || visible_inline(l, index) {
+    let mut candidates = Vec::new();
+    for prompt in &l.app.approvals {
+        let identity = (
+            prompt.project_path.as_str(),
+            prompt.provider.as_str(),
+            prompt.session_id.as_deref(),
+            prompt.request_id.as_str(),
+        );
+        if !seen.insert(identity) || shown_inline(l, prompt) {
             continue;
         }
-        let Some(prompt) = l.app.pending_approval_for(index) else {
+        let Some(owner) = owner_index(l, prompt) else {
             continue;
         };
-        let identity = (
-            prompt.project_path.clone(),
-            prompt.provider.clone(),
-            prompt.session_id.clone(),
-            prompt.request_id.clone(),
-            prompt.attempt.clone(),
-        );
-        if seen.insert(identity) {
-            pending.push((index, prompt.clone()));
-        }
+        candidates.push(Candidate {
+            prompt,
+            owner,
+            blocked: blocker(l, owner, prompt),
+        });
     }
-    pending
+    candidates
 }
 
 fn blocker(l: &Live, index: usize, prompt: &ApprovalPrompt) -> Option<&'static str> {
-    if l.app.pending_approval_for(index) != Some(prompt) {
+    if !l.app.approvals.contains(prompt) {
         return Some("This request is no longer pending.");
     }
     let Some(session) = l.app.sessions.get(index) else {
@@ -247,6 +320,14 @@ fn respond(
         }
         None => fallback,
     };
+    let Some(session) = l.app.sessions.get(index) else {
+        return;
+    };
+    if !session.can_answer_request()
+        || !crate::remote::native::project_ready(l, &prompt.project_path)
+    {
+        return;
+    }
     l.app.respond_to_approval(index, prompt, decision);
 }
 
@@ -255,24 +336,37 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     if l.base_obscured() {
         return;
     }
-    let pending = pending(l);
-    let total = pending.len();
-    let Some((index, prompt)) = pending.into_iter().next() else {
+    let candidates = candidates(l);
+    let total = candidates.len();
+    if candidates.is_empty() {
         return;
-    };
+    }
+    let position = candidates
+        .iter()
+        .position(|candidate| candidate.blocked.is_none())
+        .unwrap_or(0);
+    let candidate = &candidates[position];
+    let index = candidate.owner;
+    let prompt = candidate.prompt;
     let session = &l.app.sessions[index];
     let project = crate::checkouts::project_name(&l.app, l.app.group_path(&session.scope.project));
     let provider = ui::provider_name(session.scope.provider);
-    let thread = session
-        .title
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or("Session");
+    let thread = if prompt.session_id.is_some() {
+        session
+            .title
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or("Session")
+    } else {
+        "Project-wide"
+    };
     let owner = session.key();
     let summary = prompt.summary.trim();
-    let command = (!prompt.description.trim().is_empty()).then(|| prompt.description.trim());
-    let blocked = blocker(l, index, &prompt);
+    let detail = approval_detail(prompt);
+    let command = (!detail.trim().is_empty()).then_some(detail);
+    let show_summary = !summary.is_empty() && command.as_deref() != Some(summary);
+    let blocked = candidate.blocked;
     let allow = prompt.clone();
     let deny = prompt.clone();
     let allow_owner = owner.clone();
@@ -286,7 +380,7 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         .padding(14.0)
         .gap(10.0)
         .radius(12.0)
-        .fill(k.alpha(k.c.layer_02, 0.96))
+        .fill(k.c.layer_02)
         .border(1.0, k.c.border_strong)
         .shadow(
             8.0,
@@ -319,13 +413,14 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 .truncate()
                 .w_full(),
         )
-        .children((!summary.is_empty()).then(|| {
+        .children(show_summary.then(|| {
             rune::text(summary)
                 .font(k.ty.ui)
                 .color(k.c.text_muted)
                 .wrap()
         }))
         .children(command.map(|command| {
+            let help = command.clone();
             rune::text(command)
                 .key("floating-approval-command")
                 .font(rune::TextStyle {
@@ -335,7 +430,7 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 })
                 .color(k.c.text_muted)
                 .max_lines(3)
-                .help(command)
+                .help(help)
                 .w_full()
                 .px(8.0)
                 .py(6.0)
@@ -356,7 +451,8 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 .justify_between()
                 .gap(8.0)
                 .children((total > 1).then(|| {
-                    ui::caption(format!("1 of {total}"), k).key("floating-approval-count")
+                    ui::caption(format!("{} of {total}", position + 1), k)
+                        .key("floating-approval-count")
                 }))
                 .child(
                     row()

@@ -46,7 +46,8 @@ pub(super) fn scene(l: &mut Live, project: &str, name: &str) -> bool {
                 session_id: Some("thread-rune".into()),
                 request_id: "floating-rune".into(),
                 summary: "Run the focused keyboard tests?".into(),
-                description: "cargo test -p rune --lib keyboard_focus -- --nocapture".into(),
+                description: "Command: cargo test -p rune --lib keyboard_focus -- --nocapture"
+                    .into(),
                 attempt: "floating-rune-attempt".into(),
                 repeatable: Some(ApprovalRule::ExactCommand(
                     "cargo test -p rune --lib keyboard_focus -- --nocapture".into(),
@@ -58,7 +59,7 @@ pub(super) fn scene(l: &mut Live, project: &str, name: &str) -> bool {
                 session_id: Some("thread-release".into()),
                 request_id: "floating-release".into(),
                 summary: "Package the release build?".into(),
-                description: "cargo build --release -p caelum-desktop".into(),
+                description: "Command: cargo build --release -p caelum-desktop".into(),
                 attempt: "floating-release-attempt".into(),
                 repeatable: None,
             },

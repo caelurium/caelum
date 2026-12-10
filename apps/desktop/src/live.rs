@@ -2,7 +2,7 @@
 //! provider activity and history reconciliation live in caelum-core.
 
 mod approval_rules;
-pub(crate) use approval_rules::{open as open_rules, view as rules_view};
+pub(crate) use approval_rules::{approval_detail, open as open_rules, view as rules_view};
 mod attention;
 mod composer;
 mod events;

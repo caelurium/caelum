@@ -64,7 +64,11 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .gap(12.0)
         .child(header::view(s, k));
     let Some((project, url)) = &live(s).panels.review else {
-        return content.child(label("Choose a pull request", k));
+        return content.child(ui::empty(
+            "Choose a pull request",
+            "Open a pull request to review its files, checks and discussion.",
+            k,
+        ));
     };
     let Some(review) = live(s)
         .app
@@ -165,11 +169,12 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         content = content.child(if review.cursors.len() < 3 && review.error.is_none() {
             ui::skeleton("Loading discussion", 3, k)
         } else {
-            ui::caption(
-                "No discussion yet. Review comments and replies will appear here.",
+            ui::empty(
+                "No discussion yet",
+                "Review comments and replies will appear here.",
                 k,
             )
-            .py(12.0)
+            .key("review-discussion-empty")
         });
     }
     let mut discussion = col().w_full().gap(4.0);
@@ -310,7 +315,9 @@ fn review_files_view(
         .filter(|(_, f)| f.path.to_lowercase().contains(&query))
         .map(|(i, _)| i)
         .collect();
+    let no_matches = indices.is_empty();
     let keys = indices.clone();
+    let rows = indices.clone();
     let files = col()
         .w_full()
         .growth(rune::GrowthSpec::default())
@@ -326,7 +333,7 @@ fn review_files_view(
             },
             move |s: &Workspace, i| {
                 let r = &live(s).app.services.reviews[&lookup];
-                let f = &r.files()[indices[i]];
+                let f = &r.files()[rows[i]];
                 let path = f.path.clone();
                 let count = r.threads.iter().filter(|t| t.path == path).count();
                 let selected = live(s).panels.review_file.as_ref() == Some(&path);
@@ -349,28 +356,25 @@ fn review_files_view(
                     .filter(|t| t.path == f.path && !t.is_resolved)
                     .take(3)
                 {
-                    let id = thread.id.clone();
-                    item = item.child(
-                        Button::new(format!(
-                            "Line {} · {}",
-                            thread.line.or(thread.original_line).unwrap_or(0),
-                            thread
-                                .comments
-                                .first()
-                                .and_then(|c| c.author.as_ref())
-                                .map(|a| a.login.as_str())
-                                .unwrap_or("Thread")
-                        ))
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press_tx(move |s: &mut Workspace, tx| jump_thread(s, &id, tx))
-                        .build(&kit)
-                        .key(format!("thread-link-{}", thread.id))
-                        .pl(12.0),
-                    );
+                    item = item.child(review_thread_link(thread, &kit));
                 }
                 item
             },
         );
+    let file_list = col()
+        .w_full()
+        .children((no_matches && review.files_loaded()).then(|| {
+            ui::caption(
+                if query.is_empty() {
+                    "No changed files"
+                } else {
+                    "No changed files match"
+                },
+                k,
+            )
+            .padding(8.0)
+        }))
+        .child(files);
     let compact = rune::memo::window_layout("main-pane").is_some_and(|r| r[2] < 640.0);
     let show_nav = live(s).panels.review_nav.unwrap_or(!compact);
     let nav = col()
@@ -397,7 +401,7 @@ fn review_files_view(
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(files)
+                .child(file_list)
                 .scroll_bar(k),
         );
     let nav = if compact {
@@ -459,7 +463,10 @@ fn review_files_view(
         .child(
             quiet_button(&rune_kit::shell::SIDEBAR, "Toggle changed files")
                 .expanded(show_nav)
-                .on_press(move |s: &mut Workspace| {
+                .on_press_tx(move |s: &mut Workspace, tx| {
+                    if show_nav && tx.focus_within("review-file-list") {
+                        tx.focus("review-nav-toggle", false);
+                    }
                     live_mut(s).panels.review_nav = Some(!show_nav);
                 })
                 .build(k)
@@ -557,6 +564,50 @@ fn review_files_view(
     body
 }
 
+fn review_thread_link(thread: &caelum_protocol::GitHubReviewThread, k: &Kit) -> El {
+    let id = thread.id.clone();
+    let press = id.clone();
+    let line = thread.line.or(thread.original_line).unwrap_or(0);
+    let author = thread
+        .comments
+        .first()
+        .and_then(|comment| comment.author.as_ref())
+        .map(|author| author.login.as_str())
+        .unwrap_or("Thread");
+    k.interactive(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .h(24.0)
+            .pl(14.0)
+            .pr(8.0)
+            .gap(6.0)
+            .radius(5.0)
+            .center_y()
+            .child(
+                text(format!("Line {line}"))
+                    .font(k.ty.small)
+                    .color(k.c.text_muted)
+                    .shrink(),
+            )
+            .child(rune::el().w(1.0).h(10.0).fill(k.c.border_weak))
+            .child(
+                text(author)
+                    .font(k.ty.small)
+                    .color(k.c.text_muted)
+                    .truncate()
+                    .min_w(0.0)
+                    .grow(1.0),
+            ),
+    )
+    .role("button")
+    .label(format!("Line {line} thread by {author}"))
+    .focusable(true)
+    .focus_ring(1.0, 0.0, k.c.border_focus)
+    .on_press_tx(move |s: &mut Workspace, tx| jump_thread(s, &press, tx))
+    .key(format!("thread-link-{id}"))
+}
+
 fn review_file_row(
     file: &caelum_protocol::GitHubPullRequestFile,
     comments: usize,
@@ -615,7 +666,9 @@ fn review_file_row(
                     } else {
                         k.c.text_base
                     })
-                    .truncate(),
+                    .truncate()
+                    .min_w(0.0)
+                    .help(&file.path),
             )
             .child(meta),
     )

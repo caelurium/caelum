@@ -155,6 +155,32 @@ fn overview_approval_answers_require_the_current_ready_owner_and_are_one_shot() 
 }
 
 #[test]
+fn two_pending_approvals_for_one_session_answer_the_exact_request() {
+    let mut app = Workspace::default();
+    let index = started(&mut app, scope(Provider::Codex, "/a"), "one");
+    let owner = app.sessions[index].key().unwrap();
+    let first = one_shot(&owner, "first");
+    let second = one_shot(&owner, "second");
+    app.apply(Event::Approvals(vec![first.clone(), second.clone()]));
+    app.commands();
+
+    assert!(app.respond_to_approval(index, first.clone(), ApprovalDecision::AllowOnce));
+    let issued = decisions(&mut app);
+    assert_eq!(issued.len(), 1);
+    assert_eq!(issued[0].1.request_id, first.request_id);
+    assert!(
+        !app.respond_to_approval(index, first.clone(), ApprovalDecision::AllowOnce),
+        "the exact request is one-shot"
+    );
+
+    assert!(
+        app.respond_to_approval(index, second, ApprovalDecision::Deny),
+        "a second request from the same session is still answerable"
+    );
+    assert_eq!(decisions(&mut app).len(), 1);
+}
+
+#[test]
 fn project_wide_approvals_answer_only_from_an_active_session() {
     let mut app = Workspace::default();
     let first = started(&mut app, scope(Provider::Codex, "/a"), "one");

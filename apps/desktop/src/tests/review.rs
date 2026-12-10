@@ -363,6 +363,136 @@ fn review_refresh_and_tab_navigation_preserve_exact_patch_reading_position() {
 }
 
 #[test]
+fn review_file_rows_keep_thread_links_inside_their_virtual_row() {
+    let rt = design_runtime("review-threads", (1280.0, 1000.0));
+    let path = "apps/desktop/src/panels/review/threads/a_very_long_nested_module_name_for_file_list_truncation.rs";
+    let row = element(&rt, &format!("review-file-{path}"));
+    let mut links: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            !e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("thread-link-"))
+        })
+        .collect();
+    links.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+    assert_eq!(links.len(), 3, "three unresolved thread links");
+    let mut previous_bottom = row.rect[1];
+    for link in &links {
+        assert!(
+            link.rect[1] >= row.rect[1] - 0.5
+                && link.rect[1] + link.rect[3] <= row.rect[1] + row.rect[3] + 0.5,
+            "thread link escapes its virtual row: {link:?} in {row:?}"
+        );
+        assert!(
+            link.visible[3] >= link.rect[3] - 1.0,
+            "thread link is clipped: {link:?}"
+        );
+        assert!(
+            link.rect[1] >= previous_bottom - 0.5,
+            "thread links overlap: {link:?}"
+        );
+        previous_bottom = link.rect[1] + link.rect[3];
+    }
+    let file = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path.contains("review-file-list") && e.text.as_deref() == Some(path))
+        .unwrap();
+    assert!(file.truncate, "long file paths truncate");
+    assert!(
+        file.text_cut,
+        "the file path is cut at the nav width: {file:?}"
+    );
+    assert!(file.visible[2] > 0.0, "file path remains visible: {file:?}");
+}
+
+#[test]
+fn review_threads_truncate_locations_and_render_hunks_on_a_code_surface() {
+    let mut rt = design_runtime("review-threads", (800.0, 620.0));
+    click(&mut rt, "review-tab-0");
+    advance(&mut rt, 0.2);
+    reveal(&mut rt, "thread-hunk-thread-0");
+    let k = crate::theme::kit(true);
+    let hunk = element(&rt, "thread-hunk-thread-0");
+    assert_eq!(hunk.fill, k.c.bg_deep, "hunk uses the deep code surface");
+    assert_eq!(
+        hunk.border_color,
+        Some(k.c.border_weak),
+        "hunk has a quiet border"
+    );
+    assert!(hunk.inset[0] >= 8.0, "hunk keeps code padding: {hunk:?}");
+    let path = "apps/desktop/src/panels/review/threads/a_very_long_nested_module_name_for_file_list_truncation.rs";
+    let location = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.starts_with(path)))
+        .unwrap();
+    assert!(location.truncate, "thread location truncates");
+    assert!(location.text_cut, "thread location is cut, not widened");
+    let row = element(&rt, "thread-location-thread-0");
+    assert!(
+        row.rect[2] <= 800.0 && row.visible[2] >= 1.0,
+        "location stays inside the thread: {row:?}"
+    );
+}
+
+#[test]
+fn narrow_review_navigation_keeps_keyboard_focus_stable() {
+    let mut rt = design_runtime("review-threads", (800.0, 620.0));
+    let initial = rt.find("review-file-list").is_some();
+    click(&mut rt, "review-nav-toggle");
+    assert_eq!(
+        rt.find("review-file-list").is_some(),
+        !initial,
+        "the toggle changes the changed-files pane"
+    );
+    assert!(
+        element(&rt, "review-nav-toggle").focused,
+        "the toggle keeps focus after showing or hiding the pane"
+    );
+    key(&mut rt, Key::Text(" ".into()), Mods::default());
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        rt.find("review-file-list").is_some(),
+        initial,
+        "Space toggles the pane from the keyboard"
+    );
+    assert!(element(&rt, "review-nav-toggle").focused);
+}
+
+#[test]
+fn review_and_changes_empty_states_use_shared_treatment() {
+    let changes = design_runtime("changes-empty", (800.0, 620.0));
+    assert!(
+        changes
+            .elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Working tree clean") && e.visible[3] > 0.0),
+        "changes should explain a clean working tree"
+    );
+    let mut overview = design_runtime("overview-empty", (800.0, 620.0));
+    reveal(&mut overview, "review-discussion-empty");
+    assert!(
+        overview
+            .elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("No discussion yet") && e.visible[3] > 0.0),
+        "review should explain an empty discussion"
+    );
+    let mut rt = design_runtime("review-threads", (1280.0, 1000.0));
+    fill(&mut rt, "review-file-search", "does-not-exist");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("No changed files match")),
+        "filtered review files explain the empty result"
+    );
+}
+
+#[test]
 fn large_review_files_are_windowed_while_streams_continue() {
     let app = spec();
     let mut state = crate::evaluation::workspace();

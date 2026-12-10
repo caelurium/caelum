@@ -123,25 +123,33 @@ fn approval_prompt(
         session_id: Some(session.into()),
         request_id: request.into(),
         summary: summary.into(),
-        description: command.into(),
+        description: format!("Command: {command}"),
         attempt: attempt.into(),
         repeatable: None,
     }
 }
 
 #[test]
-fn floating_approval_queues_background_requests_and_guards_repeated_clicks() {
+fn floating_approval_queues_same_thread_requests_and_moves_past_a_blocked_one() {
     let mut rt = live_runtime_size((1280.0, 1000.0));
-    let (first, release) = {
+    let (first, second, release) = {
         let l = live(&rt.state);
         (
             approval_prompt(
                 &l.app.sessions[1].scope,
                 "thread-build",
-                "float-build",
+                "float-build-first",
                 "Run the workspace checks?",
                 "cargo test --workspace --locked",
-                "attempt-build",
+                "attempt-build-first",
+            ),
+            approval_prompt(
+                &l.app.sessions[1].scope,
+                "thread-build",
+                "float-build-second",
+                "Rerun the focused checks?",
+                "cargo test -p caelum-core",
+                "attempt-build-second",
             ),
             approval_prompt(
                 &l.app.sessions[2].scope,
@@ -161,34 +169,24 @@ fn floating_approval_queues_background_requests_and_guards_repeated_clicks() {
             l.app.sessions[index].remote_id = Some(session.into());
             l.app.sessions[index].title = format!("Background session {index}");
         }
-        l.app
-            .apply(Event::Approvals(vec![first.clone(), release.clone()]));
+        l.app.apply(Event::Approvals(vec![
+            first.clone(),
+            second.clone(),
+            release.clone(),
+        ]));
     });
     advance(&mut rt, 0.3);
-    assert!(rt.find("floating-approval-overlay").is_some());
-    let owner = element(&rt, "floating-approval-owner");
-    assert!(
-        owner
-            .text
-            .as_deref()
-            .is_some_and(|text| text.contains("Background session 1")),
-        "floating approval should name its thread: {owner:?}"
-    );
     assert_eq!(
-        element(&rt, "floating-approval-project").text.as_deref(),
-        Some("Project")
+        element(&rt, "floating-approval-count").text.as_deref(),
+        Some("1 of 3")
     );
     assert_eq!(
         element(&rt, "floating-approval-command").text.as_deref(),
         Some("cargo test --workspace --locked")
     );
-    assert_eq!(
-        element(&rt, "floating-approval-count").text.as_deref(),
-        Some("1 of 2")
-    );
 
     click(&mut rt, "floating-approval-approve");
-    let first: Vec<_> = live_mut(&mut rt.state)
+    let issued: Vec<_> = live_mut(&mut rt.state)
         .app
         .commands()
         .into_iter()
@@ -196,45 +194,58 @@ fn floating_approval_queues_background_requests_and_guards_repeated_clicks() {
             matches!(
                 command,
                 Command::Approve(prompt, ApprovalDecision::AllowOnce)
-                    if prompt.request_id == "float-build"
+                    if prompt.request_id == "float-build-first"
             )
         })
         .collect();
-    assert_eq!(first.len(), 1, "one click must answer exactly one request");
-    let first_id = first[0].0;
-    assert!(
-        element(&rt, "floating-approval-blocked").text.as_deref()
-            == Some("Waiting for the current decision.")
+    assert_eq!(issued.len(), 1);
+    let first_id = issued[0].0;
+    assert_eq!(
+        element(&rt, "floating-approval-count").text.as_deref(),
+        Some("2 of 3"),
+        "the waiting request must not mask the next same-thread request"
     );
-    assert!(!element(&rt, "floating-approval-approve").focusable);
+    assert_eq!(
+        element(&rt, "floating-approval-command").text.as_deref(),
+        Some("cargo test -p caelum-core")
+    );
+
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        app.apply(Event::Approvals(vec![second.clone(), release.clone()]));
+        app.apply(Event::Completed(first_id, Ok(Reply::Done)));
+    });
+    advance(&mut rt, 0.3);
+    assert_eq!(
+        element(&rt, "floating-approval-count").text.as_deref(),
+        Some("1 of 2")
+    );
+    assert_eq!(
+        element(&rt, "floating-approval-command").text.as_deref(),
+        Some("cargo test -p caelum-core")
+    );
     click(&mut rt, "floating-approval-approve");
-    assert!(
-        live_mut(&mut rt.state)
-            .app
-            .commands()
-            .iter()
-            .all(|(_, command)| !matches!(command, Command::Approve(..))),
-        "a repeated click must not send another decision"
+    let issued: Vec<_> = live_mut(&mut rt.state).app.commands();
+    assert_eq!(issued.len(), 1);
+    assert!(matches!(
+        &issued[0].1,
+        Command::Approve(prompt, ApprovalDecision::AllowOnce)
+            if prompt.request_id == "float-build-second"
+    ));
+    let second_id = issued[0].0;
+    assert_eq!(
+        element(&rt, "floating-approval-command").text.as_deref(),
+        Some("cargo build --release -p caelum-desktop"),
+        "an actionable request behind a waiting one stays reachable"
     );
 
     rt.update(|s, _| {
         let app = &mut live_mut(s).app;
         app.apply(Event::Approvals(vec![release.clone()]));
-        app.apply(Event::Completed(first_id, Ok(Reply::Done)));
+        app.apply(Event::Completed(second_id, Ok(Reply::Done)));
     });
     advance(&mut rt, 0.3);
     assert!(rt.find("floating-approval-count").is_none());
-    assert!(
-        element(&rt, "floating-approval-owner")
-            .text
-            .as_deref()
-            .is_some_and(|text| text.contains("Background session 2"))
-    );
-    assert_eq!(
-        element(&rt, "floating-approval-command").text.as_deref(),
-        Some("cargo build --release -p caelum-desktop")
-    );
-
     click(&mut rt, "floating-approval-deny");
     let deny: Vec<_> = live_mut(&mut rt.state).app.commands();
     assert_eq!(deny.len(), 1);
@@ -251,6 +262,118 @@ fn floating_approval_queues_background_requests_and_guards_repeated_clicks() {
     });
     advance(&mut rt, 0.3);
     assert!(rt.find("floating-approval-overlay").is_none());
+}
+
+#[test]
+fn floating_approval_shows_pending_state_and_rejects_a_repeated_click() {
+    let mut rt = live_runtime_size((1280.0, 1000.0));
+    let prompt = {
+        let l = live(&rt.state);
+        approval_prompt(
+            &l.app.sessions[1].scope,
+            "thread-build",
+            "float-build",
+            "Run the workspace checks?",
+            "cargo test --workspace --locked",
+            "attempt-build",
+        )
+    };
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.select(0);
+        l.app.sessions[0].remote_id = Some("thread-main".into());
+        l.app.sessions[1].remote_id = Some("thread-build".into());
+        l.app.sessions[1].title = "Background session".into();
+        l.app.apply(Event::Approvals(vec![prompt.clone()]));
+    });
+    advance(&mut rt, 0.3);
+    live_mut(&mut rt.state).app.commands();
+    click(&mut rt, "floating-approval-approve");
+    assert_eq!(live_mut(&mut rt.state).app.commands().len(), 1);
+    assert_eq!(
+        element(&rt, "floating-approval-blocked").text.as_deref(),
+        Some("Waiting for the current decision.")
+    );
+    assert!(!element(&rt, "floating-approval-approve").focusable);
+    click(&mut rt, "floating-approval-approve");
+    assert!(
+        live_mut(&mut rt.state)
+            .app
+            .commands()
+            .iter()
+            .all(|(_, command)| !matches!(command, Command::Approve(..))),
+        "a repeated click must not send another decision"
+    );
+}
+
+#[test]
+fn project_wide_approval_does_not_float_an_inline_or_unrelated_thread() {
+    let mut rt = live_runtime_size((1280.0, 1000.0));
+    let prompt = {
+        let l = live(&rt.state);
+        let mut prompt = approval_prompt(
+            &l.app.sessions[0].scope,
+            "unused",
+            "project-wide",
+            "Allow the project build?",
+            "cargo build --workspace",
+            "project-wide-attempt",
+        );
+        prompt.session_id = None;
+        prompt.description.clear();
+        prompt.summary = "cargo build --workspace".into();
+        prompt
+    };
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.select(0);
+        l.app.sessions[0].remote_id = Some("thread-main".into());
+        l.app.sessions[0].title = "Primary thread".into();
+        l.app.sessions[0].conversation.set_working(true);
+        l.app.sessions[1].remote_id = Some("thread-background".into());
+        l.app.sessions[1].title = "Unrelated background thread".into();
+        l.app.sessions[1].conversation.set_working(true);
+        l.app.apply(Event::Approvals(vec![prompt.clone()]));
+    });
+    advance(&mut rt, 0.3);
+    assert!(
+        rt.find("floating-approval-overlay").is_none(),
+        "the active selected session already shows the project-wide prompt inline"
+    );
+    assert!(rt.find("allow-once-project-wide").is_some());
+
+    rt.update(|s, _| live_mut(s).app.select(2));
+    advance(&mut rt, 0.3);
+    let owner = element(&rt, "floating-approval-owner");
+    assert!(
+        owner
+            .text
+            .as_deref()
+            .is_some_and(|text| text.ends_with("Project-wide")),
+        "project-wide approvals must not borrow an unrelated thread label: {owner:?}"
+    );
+    assert!(
+        !owner
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("Unrelated background thread"))
+    );
+    assert_eq!(
+        element(&rt, "floating-approval-command").text.as_deref(),
+        Some("cargo build --workspace")
+    );
+    click(&mut rt, "floating-approval-approve");
+    assert!(
+        live_mut(&mut rt.state)
+            .app
+            .commands()
+            .iter()
+            .any(|(_, command)| matches!(
+                command,
+                Command::Approve(prompt, ApprovalDecision::AllowOnce)
+                    if prompt.request_id == "project-wide"
+            ))
+    );
 }
 
 #[test]
