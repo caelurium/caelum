@@ -5,14 +5,7 @@ pub(super) fn spec() -> AppSpec<Workspace> {
     AppSpec {
         min_size: Some((800.0, 620.0)),
 
-        families: (
-            if cfg!(target_os = "macos") {
-                "System Font, '.SF NS', system-ui"
-            } else {
-                "system-ui"
-            },
-            "ui-monospace",
-        ),
+        families: crate::theme::families(),
         poll: Some(state::poll),
         setup: Some(live::setup),
         on_key: Some(on_key),

@@ -57,6 +57,10 @@ interactions = {
     "models-search": ("models", [{"t": 0.25, "key": "model-search"}, {"t": 0.4, "paste": "moonshot go"}]),
     "settings-hover": ("settings", [{"t": 0.25, "type": "move", "key": "settings-providers"}]),
     "settings-search": ("vercel-settings", [{"t": 0.15, "type": "key", "name": "f", "cmd": True}, {"t": 0.35, "paste": "contrast"}]),
+    "settings-search-density": ("vercel-settings", [{"t": 0.15, "type": "key", "name": "f", "cmd": True}, {"t": 0.3, "paste": "relaxed"}, {"t": 0.5, "type": "key", "name": "Enter"}]),
+    "settings-search-fonts": ("vercel-settings", [{"t": 0.15, "type": "key", "name": "f", "cmd": True}, {"t": 0.3, "paste": "ui font"}, {"t": 0.5, "type": "key", "name": "Enter"}]),
+    "settings-search-family": ("vercel-settings", [{"t": 0.15, "type": "key", "name": "f", "cmd": True}, {"t": 0.3, "paste": "dark theme family"}, {"t": 0.5, "type": "key", "name": "Enter"}]),
+    "settings-search-import": ("vercel-settings", [{"t": 0.15, "type": "key", "name": "f", "cmd": True}, {"t": 0.3, "paste": "import theme"}, {"t": 0.5, "type": "key", "name": "Enter"}]),
     "worktrees-form": ("worktree-create", []),
     "worktree-prune-preview": ("worktrees", [{"t": 0.25, "key": "prune-worktrees"}]),
     "composer-add": ("composer-options", [{"t": 0.25, "key": "composer-add"}]),
@@ -119,7 +123,7 @@ interactions = {
     "shells-hide": ("shells-many", [{"t": 0.25, "key": "toggle-background-shells"}]),
     "shells-reopen": ("shells-collapsed", [{"t": 0.25, "key": "toggle-background-shells"}]),
     "composer-shell-commands": ("shells-many", [{"t": 0.15, "key": "live-draft-0"}, {"t": 0.25, "type": "key", "name": "a", "cmd": True}, {"t": 0.4, "paste": "/"}]),
-    "vercel-select": ("settings", [{"t": 0.25, "key": "family-vercel"}]),
+    "vercel-select": ("settings", [{"t": 0.25, "key": "family-dark-vercel"}]),
     "vercel-providers": ("vercel-settings", [{"t": 0.25, "key": "settings-providers"}]),
     "vercel-notifications": ("vercel-settings", [{"t": 0.25, "key": "settings-notifications"}]),
     "patch-collapsed": ("vercel-patch-multi", [{"t": 0.25, "key": "tool-0-opencode-tool-patch"}]),
@@ -172,6 +176,7 @@ scenes += ("approval-rules", "approval-floating", "prompt-templates")
 scenes += ("update-downloading", "update-verifying", "update-preparing", "update-cancelling", "update-failed", "update-success")
 scenes += ("mermaid", "mermaid-architecture", "mermaid-sequence", "mermaid-fallback", "markdown-preview")
 scenes += ("diagram-inspector",)
+scenes += ("density-comfortable", "density-compact", "density-relaxed")
 
 
 class Expect(NamedTuple):

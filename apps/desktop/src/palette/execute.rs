@@ -40,6 +40,10 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
             l.app.preferences.peaceful_mode = !l.app.preferences.peaceful_mode;
             l.focus();
         }
+        Action::Density(density) => {
+            live_mut(s).app.preferences.density = density;
+            live_mut(s).focus();
+        }
         Action::Files => panels::show(s, Screen::Files),
         Action::Changes => panels::show(s, Screen::Changes),
         Action::Runner => crate::runner::open(s),

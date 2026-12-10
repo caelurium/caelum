@@ -2,6 +2,7 @@
 use super::scene;
 use super::turns;
 use crate::{Workspace, panels};
+use caelum_core::application::TranscriptDensity;
 
 type Scene = (&'static str, fn(&mut Workspace));
 
@@ -380,10 +381,15 @@ pub(crate) const SCENES: &[Scene] = &[
         s.inspector.set_open(true);
         s.inspector.set_width(300.0);
     }),
-    ("settings", |s| {
-        if s.live.is_some() {
-            panels::show(s, panels::Screen::Settings);
-        }
+    ("settings", |s| super::scene(s, "settings")),
+    ("density-compact", |s| {
+        super::density_scene(s, TranscriptDensity::Compact)
+    }),
+    ("density-comfortable", |s| {
+        super::density_scene(s, TranscriptDensity::Comfortable)
+    }),
+    ("density-relaxed", |s| {
+        super::density_scene(s, TranscriptDensity::Relaxed)
     }),
 ];
 
