@@ -304,27 +304,29 @@ fn recorded_actions(
     summary: &Rc<TurnSummary>,
 ) -> Vec<El> {
     let mut actions = Vec::new();
-    let edits: Option<Vec<caelum_core::checkpoints::TurnEdit>> = summary
-        .files
-        .iter()
-        .map(|file| {
-            turn_edit_verifiable(&file.patch).then(|| caelum_core::checkpoints::TurnEdit {
-                path: file.path.clone(),
-                patch: file.patch.clone(),
-            })
-        })
-        .collect();
-    if let (Some(checkpoint), Some(edits)) =
-        (checkpoint_for_turn(s, index, position, summary), edits)
+    if let Some(checkpoint) = checkpoint_for_turn(s, index, position, summary)
+        && summary
+            .files
+            .iter()
+            .all(|file| turn_edit_verifiable(&file.patch))
     {
         let checkpoint_id = checkpoint.id.clone();
+        let summary = Rc::clone(summary);
         actions.push(inline_action(
             k,
             "Undo",
             &format!("turn-summary-undo-{index}-{row_id}"),
             "Review and restore the edits recorded for this turn",
             move |s: &mut Workspace| {
-                crate::commands::open_turn_checkpoint(s, index, &checkpoint_id, edits.clone());
+                let edits = summary
+                    .files
+                    .iter()
+                    .map(|file| caelum_core::checkpoints::TurnEdit {
+                        path: file.path.clone(),
+                        patch: file.patch.clone(),
+                    })
+                    .collect();
+                crate::commands::open_turn_checkpoint(s, index, &checkpoint_id, edits);
             },
         ));
     }
