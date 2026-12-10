@@ -41,6 +41,7 @@ mod worktree;
 #[cfg(test)]
 mod tests;
 
+use app::spec;
 use rune::{
     Cx, El, Icon, Key, KeyEvent, ScrollSpec, Spring, TextStyle, Tx, col, icon, row, text,
     text_input,
@@ -88,19 +89,9 @@ fn quiet_button(glyph: &'static Icon, label: &str) -> IconButton {
         .control_size(ControlSize::Regular)
 }
 
-fn sidebar(s: &Workspace, k: &Kit) -> El {
-    if let Some(l) = &s.live {
-        let threads = live::sidebar(s, k).px(12.0);
-        if cfg!(target_os = "macos") && l.app.preferences.translucent_sidebar {
-            return col()
-                .key("workspace-sidebar-material")
-                .w_full()
-                .h_full()
-                .system_material(rune::SystemMaterial::Sidebar)
-                .fill(k.c.bg_deep)
-                .child(threads.fill(k.alpha(k.c.bg_deep, if k.dark { 0.82 } else { 0.87 })));
-        }
-        return threads;
+fn sidebar(s: &Workspace, k: &Kit, translucent: bool) -> El {
+    if s.live.is_some() {
+        return live::sidebar(s, k, translucent);
     }
     let mut sidebar = Sidebar::new()
         .label("Sessions")
@@ -700,6 +691,15 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let mut shell_kit = k.clone();
     shell_kit.radius.lg = 0.0;
     shell_kit.c.border_muted = k.c.bg_base;
+    let translucent = cfg!(target_os = "macos")
+        && sidebar_pane.is_open()
+        && s.live
+            .as_ref()
+            .is_some_and(|l| l.app.preferences.translucent_sidebar);
+    if translucent {
+        // The material is behind the Metal layer; an opaque SplitView would hide it.
+        shell_kit.c.bg_deep = rune::Color::TRANSPARENT;
+    }
     let main = if let Some(bar) = s.live.as_ref().and_then(|_| remote::native::banner(s, &k)) {
         col()
             .w_full()
@@ -716,7 +716,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             &sidebar_pane,
             |s: &mut Workspace| &mut s.sidebar,
             if sidebar_pane.is_open() {
-                sidebar(s, &k)
+                sidebar(s, &k, translucent)
             } else {
                 rune::el()
             },
@@ -782,13 +782,17 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             }
         })
         .on_secondary_press(context::workspace)
+        .children(translucent.then(|| {
+            rune::el()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h(shell::TOOLBAR_HEIGHT)
+                .fill(k.c.bg_deep)
+                .a11y_hidden()
+        }))
         .child(body)
         .children(titlebar)
         .children(layers)
-}
-
-fn spec() -> rune::AppSpec<Workspace> {
-    app::spec()
 }
 
 fn main() {

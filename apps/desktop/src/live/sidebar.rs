@@ -268,7 +268,22 @@ fn age(at: Option<u64>, now: u64) -> (String, Option<u64>) {
     )
 }
 
-pub fn sidebar(s: &Workspace, k: &Kit) -> El {
+pub fn sidebar(s: &Workspace, k: &Kit, translucent: bool) -> El {
+    let threads = threads(s, k).px(12.0);
+    if translucent {
+        col()
+            .key("workspace-sidebar-material")
+            .w_full()
+            .h_full()
+            .system_material(rune::SystemMaterial::Sidebar)
+            .fill(k.c.bg_deep)
+            .child(threads.fill(k.alpha(k.c.bg_deep, if k.dark { 0.82 } else { 0.87 })))
+    } else {
+        threads
+    }
+}
+
+fn threads(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     let root = col()
         .w_full()

@@ -50,6 +50,8 @@ fn resizing_across_the_activity_rail_breakpoint_keeps_one_navigation_surface() {
 fn translucent_sidebar_follows_the_open_pane_only_on_macos() {
     let mut rt = design_runtime("messages", (800., 620.));
     assert!(rt.system_materials().is_empty());
+    let opaque = element(&rt, "shell").fill;
+    assert_eq!(opaque.a, 1.0);
     choose_workspace_action(&mut rt, "Settings…");
     advance(&mut rt, 0.3);
     reveal(&mut rt, "translucent-sidebar-switch");
@@ -57,6 +59,8 @@ fn translucent_sidebar_follows_the_open_pane_only_on_macos() {
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.4);
     if cfg!(target_os = "macos") {
+        assert_eq!(element(&rt, "shell").fill.a, 0.0);
+        assert_eq!(element(&rt, "main-pane").fill.a, 1.0);
         let pane = element(&rt, "sidebar-pane").rect;
         let draws = rt.system_materials();
         assert_eq!(draws.len(), 1);
@@ -71,6 +75,7 @@ fn translucent_sidebar_follows_the_open_pane_only_on_macos() {
     click(&mut rt, "sidebar-toggle");
     advance(&mut rt, 0.4);
     assert!(rt.system_materials().is_empty());
+    assert_eq!(element(&rt, "shell").fill, opaque);
 }
 
 #[test]
