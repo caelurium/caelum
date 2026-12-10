@@ -88,10 +88,7 @@ pub fn turn_summary(entries: &[Entry], position: usize) -> Option<TurnSummary> {
     {
         return None;
     }
-    let start = entries[..position]
-        .iter()
-        .rposition(|entry| entry.kind() == EntryKind::User)
-        .map_or(0, |index| index + 1);
+    let start = super::turn_start(entries, position).map_or(0, |index| index + 1);
 
     let mut files = Vec::new();
     let mut checks = Vec::new();

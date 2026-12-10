@@ -8,6 +8,7 @@ mod review;
 #[cfg(test)]
 pub(crate) use review::seed_review_files;
 mod scenes;
+mod turns;
 mod worktrees;
 
 use crate::Workspace;
@@ -583,7 +584,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         session.conversation = Default::default();
         session.conversation.history(Provider::OpenCode, &[
             json!({"id":"short", "type":"user", "text":"Looks good — go ahead."}),
-            json!({"id":"reply", "type":"assistant", "content":[{"id":"text", "type":"text", "text":"I'll keep the draft and reading position intact."}]}),
+            json!({"id":"reply", "type":"assistant", "finish":"stop", "content":[{"id":"text", "type":"text", "text":"I'll keep the draft and reading position intact."}]}),
             json!({"id":"formatted", "type":"user", "text":"Please keep the **session owner** captured.\n\n- Preserve the independent draft\n- Restore the exact reading position\n\n```rust\nlet owner = session.key();\n```"}),
             json!({"id":"attachment", "type":"user", "text":context, "files":[{"mime":"image/png", "uri":attachment.content, "name":"Caelum.png"}]})
         ], false);
@@ -678,16 +679,8 @@ pub fn scene(state: &mut Workspace, name: &str) {
     if name == "turn-timing" {
         return scenes::timed_turn(state);
     }
-    if matches!(name, "turn-summary" | "turn-summary-compact") {
-        return scenes::turn_summary(
-            state,
-            if name == "turn-summary" {
-                "patch-multi"
-            } else {
-                "patch-short"
-            },
-            name == "turn-summary",
-        );
+    if turns::show(state, name) {
+        return;
     }
     if mermaid::scene(state, name) {
         return;

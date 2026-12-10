@@ -614,6 +614,11 @@ pub static PIN: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M9.5 2.5 13.5 6.5 12 8l-1.5-.5L8 10l.5 2-1.2 1.2L5.5 11.4 2.5 14l2.6-3-1.8-1.8L4.5 8l2 .5L9 6 8.5 4.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
+pub static FORK: Icon = Icon {
+    name: "fork",
+    view: 16.0,
+    body: r#"<circle cx="4.5" cy="3.5" r="1.4" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="11.5" cy="3.5" r="1.4" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="12.5" r="1.4" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4.5 4.9v1.8a2.8 2.8 0 0 0 2.8 2.8h1.4a2.8 2.8 0 0 0 2.8-2.8V4.9M8 9.5v1.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
+};
 pub static BOOKMARK: Icon = Icon {
     name: "bookmark",
     view: 16.0,

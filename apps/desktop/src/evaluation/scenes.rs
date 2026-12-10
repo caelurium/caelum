@@ -1,5 +1,6 @@
 //! Native preview registrations, shared by the app and interaction harness.
 use super::scene;
+use super::turns;
 use crate::{Workspace, panels};
 
 type Scene = (&'static str, fn(&mut Workspace));
@@ -114,10 +115,14 @@ pub(crate) const SCENES: &[Scene] = &[
     ("tools-collapsed", |s| scene(s, "tools-collapsed")),
     ("tool-running", |s| scene(s, "tool-running")),
     ("turn-timing", timed_turn),
-    ("turn-summary", |s| turn_summary(s, "patch-multi", true)),
-    ("turn-summary-compact", |s| {
-        turn_summary(s, "patch-short", false)
+    ("turn-summary", |s| {
+        turns::turn_summary(s, "patch-multi", true)
     }),
+    ("turn-summary-compact", |s| {
+        turns::turn_summary(s, "patch-short", false)
+    }),
+    ("message-actions", |s| turns::message_actions(s)),
+    ("steering", |s| turns::steering(s)),
     ("tool-failure", |s| scene(s, "tool-failure")),
     ("tool-output-long", |s| scene(s, "tool-output-long")),
     ("vercel-tool-output-long", |s| {
@@ -765,31 +770,5 @@ pub(super) fn timed_turn(s: &mut Workspace) {
     );
     response.started_at = Some(12_000);
     response.metadata = json!({"outputStartedAt":1_000,"outputDurationMs":14_000,"ended":15_000});
-    c.entries.push(response);
-}
-
-pub(super) fn turn_summary(s: &mut Workspace, scene_name: &str, checks: bool) {
-    use caelum_core::application::{Entry, EntryKind};
-    use serde_json::json;
-    scene(s, scene_name);
-    let c = &mut s.live.as_mut().unwrap().app.sessions[0].conversation;
-    let mut response = Entry::new(
-        "reply".into(),
-        EntryKind::Assistant,
-        "The recorded patch stays scoped to this turn.".into(),
-        true,
-    );
-    response.started_at = Some(12_000);
-    response.metadata = json!({
-        "outputStartedAt": 1_000,
-        "outputDurationMs": 14_000,
-        "ended": 15_000
-    });
-    if checks {
-        response.metadata["checks"] = json!([
-            {"__typename": "CheckRun", "name": "Workspace tests", "status": "COMPLETED", "conclusion": "SUCCESS"},
-            {"__typename": "CheckRun", "name": "Formatting", "status": "COMPLETED", "conclusion": "SUCCESS"}
-        ]);
-    }
     c.entries.push(response);
 }
