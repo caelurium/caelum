@@ -11,10 +11,11 @@ impl Live {
         self.panels
             .history
             .retain(|entry| crate::panels::history_is_open(&self.app, entry));
-        // Record every active change so plus-created threads and Boat tabs enter history.
-        // Back/forward move the cursor before selecting, so this never re-records them.
-        if let Some(active) =
-            active.filter(|entry| crate::panels::history_is_open(&self.app, entry))
+        // Record every displayed active change so plus-created threads and Boat tabs enter
+        // history. Back/forward move the cursor before selecting, so this never re-records them.
+        if allow
+            && let Some(active) =
+                active.filter(|entry| crate::panels::history_is_open(&self.app, entry))
         {
             self.panels.history.record(active);
         }

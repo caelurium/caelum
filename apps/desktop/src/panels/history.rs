@@ -50,28 +50,38 @@ impl SessionHistory {
         self.entries.get(self.cursor).cloned()
     }
 
+    /// Rewrite the current position without discarding the branch around it: a remembered
+    /// Boat link that now resolves inline keeps its forward entry when Back reaches it.
+    pub(crate) fn replace_current(&mut self, entry: FeedSession) {
+        if let Some(current) = self.entries.get_mut(self.cursor) {
+            *current = entry;
+        }
+    }
+
     /// Forget positions that no longer exist, keeping the cursor on the same entry by
     /// position, not by value: A → B → A must keep the first A and its forward branch.
     pub(crate) fn retain(&mut self, mut valid: impl FnMut(&FeedSession) -> bool) {
         let cursor = self.cursor;
-        let mut entries = Vec::with_capacity(self.entries.len());
-        let mut cursor_at = None;
+        let mut position = 0;
         let mut before = 0;
-        for (position, entry) in self.entries.iter().enumerate() {
-            if !valid(entry) {
-                continue;
+        let mut cursor_valid = false;
+        self.entries.retain(|entry| {
+            let keep = valid(entry);
+            if keep {
+                if position < cursor {
+                    before += 1;
+                } else if position == cursor {
+                    cursor_valid = true;
+                }
             }
-            if position < cursor {
-                before += 1;
-            } else if position == cursor {
-                cursor_at = Some(entries.len());
-            }
-            entries.push(entry.clone());
-        }
-        self.entries = entries;
-        self.cursor = cursor_at
-            .unwrap_or(before)
-            .min(self.entries.len().saturating_sub(1));
+            position += 1;
+            keep
+        });
+        self.cursor = if cursor_valid {
+            before
+        } else {
+            before.min(self.entries.len().saturating_sub(1))
+        };
     }
 }
 
@@ -90,11 +100,19 @@ fn step(s: &mut Workspace, back: bool) -> Option<FeedSession> {
     let live = s.live.as_mut()?;
     let app = &live.app;
     live.panels.history.retain(|entry| is_open(app, entry));
-    if back {
+    let entry = if back {
         live.panels.history.step_back()
     } else {
         live.panels.history.step_forward()
+    }?;
+    if let FeedSession::Vm(link) = &entry
+        && let Some(index) = app.local_for_vm_thread(link)
+    {
+        let local = FeedSession::Local(index);
+        live.panels.history.replace_current(local.clone());
+        return Some(local);
     }
+    Some(entry)
 }
 
 pub(crate) fn back(s: &mut Workspace) {
@@ -158,6 +176,32 @@ mod tests {
         assert_eq!(history.step_forward(), Some(FeedSession::Local(1)));
         assert_eq!(history.step_forward(), Some(FeedSession::Local(0)));
         assert!(!history.can_go_forward());
+    }
+
+    #[test]
+    fn replacing_a_remembered_vm_entry_keeps_the_forward_branch() {
+        use caelum_core::remote::VmLink;
+
+        let mut history = SessionHistory::default();
+        record(&mut history, 0);
+        let link = FeedSession::Vm(VmLink {
+            checkout: "checkout".into(),
+            thread: "thread".into(),
+        });
+        history.record(link.clone());
+        record(&mut history, 2);
+        assert_eq!(history.step_back(), Some(link));
+        history.replace_current(FeedSession::Local(7));
+        assert_eq!(
+            history.entries,
+            [
+                FeedSession::Local(0),
+                FeedSession::Local(7),
+                FeedSession::Local(2)
+            ]
+        );
+        assert!(history.can_go_forward());
+        assert_eq!(history.step_forward(), Some(FeedSession::Local(2)));
     }
 
     #[test]

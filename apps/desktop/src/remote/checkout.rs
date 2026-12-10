@@ -75,12 +75,17 @@ pub(crate) fn enter(s: &mut Workspace) {
 
 pub(crate) fn open_session_row(s: &mut Workspace, link: &VmLink) {
     dismiss_wait(live_mut(s));
+    let local = live(s).app.local_for_vm_thread(link);
     if live_mut(s).app.open_vm_thread(link) {
         if live(s).app.remote.saved.checkouts[&link.checkout]
             .thread
             .awaiting_native()
         {
             session(s, &link.checkout, SessionIntent::Reopen);
+            return;
+        }
+        if let Some(index) = local {
+            crate::live::select_session(s, index);
             return;
         }
         // The Sessions list keeps keyboard focus so the next arrow selects the next row.

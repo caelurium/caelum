@@ -15,6 +15,11 @@ impl Workspace {
             .is_some_and(|link| self.can_open_vm_thread(link))
     }
 
+    /// The local slot that already owns this VM thread after an inline/native handoff.
+    pub fn local_for_vm_thread(&self, link: &VmLink) -> Option<usize> {
+        self.inline_link(link)
+    }
+
     pub fn open_linked_vm(&mut self, index: usize) -> bool {
         let Some(link) = self.linked_vm(index).cloned() else {
             return false;
