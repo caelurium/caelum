@@ -746,7 +746,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         context::overlay(s, &k, &mut layers);
         live::delete_confirmation(s, &k, &mut layers);
     }
-    let titlebar = ui::titlebar::view(s, &k, cx, window_width, pane_border);
+    let titlebar = ui::titlebar::view(s, &k, cx, window_width, sidebar_pane.is_open(), pane_border);
     let body = if let Some(rail) = ui::rail::visible(window_width)
         .then(|| ui::rail::view(s, &k))
         .flatten()

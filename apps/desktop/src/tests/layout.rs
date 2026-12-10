@@ -32,6 +32,18 @@ fn resizing_across_the_activity_rail_breakpoint_keeps_one_navigation_surface() {
             }
         }
     }
+    click(&mut rt, "sidebar-toggle");
+    advance(&mut rt, 0.3);
+    for (key, screen) in [
+        ("nav-home", crate::panels::Screen::Home),
+        ("nav-overview", crate::panels::Screen::Overview),
+    ] {
+        let button = element(&rt, key);
+        assert!(button.path.contains("workspace-titlebar") && button.visible[2] >= 28.0);
+        click(&mut rt, key);
+        assert_eq!(crate::live::live(&rt.state).panels.screen, screen);
+        assert!(!rt.state.sidebar.is_open());
+    }
 }
 
 #[test]
