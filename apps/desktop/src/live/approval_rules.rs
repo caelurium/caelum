@@ -89,6 +89,12 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                 .on_press(move |s: &mut Workspace| {
                     let l = live_mut(s);
                     l.app.revoke_approval_rules(&key, None);
+                    // Clearing removes the heading badge that owned focus. Keep
+                    // keyboard ownership on the open route so Escape still
+                    // returns to the workspace.
+                    if l.app.approval_rules(&key).is_empty() {
+                        l.panels.focus_route("workspace-back");
+                    }
                 })
                 .build(k)
                 .key("clear-approval-rules"),
