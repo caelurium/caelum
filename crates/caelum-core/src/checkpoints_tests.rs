@@ -439,3 +439,283 @@ fn turn_undo_handles_added_and_deleted_files() {
     );
     prune_ref(root, &cp.ref_name);
 }
+
+#[test]
+fn turn_undo_matches_non_ascii_lines_without_slicing_mid_character() {
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    fs::write(dir.path().join("README.md"), "π\nold café\n終\n").unwrap();
+    let cp = capture(root, "Update the first line")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(dir.path().join("README.md"), "π2\nold café\n終\n").unwrap();
+    let reviewed = diff_since(root, &cp.tree_oid).unwrap();
+    let edit = TurnEdit {
+        path: "README.md".into(),
+        patch: "*** Begin Patch\n*** Update File: README.md\n@@\n-π\n+π2\n old café\n 終\n*** End Patch".into(),
+    };
+    restore_turn(root, &cp.tree_oid, Some(&reviewed.working_tree), &[edit]).unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.path().join("README.md")).unwrap(),
+        "π\nold café\n終\n"
+    );
+    prune_ref(root, &cp.ref_name);
+}
+
+#[test]
+fn turn_undo_handles_blank_line_records_and_refuses_ambiguous_ones() {
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    fs::write(dir.path().join("README.md"), "a\n\nb\n").unwrap();
+    let cp = capture(root, "Fill the blank line")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(dir.path().join("README.md"), "a\nfilled\nb\n").unwrap();
+    let reviewed = diff_since(root, &cp.tree_oid).unwrap();
+    let edit = TurnEdit {
+        path: "README.md".into(),
+        patch: "*** Begin Patch\n*** Update File: README.md\n@@\n-\n+filled\n*** End Patch".into(),
+    };
+    restore_turn(
+        root,
+        &cp.tree_oid,
+        Some(&reviewed.working_tree),
+        std::slice::from_ref(&edit),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.path().join("README.md")).unwrap(),
+        "a\n\nb\n"
+    );
+
+    fs::write(dir.path().join("README.md"), "a\n\n\nb\n").unwrap();
+    let ambiguous = capture(root, "Ambiguous blank lines")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(dir.path().join("README.md"), "a\nfilled\nb\n").unwrap();
+    let reviewed = diff_since(root, &ambiguous.tree_oid).unwrap();
+    let error = restore_turn(
+        root,
+        &ambiguous.tree_oid,
+        Some(&reviewed.working_tree),
+        std::slice::from_ref(&edit),
+    )
+    .unwrap_err();
+    assert!(error.contains("ambiguously"), "{error}");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("README.md")).unwrap(),
+        "a\nfilled\nb\n"
+    );
+    prune_ref(root, &cp.ref_name);
+    prune_ref(root, &ambiguous.ref_name);
+}
+
+#[cfg(unix)]
+#[test]
+fn turn_undo_refuses_later_executable_mode_changes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    fs::write(dir.path().join("README.md"), "line1\nold\nline3\n").unwrap();
+    let cp = capture(root, "Edit the readme")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(dir.path().join("README.md"), "line1\nnew\nline3\n").unwrap();
+    fs::set_permissions(
+        dir.path().join("README.md"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let reviewed = diff_since(root, &cp.tree_oid).unwrap();
+    let error = restore_turn(
+        root,
+        &cp.tree_oid,
+        Some(&reviewed.working_tree),
+        &[turn_patch("README.md", "old", "new")],
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("permissions changed outside this turn"),
+        "{error}"
+    );
+    assert_eq!(
+        fs::metadata(dir.path().join("README.md"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o111,
+        0o111
+    );
+    prune_ref(root, &cp.ref_name);
+}
+
+#[cfg(unix)]
+#[test]
+fn turn_undo_verifies_added_file_modes_and_refuses_later_chmods() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    let cp = capture(root, "Add a script")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(dir.path().join("run.sh"), "#!/bin/sh\n").unwrap();
+    fs::set_permissions(dir.path().join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    let reviewed = diff_since(root, &cp.tree_oid).unwrap();
+    let edit = TurnEdit {
+        path: "run.sh".into(),
+        patch: "*** Begin Patch\n*** Add File: run.sh\n+#!/bin/sh\n*** End Patch".into(),
+    };
+    let error =
+        restore_turn(root, &cp.tree_oid, Some(&reviewed.working_tree), &[edit]).unwrap_err();
+    assert!(
+        error.contains("permissions changed outside this turn"),
+        "{error}"
+    );
+    assert!(dir.path().join("run.sh").exists());
+    prune_ref(root, &cp.ref_name);
+}
+
+#[test]
+fn end_of_file_records_anchor_the_hunk_without_stripping_newlines() {
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    fs::write(dir.path().join("README.md"), "a\nold\n").unwrap();
+    let cp = capture(root, "Replace the last line")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(dir.path().join("README.md"), "a\nnew\n").unwrap();
+    let reviewed = diff_since(root, &cp.tree_oid).unwrap();
+    let edit = TurnEdit {
+        path: "README.md".into(),
+        patch: "*** Begin Patch\n*** Update File: README.md\n@@\n a\n-old\n+new\n*** End of File\n*** End Patch".into(),
+    };
+    restore_turn(root, &cp.tree_oid, Some(&reviewed.working_tree), &[edit]).unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.path().join("README.md")).unwrap(),
+        "a\nold\n"
+    );
+
+    fs::write(dir.path().join("README.md"), "a\nold\nb\n").unwrap();
+    let middle = capture(root, "Replace a middle line")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(dir.path().join("README.md"), "a\nnew\nb\n").unwrap();
+    let reviewed = diff_since(root, &middle.tree_oid).unwrap();
+    let error = restore_turn(
+        root,
+        &middle.tree_oid,
+        Some(&reviewed.working_tree),
+        &[TurnEdit {
+            path: "README.md".into(),
+            patch: "*** Begin Patch\n*** Update File: README.md\n@@\n a\n-old\n+new\n*** End of File\n*** End Patch".into(),
+        }],
+    )
+    .unwrap_err();
+    assert!(error.contains("ambiguously"), "{error}");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("README.md")).unwrap(),
+        "a\nnew\nb\n"
+    );
+    prune_ref(root, &cp.ref_name);
+    prune_ref(root, &middle.ref_name);
+}
+
+#[test]
+fn end_of_file_added_records_are_refused_as_ambiguous() {
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    let cp = capture(root, "Add a file")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(dir.path().join("new.txt"), "content\n").unwrap();
+    let reviewed = diff_since(root, &cp.tree_oid).unwrap();
+    let error = restore_turn(
+        root,
+        &cp.tree_oid,
+        Some(&reviewed.working_tree),
+        &[TurnEdit {
+            path: "new.txt".into(),
+            patch:
+                "*** Begin Patch\n*** Add File: new.txt\n+content\n*** End of File\n*** End Patch"
+                    .into(),
+        }],
+    )
+    .unwrap_err();
+    assert!(error.contains("ambiguous"), "{error}");
+    assert!(dir.path().join("new.txt").exists());
+    prune_ref(root, &cp.ref_name);
+}
+
+#[cfg(unix)]
+#[test]
+fn turn_undo_verifies_checkpoint_mode_and_rejects_symlink_targets() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    fs::write(dir.path().join("README.md"), "line1\nold\nline3\n").unwrap();
+    fs::set_permissions(
+        dir.path().join("README.md"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let cp = capture(root, "Edit an executable")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(dir.path().join("README.md"), "line1\nnew\nline3\n").unwrap();
+    fs::set_permissions(
+        dir.path().join("README.md"),
+        fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    let reviewed = diff_since(root, &cp.tree_oid).unwrap();
+    let error = restore_turn(
+        root,
+        &cp.tree_oid,
+        Some(&reviewed.working_tree),
+        &[turn_patch("README.md", "old", "new")],
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("permissions changed outside this turn"),
+        "{error}"
+    );
+
+    fs::remove_file(dir.path().join("README.md")).unwrap();
+    fs::write(dir.path().join("target.txt"), "line1\nnew\nline3\n").unwrap();
+    symlink(dir.path().join("target.txt"), dir.path().join("README.md")).unwrap();
+    let reviewed = diff_since(root, &cp.tree_oid).unwrap();
+    let error = restore_turn(
+        root,
+        &cp.tree_oid,
+        Some(&reviewed.working_tree),
+        &[turn_patch("README.md", "old", "new")],
+    )
+    .unwrap_err();
+    assert!(error.contains("symlink"), "{error}");
+    prune_ref(root, &cp.ref_name);
+}
+
+#[cfg(unix)]
+#[test]
+fn turn_undo_accepts_an_executable_added_file_recorded_by_git_patch() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    let cp = capture(root, "Add an executable")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(dir.path().join("run.sh"), "#!/bin/sh\necho hi\n").unwrap();
+    fs::set_permissions(dir.path().join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    let reviewed = diff_since(root, &cp.tree_oid).unwrap();
+    let edit = TurnEdit {
+        path: "run.sh".into(),
+        patch: "diff --git a/run.sh b/run.sh\nnew file mode 100755\n--- /dev/null\n+++ b/run.sh\n@@ -0,0 +1,2 @@\n+#!/bin/sh\n+echo hi\n".into(),
+    };
+    restore_turn(root, &cp.tree_oid, Some(&reviewed.working_tree), &[edit]).unwrap();
+    assert!(!dir.path().join("run.sh").exists());
+    prune_ref(root, &cp.ref_name);
+}

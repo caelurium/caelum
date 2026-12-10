@@ -14,6 +14,12 @@ pub struct TurnEdit {
     pub patch: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileState {
+    content: Vec<u8>,
+    executable: bool,
+}
+
 /// Undoes only a turn's recorded edits.
 ///
 /// Every selected file must still match the after-image produced by applying its
@@ -51,16 +57,27 @@ fn verify_turn_edit(root: &Path, tree_oid: &str, edit: &TurnEdit) -> Result<(), 
         .map_err(|reason| format!("Cannot undo {}: {reason}", edit.path))?;
     let current = worktree_file(root, &edit.path)
         .map_err(|reason| format!("Cannot inspect {}: {reason}", edit.path))?;
-    if current != expected {
-        return Err(format!(
-            "Undo stopped: {} changed outside this turn. No files were restored.",
-            edit.path
-        ));
+    match (&current, &expected) {
+        (Some(current), Some(expected))
+            if current.content == expected.content && current.executable != expected.executable =>
+        {
+            return Err(format!(
+                "Undo stopped: {} permissions changed outside this turn. No files were restored.",
+                edit.path
+            ));
+        }
+        (current, expected) if current != expected => {
+            return Err(format!(
+                "Undo stopped: {} changed outside this turn. No files were restored.",
+                edit.path
+            ));
+        }
+        _ => {}
     }
     Ok(())
 }
 
-fn tree_file(root: &Path, tree_oid: &str, path: &str) -> Result<Option<Vec<u8>>, String> {
+fn tree_file(root: &Path, tree_oid: &str, path: &str) -> Result<Option<FileState>, String> {
     let out = run_git(
         root,
         &["--literal-pathspecs", "ls-tree", "-z", tree_oid, "--", path],
@@ -91,19 +108,41 @@ fn tree_file(root: &Path, tree_oid: &str, path: &str) -> Result<Option<Vec<u8>>,
     if !blob.status.success() {
         return Err(stderr_or("read checkpoint file", &blob));
     }
-    Ok(Some(blob.stdout))
+    Ok(Some(FileState {
+        content: blob.stdout,
+        executable: mode == b"100755",
+    }))
 }
 
-fn worktree_file(root: &Path, path: &str) -> Result<Option<Vec<u8>>, String> {
+fn worktree_file(root: &Path, path: &str) -> Result<Option<FileState>, String> {
     let target = root.join(path);
-    match target.symlink_metadata() {
-        Ok(meta) if meta.file_type().is_symlink() => Err("the checkout path is a symlink".into()),
-        Ok(meta) if meta.is_dir() => Err("the checkout path is a directory".into()),
-        Ok(_) => fs::read(&target)
-            .map(Some)
-            .map_err(|error| error.to_string()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.to_string()),
+    let meta = match target.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    if meta.file_type().is_symlink() {
+        return Err("the checkout path is a symlink".into());
+    }
+    if !meta.file_type().is_file() {
+        return Err("the checkout path is not a regular file".into());
+    }
+    Ok(Some(FileState {
+        content: fs::read(&target).map_err(|error| error.to_string())?,
+        executable: executable(&meta)?,
+    }))
+}
+
+fn executable(meta: &fs::Metadata) -> Result<bool, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Ok(meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        Err("executable mode cannot be verified on this platform".into())
     }
 }
 
@@ -112,7 +151,7 @@ fn expected_after_image(
     tree_oid: &str,
     path: &str,
     patch: &str,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<FileState>, String> {
     if patch.trim().is_empty() {
         return Err("the turn has no recorded patch for this file".into());
     }
@@ -146,7 +185,7 @@ fn git_patch_after_image(
     tree_oid: &str,
     path: &str,
     patch: &str,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<FileState>, String> {
     let temp = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
     let index_path = temp.path().to_owned();
     drop(temp);
@@ -212,17 +251,24 @@ fn git_patch_after_image(
         .position(|&b| b == b'\t')
         .ok_or_else(|| "Patched checkpoint file metadata is malformed.".to_owned())?;
     let meta = &line[..tab];
-    let oid = meta
-        .split(|&b| b == b' ')
-        .nth(1)
+    let mut fields = meta.split(|&b| b == b' ');
+    let mode = fields.next().unwrap_or_default();
+    let oid = fields
+        .next()
         .ok_or_else(|| "Patched checkpoint object ID is missing.".to_owned())?;
+    if !matches!(mode, b"100644" | b"100755") {
+        return Err("the recorded patch produced a non-regular file".into());
+    }
     let oid = std::str::from_utf8(oid)
         .map_err(|_| "Patched checkpoint object ID is not UTF-8.".to_owned())?;
     let blob = run_git(root, &["cat-file", "blob", oid], None)?;
     if !blob.status.success() {
         return Err(stderr_or("read patched checkpoint file", &blob));
     }
-    Ok(Some(blob.stdout))
+    Ok(Some(FileState {
+        content: blob.stdout,
+        executable: mode == b"100755",
+    }))
 }
 
 fn begin_patch_after_image(
@@ -230,7 +276,7 @@ fn begin_patch_after_image(
     tree_oid: &str,
     path: &str,
     patch: &str,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<FileState>, String> {
     enum Kind {
         Update,
         Add,
@@ -238,9 +284,9 @@ fn begin_patch_after_image(
     }
     let mut kind: Option<Kind> = None;
     let mut recorded_path = String::new();
-    let mut hunks: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+    let mut hunks: Vec<(Vec<String>, Vec<String>, bool)> = Vec::new();
     let mut additions: Vec<String> = Vec::new();
-    let mut hunk: Option<(Vec<String>, Vec<String>)> = None;
+    let mut hunk: Option<(Vec<String>, Vec<String>, bool)> = None;
     let mut end_of_file = false;
     for line in patch.lines() {
         if line.starts_with("*** Begin Patch") || line.starts_with("*** End Patch") {
@@ -275,14 +321,18 @@ fn begin_patch_after_image(
             return Err("renamed records cannot be verified".into());
         }
         if line.starts_with("*** End of File") {
-            end_of_file = true;
+            if let Some(current) = hunk.as_mut() {
+                current.2 = true;
+            } else {
+                end_of_file = true;
+            }
             continue;
         }
         if line.starts_with("@@") {
             if let Some(done) = hunk.take() {
                 hunks.push(done);
             }
-            hunk = Some((Vec::new(), Vec::new()));
+            hunk = Some((Vec::new(), Vec::new(), false));
             continue;
         }
         if line.starts_with('\\') {
@@ -296,7 +346,7 @@ fn begin_patch_after_image(
                 additions.push(line.into());
             }
             Some(Kind::Update) => {
-                let Some((old, new)) = hunk.as_mut() else {
+                let Some((old, new, _)) = hunk.as_mut() else {
                     return Err("update record has no hunk".into());
                 };
                 if let Some(line) = line.strip_prefix(' ') {
@@ -327,23 +377,31 @@ fn begin_patch_after_image(
             if pre.is_some() {
                 return Err("the file already existed before this turn".into());
             }
-            Ok(Some(joined_patch_file(&additions, !end_of_file)))
+            if end_of_file {
+                return Err("end-of-file added-file records are ambiguous".into());
+            }
+            Ok(Some(FileState {
+                content: joined_patch_file(&additions, true),
+                executable: false,
+            }))
         }
         Some(Kind::Update) => {
             let Some(pre) = pre else {
                 return Err("the file did not exist before this turn".into());
             };
-            let mut text = String::from_utf8(pre)
+            let executable = pre.executable;
+            let mut text = String::from_utf8(pre.content)
                 .map_err(|_| "text records cannot verify a binary file".to_owned())?;
-            for (old, new) in hunks {
-                text = replace_unique_block(&text, &old, &new)?;
+            if hunks.is_empty() {
+                return Err("update record has no hunk".into());
             }
-            if end_of_file {
-                while text.ends_with('\n') {
-                    text.pop();
-                }
+            for (old, new, anchored) in hunks {
+                text = replace_unique_block(&text, &old, &new, anchored)?;
             }
-            Ok(Some(text.into_bytes()))
+            Ok(Some(FileState {
+                content: text.into_bytes(),
+                executable,
+            }))
         }
         None => Err("record has no file marker".into()),
     }
@@ -354,7 +412,7 @@ fn fragment_after_image(
     tree_oid: &str,
     path: &str,
     patch: &str,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<FileState>, String> {
     let mut old = Vec::new();
     let mut new = Vec::new();
     for line in patch.lines() {
@@ -384,15 +442,22 @@ fn fragment_after_image(
         if pre.is_some() {
             return Err("the patch has no context to locate its change".into());
         }
-        return Ok(Some(joined_patch_file(&new, true)));
+        return Ok(Some(FileState {
+            content: joined_patch_file(&new, true),
+            executable: false,
+        }));
     }
     let Some(pre) = pre else {
         return Err("the file did not exist before this turn".into());
     };
-    let mut text = String::from_utf8(pre)
+    let executable = pre.executable;
+    let mut text = String::from_utf8(pre.content)
         .map_err(|_| "text records cannot verify a binary file".to_owned())?;
-    text = replace_unique_block(&text, &old, &new)?;
-    Ok(Some(text.into_bytes()))
+    text = replace_unique_block(&text, &old, &new, false)?;
+    Ok(Some(FileState {
+        content: text.into_bytes(),
+        executable,
+    }))
 }
 
 fn joined_patch_file(lines: &[String], trailing_newline: bool) -> Vec<u8> {
@@ -403,38 +468,47 @@ fn joined_patch_file(lines: &[String], trailing_newline: bool) -> Vec<u8> {
     text.into_bytes()
 }
 
-fn replace_unique_block(text: &str, old: &[String], new: &[String]) -> Result<String, String> {
+fn replace_unique_block(
+    text: &str,
+    old: &[String],
+    new: &[String],
+    anchor_end: bool,
+) -> Result<String, String> {
     if old.is_empty() {
         return Err("the patch has no context to locate its change".into());
     }
-    let needle = old.join("\n");
-    let replacement = new.join("\n");
+    let trailing_newline = text.ends_with('\n');
+    let lines: Vec<&str> = if text.is_empty() {
+        Vec::new()
+    } else {
+        text.split_terminator('\n').collect()
+    };
+    if old.len() > lines.len() {
+        return Err("the recorded patch matches the checkpoint ambiguously".into());
+    }
     let mut matches = Vec::new();
-    let mut from = 0;
-    while let Some(offset) = text[from..].find(&needle) {
-        let start = from + offset;
-        let end = start + needle.len();
-        let before_ok = start == 0 || text.as_bytes()[start - 1] == b'\n';
-        let after_ok = end == text.len() || text.as_bytes()[end] == b'\n';
-        if before_ok && after_ok {
+    for start in 0..=lines.len() - old.len() {
+        let end = start + old.len();
+        if lines[start..end]
+            .iter()
+            .zip(old)
+            .all(|(line, expected)| line == expected)
+            && (!anchor_end || end == lines.len())
+        {
             matches.push((start, end));
         }
-        from = start + 1;
     }
     if matches.len() != 1 {
         return Err("the recorded patch matches the checkpoint ambiguously".into());
     }
-    let (mut start, mut end) = matches[0];
-    if replacement.is_empty() {
-        if text[end..].starts_with('\n') {
-            end += 1;
-        } else if text[..start].ends_with('\n') {
-            start -= 1;
-        }
+    let (start, end) = matches[0];
+    let mut output: Vec<String> = Vec::with_capacity(lines.len() - old.len() + new.len());
+    output.extend(lines[..start].iter().map(|line| (*line).to_owned()));
+    output.extend(new.iter().cloned());
+    output.extend(lines[end..].iter().map(|line| (*line).to_owned()));
+    let mut replaced = output.join("\n");
+    if trailing_newline && !output.is_empty() {
+        replaced.push('\n');
     }
-    let mut replaced = String::with_capacity(text.len() + replacement.len());
-    replaced.push_str(&text[..start]);
-    replaced.push_str(&replacement);
-    replaced.push_str(&text[end..]);
     Ok(replaced)
 }

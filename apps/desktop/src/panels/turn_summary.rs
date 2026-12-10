@@ -354,6 +354,8 @@ fn turn_edit_verifiable(patch: &str) -> bool {
         && !patch.contains("Binary files ")
         && !patch.contains("rename from ")
         && !patch.contains("rename to ")
+        && !patch.contains("old mode ")
+        && !patch.contains("new mode ")
 }
 
 fn checkpoint_for_turn(
