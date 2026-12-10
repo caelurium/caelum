@@ -98,34 +98,43 @@ fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() 
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("vercel-settings", size);
         click(&mut rt, "accent-violet");
-        click(&mut rt, "family-caelum");
+        reveal(&mut rt, "family-dark-caelum");
+        click(&mut rt, "family-dark-caelum");
         key(&mut rt, Key::Tab, Mods::default());
         advance(&mut rt, 0.1);
-        assert!(element(&rt, "family-vercel").focused);
+        assert!(element(&rt, "family-dark-vercel").focused);
         key(&mut rt, Key::Text(" ".into()), Mods::default());
         advance(&mut rt, 0.2);
         assert_eq!(
             rt.state.live.as_ref().unwrap().app.preferences.accent_color,
             "theme"
         );
-        for (family, _) in crate::theme::FAMILIES {
-            let card = element(&rt, &format!("family-{family}"));
-            assert!(
-                card.rect
-                    .iter()
-                    .zip(card.visible)
-                    .all(|(a, b)| (*a - b).abs() < 1.0),
-                "{card:?}"
-            );
+        for mode in ["light", "dark"] {
+            for (family, _) in crate::theme::FAMILIES {
+                let key = format!("family-{mode}-{family}");
+                reveal(&mut rt, &key);
+                let card = element(&rt, &key);
+                assert!(
+                    card.rect
+                        .iter()
+                        .zip(card.visible)
+                        .all(|(a, b)| (*a - b).abs() < 1.0),
+                    "{card:?}"
+                );
+            }
         }
+        reveal(&mut rt, "accent-teal");
         click(&mut rt, "accent-teal");
-        click(&mut rt, "family-vercel");
+        reveal(&mut rt, "family-dark-vercel");
+        click(&mut rt, "family-dark-vercel");
+        rt.update(|_, tx| tx.scroll_to_y("settings-scroll", 0.0));
+        advance(&mut rt, 0.3);
         for mode in ["light", "dark", "system"] {
             click(&mut rt, &format!("theme-{mode}"));
             advance(&mut rt, 0.3);
             let p = &rt.state.live.as_ref().unwrap().app.preferences;
             assert_eq!(p.theme, mode);
-            assert_eq!(p.theme_family, "vercel");
+            assert_eq!(p.theme_family_for(true), "vercel");
             assert_eq!(p.accent_color, "teal");
         }
         let snapshot: Snapshot = serde_json::from_slice(
@@ -166,8 +175,14 @@ fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() 
             }
         }
     }
-    let default_k = crate::theme::with_density(crate::theme::kit(true), "default");
-    let compact_k = crate::theme::with_density(crate::theme::kit(true), "compact");
+    let default_k = crate::theme::with_density(
+        crate::theme::kit(true),
+        caelum_core::application::TranscriptDensity::Comfortable,
+    );
+    let compact_k = crate::theme::with_density(
+        crate::theme::kit(true),
+        caelum_core::application::TranscriptDensity::Compact,
+    );
     assert!(compact_k.ty.body.size < default_k.ty.body.size);
     assert!(compact_k.ty.body.line_height < default_k.ty.body.line_height);
     let high_k = crate::theme::with_contrast(crate::theme::kit(true), 1);
@@ -662,7 +677,7 @@ fn settings_restore_defaults_preserves_credentials_and_worktrees() {
         let p = &mut crate::live::live_mut(s).app.preferences;
         p.theme = "dark".into();
         p.accent_color = "rose".into();
-        p.density = "compact".into();
+        p.density = caelum_core::application::TranscriptDensity::Compact;
         p.contrast = 1;
         p.translucent_sidebar = true;
         p.notifications = false;
@@ -688,7 +703,10 @@ fn settings_restore_defaults_preserves_credentials_and_worktrees() {
     let p = &crate::live::live(&rt.state).app.preferences;
     assert_eq!(p.theme, "system");
     assert_eq!(p.accent_color, "theme");
-    assert_eq!(p.density, "default");
+    assert_eq!(
+        p.density,
+        caelum_core::application::TranscriptDensity::Comfortable
+    );
     assert_eq!(p.contrast, 0);
     assert!(!p.translucent_sidebar);
     assert!(p.notifications);
@@ -926,13 +944,13 @@ fn settings_search_reaches_the_active_theme_family() {
         },
     );
     advance(&mut rt, 0.2);
-    rt.paste("theme family");
+    rt.paste("dark theme family");
     advance(&mut rt, 0.2);
     assert_eq!(
         element(&rt, "settings-result-0").label.as_deref(),
-        Some("Theme family in Appearance")
+        Some("Dark theme family in Appearance")
     );
     key(&mut rt, Key::Enter, Mods::default());
     advance(&mut rt, 0.5);
-    assert!(element(&rt, "family-vercel").focused);
+    assert!(element(&rt, "family-dark-vercel").focused);
 }

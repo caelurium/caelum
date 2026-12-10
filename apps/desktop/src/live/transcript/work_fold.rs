@@ -283,7 +283,14 @@ fn expanded_hash(index: usize, expanded: &HashSet<(usize, String)>) -> u64 {
     hash
 }
 
-pub(super) fn folded_row(index: usize, work: &Row, padding: f32, prefix: &str, k: &Kit) -> El {
+pub(super) fn folded_row(
+    index: usize,
+    work: &Row,
+    padding: f32,
+    prefix: &str,
+    density: crate::theme::Density,
+    k: &Kit,
+) -> El {
     let Row::FoldedWork {
         key,
         children,
@@ -342,7 +349,11 @@ pub(super) fn folded_row(index: usize, work: &Row, padding: f32, prefix: &str, k
                 set.insert((index, toggle_key.clone()));
             }
         });
-    col().w_full().px(padding).py(4.0).child(button)
+    col()
+        .w_full()
+        .px(padding)
+        .py(density.folded_py)
+        .child(button)
 }
 
 pub(super) fn dismissible_notice(
@@ -625,6 +636,50 @@ mod tests {
     }
 
     #[test]
+    fn density_participates_in_raw_row_cache_invalidation() {
+        use caelum_core::application::TranscriptDensity;
+
+        let mut entries = vec![Entry::new(
+            "prompt".into(),
+            EntryKind::User,
+            "Run the checks".into(),
+            true,
+        )];
+        for i in 0..34 {
+            entries.push(tool(&format!("run-{i}"), 1_000 + i * 100, 1_050 + i * 100));
+        }
+        entries.push(Entry::new(
+            "answer".into(),
+            EntryKind::Assistant,
+            "All checks passed.".into(),
+            true,
+        ));
+        let (app, index) = app(entries);
+        let mut rows_cache = RowsCache::default();
+        let (comfortable, _) = rows_cache.get_or_build(
+            index,
+            &app.sessions[index],
+            false,
+            TranscriptDensity::Comfortable,
+        );
+        let (compact, compact_hash) = rows_cache.get_or_build(
+            index,
+            &app.sessions[index],
+            false,
+            TranscriptDensity::Compact,
+        );
+        assert!(!Rc::ptr_eq(&comfortable, &compact));
+        let (again, again_hash) = rows_cache.get_or_build(
+            index,
+            &app.sessions[index],
+            false,
+            TranscriptDensity::Compact,
+        );
+        assert!(Rc::ptr_eq(&compact, &again));
+        assert_eq!(compact_hash, again_hash);
+    }
+
+    #[test]
     fn live_idle_transitions_invalidate_folds_without_rebuilding_raw_rows_or_other_sessions() {
         let mut entries = vec![Entry::new(
             "prompt".into(),
@@ -655,12 +710,22 @@ mod tests {
         let mut rows_cache = RowsCache::default();
         let mut folds = Cache::default();
         let expanded = HashSet::new();
-        let (raw, rows_hash) = rows_cache.get_or_build(index, &app.sessions[index], false);
+        let (raw, rows_hash) = rows_cache.get_or_build(
+            index,
+            &app.sessions[index],
+            false,
+            caelum_core::application::TranscriptDensity::Comfortable,
+        );
         assert!(app.sessions[index].conversation.entries.len() > 32);
         let (live, live_version) =
             folds.get_or_build(index, &app.sessions[index], &raw, rows_hash, &expanded);
         assert!(live.iter().all(|row| matches!(row, Row::Entry(_))));
-        let (same_raw, same_hash) = rows_cache.get_or_build(index, &app.sessions[index], false);
+        let (same_raw, same_hash) = rows_cache.get_or_build(
+            index,
+            &app.sessions[index],
+            false,
+            caelum_core::application::TranscriptDensity::Comfortable,
+        );
         assert!(Rc::ptr_eq(&raw, &same_raw));
         assert_eq!(rows_hash, same_hash);
         let (same_live, same_live_version) =
@@ -668,7 +733,12 @@ mod tests {
         assert!(Rc::ptr_eq(&live, &same_live));
         assert_eq!(live_version, same_live_version);
 
-        let (other_raw, other_hash) = rows_cache.get_or_build(other, &app.sessions[other], false);
+        let (other_raw, other_hash) = rows_cache.get_or_build(
+            other,
+            &app.sessions[other],
+            false,
+            caelum_core::application::TranscriptDensity::Comfortable,
+        );
         let (other_fold, other_version) = folds.get_or_build(
             other,
             &app.sessions[other],
@@ -678,7 +748,12 @@ mod tests {
         );
 
         app.sessions[index].conversation.set_working(false);
-        let (idle_raw, idle_hash) = rows_cache.get_or_build(index, &app.sessions[index], false);
+        let (idle_raw, idle_hash) = rows_cache.get_or_build(
+            index,
+            &app.sessions[index],
+            false,
+            caelum_core::application::TranscriptDensity::Comfortable,
+        );
         assert!(Rc::ptr_eq(&raw, &idle_raw));
         assert_eq!(rows_hash, idle_hash);
         let (idle, idle_version) =
@@ -698,7 +773,12 @@ mod tests {
         assert_eq!(other_version, other_again_version);
 
         app.sessions[index].conversation.set_working(true);
-        let (active_raw, active_hash) = rows_cache.get_or_build(index, &app.sessions[index], false);
+        let (active_raw, active_hash) = rows_cache.get_or_build(
+            index,
+            &app.sessions[index],
+            false,
+            caelum_core::application::TranscriptDensity::Comfortable,
+        );
         assert!(Rc::ptr_eq(&raw, &active_raw));
         assert_eq!(rows_hash, active_hash);
         let (active, active_version) = folds.get_or_build(
