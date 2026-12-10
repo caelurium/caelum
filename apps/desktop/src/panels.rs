@@ -572,6 +572,10 @@ impl Panels {
         let (key, _) = self.review_restore.as_ref()?;
         (self.screen == Screen::Review && self.review.as_ref() == Some(key)).then_some(key)
     }
+
+    pub(crate) fn clear_change_selection(&mut self) {
+        self.change_file = None;
+    }
 }
 
 fn update_diff(diff: &mut DiffState, revision: &mut u64, patch: &str) -> bool {
@@ -743,6 +747,7 @@ pub fn inspector(s: &Workspace, k: &Kit) -> El {
         tabs = tabs.child(tab);
     }
     let mut content = col()
+        .key("inspector-panel")
         .w_full()
         .h_full()
         .min_h(0.0)

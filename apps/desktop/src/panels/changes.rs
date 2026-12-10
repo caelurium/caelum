@@ -11,7 +11,35 @@ use crate::{Workspace, quiet_button, ui};
 
 use super::feedback::thread_view;
 use super::review::{Owner, comment_on_line};
-use super::{label, scroll};
+use super::scroll;
+
+/// One badge for the most significant staged/worktree state, coloured by meaning.
+fn status_badge(index: &str, worktree: &str, k: &Kit) -> (String, rune::Color) {
+    let (index, worktree) = (index.trim(), worktree.trim());
+    let code = if index == "?" && worktree == "?" {
+        "??".to_owned()
+    } else if index.is_empty() {
+        worktree.to_owned()
+    } else if worktree.is_empty() || index == worktree {
+        index.to_owned()
+    } else {
+        format!("{index}{worktree}")
+    };
+    let ink = if code == "??" {
+        k.c.text_muted
+    } else if code.contains('D') || code.contains('U') {
+        k.c.danger.fg
+    } else if code.contains('A') {
+        k.c.success.fg
+    } else if code.contains('R') || code.contains('C') {
+        k.c.text_accent
+    } else if code.contains('M') {
+        k.c.warning.fg
+    } else {
+        k.c.text_muted
+    };
+    (code, ink)
+}
 
 pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
     if !review
@@ -42,7 +70,6 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
         .label("Diff layout")
         .child(
             ui::segment("Unified", mode == DiffMode::Unified, k)
-                .h(22.0)
                 .label("Unified diff")
                 .on_press(move |s: &mut Workspace| {
                     let panels = &mut live_mut(s).panels;
@@ -56,7 +83,6 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
         )
         .child(
             ui::segment("Split", mode == DiffMode::Split, k)
-                .h(22.0)
                 .label("Split diff")
                 .on_press(move |s: &mut Workspace| {
                     let panels = &mut live_mut(s).panels;
@@ -262,11 +288,16 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
 
 pub(super) fn changes(s: &Workspace, k: &Kit) -> El {
     let Some(project) = &live(s).app.active_project else {
-        return label("Open a project first", k);
+        return ui::empty(
+            "No project open",
+            "Open a project to review its working tree and patches.",
+            k,
+        );
     };
     let task = Task::Git {
         project: project.clone(),
     };
+    let busy = live(s).app.services.busy(&task);
     let name = std::path::Path::new(project)
         .file_name()
         .and_then(|s| s.to_str())
@@ -310,10 +341,14 @@ pub(super) fn changes(s: &Workspace, k: &Kit) -> El {
                     .grow(1.0)
             }))
             .children(branch_text.is_none().then(|| rune::el().grow(1.0)))
-            .children(file_count.map(|count| ui::caption(count, k)))
+            .children(if busy {
+                Some(ui::busy_text("Refreshing", k.ty.small, k).key("changes-refreshing"))
+            } else {
+                file_count.map(|count| ui::caption(count, k))
+            })
             .child(
                 quiet_button(&ui::REFRESH, "Refresh changes")
-                    .disabled(live(s).app.services.busy(&task))
+                    .disabled(busy)
                     .on_press(move |s: &mut Workspace| live_mut(s).app.task(task.clone()))
                     .build(k)
                     .key("refresh-changes"),
@@ -326,6 +361,7 @@ pub(super) fn changes(s: &Workspace, k: &Kit) -> El {
             let path = change.path.clone();
             let selected =
                 live(s).panels.change_file.as_ref() == Some(&(project.clone(), path.clone()));
+            let (badge, ink) = status_badge(&change.index_status, &change.worktree_status, k);
             files = files.child(
                 k.interactive(
                     row()
@@ -341,21 +377,28 @@ pub(super) fn changes(s: &Workspace, k: &Kit) -> El {
                             rune::Color::TRANSPARENT
                         })
                         .child(
-                            text(format!("{}{}", change.index_status, change.worktree_status))
-                                .font(k.ty.small)
-                                .color(k.c.warning.icon),
+                            text(&badge)
+                                .key(format!("change-status-{path}"))
+                                .font(k.ty.small_medium)
+                                .color(ink)
+                                .w(22.0)
+                                .shrink(),
                         )
                         .child(
                             text(&path)
+                                .key(format!("change-path-{path}"))
                                 .font(rune::TextStyle {
                                     size: 11.0,
                                     ..k.ty.mono
                                 })
                                 .color(k.c.text_base)
                                 .truncate()
-                                .grow(1.0),
+                                .min_w(0.0)
+                                .grow(1.0)
+                                .help(&path),
                         ),
                 )
+                .key(format!("change-{path}"))
                 .role("button")
                 .label(&path)
                 .focusable(true)
