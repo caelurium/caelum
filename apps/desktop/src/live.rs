@@ -505,29 +505,12 @@ impl Live {
             }
         }
         crate::completion::sync(self);
-        if let Some(index) = self.app.selected {
-            let completion = self
-                .commands
-                .side_owner
-                .map(|_| &self.commands.side_editor)
-                .or_else(|| self.drafts.get(index))
-                .filter(|draft| {
-                    draft.focused
-                        && draft.preedit().is_none()
-                        && !self.base_obscured()
-                        && !self.models.is_open()
-                })
-                .and_then(|draft| {
-                    caelum_core::application::Completion::at(&draft.text, draft.anchor, draft.focus)
-                })
-                .filter(|token| token.kind == caelum_core::application::CompletionKind::File)
-                .map(|token| (self.app.sessions[index].scope.project.clone(), token.query));
-            if completion != self.last_completion {
-                self.last_completion = completion.clone();
-                if let Some((project, query)) = completion {
-                    self.app
-                        .task(caelum_core::application::Task::Completions { project, query });
-                }
+        let completion = crate::completion::file_query(self);
+        if completion != self.last_completion {
+            self.last_completion = completion.clone();
+            if let Some((project, query)) = completion {
+                self.app
+                    .task(caelum_core::application::Task::Completions { project, query });
             }
         }
         let mut events = self.runtime.as_ref().map_or_else(Vec::new, Runtime::drain);

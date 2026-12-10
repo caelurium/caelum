@@ -71,7 +71,6 @@ impl Draft {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Target,
-    Branch,
     Add,
     Templates,
     Permissions,
@@ -81,14 +80,12 @@ impl Kind {
     fn anchor(self) -> &'static str {
         match self {
             Self::Target => "composer-target",
-            Self::Branch => "composer-branch",
             _ => "composer-add",
         }
     }
     fn label(self) -> &'static str {
         match self {
             Self::Target => "Execution target",
-            Self::Branch => "Git branch",
             Self::Add => "Add to prompt",
             Self::Templates => "Prompt templates",
             Self::Permissions => "Permissions",
@@ -183,7 +180,6 @@ fn popup(s: &Workspace, k: &Kit, draft: &Draft, layers: &mut Vec<El>) {
     let kind = *kind;
     let list = match kind {
         Kind::Target => targets::target(s, draft),
-        Kind::Branch => targets::branches(s, draft),
         Kind::Add | Kind::Templates | Kind::Permissions => actions::items(s, draft, kind),
     };
     let count = list.len();
@@ -273,7 +269,7 @@ fn chip(kind: Kind, glyph: &'static Icon, value: &str, k: &Kit) -> El {
             .center_y()
             .radius(6.)
             .fill(rune::Color::TRANSPARENT)
-            .child(icon(glyph, 13.).color(k.c.icon_muted).a11y_hidden())
+            .child(icon(glyph, 14.).color(k.c.icon_muted).a11y_hidden())
             .child(
                 text(value)
                     .font(k.ty.small_medium)
@@ -292,7 +288,36 @@ fn chip(kind: Kind, glyph: &'static Icon, value: &str, k: &Kit) -> El {
     .on_press(move |s| open(s, kind))
 }
 
-pub(crate) fn toolbar(s: &Workspace, k: &Kit, actions: El) -> El {
+fn target_chip(s: &Workspace, k: &Kit) -> Option<El> {
+    let l = live(s);
+    let draft = Draft::current(l)?;
+    let vm = draft.checkout(l);
+    let switching = draft.project(l).is_some_and(|project| {
+        l.app
+            .services
+            .busy(&caelum_core::application::Task::SwitchBranch {
+                project: project.into(),
+                branch: String::new(),
+            })
+    });
+    let value = if switching {
+        "Switching…"
+    } else {
+        vm.map_or("Local", Checkout::title)
+    };
+    Some(chip(
+        Kind::Target,
+        if vm.is_some() {
+            &ui::SERVER
+        } else {
+            &ui::TERMINAL
+        },
+        value,
+        k,
+    ))
+}
+
+pub(crate) fn toolbar(s: &Workspace, k: &Kit, actions: El, status: Option<El>) -> El {
     let width = rune::memo::window_layout("composer-controls").map_or(600., |r| r[2]);
     let actions_width = rune::memo::window_layout("composer-submit-actions").map_or(72., |r| r[2]);
     let tools = row()
@@ -307,7 +332,8 @@ pub(crate) fn toolbar(s: &Workspace, k: &Kit, actions: El) -> El {
                 .radius(16.)
                 .key("composer-add"),
         )
-        .child(crate::models::agent_trigger(s, k));
+        .child(crate::models::agent_trigger(s, k))
+        .children(target_chip(s, k));
     let submit = row()
         .min_w(0.)
         .shrink()
@@ -321,14 +347,24 @@ pub(crate) fn toolbar(s: &Workspace, k: &Kit, actions: El) -> El {
                 .center_y()
                 .child(actions),
         );
-    if width < actions_width + 250. {
-        col().gap(4.).child(tools).child(submit.w_full())
+    if width < actions_width + 480. {
+        col().gap(4.).child(tools).child(
+            row()
+                .w_full()
+                .min_w(0.)
+                .center_y()
+                .gap(6.)
+                .child(el().grow(1.).min_w(0.))
+                .children(status)
+                .child(submit),
+        )
     } else {
         row()
             .center_y()
             .gap(6.)
             .child(tools)
             .child(el().grow(1.).min_w(0.))
+            .children(status)
             .child(submit)
     }
     .key("composer-controls")
@@ -341,76 +377,26 @@ pub(crate) fn dock(
     k: &Kit,
     card: El,
     padding: Option<f32>,
-    status: Option<El>,
     layers: &mut Vec<El>,
 ) -> El {
     let l = live(s);
     let Some(draft) = Draft::current(l) else {
         return card;
     };
-    let vm = draft.checkout(l);
-    let branch_project = draft.project(l);
-    let switch_task = branch_project.map(|project| caelum_core::application::Task::SwitchBranch {
-        project: project.into(),
-        branch: String::new(),
-    });
-    let switching_branch = switch_task
-        .as_ref()
-        .is_some_and(|task| l.app.services.busy(task));
-    let branch_error = switch_task
+    let branch_error = draft
+        .project(l)
+        .map(|project| caelum_core::application::Task::SwitchBranch {
+            project: project.into(),
+            branch: String::new(),
+        })
         .as_ref()
         .and_then(|task| l.app.services.error(task));
-    let left = row()
-        .min_w(0.)
-        .shrink()
-        .center_y()
-        .gap(5.)
-        .children(branch_project.map(|_| {
-            chip(
-                Kind::Branch,
-                &ui::BRANCH,
-                if switching_branch {
-                    "Switching…"
-                } else {
-                    targets::branch(l, &draft).unwrap_or("No branch")
-                },
-                k,
-            )
-        }));
-    let right = row()
-        .min_w(0.)
-        .shrink()
-        .center_y()
-        .justify_end()
-        .gap(5.)
-        .child(chip(
-            Kind::Target,
-            if vm.is_some() {
-                &ui::SERVER
-            } else {
-                &ui::TERMINAL
-            },
-            vm.map_or("Local", Checkout::title),
-            k,
-        ))
-        .children(status);
-    let bottom = row()
-        .key("composer-bottom-rail")
-        .w_full()
-        .min_w(0.)
-        .px(4.)
-        .center_y()
-        .gap(6.)
-        .child(left)
-        .child(el().grow(1.).min_w(0.))
-        .child(right);
     popup(s, k, &draft, layers);
     let stack = col()
         .w_full()
         .min_w(0.)
         .gap(6.)
         .child(card)
-        .child(bottom)
         .children(branch_error.map(|error| {
             ui::caption(error, k)
                 .color(k.c.danger.fg)
@@ -419,7 +405,7 @@ pub(crate) fn dock(
                 .key("composer-branch-error")
         }));
     if let Some(p) = padding {
-        stack.max_w(840.).px(p).pb(12.)
+        stack.max_w(840.).px(p).pb(18.)
     } else {
         stack
     }
