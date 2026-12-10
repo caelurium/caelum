@@ -127,6 +127,21 @@ pub(crate) fn heading(title: &str, detail: &str, k: &Kit) -> El {
     ui::section(title, detail, k).pb(8.0)
 }
 
+pub(crate) fn row_key(title: &str) -> String {
+    let mut key = String::from("settings-row-");
+    for ch in title.chars() {
+        if ch.is_ascii_alphanumeric() {
+            key.push(ch.to_ascii_lowercase());
+        } else if !key.ends_with('-') {
+            key.push('-');
+        }
+    }
+    while key.ends_with('-') {
+        key.pop();
+    }
+    key
+}
+
 pub(crate) fn setting_row(title: &str, detail: &str, control: El, k: &Kit) -> El {
     let mut label = col()
         .grow(1.0)
@@ -145,27 +160,21 @@ pub(crate) fn setting_row(title: &str, detail: &str, control: El, k: &Kit) -> El
         .center_y()
         .child(label)
         .child(control.min_w(232.0))
-}
-
-pub(crate) fn page(s: &Workspace, k: &Kit, titlebar_inset: f32, layers: &mut Vec<El>) -> El {
-    let mut shell_kit = k.clone();
-    shell_kit.radius.lg = 0.0;
-    shell_kit.c.border_muted = k.c.bg_base;
-    WindowPage::new(surface(s, k, layers))
-        .titlebar_inset(titlebar_inset)
-        .frame_inset(0.0)
-        .build(&shell_kit)
+        .role("group")
+        .label(title)
+        .key(row_key(title))
 }
 
 pub(crate) fn window(s: &Workspace, k: &Kit, titlebar_inset: f32, layers: &mut Vec<El>) -> El {
-    let page = page(s, k, titlebar_inset, layers);
-    if s.live.is_some() {
-        crate::live::overlays(s, k, layers);
-        panels::overlays(s, k, layers);
-        crate::models::overlay(s, k, layers);
-        crate::context::overlay(s, k, layers);
-        crate::live::delete_confirmation(s, k, layers);
-    }
+    let page = WindowPage::new(surface(s, k, layers))
+        .titlebar_inset(titlebar_inset)
+        .flat_main(true)
+        .build(k);
+    crate::live::overlays(s, k, layers);
+    panels::overlays(s, k, layers);
+    crate::models::overlay(s, k, layers);
+    crate::context::overlay(s, k, layers);
+    crate::live::delete_confirmation(s, k, layers);
     col()
         .w_full()
         .h_full()
