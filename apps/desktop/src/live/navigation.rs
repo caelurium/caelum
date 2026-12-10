@@ -39,9 +39,6 @@ impl Live {
     }
 
     pub fn new_session(&mut self) {
-        self.schedule();
-        let from_secondary =
-            self.split.effective_active(self.window_width.get()) == ActivePane::Secondary;
         let (project, provider) = if self.panels.screen == Screen::Home {
             (
                 self.app.home.draft.project.clone(),
@@ -63,6 +60,13 @@ impl Live {
             });
             (project.map(str::to_owned), provider)
         };
+        self.start_draft(project, provider);
+    }
+
+    pub(super) fn start_draft(&mut self, project: Option<String>, provider: Provider) {
+        self.schedule();
+        let from_secondary =
+            self.split.effective_active(self.window_width.get()) == ActivePane::Secondary;
         self.reveal_new_session();
         let index = match project {
             Some(project) if let Some(id) = caelum_core::remote::native::lane(&project) => {

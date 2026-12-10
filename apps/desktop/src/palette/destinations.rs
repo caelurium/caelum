@@ -128,75 +128,79 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
         let tree_project = path.clone();
         let manage_project = path.clone();
         let remote_project = crate::remote::launch_source_for(l, &path).to_owned();
+        let project_row = crate::context::project(
+            row()
+                .w_full()
+                .gap(4.0)
+                .pr(6.0)
+                .radius(6.0)
+                .fill(focus_fill(active == Some(&Choice::Local(&project.path)), k))
+                .center_y()
+                .child(
+                    ui::choice(
+                        &project.name,
+                        &format!("Project folder · {}", project.path),
+                        selected == Some(&path),
+                        k,
+                    )
+                    .disabled(!l.app.checkout_available(&project.path))
+                    .fill(rune::Color::TRANSPARENT)
+                    .on_press(move |s: &mut Workspace| launch(s, &path))
+                    .h(48.0)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .key(crate::code_view::source_key(&project.path, "launch")),
+                )
+                .child(
+                    quiet_button(&ui::SERVER, "Run on remote machine…")
+                        .on_press(move |s: &mut Workspace| {
+                            crate::remote::open(s, remote_project.clone())
+                        })
+                        .build(k)
+                        .key(crate::code_view::source_key(&project.path, "launch-remote")),
+                )
+                .child(
+                    quiet_button(&ui::BRANCH, "Create worktree for this project")
+                        .on_press(move |s: &mut Workspace| {
+                            crate::worktree::open(
+                                s,
+                                tree_project.clone(),
+                                if crate::home::is_home(s) {
+                                    live(s).app.home_provider()
+                                } else {
+                                    resolved_launch_provider(live(s))
+                                },
+                            )
+                        })
+                        .build(k)
+                        .label(format!("Create worktree for {}", project.name))
+                        .key(crate::code_view::source_key(
+                            &project.path,
+                            "launch-worktree",
+                        )),
+                )
+                .child(
+                    quiet_button(&ui::MORE, "Manage this project's worktrees")
+                        .on_press(move |s: &mut Workspace| {
+                            live_mut(s).panels.set_overlay(None);
+                            crate::checkouts::manage(s, manage_project.clone())
+                        })
+                        .build(k)
+                        .key(crate::code_view::source_key(
+                            &project.path,
+                            "launch-manage-worktrees",
+                        )),
+                ),
+            project.path.clone(),
+            crate::code_view::source_key(&project.path, "launch"),
+        );
         let mut group = col()
             .w_full()
             .gap(2.0)
             .role("group")
             .label(format!("Session destinations for {}", project.name))
-            .key(crate::code_view::source_key(&path, "launch-group"))
-            .child(
-                row()
-                    .w_full()
-                    .gap(4.0)
-                    .pr(6.0)
-                    .radius(6.0)
-                    .fill(focus_fill(active == Some(&Choice::Local(&project.path)), k))
-                    .center_y()
-                    .child(
-                        ui::choice(
-                            &project.name,
-                            &format!("Project folder · {}", project.path),
-                            selected == Some(&path),
-                            k,
-                        )
-                        .disabled(!l.app.checkout_available(&project.path))
-                        .fill(rune::Color::TRANSPARENT)
-                        .on_press(move |s: &mut Workspace| launch(s, &path))
-                        .h(48.0)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .key(crate::code_view::source_key(&project.path, "launch")),
-                    )
-                    .child(
-                        quiet_button(&ui::SERVER, "Run on remote machine…")
-                            .on_press(move |s: &mut Workspace| {
-                                crate::remote::open(s, remote_project.clone())
-                            })
-                            .build(k)
-                            .key(crate::code_view::source_key(&project.path, "launch-remote")),
-                    )
-                    .child(
-                        quiet_button(&ui::BRANCH, "Create worktree for this project")
-                            .on_press(move |s: &mut Workspace| {
-                                crate::worktree::open(
-                                    s,
-                                    tree_project.clone(),
-                                    if crate::home::is_home(s) {
-                                        live(s).app.home_provider()
-                                    } else {
-                                        resolved_launch_provider(live(s))
-                                    },
-                                )
-                            })
-                            .build(k)
-                            .label(format!("Create worktree for {}", project.name))
-                            .key(crate::code_view::source_key(
-                                &project.path,
-                                "launch-worktree",
-                            )),
-                    )
-                    .child(
-                        quiet_button(&ui::MORE, "Manage this project's worktrees")
-                            .on_press(move |s: &mut Workspace| {
-                                crate::checkouts::manage(s, manage_project.clone())
-                            })
-                            .build(k)
-                            .key(crate::code_view::source_key(
-                                &project.path,
-                                "launch-manage-worktrees",
-                            )),
-                    ),
-            );
+            .key(crate::code_view::source_key(&project.path, "launch-group"))
+            .child(project_row);
         if !trees.is_empty() {
             let mut children = col()
                 .w_full()

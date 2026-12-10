@@ -47,51 +47,73 @@ fn resizing_across_the_activity_rail_breakpoint_keeps_one_navigation_surface() {
 }
 
 #[test]
-fn separate_projects_and_sessions_scroll_independently_with_compact_rows() {
+fn thread_rail_keeps_groups_and_on_demand_search_reachable_at_compact_and_wide() {
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
-        let mut rt = design_runtime("sidebar-projects", size);
-        let projects = element(&rt, "projects-scroll");
-        let sessions = element(&rt, "sidebar-scroll");
-        assert!(projects.visible[3] >= 64.0, "{projects:?}");
-        assert!(sessions.visible[3] >= 80.0, "{sessions:?}");
-        assert!(projects.rect[1] + projects.rect[3] < element(&rt, "sessions-heading").rect[1]);
-        let owner = rt.state.live.as_ref().unwrap().app.selected;
-        let first = crate::code_view::source_key("/projects/caelum", "project");
-        assert!(rt.accessibility_action(&first, rune::accesskit::Action::Focus, None));
-        for _ in 0..3 {
-            key(&mut rt, Key::Down, Mods::default());
-        }
-        advance(&mut rt, 0.3);
-        let last = element(
-            &rt,
-            &crate::code_view::source_key("/projects/tools", "project"),
+        let mut rt = design_runtime("session-feed", size);
+        let rail = size.0 >= 1040.0;
+        assert_eq!(rt.find("compact-navigation").is_some(), !rail);
+        assert!(rt.find("nav-overview").is_some());
+        assert_eq!(rt.find("activity-rail").is_some(), rail);
+        assert!(element(&rt, "sidebar-scroll").visible[3] >= 80.0);
+        assert!(rt.elements().iter().any(|e| {
+            !e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("thread-group-"))
+        }));
+        let row = element(&rt, "live-session-0");
+        assert!(
+            row.rect[3] <= crate::live::SESSION_ROW_HEIGHT + 1.0,
+            "{row:?}"
         );
-        assert!(last.focused && last.visible[3] >= 31.0, "{last:?}");
-        assert_eq!(rt.state.live.as_ref().unwrap().app.selected, owner);
-        assert_eq!(element(&rt, "sidebar-scroll").scrolled, sessions.scrolled);
-        click(&mut rt, "nav-overview");
-        advance(&mut rt, 0.2);
-        click(&mut rt, "overview-tab-prs");
-        advance(&mut rt, 0.2);
-        let pr_key = crate::code_view::source_key(
-            "https://github.com/caelurium/caelum/pull/106",
-            "pull-request",
+        assert!(rt.find("session-search").is_none());
+        click(&mut rt, "search-sessions");
+        assert!(element(&rt, "session-search").focused);
+        fill(&mut rt, "session-search", "no result");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("No matching sessions"))
         );
-        reveal(&mut rt, &pr_key);
-        click(&mut rt, &pr_key);
+        key(&mut rt, Key::Escape, Mods::default());
         advance(&mut rt, 0.2);
-        assert_eq!(
-            rt.state
-                .live
-                .as_ref()
-                .unwrap()
-                .panels
-                .review
-                .as_ref()
-                .unwrap()
-                .1,
-            "https://github.com/caelurium/caelum/pull/106"
+        assert!(rt.find("live-session-0").is_some());
+        assert!(rt.find("session-search").is_none());
+        key(
+            &mut rt,
+            Key::Command('f'),
+            Mods {
+                cmd: true,
+                ..Default::default()
+            },
         );
+        advance(&mut rt, 0.2);
+        assert!(element(&rt, "session-search").focused);
+        key(&mut rt, Key::Escape, Mods::default());
+        advance(&mut rt, 0.2);
+        let group = rt
+            .elements()
+            .into_iter()
+            .find_map(|element| element.key.filter(|key| key.starts_with("thread-group-")))
+            .expect("temporal group");
+        click(&mut rt, &group);
+        assert_eq!(element(&rt, &group).expanded, Some(false));
+        click(&mut rt, &group);
+        assert_eq!(element(&rt, &group).expanded, Some(true));
+        rt.update(|_, tx| tx.scroll_into_view("live-session-3"));
+        advance(&mut rt, 0.2);
+        click(&mut rt, "live-session-3");
+        click(&mut rt, "search-sessions");
+        key(&mut rt, Key::Escape, Mods::default());
+        advance(&mut rt, 0.2);
+        assert!(element(&rt, "live-session-3").focused);
+        key(&mut rt, Key::Left, Mods::default());
+        advance(&mut rt, 0.2);
+        assert_eq!(element(&rt, "thread-group-recent").expanded, Some(false));
+        assert!(element(&rt, "thread-group-recent").focused);
+        key(&mut rt, Key::Enter, Mods::default());
+        advance(&mut rt, 0.2);
+        assert_eq!(element(&rt, "thread-group-recent").expanded, Some(true));
     }
 }
 
@@ -157,7 +179,7 @@ fn compact_live_inspector_and_modals_preserve_the_composer_and_focus() {
     }
     click(&mut rt, "close-inspector");
     advance(&mut rt, 0.5);
-    for screen in ["nav-worktrees", "Settings…", "session-actions-0"] {
+    for screen in ["Settings…", "session-actions-0"] {
         if screen == "Settings…" {
             choose_workspace_action(&mut rt, screen);
         } else {
@@ -272,4 +294,40 @@ fn two_thousand_entries_and_six_streams_keep_the_native_tree_bounded() {
         rt.state.live.as_ref().unwrap().drafts[0].text,
         "Draft remains editable while six sessions stream"
     );
+}
+
+#[test]
+fn outer_resize_switches_rail_and_compact_navigation_below_the_titlebar() {
+    let mut rt = live_runtime_size((1039.0, 800.0));
+    for (width, rail) in [(1039.0, false), (1040.0, true), (1060.0, true)] {
+        rt.set_viewport((width, 800.0), 1.0);
+        advance(&mut rt, 0.4);
+        assert_eq!(rt.find("activity-rail").is_some(), rail, "{width}");
+        assert_eq!(rt.find("compact-navigation").is_some(), !rail, "{width}");
+        assert!(rt.find("nav-overview").is_some(), "{width}");
+        if rail {
+            let titlebar = element(&rt, "workspace-titlebar");
+            let rail = element(&rt, "activity-rail");
+            let divider = element(&rt, "activity-rail-divider");
+            assert!(rail.rect[1] >= titlebar.rect[3] - 1.0, "{width}");
+            assert!(divider.rect[1] >= titlebar.rect[3] - 1.0, "{width}");
+        }
+    }
+    for screen in [crate::panels::Screen::Files, crate::panels::Screen::Changes] {
+        rt.update(|s, _| crate::panels::show(s, screen));
+        advance(&mut rt, 0.4);
+        assert!(element(&rt, "activity-rail").visible[2] >= 43.0);
+        let titlebar = element(&rt, "workspace-titlebar");
+        assert!(
+            element(&rt, "activity-rail-divider").rect[1] >= titlebar.rect[3] - 1.0,
+            "{screen:?}"
+        );
+    }
+    rt.set_viewport((800.0, 620.0), 1.0);
+    advance(&mut rt, 0.4);
+    assert!(rt.find("activity-rail").is_none());
+    assert!(rt.find("compact-navigation").is_some());
+    assert!(rt.find("nav-home").is_some());
+    assert!(rt.find("nav-overview").is_some());
+    assert!(rt.find("nav-settings").is_some());
 }

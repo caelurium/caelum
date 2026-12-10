@@ -13,7 +13,7 @@ use caelum_core::{
     application::{FeedSession, Workspace as Application},
     remote::VmLink,
 };
-use rune::{El, Icon, Tx, icon};
+use rune::{El, Tx, icon};
 use rune_kit::{
     ControlSize, IconButton, IconButtonVariant, Kit, glyphs,
     shell::{TabDragState, TabItem, TabItemStatus, TabOrientation, TabReorder, TabStrip, TabWords},
@@ -300,10 +300,6 @@ fn status(
     status.filter(|status| !active || *status == TabItemStatus::Busy)
 }
 
-fn provider_glyph(provider: &str) -> Option<&'static Icon> {
-    crate::models::brand_glyph(provider)
-}
-
 fn item<'a>(s: &'a Workspace, k: &Kit, tab: &Open, active: bool) -> TabItem<'a, Workspace> {
     let l = live(s);
     let (title, provider) = match tab {
@@ -324,21 +320,17 @@ fn item<'a>(s: &'a Workspace, k: &Kit, tab: &Open, active: bool) -> TabItem<'a, 
             },
         ),
     };
-    let glyph = provider_glyph(&provider).map(|glyph| {
-        icon(glyph, 14.0)
-            .color(if active {
-                k.c.icon_base
-            } else {
-                k.c.icon_muted
-            })
-            .a11y_hidden()
-    });
+    let glyph = icon(ui::provider_glyph_named(&provider), 14.0)
+        .color(if active {
+            k.c.icon_base
+        } else {
+            k.c.icon_muted
+        })
+        .a11y_hidden();
     let mut item = TabItem::new(tab.id(), title)
         .status(status(&l.app, tab, active))
+        .avatar(glyph)
         .closable(true);
-    if let Some(glyph) = glyph {
-        item = item.avatar(glyph);
-    }
     if let Open::Local { index, .. } = tab
         && let Some(editor) =
             crate::commands::rename::view(s, *index, crate::commands::rename::Place::Heading, k)

@@ -370,6 +370,7 @@ fn feed_filters_and_scope_keep_session_identity_drafts_and_saved_preferences() {
                 .session_scope,
             SessionScope::AllProjects
         );
+        click(&mut rt, "search-sessions");
         fill(&mut rt, "session-search", "no result");
         assert!(
             rt.elements()
@@ -602,4 +603,23 @@ fn sidebar_cards_keep_multiline_session_titles_within_their_row() {
         actions[1] + actions[3] <= card[1] + card[3] + 1.0,
         "sidebar card bottom row overflowed onto following rows: card={card:?} actions={actions:?}"
     );
+}
+
+#[test]
+fn merged_worktree_pull_requests_render_only_from_the_exact_lifecycle_record() {
+    let rt = design_runtime("sidebar-worktrees", (800.0, 620.0));
+    let live = crate::live::live(&rt.state);
+    let index = live
+        .app
+        .sessions
+        .iter()
+        .position(|session| session.scope.project == "/projects/caelum-native")
+        .expect("worktree session");
+    let badge = element(&rt, &format!("session-merged-{index}"));
+    assert_eq!(
+        badge.label.as_deref(),
+        Some("Merged pull request #42"),
+        "{badge:?}"
+    );
+    assert!(badge.visible[2] > 0.0);
 }

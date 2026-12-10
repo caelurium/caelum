@@ -32,86 +32,7 @@ fn managed_worktrees_keep_parent_groups_in_navigation_search_and_actions() {
     use caelum_core::application::{Command, Task};
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("sidebar-worktrees-projects", size);
-        for (parent, child) in [
-            ("/projects/caelum", "/projects/caelum-native"),
-            ("/projects/rune", "/worktrees/rune/key-navigation"),
-        ] {
-            let group = element(&rt, &crate::code_view::source_key(parent, "project-group"));
-            let row = element(&rt, &crate::code_view::source_key(child, "checkout"));
-            assert!(row.path.starts_with(&group.path));
-            assert!(
-                row.rect[0]
-                    > element(&rt, &crate::code_view::source_key(parent, "project")).rect[0] + 10.0
-            );
-        }
-        assert!(
-            rt.find(&crate::code_view::source_key(
-                "/scratch/external-review",
-                "checkout"
-            ))
-            .is_none()
-        );
-        assert!(
-            rt.find(&crate::code_view::source_key(
-                "/projects/caelum",
-                "checkout"
-            ))
-            .is_none()
-        );
-        click(
-            &mut rt,
-            &crate::code_view::source_key("/projects/caelum", "manage-worktrees"),
-        );
-        let rows = element(&rt, "worktrees-scroll");
-        assert!(
-            element(
-                &rt,
-                &crate::code_view::source_key("/projects/caelum-native", "manage-checkout")
-            )
-            .path
-            .starts_with(&rows.path)
-        );
-        assert!(
-            element(
-                &rt,
-                &crate::code_view::source_key("/projects/caelum", "manage-checkout")
-            )
-            .path
-            .starts_with(&rows.path)
-        );
-        assert!(
-            rt.find(&crate::code_view::source_key(
-                "/worktrees/rune/key-navigation",
-                "manage-checkout"
-            ))
-            .is_none()
-        );
-        assert!(
-            rt.find(&crate::code_view::source_key(
-                "/scratch/external-review",
-                "manage-checkout"
-            ))
-            .is_none()
-        );
-        advance(&mut rt, 0.2);
-        click(&mut rt, "manager-new-worktree");
-        fill(&mut rt, "worktree-branch", "work/owned-by-caelum");
-        key(&mut rt, Key::Enter, Mods::default());
-        assert!(
-            rt.state
-                .live
-                .as_mut()
-                .unwrap()
-                .app
-                .commands()
-                .iter()
-                .any(|(_, c)| matches!(c,
-            Command::Task(Task::CreateWorktree { project, .. }) if project == "/projects/caelum"))
-        );
-
-        let mut rt = design_runtime("sidebar-worktrees-projects", size);
-        rt.update(|s, _| crate::panels::open_launcher(s));
-        advance(&mut rt, 0.3);
+        show_launcher(&mut rt);
         for (parent, child) in [
             ("/projects/caelum", "/projects/caelum-native"),
             ("/projects/rune", "/worktrees/rune/key-navigation"),
@@ -159,6 +80,58 @@ fn managed_worktrees_keep_parent_groups_in_navigation_search_and_actions() {
                 .as_deref(),
             Some("/worktrees/rune/key-navigation")
         );
+        let mut rt = design_runtime("sidebar-worktrees-projects", size);
+        show_launcher(&mut rt);
+        click(
+            &mut rt,
+            &crate::code_view::source_key("/projects/caelum", "launch-manage-worktrees"),
+        );
+        let rows = element(&rt, "worktrees-scroll");
+        assert!(
+            element(
+                &rt,
+                &crate::code_view::source_key("/projects/caelum-native", "manage-checkout")
+            )
+            .path
+            .starts_with(&rows.path)
+        );
+        assert!(
+            element(
+                &rt,
+                &crate::code_view::source_key("/projects/caelum", "manage-checkout")
+            )
+            .path
+            .starts_with(&rows.path)
+        );
+        assert!(
+            rt.find(&crate::code_view::source_key(
+                "/worktrees/rune/key-navigation",
+                "manage-checkout"
+            ))
+            .is_none()
+        );
+        assert!(
+            rt.find(&crate::code_view::source_key(
+                "/scratch/external-review",
+                "manage-checkout"
+            ))
+            .is_none()
+        );
+        advance(&mut rt, 0.2);
+        click(&mut rt, "manager-new-worktree");
+        fill(&mut rt, "worktree-branch", "work/owned-by-caelum");
+        key(&mut rt, Key::Enter, Mods::default());
+        assert!(
+            rt.state
+                .live
+                .as_mut()
+                .unwrap()
+                .app
+                .commands()
+                .iter()
+                .any(|(_, c)| matches!(c,
+            Command::Task(Task::CreateWorktree { project, .. }) if project == "/projects/caelum"))
+        );
     }
     let rt = design_runtime("worktrees-empty", (800.0, 620.0));
     assert!(
@@ -182,198 +155,24 @@ fn managed_worktrees_keep_parent_groups_in_navigation_search_and_actions() {
 }
 
 #[test]
-fn sidebar_worktrees_switch_exact_checkouts_and_keep_background_work() {
-    for size in [(800.0, 620.0), (1280.0, 1000.0)] {
-        let mut rt = design_runtime("sidebar-worktrees", size);
-        let root = "/projects/caelum";
-        let linked = "/projects/caelum-native";
-        let main_key = crate::code_view::source_key(root, "project");
-        let linked_key = crate::code_view::source_key(linked, "checkout");
-        fill(&mut rt, "live-draft-0", "Keep the main draft");
-        reveal(&mut rt, &linked_key);
-        let linked_path = element(&rt, &linked_key).path;
-        assert!(rt.elements().iter().any(|e| e.path.starts_with(&linked_path)
-            && e.text.as_deref() == Some("1 working")));
-        click(&mut rt, &linked_key);
-        let index = rt.state.live.as_ref().unwrap().app.selected.unwrap();
-        assert_eq!(
-            rt.state
-                .live
-                .as_ref()
-                .unwrap()
-                .app
-                .active_project
-                .as_deref(),
-            Some(linked)
-        );
-        assert_eq!(
-            rt.state.live.as_ref().unwrap().drafts[0].text,
-            "Keep the main draft"
-        );
-        reveal(&mut rt, &main_key);
-        click(&mut rt, &main_key);
-        assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(index));
-        let manage = crate::code_view::source_key(root, "manage-worktrees");
-        reveal(&mut rt, &manage);
-        click(&mut rt, &manage);
-        click(
-            &mut rt,
-            &crate::code_view::source_key(root, "manage-checkout"),
-        );
-        assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(0));
-        assert!(rt.state.live.as_ref().unwrap().app.sessions[index].working());
-        assert!(!rt.state.live.as_ref().unwrap().app.sessions[index].stopping());
-        assert!(element(&rt, "sidebar-scroll").visible[3] >= 80.0);
-        let toggle = crate::code_view::source_key(root, "worktrees-toggle");
-        reveal(&mut rt, &toggle);
-        click(&mut rt, &toggle);
-        assert!(rt.find(&linked_key).is_none());
-        assert_eq!(
-            rt.state
-                .live
-                .as_ref()
-                .unwrap()
-                .app
-                .preferences
-                .worktree_expanded
-                .get(root),
-            Some(&false)
-        );
-        key(&mut rt, Key::Enter, Mods::default());
-        advance(&mut rt, 0.3);
-        assert!(rt.find(&linked_key).is_some());
-        let next_key = crate::code_view::source_key("/projects/caelum-providers", "checkout");
-        assert!(rt.accessibility_action(&next_key, rune::accesskit::Action::Focus, None));
-        key(&mut rt, Key::Up, Mods::default());
-        advance(&mut rt, 0.2);
-        assert!(element(&rt, &linked_key).focused);
-        key(&mut rt, Key::Enter, Mods::default());
-        advance(&mut rt, 0.2);
-        assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(index));
-    }
-}
-
-#[test]
-fn expanding_worktrees_reveals_cached_rows_at_full_opacity_on_the_first_frame() {
-    let mut rt = design_runtime("sidebar-worktrees", (800.0, 620.0));
-    let root = "/projects/caelum";
-    let toggle = crate::code_view::source_key(root, "worktrees-toggle");
-    let row_key = crate::code_view::source_key("/projects/caelum-native", "checkout");
-    rt.update(|s, tx| {
-        s.live
-            .as_mut()
-            .unwrap()
-            .app
-            .preferences
-            .worktree_expanded
-            .insert(root.into(), false);
-        tx.instant();
-    });
-    advance(&mut rt, 0.2);
-    assert!(rt.find(&row_key).is_none());
-
-    let (x, y) = rt.find(&toggle).expect("worktrees toggle");
-    rt.pointer_move(x, y);
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(1.0 / 60.0);
-
-    let row = element(&rt, &row_key);
-    assert!(
-        row.opacity >= 0.99,
-        "cached row mounted at {} opacity",
-        row.opacity
-    );
-    let label = rt
-        .elements()
-        .into_iter()
-        .find(|e| {
-            !e.exiting
-                && e.path.starts_with(&row.path)
-                && e.text.as_deref() == Some("caelum-native")
-        })
-        .expect("worktree row label");
-    assert!(
-        label.opacity >= 0.99,
-        "worktree label presented at {} opacity",
-        label.opacity
-    );
-}
-
-#[test]
-fn selecting_a_session_keeps_its_worktree_group_collapsed_by_default() {
-    let mut rt = design_runtime("sidebar-worktrees-projects", (800.0, 620.0));
-    let root = "/projects/caelum";
-    let selected_worktree = crate::code_view::source_key("/projects/caelum-native", "checkout");
-    let other_expanded_worktree =
-        crate::code_view::source_key("/worktrees/rune/key-navigation", "checkout");
-
-    assert!(rt.find(&selected_worktree).is_some());
-    assert!(rt.find(&other_expanded_worktree).is_some());
-    rt.update(|_, tx| tx.scroll_into_view("live-session-1"));
-    advance(&mut rt, 0.2);
-    assert!(element(&rt, "live-session-1").visible[3] >= crate::live::SESSION_ROW_HEIGHT - 4.0);
-    click(&mut rt, "live-session-1");
-
-    assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(1));
-    assert_eq!(
-        element(&rt, &crate::code_view::source_key(root, "worktrees-toggle")).expanded,
-        Some(false)
-    );
-    assert!(rt.find(&selected_worktree).is_none());
-    assert!(rt.find(&other_expanded_worktree).is_some());
-}
-
-#[test]
-fn selecting_a_worktree_session_does_not_reopen_its_collapsed_group() {
-    let mut rt = design_runtime("sidebar-worktrees-projects", (800.0, 620.0));
-    let root = "/projects/caelum";
-    let selected_worktree = crate::code_view::source_key("/projects/caelum-native", "checkout");
-    let other_expanded_worktree =
-        crate::code_view::source_key("/worktrees/rune/key-navigation", "checkout");
-
-    assert!(rt.find(&selected_worktree).is_some());
-    rt.update(|_, tx| tx.scroll_into_view("live-session-3"));
-    advance(&mut rt, 0.2);
-    assert!(element(&rt, "live-session-3").visible[3] >= crate::live::SESSION_ROW_HEIGHT - 4.0);
-    click(&mut rt, "live-session-3");
-
-    let live = rt.state.live.as_ref().unwrap();
-    assert_eq!(live.app.selected, Some(3));
-    assert_eq!(
-        live.app.sessions[3].scope.project,
-        "/projects/caelum-native"
-    );
-    assert_eq!(
-        element(&rt, &crate::code_view::source_key(root, "worktrees-toggle")).expanded,
-        Some(false)
-    );
-    assert!(rt.find(&selected_worktree).is_none());
-    assert!(rt.find(&other_expanded_worktree).is_some());
-}
-
-#[test]
 fn worktree_management_keeps_its_project_and_missing_rows_cannot_navigate() {
     let mut rt = design_runtime("sidebar-worktrees-many", (800.0, 620.0));
     let root = "/projects/caelum";
-    let missing = crate::code_view::source_key("/projects/caelum-task-11", "checkout");
+    show_launcher(&mut rt);
+    click(
+        &mut rt,
+        &crate::code_view::source_key(root, "launch-manage-worktrees"),
+    );
+    let missing = crate::code_view::source_key("/projects/caelum-task-11", "manage-checkout");
     assert!(!element(&rt, &missing).focusable);
-    let last = crate::code_view::source_key("/projects/caelum-task-10", "checkout");
-    assert!(rt.accessibility_action(
-        &crate::code_view::source_key("/projects/caelum-native", "checkout"),
-        rune::accesskit::Action::Focus,
-        None
-    ));
+    let last = crate::code_view::source_key("/projects/caelum-task-10", "manage-checkout");
+    assert!(rt.accessibility_action(&last, rune::accesskit::Action::Focus, None));
     let selected = rt.state.live.as_ref().unwrap().app.selected;
-    for _ in 0..12 {
-        key(&mut rt, Key::Down, Mods::default());
-    }
-    advance(&mut rt, 0.3);
+    reveal(&mut rt, &last);
     let row = element(&rt, &last);
-    assert!(row.focused && row.visible[3] >= 41.0, "{row:?}");
+    assert!(row.focusable && row.visible[3] >= 41.0, "{row:?}");
     assert_eq!(rt.state.live.as_ref().unwrap().app.selected, selected);
-    rt.update(|s, tx| {
-        tx.scroll_to_y("projects-scroll", 0.0);
+    rt.update(|s, _| {
         let l = s.live.as_mut().unwrap();
         l.app.projects.push(caelum_protocol::ProjectInfo {
             path: "/other".into(),
@@ -392,21 +191,6 @@ fn worktree_management_keeps_its_project_and_missing_rows_cannot_navigate() {
         rt.find(&crate::code_view::source_key(root, "manage-checkout"))
             .is_some()
     );
-    click(
-        &mut rt,
-        &crate::code_view::source_key(root, "manage-checkout"),
-    );
-    assert_eq!(
-        rt.state
-            .live
-            .as_ref()
-            .unwrap()
-            .app
-            .active_project
-            .as_deref(),
-        Some(root)
-    );
-    assert!(rt.state.live.as_ref().unwrap().panels.overlay().is_none());
 }
 
 #[test]
@@ -434,12 +218,13 @@ fn worktree_discovery_loads_background_projects_once_and_refreshes_without_navig
     });
     assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(0));
     let mut rt = design_runtime("sidebar-worktrees", (1280.0, 1000.0));
+    show_launcher(&mut rt);
     click(
         &mut rt,
-        &crate::code_view::source_key("/projects/caelum", "refresh-worktrees"),
+        &crate::code_view::source_key("/projects/caelum", "launch-manage-worktrees"),
     );
+    click(&mut rt, "manager-refresh-worktrees");
     assert!(rt.state.live.as_mut().unwrap().app.commands().iter().any(|(_, c)| matches!(c, Command::Task(Task::Worktrees { project, .. }) if project == "/projects/caelum")));
-    assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(0));
 }
 
 #[test]
@@ -511,17 +296,18 @@ fn sidebar_badges_preview_and_report_follow_the_workspace_snapshot() {
         ));
     });
     advance(&mut rt, 0.3);
-    let merged = format!("{}-merged", crate::code_view::source_key(path, "lifecycle"));
-    let closed = format!(
-        "{}-closed",
-        crate::code_view::source_key("/projects/caelum-providers", "lifecycle")
+    show_launcher(&mut rt);
+    click(
+        &mut rt,
+        &crate::code_view::source_key("/projects/caelum", "launch-manage-worktrees"),
     );
-    assert!(element(&rt, &merged).visible[3] > 0.0);
-    assert!(element(&rt, &closed).visible[3] > 0.0);
-
-    let manage = crate::code_view::source_key("/projects/caelum", "manage-worktrees");
-    reveal(&mut rt, &manage);
-    click(&mut rt, &manage);
+    let texts: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|element| element.text)
+        .collect();
+    assert!(texts.iter().any(|text| text.contains("Merged PR #42")));
+    assert!(texts.iter().any(|text| text.contains("Closed PR #43")));
     click(&mut rt, "prune-worktrees");
     assert!(element(&rt, "prune-preview-confirm").visible[3] > 0.0);
     click(&mut rt, "prune-preview-confirm");
@@ -970,9 +756,10 @@ fn external_and_missing_worktrees_are_removable_in_the_manager() {
     });
     advance(&mut rt, 0.2);
 
+    show_launcher(&mut rt);
     click(
         &mut rt,
-        &crate::code_view::source_key("/projects/caelum", "manage-worktrees"),
+        &crate::code_view::source_key("/projects/caelum", "launch-manage-worktrees"),
     );
 
     for path in ["/scratch/external-review", missing] {
