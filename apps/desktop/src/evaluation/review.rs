@@ -3,6 +3,42 @@ use crate::Workspace;
 use serde_json::json;
 
 pub(super) fn scene(state: &mut Workspace, name: &str) {
+    if name == "review-threads" {
+        scene(state, "review");
+        let l = state.live.as_mut().unwrap();
+        let key = l.panels.review.clone().unwrap();
+        let review = l.app.services.reviews.get_mut(&key).unwrap();
+        let path = "apps/desktop/src/panels/review/threads/a_very_long_nested_module_name_for_file_list_truncation.rs";
+        let hunk = "@@ -18,7 +18,9 @@\n pub fn restore(session: &mut Session) {\n-    session.reset();\n+    session.restore_draft();\n+    session.restore_reading_position();\n     session.focus();\n }";
+        let mut files = review.files().to_vec();
+        files[0].path = path.into();
+        files[0].patch = Some(hunk.into());
+        files[0].additions = 3;
+        files[0].deletions = 1;
+        review.threads = (0..3)
+            .map(|n| {
+                serde_json::from_value(json!({
+                    "id":format!("thread-{n}"), "path":path, "line":20+n,
+                    "originalLine":20+n, "diffSide":"RIGHT", "isResolved":false,
+                    "isOutdated":n==2, "viewerCanReply":true,
+                    "viewerCanResolve":true, "viewerCanUnresolve":false,
+                    "comments":[{
+                        "id":format!("thread-comment-{n}"),
+                        "body":"Keep the review context beside the changed line.",
+                        "url":key.1, "author":{"login":if n==0 {"reviewer-with-a-long-handle"} else {"maintainer"}},
+                        "createdAt":"2026-11-07T10:00:00Z", "diffHunk":hunk
+                    }]
+                }))
+                .unwrap()
+            })
+            .collect();
+        review.selected_comments.clear();
+        let next = review.next_page();
+        seed_review_files(review, files, next);
+        l.panels.review_tab = 1;
+        l.app.services.revision += 1;
+        return;
+    }
     if name == "overview-cached" {
         scene(state, "overview");
         let l = state.live.as_mut().unwrap();
