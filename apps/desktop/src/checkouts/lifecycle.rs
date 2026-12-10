@@ -120,7 +120,7 @@ pub(crate) fn badge_label(flag: WorktreeLifecycleFlag) -> &'static str {
 
 fn tone(flag: WorktreeLifecycleFlag, k: &Kit) -> rune::Color {
     match flag {
-        WorktreeLifecycleFlag::Merged => k.c.success.fg,
+        WorktreeLifecycleFlag::Merged => crate::theme::merged_pull_request(k),
         WorktreeLifecycleFlag::Closed
         | WorktreeLifecycleFlag::Ignored
         | WorktreeLifecycleFlag::Locked => k.c.text_muted,
