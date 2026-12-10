@@ -459,3 +459,190 @@ fn floating_approval_yields_to_inline_split_and_overview_prompts() {
         "modal settings own the surface above the floating approval"
     );
 }
+
+#[test]
+fn floating_approval_tracks_the_visible_overview_session_list() {
+    let mut rt = live_runtime_size((1280.0, 1000.0));
+    let prompt = {
+        let l = live(&rt.state);
+        approval_prompt(
+            &l.app.sessions[1].scope,
+            "thread-background",
+            "overview-filtered",
+            "Run the background checks?",
+            "cargo test -p caelum-core",
+            "overview-filtered-attempt",
+        )
+    };
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.select(0);
+        l.app.sessions[0].remote_id = Some("thread-main".into());
+        l.app.sessions[1].remote_id = Some("thread-background".into());
+        l.app.sessions[1].title = "Background session".into();
+        l.app.apply(Event::Approvals(vec![prompt.clone()]));
+    });
+    advance(&mut rt, 0.3);
+    click(&mut rt, "nav-overview");
+    advance(&mut rt, 0.4);
+    assert!(
+        rt.find("floating-approval-overlay").is_none(),
+        "the visible session row already represents the approval"
+    );
+    assert!(rt.find("overview-approve-1").is_some());
+
+    click(&mut rt, "overview-tab-prs");
+    advance(&mut rt, 0.3);
+    assert!(
+        rt.find("floating-approval-overlay").is_some(),
+        "pull requests do not represent the pending approval"
+    );
+    click(&mut rt, "overview-tab-worktrees");
+    advance(&mut rt, 0.3);
+    assert!(
+        rt.find("floating-approval-overlay").is_some(),
+        "worktrees do not represent the pending approval"
+    );
+    click(&mut rt, "overview-tab-sessions");
+    advance(&mut rt, 0.3);
+    assert!(rt.find("floating-approval-overlay").is_none());
+
+    fill(&mut rt, "overview-search", "absent");
+    advance(&mut rt, 0.3);
+    assert!(
+        rt.find("floating-approval-overlay").is_some(),
+        "a filtered-out session cannot represent its approval inline"
+    );
+    rt.update(|s, _| live_mut(s).overview.search.clear());
+    advance(&mut rt, 0.3);
+    assert!(rt.find("floating-approval-overlay").is_none());
+
+    click(&mut rt, "overview-group-Waiting");
+    advance(&mut rt, 0.3);
+    assert!(
+        rt.find("floating-approval-overlay").is_some(),
+        "a collapsed Waiting group cannot represent its approval inline"
+    );
+    click(&mut rt, "overview-group-Waiting");
+    advance(&mut rt, 0.3);
+    click(&mut rt, "overview-filter-settled");
+    advance(&mut rt, 0.3);
+    assert!(
+        rt.find("floating-approval-overlay").is_some(),
+        "a bucket filter that hides Waiting cannot represent its approval inline"
+    );
+    click(&mut rt, "overview-filter-settled");
+    advance(&mut rt, 0.3);
+    assert!(rt.find("floating-approval-overlay").is_none());
+}
+
+#[test]
+fn overview_question_keeps_the_approval_reachable_without_duplicate_controls() {
+    let mut rt = live_runtime_size((1280.0, 1000.0));
+    let prompt = {
+        let l = live(&rt.state);
+        approval_prompt(
+            &l.app.sessions[1].scope,
+            "thread-background",
+            "overview-question",
+            "Run the background checks?",
+            "cargo test -p caelum-core",
+            "overview-question-attempt",
+        )
+    };
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.select(0);
+        l.app.sessions[0].remote_id = Some("thread-main".into());
+        l.app.sessions[1].remote_id = Some("thread-background".into());
+        l.app.sessions[1].title = "Background session".into();
+        let scope = l.app.sessions[1].scope.clone();
+        l.app.apply(Event::Approvals(vec![prompt.clone()]));
+        l.app
+            .apply(Event::Questions(vec![caelum_protocol::QuestionPrompt {
+                provider: scope.provider.as_str().into(),
+                project_path: scope.project.clone(),
+                session_id: "thread-background".into(),
+                request_id: "question-background".into(),
+                title: "Choose the next step".into(),
+                fields: vec![serde_json::json!({
+                    "key": "target",
+                    "type": "select",
+                    "title": "Target",
+                    "required": true,
+                    "options": [{"value": "one", "label": "One"}],
+                    "custom": false
+                })],
+            }]));
+    });
+    advance(&mut rt, 0.3);
+    click(&mut rt, "nav-overview");
+    advance(&mut rt, 0.4);
+    assert!(
+        rt.find("overview-answer-1").is_some(),
+        "the overview row prioritizes the provider question"
+    );
+    assert!(
+        rt.find("overview-approve-1").is_none(),
+        "the question row must not duplicate the floating approval controls"
+    );
+    assert!(
+        rt.find("floating-approval-overlay").is_some(),
+        "the approval stays reachable while the question is shown inline"
+    );
+}
+
+#[test]
+fn overview_approval_rechecks_checkout_readiness_before_answering() {
+    let mut rt = design_runtime("", (1280.0, 1000.0));
+    rt.update(|s, _| crate::remote::scene(s, "native-connected"));
+    advance(&mut rt, 0.3);
+    let (index, prompt) = {
+        let l = live(&rt.state);
+        let index = l.app.selected.expect("native session");
+        let session = &l.app.sessions[index];
+        (
+            index,
+            approval_prompt(
+                &session.scope,
+                session.remote_id.as_deref().expect("native thread"),
+                "overview-readiness",
+                "Run the VM checks?",
+                "cargo test --workspace",
+                "overview-readiness-attempt",
+            ),
+        )
+    };
+    rt.update(|s, tx| {
+        live_mut(s)
+            .app
+            .apply(Event::Approvals(vec![prompt.clone()]));
+        crate::overview::open(s, tx);
+    });
+    advance(&mut rt, 0.4);
+    let approve = format!("overview-approve-{index}");
+    assert!(element(&rt, &approve).focusable);
+    let project = prompt.project_path.clone();
+    let checkout = caelum_core::remote::native::checkout_id(&project)
+        .expect("native checkout")
+        .to_owned();
+    rt.update(|s, _| {
+        live_mut(s)
+            .app
+            .remote
+            .jobs
+            .insert(checkout, caelum_core::remote::Job::Deleting(1));
+    });
+    click(&mut rt, &approve);
+    assert!(
+        live_mut(&mut rt.state)
+            .app
+            .commands()
+            .iter()
+            .all(|(_, command)| !matches!(
+                command,
+                Command::Approve(prompt, _) if prompt.request_id == "overview-readiness"
+            )),
+        "an unavailable checkout must not receive the overview decision"
+    );
+}

@@ -451,6 +451,14 @@ fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> 
     let answer = move |prompt: ApprovalPrompt, decision| {
         move |s: &mut Workspace| {
             let l = live_mut(s);
+            let Some(session) = l.app.sessions.get(index) else {
+                return;
+            };
+            if !session.can_answer_request()
+                || !crate::remote::native::project_ready(l, &prompt.project_path)
+            {
+                return;
+            }
             if l.app.respond_to_approval(index, prompt.clone(), decision) {
                 l.overview.hold_approval_position.set(true);
             }
@@ -529,9 +537,7 @@ fn session_row(
             } else {
                 None
             };
-            let quick = if let Some(prompt) = app.pending_approval_for(*index) {
-                Some(approval_actions(l, *index, prompt.clone(), k))
-            } else if app.has_question(session) {
+            let quick = if app.has_question(session) {
                 let target = id.clone();
                 Some(
                     inline_control("Answer", None, k.c.warning.fg, k)
@@ -540,6 +546,8 @@ fn session_row(
                         .help("Open session to answer the pending question")
                         .on_press_tx(move |s: &mut Workspace, tx| choose(s, &target, tx)),
                 )
+            } else if let Some(prompt) = app.pending_approval_for(*index) {
+                Some(approval_actions(l, *index, prompt.clone(), k))
             } else if session.working() && !session.stopping() {
                 let idx = *index;
                 Some(action_pill(
