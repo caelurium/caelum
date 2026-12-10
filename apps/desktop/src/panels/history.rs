@@ -53,23 +53,28 @@ impl SessionHistory {
         self.entries.get(self.cursor).copied()
     }
 
-    /// Forget positions that no longer exist, keeping the cursor on the same entry.
+    /// Forget positions that no longer exist, keeping the cursor on the same entry by
+    /// position, not by value: A → B → A must keep the first A and its forward branch.
     pub(crate) fn retain(&mut self, mut valid: impl FnMut(usize) -> bool) {
-        let current = self.entries.get(self.cursor).copied();
-        let mut kept = 0;
-        self.entries.retain(|&index| {
-            let keep = valid(index);
-            if keep && Some(index) == current {
-                self.cursor = kept;
+        let cursor = self.cursor;
+        let mut entries = Vec::with_capacity(self.entries.len());
+        let mut cursor_at = None;
+        let mut before = 0;
+        for (position, &index) in self.entries.iter().enumerate() {
+            if !valid(index) {
+                continue;
             }
-            kept += usize::from(keep);
-            keep
-        });
-        if self.entries.is_empty() {
-            self.cursor = 0;
-        } else {
-            self.cursor = self.cursor.min(self.entries.len() - 1);
+            if position < cursor {
+                before += 1;
+            } else if position == cursor {
+                cursor_at = Some(entries.len());
+            }
+            entries.push(index);
         }
+        self.entries = entries;
+        self.cursor = cursor_at
+            .unwrap_or(before)
+            .min(self.entries.len().saturating_sub(1));
     }
 }
 
@@ -122,5 +127,35 @@ mod tests {
         history.record(7);
         assert!(!history.can_go_forward());
         assert_eq!(history.step_back(), Some(2));
+    }
+
+    #[test]
+    fn repeated_history_values_keep_their_position_and_forward_branch() {
+        let mut history = SessionHistory::default();
+        for index in [0, 1, 0] {
+            history.record(index);
+        }
+        assert_eq!(history.step_back(), Some(1));
+        assert_eq!(history.step_back(), Some(0));
+        history.retain(|_| true);
+        assert!(history.can_go_forward());
+        assert_eq!(history.step_forward(), Some(1));
+        assert_eq!(history.step_forward(), Some(0));
+        assert!(!history.can_go_forward());
+    }
+
+    #[test]
+    fn retain_skips_forgotten_entries_without_moving_the_cursor_to_another_value() {
+        let mut history = SessionHistory::default();
+        for index in [0, 1, 2] {
+            history.record(index);
+        }
+        assert_eq!(history.step_back(), Some(1));
+        history.retain(|index| index != 1);
+        assert_eq!(history.entries, [0, 2]);
+        assert!(history.can_go_back());
+        assert_eq!(history.step_back(), Some(0));
+        assert!(history.can_go_forward());
+        assert_eq!(history.step_forward(), Some(2));
     }
 }

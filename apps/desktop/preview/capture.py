@@ -6,12 +6,15 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import subprocess
+import sys
 import time
 from typing import NamedTuple
 
 root = Path(__file__).resolve().parents[3]
 scenes = ("", "inspector", "compact", "settings", "providers", "provider-error", "notifications", "storage", "about", "models", "models-empty", "launcher", "session", "timeline", "timeline-empty", "usage", "usage-loading", "stats", "stats-empty", "stats-loading", "stats-error", "commands", "shells", "working", "thinking", "retrying", "stopping", "empty", "error", "review-loading", "review-error", "review-threads", "discussion", "tools", "review", "checks", "mentions", "images", "image-preview", "files", "files-tree", "files-loading", "changes-empty", "changes-statuses", "approval", "questions", "crowded", "worktrees", "worktrees-loading", "worktrees-error")
 interactions = {
+    "window-chrome": ("inspector", []),
+    "window-chrome-collapsed": ("inspector", [{"t": 0.25, "key": "sidebar-toggle"}]),
     "checkpoint-restore": ("checkpoints", [{"t": 0.25, "key": "checkpoint-restore"}]),
     "context-usage-details": ("messages", [{"t": 0.25, "key": "context-usage"}]),
     "vm-tool-output": ("remote-trace", []),
@@ -201,6 +204,7 @@ def capture_plan(binary, output, only=()):
                 script = output / f"{name}-input.json"
                 command = [
                     str(binary), "--design-fixture", "--theme", theme,
+                    *(["--chrome"] if label in ("window-chrome", "window-chrome-collapsed") else []),
                     "--scale", "1", "--at", "1.8" if label == "patch-expanded" else "1", "--size",
                     "800x620" if compact or scene in ("compact", "crowded") else "1280x1000",
                     *(["--scene", scene] if scene else []),
@@ -250,6 +254,50 @@ def check_expectations(tree, expect):
         raise NotReady("native preview is not settled: raw source block is missing")
 
 
+def check_window_chrome(tree, collapsed, diagnostics):
+    """Check the rail itself: Rune's traffic-light report only covers text and controls."""
+    if sys.platform == "darwin" and "rune: chrome: traffic lights at " not in diagnostics:
+        raise ValueError("Missing native traffic-light geometry")
+    if " overlaps the traffic lights at " in diagnostics:
+        raise ValueError("Titlebar control overlaps the native traffic lights")
+    elements = [e for e in tree["elements"] if visible(e)]
+    titlebars = [e for e in elements if e.get("key") == "workspace-titlebar"]
+    if len(titlebars) != 1:
+        raise ValueError(f"Expected one workspace titlebar, found {len(titlebars)}")
+    toggles = [e for e in elements if e.get("key") == "sidebar-toggle" and not e.get("inert")]
+    if len(toggles) != 1 or toggles[0].get("expanded") != (not collapsed):
+        raise ValueError("Sidebar toggle did not reach the expected state")
+    _, y, _, height = titlebars[0]["rect"]
+    rail = [e for e in elements if e.get("key") in ("activity-rail", "activity-rail-divider")]
+    wide = tree["viewport"][0] >= 1040
+    if len(rail) != (2 if wide else 0):
+        raise ValueError("Activity rail and divider do not match the window width")
+    for e in rail:
+        if e["rect"][1] < y + height - 0.5:
+            raise ValueError(f"{e['key']} crosses the titlebar")
+    for destination in ("Home", "Overview"):
+        controls = [e for e in elements if e.get("label") == destination
+                    and e.get("role") in ("tab", "button", "link") and not e.get("inert")]
+        if len(controls) > 1 or (not controls and (wide or not collapsed)):
+            raise ValueError(f"Expected a single {destination} destination, found {len(controls)}")
+
+
+def check_turn_summary(tree, events):
+    toggle_key = "turn-summary-toggle-0-reply"
+    file_key = "turn-summary-file-0-reply-0"
+    clicked = {event.get("key") for event in events or ()}
+    if not clicked.issubset({toggle_key, file_key}):
+        return  # Other actions can navigate away from the turn.
+    elements = {e["key"]: e for e in tree["elements"] if e.get("key") and visible(e)}
+    summary = elements.get("turn-summary-0-reply")
+    if not summary or summary.get("borderColor", "#00000000")[-2:] != "00":
+        raise ValueError("Expected a visible, borderless turn edit summary")
+    if (elements.get(toggle_key, {}).get("expanded") != (toggle_key in clicked)
+            or (file_key in elements) != (toggle_key in clicked)
+            or ("turn-summary-diff-0-reply-0" in elements) != (file_key in clicked)):
+        raise ValueError("Turn summary did not show the expected files or recorded diff")
+
+
 def capture_one(item, output, timeout):
     name, command, events = item
     started = time.perf_counter()
@@ -286,10 +334,12 @@ def capture_one(item, output, timeout):
                 if image.read(8) != b"\x89PNG\r\n\x1a\n":
                     raise ValueError("Missing or invalid PNG")
             try:
-                check_expectations(
-                    json.loads((output / f"{name}.json").read_text()),
-                    expect,
-                )
+                tree = json.loads((output / f"{name}.json").read_text())
+                check_expectations(tree, expect)
+                if "--chrome" in command:
+                    check_window_chrome(tree, "window-chrome-collapsed" in name, result.stderr)
+                if "--scene" in command and command[command.index("--scene") + 1] == "turn-summary":
+                    check_turn_summary(tree, events)
             except NotReady as failure:
                 if attempt == len(schedule):
                     raise
@@ -337,9 +387,16 @@ def main():
     parser.add_argument("--only", action="append", default=[], metavar="LABEL",
                         help="capture only this scene or interaction label (repeatable)")
     args = parser.parse_args()
-    subprocess.run(["cargo", "build", "--locked", "-p", "caelum-desktop"], check=True, cwd=root)
+    build = subprocess.run(
+        ["cargo", "build", "--locked", "-p", "caelum-desktop", "--message-format=json-render-diagnostics"],
+        cwd=root, text=True, stdout=subprocess.PIPE, check=True,
+    )
+    artifacts = (json.loads(line) for line in build.stdout.splitlines() if line.startswith("{"))
+    binary = next(Path(item["executable"]) for item in artifacts
+                  if item["reason"] == "compiler-artifact" and item.get("executable")
+                  and item["target"]["name"] == "caelum-desktop")
     output = args.output.resolve()
-    plan = capture_plan(root / "target/debug/caelum-desktop", output, args.only)
+    plan = capture_plan(binary, output, args.only)
     capture_all(plan, output, args.workers)
 
 
