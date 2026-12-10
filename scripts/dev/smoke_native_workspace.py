@@ -81,7 +81,11 @@ env_key = "CAELUM_TEST_KEY"
     phases = (
         ["native_new_session_over_openssh", "native_resume_after_vm_stop"]
         if real_codex
-        else ["native_workspace_over_openssh", "native_fake_codex_over_openssh"]
+        else [
+            "native_workspace_over_openssh",
+            "native_terminal_over_openssh",
+            "native_fake_codex_over_openssh",
+        ]
     )
     if approval:
         phases = ["native_pending_approval_over_openssh"]
@@ -95,8 +99,11 @@ env_key = "CAELUM_TEST_KEY"
 
 async def exercise(home, project, remote, phase):
     async with ssh_endpoint(home, remote):
+        args = ["cargo", "test", "--locked", "-p", "caelum-core", phase, "--", "--ignored"]
+        if phase == "native_terminal_over_openssh":
+            args.append("--nocapture")
         test = await asyncio.create_subprocess_exec(
-            "cargo", "test", "--locked", "-p", "caelum-core", phase, "--", "--ignored",
+            *args,
             cwd=ROOT, env={**os.environ, "CAELUM_NATIVE_SSH_FIXTURE": str(home),
                            "CAELUM_NATIVE_SSH_ROOT": str(project)},
         )
