@@ -32,7 +32,12 @@ interactions = {
     "question-invalid": ("questions", [{"t": 0.25, "key": "question-fixture-target-0"}, {"t": 0.5, "key": "question-submit-fixture"}]),
     "question-pending": ("questions", [{"t": 0.25, "key": "question-submit-fixture"}]),
     "conversation-overview-idle": ("session-feed", [{"t": 0.25, "key": "nav-overview"}]),
-    "session-feed-search": ("session-feed", [{"t": 0.25, "key": "session-search"}, {"t": 0.4, "paste": "focus"}]),
+    "session-feed-search": ("session-feed", [{"t": 0.2, "key": "search-sessions"}, {"t": 0.35, "paste": "focus"}]),
+    "session-feed-group-collapsed": ("session-feed", [
+        {"t": 0.2, "key": "live-session-3"},
+        {"t": 0.35, "type": "key", "name": "Left"},
+    ]),
+    "session-feed-pr": ("session-review-feedback", [{"t": 0.25, "key": "session-pull-request-0"}]),
     "provider-history": ("session-feed", [{"t": 0.15, "key": "live-session-3"}, {"t": 0.3, "key": "live-draft-3"}, {"t": 0.4, "paste": "/sessions"}, {"t": 0.55, "type": "key", "name": "Enter"}]),
     "composer-focus": ("", [{"t": 0.25, "key": "live-draft-0"}]),
     "check-details": ("merge-ready", [{"t": 0.25, "key": "review-checks-toggle"}]),
