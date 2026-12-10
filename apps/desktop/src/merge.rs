@@ -71,13 +71,16 @@ pub fn view(
             .key("review-merge-box")
             .w_full()
             .child(
-                status(
-                    "Cached review",
-                    "Checks and merge readiness will update when GitHub responds.",
-                    Outcome::Neutral,
-                    k,
-                )
-                .key("review-cached-readiness"),
+                ui::card(k)
+                    .key("review-cached-readiness")
+                    .padding(10.0)
+                    .gap(0.0)
+                    .child(status(
+                        "Cached review",
+                        "Checks and merge readiness will update when GitHub responds.",
+                        Outcome::Neutral,
+                        k,
+                    )),
             )
             .child(ui::divider(k));
     }
