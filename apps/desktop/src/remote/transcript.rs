@@ -50,7 +50,12 @@ fn reply_key(thread: &str, line: &Line, index: usize) -> String {
 }
 
 fn line_visible(line: &Line, peaceful: bool) -> bool {
-    !peaceful || !matches!(line.speaker, Speaker::Tool(_) | Speaker::ReasoningSummary)
+    !peaceful
+        || match line.speaker {
+            Speaker::Tool(ToolState::Failed) => true,
+            Speaker::Tool(_) | Speaker::ReasoningSummary => false,
+            _ => true,
+        }
 }
 
 fn entry<'a>(t: &'a Thread, i: usize, visible_lines: &[usize]) -> Option<Entry<'a>> {
@@ -384,3 +389,22 @@ fn reply(
 }
 
 mod activity;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peaceful_mode_keeps_failed_remote_tools_and_outcomes_visible() {
+        let failed = Line::new(Speaker::Tool(ToolState::Failed), "Bash");
+        let complete = Line::new(Speaker::Tool(ToolState::Complete), "Bash");
+        let reasoning = Line::new(Speaker::ReasoningSummary, "Checking the route");
+        let outcome = Line::new(Speaker::Outcome(TurnEnd::Interrupted), "Turn stopped");
+
+        assert!(line_visible(&failed, true));
+        assert!(!line_visible(&complete, true));
+        assert!(!line_visible(&reasoning, true));
+        assert!(line_visible(&outcome, true));
+        assert!(line_visible(&complete, false));
+    }
+}

@@ -132,6 +132,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("work-fold-failed", |s| {
         super::work::fold(s, "work-fold-failed")
     }),
+    ("work-fold-exit", |s| super::work::fold(s, "work-fold-exit")),
     ("tool-failure", |s| scene(s, "tool-failure")),
     ("tool-output-long", |s| scene(s, "tool-output-long")),
     ("vercel-tool-output-long", |s| {
