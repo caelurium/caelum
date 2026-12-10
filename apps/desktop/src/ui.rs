@@ -694,6 +694,7 @@ pub fn user_bubble(message: &str, attachments: bool, k: &Kit) -> El {
         message,
         attachments,
         rune::memo::window_layout("main-pane").map(|r| r[2]),
+        crate::theme::density(caelum_core::application::TranscriptDensity::Comfortable),
         k,
     )
 }
@@ -702,6 +703,7 @@ pub fn user_bubble_in(
     message: &str,
     attachments: bool,
     container_width: Option<f32>,
+    density: crate::theme::Density,
     k: &Kit,
 ) -> El {
     let maximum = container_width.map_or(660.0, |w| (w - 96.0).clamp(140.0, 660.0));
@@ -717,9 +719,9 @@ pub fn user_bubble_in(
             .min(maximum))
         .max_w(maximum)
         .min_w(0.0)
-        .gap(10.0)
-        .px(14.0)
-        .py(10.0)
+        .gap(density.bubble_gap)
+        .px(density.bubble_px)
+        .py(density.bubble_py)
         .radius(14.0)
         .fill(k.c.layer_02.mix(k.c.bg_base, 0.25))
 }

@@ -1,5 +1,7 @@
 //! Global command palette (`⌘K`) for jumping to sessions, projects, worktrees, settings, and actions.
+mod density;
 pub(crate) mod destinations;
+mod entry;
 mod execute;
 mod projects;
 
@@ -72,6 +74,7 @@ enum Action {
     ToggleSidebar,
     ToggleInspector,
     TogglePeacefulMode,
+    Density(caelum_core::application::TranscriptDensity),
     Files,
     Changes,
     Runner,
@@ -108,24 +111,6 @@ struct Entry {
 }
 
 impl Entry {
-    fn cmd(
-        title: &'static str,
-        detail: &'static str,
-        shortcut: Option<&'static str>,
-        keywords: &'static str,
-        action: Action,
-    ) -> Self {
-        Self::new(
-            Section::Commands,
-            title,
-            detail,
-            shortcut,
-            None,
-            keywords,
-            action,
-        )
-    }
-
     fn new(
         section: Section,
         title: impl Into<String>,
@@ -438,6 +423,7 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
         "peaceful quiet focus hide tool calls reasoning clean",
         Action::TogglePeacefulMode,
     ));
+    density::append(&mut entries, l.app.preferences.density);
     entries.push(Entry::new(
         Section::Commands,
         "Settings",

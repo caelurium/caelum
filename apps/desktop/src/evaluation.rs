@@ -667,10 +667,24 @@ pub fn design() -> Workspace {
     state
 }
 
+pub(crate) fn density_scene(
+    state: &mut Workspace,
+    density: caelum_core::application::TranscriptDensity,
+) {
+    scene(state, "messages");
+    if let Some(live) = state.live.as_mut() {
+        live.app.preferences.density = density;
+    }
+}
+
 /// Populated regression scenes share the production renderer and use no services.
 pub fn scene(state: &mut Workspace, name: &str) {
     if name == "checkpoints" {
         return scenes::checkpoints(state);
+    }
+    if name == "settings" {
+        crate::panels::show(state, crate::panels::Screen::Settings);
+        return;
     }
     if feed::scene(state, name) {
         return;

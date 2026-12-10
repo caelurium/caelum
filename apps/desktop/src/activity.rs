@@ -94,6 +94,7 @@ pub fn shells(s: &Workspace, k: &Kit, index: usize) -> El {
     crate::shells::view(s, k, index)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn tool(
     s: &Workspace,
     k: &Kit,
@@ -101,6 +102,7 @@ pub fn tool(
     index: usize,
     entries: &[Entry],
     prefix: &str,
+    density: theme::Density,
 ) -> El {
     let entry = &entries[0];
     if let Some(task) = caelum_core::application::subagents::Subagent::from_entry(entry) {
@@ -203,9 +205,9 @@ pub fn tool(
         header = header.child(ui::disclosure(open, k));
     }
     let header = header
-        .py(7.0)
+        .py(density.tool_py)
         .px(6.0)
-        .radius(7.0)
+        .radius(if density.compact() { 6.0 } else { 7.0 })
         .grow(1.0)
         .min_w(0.0)
         .label(format!("{} {}", presentation.name, presentation.summary))
@@ -264,7 +266,7 @@ pub fn tool(
             .key(format!("tool-details-{index}-{row_id}")),
         );
     }
-    let mut content = col().w_full().gap(6.0).child(heading);
+    let mut content = col().w_full().gap(density.tool_gap).child(heading);
     if !presentation.details.is_empty()
         && (expanded
             || matches!(
