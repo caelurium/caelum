@@ -1,5 +1,6 @@
 //! Deterministic demanding workload, explicitly opt-in and isolated from user data.
 mod feed;
+mod files;
 mod mermaid;
 mod models;
 mod requests;
@@ -48,6 +49,9 @@ pub fn tick(app: &mut caelum_core::application::Workspace) {
 }
 
 fn polish_scene(state: &mut Workspace, name: &str) -> bool {
+    if files::scene(state, name) {
+        return true;
+    }
     let Some(l) = state.live.as_mut().filter(|l| l.fixture) else {
         return false;
     };
@@ -507,45 +511,6 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
                     },
                 );
             }
-        }
-        return true;
-    }
-    if matches!(
-        name,
-        "files" | "files-tabs" | "files-loading" | "changes-empty"
-    ) {
-        let checkout = l.app.services.checkouts.get_mut(project).unwrap();
-        if name == "changes-empty" {
-            checkout.git.as_mut().unwrap().changes.clear();
-            checkout.diffs.clear();
-            state.inspector.set_open(true);
-            return true;
-        }
-        if matches!(name, "files" | "files-tabs") {
-            checkout.directories.insert(String::new(), serde_json::from_value(json!({
-                "path":"","entries":[{"name":"src","path":"src","kind":"directory","sizeBytes":null},{"name":"Cargo.toml","path":"Cargo.toml","kind":"file","sizeBytes":245}],"total":2,"nextOffset":null
-            })).unwrap());
-            checkout.files.insert("Cargo.toml".into(), caelum_protocol::ProjectFileContent {
-                path:"Cargo.toml".into(),content:"[package]\nname = \"caelum-desktop\"\nversion = \"0.1.13\"\nedition = \"2024\"\n\n[dependencies]\ncaelum-core = { path = \"../../crates/caelum-core\" }\n".into(),size_bytes:245,truncated:false
-            });
-            checkout.tabs = vec!["Cargo.toml".into()];
-            checkout.selected_file = Some("Cargo.toml".into());
-            if name == "files-tabs" {
-                for path in [
-                    "src/application/independent_session_workspace.rs",
-                    "README.md",
-                ] {
-                    checkout.files.insert(path.into(), caelum_protocol::ProjectFileContent {
-                        path: path.into(), content: "// Each checkout retains its own draft.\nlet owner = session.key();\n".into(), size_bytes: 70, truncated: false,
-                    });
-                    checkout.tabs.push(path.into());
-                }
-            }
-        }
-        l.app.services.revision += 1;
-        crate::panels::show(state, crate::panels::Screen::Files);
-        if matches!(name, "files" | "files-tabs") {
-            finish_fixture_reads(state.live.as_mut().unwrap());
         }
         return true;
     }

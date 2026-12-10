@@ -10,7 +10,7 @@ import time
 from typing import NamedTuple
 
 root = Path(__file__).resolve().parents[3]
-scenes = ("", "inspector", "compact", "settings", "providers", "provider-error", "notifications", "storage", "about", "models", "models-empty", "launcher", "session", "timeline", "timeline-empty", "usage", "usage-loading", "stats", "stats-empty", "stats-loading", "stats-error", "commands", "shells", "working", "thinking", "retrying", "stopping", "empty", "error", "review-loading", "review-error", "discussion", "tools", "review", "checks", "mentions", "images", "image-preview", "files", "files-loading", "changes-empty", "approval", "questions", "crowded", "worktrees", "worktrees-loading", "worktrees-error")
+scenes = ("", "inspector", "compact", "settings", "providers", "provider-error", "notifications", "storage", "about", "models", "models-empty", "launcher", "session", "timeline", "timeline-empty", "usage", "usage-loading", "stats", "stats-empty", "stats-loading", "stats-error", "commands", "shells", "working", "thinking", "retrying", "stopping", "empty", "error", "review-loading", "review-error", "review-threads", "discussion", "tools", "review", "checks", "mentions", "images", "image-preview", "files", "files-tree", "files-loading", "changes-empty", "changes-statuses", "approval", "questions", "crowded", "worktrees", "worktrees-loading", "worktrees-error")
 interactions = {
     "checkpoint-restore": ("checkpoints", [{"t": 0.25, "key": "checkpoint-restore"}]),
     "context-usage-details": ("messages", [{"t": 0.25, "key": "context-usage"}]),
@@ -81,6 +81,10 @@ interactions = {
     "stats-projects": ("stats", [{"t": 0.25, "key": "stats-project-trigger"}]),
     "timeline-search": ("timeline", [{"t": 0.25, "key": "timeline-search"}, {"t": 0.3, "paste": "draft"}]),
     "review-navigation": ("review", [{"t": 0.25, "key": "review-nav-toggle"}]),
+    "review-threads-overview": ("review-threads", [
+        {"t": 0.3, "key": "review-tab-0"},
+        {"t": 0.55, "type": "scroll", "key": "review-overview-scroll", "dy": -650, "dur": 0.2},
+    ]),
     "review-line-comment": ("review", [
         {"t": 0.16, "type": "move", "key": "df0.o2/gutter/plus"},
         {"t": 0.3, "key": "df0.o2/gutter/plus"},

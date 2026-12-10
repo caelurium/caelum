@@ -98,7 +98,6 @@ pub(super) fn file(
                     .label("File view")
                     .child(
                         ui::segment("Rendered", rendered, k)
-                            .h(22.0)
                             .key("file-view-rendered")
                             .label("Rendered Markdown")
                             .on_press(move |s: &mut Workspace| {
@@ -109,7 +108,6 @@ pub(super) fn file(
                     )
                     .child(
                         ui::segment("Source", !rendered, k)
-                            .h(22.0)
                             .key("file-view-source")
                             .label("Markdown source")
                             .on_press(move |s: &mut Workspace| {

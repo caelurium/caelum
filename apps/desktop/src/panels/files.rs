@@ -30,9 +30,13 @@ fn run_search(s: &mut Workspace, _: &mut Tx) {
 pub(super) fn files(s: &Workspace, k: &Kit) -> El {
     let live = live(s);
     let Some(project) = &live.app.active_project else {
-        return label("Open a project first", k);
+        return ui::empty(
+            "No project open",
+            "Open a project to browse, search and read its files.",
+            k,
+        );
     };
-    let mut browser = col().w_full().gap(4.0).child(
+    let mut browser = col().w_full().gap(4.0).key("file-browser").child(
         row()
             .gap(4.0)
             .center_y()
@@ -67,12 +71,10 @@ pub(super) fn files(s: &Workspace, k: &Kit) -> El {
                 .label("Search mode")
                 .child(
                     ui::segment("Paths", !live.panels.content_search, k)
-                        .h(22.0)
                         .on_press(|s: &mut Workspace| live_mut(s).panels.content_search = false),
                 )
                 .child(
                     ui::segment("Content", live.panels.content_search, k)
-                        .h(22.0)
                         .on_press(|s: &mut Workspace| live_mut(s).panels.content_search = true),
                 ),
         ),
@@ -83,6 +85,13 @@ pub(super) fn files(s: &Workspace, k: &Kit) -> El {
     let mut listing = col().w_full().gap(2.0);
     if !live.panels.search.text.is_empty() {
         if let Some(results) = &checkout.search {
+            if results.matches.is_empty() {
+                listing = listing.child(ui::empty(
+                    "No matches",
+                    "Try a different file or content search.",
+                    k,
+                ));
+            }
             for hit in &results.matches {
                 let project = project.clone();
                 let path = hit.path.clone();
@@ -118,18 +127,39 @@ pub(super) fn files(s: &Workspace, k: &Kit) -> El {
                     k,
                 ));
             }
+        } else if live.app.services.busy(&Task::Search {
+            project: project.clone(),
+            query: live.panels.search.text.clone(),
+            mode: if live.panels.content_search {
+                ProjectSearchMode::Content
+            } else {
+                ProjectSearchMode::Files
+            },
+        }) {
+            listing = listing.child(ui::skeleton("Searching files", 2, k));
+        } else {
+            listing = listing.child(ui::empty(
+                "No matches",
+                "Try a different file or content search.",
+                k,
+            ));
         }
     } else {
         listing = listing.child(directory(s, k, project, "", 0));
     }
+    // The tree keeps its content height but may use a share of the inspector,
+    // so a tall pane browses without pinching the preview to a fixed strip.
+    let panel_height = rune::memo::window_layout("inspector-panel").map_or(720.0, |rect| rect[3]);
+    let tree_height = (panel_height * 0.28).clamp(112.0, 320.0);
     browser = browser.child(
         col()
             .w_full()
+            .min_h(0.0)
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
             .child(listing)
-            .max_h(140.0)
+            .max_h(tree_height)
             .key("file-list")
             .scroll_bar(k),
     );
@@ -348,9 +378,20 @@ fn directory(s: &Workspace, k: &Kit, project: &str, path: &str, depth: usize) ->
         }) {
             tree.child(ui::skeleton("Loading files", 2, k))
         } else {
-            tree
+            tree.child(ui::caption("Files unavailable", k).padding(4.0))
         };
     };
+    if listing.entries.is_empty() {
+        return if path.is_empty() {
+            tree.child(ui::empty(
+                "No files found",
+                "This checkout does not list any project files.",
+                k,
+            ))
+        } else {
+            tree.child(ui::caption("No files in this folder", k).padding(4.0))
+        };
+    }
     for entry in &listing.entries {
         let dir = entry.kind == ProjectEntryKind::Directory;
         let p = project.to_owned();
@@ -391,6 +432,7 @@ fn directory(s: &Workspace, k: &Kit, project: &str, path: &str, depth: usize) ->
                             .font(k.ty.ui)
                             .color(k.c.text_base)
                             .truncate()
+                            .min_w(0.0)
                             .grow(1.0),
                     ),
             )
