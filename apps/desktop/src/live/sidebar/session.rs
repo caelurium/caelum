@@ -122,7 +122,13 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
     let pull_request = app
         .session_pull_request(session)
         .map(|pr| {
-            pull_request_button(pr, &session.scope.project, k)
+            let lifecycle = app
+                .services
+                .reviews
+                .get(&(session.scope.project.clone(), pr.url.clone()))
+                .and_then(|review| review.details())
+                .map(|details| details.state.as_str());
+            pull_request_button(pr, lifecycle, &session.scope.project, k)
                 .key(format!("session-pull-request-{index}"))
         })
         .or_else(|| {
@@ -190,16 +196,27 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
     )
 }
 
-fn pull_request_button(pr: &GitHubPullRequest, project: &str, k: &Kit) -> El {
-    let (kind, ink) = if pr.is_draft {
-        ("draft pull request", k.c.text_muted)
-    } else if pr.review_decision.as_deref() == Some("CHANGES_REQUESTED") {
-        ("pull request", k.c.warning.fg)
-    } else {
-        ("pull request", k.c.success.fg)
+fn pull_request_button(
+    pr: &GitHubPullRequest,
+    lifecycle: Option<&str>,
+    project: &str,
+    k: &Kit,
+) -> El {
+    let (prefix, kind, ink) = match lifecycle {
+        Some("MERGED") => (
+            "Merged",
+            "pull request",
+            crate::theme::merged_pull_request(k),
+        ),
+        Some("CLOSED") => ("Closed", "pull request", k.c.danger.fg),
+        _ if pr.is_draft => ("Open", "draft pull request", k.c.text_muted),
+        _ if pr.review_decision.as_deref() == Some("CHANGES_REQUESTED") => {
+            ("Open", "pull request", k.c.warning.fg)
+        }
+        _ => ("Open", "pull request", k.c.success.fg),
     };
     let number = format!("#{}", pr.number);
-    let label = format!("Open {kind} {number}: {}", pr.title);
+    let label = format!("{prefix} {kind} {number}: {}", pr.title);
     let project = project.to_owned();
     let url = pr.url.clone();
     k.interactive(

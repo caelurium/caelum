@@ -121,8 +121,9 @@ fn undo_opens_the_captured_checkpoint_review_and_only_restores_turn_files() {
                 tree_oid,
                 expected_worktree,
                 paths,
+                edits,
                 ..
-            }) => Some((tree_oid, expected_worktree, paths)),
+            }) => Some((tree_oid, expected_worktree, paths, edits)),
             _ => None,
         })
         .expect("turn-scoped restore command");
@@ -136,6 +137,7 @@ fn undo_opens_the_captured_checkpoint_review_and_only_restores_turn_files() {
             "src/theme.rs".into()
         ])
     );
+    assert_eq!(command.3.as_ref().map(Vec::len), Some(3));
 }
 
 #[test]
@@ -228,4 +230,87 @@ fn captured_turn_id_links_the_checkpoint_without_guessing_from_the_prompt() {
     });
     advance(&mut rt, 0.2);
     assert!(rt.find("turn-summary-undo-0-reply").is_some());
+}
+
+#[test]
+fn turn_scoped_review_cannot_widen_to_another_checkpoint() {
+    let mut rt = design_runtime("turn-summary", (1280.0, 900.0));
+    rt.update(|s, _| {
+        let session = &mut crate::live::live_mut(s).app.sessions[0];
+        let mut other = session.checkpoints[0].clone();
+        other.id = "older-turn".into();
+        other.prompt_excerpt = "An older turn".into();
+        session.checkpoints.insert(0, other);
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "turn-summary-undo-0-reply");
+    assert!(rt.find("checkpoint-item-turn-1").is_some());
+    assert!(rt.find("checkpoint-item-older-turn").is_none());
+}
+
+#[test]
+fn handoff_turns_keep_recorded_review_but_not_turn_scoped_undo() {
+    let mut rt = design_runtime("turn-summary", (1280.0, 900.0));
+    rt.update(|s, _| {
+        crate::live::live_mut(s).app.sessions[0]
+            .conversation
+            .entries
+            .last_mut()
+            .unwrap()
+            .id = "handoff-reply".into();
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find("turn-summary-review-0-handoff-reply").is_some());
+    assert!(rt.find("turn-summary-undo-0-handoff-reply").is_none());
+}
+
+#[test]
+fn failed_turn_undo_reports_the_refusal_without_leaving_the_review() {
+    use caelum_core::application::{Command, Event, Task};
+
+    let mut rt = design_runtime("turn-summary", (1280.0, 900.0));
+    click(&mut rt, "turn-summary-undo-0-reply");
+    click(&mut rt, "checkpoint-restore");
+    click(&mut rt, "confirm-checkpoint-restore");
+    let request = crate::live::live_mut(&mut rt.state)
+        .app
+        .commands()
+        .into_iter()
+        .find_map(|(id, command)| {
+            matches!(command, Command::Task(Task::RestoreCheckpoint { .. })).then_some(id)
+        })
+        .expect("turn restore request");
+    rt.update(|s, _| {
+        crate::live::live_mut(s).app.apply(Event::Completed(
+            request,
+            Err(
+                "Undo stopped: src/session.rs changed outside this turn. No files were restored."
+                    .into(),
+            ),
+        ));
+    });
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        crate::live::live(&rt.state).panels.overlay(),
+        Some(crate::panels::Screen::Checkpoints)
+    );
+    assert!(rt.elements().iter().any(|element| {
+        element
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("changed outside this turn"))
+    }));
+}
+
+#[test]
+fn contradictory_provider_turn_id_never_claims_a_checkpoint_by_excerpt() {
+    let mut rt = design_runtime("turn-summary", (1280.0, 900.0));
+    rt.update(|s, _| {
+        let session = &mut crate::live::live_mut(s).app.sessions[0];
+        session.conversation.entries.last_mut().unwrap().metadata["turnId"] = "turn-9".into();
+        session.checkpoints[0].turn_id = Some("turn-other".into());
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find("turn-summary-review-0-reply").is_some());
+    assert!(rt.find("turn-summary-undo-0-reply").is_none());
 }
