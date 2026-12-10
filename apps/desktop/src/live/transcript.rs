@@ -78,12 +78,11 @@ pub fn transcript_for(
     let density = theme::density(live.app.preferences.density);
     let clearance = transcript_clearance(live);
     let session = &live.app.sessions[index];
-    let (raw_visible, rows_hash) = live.caches.rows.borrow_mut().get_or_build(
-        index,
-        session,
-        peaceful,
-        density.preset,
-    );
+    let (raw_visible, rows_hash) =
+        live.caches
+            .rows
+            .borrow_mut()
+            .get_or_build(index, session, peaceful, density.preset);
     let (visible, fold_version) = live.caches.folds.borrow_mut().get_or_build(
         index,
         session,
@@ -156,9 +155,7 @@ pub fn transcript_for(
                     if let Some(work @ FoldedRow::FoldedWork { .. }) =
                         row.checked_sub(1).and_then(|i| rows.get(i))
                     {
-                        return work_fold::folded_row(
-                            index, work, padding, prefix, density, &kit,
-                        );
+                        return work_fold::folded_row(index, work, padding, prefix, density, &kit);
                     }
                     timeline_row(
                         s,
