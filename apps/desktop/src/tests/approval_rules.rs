@@ -56,10 +56,21 @@ fn approval_controls_show_matches_in_the_transcript_and_revoke_from_the_heading(
         && e.visible[3] > 0.));
     click(&mut rt, "revoke-rule-0");
     key(&mut rt, Key::Escape, Mods::default());
-    // Let the route settle before aiming at the heading again: while the page
-    // leaves, the trigger is still moving and its drawn centre is not the
-    // control's real hit target until the transition finishes.
-    advance(&mut rt, 0.2);
+    // The trigger was hidden while the page was open. As soon as the page closes
+    // it must land where it can be clicked, rather than gliding to its new
+    // position after the rule count changed.
+    let trigger = element(&rt, "session-approval-rules");
+    let (x, y) = (
+        trigger.rect[0] + trigger.rect[2] / 2.0,
+        trigger.rect[1] + trigger.rect[3] / 2.0,
+    );
+    assert!(
+        x >= trigger.target[0]
+            && x <= trigger.target[0] + trigger.target[2]
+            && y >= trigger.target[1]
+            && y <= trigger.target[1] + trigger.target[3],
+        "heading trigger should be hittable as soon as the rules page closes: {trigger:?}"
+    );
     assert_eq!(live(&rt.state).app.approvals[0].attempt, "still-pending");
     assert!(
         live_mut(&mut rt.state)
@@ -73,7 +84,6 @@ fn approval_controls_show_matches_in_the_transcript_and_revoke_from_the_heading(
         Some("1 auto-allow rule")
     );
     click(&mut rt, "session-approval-rules");
-    advance(&mut rt, 0.2);
     click(&mut rt, "clear-approval-rules");
     assert!(rt.find("session-approval-rules").is_none());
     key(&mut rt, Key::Escape, Mods::default());
