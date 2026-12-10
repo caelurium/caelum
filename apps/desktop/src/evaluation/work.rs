@@ -48,6 +48,17 @@ pub(super) fn fold(s: &mut Workspace, name: &str) {
     session
         .conversation
         .history(Provider::OpenCode, &messages, false);
+    if name == "work-fold-exit" {
+        let run = session
+            .conversation
+            .entries
+            .iter_mut()
+            .find(|entry| entry.id == "opencode-tool-run")
+            .unwrap();
+        run.error.clear();
+        run.metadata["exit"] = 1.into();
+        run.output = "test result: FAILED. 17 passed; 1 failed".into();
+    }
     if name == "work-fold-live" {
         session.conversation.set_working(true);
     }

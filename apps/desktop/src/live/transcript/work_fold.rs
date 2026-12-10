@@ -203,6 +203,7 @@ struct Cached {
 #[derive(Hash, PartialEq, Eq)]
 struct CacheKey {
     rows_generation: u64,
+    working: bool,
     entries_len: usize,
     entries_ptr: usize,
     raw_rows_ptr: usize,
@@ -222,6 +223,7 @@ impl Cache {
     ) -> (Rc<Vec<Row>>, u64) {
         let key = CacheKey {
             rows_generation: session.conversation.rows_generation(),
+            working: session.working(),
             entries_len: session.conversation.entries.len(),
             entries_ptr: session.conversation.entries.as_ptr() as usize,
             raw_rows_ptr: Rc::as_ptr(raw_rows) as usize,
@@ -393,6 +395,7 @@ pub(super) fn dismissible_notice(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::live::rows_cache::RowsCache;
     use caelum_core::application::{Provider, Scope, Workspace as Application};
     use serde_json::json;
 
@@ -619,5 +622,93 @@ mod tests {
             cache.get_or_build(index, session, &raw, 7, &expanded);
         assert!(Rc::ptr_eq(&open, &open_again));
         assert_eq!(open_version, open_again_version);
+    }
+
+    #[test]
+    fn live_idle_transitions_invalidate_folds_without_rebuilding_raw_rows_or_other_sessions() {
+        let mut entries = vec![Entry::new(
+            "prompt".into(),
+            EntryKind::User,
+            "Run the checks".into(),
+            true,
+        )];
+        for i in 0..34 {
+            entries.push(tool(&format!("run-{i}"), 1_000 + i * 100, 1_050 + i * 100));
+        }
+        let mut answer = Entry::new(
+            "answer".into(),
+            EntryKind::Assistant,
+            "All checks passed.".into(),
+            true,
+        );
+        answer.started_at = Some(5_000);
+        answer.metadata = json!({"ended": 5_100});
+        entries.push(answer);
+        let (mut app, index) = app(entries);
+        app.sessions[index].conversation.set_working(true);
+        let other = app.new_session(Scope {
+            project: "/project".into(),
+            provider: Provider::OpenCode,
+        });
+        app.sessions[other].conversation.entries = turn();
+
+        let mut rows_cache = RowsCache::default();
+        let mut folds = Cache::default();
+        let expanded = HashSet::new();
+        let (raw, rows_hash) = rows_cache.get_or_build(index, &app.sessions[index], false);
+        assert!(app.sessions[index].conversation.entries.len() > 32);
+        let (live, live_version) =
+            folds.get_or_build(index, &app.sessions[index], &raw, rows_hash, &expanded);
+        assert!(live.iter().all(|row| matches!(row, Row::Entry(_))));
+        let (same_raw, same_hash) = rows_cache.get_or_build(index, &app.sessions[index], false);
+        assert!(Rc::ptr_eq(&raw, &same_raw));
+        assert_eq!(rows_hash, same_hash);
+        let (same_live, same_live_version) =
+            folds.get_or_build(index, &app.sessions[index], &raw, rows_hash, &expanded);
+        assert!(Rc::ptr_eq(&live, &same_live));
+        assert_eq!(live_version, same_live_version);
+
+        let (other_raw, other_hash) = rows_cache.get_or_build(other, &app.sessions[other], false);
+        let (other_fold, other_version) = folds.get_or_build(
+            other,
+            &app.sessions[other],
+            &other_raw,
+            other_hash,
+            &expanded,
+        );
+
+        app.sessions[index].conversation.set_working(false);
+        let (idle_raw, idle_hash) = rows_cache.get_or_build(index, &app.sessions[index], false);
+        assert!(Rc::ptr_eq(&raw, &idle_raw));
+        assert_eq!(rows_hash, idle_hash);
+        let (idle, idle_version) =
+            folds.get_or_build(index, &app.sessions[index], &idle_raw, idle_hash, &expanded);
+        assert!(!Rc::ptr_eq(&live, &idle));
+        assert_ne!(live_version, idle_version);
+        assert!(matches!(idle[1], Row::FoldedWork { steps: 34, .. }));
+
+        let (other_again, other_again_version) = folds.get_or_build(
+            other,
+            &app.sessions[other],
+            &other_raw,
+            other_hash,
+            &expanded,
+        );
+        assert!(Rc::ptr_eq(&other_fold, &other_again));
+        assert_eq!(other_version, other_again_version);
+
+        app.sessions[index].conversation.set_working(true);
+        let (active_raw, active_hash) = rows_cache.get_or_build(index, &app.sessions[index], false);
+        assert!(Rc::ptr_eq(&raw, &active_raw));
+        assert_eq!(rows_hash, active_hash);
+        let (active, active_version) = folds.get_or_build(
+            index,
+            &app.sessions[index],
+            &active_raw,
+            active_hash,
+            &expanded,
+        );
+        assert_ne!(idle_version, active_version);
+        assert!(active.iter().all(|row| matches!(row, Row::Entry(_))));
     }
 }

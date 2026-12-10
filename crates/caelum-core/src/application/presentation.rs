@@ -69,7 +69,13 @@ pub fn entry_visible(entry: &Entry) -> bool {
 }
 
 pub fn entry_visible_in_mode(entry: &Entry, peaceful: bool) -> bool {
-    if peaceful && matches!(entry.kind(), EntryKind::Tool | EntryKind::Reasoning) {
+    if peaceful
+        && matches!(entry.kind(), EntryKind::Tool | EntryKind::Reasoning)
+        && !matches!(
+            entry_outcome(entry),
+            Outcome::Failure | Outcome::Interrupted
+        )
+    {
         return false;
     }
     entry_visible(entry)
@@ -871,5 +877,36 @@ mod tests {
             old,
         ];
         assert!(!steering(&entries, 2));
+    }
+
+    #[test]
+    fn peaceful_mode_keeps_failed_exit_only_and_interrupted_tools_visible() {
+        let mut exit_only = Entry::new("exit".into(), EntryKind::Tool, String::new(), true);
+        exit_only.name = "bash".into();
+        exit_only.metadata = serde_json::json!({"exit": 1});
+        assert_eq!(entry_outcome(&exit_only), Outcome::Failure);
+        assert!(entry_visible_in_mode(&exit_only, false));
+        assert!(entry_visible_in_mode(&exit_only, true));
+
+        let mut failed_reasoning =
+            Entry::new("think".into(), EntryKind::Reasoning, "Check".into(), true);
+        failed_reasoning.error = "The provider stopped mid-thought".into();
+        assert!(entry_visible_in_mode(&failed_reasoning, true));
+
+        let mut conversation = crate::application::Conversation::default();
+        conversation.history(
+            crate::application::Provider::Codex,
+            &[serde_json::json!({"status":"completed","items":[
+                {"id":"run","type":"commandExecution","command":"cargo test","status":"cancelled"}
+            ]})],
+            false,
+        );
+        let interrupted = conversation
+            .entries
+            .iter()
+            .find(|entry| entry.kind() == EntryKind::Tool)
+            .unwrap();
+        assert_eq!(entry_outcome(interrupted), Outcome::Interrupted);
+        assert!(entry_visible_in_mode(interrupted, true));
     }
 }

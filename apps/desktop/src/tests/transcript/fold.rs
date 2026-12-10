@@ -1,4 +1,17 @@
 use super::*;
+use crate::live::live;
+
+fn visible_text(rt: &Runtime<Workspace>, text: &str) -> bool {
+    rt.elements().iter().any(|element| {
+        !element.exiting
+            && element.visible[2] > 0.0
+            && element.visible[3] > 0.0
+            && element
+                .text
+                .as_deref()
+                .is_some_and(|value| value.contains(text))
+    })
+}
 
 fn fold_button(rt: &Runtime<Workspace>) -> ElementInfo {
     rt.elements()
@@ -124,4 +137,58 @@ fn active_work_and_failures_stay_visible() {
             .iter()
             .any(|element| { !element.exiting && element.text.as_deref() == Some("Exit 101") })
     );
+}
+
+fn assert_exit_only_failure(rt: &Runtime<Workspace>) {
+    let entry = &live(&rt.state).app.sessions[0].conversation.entries;
+    let run = entry
+        .iter()
+        .find(|entry| entry.id == "opencode-tool-run")
+        .unwrap();
+    assert_eq!(run.status(), "completed");
+    assert!(run.error.is_empty());
+    assert_eq!(run.metadata["exit"].as_i64(), Some(1));
+    assert_eq!(
+        element(rt, "tool-0-opencode-tool-run")
+            .description
+            .as_deref(),
+        Some("Failed")
+    );
+    assert!(visible_text(rt, "Exit 1"));
+    assert!(!visible_text(rt, "17 passed; 1 failed"));
+}
+
+#[test]
+fn exit_only_completed_tools_show_failure_details_and_output_in_both_modes() {
+    let mut normal = design_runtime("work-fold-exit", (1280.0, 1000.0));
+    assert_exit_only_failure(&normal);
+    for tool in ["read", "run", "patch"] {
+        assert!(
+            normal
+                .find(&format!("tool-0-opencode-tool-{tool}"))
+                .is_some()
+        );
+    }
+    click(&mut normal, "tool-0-opencode-tool-run");
+    advance(&mut normal, 0.4);
+    assert_eq!(
+        element(&normal, "tool-0-opencode-tool-run").expanded,
+        Some(true)
+    );
+    assert!(visible_text(&normal, "17 passed; 1 failed"));
+
+    let mut peaceful = design_runtime("work-fold-exit", (1280.0, 1000.0));
+    click(&mut peaceful, "peaceful-mode-toggle");
+    advance(&mut peaceful, 0.4);
+    assert!(live(&peaceful.state).app.preferences.peaceful_mode);
+    assert!(peaceful.find("tool-0-opencode-tool-read").is_none());
+    assert!(peaceful.find("tool-0-opencode-tool-patch").is_none());
+    assert_exit_only_failure(&peaceful);
+    click(&mut peaceful, "tool-0-opencode-tool-run");
+    advance(&mut peaceful, 0.4);
+    assert_eq!(
+        element(&peaceful, "tool-0-opencode-tool-run").expanded,
+        Some(true)
+    );
+    assert!(visible_text(&peaceful, "17 passed; 1 failed"));
 }
