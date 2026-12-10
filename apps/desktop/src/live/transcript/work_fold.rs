@@ -636,6 +636,50 @@ mod tests {
     }
 
     #[test]
+    fn density_participates_in_raw_row_cache_invalidation() {
+        use caelum_core::application::TranscriptDensity;
+
+        let mut entries = vec![Entry::new(
+            "prompt".into(),
+            EntryKind::User,
+            "Run the checks".into(),
+            true,
+        )];
+        for i in 0..34 {
+            entries.push(tool(&format!("run-{i}"), 1_000 + i * 100, 1_050 + i * 100));
+        }
+        entries.push(Entry::new(
+            "answer".into(),
+            EntryKind::Assistant,
+            "All checks passed.".into(),
+            true,
+        ));
+        let (app, index) = app(entries);
+        let mut rows_cache = RowsCache::default();
+        let (comfortable, _) = rows_cache.get_or_build(
+            index,
+            &app.sessions[index],
+            false,
+            TranscriptDensity::Comfortable,
+        );
+        let (compact, compact_hash) = rows_cache.get_or_build(
+            index,
+            &app.sessions[index],
+            false,
+            TranscriptDensity::Compact,
+        );
+        assert!(!Rc::ptr_eq(&comfortable, &compact));
+        let (again, again_hash) = rows_cache.get_or_build(
+            index,
+            &app.sessions[index],
+            false,
+            TranscriptDensity::Compact,
+        );
+        assert!(Rc::ptr_eq(&compact, &again));
+        assert_eq!(compact_hash, again_hash);
+    }
+
+    #[test]
     fn live_idle_transitions_invalidate_folds_without_rebuilding_raw_rows_or_other_sessions() {
         let mut entries = vec![Entry::new(
             "prompt".into(),
