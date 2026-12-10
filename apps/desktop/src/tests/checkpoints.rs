@@ -26,7 +26,7 @@ fn checkpoint_restore_requires_the_reviewed_selection_and_an_idle_checkout() {
     let expected = live(&rt.state).app.sessions[0].checkpoints[1]
         .tree_oid
         .clone();
-    assert!(live_mut(&mut rt.state).app.commands().iter().any(|(_, c)| matches!(c, Command::Task(Task::RestoreCheckpoint { tree_oid, expected_worktree: Some(tree), .. }) if tree_oid == &expected && tree == "reviewed")));
+    assert!(live_mut(&mut rt.state).app.commands().iter().any(|(_, c)| matches!(c, Command::Task(Task::RestoreCheckpoint { tree_oid, expected_worktree: Some(tree), edits: None, .. }) if tree_oid == &expected && tree == "reviewed")));
 }
 
 #[test]
