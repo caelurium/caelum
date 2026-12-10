@@ -651,9 +651,19 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         crate::settings::open(l);
         return;
     }
-    if live(s).panels.screen == Screen::Remote && matches!(screen, Screen::Changes | Screen::Files)
+    if live(s).panels.screen == Screen::Remote
+        && matches!(screen, Screen::Changes | Screen::Files | Screen::Terminal)
     {
-        crate::remote::open_changes(s);
+        live_mut(s).panels.clear_routes();
+        s.inspector.set_open(true);
+        if screen == Screen::Changes {
+            crate::remote::select_changes(s);
+        } else {
+            live_mut(s).panels.inspector = screen;
+            if screen == Screen::Files {
+                files::prepare_boat(s);
+            }
+        }
         return;
     }
     if screen == Screen::Worktrees {
@@ -740,9 +750,7 @@ pub(crate) fn inspector_surface(k: &Kit) -> rune::Color {
 }
 
 pub fn inspector(s: &Workspace, k: &Kit) -> El {
-    if live(s).panels.screen == Screen::Remote {
-        return crate::remote::inspector(s, k);
-    }
+    let remote = live(s).panels.screen == Screen::Remote;
     let mut tabs = row().w_full().h(44.0).px(8.0).center_y().gap(4.0);
     for (name, screen) in [
         ("Files", Screen::Files),
@@ -772,7 +780,8 @@ pub fn inspector(s: &Workspace, k: &Kit) -> El {
             ),
         )
         .child(rune::el().w_full().h(1.0).fill(k.c.border_base));
-    if let Some(project) = &live(s).app.active_project
+    if !remote
+        && let Some(project) = &live(s).app.active_project
         && let Some(error) = live(s)
             .app
             .services
@@ -782,9 +791,11 @@ pub fn inspector(s: &Workspace, k: &Kit) -> El {
     {
         content = content.child(ui::caption(error, k).color(k.c.danger.fg).padding(12.0));
     }
-    content.child(match live(s).panels.inspector {
-        Screen::Changes => changes(s, k),
-        Screen::Terminal => terminal::view(s, k),
+    content.child(match (remote, live(s).panels.inspector) {
+        (true, Screen::Changes) => crate::remote::inspector(s, k),
+        (true, Screen::Files) => files::boat(s, k),
+        (_, Screen::Changes) => changes(s, k),
+        (_, Screen::Terminal) => terminal::view(s, k),
         _ => files(s, k).padding(12.0),
     })
 }

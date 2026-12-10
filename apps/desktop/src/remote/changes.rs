@@ -1,6 +1,7 @@
 use crate::{
     Workspace,
     live::{Live, live, live_mut},
+    panels::Screen,
     quiet_button, ui,
 };
 use caelum_core::remote::{Changes, Turn};
@@ -8,7 +9,6 @@ use rune::{El, TextEdit, col, icon, row, text};
 use rune_kit::{
     Kit,
     diff::{self, DiffState, DiffView},
-    glyphs,
 };
 
 #[derive(Default)]
@@ -19,10 +19,25 @@ pub(super) struct Panel {
     message: TextEdit,
 }
 
+fn show_inspector(l: &mut Live) -> Option<String> {
+    l.panels.clear_routes();
+    l.panels.inspector = Screen::Changes;
+    l.app.remote.saved.selected.clone()
+}
+
+/// Select the Changes tab without discarding a review that is already loaded.
+pub(crate) fn select(s: &mut Workspace) {
+    let l = live_mut(s);
+    let id = show_inspector(l);
+    if let Some(id) = id.filter(|id| !l.app.remote.changes.contains_key(id)) {
+        l.app.review_remote(&id);
+    }
+    s.inspector.set_open(true);
+}
+
 pub(crate) fn open(s: &mut Workspace) {
     let l = live_mut(s);
-    l.panels.clear_routes();
-    if let Some(id) = l.app.remote.saved.selected.clone() {
+    if let Some(id) = show_inspector(l) {
         l.app.review_remote(&id);
     }
     s.inspector.set_open(true);
@@ -54,7 +69,7 @@ pub(super) fn sync(l: &mut Live) -> bool {
 
 pub(crate) fn inspector(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
-    let mut body = col().w_full().h_full().min_h(0.0).padding(10.0).gap(8.0);
+    let mut body = col().w_full().min_w(0.0).h_full().min_h(0.0).gap(8.0);
     let Some((id, c)) = l
         .app
         .remote
@@ -69,37 +84,27 @@ pub(crate) fn inspector(s: &Workspace, k: &Kit) -> El {
         .child(
             row()
                 .w_full()
+                .min_w(0.0)
                 .center_y()
                 .gap(6.0)
                 .child(icon(&ui::BRANCH, 14.0).color(k.c.icon_muted))
                 .child(
-                    text("Changes")
+                    text(c.title())
                         .font(k.ty.ui_medium)
                         .color(k.c.text_base)
-                        .grow(1.0),
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .shrink()
+                        .truncate(),
                 )
                 .child(
                     quiet_button(&ui::REFRESH, "Refresh remote changes")
                         .on_press(open)
-                        .build(k),
-                )
-                .child(
-                    quiet_button(&glyphs::CLOSE, "Hide remote changes")
-                        .on_press(|s: &mut Workspace| s.inspector.set_open(false))
-                        .build(k),
+                        .build(k)
+                        .key("refresh-remote-changes"),
                 ),
         )
-        .child(
-            ui::caption(
-                format!(
-                    "{} · {}",
-                    c.title(),
-                    super::status::branch(c).unwrap_or(&c.source.repository)
-                ),
-                k,
-            )
-            .truncate(),
-        )
+        .child(ui::caption(super::status::branch(c).unwrap_or(&c.source.repository), k).truncate())
         .child(ui::divider(k));
     let review = match l.app.remote.changes.get(id) {
         Some(Changes::Ready(r)) => r,

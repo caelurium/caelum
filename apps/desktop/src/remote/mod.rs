@@ -15,7 +15,7 @@ mod status;
 mod threads;
 mod transcript;
 
-pub(crate) use changes::{inspector, open as open_changes};
+pub(crate) use changes::{inspector, open as open_changes, select as select_changes};
 pub(crate) use checkout::enter_new;
 pub(crate) use checkout::launch_source_for;
 pub(crate) use checkout::open_session_row;
