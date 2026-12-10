@@ -5,6 +5,10 @@ pub fn kit(dark: bool) -> Kit {
     appearance(dark, "caelum", "theme")
 }
 
+pub(crate) fn merged_pull_request(k: &Kit) -> Color {
+    hex(if k.dark { "#c9a4ff" } else { "#7b4bc4" }).unwrap()
+}
+
 pub const FAMILIES: [(&str, &str); 6] = [
     ("caelum", "Caelum"),
     ("vercel", "Vercel"),
