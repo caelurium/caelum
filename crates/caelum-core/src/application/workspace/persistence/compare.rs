@@ -86,6 +86,8 @@ impl Workspace {
             density,
             contrast,
             translucent_sidebar,
+            ui_font,
+            code_font,
             home_background,
             peaceful_mode,
             dim_inactive_split,
@@ -114,6 +116,8 @@ impl Workspace {
             || *density != saved.density
             || *contrast != saved.contrast
             || *translucent_sidebar != saved.translucent_sidebar
+            || *ui_font != saved.ui_font
+            || *code_font != saved.code_font
             || *home_background != saved.home_background
             || *peaceful_mode != saved.peaceful_mode
             || *dim_inactive_split != saved.dim_inactive_split

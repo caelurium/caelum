@@ -1,5 +1,12 @@
+use caelum_core::application::{Preferences, TranscriptDensity};
 use rune::{Color, TextStyle, color::hex};
 use rune_kit::{Kit, MarkdownStyle};
+
+mod density;
+mod fonts;
+
+pub use density::{Density, density};
+pub use fonts::{families, font_families};
 
 pub fn kit(dark: bool) -> Kit {
     appearance(dark, "caelum", "theme")
@@ -7,6 +14,22 @@ pub fn kit(dark: bool) -> Kit {
 
 pub(crate) fn merged_pull_request(k: &Kit) -> Color {
     hex(if k.dark { "#c9a4ff" } else { "#7b4bc4" }).unwrap()
+}
+
+/// The live appearance for the current mode: independent mode family, accent,
+/// density type scale and contrast.
+pub fn active(preferences: &Preferences, dark: bool) -> Kit {
+    with_contrast(
+        with_density(
+            appearance(
+                dark,
+                preferences.theme_family_for(dark),
+                &preferences.accent_color,
+            ),
+            preferences.density,
+        ),
+        preferences.contrast,
+    )
 }
 
 pub const FAMILIES: [(&str, &str); 6] = [
@@ -181,16 +204,51 @@ pub fn appearance(dark: bool, family: &str, accent_name: &str) -> Kit {
     k
 }
 
-pub fn with_density(mut k: Kit, density: &str) -> Kit {
-    if density == "compact" {
-        k.ty.body = TextStyle::new(13.0, 400.0).lh(20.0);
-        k.ty.body_medium = TextStyle::new(13.0, 550.0).lh(20.0);
-        k.ty.ui = TextStyle::new(11.5, 400.0).lh(17.0);
-        k.ty.ui_medium = TextStyle::new(11.5, 500.0).lh(17.0);
-        k.ty.ui_compact = TextStyle::new(11.5, 400.0).lh(15.0);
-        k.ty.text_small = k.ty.ui;
-        k.ty.text_small_medium = k.ty.ui_medium;
-    }
+pub fn with_density(mut k: Kit, density: TranscriptDensity) -> Kit {
+    let (body, body_medium, ui, ui_medium, ui_compact, small, small_medium, mono) = match density {
+        TranscriptDensity::Compact => (
+            TextStyle::new(13.0, 400.0).lh(19.0),
+            TextStyle::new(13.0, 550.0).lh(19.0),
+            TextStyle::new(11.5, 400.0).lh(17.0),
+            TextStyle::new(11.5, 500.0).lh(17.0),
+            TextStyle::new(11.5, 400.0).lh(15.0),
+            TextStyle::new(10.75, 400.0).lh(15.0),
+            TextStyle::new(10.75, 550.0).lh(15.0),
+            TextStyle::new(11.5, 400.0).lh(17.0),
+        ),
+        TranscriptDensity::Comfortable => (
+            TextStyle::new(14.0, 400.0).lh(21.0),
+            TextStyle::new(14.0, 550.0).lh(21.0),
+            TextStyle::new(12.0, 400.0).lh(19.0),
+            TextStyle::new(12.0, 500.0).lh(19.0),
+            TextStyle::new(12.0, 400.0).lh(16.0),
+            TextStyle::new(11.0, 400.0).lh(16.0),
+            TextStyle::new(11.0, 550.0).lh(16.0),
+            TextStyle::new(12.0, 400.0).lh(18.0),
+        ),
+        TranscriptDensity::Relaxed => (
+            TextStyle::new(15.0, 400.0).lh(23.0),
+            TextStyle::new(15.0, 550.0).lh(23.0),
+            TextStyle::new(12.5, 400.0).lh(20.0),
+            TextStyle::new(12.5, 500.0).lh(20.0),
+            TextStyle::new(12.5, 400.0).lh(17.0),
+            TextStyle::new(11.5, 400.0).lh(17.0),
+            TextStyle::new(11.5, 550.0).lh(17.0),
+            TextStyle::new(12.5, 400.0).lh(19.0),
+        ),
+    };
+    k.ty.body = body;
+    k.ty.body_medium = body_medium;
+    k.ty.ui = ui;
+    k.ty.ui_medium = ui_medium;
+    k.ty.ui_compact = ui_compact;
+    k.ty.small = small;
+    k.ty.small_medium = small_medium;
+    k.ty.mono = mono;
+    k.ty.text_small = k.ty.ui;
+    k.ty.text_small_medium = k.ty.ui_medium;
+    k.ty.text_xsmall = k.ty.small;
+    k.ty.text_xsmall_medium = k.ty.small_medium;
     k
 }
 
@@ -215,26 +273,42 @@ pub fn with_contrast(mut k: Kit, contrast: i8) -> Kit {
 }
 
 pub fn markdown(k: &Kit) -> MarkdownStyle {
-    let compact = k.ty.body.size <= 13.2;
-    let (h1, h2, h3, h4) = if compact {
-        (
-            TextStyle::new(17.0, 620.0).lh(23.0),
-            TextStyle::new(15.0, 600.0).lh(21.0),
-            TextStyle::new(13.5, 600.0).lh(19.0),
-            TextStyle::new(13.0, 600.0).lh(18.0),
-        )
+    let density = if k.ty.body.size <= 13.2 {
+        TranscriptDensity::Compact
+    } else if k.ty.body.size >= 14.8 {
+        TranscriptDensity::Relaxed
     } else {
-        (
-            TextStyle::new(18.0, 620.0).lh(25.0),
-            TextStyle::new(16.0, 600.0).lh(23.0),
-            TextStyle::new(14.5, 600.0).lh(21.0),
-            TextStyle::new(13.5, 600.0).lh(19.0),
-        )
+        TranscriptDensity::Comfortable
     };
-    let (code_size, code_lh, code_pad, list_indent, list_gap) = if compact {
-        (11.5, 18.0, 10.0, 18.0, 3.0)
-    } else {
-        (12.0, 19.0, 12.0, 20.0, 4.0)
+    let (h1, h2, h3, h4) = match density {
+        TranscriptDensity::Compact => (
+            TextStyle::new(16.5, 620.0).lh(22.0),
+            TextStyle::new(14.5, 600.0).lh(20.0),
+            TextStyle::new(13.0, 600.0).lh(18.0),
+            TextStyle::new(12.5, 600.0).lh(17.0),
+        ),
+        TranscriptDensity::Comfortable => (
+            TextStyle::new(18.0, 620.0).lh(24.0),
+            TextStyle::new(16.0, 600.0).lh(22.0),
+            TextStyle::new(14.5, 600.0).lh(20.0),
+            TextStyle::new(13.5, 600.0).lh(18.0),
+        ),
+        TranscriptDensity::Relaxed => (
+            TextStyle::new(19.0, 620.0).lh(26.0),
+            TextStyle::new(17.0, 600.0).lh(24.0),
+            TextStyle::new(15.5, 600.0).lh(22.0),
+            TextStyle::new(14.5, 600.0).lh(20.0),
+        ),
+    };
+    let (code_size, code_lh, code_pad, list_indent, list_gap, inline_pad) = match density {
+        TranscriptDensity::Compact => (11.0, 17.0, 9.0, 18.0, 2.0, 4.0),
+        TranscriptDensity::Comfortable => (11.5, 18.0, 11.0, 20.0, 3.0, 4.5),
+        TranscriptDensity::Relaxed => (12.5, 20.0, 14.0, 24.0, 5.0, 5.0),
+    };
+    let (para, code_gap, list_gap) = match density {
+        TranscriptDensity::Compact => (8.0, (8.0, 16.0), list_gap),
+        TranscriptDensity::Comfortable => (10.0, (10.0, 20.0), list_gap),
+        TranscriptDensity::Relaxed => (14.0, (14.0, 26.0), list_gap),
     };
     MarkdownStyle::from_kit(k)
         .body_font(k.ty.body)
@@ -243,19 +317,24 @@ pub fn markdown(k: &Kit) -> MarkdownStyle {
         .heading_font(2, h2)
         .heading_font(3, h3)
         .heading_font(4, h4)
-        .inline_code_bg(k.alpha(k.c.text_base, if k.dark { 0.10 } else { 0.07 }))
+        .heading_margin(1, para + 8.0, para)
+        .heading_margin(2, para + 6.0, para)
+        .heading_margin(3, para + 4.0, para * 0.8)
+        .paragraph_margin(0.0, para)
+        .code_margin(code_gap.0, code_gap.1)
+        .inline_code_bg(k.c.layer_01)
         .inline_code_text(k.c.text_base)
         .inline_code_font(0.88, 450.0)
-        .inline_code_pad(4.5)
+        .inline_code_pad(inline_pad)
         .code_block_font(TextStyle {
             size: code_size,
             line_height: code_lh,
             ..k.ty.mono
         })
         .code_block_padding(code_pad, code_pad)
-        .code_block_radius(8.0)
-        .code_block(k.c.bg_deep, k.c.border_weak)
-        .quote(k.c.border_strong, 2.5, 12.0, k.c.text_muted)
+        .code_block_radius(7.0)
+        .code_block(k.c.layer_01, k.c.border_weak)
+        .quote(k.c.border_strong, 2.0, 10.0, k.c.text_muted)
         .rule(k.c.border_weak)
         .link(k.c.text_accent)
         .link_underline(k.alpha(k.c.text_accent, 0.35))

@@ -17,7 +17,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let l = live(s);
     l.overview.frame.borrow_mut().reset();
     if let Some(owner) = l.overview.pending_bookmark.get()
-        && let Some(mark) = l.reading_bookmark_for(owner)
+        && let Some(mark) = l.reading_bookmark_for("live", owner)
     {
         l.overview.pending_bookmark.set(None);
         *l.overview.captured_bookmark.borrow_mut() = Some(mark);
