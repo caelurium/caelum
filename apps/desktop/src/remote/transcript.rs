@@ -83,6 +83,7 @@ pub(super) fn view(
     reduced: bool,
 ) -> El {
     let peaceful = live(s).app.preferences.peaceful_mode;
+    let density = theme::density(live(s).app.preferences.density);
     let owner = c.thread.editor_key(id);
     let history = entries(&c.thread).len();
     let visible_lines: Rc<Vec<usize>> = Rc::new(
@@ -98,6 +99,7 @@ pub(super) fn view(
     let mut identities = DefaultHasher::new();
     owner.hash(&mut identities);
     peaceful.hash(&mut identities);
+    density.preset.hash(&mut identities);
     history.hash(&mut identities);
     for &index in visible_lines.iter() {
         c.thread.lines[index].key.hash(&mut identities);
@@ -233,7 +235,7 @@ pub(super) fn view(
                             return row()
                                 .w_full()
                                 .px(padding)
-                                .py(9.)
+                                .py(density.row_py)
                                 .gap(7.)
                                 .center_y()
                                 .role("status")
@@ -328,7 +330,7 @@ pub(super) fn view(
                                     .child(ui::caption(&l.text, &kit).min_w(0.0).selectable(true)),
                             },
                         };
-                        col().w_full().px(padding).py(9.0).child(body)
+                        col().w_full().px(padding).py(density.row_py).child(body)
                     },
                 )
                 .virtual_rows_version(identities.finish()),

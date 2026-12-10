@@ -19,7 +19,9 @@ enum Target {
         scroll: &'static str,
         focus: &'static str,
     },
-    ActiveFamily,
+    Family {
+        dark: bool,
+    },
 }
 
 struct SearchEntry {
@@ -128,9 +130,16 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
     },
     SearchEntry {
         page: Page::Appearance,
-        title: "Theme family",
-        terms: "appearance theme family colour color scheme caelum vercel linear catppuccin nord tokyo night",
-        target: Target::ActiveFamily,
+        title: "Light theme family",
+        terms: "appearance theme family light mode colour color scheme caelum vercel linear catppuccin nord tokyo night",
+        target: Target::Family { dark: false },
+        available: None,
+    },
+    SearchEntry {
+        page: Page::Appearance,
+        title: "Dark theme family",
+        terms: "appearance theme family dark mode colour color scheme caelum vercel linear catppuccin nord tokyo night",
+        target: Target::Family { dark: true },
         available: None,
     },
     SearchEntry {
@@ -144,10 +153,51 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
     },
     SearchEntry {
         page: Page::Appearance,
-        title: "Density",
-        terms: "appearance spacing compact default",
-        target: Target::Row {
-            focus: Some("density-compact"),
+        title: "Compact density",
+        terms: "appearance density transcript spacing compact tight",
+        target: Target::Key {
+            scroll: "density-compact",
+            focus: "density-compact",
+        },
+        available: None,
+    },
+    SearchEntry {
+        page: Page::Appearance,
+        title: "Comfortable density",
+        terms: "appearance density transcript spacing comfortable balanced default legacy normal",
+        target: Target::Key {
+            scroll: "density-comfortable",
+            focus: "density-comfortable",
+        },
+        available: None,
+    },
+    SearchEntry {
+        page: Page::Appearance,
+        title: "Relaxed density",
+        terms: "appearance density transcript spacing relaxed roomy",
+        target: Target::Key {
+            scroll: "density-relaxed",
+            focus: "density-relaxed",
+        },
+        available: None,
+    },
+    SearchEntry {
+        page: Page::Appearance,
+        title: "UI font",
+        terms: "appearance fonts typeface interface ui system family",
+        target: Target::Key {
+            scroll: "ui-font-field",
+            focus: "ui-font-field",
+        },
+        available: None,
+    },
+    SearchEntry {
+        page: Page::Appearance,
+        title: "Code font",
+        terms: "appearance fonts code monospace typeface mono family",
+        target: Target::Key {
+            scroll: "code-font-field",
+            focus: "code-font-field",
         },
         available: None,
     },
@@ -200,7 +250,7 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
     SearchEntry {
         page: Page::Appearance,
         title: "Copy JSON",
-        terms: "appearance export copy json",
+        terms: "appearance export copy json theme",
         target: Target::Key {
             scroll: "appearance-copy",
             focus: "appearance-copy",
@@ -209,11 +259,31 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
     },
     SearchEntry {
         page: Page::Appearance,
+        title: "Import theme JSON",
+        terms: "appearance import theme json appearance share load",
+        target: Target::Key {
+            scroll: "appearance-import",
+            focus: "appearance-import",
+        },
+        available: None,
+    },
+    SearchEntry {
+        page: Page::Appearance,
         title: "Reset appearance",
-        terms: "appearance reset defaults theme accent density",
+        terms: "appearance reset defaults theme accent density fonts contrast",
         target: Target::Key {
             scroll: "appearance-reset",
             focus: "appearance-reset",
+        },
+        available: None,
+    },
+    SearchEntry {
+        page: Page::Appearance,
+        title: "Restore settings defaults",
+        terms: "settings restore defaults reset all preferences",
+        target: Target::Key {
+            scroll: "settings-restore-defaults",
+            focus: "settings-restore-defaults",
         },
         available: None,
     },
@@ -364,6 +434,16 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
     },
     SearchEntry {
         page: Page::Worktrees,
+        title: "Reset worktrees",
+        terms: "worktrees reset defaults stale cleanup",
+        target: Target::Key {
+            scroll: "reset-worktrees",
+            focus: "reset-worktrees",
+        },
+        available: None,
+    },
+    SearchEntry {
+        page: Page::Worktrees,
         title: "Weekly cleanup",
         terms: "worktrees weekly cleanup merged prune",
         target: Target::Row {
@@ -406,6 +486,16 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
             focus: "test-sound",
         },
         available: Some(sound_enabled),
+    },
+    SearchEntry {
+        page: Page::Notifications,
+        title: "Reset notifications",
+        terms: "notifications reset defaults sound modes",
+        target: Target::Key {
+            scroll: "reset-notifications",
+            focus: "reset-notifications",
+        },
+        available: None,
     },
     SearchEntry {
         page: Page::Notifications,
@@ -552,27 +642,28 @@ fn choose_result(s: &mut Workspace, entry: &SearchEntry, tx: &mut Tx) {
     match entry.target {
         Target::Section => {
             tx.scroll_to_y("settings-scroll", 0.0);
-            tx.focus_when_shown(entry.page.key(), false);
+            tx.focus_when_shown(entry.page.key(), true);
         }
         Target::Row { focus } => {
             tx.scroll_center_in("settings-scroll", row_key(entry.title));
             if let Some(focus) = focus {
-                tx.focus_when_shown(focus, false);
+                tx.focus_when_shown(focus, true);
             }
         }
         Target::Key { scroll, focus } => {
             tx.scroll_center_in("settings-scroll", scroll);
-            tx.focus_when_shown(focus, false);
+            tx.focus_when_shown(focus, true);
         }
-        Target::ActiveFamily => {
-            let family = l.app.preferences.theme_family.clone();
+        Target::Family { dark } => {
+            let family = l.app.preferences.theme_family_for(dark).to_owned();
+            let mode = if dark { "dark" } else { "light" };
             let key = if crate::theme::FAMILIES.iter().any(|(id, _)| *id == family) {
-                format!("family-{family}")
+                format!("family-{mode}-{family}")
             } else {
-                "family-caelum".to_owned()
+                format!("family-{mode}-caelum")
             };
             tx.scroll_center_in("settings-scroll", key.clone());
-            tx.focus_when_shown(key, false);
+            tx.focus_when_shown(key, true);
         }
     }
 }
