@@ -1,24 +1,23 @@
 use super::Live;
 use crate::panels::Screen;
 use crate::split::{ActivePane, SecondaryPane};
-use caelum_core::application::{FeedSession, Provider, Scope};
+use caelum_core::application::{Provider, Scope};
 
 impl Live {
     pub(crate) fn sync_tabs(&mut self) {
         let active = self.app.selected_feed_session();
         let allow = matches!(self.panels.screen, Screen::Conversation | Screen::Remote);
         self.tabs.sync(&self.app, active.as_ref(), allow);
-        if self.panels.history.is_empty()
-            && let Some(FeedSession::Local(index)) = active
+        self.panels
+            .history
+            .retain(|entry| crate::panels::history_is_open(&self.app, entry));
+        // Record every active change so plus-created threads and Boat tabs enter history.
+        // Back/forward move the cursor before selecting, so this never re-records them.
+        if let Some(active) =
+            active.filter(|entry| crate::panels::history_is_open(&self.app, entry))
         {
-            self.panels.history.record(index);
+            self.panels.history.record(active);
         }
-        self.panels.history.retain(|index| {
-            self.app
-                .sessions
-                .get(index)
-                .is_some_and(|session| !session.forgotten() && !session.archived())
-        });
     }
 
     fn reusable_general(&self, provider: Provider) -> Option<usize> {

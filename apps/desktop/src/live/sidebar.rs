@@ -647,8 +647,11 @@ pub(crate) fn select(s: &mut Workspace, index: usize) {
 
 /// Opening a back/forward entry restores that selection without discarding the
 /// forward branch it came from.
-pub(crate) fn select_history(s: &mut Workspace, index: usize) {
-    select_at(s, index, false);
+pub(crate) fn select_history(s: &mut Workspace, entry: &FeedSession) {
+    match entry {
+        FeedSession::Local(index) => select_at(s, *index, false),
+        FeedSession::Vm(link) => crate::remote::open_session_row(s, link),
+    }
 }
 
 fn select_at(s: &mut Workspace, index: usize, record: bool) {
@@ -667,7 +670,7 @@ fn select_at(s: &mut Workspace, index: usize, record: bool) {
         .to_owned();
     l.app.select(index);
     if record {
-        l.panels.history.record(index);
+        l.panels.history.record(FeedSession::Local(index));
     }
     l.app
         .preferences

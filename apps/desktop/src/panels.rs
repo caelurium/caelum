@@ -6,7 +6,9 @@ mod feedback;
 mod files;
 mod history;
 mod keys;
-pub(crate) use history::{back as history_back, forward as history_forward};
+pub(crate) use history::{
+    back as history_back, forward as history_forward, is_open as history_is_open,
+};
 pub(crate) use keys::{on_key, route_key};
 pub(crate) use review::close_editor as close_review_editor;
 mod links;
