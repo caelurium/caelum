@@ -25,12 +25,6 @@ struct TurnScope {
     edits: Vec<TurnEdit>,
 }
 
-impl TurnScope {
-    fn files(&self) -> Vec<String> {
-        self.edits.iter().map(|edit| edit.path.clone()).collect()
-    }
-}
-
 #[derive(Clone, PartialEq, Eq)]
 struct Restore {
     route: u64,
@@ -75,7 +69,7 @@ impl Browser {
             .filter(|path| {
                 self.turn
                     .as_ref()
-                    .is_none_or(|turn| turn.files().iter().any(|file| file == *path))
+                    .is_none_or(|turn| turn.edits.iter().any(|edit| &edit.path == *path))
             })
             .cloned()
             .collect()
