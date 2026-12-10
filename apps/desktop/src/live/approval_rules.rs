@@ -26,6 +26,9 @@ pub(super) fn trigger(l: &Live, index: usize, k: &Kit) -> Option<El> {
         .build(k)
         .h(24.0)
         .px(7.0)
+        // Toolbar chrome must not glide under the pointer when its label or the
+        // heading reflows: an immediate click has to reach the badge.
+        .instant_changes()
         .key(if l.app.selected == Some(index) {
             TRIGGER.to_owned()
         } else {
