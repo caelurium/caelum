@@ -740,7 +740,7 @@ fn dismissible_notice(
         )
         .children(action)
         .child(
-            quiet_button(&glyphs::CLOSE, dismiss_label)
+            crate::quiet_button(&glyphs::CLOSE, dismiss_label)
                 .on_press(on_dismiss)
                 .build(k)
                 .key(dismiss_key),
