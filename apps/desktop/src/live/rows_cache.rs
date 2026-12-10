@@ -14,6 +14,7 @@ use rune_kit::{Kit, syntax};
 pub(crate) struct Caches {
     pub(crate) rows: RefCell<RowsCache>,
     pub(crate) turn_summaries: RefCell<crate::panels::SummaryCache>,
+    pub(crate) folds: RefCell<super::transcript::work_fold::Cache>,
 }
 
 #[derive(Default)]

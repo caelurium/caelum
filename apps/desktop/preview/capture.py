@@ -136,6 +136,7 @@ scenes += ("merge-auto-enabled", "merge-auto-error")
 scenes += ("overview-cached",)
 scenes += ("provider-timeout", "provider-rejection")
 scenes += ("turn-summary", "turn-summary-compact", "message-actions", "steering")
+scenes += ("work-fold", "work-fold-expanded", "work-fold-live", "work-fold-failed")
 scenes += ("composer-skills",)
 scenes += ("shells-collapsed", "vercel", "vercel-settings", "sidebar-projects")
 scenes += ("shell-completed", "shell-output-completed")
@@ -206,6 +207,8 @@ EXPECTATIONS = {
     "mermaid-sequence": Expect(MERMAID),
     "mermaid-fallback": Expect(source=FALLBACK_SOURCE),
     "markdown-preview": Expect(MERMAID),
+    "work-fold": Expect((("button", "Worked for 1m 13s"),)),
+    "work-fold-expanded": Expect((("button", "Worked for 1m 13s"),)),
 }
 # A cold font cache can outlast the first snapshot even with Rune's layout settling.
 READINESS_AT = ("1.6", "3.2", "6.4")

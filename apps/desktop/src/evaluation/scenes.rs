@@ -123,6 +123,14 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     ("message-actions", |s| turns::message_actions(s)),
     ("steering", |s| turns::steering(s)),
+    ("work-fold", |s| super::work::fold(s, "work-fold")),
+    ("work-fold-expanded", |s| {
+        super::work::fold(s, "work-fold-expanded")
+    }),
+    ("work-fold-live", |s| super::work::fold(s, "work-fold-live")),
+    ("work-fold-failed", |s| {
+        super::work::fold(s, "work-fold-failed")
+    }),
     ("tool-failure", |s| scene(s, "tool-failure")),
     ("tool-output-long", |s| scene(s, "tool-output-long")),
     ("vercel-tool-output-long", |s| {

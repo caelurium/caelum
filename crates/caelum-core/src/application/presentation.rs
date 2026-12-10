@@ -4,6 +4,7 @@ use caelum_protocol::{GitHubPullRequestDetails, GitHubStatusCheck};
 use serde_json::Value;
 
 mod activity;
+mod entry;
 mod excerpt;
 mod progress;
 #[cfg(test)]
@@ -15,6 +16,7 @@ mod turn_summary;
 pub use activity::activity;
 pub use activity::Activity;
 pub use activity::ActivityKind;
+pub use entry::{entry_duration, entry_outcome};
 pub use excerpt::excerpt;
 pub use excerpt::latest_assistant_message;
 pub use excerpt::latest_message;
@@ -285,19 +287,6 @@ pub struct Tool {
     pub timing: String,
 }
 
-pub(super) fn entry_outcome(entry: &Entry) -> Outcome {
-    if !entry.error.is_empty()
-        || entry.metadata["exitCode"]
-            .as_i64()
-            .or(entry.metadata["exit"].as_i64())
-            .is_some_and(|exit| exit != 0)
-    {
-        Outcome::Failure
-    } else {
-        outcome(entry.status(), entry.complete())
-    }
-}
-
 pub(super) fn tool_label(entry: &Entry) -> &str {
     match entry.kind() {
         EntryKind::Reasoning => {
@@ -383,15 +372,11 @@ impl Tool {
         if let Some(signal) = entry.metadata["signal"].as_str() {
             details.push(signal.into());
         }
-        let elapsed = entry.metadata["durationMs"].as_u64().or_else(|| {
+        let elapsed = entry_duration(entry).or_else(|| {
             entry
                 .started_at
-                .zip(
-                    entry.metadata["ended"]
-                        .as_u64()
-                        .or_else(|| (!entry.complete()).then_some(now)),
-                )
-                .map(|(start, end)| end.saturating_sub(start))
+                .filter(|_| !entry.complete())
+                .map(|start| now.saturating_sub(start))
         });
         let timing = elapsed.map(duration).unwrap_or_default();
         let patch = if name == "Patch" {

@@ -16,7 +16,7 @@ mod reading;
 pub(crate) mod rows_cache;
 mod runtime;
 mod sidebar;
-mod transcript;
+pub(crate) mod transcript;
 
 pub use composer::composer;
 pub(crate) use heading::{browse_button, heading, session_badges, session_heading};

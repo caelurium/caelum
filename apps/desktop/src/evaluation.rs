@@ -9,6 +9,7 @@ mod review;
 pub(crate) use review::seed_review_files;
 mod scenes;
 mod turns;
+mod work;
 mod worktrees;
 
 use crate::Workspace;
@@ -681,6 +682,9 @@ pub fn scene(state: &mut Workspace, name: &str) {
     }
     if turns::show(state, name) {
         return;
+    }
+    if name.starts_with("work-fold") && state.live.as_ref().is_some_and(|live| live.fixture) {
+        return work::fold(state, name);
     }
     if mermaid::scene(state, name) {
         return;
