@@ -278,7 +278,7 @@ def check_window_chrome(tree, collapsed, diagnostics):
     for destination in ("Home", "Overview"):
         controls = [e for e in elements if e.get("label") == destination
                     and e.get("role") in ("tab", "button", "link") and not e.get("inert")]
-        if len(controls) > 1 or (not controls and (wide or not collapsed)):
+        if len(controls) != 1:
             raise ValueError(f"Expected a single {destination} destination, found {len(controls)}")
 
 

@@ -115,10 +115,36 @@ fn provider_status(
     (provider, scope, label, ink)
 }
 
+pub(super) fn destinations(l: &crate::live::Live, k: &Kit) -> [El; 2] {
+    let screen = l.panels.screen;
+    [
+        rail_button(
+            &HOME_ICON,
+            "Home",
+            screen == Screen::Home,
+            None,
+            k,
+            crate::home::open,
+        )
+        .key("nav-home"),
+        rail_button(
+            &OVERVIEW_ICON,
+            "Overview",
+            screen == Screen::Overview && l.overview.tab != crate::overview::Tab::PullRequests,
+            (l.app.waiting_session_count() > 0).then_some(k.c.warning.fg),
+            k,
+            |s| {
+                crate::overview::open_from_nav(s);
+                live_mut(s).overview.tab = crate::overview::Tab::Sessions;
+            },
+        )
+        .key("nav-overview"),
+    ]
+}
+
 pub(crate) fn view(s: &Workspace, k: &Kit) -> Option<El> {
     let l = s.live.as_ref()?;
     let screen = l.panels.screen;
-    let waiting = l.app.waiting_session_count();
     let (provider, scope, status, status_ink) = provider_status(l, k);
     let glyph = crate::models::brand_glyph(provider.name()).unwrap_or(&crate::ORBIT);
     let settings_project = scope.as_ref().map(|scope| scope.project.clone());
@@ -133,31 +159,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> Option<El> {
         .px(6.5)
         .gap(6.0)
         .fill(k.c.bg_deep)
-        .child(
-            rail_button(
-                &HOME_ICON,
-                "Home",
-                screen == Screen::Home,
-                None,
-                k,
-                crate::home::open,
-            )
-            .key("nav-home"),
-        )
-        .child(
-            rail_button(
-                &OVERVIEW_ICON,
-                "Overview",
-                screen == Screen::Overview && l.overview.tab != crate::overview::Tab::PullRequests,
-                (waiting > 0).then_some(k.c.warning.fg),
-                k,
-                |s| {
-                    crate::overview::open_from_nav(s);
-                    live_mut(s).overview.tab = crate::overview::Tab::Sessions;
-                },
-            )
-            .key("nav-overview"),
-        )
+        .children(destinations(l, k))
         .child(
             rail_button(
                 &ui::PULL_REQUEST,
