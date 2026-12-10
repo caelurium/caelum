@@ -2,7 +2,6 @@ use std::{
     collections::{HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     ops::Range,
-    rc::Rc,
 };
 
 use caelum_core::application::EntryKind;
@@ -12,7 +11,7 @@ use rune_kit::{ButtonVariant, Kit, glyphs};
 use crate::ui::Button;
 use crate::{Workspace, theme, ui};
 
-mod work_fold;
+pub(crate) mod work_fold;
 use work_fold::{Row as FoldedRow, dismissible_notice};
 
 use super::{live, live_mut, open_project};
@@ -74,25 +73,21 @@ pub fn transcript_for(
     let peaceful = live.app.preferences.peaceful_mode;
     let clearance = transcript_clearance(live);
     let session = &live.app.sessions[index];
-    let entries = &session.conversation.entries;
     let (raw_visible, rows_hash) = live
         .caches
         .rows
         .borrow_mut()
         .get_or_build(index, session, peaceful);
-    let mut version = DefaultHasher::new();
-    rows_hash.hash(&mut version);
-    (clearance.round() as u32).hash(&mut version);
-    let visible = Rc::new(work_fold::fold(
-        entries,
-        &raw_visible,
-        &live.expanded,
-        session,
+    let (visible, fold_version) = live.caches.folds.borrow_mut().get_or_build(
         index,
-    ));
-    for row in visible.iter() {
-        row.len().hash(&mut version);
-    }
+        session,
+        &raw_visible,
+        rows_hash,
+        &live.expanded,
+    );
+    let mut version = DefaultHasher::new();
+    fold_version.hash(&mut version);
+    (clearance.round() as u32).hash(&mut version);
     let count = visible.len();
     let keys = visible.clone();
     let rows = visible.clone();
@@ -133,35 +128,28 @@ pub fn transcript_for(
                         return format!("{prefix}-header-{index}").into();
                     }
                     let session = &crate::live::live(s).app.sessions[index];
-                    match session
-                        .conversation
-                        .entries
-                        .get(keys.get(row - 1).map_or(usize::MAX, FoldedRow::start))
-                    {
-                        Some(entry) => {
-                            format!("{prefix}-entry-{index}-{}", session.transcript_id(entry))
-                                .into()
+                    match keys.get(row - 1) {
+                        Some(FoldedRow::FoldedWork { key, .. }) => {
+                            format!("{prefix}-fold-row-{index}-{key}").into()
+                        }
+                        Some(FoldedRow::Entry(range)) => {
+                            match session.conversation.entries.get(range.start) {
+                                Some(entry) => format!(
+                                    "{prefix}-entry-{index}-{}",
+                                    session.transcript_id(entry)
+                                )
+                                .into(),
+                                None => format!("{prefix}-tail-{index}").into(),
+                            }
                         }
                         None => format!("{prefix}-tail-{index}").into(),
                     }
                 },
                 move |s: &Workspace, row| {
-                    if let Some(FoldedRow::FoldedWork {
-                        key,
-                        steps,
-                        duration_ms,
-                        ..
-                    }) = row.checked_sub(1).and_then(|i| rows.get(i))
+                    if let Some(work @ FoldedRow::FoldedWork { .. }) =
+                        row.checked_sub(1).and_then(|i| rows.get(i))
                     {
-                        return work_fold::folded_row(
-                            index,
-                            key.clone(),
-                            *steps,
-                            *duration_ms,
-                            padding,
-                            prefix,
-                            &kit,
-                        );
+                        return work_fold::folded_row(index, work, padding, prefix, &kit);
                     }
                     timeline_row(
                         s,
