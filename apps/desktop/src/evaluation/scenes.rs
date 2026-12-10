@@ -304,6 +304,23 @@ pub(crate) const SCENES: &[Scene] = &[
         l.drafts[0].set_caret(1);
         l.drafts[0].focused = true;
     }),
+    ("composer-long-command", |s| {
+        scene(s, "composer-empty");
+        let l = crate::live::live_mut(s);
+        let scope = l.app.sessions[0].scope.clone();
+        let name = "long-command-name-without-breaks-".repeat(4);
+        l.app.provider_commands.insert(
+            scope,
+            vec![caelum_protocol::OpenCodeCommandInfo {
+                name: name.clone(),
+                description: Some("A long unbroken project command name".into()),
+            }],
+        );
+        let draft = format!("/{name}");
+        l.drafts[0].replace_text(&draft);
+        l.drafts[0].set_caret(draft.len());
+        l.drafts[0].focused = true;
+    }),
     ("composer-split", |s| {
         scene(s, "composer-multiline");
         crate::split::open_session(s, 1, crate::split::SplitOrientation::Horizontal);
