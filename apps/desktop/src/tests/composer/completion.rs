@@ -445,3 +445,122 @@ fn command_completions_scroll_complete_run_and_dismiss_over_background_output() 
     assert_eq!(live.app.sessions[0].shells.len(), 8);
     assert!(!live.app.sessions[0].stopping());
 }
+
+#[test]
+fn large_grouped_catalog_keeps_keyboard_focus_reachable_across_sections_and_at_the_end() {
+    use crate::live::live;
+    use caelum_core::templates::{Catalog, Target, Template};
+
+    let mut rt = design_runtime("composer-empty", (800., 620.));
+    let scope = live(&rt.state).app.sessions[0].scope.clone();
+    fill(&mut rt, "live-draft-0", "/");
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        l.app.templates = Catalog::Ready {
+            target: Target::Checkout(scope.project.clone()),
+            items: (0..60)
+                .map(|i| {
+                    Template::parse(format!("template-{i:02}"), "Use $ARGUMENTS".into()).unwrap()
+                })
+                .collect(),
+        };
+        l.app.provider_commands.insert(
+            scope.clone(),
+            (0..40)
+                .map(|i| caelum_protocol::OpenCodeCommandInfo {
+                    name: format!("custom-{i:02}"),
+                    description: Some("A large project command catalogue".into()),
+                })
+                .collect(),
+        );
+    });
+    advance(&mut rt, 0.2);
+
+    for _ in 0..78 {
+        key(&mut rt, Key::Down, Mods::default());
+    }
+    let active = live(&rt.state).completion.active;
+    assert_eq!(active, 78);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Custom") && e.visible[3] > 0.)
+    );
+    assert_choice_visible(&rt, active);
+
+    for _ in 0..30 {
+        key(&mut rt, Key::Down, Mods::default());
+    }
+    let active = live(&rt.state).completion.active;
+    assert_eq!(active, 108);
+    assert_choice_visible(&rt, active);
+    let mounted = rt
+        .elements()
+        .iter()
+        .filter(|e| {
+            e.key.as_deref().is_some_and(|key| {
+                key.starts_with("completion-") && key[11..].parse::<usize>().is_ok()
+            })
+        })
+        .count();
+    assert!(
+        mounted < 40,
+        "the virtual window mounts only the visible rows and overscan, got {mounted}"
+    );
+}
+
+fn assert_choice_visible(rt: &Runtime<Workspace>, active: usize) {
+    let row = element(rt, &format!("completion-{active}"));
+    let list = element(rt, "completion-list");
+    assert!(
+        row.visible[3] >= row.rect[3] - 1.0,
+        "focused choice {active} clipped: {row:?}"
+    );
+    assert!(
+        row.rect[1] >= list.rect[1] - 1.0
+            && row.rect[1] + row.rect[3] <= list.rect[1] + list.rect[3] + 1.0,
+        "focused choice {active} outside the list: {row:?}, list={list:?}"
+    );
+}
+
+#[test]
+fn long_unbroken_command_names_keep_the_hint_and_target_in_place_at_compact_width() {
+    use crate::live::live_mut;
+
+    let mut rt = design_runtime("composer-options", (800., 620.));
+    let scope = live_mut(&mut rt.state).app.sessions[0].scope.clone();
+    let name = "long-command-name".repeat(8);
+    rt.update(|s, _| {
+        live_mut(s).app.provider_commands.insert(
+            scope,
+            vec![caelum_protocol::OpenCodeCommandInfo {
+                name: name.clone(),
+                description: Some("A long unbroken command name".into()),
+            }],
+        );
+    });
+    fill(&mut rt, "live-draft-0", &format!("/{name}"));
+    advance(&mut rt, 0.2);
+
+    let menu = element(&rt, "completion-menu").rect;
+    let row = element(&rt, "completion-0").rect;
+    assert!(menu[0] >= 0.0 && menu[0] + menu[2] <= 800.0, "{menu:?}");
+    assert!(
+        row[0] >= menu[0] && row[0] + row[2] <= menu[0] + menu[2],
+        "{row:?}"
+    );
+    let hint = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref() == Some("Run") && e.visible[3] > 0.)
+        .expect("the row keeps its right-hand hint");
+    assert!(
+        hint.rect[0] + hint.rect[2] <= menu[0] + menu[2] - 6.0,
+        "hint pushed outside the popover: {hint:?}"
+    );
+    let target = element(&rt, "composer-target");
+    assert!(
+        target.visible[3] >= target.rect[3] - 1.0 && target.rect[2] >= 42.0,
+        "the compact composer keeps its target: {target:?}"
+    );
+}

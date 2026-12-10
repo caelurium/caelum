@@ -53,6 +53,32 @@ enum Row {
     Choice(usize),
 }
 
+const ROW_HEIGHT: f32 = 30.0;
+const VIEWPORT: f32 = 210.0;
+
+fn layout(items: &[Choice], force_sections: bool) -> Vec<Row> {
+    let grouped = force_sections
+        || items
+            .windows(2)
+            .any(|pair| pair[0].section != pair[1].section);
+    let mut rows = Vec::new();
+    if grouped {
+        for (index, item) in items.iter().enumerate() {
+            if index == 0 || items[index - 1].section != item.section {
+                rows.push(Row::Section(item.section));
+            }
+            rows.push(Row::Choice(index));
+        }
+    } else {
+        rows.extend((0..items.len()).map(Row::Choice));
+    }
+    rows
+}
+
+fn count_section(items: &[Choice], section: Section) -> usize {
+    items.iter().filter(|item| item.section == section).count()
+}
+
 pub(super) fn panel(s: &Workspace, k: &Kit, token: Completion) -> El {
     let items = choices(s, &token);
     let count = items.len();
@@ -147,54 +173,48 @@ pub(super) fn panel(s: &Workspace, k: &Kit, token: Completion) -> El {
         );
     }
     let kit = k.clone();
-    let mut layout = Vec::new();
-    let grouped = items
-        .windows(2)
-        .any(|pair| pair[0].section != pair[1].section);
-    let mut counts = std::collections::BTreeMap::new();
-    for item in &items {
-        *counts.entry(item.section).or_insert(0usize) += 1;
-    }
-    if grouped {
-        for (index, item) in items.iter().enumerate() {
-            if index == 0 || items[index - 1].section != item.section {
-                layout.push(Row::Section(item.section));
-            }
-            layout.push(Row::Choice(index));
-        }
-    } else {
-        layout.extend((0..count).map(Row::Choice));
-    }
+    let layout = layout(&items, token.kind == CompletionKind::Command);
+    let total = layout.len();
     let captured_owner = owner.clone();
-    let mut options = col().w_full().growth(rune::GrowthSpec::default());
-    for row in layout {
-        options = options.child(match row {
-            Row::Section(section) => section_row(section, counts[&section], &kit)
-                .key(format!("completion-section-{}", section.key())),
-            Row::Choice(index) => {
-                let choice = items[index].clone();
-                let t = token.clone();
-                let captured = captured_owner.clone();
-                completion_row(&choice, index == selected, &kit)
-                    .disabled(busy)
-                    .on_press_tx(move |s: &mut Workspace, tx| {
-                        if EditorOwner::current(live(s)).as_ref() == Some(&captured) {
-                            choose(s, choice.clone(), t.clone(), false, tx)
-                        }
-                    })
-                    .w_full()
-                    .h(30.0)
-                    .key(format!("completion-{index}"))
-            }
-        });
-    }
+    let layout = std::rc::Rc::new(layout);
+    let keys = layout.clone();
+    let rows = layout.clone();
+    let options = col()
+        .w_full()
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(
+            total,
+            ROW_HEIGHT,
+            move |_: &Workspace, i| match keys[i] {
+                Row::Section(section) => format!("completion-section-{}", section.key()).into(),
+                Row::Choice(index) => format!("completion-{index}").into(),
+            },
+            move |_: &Workspace, i| match rows[i] {
+                Row::Section(section) => section_row(section, count_section(&items, section), &kit),
+                Row::Choice(index) => {
+                    let choice = items[index].clone();
+                    let t = token.clone();
+                    let captured = captured_owner.clone();
+                    completion_row(&choice, index == selected, &kit)
+                        .disabled(busy)
+                        .on_press_tx(move |s: &mut Workspace, tx| {
+                            if EditorOwner::current(live(s)).as_ref() == Some(&captured) {
+                                choose(s, choice.clone(), t.clone(), false, tx)
+                            }
+                        })
+                        .w_full()
+                        .h(ROW_HEIGHT)
+                }
+            },
+        );
     content
         .child(
             col()
                 .w_full()
                 .shrink()
                 .min_h(0.0)
-                .max_h(210.0)
+                .max_h(VIEWPORT)
+                .key("completion-list")
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
@@ -290,11 +310,18 @@ fn completion_row(item: &Choice, selected: bool, k: &Kit) -> El {
             .min_w(0.0)
             .gap(10.0)
             .center_y()
-            .child(text(&item.title).font(k.ty.mono).color(if selected {
-                k.c.text_accent
-            } else {
-                k.c.text_base
-            }))
+            .child(
+                text(&item.title)
+                    .font(k.ty.mono)
+                    .color(if selected {
+                        k.c.text_accent
+                    } else {
+                        k.c.text_base
+                    })
+                    .min_w(0.0)
+                    .truncate()
+                    .shrink(),
+            )
             .children(
                 (!item.detail.is_empty())
                     .then(|| ui::caption(&item.detail, k).truncate().grow(1.0).min_w(0.0)),
@@ -304,11 +331,18 @@ fn completion_row(item: &Choice, selected: bool, k: &Kit) -> El {
             .min_w(0.0)
             .gap(8.0)
             .center_y()
-            .child(text(&item.title).font(k.ty.mono).color(if selected {
-                k.c.text_accent
-            } else {
-                k.c.text_muted
-            }))
+            .child(
+                text(&item.title)
+                    .font(k.ty.mono)
+                    .color(if selected {
+                        k.c.text_accent
+                    } else {
+                        k.c.text_muted
+                    })
+                    .min_w(0.0)
+                    .truncate()
+                    .shrink(),
+            )
             .child(
                 text(&item.detail)
                     .font(k.ty.ui_medium)
@@ -351,6 +385,8 @@ fn completion_row(item: &Choice, selected: bool, k: &Kit) -> El {
                     } else {
                         k.c.text_faint
                     })
+                    .max_w(120.0)
+                    .truncate()
                     .shrink()
                     .a11y_hidden()
             })),
