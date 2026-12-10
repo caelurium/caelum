@@ -219,12 +219,6 @@ class NotReady(ValueError):
     """The capture succeeded but the expected content was not visible."""
 
 
-def expectation(command):
-    if "--scene" not in command:
-        return None
-    return EXPECTATIONS.get(command[command.index("--scene") + 1])
-
-
 def capture_plan(binary, output, only=()):
     labels = (*scenes, *interactions)
     unknown = sorted(set(only) - set(labels))
@@ -249,11 +243,12 @@ def capture_plan(binary, output, only=()):
                     "--tree", str(output / f"{name}.json"),
                     *(["--script", str(script)] if events else []),
                 ]
-                if expectation(command):
-                    # Diagram rasters finish on the worker, so these need wall time.
+                expect = EXPECTATIONS.get(label, EXPECTATIONS.get(scene))
+                if expect:
+                    # Wait for the interaction or asynchronous content to settle.
                     command[command.index("--at") + 1] = READINESS_AT[0]
                     command += ["--realtime", "--settle"]
-                plan.append((name, command, events))
+                plan.append((name, command, events, expect))
     return plan
 
 
@@ -342,11 +337,10 @@ def check_turn_summary(tree, events):
 
 
 def capture_one(item, output, timeout):
-    name, command, events = item
+    name, command, events, expect = item
     started = time.perf_counter()
     logs = []
     error = None
-    expect = expectation(command)
     schedule = READINESS_AT if expect and expect.roles else (None,)
     try:
         for suffix in (".log", "-input.json"):
