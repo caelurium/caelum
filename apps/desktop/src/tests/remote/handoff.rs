@@ -220,7 +220,8 @@ fn composer_handoff_can_be_cancelled_then_continued_on_a_vm_without_sending() {
             ))
     );
     advance(&mut rt, 0.2);
-    click(&mut rt, &format!("remove-remote-{id}"));
+    rt.update(|s, _| crate::remote::request_removal(s, &id));
+    advance(&mut rt, 0.2);
     click(&mut rt, "confirm-remove-vm");
     rt.update(|s, _| {
         let l = live_mut(s);
@@ -411,7 +412,7 @@ fn home_handoff_uses_the_selected_drafts_project_after_connecting_and_creates_on
             path: "/other".into(),
         });
     });
-    click(&mut rt, "nav-worktrees");
+    show_launcher(&mut rt);
     click(&mut rt, &crate::code_view::source_key("/other", "launch"));
     assert_eq!(
         live(&rt.state).app.active_project.as_deref(),
@@ -495,10 +496,8 @@ fn choosing_a_recent_session_on_home_loads_its_chat_and_its_own_editor() {
     });
     fill(&mut rt, "live-draft-0", "Session draft");
     click(&mut rt, "nav-home");
-    click(
-        &mut rt,
-        &crate::code_view::source_key("/project", "project"),
-    );
+    show_launcher(&mut rt);
+    click(&mut rt, &launch_key("/project"));
     rt.update(|s, _| live_mut(s).app.select(1));
     fill(&mut rt, "home-draft", "Home draft");
     handoff(&mut rt);

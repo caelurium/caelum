@@ -12,7 +12,7 @@ use super::Action;
 pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
     live_mut(s).panels.set_overlay(None);
     match action {
-        Action::NewSession => live_mut(s).new_session(),
+        Action::NewSession => s.new_session(),
         Action::NewGeneralSession => crate::live::new_general_session(s),
         Action::AttachToProject => {
             if let Some(i) = live(s).app.selected {

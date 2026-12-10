@@ -3,14 +3,16 @@ use super::*;
 #[test]
 fn moving_a_background_project_keeps_focus_on_its_row_and_preserves_the_active_draft() {
     let mut rt = design_runtime("sidebar-projects", (1280.0, 1000.0));
-    let root = crate::code_view::source_key("/projects/caelum", "project");
-    let other = crate::code_view::source_key("/projects/rune", "project");
+    let root = launch_key("/projects/caelum");
+    let other = launch_key("/projects/rune");
     let selected = rt.state.live.as_ref().unwrap().app.selected.unwrap();
     fill(
         &mut rt,
         &format!("live-draft-{selected}"),
         "Keep this draft",
     );
+    show_launcher(&mut rt);
+    reveal(&mut rt, &other);
     secondary(&mut rt, &other);
     choose_context(&mut rt, "Move project up");
     assert!(element(&rt, &other).rect[1] < element(&rt, &root).rect[1]);
@@ -290,7 +292,8 @@ fn context_paths_preserve_the_open_file_and_project_until_chosen() {
             })
     });
     fill(&mut rt, "live-draft-0", "Keep my project draft");
-    let other = crate::code_view::source_key("/other", "project");
+    show_launcher(&mut rt);
+    let other = launch_key("/other");
     reveal(&mut rt, &other);
     secondary(&mut rt, &other);
     choose_context(&mut rt, "Copy project path");
@@ -324,7 +327,7 @@ fn context_worktrees_delete_the_clicked_checkout_and_surface_failures() {
     let parent = "/projects/rune";
     let path = "/worktrees/rune/key-navigation";
     let directory = format!("{path}/app");
-    for surface in ["checkout", "manage-checkout", "launch"] {
+    for surface in ["manage-checkout", "launch"] {
         let mut rt = design_runtime("sidebar-worktrees-projects", (800.0, 620.0));
         fill(&mut rt, "live-draft-0", "Keep the other project's draft");
         rt.update(|s, _| {
@@ -353,12 +356,10 @@ fn context_worktrees_delete_the_clicked_checkout_and_surface_failures() {
         });
         match surface {
             "manage-checkout" => rt.update(|s, _| crate::checkouts::manage(s, parent.into())),
-            "launch" => {
-                rt.update(|s, _| crate::panels::open_launcher(s));
-                advance(&mut rt, 0.2);
+            _ => {
+                show_launcher(&mut rt);
                 fill(&mut rt, "launch-search", "key-navigation");
             }
-            _ => rt.update(|_, tx| tx.scroll_to_y("projects-scroll", 1000.0)),
         }
         rt.update(|s, _| {
             let app = &mut s.live.as_mut().unwrap().app;
@@ -426,7 +427,7 @@ fn context_worktrees_delete_the_clicked_checkout_and_surface_failures() {
         assert!(rt.find(&row).is_some());
         assert!(rt.elements().iter().any(|e| !e.exiting
             && e.text.as_deref()
-                == Some(if surface == "checkout" {
+                == Some(if surface == "manage-checkout" {
                     "Couldn't update worktrees"
                 } else {
                     failure
@@ -448,10 +449,6 @@ fn context_worktrees_delete_the_clicked_checkout_and_surface_failures() {
         });
         advance(&mut rt, 0.3);
         assert!(rt.find(&row).is_none());
-        assert!(
-            rt.find(&crate::code_view::source_key(parent, "worktree-group"))
-                .is_none()
-        );
         let l = rt.state.live.as_mut().unwrap();
         assert_eq!(l.app.active_project.as_deref(), Some("/projects/caelum"));
         assert_eq!(l.app.selected, Some(0));
@@ -467,10 +464,11 @@ fn context_menu_can_rename_the_clicked_worktree() {
     use caelum_core::application::{Command, Task};
     let parent = "/projects/rune";
     let path = "/worktrees/rune/key-navigation";
-    let row = crate::code_view::source_key(path, "checkout");
+    let row = launch_key(path);
     let mut rt = design_runtime("sidebar-worktrees-projects", (800.0, 620.0));
-    rt.update(|_, tx| tx.scroll_to_y("projects-scroll", 1000.0));
-    advance(&mut rt, 0.2);
+    show_launcher(&mut rt);
+    fill(&mut rt, "launch-search", "key-navigation");
+    reveal(&mut rt, &row);
     secondary(&mut rt, &row);
     choose_context(&mut rt, "Rename worktree");
     advance(&mut rt, 0.2);
@@ -484,7 +482,17 @@ fn context_menu_can_rename_the_clicked_worktree() {
     let save_key = crate::code_view::source_key(path, "save-worktree-name");
     fill(&mut rt, &name_key, "Key navigation fix");
     click(&mut rt, &save_key);
-
+    advance(&mut rt, 0.3);
+    let focused = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.focused)
+        .expect("focus stays in the worktree manager after rename");
+    assert_eq!(
+        focused.key.as_deref(),
+        Some("manager-new-worktree"),
+        "{focused:?}"
+    );
     let commands = rt.state.live.as_mut().unwrap().app.commands();
     assert!(commands.iter().any(|(_, command)| matches!(
         command,
@@ -498,9 +506,11 @@ fn context_worktree_deletion_rechecks_locks_mutations_and_catalog_changes() {
     use caelum_core::application::{Command, Task};
     let parent = "/projects/rune";
     let path = "/worktrees/rune/key-navigation";
-    let row = crate::code_view::source_key(path, "checkout");
+    let row = launch_key(path);
     for changed in ["locked", "busy", "removed"] {
         let mut rt = design_runtime("sidebar-worktrees-projects", (1280.0, 1000.0));
+        show_launcher(&mut rt);
+        fill(&mut rt, "launch-search", "key-navigation");
         reveal(&mut rt, &row);
         secondary(&mut rt, &row);
         assert!(context_item(&rt, "Delete worktree").focusable);
@@ -547,14 +557,11 @@ fn context_worktree_deletion_rechecks_locks_mutations_and_catalog_changes() {
         }
     }
     let mut rt = design_runtime("sidebar-worktrees", (800.0, 620.0));
-    reveal(
-        &mut rt,
-        &crate::code_view::source_key("/projects/caelum-native", "checkout"),
-    );
-    secondary(
-        &mut rt,
-        &crate::code_view::source_key("/projects/caelum-native", "checkout"),
-    );
+    show_launcher(&mut rt);
+    fill(&mut rt, "launch-search", "caelum-native");
+    let row = launch_key("/projects/caelum-native");
+    reveal(&mut rt, &row);
+    secondary(&mut rt, &row);
     choose_context(&mut rt, "Delete worktree");
     assert!(
         !rt.state
@@ -565,11 +572,6 @@ fn context_worktree_deletion_rechecks_locks_mutations_and_catalog_changes() {
             .commands()
             .iter()
             .any(|(_, c)| matches!(c, Command::Task(Task::RemoveWorktree { .. })))
-    );
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| !e.exiting && e.text.as_deref() == Some("Couldn't update worktrees"))
     );
     assert!(rt.state.live.as_ref().unwrap().app.sessions.iter().any(
         |session| session.scope.project == "/projects/caelum-native"

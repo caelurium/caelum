@@ -702,16 +702,6 @@ pub fn show(s: &mut Workspace, screen: Screen) {
     }
 }
 
-pub fn navigation(_: &Workspace, k: &Kit) -> El {
-    quiet_button(
-        &ui::BRANCH,
-        "New session in a project, worktree or VM · ⇧⌘N",
-    )
-    .on_press(open_launcher)
-    .build(k)
-    .key("nav-worktrees")
-}
-
 pub(crate) fn find_files(s: &mut Workspace, content: bool) {
     show(s, Screen::Files);
     let panels = &mut live_mut(s).panels;

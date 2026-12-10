@@ -90,10 +90,25 @@ pub(crate) fn project_ready(l: &Live, project: &str) -> bool {
 }
 
 pub(crate) fn open(l: &mut Live, id: &str, intent: SessionIntent) -> bool {
+    open_for(l, id, intent, None)
+}
+
+/// Open a native VM editor with the provider the displayed conversation actually uses. The
+/// runner lane stays OpenCode; other lanes fall back to their available provider in core.
+pub(crate) fn open_for(
+    l: &mut Live,
+    id: &str,
+    intent: SessionIntent,
+    provider: Option<Provider>,
+) -> bool {
     let (checkout, opened) = if let Some(machine) = id.strip_suffix("/opencode") {
         (machine, l.app.open_runner_lead(machine, intent))
     } else {
-        (id, l.app.open_vm_session(id, intent))
+        (
+            id,
+            l.app
+                .open_vm_session_for(id, provider.unwrap_or(Provider::Codex), intent),
+        )
     };
     if opened.is_none() {
         return false;

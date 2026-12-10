@@ -41,6 +41,23 @@ impl Workspace {
             })
     }
 
+    /// A merged pull request recorded for this session's exact worktree HEAD.
+    /// Unlike branch discovery this never borrows a merged PR from a reused
+    /// branch, and the open PR list remains open-only.
+    pub fn session_merged_pull_request_number(&self, session: &Session) -> Option<u64> {
+        let project = &session.scope.project;
+        self.worktree_lifecycle(project)?
+            .worktrees
+            .iter()
+            .find(|worktree| {
+                worktree.path == *project
+                    && worktree
+                        .flags
+                        .contains(&caelum_protocol::WorktreeLifecycleFlag::Merged)
+            })
+            .and_then(|worktree| worktree.pr_number)
+    }
+
     /// Requested changes on the checkout's current branch, never a branch that
     /// happens to be recorded on another session in the same project.
     pub fn checkout_requested_changes(&self, project: &str) -> Option<&GitHubPullRequest> {
