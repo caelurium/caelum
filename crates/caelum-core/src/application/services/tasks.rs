@@ -98,6 +98,8 @@ pub enum Task {
         expected_worktree: Option<String>,
         /// `None` restores the whole checkpoint diff; `Some` keeps other edits.
         paths: Option<Vec<String>>,
+        /// Turn-recorded patches. When present, Undo verifies every after-image first.
+        edits: Option<Vec<crate::checkpoints::TurnEdit>>,
     },
     Worktrees {
         project: String,

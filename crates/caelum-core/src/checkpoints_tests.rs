@@ -173,7 +173,33 @@ fn turn_checkpoint_matches_only_an_exact_unique_prompt_excerpt() {
         for_turn(&identified, "Try again", Some("turn-2")).map(|cp| cp.id.as_str()),
         Some("two")
     );
-    assert_eq!(for_turn(&identified, "Try again", Some("missing")), None);
+    // A unique checkpoint that names another turn cannot be claimed by excerpt.
+    assert_eq!(for_turn(&identified, "Try again", Some("turn-9")), None);
+    // Without an entry turn ID, only legacy snapshots may fall back to excerpts.
+    assert_eq!(for_turn(&identified, "Try again", None), None);
+
+    // The same authoritative ID on two snapshots is ambiguous, never first-wins.
+    let mut duplicated = identified.clone();
+    duplicated[0].turn_id = Some("turn-2".into());
+    assert_eq!(for_turn(&duplicated, "Try again", Some("turn-2")), None);
+
+    // A single explicit checkpoint with a different ID cannot be claimed by excerpt.
+    let mut explicit = checkpoint("explicit", "Only prompt");
+    explicit.turn_id = Some("turn-2".into());
+    assert_eq!(for_turn(&[explicit], "Only prompt", Some("turn-9")), None);
+    assert!(for_turn(
+        &[checkpoint("explicit", "Only prompt")],
+        "Only prompt",
+        None
+    )
+    .is_some());
+
+    // Legacy snapshots still resolve when no explicit label contradicts them.
+    let legacy = vec![checkpoint("legacy", "Try again")];
+    assert_eq!(
+        for_turn(&legacy, "Try again", Some("turn-9")).map(|cp| cp.id.as_str()),
+        Some("legacy")
+    );
 }
 
 #[test]
@@ -212,4 +238,204 @@ fn workspace_records_and_snapshots_turn_checkpoints() {
     assert_eq!(app.sessions[idx].checkpoints, vec![cp.clone()]);
     let snap = app.snapshot();
     assert_eq!(snap.sessions[0].checkpoints, vec![cp]);
+}
+
+fn turn_patch(path: &str, old: &str, new: &str) -> TurnEdit {
+    TurnEdit {
+        path: path.into(),
+        patch: format!(
+            "--- a/{path}\n+++ b/{path}\n@@ -1,3 +1,3 @@\n line1\n-{old}\n+{new}\n line3\n"
+        ),
+    }
+}
+
+#[test]
+fn turn_undo_restores_recorded_edits_without_touching_unrelated_files() {
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    fs::write(dir.path().join("README.md"), "line1\nold\nline3\n").unwrap();
+    fs::write(dir.path().join("notes.txt"), "keep\n").unwrap();
+    Command::new("git")
+        .current_dir(dir.path())
+        .args(["add", "."])
+        .status()
+        .unwrap();
+    Command::new("git")
+        .current_dir(dir.path())
+        .args(["commit", "-m", "fixture"])
+        .status()
+        .unwrap();
+    let cp = capture(root, "Change the middle line")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(dir.path().join("README.md"), "line1\nnew\nline3\n").unwrap();
+    fs::write(dir.path().join("notes.txt"), "unrelated later edit\n").unwrap();
+    let reviewed = diff_since(root, &cp.tree_oid).unwrap();
+    let restored = restore_turn(
+        root,
+        &cp.tree_oid,
+        Some(&reviewed.working_tree),
+        &[turn_patch("README.md", "old", "new")],
+    )
+    .unwrap();
+    assert_eq!(restored, vec!["README.md".to_owned()]);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("README.md")).unwrap(),
+        "line1\nold\nline3\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("notes.txt")).unwrap(),
+        "unrelated later edit\n"
+    );
+    prune_ref(root, &cp.ref_name);
+}
+
+#[test]
+fn turn_undo_refuses_same_file_later_edits_and_leaves_the_checkout_alone() {
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    fs::write(dir.path().join("README.md"), "line1\nold\nline3\n").unwrap();
+    let cp = capture(root, "Change the middle line")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(
+        dir.path().join("README.md"),
+        "line1\nnew\nline3\nlater manual line\n",
+    )
+    .unwrap();
+    let reviewed = diff_since(root, &cp.tree_oid).unwrap();
+    let error = restore_turn(
+        root,
+        &cp.tree_oid,
+        Some(&reviewed.working_tree),
+        &[turn_patch("README.md", "old", "new")],
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("README.md changed outside this turn"),
+        "{error}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("README.md")).unwrap(),
+        "line1\nnew\nline3\nlater manual line\n"
+    );
+    prune_ref(root, &cp.ref_name);
+}
+
+#[test]
+fn turn_undo_refuses_a_checkout_that_changed_after_review() {
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    fs::write(dir.path().join("README.md"), "line1\nold\nline3\n").unwrap();
+    let cp = capture(root, "Change the middle line")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(dir.path().join("README.md"), "line1\nnew\nline3\n").unwrap();
+    let reviewed = diff_since(root, &cp.tree_oid).unwrap();
+    fs::write(dir.path().join("notes.txt"), "changed while reviewing\n").unwrap();
+    let error = restore_turn(
+        root,
+        &cp.tree_oid,
+        Some(&reviewed.working_tree),
+        &[turn_patch("README.md", "old", "new")],
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("changed after the diff was computed"),
+        "{error}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("README.md")).unwrap(),
+        "line1\nnew\nline3\n"
+    );
+    prune_ref(root, &cp.ref_name);
+}
+
+#[test]
+fn turn_undo_verifies_codex_begin_patch_records() {
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    fs::write(dir.path().join("README.md"), "line1\nold\nline3\n").unwrap();
+    Command::new("git")
+        .current_dir(dir.path())
+        .args(["add", "README.md"])
+        .status()
+        .unwrap();
+    Command::new("git")
+        .current_dir(dir.path())
+        .args(["commit", "-m", "fixture"])
+        .status()
+        .unwrap();
+    let cp = capture(root, "Update the middle line")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(dir.path().join("README.md"), "line1\nnew\nline3\n").unwrap();
+    let reviewed = diff_since(root, &cp.tree_oid).unwrap();
+    let edit = TurnEdit {
+        path: "README.md".into(),
+        patch: "*** Begin Patch\n*** Update File: README.md\n@@\n line1\n-old\n+new\n line3\n*** End Patch".into(),
+    };
+    restore_turn(root, &cp.tree_oid, Some(&reviewed.working_tree), &[edit]).unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.path().join("README.md")).unwrap(),
+        "line1\nold\nline3\n"
+    );
+    prune_ref(root, &cp.ref_name);
+}
+
+#[test]
+fn turn_undo_refuses_binary_records() {
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    let cp = capture(root, "Binary")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(
+        dir.path().join("README.md"),
+        "changed
+",
+    )
+    .unwrap();
+    let reviewed = diff_since(root, &cp.tree_oid).unwrap();
+    let error = restore_turn(
+        root,
+        &cp.tree_oid,
+        Some(&reviewed.working_tree),
+        &[TurnEdit {
+            path: "README.md".into(),
+            patch: "GIT binary patch\nliteral 3\n".into(),
+        }],
+    )
+    .unwrap_err();
+    assert!(error.contains("binary or renamed"), "{error}");
+    prune_ref(root, &cp.ref_name);
+}
+
+#[test]
+fn turn_undo_handles_added_and_deleted_files() {
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    let cp = capture(root, "Add a file and remove the readme")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(dir.path().join("added.txt"), "new\n").unwrap();
+    fs::remove_file(dir.path().join("README.md")).unwrap();
+    let reviewed = diff_since(root, &cp.tree_oid).unwrap();
+    let edits = [
+        TurnEdit {
+            path: "added.txt".into(),
+            patch: "*** Begin Patch\n*** Add File: added.txt\n+new\n*** End Patch".into(),
+        },
+        TurnEdit {
+            path: "README.md".into(),
+            patch: "*** Begin Patch\n*** Delete File: README.md\n*** End Patch".into(),
+        },
+    ];
+    restore_turn(root, &cp.tree_oid, Some(&reviewed.working_tree), &edits).unwrap();
+    assert!(!dir.path().join("added.txt").exists());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("README.md")).unwrap(),
+        "initial\n"
+    );
+    prune_ref(root, &cp.ref_name);
 }
