@@ -121,8 +121,17 @@ fn native_lane(l: &Live, id: &str) -> String {
 }
 
 pub(super) fn session(s: &mut Workspace, id: &str, intent: SessionIntent) {
+    session_for(s, id, intent, None);
+}
+
+pub(super) fn session_for(
+    s: &mut Workspace,
+    id: &str,
+    intent: SessionIntent,
+    provider: Option<caelum_core::application::Provider>,
+) {
     let lane = native_lane(live(s), id);
-    if super::native::open(live_mut(s), &lane, intent) {
+    if super::native::open_for(live_mut(s), &lane, intent, provider) {
         return;
     }
     if live(s).app.remote.saved.selected.as_deref() != Some(id) {

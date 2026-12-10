@@ -103,6 +103,17 @@ fn first_send_keeps_its_vm_and_options_when_the_user_switches_back_to_a_boat_cha
     rt.update(|s, _| crate::remote::scene(s, "remote-machine"));
     advance(&mut rt, 0.2);
     key(&mut rt, Key::Escape, Mods::default());
+    rt.update(|s, _| {
+        live_mut(s)
+            .app
+            .remote
+            .saved
+            .checkouts
+            .get_mut("checkout-example")
+            .unwrap()
+            .thread
+            .provider = caelum_core::remote::VmProvider::Codex;
+    });
     click(&mut rt, "new-session");
     let i = live(&rt.state).app.selected.unwrap();
     rt.update(|s, _| live_mut(s).app.set_effort(i, Some("high".into())));

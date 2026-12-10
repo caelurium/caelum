@@ -387,12 +387,12 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
             .action(
                 row()
                     .gap(1.0)
-                    .child(
+                    .children((l.panels.screen != crate::panels::Screen::Home).then(|| {
                         quiet_button(&PLUS, "New session · ⌘N")
                             .on_press(|s: &mut Workspace| s.new_session())
                             .build(k)
-                            .key("new-session"),
-                    )
+                            .key("new-session")
+                    }))
                     .child(
                         quiet_button(
                             &ui::ARCHIVE,

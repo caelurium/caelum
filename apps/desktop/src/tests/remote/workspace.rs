@@ -27,6 +27,17 @@ fn sessions_sidebar_shows_and_selects_a_new_vm_draft_before_send() {
             .unwrap()
     };
     key(&mut rt, Key::Escape, Mods::default());
+    rt.update(|s, _| {
+        live_mut(s)
+            .app
+            .remote
+            .saved
+            .checkouts
+            .get_mut(id)
+            .unwrap()
+            .thread
+            .provider = caelum_core::remote::VmProvider::Codex;
+    });
     let before = count(&rt);
     assert!(element(&rt, &original).item_selected);
     fill(
