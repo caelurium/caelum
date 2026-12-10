@@ -184,6 +184,15 @@ fn transcript_diagram_can_show_source_copy_either_form_and_zoom() {
         1,
         "appending prose must not hide a settled diagram"
     );
+    // Streaming follows the newest text. Bring the diagram toolbar back into
+    // view before using it, including when the thread tabs take another row.
+    let toolbar_action = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.label.as_deref() == Some("Expand diagram"))
+        .and_then(|e| e.key)
+        .expect("mounted diagram toolbar");
+    reveal(&mut rt, &toolbar_action);
     press(&mut rt, "Copy diagram source");
     assert_eq!(
         clipboard.text().as_deref().map(String::as_str),
