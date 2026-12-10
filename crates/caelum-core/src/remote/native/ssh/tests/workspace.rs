@@ -10,7 +10,9 @@ use caelum_protocol::ApprovalPrompt;
 use std::{
     collections::VecDeque,
     fs,
-    path::PathBuf,
+    io::Write,
+    path::{Path, PathBuf},
+    process::Stdio,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -161,6 +163,106 @@ fn attach() -> (Desktop, PathBuf) {
     desktop.client.reconnect();
     desktop.connected();
     (desktop, project)
+}
+
+#[test]
+#[ignore = "run scripts/dev/smoke_native_workspace.py with the loopback SSH fixture"]
+fn native_terminal_over_openssh() {
+    let (desktop, project) = attach();
+    let launch = desktop.client.terminal().unwrap();
+    let socket = launch
+        .args()
+        .windows(2)
+        .find(|pair| pair[0] == "-S")
+        .unwrap()[1]
+        .clone();
+    let mut child = launch
+        .command()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"pwd\n").unwrap();
+    stdin
+        .write_all(b"printf 'CAELUM_SECOND_COMMAND_OK\\n'\n")
+        .unwrap();
+    stdin
+        .write_all(b"if test -t 0; then echo CAELUM_PTY_YES; else echo CAELUM_PTY_NO; fi\n")
+        .unwrap();
+    stdin.write_all(b"exit\n").unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "terminal failed: {stderr}");
+    let root = project.to_string_lossy();
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.trim_end_matches('\r') == root.as_ref()),
+        "terminal did not start in the checkout: {stdout}"
+    );
+    assert!(
+        stdout.contains("CAELUM_SECOND_COMMAND_OK"),
+        "terminal did not read the second command: {stdout}"
+    );
+    // The asyncssh smoke fixture pipes the child. A real OpenSSH sshd run with
+    // CAELUM_NATIVE_SSH_REQUIRE_PTY=1 proves the -tt request reached a PTY too.
+    if std::env::var_os("CAELUM_NATIVE_SSH_REQUIRE_PTY").is_some() {
+        assert!(
+            stdout.contains("CAELUM_PTY_YES"),
+            "terminal did not receive a PTY: {stdout}"
+        );
+    }
+    println!("terminal checkout output: {}", stdout.trim());
+    assert!(
+        Path::new(&socket).exists(),
+        "master socket closed too early"
+    );
+
+    drop(desktop);
+    for _ in 0..40 {
+        if !Path::new(&socket).exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        !Path::new(&socket).exists(),
+        "master socket survived its owner"
+    );
+
+    let mut stale = launch
+        .command()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    stale
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"printf 'CAELUM_LOCAL_FALLBACK\\n'\n")
+        .unwrap();
+    let output = stale.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "stale launch fell back to a live connection: {stdout}{stderr}"
+    );
+    assert!(
+        !stdout.contains("CAELUM_LOCAL_FALLBACK"),
+        "stale launch started a local fallback shell: {stdout}"
+    );
+    println!(
+        "stale launch exit {:?}: {}",
+        output.status.code(),
+        stderr.lines().next().unwrap_or_default()
+    );
 }
 
 #[test]
