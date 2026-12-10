@@ -69,7 +69,7 @@ impl Live {
             self.split.effective_active(self.window_width.get()) == ActivePane::Secondary;
         self.reveal_new_session();
         let index = match project {
-            Some(project) if let Some(id) = caelum_core::remote::native::lane(&project) => {
+            Some(ref project) if let Some(id) = caelum_core::remote::native::lane(project) => {
                 if !crate::remote::native::open_for(
                     self,
                     id,
