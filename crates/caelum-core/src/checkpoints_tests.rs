@@ -67,7 +67,7 @@ fn captures_diffs_and_restores_modified_deleted_and_untracked_files_without_touc
     assert!(diff.diff.contains("edited-by-agent"));
     assert!(!diff.truncated);
     fs::write(dir.path().join("draft.txt"), "newer local edit\n").unwrap();
-    assert!(restore_reviewed(root, &cp.tree_oid, Some(&diff.working_tree)).is_err());
+    assert!(restore_reviewed(root, &cp.tree_oid, Some(&diff.working_tree), None).is_err());
     assert!(dir.path().join("new_dir_file.txt").is_file());
     assert_eq!(
         fs::read_to_string(dir.path().join("draft.txt")).unwrap(),
@@ -76,7 +76,7 @@ fn captures_diffs_and_restores_modified_deleted_and_untracked_files_without_touc
 
     // Restore to the checkpoint.
     let updated = diff_since(root, &cp.tree_oid).unwrap();
-    let restored = restore_reviewed(root, &cp.tree_oid, Some(&updated.working_tree)).unwrap();
+    let restored = restore_reviewed(root, &cp.tree_oid, Some(&updated.working_tree), None).unwrap();
     assert_eq!(restored.len(), 3);
     assert_eq!(
         fs::read_to_string(dir.path().join("README.md")).unwrap(),
@@ -103,6 +103,77 @@ fn captures_diffs_and_restores_modified_deleted_and_untracked_files_without_touc
     assert!(diff_since(root, &cp.tree_oid).unwrap().paths.is_empty());
 
     prune_ref(root, &cp.ref_name);
+}
+
+#[test]
+fn path_scoped_restore_keeps_unrelated_working_tree_changes() {
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    let cp = capture(root, "Update the parser")
+        .unwrap()
+        .expect("checkpoint captured");
+    fs::write(dir.path().join("README.md"), "agent edit\n").unwrap();
+    fs::write(dir.path().join("other.txt"), "unrelated edit\n").unwrap();
+    let diff = diff_since(root, &cp.tree_oid).unwrap();
+    assert_eq!(
+        diff.paths,
+        vec!["README.md".to_owned(), "other.txt".to_owned()]
+    );
+
+    let restored = restore_reviewed(
+        root,
+        &cp.tree_oid,
+        Some(&diff.working_tree),
+        Some(&["README.md".to_owned()]),
+    )
+    .unwrap();
+    assert_eq!(restored, vec!["README.md".to_owned()]);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("README.md")).unwrap(),
+        "initial\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("other.txt")).unwrap(),
+        "unrelated edit\n"
+    );
+    prune_ref(root, &cp.ref_name);
+}
+
+#[test]
+fn turn_checkpoint_matches_only_an_exact_unique_prompt_excerpt() {
+    use crate::checkpoints::{for_turn, TurnCheckpoint};
+    let checkpoint = |id: &str, prompt: &str| TurnCheckpoint {
+        id: id.into(),
+        tree_oid: "0123456789abcdef0123456789abcdef01234567".into(),
+        ref_name: String::new(),
+        prompt_excerpt: excerpt(prompt),
+        created_at: 1,
+        turn_id: None,
+    };
+    let checkpoints = vec![
+        checkpoint("one", "Build the parser"),
+        checkpoint("two", "Keep the draft"),
+    ];
+    assert_eq!(
+        for_turn(&checkpoints, "Build the parser\nwith details", None).map(|cp| cp.id.as_str()),
+        Some("one")
+    );
+    assert_eq!(for_turn(&checkpoints, "Unknown prompt", None), None);
+    assert_eq!(for_turn(&checkpoints, "   \n", None), None);
+
+    let repeated = vec![
+        checkpoint("one", "Try again"),
+        checkpoint("two", "Try again"),
+    ];
+    assert_eq!(for_turn(&repeated, "Try again", None), None);
+
+    let mut identified = repeated.clone();
+    identified[1].turn_id = Some("turn-2".into());
+    assert_eq!(
+        for_turn(&identified, "Try again", Some("turn-2")).map(|cp| cp.id.as_str()),
+        Some("two")
+    );
+    assert_eq!(for_turn(&identified, "Try again", Some("missing")), None);
 }
 
 #[test]

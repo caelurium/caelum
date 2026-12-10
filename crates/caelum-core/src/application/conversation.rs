@@ -47,6 +47,7 @@ pub struct Conversation {
     usage_at: u64,
     step: Option<opencode::Step>,
     turn: Option<turn::Turn>,
+    codex_turn: Option<String>,
     output_history: timing::History,
     pub failure: failure::State,
     generation: u64,
@@ -149,6 +150,7 @@ impl Conversation {
                             )
                             .map(|mut entry| {
                                 entry.started_at = entry.started_at.or(turn_started);
+                                turn::tag_turn(&mut entry, turn["id"].as_str());
                                 if entry.kind() == EntryKind::Assistant {
                                     if let Some(agent) = agent_name(&item["agent"])
                                         .or_else(|| agent_name(&item["metadata"]["agent"]))
@@ -296,6 +298,7 @@ impl Conversation {
         self.finish_turn(ended_at);
         self.tasks.settle(ended_at);
         self.step = None;
+        self.codex_turn = None;
         self.set_working(false);
         for entry in &mut self.entries {
             entry.settle();
@@ -345,6 +348,7 @@ impl Conversation {
             }
             "item/started" | "item/completed" => {
                 if let Some(mut entry) = codex_item(&data["item"], method == "item/completed") {
+                    turn::tag_turn(&mut entry, self.codex_turn.as_deref());
                     let at = data["_created"]
                         .as_u64()
                         .unwrap_or_else(super::presentation::now);
@@ -465,6 +469,7 @@ impl Conversation {
                 }
             }
             "turn/started" => {
+                self.codex_turn = data["turn"]["id"].as_str().map(str::to_owned);
                 self.provider_started(data);
                 self.set_working(true);
             }

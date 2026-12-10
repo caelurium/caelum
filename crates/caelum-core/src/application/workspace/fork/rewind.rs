@@ -74,6 +74,7 @@ impl Workspace {
                         project: p.source.scope.project.clone(),
                         tree_oid,
                         expected_worktree: Some(expected.clone()),
+                        paths: None,
                     })
                 } else {
                     None

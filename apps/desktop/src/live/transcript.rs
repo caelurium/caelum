@@ -9,7 +9,7 @@ use rune::{El, ScrollSpec, TextEdit, col, icon, row, text};
 use rune_kit::{ButtonVariant, Kit, glyphs};
 
 use crate::ui::Button;
-use crate::{Workspace, quiet_button, theme, ui};
+use crate::{Workspace, theme, ui};
 
 use super::{live, live_mut, open_project};
 
@@ -404,6 +404,19 @@ pub(super) fn timeline_row(
                     .focus_key
                     .as_ref()
                     .is_some_and(|key| key.ends_with(&copy_key));
+                if caelum_core::application::presentation::steering(
+                    &session.conversation.entries,
+                    start,
+                ) {
+                    item = item.child(
+                        text("↳ Steering conversation")
+                            .font(k.ty.small)
+                            .color(k.c.text_faint)
+                            .self_end()
+                            .pr(4.0)
+                            .key(format!("steering-{index}-{row_id}")),
+                    );
+                }
                 let mut turn = row().w_full().justify_end().gap(6.0);
                 if !message.is_empty() {
                     turn = turn.child(
@@ -425,82 +438,21 @@ pub(super) fn timeline_row(
                 item = item.hover_group().child(turn.child(bubble));
             }
             EntryKind::Assistant => {
-                let id = entry.id.clone();
-                let bookmark_id = entry.id.clone();
-                let bookmarked = session.is_bookmarked(&entry.id);
-                let copy_key = format!("copy-response-{index}-{row_id}");
-                let feedback_key = copy_key.clone();
                 item = item
                     .child(
                         row()
                             .w_full()
                             .center_y()
-                            .justify_between()
+                            .gap(7.0)
+                            .child(icon(&glyphs::SPARKLE, 13.0).color(k.c.icon_muted))
                             .child(
-                                row()
-                                    .center_y()
-                                    .gap(7.0)
-                                    .child(icon(&glyphs::SPARKLE, 13.0).color(k.c.icon_muted))
-                                    .child(
-                                        text(if entry.complete() {
-                                            ui::provider_name(source.provider)
-                                        } else {
-                                            "Responding…"
-                                        })
-                                        .font(k.ty.small)
-                                        .color(k.c.text_muted),
-                                    ),
-                            )
-                            .child(
-                                row()
-                                    .center_y()
-                                    .gap(2.0)
-                                    .child(
-                                        quiet_button(
-                                            &ui::BOOKMARK,
-                                            if bookmarked {
-                                                "Remove bookmark"
-                                            } else {
-                                                "Bookmark message"
-                                            },
-                                        )
-                                        .on_press(move |s: &mut Workspace| {
-                                            live_mut(s)
-                                                .app
-                                                .toggle_bookmark(index, bookmark_id.clone());
-                                        })
-                                        .build(k)
-                                        .color(if bookmarked {
-                                            k.c.text_accent
-                                        } else {
-                                            k.c.icon_muted
-                                        })
-                                        .key(format!("bookmark-response-{index}-{row_id}")),
-                                    )
-                                    .child(
-                                        crate::copy_feedback::button(s, &copy_key, "Copy response")
-                                            .on_press_tx(move |s: &mut Workspace, tx| {
-                                                if let Some(entry) = live_mut(s).app.sessions
-                                                    [index]
-                                                    .conversation
-                                                    .entries
-                                                    .iter()
-                                                    .find(|entry| entry.id == id)
-                                                {
-                                                    let text = caelum_core::application::presentation::entry_text(
-                                                        entry,
-                                                    );
-                                                    crate::copy_feedback::text(
-                                                        s,
-                                                        tx,
-                                                        feedback_key.clone(),
-                                                        text,
-                                                    );
-                                                }
-                                            })
-                                            .build(k)
-                                            .key(copy_key),
-                                    ),
+                                text(if entry.complete() {
+                                    ui::provider_name(source.provider)
+                                } else {
+                                    "Responding…"
+                                })
+                                .font(k.ty.small)
+                                .color(k.c.text_muted),
                             ),
                     )
                     .child(
