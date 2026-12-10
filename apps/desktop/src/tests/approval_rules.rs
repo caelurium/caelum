@@ -56,7 +56,7 @@ fn approval_controls_show_matches_in_the_transcript_and_revoke_from_the_heading(
         == Some("Run git status in the checkout root")
         && e.visible[3] > 0.));
     assert!(rt.accessibility_action("revoke-rule-0", rune::accesskit::Action::Focus, None));
-    key(&mut rt, Key::Enter, Mods::default());
+    key(&mut rt, Key::Text(" ".into()), Mods::default());
     key(&mut rt, Key::Escape, Mods::default());
     // The trigger was hidden while the page was open. As soon as the page closes
     // it must land where it can be clicked, rather than gliding to its new
@@ -87,7 +87,7 @@ fn approval_controls_show_matches_in_the_transcript_and_revoke_from_the_heading(
     );
     click(&mut rt, "session-approval-rules");
     assert!(rt.accessibility_action("clear-approval-rules", rune::accesskit::Action::Focus, None));
-    key(&mut rt, Key::Enter, Mods::default());
+    key(&mut rt, Key::Text(" ".into()), Mods::default());
     assert!(rt.find("session-approval-rules").is_none());
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.1);
