@@ -81,6 +81,7 @@ pub(super) fn worktrees(s: &Workspace, k: &Kit) -> El {
                     )
                     .grow(1.0)
                     .min_w(0.0)
+                    .key("worktree-directory-field")
                     .edit_menu("worktree-directory", |s| {
                         Some(&mut live_mut(s).panels.directory)
                     }),
@@ -108,6 +109,7 @@ pub(super) fn worktrees(s: &Workspace, k: &Kit) -> El {
                             )
                         })
                         .build(k)
+                        .key("worktree-browse")
                         .self_center(),
                 ),
         )
@@ -252,6 +254,9 @@ pub(super) fn notifications(s: &Workspace, k: &Kit) -> El {
                 .w_full()
                 .py(12.0)
                 .gap(10.0)
+                .role("group")
+                .label("Notification volume")
+                .key("settings-notification-volume")
                 .child(volume_slider)
                 .child(
                     row().w_full().justify_end().child(
@@ -259,7 +264,8 @@ pub(super) fn notifications(s: &Workspace, k: &Kit) -> El {
                             .variant(ButtonVariant::Neutral)
                             .disabled(p.sound_volume == 0)
                             .on_press(|s: &mut Workspace| live_mut(s).app.test_sound())
-                            .build(k),
+                            .build(k)
+                            .key("test-sound"),
                     ),
                 ),
         )
@@ -288,7 +294,12 @@ pub(super) fn notifications(s: &Workspace, k: &Kit) -> El {
                             p.input_needed = !p.input_needed;
                         }
                     })
-                    .build(k),
+                    .build(k)
+                    .key(if shell {
+                        "background-shells-switch"
+                    } else {
+                        "input-needed-switch"
+                    }),
             ),
             k,
         ));
@@ -323,6 +334,11 @@ pub(super) fn about(s: &Workspace, k: &Kit) -> El {
             .gap(16.0)
             .center_y()
             .py(8.0)
+            .role("group")
+            .label("Caelum version")
+            .focusable(true)
+            .focus_ring(1.0, 0.0, k.c.border_focus)
+            .key("about-summary")
             .child(
                 row()
                     .size(64.0, 64.0)
