@@ -122,6 +122,44 @@ class CaptureTests(unittest.TestCase):
                     self.assertIn("--settle", command)
                     self.assertEqual(command[command.index("--at") + 1], "1.6")
 
+    def test_floating_approval_queue_runs_in_both_themes_and_sizes(self):
+        output = Path("preview-results")
+        plan = capture_plan(
+            Path("caelum-desktop"),
+            output,
+            only=("approval-floating-approve", "approval-floating-decided"),
+        )
+        self.assertEqual(len(plan), 8)
+        for label, expected in (
+            (
+                "approval-floating-approve",
+                ("cargo clippy -p rune --lib -- -D warnings",),
+            ),
+            (
+                "approval-floating-decided",
+                (
+                    "cargo test -p rune --lib keyboard_focus -- --nocapture",
+                    "Waiting for the current decision.",
+                    "No open pull requests",
+                ),
+            ),
+        ):
+            items = [
+                item
+                for item in plan
+                if item[0].startswith("rune-") and f"-{label}" in item[0]
+            ]
+            self.assertEqual(len(items), 4)
+            self.assertEqual(EXPECTATIONS[label].texts, expected)
+            for _, command, events in items:
+                self.assertTrue(events)
+                self.assertIn("--scene", command)
+                self.assertEqual(command[command.index("--scene") + 1], "approval-floating")
+                self.assertIn(
+                    command[command.index("--size") + 1],
+                    ("1280x1000", "800x620"),
+                )
+
     def test_only_captures_named_labels_or_rejects_unknown_ones(self):
         output = Path("preview-results")
         plan = capture_plan(Path("caelum-desktop"), output, only=("mermaid", "markdown-preview"))

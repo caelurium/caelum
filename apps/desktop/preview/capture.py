@@ -119,6 +119,13 @@ interactions = {
     "compaction-summary": ("compaction", [{"t": 0.25, "key": "compaction-0-opencode-compact"}]),
     "tool-error-expanded": ("tool-failure", [{"t": 0.25, "key": "tool-0-opencode-tool-run"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
     "tool-output-full": ("tool-output-long", [{"t": 0.25, "key": "tool-output-0-opencode-tool-run-Output-expand"}]),
+    "approval-floating-approve": ("approval-floating", [{"t": 0.3, "key": "floating-approval-approve"}]),
+    "approval-floating-decided": ("approval-floating", [
+        {"t": 0.2, "key": "nav-overview"},
+        {"t": 0.4, "key": "overview-tab-prs"},
+        {"t": 0.6, "key": "floating-approval-approve"},
+        {"t": 0.8, "key": "floating-approval-deny"},
+    ]),
 }
 scenes += ("worktree-create", "shell-output", "shells-many", "messages", "archive", "overview", "overview-empty", "overview-blocked", "overview-long", "overview-stale")
 scenes += ("composer-options", "composer-commands", "composer-long-command", "composer-split", "files-tabs", "tools-collapsed", "merge-ready", "merge-blocked", "merge-pending", "merge-conflicts", "merge-behind", "merge-draft", "merge-merged", "merge-closed")
@@ -164,6 +171,7 @@ class Expect(NamedTuple):
 
     roles: tuple[tuple[str, str], ...] = ()
     source: str | None = None
+    texts: tuple[str, ...] = ()
 
 
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
@@ -171,6 +179,23 @@ FALLBACK_SOURCE = "flowchart LR\n  A -->"
 EXPECTATIONS = {
     "approval-floating": Expect(
         (("alertdialog", "Approval needed"), ("button", "Approve"), ("button", "Deny"))
+    ),
+    "approval-floating-approve": Expect(
+        (("alertdialog", "Approval needed"), ("button", "Approve"), ("button", "Deny")),
+        texts=("cargo clippy -p rune --lib -- -D warnings",),
+    ),
+    "approval-floating-decided": Expect(
+        (
+            ("region", "Overview"),
+            ("alertdialog", "Approval needed"),
+            ("button", "Approve"),
+            ("button", "Deny"),
+        ),
+        texts=(
+            "cargo test -p rune --lib keyboard_focus -- --nocapture",
+            "Waiting for the current decision.",
+            "No open pull requests",
+        ),
     ),
     "diagram-inspector": Expect((("region", "Mermaid diagram"), ("img", "Mermaid diagram"))),
     "mermaid": Expect(MERMAID),
@@ -248,6 +273,12 @@ def check_expectations(tree, expect):
             for element in elements
         ):
             raise NotReady(f"native preview is not settled: no visible {role} {label!r}")
+    for text in expect.texts:
+        if not any(
+            text in (element.get("text") or "") and visible(element)
+            for element in elements
+        ):
+            raise NotReady(f"native preview is not settled: no visible text {text!r}")
     if expect.source and (
         not any(
             element.get("role") == "code" and visible(element)
