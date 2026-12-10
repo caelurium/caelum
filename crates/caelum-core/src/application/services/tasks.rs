@@ -235,6 +235,6 @@ pub enum TaskReply {
     ReviewWritten(GitHubReviewWriteResult),
     CheckLogs(GitHubCheckLogs),
     #[serde(skip)]
-    Preferences(Preferences),
+    Preferences(Box<Preferences>),
     Done,
 }
