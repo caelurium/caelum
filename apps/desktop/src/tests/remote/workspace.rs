@@ -3,7 +3,7 @@ use crate::{
     live::{live, live_mut},
     panels::Screen,
 };
-use caelum_core::remote::{Job, Line, Page, RunStatus, Speaker, ToolState, TurnEnd};
+use caelum_core::remote::{Line, Page, RunStatus, Speaker, ToolState, TurnEnd};
 
 #[test]
 fn sessions_sidebar_shows_and_selects_a_new_vm_draft_before_send() {
@@ -12,21 +12,19 @@ fn sessions_sidebar_shows_and_selects_a_new_vm_draft_before_send() {
     advance(&mut rt, 0.2);
     let id = "checkout-example";
     let original = format!("vm-session-{id}/{id}");
-    let count = |rt: &Runtime<Workspace>| -> usize {
-        rt.elements()
-            .into_iter()
-            .find(|e| {
-                !e.exiting
-                    && e.path.contains("sessions-heading")
-                    && e.key.as_deref() == Some("count")
-            })
-            .unwrap()
-            .text
-            .unwrap()
-            .parse()
-            .unwrap()
-    };
+    let count = |rt: &Runtime<Workspace>| live(&rt.state).app.sessions.len();
     key(&mut rt, Key::Escape, Mods::default());
+    rt.update(|s, _| {
+        live_mut(s)
+            .app
+            .remote
+            .saved
+            .checkouts
+            .get_mut(id)
+            .unwrap()
+            .thread
+            .provider = caelum_core::remote::VmProvider::Codex;
+    });
     let before = count(&rt);
     assert!(element(&rt, &original).item_selected);
     fill(
@@ -34,6 +32,7 @@ fn sessions_sidebar_shows_and_selects_a_new_vm_draft_before_send() {
         &format!("remote-draft-{id}"),
         "Keep the earlier draft",
     );
+    click(&mut rt, "search-sessions");
     fill(&mut rt, "session-search", "No such session");
     click(&mut rt, "toggle-archived");
     click(&mut rt, "new-session");
@@ -58,6 +57,7 @@ fn sessions_sidebar_shows_and_selects_a_new_vm_draft_before_send() {
     );
     reveal(&mut rt, &original);
     click(&mut rt, &original);
+    assert!(element(&rt, &original).focused);
     let c = &live(&rt.state).app.remote.saved.checkouts[id];
     assert_eq!(c.thread.draft, "Keep the earlier draft");
     assert_eq!(c.thread.conversation(), Some("thread-example"));
@@ -121,7 +121,7 @@ fn vm_launcher_opens_pi_without_submitting_or_replacing_the_previous_chat() {
         "remote-draft-checkout-example",
         "Keep my old draft",
     );
-    click(&mut rt, "nav-worktrees");
+    show_launcher(&mut rt);
     click(&mut rt, "launch-pi-checkout-example");
     let l = live_mut(&mut rt.state);
     assert_eq!(l.panels.screen, Screen::Remote);
@@ -197,14 +197,14 @@ fn a_vm_launch_from_home_checks_its_chosen_worktree_and_keeps_the_boat_chat_park
     rt.update(|s, _| crate::remote::scene(s, "native-connected"));
     advance(&mut rt, 0.2);
     click(&mut rt, "nav-home");
-    click(&mut rt, "nav-worktrees");
+    show_launcher(&mut rt);
     fill(&mut rt, "launch-search", tree);
     click(&mut rt, &crate::code_view::source_key(tree, "launch"));
     assert_eq!(
         live(&rt.state).app.home.draft.project.as_deref(),
         Some(tree)
     );
-    click(&mut rt, "nav-worktrees");
+    show_launcher(&mut rt);
     fill(&mut rt, "launch-search", "feat/remote-checkout");
     click(&mut rt, "launch-vm-checkout-example");
     assert!(rt.find("remote-setup-composer").is_some());
@@ -416,129 +416,48 @@ fn composer_tracks_the_exact_run_through_queue_tool_stream_stop_and_completion()
 }
 
 #[test]
-fn expanding_remote_vms_reveals_cached_rows_at_full_opacity_on_the_first_frame() {
-    let mut rt = design_runtime("", (800., 620.));
-    rt.update(|s, _| crate::remote::scene(s, "remote-stopped"));
-    advance(&mut rt, 0.2);
-    let path = live(&rt.state).app.remote.saved.checkouts["checkout-example"]
-        .source
-        .project
-        .clone();
-    let toggle = crate::code_view::source_key(&path, "remote-toggle");
-    rt.update(|s, tx| {
-        s.live
-            .as_mut()
-            .unwrap()
-            .app
-            .remote
-            .saved
-            .expanded
-            .insert(path.clone(), false);
-        tx.instant();
-    });
-    advance(&mut rt, 0.2);
-    assert!(rt.find("remote-checkout-checkout-example").is_none());
-
-    let (x, y) = rt.find(&toggle).expect("remote VMs toggle");
-    rt.pointer_move(x, y);
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(1.0 / 60.0);
-
-    let row = element(&rt, "remote-checkout-checkout-example");
-    assert!(
-        row.opacity >= 0.99,
-        "cached remote row mounted at {} opacity",
-        row.opacity
-    );
-    let label = rt
-        .elements()
-        .into_iter()
-        .find(|e| {
-            !e.exiting && e.path.starts_with(&row.path) && e.text.as_deref() == Some("dev-01")
-        })
-        .expect("remote row label");
-    assert!(
-        label.opacity >= 0.99,
-        "remote label presented at {} opacity",
-        label.opacity
-    );
-}
-
-#[test]
-fn project_vm_group_owns_its_worktree_rows_and_removal_preserves_other_checkouts() {
+fn launcher_removes_a_ready_vm_from_its_project() {
     let mut rt = design_runtime("", (1024., 800.));
     let id = "checkout-example";
-    rt.update(|s, _| {
-        crate::remote::scene(s, "remote-setup-failed");
-        let l = live_mut(s);
-        let mut other = l.app.remote.saved.checkouts[id].clone();
-        let root = other.source.project.clone();
-        other.source.project = "/synthetic/worktrees/topic".into();
-        l.app
-            .project_roots
-            .insert(other.source.project.clone(), root);
-        l.app.remote.saved.checkouts.insert("parked".into(), other);
-        l.app
-            .remote
-            .jobs
-            .insert("parked".into(), Job::Failed("Old error".into()));
-    });
+    rt.update(|s, _| crate::remote::scene(s, "remote-machine"));
     advance(&mut rt, 0.2);
-    let path = live(&rt.state).app.remote.saved.checkouts[id]
-        .source
-        .project
-        .clone();
-    let toggle = crate::code_view::source_key(&path, "remote-toggle");
-    assert!(
-        element(&rt, "remote-checkout-parked")
-            .help
-            .unwrap()
-            .contains("Setup needs attention")
-    );
-    click(&mut rt, &toggle);
-    assert!(rt.find("remote-checkout-parked").is_none());
-    click(&mut rt, &toggle);
-    reveal(&mut rt, "remote-checkout-parked");
-    let (x, y) = rt.find("remote-checkout-parked").unwrap();
-    rt.pointer_move(x, y);
-    advance(&mut rt, 0.1);
-    click(&mut rt, "remove-remote-parked");
-    assert_eq!(
-        live(&rt.state).panels.overlay(),
-        Some(Screen::RemoveVm),
-        "{:?}",
-        element(&rt, "remove-remote-parked")
-    );
-    click(&mut rt, "cancel-remove-vm");
-    assert!(rt.find("remote-checkout-parked").is_some());
-    secondary(&mut rt, "remote-checkout-parked");
-    assert!(
-        rt.elements()
-            .iter()
-            .all(|e| e.text.as_deref() != Some("Manage VM and Boat conversations…"))
-    );
-    choose_context(&mut rt, "Remove from project…");
+    show_launcher(&mut rt);
+    let row = format!("launch-vm-{id}");
+    reveal(&mut rt, &row);
+    secondary(&mut rt, &row);
+    let label = ["Delete VM on Boat…", "Remove from project…"]
+        .into_iter()
+        .find(|label| {
+            rt.elements()
+                .iter()
+                .any(|e| e.role == "menuitem" && e.label.as_deref() == Some(label))
+        })
+        .expect("VM removal action");
+    choose_context(&mut rt, label);
+    let target = live(&rt.state).app.remote.saved.checkouts[id]
+        .machine()
+        .map(|machine| machine.key.clone());
     click(&mut rt, "confirm-remove-vm");
-    assert!(rt.find("remote-checkout-parked").is_none());
-    assert_eq!(
-        live(&rt.state).app.remote.saved.selected.as_deref(),
-        Some(id)
-    );
-    click(&mut rt, "remove-failed-checkout");
-    click(&mut rt, "confirm-remove-vm");
-    assert!(rt.find(&toggle).is_none());
-    assert_eq!(live(&rt.state).panels.screen, Screen::Home);
-    assert!(
+    assert!(live(&rt.state).app.remote.saved.checkouts.contains_key(id));
+    let request =
         live_mut(&mut rt.state)
             .app
             .commands()
-            .iter()
-            .all(|(_, op)| !matches!(
-                op,
-                Command::Remote(Operation::Power(..) | Operation::Create(..))
+            .into_iter()
+            .find_map(|(request, command)| match command {
+                Command::Remote(Operation::Delete(_)) => Some(request),
+                _ => None,
+            });
+    if let (Some(request), Some(target)) = (request, target) {
+        rt.update(|s, _| {
+            live_mut(s).apply(Event::Completed(
+                request,
+                Ok(Reply::Remote(Outcome::Deleted(target))),
             ))
-    );
+        });
+        advance(&mut rt, 0.2);
+    }
+    assert!(!live(&rt.state).app.remote.saved.checkouts.contains_key(id));
 }
 
 #[test]
@@ -548,7 +467,8 @@ fn denied_boat_deletion_keeps_the_draft_and_background_success_stays_on_home() {
     rt.update(|s, _| crate::remote::scene(s, "remote-working"));
     advance(&mut rt, 0.2);
     fill(&mut rt, "remote-draft-checkout-example", "Unsent VM work");
-    click(&mut rt, "remove-remote-checkout-example");
+    rt.update(|s, _| crate::remote::request_removal(s, id));
+    advance(&mut rt, 0.2);
     click(&mut rt, "confirm-remove-vm");
     let request = |rt: &mut Runtime<Workspace>| {
         live_mut(&mut rt.state)

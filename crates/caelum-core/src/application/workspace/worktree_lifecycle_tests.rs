@@ -110,6 +110,10 @@ fn refresh_carries_live_activity_and_accepts_the_current_generation() {
         TaskReply::WorktreeLifecycle(snapshot.clone()),
     );
     assert_eq!(app.worktree_lifecycle("/linked"), Some(&snapshot));
+    assert_eq!(
+        app.session_merged_pull_request_number(&app.sessions[index]),
+        Some(42)
+    );
 }
 
 #[test]

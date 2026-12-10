@@ -105,8 +105,11 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or_else(|| session.title.trim());
-    let provider_glyph = crate::models::brand_glyph(ui::provider_name(session.scope.provider))
-        .map(|g| icon(g, 14.0).color(k.c.icon_muted).a11y_hidden());
+    let provider_glyph = Some(
+        icon(ui::provider_glyph(session.scope.provider), 14.0)
+            .color(k.c.icon_muted)
+            .a11y_hidden(),
+    );
     let title_body = row()
         .center_y()
         .min_w(0.0)

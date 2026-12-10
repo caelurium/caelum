@@ -1,6 +1,5 @@
 //! Caelum's shared visual vocabulary, used by live views and deterministic previews.
 mod composer;
-pub(crate) mod project_group;
 pub(crate) mod rail;
 pub(crate) mod slider;
 pub(crate) mod tabs;
@@ -632,6 +631,32 @@ pub static PEACEFUL: Icon = Icon {
 
 pub fn provider_name(provider: caelum_core::application::Provider) -> &'static str {
     provider.name()
+}
+
+static ANTIGRAVITY_PROVIDER: Icon = Icon {
+    name: "provider-antigravity",
+    view: 24.0,
+    body: r#"<path d="M2 18c4 0 5-13 10-13s6 13 10 13" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>"#,
+};
+
+static PI_PROVIDER: Icon = Icon {
+    name: "provider-pi",
+    view: 24.0,
+    body: r#"<path d="M3 7h18M8 7v8c0 2-1 3-2 4m10-12v9c0 2 1 3 3 2" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>"#,
+};
+
+/// One quiet monochrome provider mark for rows, tabs and headings, including
+/// providers without a model catalog brand mark.
+pub fn provider_glyph(provider: caelum_core::application::Provider) -> &'static Icon {
+    provider_glyph_named(provider.name())
+}
+
+pub fn provider_glyph_named(name: &str) -> &'static Icon {
+    match name.to_ascii_lowercase().as_str() {
+        "antigravity" => &ANTIGRAVITY_PROVIDER,
+        "pi" => &PI_PROVIDER,
+        _ => crate::models::brand_glyph(name).unwrap_or(&crate::ORBIT),
+    }
 }
 
 pub fn sidebar_collapse(s: &crate::Workspace, k: &Kit) -> Option<El> {

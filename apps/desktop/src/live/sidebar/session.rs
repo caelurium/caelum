@@ -30,10 +30,10 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
         ("General", "No project".to_owned())
     } else {
         let project = crate::checkouts::project_name(app, app.group_path(&session.scope.project));
-        let branch = app.session_branch(session).unwrap_or("No branch");
         let branch = app
-            .session_worktree(session)
-            .map_or_else(|| branch.to_owned(), |tree| format!("{tree} · {branch}"));
+            .session_branch(session)
+            .unwrap_or("No branch")
+            .to_owned();
         (project, branch)
     };
     let pending = app.needs_input(session);
@@ -65,91 +65,44 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
     } else {
         ""
     };
-    let provider = ui::provider_name(session.scope.provider);
-    let age = super::age(session.last_activity, l.feed.displayed_at()).0;
     let ink = if pending {
         k.c.warning.icon
     } else if waiting {
         k.c.text_accent
     } else if error.is_some() {
         k.c.danger.fg
+    } else if session.working() || session.unread {
+        k.c.text_accent
     } else {
         k.c.text_muted
     };
     let mark = if session.working() && !pending && !waiting {
-        ui::busy_icon(&ui::CLOCK, 10.0, k)
+        Some(ui::busy_icon(&ui::CLOCK, 10.0, k))
+    } else if !status.is_empty() {
+        Some(
+            rune::el()
+                .size(5.0, 5.0)
+                .radius(3.0)
+                .fill(ink)
+                .a11y_hidden(),
+        )
     } else {
-        rune::el()
-            .size(5.0, 5.0)
-            .radius(3.0)
-            .fill(if pending || waiting {
-                ink
-            } else if error.is_some() {
-                k.c.danger.fg
-            } else {
-                k.c.text_accent
-            })
+        None
     };
     let action_visible = selected
         || l.focus_key
             .as_ref()
             .is_some_and(|key| key.ends_with(&format!("session-actions-{index}")));
-    let detail = if pending || waiting {
-        text(if pending || subagents {
-            status
-        } else {
-            "Waiting on commands"
-        })
-        .key(if pending {
-            format!("session-input-{index}")
-        } else {
-            format!("session-waiting-{index}")
-        })
-        .role("status")
-        .label(status)
-        .help(status)
-        .color(ink)
-    } else if session.archived() && l.commands.sessions.is_some() {
-        text("Archived").color(k.c.text_muted)
-    } else {
-        text(&branch).color(k.c.text_muted)
-    };
-    let mut bottom = row()
-        .w_full()
-        .gap(4.0)
-        .center_y()
-        .child(
-            icon(
-                if pending {
-                    &ui::BELL
-                } else if waiting {
-                    &ui::CLOCK
-                } else {
-                    &ui::BRANCH
-                },
-                11.0,
-            )
-            .color(if pending || waiting {
-                ink
-            } else {
-                k.c.icon_muted
-            }),
-        )
-        .child(detail.font(k.ty.small).truncate().min_w(0.0).grow(1.0))
-        .children(app.session_pull_request(session).map(|pr| {
-            pull_request_button(pr, &session.scope.project, k)
-                .key(format!("session-pull-request-{index}"))
-        }))
-        .child(
-            quiet_button(&ui::MORE, "Session actions")
-                .on_press(move |s: &mut Workspace| super::live_mut(s).session_menu = Some(index))
-                .build(k)
-                .size(20.0, 20.0)
-                .key(format!("session-actions-{index}"))
-                .group_opacity(if action_visible { 1.0 } else { 0.0 }, 1.0),
-        );
+    let mut actions = row().gap(2.0).center_y().child(
+        quiet_button(&ui::MORE, "Session actions")
+            .on_press(move |s: &mut Workspace| super::live_mut(s).session_menu = Some(index))
+            .build(k)
+            .size(20.0, 20.0)
+            .key(format!("session-actions-{index}"))
+            .group_opacity(if action_visible { 1.0 } else { 0.0 }, 1.0),
+    );
     if !super::super::archive_disabled(l, index) {
-        bottom = bottom.child(
+        actions = actions.child(
             quiet_button(&glyphs::CLOSE, "Close")
                 .on_press(move |s: &mut Workspace| {
                     let l = super::live_mut(s);
@@ -166,45 +119,64 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
                 .group_opacity(0.0, 1.0),
         );
     }
-    let mark = if session.pinned && status.is_empty() {
-        Some(icon(&ui::PIN, 10.0).color(k.c.text_accent).a11y_hidden())
+    let pull_request = app
+        .session_pull_request(session)
+        .map(|pr| {
+            pull_request_button(pr, &session.scope.project, k)
+                .key(format!("session-pull-request-{index}"))
+        })
+        .or_else(|| {
+            app.session_merged_pull_request_number(session)
+                .map(|number| merged_badge(number, k).key(format!("session-merged-{index}")))
+        });
+    let badge = if pending || waiting {
+        Some((
+            if pending || subagents {
+                status
+            } else {
+                "Waiting on commands"
+            },
+            status,
+            ink,
+            Some(if pending {
+                format!("session-input-{index}")
+            } else {
+                format!("session-waiting-{index}")
+            }),
+        ))
     } else if !status.is_empty() {
-        Some(
-            row()
-                .center_y()
-                .gap(4.0)
-                .children(
-                    session
-                        .pinned
-                        .then(|| icon(&ui::PIN, 10.0).color(k.c.text_accent).a11y_hidden()),
-                )
-                .child(mark.a11y_hidden()),
-        )
+        Some((status, status, ink, None))
+    } else if session.archived() && l.commands.sessions.is_some() {
+        Some(("Archived", "Archived", k.c.text_muted, None))
     } else {
         None
     };
-    let multi_project = app
-        .projects
-        .iter()
-        .filter(|p| app.group_path(&p.path) == p.path)
-        .count()
-        > 1;
+    let glyph = Some(
+        icon(ui::provider_glyph(session.scope.provider), 14.0)
+            .color(k.c.icon_muted)
+            .a11y_hidden(),
+    );
+    let age = super::age(session.last_activity, l.feed.displayed_at()).0;
     let item = super::row::Card {
-        badge: multi_project.then(|| l.feed.badges.view(app, &session.scope.project, k)),
-        glyph: crate::models::brand_glyph(provider)
-            .map(|g| icon(g, 12.0).color(k.c.icon_muted).a11y_hidden()),
-        project: if multi_project { project } else { "" },
+        glyph,
+        project,
+        pull_request,
+        status: badge,
+        detail: &branch,
         title: &session.title,
-        provider,
         age: &age,
-        ink,
         mark,
+        actions: Some(actions),
     }
-    .build(k, bottom, selected, position, count)
-    .description(format!("{project}, {branch}, {provider}, {status}, {age}"))
+    .build(k, selected, position, count)
+    .description(format!(
+        "{project}, {branch}, {}, {status}, {age}",
+        session.scope.provider.name()
+    ))
     .help(format!(
-        "{}\n{branch}\n{provider} · {status}\n{}",
+        "{}\n{branch}\n{} · {status}\n{}",
         app.checkout_directory(&session.scope.project),
+        session.scope.provider.name(),
         error.unwrap_or("")
     ))
     .key(format!("live-session-{index}"))
@@ -232,12 +204,12 @@ fn pull_request_button(pr: &GitHubPullRequest, project: &str, k: &Kit) -> El {
     let url = pr.url.clone();
     k.interactive(
         row()
-            .h(20.0)
-            .px(4.0)
-            .gap(3.0)
+            .h(16.0)
+            .px(3.0)
+            .gap(2.0)
             .center_y()
             .radius(4.0)
-            .child(icon(&ui::PULL_REQUEST, 12.0).color(ink))
+            .child(icon(&ui::PULL_REQUEST, 11.0).color(ink).a11y_hidden())
             .child(text(number).font(k.ty.small_medium).color(ink)),
     )
     .role("button")
@@ -246,4 +218,24 @@ fn pull_request_button(pr: &GitHubPullRequest, project: &str, k: &Kit) -> El {
     .focusable(true)
     .focus_ring(1.0, 0.0, k.c.border_focus)
     .on_press(move |s: &mut Workspace| crate::panels::open_review(s, project.clone(), url.clone()))
+}
+
+fn merged_badge(number: u64, k: &Kit) -> El {
+    let ink = crate::theme::merged_pull_request(k);
+    let label = format!("Merged pull request #{number}");
+    row()
+        .h(16.0)
+        .px(3.0)
+        .gap(2.0)
+        .center_y()
+        .radius(4.0)
+        .child(icon(&ui::PULL_REQUEST, 11.0).color(ink).a11y_hidden())
+        .child(
+            text(format!("#{number}"))
+                .font(k.ty.small_medium)
+                .color(ink),
+        )
+        .role("status")
+        .label(label.clone())
+        .help(label)
 }

@@ -50,7 +50,16 @@ fn returning_to_a_project_restores_its_active_worktree_session() {
             rt.update(|s, _| s.live.as_mut().unwrap().drafts[owner].set_selection(2, 8));
             let count = rt.state.live.as_ref().unwrap().app.sessions.len();
             for _ in 0..2 {
-                click(&mut rt, &crate::code_view::source_key("/other", "project"));
+                click(&mut rt, "nav-overview");
+                click(&mut rt, "overview-tab-worktrees");
+                reveal(
+                    &mut rt,
+                    &crate::code_view::source_key("/other", "manage-checkout"),
+                );
+                click(
+                    &mut rt,
+                    &crate::code_view::source_key("/other", "manage-checkout"),
+                );
                 reveal(&mut rt, &format!("live-session-{other_session}"));
                 click(&mut rt, &format!("live-session-{other_session}"));
 
@@ -62,9 +71,15 @@ fn returning_to_a_project_restores_its_active_worktree_session() {
                         }
                     }
                 });
+                click(&mut rt, "nav-overview");
+                click(&mut rt, "overview-tab-worktrees");
+                reveal(
+                    &mut rt,
+                    &crate::code_view::source_key("/project", "manage-checkout"),
+                );
                 click(
                     &mut rt,
-                    &crate::code_view::source_key("/project", "project"),
+                    &crate::code_view::source_key("/project", "manage-checkout"),
                 );
                 let l = rt.state.live.as_mut().unwrap();
                 assert_eq!(l.app.selected, Some(owner));

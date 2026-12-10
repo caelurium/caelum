@@ -174,7 +174,7 @@ class CaptureTests(unittest.TestCase):
         plan = capture_plan(Path("caelum-desktop"), Path("previews"),
                             only=("window-chrome", "window-chrome-collapsed"))
         self.assertEqual(len(plan), 8)
-        self.assertTrue(all("--chrome" in command for _, command, _ in plan))
+        self.assertTrue(all("--chrome" in command for _, command, _, _ in plan))
         titlebar = {"key": "workspace-titlebar", "rect": [0, 0, 1280, 44]}
         toggle = {"key": "sidebar-toggle", "rect": [90, 4, 28, 32], "expanded": True}
         rail = {"key": "activity-rail", "rect": [0, 44, 43, 956]}

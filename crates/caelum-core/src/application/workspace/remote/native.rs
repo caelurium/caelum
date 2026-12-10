@@ -73,6 +73,18 @@ impl Workspace {
     /// A VM conversation is a normal stable session slot. The URI is local state;
     /// the provider receives the verified physical directory on its VM.
     pub fn open_vm_session(&mut self, id: &str, intent: SessionIntent) -> Option<usize> {
+        self.open_vm_session_for(id, Provider::Codex, intent)
+    }
+
+    /// New native sessions use the displayed provider when the checkout's lane supports it.
+    /// Reopening still follows the saved native thread; unsupported providers fall back to the
+    /// project's available native provider.
+    pub fn open_vm_session_for(
+        &mut self,
+        id: &str,
+        provider: Provider,
+        intent: SessionIntent,
+    ) -> Option<usize> {
         let checkout = self.remote.saved.checkouts.get(id)?;
         if matches!(self.remote.jobs.get(id), Some(Job::Deleting(_)))
             || self.remote.branch_checks.contains_key(id)
@@ -81,6 +93,12 @@ impl Workspace {
         }
         let ready = self.can_open_vm_session(id);
         let project = project_key(id);
+        let available = Provider::for_project(Some(&project));
+        let provider = if available.contains(&provider) {
+            provider
+        } else {
+            available[0]
+        };
         if intent == SessionIntent::Reopen && checkout.thread.awaiting_native() {
             if !ready || self.remote.jobs.contains_key(id) {
                 return None;
@@ -109,7 +127,7 @@ impl Workspace {
                 && !s.archived()
                 && (intent == SessionIntent::Reopen
                     || (ready
-                        && s.scope.provider == Provider::Codex
+                        && s.scope.provider == provider
                         && !s.has_context()
                         && s.native_handoff.is_none()
                         && s.failed_prompt.is_none()
@@ -130,10 +148,7 @@ impl Workspace {
         if !ready {
             return None;
         }
-        Some(self.new_session(Scope {
-            project,
-            provider: Provider::Codex,
-        }))
+        Some(self.new_session(Scope { project, provider }))
     }
 
     pub(super) fn inline_link(&self, link: &VmLink) -> Option<usize> {

@@ -35,6 +35,7 @@ fn rail_button(
     label: impl Into<String>,
     active: bool,
     dot: Option<Color>,
+    glyph_size: f32,
     k: &Kit,
     on_press: impl Fn(&mut Workspace) + 'static,
 ) -> El {
@@ -55,7 +56,7 @@ fn rail_button(
             .center()
             .radius(7.0)
             .fill(bg)
-            .child(icon(glyph, 15.0).color(fg).a11y_hidden())
+            .child(icon(glyph, glyph_size).color(fg).a11y_hidden())
             .children(dot.map(|c| {
                 el().size(6.0, 6.0)
                     .radius(3.0)
@@ -123,6 +124,7 @@ pub(super) fn destinations(l: &crate::live::Live, k: &Kit) -> [El; 2] {
             "Home",
             screen == Screen::Home,
             None,
+            15.0,
             k,
             crate::home::open,
         )
@@ -132,6 +134,7 @@ pub(super) fn destinations(l: &crate::live::Live, k: &Kit) -> [El; 2] {
             "Overview",
             screen == Screen::Overview && l.overview.tab != crate::overview::Tab::PullRequests,
             (l.app.waiting_session_count() > 0).then_some(k.c.warning.fg),
+            15.0,
             k,
             |s| {
                 crate::overview::open_from_nav(s);
@@ -146,7 +149,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> Option<El> {
     let l = s.live.as_ref()?;
     let screen = l.panels.screen;
     let (provider, scope, status, status_ink) = provider_status(l, k);
-    let glyph = crate::models::brand_glyph(provider.name()).unwrap_or(&crate::ORBIT);
+    let glyph = ui::provider_glyph(provider);
     let settings_project = scope.as_ref().map(|scope| scope.project.clone());
     let rail = col()
         .key("activity-rail")
@@ -166,6 +169,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> Option<El> {
                 "Pull requests",
                 screen == Screen::Overview && l.overview.tab == crate::overview::Tab::PullRequests,
                 None,
+                15.0,
                 k,
                 |s| {
                     crate::overview::open_from_nav(s);
@@ -183,6 +187,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> Option<El> {
                 format!("{} · {status}", provider.name()),
                 false,
                 Some(status_ink),
+                14.0,
                 k,
                 move |s| {
                     crate::settings::open(live_mut(s));
@@ -195,7 +200,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> Option<El> {
             .key("rail-provider"),
         )
         .child(
-            rail_button(&SETTINGS_ICON, "Settings", false, None, k, |s| {
+            rail_button(&SETTINGS_ICON, "Settings", false, None, 15.0, k, |s| {
                 crate::settings::open(live_mut(s))
             })
             .key("rail-settings"),

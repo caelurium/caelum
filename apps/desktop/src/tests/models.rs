@@ -609,6 +609,7 @@ fn settings_provider_and_composer_choices_apply_to_first_send() {
     click(&mut rt, "default-provider-trigger");
     click(&mut rt, "option1");
     key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
     click(&mut rt, "new-session");
     let index = rt.state.live.as_ref().unwrap().app.selected.unwrap();
     let draft = format!("live-draft-{index}");
@@ -617,8 +618,8 @@ fn settings_provider_and_composer_choices_apply_to_first_send() {
         rt.state.live.as_ref().unwrap().app.sessions[index]
             .scope
             .provider,
-        Provider::Codex,
-        "the displayed conversation's provider wins over the configured default"
+        Provider::OpenCode,
+        "the project's New session action uses its configured default provider"
     );
     assert_eq!(
         rt.state.live.as_ref().unwrap().drafts[0].text,

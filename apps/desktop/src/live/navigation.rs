@@ -1,5 +1,6 @@
 use super::Live;
 use crate::panels::Screen;
+use crate::split::{ActivePane, SecondaryPane};
 use caelum_core::application::{FeedSession, Provider, Scope};
 
 impl Live {
@@ -38,8 +39,6 @@ impl Live {
     }
 
     pub fn new_session(&mut self) {
-        self.schedule();
-        self.reveal_new_session();
         let (project, provider) = if self.panels.screen == Screen::Home {
             (
                 self.app.home.draft.project.clone(),
@@ -61,19 +60,30 @@ impl Live {
             });
             (project.map(str::to_owned), provider)
         };
+        self.start_draft(project, provider);
+    }
+
+    pub(super) fn start_draft(&mut self, project: Option<String>, provider: Provider) {
+        self.schedule();
+        let from_secondary =
+            self.split.effective_active(self.window_width.get()) == ActivePane::Secondary;
+        self.reveal_new_session();
         let index = match project {
-            Some(project) => {
-                if let Some(id) = caelum_core::remote::native::lane(&project) {
-                    crate::remote::native::open(
-                        self,
-                        id,
-                        caelum_core::remote::native::SessionIntent::New,
-                    );
-                    self.sync_tabs();
+            Some(project) if let Some(id) = caelum_core::remote::native::lane(&project) => {
+                if !crate::remote::native::open_for(
+                    self,
+                    id,
+                    caelum_core::remote::native::SessionIntent::New,
+                    Some(provider),
+                ) {
                     return;
                 }
-                self.app.project_draft(Scope { project, provider })
+                let Some(index) = self.app.selected else {
+                    return;
+                };
+                index
             }
+            Some(project) => self.app.project_draft(Scope { project, provider }),
             None => {
                 let index = self
                     .reusable_general(provider)
@@ -83,10 +93,14 @@ impl Live {
             }
         };
         self.sync_editors();
-        self.drafts[index].focused = true;
+        if from_secondary && self.split.visible_secondary() != Some(&SecondaryPane::Session(index))
+        {
+            self.split.active = ActivePane::Primary;
+        }
         self.menu = None;
         self.attach_menu = None;
         self.panels.screen = Screen::Conversation;
+        self.focus();
         self.sync_tabs();
     }
 }

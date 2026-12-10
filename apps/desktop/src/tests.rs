@@ -106,6 +106,15 @@ fn fill(rt: &mut Runtime<Workspace>, field: &str, value: &str) {
     advance(rt, 0.1);
 }
 
+fn show_launcher(rt: &mut Runtime<Workspace>) {
+    rt.update(|s, _| crate::panels::open_launcher(s));
+    advance(rt, 0.25);
+}
+
+fn launch_key(path: &str) -> String {
+    crate::code_view::source_key(path, "launch")
+}
+
 fn secondary(rt: &mut Runtime<Workspace>, target: &str) {
     let (x, y) = rt
         .find(target)

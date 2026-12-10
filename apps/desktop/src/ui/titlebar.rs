@@ -58,7 +58,7 @@ pub(crate) fn view(
         Some(split::toolbar_heading(s, k, cx, window_width, pane_border))
     } else if matches!(
         screen,
-        panels::Screen::Conversation | panels::Screen::Remote
+        panels::Screen::Conversation | panels::Screen::Remote | panels::Screen::Home
     ) {
         Some(ui::tabs::strip(
             s,

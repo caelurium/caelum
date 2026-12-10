@@ -149,7 +149,8 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
         l.app.preferences.session_scope = SessionScope::CurrentProject;
     }
     if name == "session-feed-empty" {
-        l.panels.sessions.text = "No matching session".into();
+        l.panels.searching_sessions = true;
+        l.panels.sessions.replace_text("No matching session");
     }
     if name == "session-feed-many" {
         many(l, 2000);

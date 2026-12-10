@@ -1,4 +1,10 @@
-use crate::{Workspace, live::live_mut, panels::Screen, ui};
+use crate::{
+    Workspace,
+    live::{live, live_mut},
+    panels::Screen,
+    ui,
+};
+use caelum_core::{application::Provider, remote::VmProvider};
 use rune::El;
 use rune_kit::{ButtonVariant, Kit};
 
@@ -27,6 +33,38 @@ pub(crate) fn start(s: &mut Workspace, id: &str) {
         l.app.check_vm_destination(id, project);
     }
     super::checkout::session(s, id, caelum_core::remote::native::SessionIntent::New);
+}
+
+/// The normal titlebar/shortcut entry: a displayed native thread starts another native
+/// editor with its own provider, while a remote-only Boat thread starts another Boat thread
+/// with its true provider. A picker/launcher choice does not come through here.
+pub(crate) fn start_displayed(s: &mut Workspace, id: &str) {
+    let provider =
+        live(s)
+            .app
+            .remote
+            .saved
+            .checkouts
+            .get(id)
+            .map(|checkout| match checkout.thread.provider {
+                VmProvider::Codex => Some(Provider::Codex),
+                VmProvider::OpenCode if checkout.opencode_runner => Some(Provider::OpenCode),
+                _ => None,
+            });
+    match provider {
+        Some(Some(provider)) => {
+            super::checkout::session_for(
+                s,
+                id,
+                caelum_core::remote::native::SessionIntent::New,
+                Some(provider),
+            );
+        }
+        Some(None) => {
+            new_boat_conversation(s, id);
+        }
+        None => {}
+    }
 }
 
 pub(crate) fn new_boat_conversation(s: &mut Workspace, id: &str) -> bool {

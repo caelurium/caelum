@@ -202,7 +202,7 @@ fn home_targets_decide_new_threads_instead_of_the_previous_conversation() {
         l.app.home.draft.project = None;
         l.app.home.draft.provider = Some(Provider::Codex);
     });
-    click(&mut rt, "new-session");
+    click(&mut rt, "thread-tabs-new");
     let l = live(&rt.state);
     let general = l.app.selected.unwrap();
     assert!(l.app.sessions[general].unbound);
@@ -233,7 +233,7 @@ fn home_targets_decide_new_threads_instead_of_the_previous_conversation() {
         l.app.home.draft.provider = Some(Provider::Codex);
     });
     advance(&mut vm, 0.2);
-    click(&mut vm, "new-session");
+    click(&mut vm, "thread-tabs-new");
     let l = live(&vm.state);
     let fresh = l.app.selected.unwrap();
     assert_eq!(
@@ -241,6 +241,150 @@ fn home_targets_decide_new_threads_instead_of_the_previous_conversation() {
         "boat://checkout/checkout-example"
     );
     assert_eq!(l.app.sessions[fresh].scope.provider, Provider::Codex);
+}
+
+#[test]
+fn home_keeps_the_working_set_and_creates_from_its_titlebar_plus() {
+    use caelum_core::application::Provider;
+
+    let mut rt = live_runtime_size((1280.0, 1000.0));
+    click(&mut rt, "live-session-1");
+    assert!(tab(&rt, 0).is_some() && tab(&rt, 1).is_some());
+    click(&mut rt, "nav-home");
+    assert_eq!(live(&rt.state).panels.screen, crate::panels::Screen::Home);
+    assert!(tab(&rt, 0).is_some() && tab(&rt, 1).is_some());
+    assert!(rt.find("thread-tabs-new").is_some());
+    assert!(
+        rt.find("new-session").is_none(),
+        "Home uses the existing titlebar plus instead of a second New trigger"
+    );
+
+    close_tab(&mut rt, 1);
+    close_tab(&mut rt, 0);
+    assert!(tab(&rt, 0).is_none() && tab(&rt, 1).is_none());
+    assert!(rt.find("thread-tabs-new").is_some());
+
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.home.draft.project = Some("/project".into());
+        l.app.home.draft.provider = Some(Provider::OpenCode);
+    });
+    advance(&mut rt, 0.1);
+    click(&mut rt, "thread-tabs-new");
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, crate::panels::Screen::Conversation);
+    let selected = l.app.selected.unwrap();
+    assert_eq!(l.app.sessions[selected].scope.project, "/project");
+    assert_eq!(l.app.sessions[selected].scope.provider, Provider::OpenCode);
+    assert!(tab(&rt, selected).is_some());
+}
+
+#[test]
+fn remote_boat_pi_and_native_codex_tabs_keep_their_true_provider() {
+    use caelum_core::remote::VmProvider;
+
+    let mut rt = design_runtime("", (1280.0, 1000.0));
+    rt.update(|s, _| crate::remote::scene(s, "remote-machine"));
+    advance(&mut rt, 0.2);
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    let before = live(&rt.state).app.sessions.len();
+    rt.update(|s, _| {
+        let checkout = live_mut(s)
+            .app
+            .remote
+            .saved
+            .checkouts
+            .get_mut("checkout-example")
+            .unwrap();
+        checkout.thread.provider = VmProvider::Pi;
+        checkout.root = None;
+    });
+    advance(&mut rt, 0.1);
+    click(&mut rt, "thread-tabs-new");
+    let l = live(&rt.state);
+    assert_eq!(
+        l.app.remote.saved.checkouts["checkout-example"]
+            .thread
+            .provider,
+        VmProvider::Pi,
+        "a Boat/Pi thread keeps remote-only Pi execution without a native root"
+    );
+    assert_eq!(
+        l.app.sessions.len(),
+        before,
+        "no native Codex editor is created for a Boat/Pi thread"
+    );
+
+    rt.update(|s, _| {
+        let checkout = live_mut(s)
+            .app
+            .remote
+            .saved
+            .checkouts
+            .get_mut("checkout-example")
+            .unwrap();
+        checkout.thread.provider = VmProvider::Codex;
+        checkout.root = Some("/home/user/project".into());
+    });
+    advance(&mut rt, 0.1);
+    click(&mut rt, "thread-tabs-new");
+    let l = live(&rt.state);
+    let native = l.app.selected.unwrap();
+    assert_eq!(
+        l.app.sessions[native].scope.project,
+        "boat://checkout/checkout-example"
+    );
+    assert_eq!(
+        l.app.sessions[native].scope.provider,
+        caelum_core::application::Provider::Codex
+    );
+    assert_eq!(l.app.sessions.len(), before + 1);
+}
+
+#[test]
+fn a_secondary_split_opens_the_new_thread_in_the_focused_primary_editor() {
+    use caelum_core::application::Provider;
+
+    let mut rt = live_runtime_size((1280.0, 1000.0));
+    rt.update(|s, _| {
+        live_mut(s).app.sessions[1].remote_id = Some("split-opencode".into());
+    });
+    rt.update(|s, _| crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical));
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        live(&rt.state).split.active,
+        crate::split::ActivePane::Secondary
+    );
+
+    key(
+        &mut rt,
+        Key::Command('n'),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    advance(&mut rt, 0.2);
+    let l = live(&rt.state);
+    let fresh = l.app.selected.unwrap();
+    assert_ne!(fresh, 1);
+    assert_eq!(
+        l.split.active,
+        crate::split::ActivePane::Primary,
+        "the newly opened primary editor takes focus"
+    );
+    assert_eq!(
+        l.split.visible_secondary(),
+        Some(&crate::split::SecondaryPane::Session(1)),
+        "the split keeps its old secondary pane"
+    );
+    assert_eq!(
+        l.app.sessions[fresh].scope.provider,
+        Provider::OpenCode,
+        "the focused secondary conversation's provider is used"
+    );
+    assert!(l.drafts[fresh].focused);
 }
 
 #[test]
