@@ -4,7 +4,9 @@ mod changes;
 mod context_breakdown;
 mod feedback;
 mod files;
+mod history;
 mod keys;
+pub(crate) use history::{back as history_back, forward as history_forward};
 pub(crate) use keys::{on_key, route_key};
 pub(crate) use review::close_editor as close_review_editor;
 mod links;
@@ -188,7 +190,7 @@ pub struct Panels {
     pub(crate) directory: TextEdit,
     directory_loaded: bool,
     pub(crate) terminal: terminal::State,
-    pub(crate) history: terminal::SessionHistory,
+    pub(crate) history: history::SessionHistory,
 }
 
 struct Selection {

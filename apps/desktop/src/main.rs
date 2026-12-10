@@ -492,7 +492,8 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     if settings::is_open(s) {
         return settings::window(s, &k, cx.titlebar_inset(), &mut layers);
     }
-    let window_width = cx.layout("shell").map_or(1280.0, |r| r[2]);
+    // Both the split view and the activity rail use the outer window's breakpoint.
+    let window_width = cx.layout("workspace-root").map_or(1280.0, |r| r[2]);
 
     let mut sidebar_pane = s.sidebar;
     let mut inspector_pane = s.inspector;
@@ -661,52 +662,36 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             )
             .a11y_hidden()
     }));
-    let toolbar = Toolbar::new()
-        .leading(
-            panels::route_toolbar(s, &k)
-                .unwrap_or_else(|| split::toolbar_heading(s, &k, cx, window_width, pane_border)),
-        )
-        .trailing(if s.live.is_some() {
-            row()
-                .center_y()
-                .gap(4.0)
-                .children(peaceful_toggle(s, &k))
-                .child(context::workspace_button(s, &k))
+    // In the live workspace the single global titlebar above covers this band; the shell
+    // keeps it only as the reserved drag/traffic-light height. Fixture views keep the
+    // standalone header.
+    let toolbar =
+        if s.live.is_some() {
+            Toolbar::new()
         } else {
-            quiet_button(
-                &shell::INSPECTOR,
-                if s.inspector.is_open() {
-                    "Hide changes"
-                } else {
-                    "Show changes"
-                },
-            )
-            .expanded(s.inspector.is_open())
-            .on_press(|s: &mut Workspace| s.inspector.toggle())
-            .build(&k)
-            .key("inspector-toggle")
-        });
+            Toolbar::new()
+                .leading(panels::route_toolbar(s, &k).unwrap_or_else(|| {
+                    split::toolbar_heading(s, &k, cx, window_width, pane_border)
+                }))
+                .trailing(
+                    quiet_button(
+                        &shell::INSPECTOR,
+                        if s.inspector.is_open() {
+                            "Hide changes"
+                        } else {
+                            "Show changes"
+                        },
+                    )
+                    .expanded(s.inspector.is_open())
+                    .on_press(|s: &mut Workspace| s.inspector.toggle())
+                    .build(&k)
+                    .key("inspector-toggle"),
+                )
+        };
 
     let mut shell_kit = k.clone();
     shell_kit.radius.lg = 0.0;
     shell_kit.c.border_muted = k.c.bg_base;
-    let split_active = s
-        .live
-        .as_ref()
-        .is_some_and(|l| l.split.is_visible(window_width));
-    let main = if let Some(tab_bar) = (window_width >= 960.0 && !split_active)
-        .then(|| ui::tabs::bar(s, &k))
-        .flatten()
-    {
-        col()
-            .w_full()
-            .h_full()
-            .min_h(0.)
-            .child(tab_bar)
-            .child(main.grow(1.).min_h(0.))
-    } else {
-        main
-    };
     let main = if let Some(bar) = s.live.as_ref().and_then(|_| remote::native::banner(s, &k)) {
         col()
             .w_full()
@@ -751,7 +736,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .sidebar_toggle(SidebarToggle::new())
         .pane_motion(PaneMotion::new().spring(Spring::new(0.22, 0.0)))
         .reduced_motion(cx.is_reduced_motion());
-    let shell = if s.sidebar.is_open() {
+    let shell = if s.live.is_some() || s.sidebar.is_open() {
         shell.hide_sidebar_toggle()
     } else {
         shell
@@ -764,8 +749,9 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         context::overlay(s, &k, &mut layers);
         live::delete_confirmation(s, &k, &mut layers);
     }
-    let body = if let Some(rail) = (window_width >= 1040.0)
-        .then(|| ui::rail::view(s, &k, cx.titlebar_inset()))
+    let titlebar = ui::titlebar::view(s, &k, cx, window_width, pane_border);
+    let body = if let Some(rail) = ui::rail::visible(window_width)
+        .then(|| ui::rail::view(s, &k))
         .flatten()
     {
         row()
@@ -777,11 +763,13 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         shell
     };
     col()
+        .key("workspace-root")
         .w_full()
         .h_full()
         .on_key(on_key)
         .on_secondary_press(context::workspace)
         .child(body)
+        .children(titlebar)
         .children(layers)
 }
 

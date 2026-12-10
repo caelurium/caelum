@@ -100,7 +100,7 @@ pub fn side_key(s: &mut Workspace, ev: &KeyEvent, _: &mut Tx) -> bool {
         false
     }
 }
-pub fn ask(s: &mut Workspace, _: &mut Tx) {
+pub fn ask(s: &mut Workspace, tx: &mut Tx) {
     let l = live_mut(s);
     let Some(index) = l.commands.side_owner else {
         return;
@@ -108,6 +108,9 @@ pub fn ask(s: &mut Workspace, _: &mut Tx) {
     if l.app.sessions[index].attaching == 0 && l.app.ask(index, l.commands.side_editor.text.clone())
     {
         l.commands.side_editor.focused = false;
+        // The editor unmounts while the independent answer streams. Keep keyboard
+        // ownership on the panel so Escape can still close it and return the draft.
+        tx.focus_when_shown("side-question", false);
     }
 }
 pub fn side_view(s: &Workspace, k: &Kit, padding: f32) -> El {

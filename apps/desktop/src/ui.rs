@@ -4,6 +4,7 @@ pub(crate) mod project_group;
 pub(crate) mod rail;
 pub(crate) mod slider;
 pub(crate) mod tabs;
+pub(crate) mod titlebar;
 
 pub(crate) use composer::composer;
 pub(crate) use composer::composer_card;
@@ -147,6 +148,9 @@ pub fn divider(k: &Kit) -> El {
 
 pub const POPUP_RADIUS: f32 = 10.0;
 pub const POPUP_OFFSET: f32 = 6.0;
+
+/// The one titlebar band across the window: tabs, history and session controls.
+pub const TITLEBAR_HEIGHT: f32 = 44.0;
 
 pub fn popup_scrim<S: 'static>(
     key: impl Into<String>,

@@ -33,6 +33,7 @@ mod settings;
 mod smoke;
 mod starters;
 mod subagents;
+mod tabs;
 mod task_rail;
 mod tools;
 mod transcript;
