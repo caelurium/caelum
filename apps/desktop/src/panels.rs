@@ -24,7 +24,8 @@ mod turn_latency;
 mod turn_summary;
 
 pub use crate::palette::destinations::open_launcher;
-pub(crate) use appearance::appearance_settings;
+pub(crate) use appearance::State as AppearanceState;
+pub(crate) use appearance::{appearance_settings, sync as sync_appearance};
 use changes::changes;
 pub use changes::select_change;
 pub use context_breakdown::context_meter;
@@ -131,6 +132,7 @@ pub struct Panels {
     pub settings_search: TextEdit,
     pub settings_search_cursor: usize,
     pub(crate) settings_project: Option<String>,
+    pub(crate) appearance: AppearanceState,
     pub screen: Screen,
     pub inspector: Screen,
     overlay: Option<Overlay>,
@@ -203,6 +205,7 @@ impl Default for Panels {
             settings_search: TextEdit::new(""),
             settings_search_cursor: 0,
             settings_project: None,
+            appearance: Default::default(),
             screen: Screen::Conversation,
             inspector: Screen::Files,
             overlay: None,

@@ -459,7 +459,7 @@ impl Task {
             Self::ImportSettings { path } => Preferences::import_tauri(
                 &std::fs::read_to_string(path).map_err(|e| e.to_string())?,
             )
-            .map(TaskReply::Preferences),
+            .map(|preferences| TaskReply::Preferences(Box::new(preferences))),
         }
     }
 }

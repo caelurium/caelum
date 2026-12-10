@@ -258,7 +258,7 @@ impl Workspace {
         });
         self.note_worktree_completion(&task, &result);
         if let Ok(TaskReply::Preferences(settings)) = &result {
-            self.preferences = settings.clone();
+            self.preferences = settings.as_ref().clone();
         }
         if let (
             Task::Shell {

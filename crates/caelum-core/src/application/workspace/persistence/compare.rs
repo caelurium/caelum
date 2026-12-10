@@ -85,6 +85,8 @@ impl Workspace {
             accent_color,
             density,
             contrast,
+            ui_font,
+            code_font,
             home_background,
             peaceful_mode,
             dim_inactive_split,
@@ -112,6 +114,8 @@ impl Workspace {
             || *accent_color != saved.accent_color
             || *density != saved.density
             || *contrast != saved.contrast
+            || *ui_font != saved.ui_font
+            || *code_font != saved.code_font
             || *home_background != saved.home_background
             || *peaceful_mode != saved.peaceful_mode
             || *dim_inactive_split != saved.dim_inactive_split
