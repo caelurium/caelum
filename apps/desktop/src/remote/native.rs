@@ -120,7 +120,24 @@ pub(crate) fn open(l: &mut Live, id: &str, intent: SessionIntent) -> bool {
 }
 
 pub(crate) fn poll(l: &mut Live) -> bool {
-    if let Some(project) = l.app.active_project.as_deref()
+    // Home's destination and the remote screen's selected checkout can own a
+    // terminal without `active_project` pointing at them. `navigation_path`
+    // already resolves Home; Remote falls back to its selection.
+    let context = crate::checkouts::navigation_path(l)
+        .map(str::to_owned)
+        .or_else(|| {
+            (l.panels.screen == Screen::Remote)
+                .then(|| {
+                    l.app
+                        .remote
+                        .saved
+                        .selected
+                        .as_deref()
+                        .map(caelum_core::remote::native::project_key)
+                })
+                .flatten()
+        });
+    if let Some(project) = context.as_deref()
         && let (Some(id), Some(key)) = (checkout_id(project), lane(project))
         && l.native.status(key).is_none()
         && l.app.can_open_vm_session(id)

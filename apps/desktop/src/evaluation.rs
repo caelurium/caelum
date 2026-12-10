@@ -673,6 +673,9 @@ pub fn scene(state: &mut Workspace, name: &str) {
     if name == "checkpoints" {
         return scenes::checkpoints(state);
     }
+    if name == "terminal" {
+        return crate::panels::terminal_scene(state);
+    }
     if feed::scene(state, name) {
         return;
     }

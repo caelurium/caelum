@@ -23,6 +23,8 @@ mod queue;
 mod review;
 mod task_rail;
 mod terminal;
+pub(crate) use terminal::paste as terminal_paste;
+pub(crate) use terminal::scene as terminal_scene;
 mod turn_latency;
 mod turn_summary;
 
@@ -191,6 +193,7 @@ pub struct Panels {
     directory_loaded: bool,
     pub(crate) terminal: terminal::State,
     pub(crate) history: history::SessionHistory,
+    pub(crate) terminals: crate::terminal::Terminals,
 }
 
 struct Selection {
@@ -262,6 +265,7 @@ impl Default for Panels {
             directory: TextEdit::new(""),
             directory_loaded: false,
             terminal: Default::default(),
+            terminals: Default::default(),
             history: Default::default(),
         }
     }
@@ -343,6 +347,8 @@ impl Panels {
     }
     pub fn sync(&mut self, app: &Application) -> bool {
         let mut form_changed = self.worktree_mut().is_some_and(|form| form.sync(app));
+        form_changed |= self.terminals.retain_open(app);
+        self.terminal.retain(app);
         if self
             .worktree()
             .is_some_and(crate::worktree::Form::selected_home_checkout)
@@ -577,6 +583,12 @@ impl Panels {
 
     pub(crate) fn clear_change_selection(&mut self) {
         self.change_file = None;
+    }
+}
+
+impl Drop for Panels {
+    fn drop(&mut self) {
+        self.terminals.shutdown();
     }
 }
 

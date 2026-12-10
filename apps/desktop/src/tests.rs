@@ -36,6 +36,7 @@ mod starters;
 mod subagents;
 mod tabs;
 mod task_rail;
+mod terminal;
 mod tools;
 mod transcript;
 mod turn_browser;

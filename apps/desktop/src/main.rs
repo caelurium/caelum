@@ -32,6 +32,7 @@ mod split;
 mod starters;
 mod state;
 mod subagents;
+mod terminal;
 mod theme;
 mod ui;
 mod updates;
@@ -775,6 +776,11 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .w_full()
         .h_full()
         .on_key(on_key)
+        .on_paste(|s: &mut Workspace, text, tx| {
+            if tx.focus_within("terminal-screen") {
+                panels::terminal_paste(s, text);
+            }
+        })
         .on_secondary_press(context::workspace)
         .child(body)
         .children(titlebar)
