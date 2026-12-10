@@ -50,8 +50,8 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
             match pr.review_decision.as_deref() {
                 Some("CHANGES_REQUESTED") => ("Changes requested", k.c.warning.fg),
                 Some("APPROVED") => ("Approved", k.c.success.fg),
-                Some("REVIEW_REQUIRED") => ("Review required", k.c.text_accent),
-                _ => ("Open", k.c.text_accent),
+                Some("REVIEW_REQUIRED") => ("Review required", k.c.warning.fg),
+                _ => ("Open", k.c.success.fg),
             }
         };
         let project_owned = project.to_owned();
