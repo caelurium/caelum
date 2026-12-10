@@ -164,6 +164,10 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
         page: Page::Appearance,
         title: "Translucent sidebar",
         terms: "appearance transparency blur sidebar",
+        target: Target::Row {
+            focus: Some("translucent-sidebar-switch"),
+        },
+        available: None,
     },
     SearchEntry {
         page: Page::Appearance,

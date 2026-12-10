@@ -10,7 +10,7 @@ use crate::{
     ui,
 };
 use caelum_core::{
-    application::{FeedSession, Scope, Workspace as Application},
+    application::{FeedSession, Workspace as Application},
     remote::VmLink,
 };
 use rune::{El, Icon, Tx, icon};
@@ -23,7 +23,6 @@ use rune_kit::{
 pub(crate) enum Open {
     Local {
         index: usize,
-        scope: Scope,
         remote_id: Option<String>,
     },
     Vm(VmLink),
@@ -36,7 +35,6 @@ impl Open {
                 let session = app.sessions.get(*index)?;
                 (!session.forgotten() && !session.archived()).then(|| Self::Local {
                     index: *index,
-                    scope: session.scope.clone(),
                     remote_id: session.remote_id.clone(),
                 })
             }
@@ -61,12 +59,40 @@ impl Open {
 
     fn id(&self) -> String {
         match self {
+            // The local slot stays the same from draft through attach and does not depend on
+            // a provider conversation id that can repeat across projects or providers.
+            Self::Local { index, .. } => format!("local-{index}"),
+            // Length-prefix the checkout so no two VM links can share one string.
+            Self::Vm(link) => format!(
+                "vm-{}-{}-{}",
+                link.checkout.len(),
+                link.checkout,
+                link.thread
+            ),
+        }
+    }
+
+    fn target(&self, app: &Application) -> Option<FeedSession> {
+        match self {
             Self::Local {
                 index, remote_id, ..
-            } => remote_id
-                .as_ref()
-                .map_or_else(|| format!("draft-{index}"), |id| format!("session-{id}")),
-            Self::Vm(link) => format!("vm-{}-{}", link.checkout, link.thread),
+            } => {
+                let session = app
+                    .sessions
+                    .get(*index)
+                    .filter(|session| !session.forgotten() && !session.archived())?;
+                if remote_id
+                    .as_ref()
+                    .zip(session.remote_id.as_ref())
+                    .is_some_and(|(want, now)| want != now)
+                {
+                    return None;
+                }
+                Some(FeedSession::Local(*index))
+            }
+            Self::Vm(link) => app
+                .can_open_vm_thread(link)
+                .then(|| FeedSession::Vm(link.clone())),
         }
     }
 }
@@ -102,28 +128,26 @@ impl State {
         };
         for mut tab in self.open.drain(..) {
             match &mut tab {
-                Open::Local {
-                    index,
-                    scope,
-                    remote_id,
-                } => {
-                    let owner = app.sessions.get(*index).filter(|session| {
-                        session.scope == *scope && !session.forgotten() && !session.archived()
-                    });
-                    if let Some(session) = owner {
-                        *remote_id = session.remote_id.clone();
-                    } else if let Some(want) = remote_id.as_deref() {
-                        let found = app.sessions.iter().position(|session| {
-                            session.scope == *scope
-                                && session.remote_id.as_deref() == Some(want)
-                                && !session.forgotten()
-                                && !session.archived()
-                        });
-                        let Some(found) = found else { continue };
-                        *index = found;
-                    } else {
+                Open::Local { index, remote_id } => {
+                    let Some(session) = app
+                        .sessions
+                        .get(*index)
+                        .filter(|session| !session.forgotten() && !session.archived())
+                    else {
+                        continue;
+                    };
+                    // The local slot is the tab's identity. A keyed owner that turned into a
+                    // different keyed session means the slot no longer holds this tab; drop it
+                    // instead of acting on the replacement. Draft -> keyed, keyed -> draft and
+                    // draft -> project attaches keep the same slot and stay open.
+                    if remote_id
+                        .as_ref()
+                        .zip(session.remote_id.as_ref())
+                        .is_some_and(|(want, now)| want != now)
+                    {
                         continue;
                     }
+                    *remote_id = session.remote_id.clone();
                     if !open.iter().any(|existing| existing.matches(&tab.feed())) {
                         open.push(tab);
                     }
@@ -186,9 +210,11 @@ impl State {
 }
 
 fn activate(s: &mut Workspace, tab: &Open) {
-    match tab {
-        Open::Local { index, .. } => crate::live::select_session(s, *index),
-        Open::Vm(link) => crate::remote::open_session_row(s, link),
+    let target = tab.target(&live(s).app);
+    match target {
+        Some(FeedSession::Local(index)) => crate::live::select_session(s, index),
+        Some(FeedSession::Vm(link)) => crate::remote::open_session_row(s, &link),
+        None => {}
     }
 }
 
@@ -299,7 +325,7 @@ fn item<'a>(s: &'a Workspace, k: &Kit, tab: &Open, active: bool) -> TabItem<'a, 
         ),
     };
     let glyph = provider_glyph(&provider).map(|glyph| {
-        icon(glyph, 12.0)
+        icon(glyph, 14.0)
             .color(if active {
                 k.c.icon_base
             } else {

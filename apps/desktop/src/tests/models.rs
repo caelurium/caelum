@@ -601,6 +601,9 @@ fn settings_provider_and_composer_choices_apply_to_first_send() {
         );
     });
     fill(&mut rt, "live-draft-0", "Keep this Codex draft");
+    rt.update(|s, _| {
+        s.live.as_mut().unwrap().app.sessions[0].remote_id = Some("displayed-codex".into());
+    });
     choose_workspace_action(&mut rt, "Settings…");
     click(&mut rt, "settings-providers");
     click(&mut rt, "default-provider-trigger");
@@ -610,6 +613,13 @@ fn settings_provider_and_composer_choices_apply_to_first_send() {
     let index = rt.state.live.as_ref().unwrap().app.selected.unwrap();
     let draft = format!("live-draft-{index}");
     assert_ne!(index, 0);
+    assert_eq!(
+        rt.state.live.as_ref().unwrap().app.sessions[index]
+            .scope
+            .provider,
+        Provider::Codex,
+        "the displayed conversation's provider wins over the configured default"
+    );
     assert_eq!(
         rt.state.live.as_ref().unwrap().drafts[0].text,
         "Keep this Codex draft"
