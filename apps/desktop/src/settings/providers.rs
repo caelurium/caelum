@@ -273,6 +273,11 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                     col()
                         .w_full()
                         .gap(2.0)
+                        .role("group")
+                        .label("Subagent models")
+                        .focusable(true)
+                        .focus_ring(1.0, 0.0, k.c.border_focus)
+                        .key("settings-subagent-models")
                         .child(
                             text("Subagent models")
                                 .font(k.ty.ui_medium)
@@ -374,7 +379,8 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .on_press(move |s: &mut Workspace| {
                 live_mut(s).app.toggle_favorite_model(&favorite_scope, &id);
             })
-            .build(k),
+            .build(k)
+            .key("favorite-model"),
         );
     }
     panel = panel.child(ui::divider(k)).child(
@@ -384,7 +390,8 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .on_press(move |s: &mut Workspace| {
                     live_mut(s).app.reset_provider_options(&scope);
                 })
-                .build(k),
+                .build(k)
+                .key("reset-provider-defaults"),
         ),
     );
     body.child(
