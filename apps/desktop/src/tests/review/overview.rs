@@ -163,3 +163,38 @@ fn loading_and_failed_reviews_keep_navigation_and_retained_content_accessible() 
         assert!(element(&rt, &format!("live-draft-{}", selected.unwrap())).focused);
     }
 }
+
+#[test]
+fn pull_request_rows_use_cached_lifecycle_state_for_merged_and_closed() {
+    for (scene, label) in [("merge-merged", "Merged"), ("merge-closed", "Closed")] {
+        for dark in [false, true] {
+            let app = spec();
+            let mut state = crate::evaluation::design();
+            crate::evaluation::scene(&mut state, scene);
+            let mut rt = Runtime::new(state, app.view, (1280.0, 1000.0), Env::new(dark, 1.0));
+            rt.poll = app.poll;
+            rt.on_key = app.on_key;
+            rt.set_font_families(app.families.0, app.families.1);
+            advance(&mut rt, 0.5);
+            rt.update(crate::overview::open);
+            advance(&mut rt, 0.3);
+            click(&mut rt, "overview-tab-prs");
+            let status = rt
+                .elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.text.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("missing {label} status for {scene} in {dark:?}"));
+            let k = crate::theme::kit(dark);
+            let expected = if label == "Merged" {
+                crate::theme::merged_pull_request(&k)
+            } else {
+                k.c.danger.fg
+            };
+            assert_eq!(
+                status.text_color,
+                Some(expected),
+                "{scene} must keep its lifecycle ink in the Overview list ({dark:?})"
+            );
+        }
+    }
+}
