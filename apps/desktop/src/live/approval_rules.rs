@@ -197,7 +197,14 @@ pub(crate) fn actions(l: &Live, prompt: &ApprovalPrompt, k: &Kit) -> El {
         )
 }
 
-fn visible_inline(l: &Live, index: usize) -> bool {
+fn page_obscured(l: &Live) -> bool {
+    l.panels.placement(l.window_width.get()) == Some(crate::panels::Placement::Page)
+}
+
+fn visible_inline(l: &Live, index: usize, page: bool) -> bool {
+    if page {
+        return false;
+    }
     if l.panels.screen == Screen::Conversation && l.app.selected == Some(index) {
         return true;
     }
@@ -261,9 +268,10 @@ fn shown_inline(
     l: &Live,
     prompt: &ApprovalPrompt,
     overview_rows: Option<&std::collections::HashSet<usize>>,
+    page: bool,
 ) -> bool {
     if (0..l.app.sessions.len())
-        .any(|index| visible_inline(l, index) && prompt_matches_session(l, index, prompt))
+        .any(|index| visible_inline(l, index, page) && prompt_matches_session(l, index, prompt))
     {
         return true;
     }
@@ -292,7 +300,8 @@ fn candidates(l: &Live) -> Vec<Candidate<'_>> {
     if l.app.approvals.is_empty() {
         return Vec::new();
     }
-    let overview_rows = overview_rows(l);
+    let page = page_obscured(l);
+    let overview_rows = (!page).then(|| overview_rows(l)).flatten();
     let mut seen = std::collections::HashSet::new();
     let mut candidates = Vec::new();
     for prompt in &l.app.approvals {
@@ -302,7 +311,7 @@ fn candidates(l: &Live) -> Vec<Candidate<'_>> {
             prompt.session_id.as_deref(),
             prompt.request_id.as_str(),
         );
-        if !seen.insert(identity) || shown_inline(l, prompt, overview_rows.as_ref()) {
+        if !seen.insert(identity) || shown_inline(l, prompt, overview_rows.as_ref(), page) {
             continue;
         }
         let Some(owner) = owner_index(l, prompt) else {
@@ -368,7 +377,7 @@ fn respond(
 
 pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     let l = live(s);
-    if l.base_obscured() {
+    if l.panels.modal().is_some() {
         return;
     }
     let candidates = candidates(l);
@@ -411,7 +420,7 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         .role("alertdialog")
         .label("Approval needed")
         .pin(None, Some(52.0), Some(16.0), None)
-        .w(324.0)
+        .w((l.window_width.get() - 32.0).clamp(0.0, 324.0))
         .padding(14.0)
         .gap(10.0)
         .radius(12.0)

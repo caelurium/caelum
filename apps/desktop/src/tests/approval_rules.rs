@@ -50,11 +50,13 @@ fn approval_controls_show_matches_in_the_transcript_and_revoke_from_the_heading(
             .app
             .apply(Event::Approvals(vec![pending.clone()]))
     });
+    advance(&mut rt, 0.1);
     click(&mut rt, "session-approval-rules");
     assert!(rt.elements().iter().any(|e| e.text.as_deref()
         == Some("Run git status in the checkout root")
         && e.visible[3] > 0.));
-    click(&mut rt, "revoke-rule-0");
+    assert!(rt.accessibility_action("revoke-rule-0", rune::accesskit::Action::Focus, None));
+    key(&mut rt, Key::Enter, Mods::default());
     key(&mut rt, Key::Escape, Mods::default());
     // The trigger was hidden while the page was open. As soon as the page closes
     // it must land where it can be clicked, rather than gliding to its new
@@ -84,7 +86,8 @@ fn approval_controls_show_matches_in_the_transcript_and_revoke_from_the_heading(
         Some("1 auto-allow rule")
     );
     click(&mut rt, "session-approval-rules");
-    click(&mut rt, "clear-approval-rules");
+    assert!(rt.accessibility_action("clear-approval-rules", rune::accesskit::Action::Focus, None));
+    key(&mut rt, Key::Enter, Mods::default());
     assert!(rt.find("session-approval-rules").is_none());
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.1);
@@ -462,11 +465,11 @@ fn floating_approval_yields_to_inline_split_and_overview_prompts() {
         rt.find("floating-approval-overlay").is_some(),
         "the approval stays reachable while browsing files"
     );
-    rt.update(|s, _| crate::panels::show(s, crate::panels::Screen::Settings));
+    rt.update(|s, _| crate::panels::show(s, crate::panels::Screen::Fork));
     advance(&mut rt, 0.3);
     assert!(
         rt.find("floating-approval-overlay").is_none(),
-        "modal settings own the surface above the floating approval"
+        "a modal dialog owns the surface above the floating approval"
     );
 }
 
@@ -654,5 +657,89 @@ fn overview_approval_rechecks_checkout_readiness_before_answering() {
                 Command::Approve(prompt, _) if prompt.request_id == "overview-readiness"
             )),
         "an unavailable checkout must not receive the overview decision"
+    );
+}
+
+#[test]
+fn routed_narrow_page_keeps_a_background_approval_reachable() {
+    let mut rt = live_runtime_size((800.0, 620.0));
+    let prompt = {
+        let l = live(&rt.state);
+        approval_prompt(
+            &l.app.sessions[1].scope,
+            "thread-background",
+            "page-background",
+            "Run the background checks?",
+            "cargo test -p caelum-core",
+            "page-background-attempt",
+        )
+    };
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.select(0);
+        l.app.sessions[0].remote_id = Some("thread-main".into());
+        l.app.sessions[1].remote_id = Some("thread-background".into());
+        l.app.sessions[1].title = "Background session".into();
+        l.app.apply(Event::Approvals(vec![prompt.clone()]));
+        let owner = l.app.sessions[1].key().unwrap();
+        crate::live::open_rules(l, owner);
+    });
+    advance(&mut rt, 0.4);
+    let l = live(&rt.state);
+    assert!(matches!(
+        l.panels.placement(l.window_width.get()),
+        Some(crate::panels::Placement::Page)
+    ));
+    assert!(
+        rt.find("floating-approval-overlay").is_some(),
+        "a page that hides the foreground transcript must not hide a background approval"
+    );
+    assert_eq!(
+        element(&rt, "floating-approval-command").text.as_deref(),
+        Some("cargo test -p caelum-core")
+    );
+}
+
+#[test]
+fn secondary_split_only_suppresses_its_own_visible_approval() {
+    let mut rt = live_runtime_size((1280.0, 1000.0));
+    let (visible, background) = {
+        let l = live(&rt.state);
+        (
+            approval_prompt(
+                &l.app.sessions[1].scope,
+                "thread-split",
+                "split-visible",
+                "Run the split checks?",
+                "cargo test -p caelum-desktop",
+                "split-visible-attempt",
+            ),
+            approval_prompt(
+                &l.app.sessions[2].scope,
+                "thread-background",
+                "split-background",
+                "Run the background checks?",
+                "cargo test -p caelum-core",
+                "split-background-attempt",
+            ),
+        )
+    };
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.select(0);
+        l.app.sessions[0].remote_id = Some("thread-main".into());
+        l.app.sessions[1].remote_id = Some("thread-split".into());
+        l.app.sessions[1].title = "Split session".into();
+        l.app.sessions[2].remote_id = Some("thread-background".into());
+        l.app.sessions[2].title = "Background session".into();
+        l.app
+            .apply(Event::Approvals(vec![visible.clone(), background.clone()]));
+    });
+    rt.update(|s, _| crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical));
+    advance(&mut rt, 0.4);
+    assert_eq!(
+        element(&rt, "floating-approval-command").text.as_deref(),
+        Some("cargo test -p caelum-core"),
+        "the split shows its own approval inline but must not hide another thread's"
     );
 }
