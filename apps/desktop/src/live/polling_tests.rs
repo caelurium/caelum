@@ -1,5 +1,5 @@
 use super::*;
-use caelum_core::application::{Attachment, Command, Provider, Reply};
+use caelum_core::application::{Attachment, Command, Provider, Reply, Scope};
 use serde_json::json;
 use std::{hint::black_box, time::Instant};
 
