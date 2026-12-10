@@ -14,6 +14,10 @@ pub(crate) fn view(
     let screen = l.panels.screen;
     let page = l.panels.placement(window_width) == Some(panels::Placement::Page);
     let split = l.split.is_visible(window_width);
+    let threads = matches!(
+        screen,
+        panels::Screen::Conversation | panels::Screen::Remote | panels::Screen::Home
+    );
     let can_back = l.panels.history.can_go_back();
     let can_forward = l.panels.history.can_go_forward();
     let mut leading = row()
@@ -56,10 +60,7 @@ pub(crate) fn view(
         panels::route_toolbar(s, k)
     } else if split {
         Some(split::toolbar_heading(s, k, cx, window_width, pane_border))
-    } else if matches!(
-        screen,
-        panels::Screen::Conversation | panels::Screen::Remote | panels::Screen::Home
-    ) {
+    } else if threads {
         Some(ui::tabs::strip(
             s,
             k,
@@ -73,6 +74,9 @@ pub(crate) fn view(
     // returns. Land it at once so its buttons never glide under the pointer or
     // across the tabs; presence and colour springs are unaffected.
     let mut trailing = row().center_y().gap(4.0).instant_changes();
+    if threads && split && !page {
+        trailing = trailing.child(ui::tabs::plus(k));
+    }
     if screen == panels::Screen::Conversation
         && !page
         && !split

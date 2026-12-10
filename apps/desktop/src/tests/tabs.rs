@@ -521,45 +521,53 @@ fn new_tab_is_reachable_at_800_with_the_older_tab_and_draft_intact() {
 fn a_secondary_split_opens_the_new_thread_in_the_focused_primary_editor() {
     use caelum_core::application::Provider;
 
-    let mut rt = live_runtime_size((1280.0, 1000.0));
-    rt.update(|s, _| {
-        live_mut(s).app.sessions[1].remote_id = Some("split-opencode".into());
-    });
-    rt.update(|s, _| crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical));
-    advance(&mut rt, 0.2);
-    assert_eq!(
-        live(&rt.state).split.active,
-        crate::split::ActivePane::Secondary
-    );
+    for click_plus in [true, false] {
+        let mut rt = live_runtime_size((1280.0, 1000.0));
+        rt.update(|s, _| {
+            live_mut(s).app.sessions[1].remote_id = Some("split-opencode".into());
+        });
+        rt.update(|s, _| {
+            crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical)
+        });
+        advance(&mut rt, 0.2);
+        assert_eq!(
+            live(&rt.state).split.active,
+            crate::split::ActivePane::Secondary
+        );
 
-    key(
-        &mut rt,
-        Key::Command('n'),
-        Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    );
-    advance(&mut rt, 0.2);
-    let l = live(&rt.state);
-    let fresh = l.app.selected.unwrap();
-    assert_ne!(fresh, 1);
-    assert_eq!(
-        l.split.active,
-        crate::split::ActivePane::Primary,
-        "the newly opened primary editor takes focus"
-    );
-    assert_eq!(
-        l.split.visible_secondary(),
-        Some(&crate::split::SecondaryPane::Session(1)),
-        "the split keeps its old secondary pane"
-    );
-    assert_eq!(
-        l.app.sessions[fresh].scope.provider,
-        Provider::OpenCode,
-        "the focused secondary conversation's provider is used"
-    );
-    assert!(l.drafts[fresh].focused);
+        if click_plus {
+            click(&mut rt, "thread-tabs-new");
+        } else {
+            key(
+                &mut rt,
+                Key::Command('n'),
+                Mods {
+                    cmd: true,
+                    ..Default::default()
+                },
+            );
+        }
+        advance(&mut rt, 0.2);
+        let l = live(&rt.state);
+        let fresh = l.app.selected.unwrap();
+        assert_ne!(fresh, 1);
+        assert_eq!(
+            l.split.active,
+            crate::split::ActivePane::Primary,
+            "the newly opened primary editor takes focus"
+        );
+        assert_eq!(
+            l.split.visible_secondary(),
+            Some(&crate::split::SecondaryPane::Session(1)),
+            "the split keeps its old secondary pane"
+        );
+        assert_eq!(
+            l.app.sessions[fresh].scope.provider,
+            Provider::OpenCode,
+            "the focused secondary conversation's provider is used"
+        );
+        assert!(l.drafts[fresh].focused);
+    }
 }
 
 #[test]

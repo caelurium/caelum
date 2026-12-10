@@ -340,7 +340,7 @@ fn item<'a>(s: &'a Workspace, k: &Kit, tab: &Open, active: bool) -> TabItem<'a, 
     item
 }
 
-fn plus(k: &Kit) -> El {
+pub(super) fn plus(k: &Kit) -> El {
     IconButton::new(&PLUS)
         .control_size(ControlSize::Small)
         .variant(IconButtonVariant::GhostMuted)
