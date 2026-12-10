@@ -65,6 +65,12 @@ impl Live {
 
     pub(super) fn start_draft(&mut self, project: Option<String>, provider: Provider) {
         self.schedule();
+        if let Some(project) = project.as_deref()
+            && !crate::remote::native::supports(project, provider)
+        {
+            crate::palette::destinations::open(self);
+            return;
+        }
         let from_secondary =
             self.split.effective_active(self.window_width.get()) == ActivePane::Secondary;
         self.reveal_new_session();
@@ -83,7 +89,9 @@ impl Live {
                 };
                 index
             }
-            Some(project) => self.app.project_draft(Scope { project, provider }),
+            Some(project) => self
+                .app
+                .new_thread(Scope { project, provider }, self.app.selected),
             None => {
                 let index = self
                     .reusable_general(provider)
