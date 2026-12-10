@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn translucent_sidebar_follows_the_open_pane_only_on_macos() {
+    let mut rt = design_runtime("messages", (800., 620.));
+    assert!(rt.system_materials().is_empty());
+    choose_workspace_action(&mut rt, "Settings…");
+    advance(&mut rt, 0.3);
+    reveal(&mut rt, "translucent-sidebar-switch");
+    click(&mut rt, "translucent-sidebar-switch");
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.4);
+    if cfg!(target_os = "macos") {
+        let pane = element(&rt, "sidebar-pane").rect;
+        let draws = rt.system_materials();
+        assert_eq!(draws.len(), 1);
+        assert_eq!(draws[0].material, rune::SystemMaterial::Sidebar);
+        let (bounds, _) = draws[0].points(rt.window_scale());
+        assert!((bounds[0] - f64::from(pane[0])).abs() < 1.0);
+        assert!((bounds[2] - f64::from(pane[2])).abs() < 1.0);
+        assert!(bounds[1] >= f64::from(crate::ui::TITLEBAR_HEIGHT) - 1.0);
+    } else {
+        assert!(rt.system_materials().is_empty());
+    }
+    click(&mut rt, "sidebar-toggle");
+    advance(&mut rt, 0.4);
+    assert!(rt.system_materials().is_empty());
+}
+
+#[test]
 fn separate_projects_and_sessions_scroll_independently_with_compact_rows() {
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("sidebar-projects", size);

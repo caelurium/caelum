@@ -11,7 +11,10 @@ use rune::{App, Chrome, KeyEvent, MenuItem, Shortcut, Tx};
 
 pub fn configure(app: App<Workspace>) -> App<Workspace> {
     #[cfg(target_os = "macos")]
-    let app = app.keep_running();
+    let app = app.keep_running().window_options(rune::WindowOptions {
+        transparent: true,
+        ..Default::default()
+    });
     app.standard_menus()
         .on_focus(|s, focused, _| {
             if s.live.is_some() {

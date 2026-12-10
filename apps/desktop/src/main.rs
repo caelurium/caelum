@@ -88,8 +88,18 @@ fn quiet_button(glyph: &'static Icon, label: &str) -> IconButton {
 }
 
 fn sidebar(s: &Workspace, k: &Kit) -> El {
-    if s.live.is_some() {
-        return live::sidebar(s, k);
+    if let Some(l) = &s.live {
+        let threads = live::sidebar(s, k).px(12.0);
+        if cfg!(target_os = "macos") && l.app.preferences.translucent_sidebar {
+            return col()
+                .key("workspace-sidebar-material")
+                .w_full()
+                .h_full()
+                .system_material(rune::SystemMaterial::Sidebar)
+                .fill(k.c.bg_deep)
+                .child(threads.fill(k.alpha(k.c.bg_deep, if k.dark { 0.82 } else { 0.87 })));
+        }
+        return threads;
     }
     let mut sidebar = Sidebar::new()
         .label("Sessions")
@@ -463,19 +473,16 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let k = s.live.as_ref().map_or_else(
         || theme::kit(dark),
         |live| {
-            theme::with_translucent_sidebar(
-                theme::with_contrast(
-                    theme::with_density(
-                        theme::appearance(
-                            dark,
-                            live.app.preferences.theme_family_for(dark),
-                            &live.app.preferences.accent_color,
-                        ),
-                        &live.app.preferences.density,
+            theme::with_contrast(
+                theme::with_density(
+                    theme::appearance(
+                        dark,
+                        live.app.preferences.theme_family_for(dark),
+                        &live.app.preferences.accent_color,
                     ),
-                    live.app.preferences.contrast,
+                    &live.app.preferences.density,
                 ),
-                live.app.preferences.translucent_sidebar,
+                live.app.preferences.contrast,
             )
         },
     );
@@ -702,6 +709,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     } else {
         main
     };
+    let inset = if s.live.is_some() { 0.0 } else { 12.0 };
     let shell = SplitView::new(main)
         .sidebar(
             &sidebar_pane,
@@ -732,7 +740,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .frame_inset(0.0)
-        .sidebar_padding(12.0, 12.0)
+        .sidebar_padding(inset, inset)
         .sidebar_toggle(SidebarToggle::new())
         .pane_motion(PaneMotion::new().spring(Spring::new(0.22, 0.0)))
         .reduced_motion(cx.is_reduced_motion());
