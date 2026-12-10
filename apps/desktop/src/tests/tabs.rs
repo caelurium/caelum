@@ -343,6 +343,181 @@ fn remote_boat_pi_and_native_codex_tabs_keep_their_true_provider() {
 }
 
 #[test]
+fn unsupported_remote_thread_opens_the_destination_picker_and_keeps_the_thread() {
+    use caelum_core::remote::VmProvider;
+
+    let mut rt = design_runtime("", (1280.0, 1000.0));
+    rt.update(|s, _| crate::remote::scene(s, "remote-machine"));
+    advance(&mut rt, 0.2);
+    key(&mut rt, Key::Escape, Mods::default());
+    let before = live(&rt.state).app.sessions.len();
+    let thread_before = live(&rt.state).app.remote.saved.checkouts["checkout-example"]
+        .thread
+        .editor_key("checkout-example")
+        .to_owned();
+
+    click(&mut rt, "thread-tabs-new");
+    let l = live(&rt.state);
+    assert!(crate::palette::destinations::shown(l));
+    assert_eq!(
+        l.app.remote.saved.checkouts["checkout-example"]
+            .thread
+            .provider,
+        VmProvider::OpenCode,
+        "an unsupported OpenCode lane is not silently changed to Pi"
+    );
+    assert_eq!(
+        l.app.remote.saved.checkouts["checkout-example"]
+            .thread
+            .editor_key("checkout-example"),
+        thread_before
+    );
+    assert_eq!(l.app.sessions.len(), before);
+}
+
+#[test]
+fn boat_codex_without_a_native_root_starts_a_boat_codex_thread() {
+    use caelum_core::remote::VmProvider;
+
+    let mut rt = design_runtime("", (1280.0, 1000.0));
+    rt.update(|s, _| crate::remote::scene(s, "remote-machine"));
+    advance(&mut rt, 0.2);
+    key(&mut rt, Key::Escape, Mods::default());
+    let before = live(&rt.state).app.sessions.len();
+    rt.update(|s, _| {
+        let checkout = live_mut(s)
+            .app
+            .remote
+            .saved
+            .checkouts
+            .get_mut("checkout-example")
+            .unwrap();
+        checkout.thread.provider = VmProvider::Codex;
+        checkout.root = None;
+    });
+    advance(&mut rt, 0.1);
+    click(&mut rt, "thread-tabs-new");
+    let l = live(&rt.state);
+    assert_eq!(
+        l.app.remote.saved.checkouts["checkout-example"]
+            .thread
+            .provider,
+        VmProvider::Codex,
+        "Boat Codex creation keeps Codex when the native checkout has no root"
+    );
+    assert_eq!(l.app.sessions.len(), before);
+}
+
+#[test]
+fn runner_checkout_does_not_override_a_displayed_codex_thread() {
+    use caelum_core::application::Provider;
+    use caelum_core::remote::VmProvider;
+
+    let mut rt = design_runtime("", (1280.0, 1000.0));
+    rt.update(|s, _| crate::remote::scene(s, "remote-runner"));
+    advance(&mut rt, 0.2);
+    rt.update(|s, _| {
+        live_mut(s)
+            .app
+            .remote
+            .saved
+            .checkouts
+            .get_mut("checkout-example")
+            .unwrap()
+            .thread
+            .provider = VmProvider::Codex;
+    });
+    advance(&mut rt, 0.1);
+    click(&mut rt, "thread-tabs-new");
+    let l = live(&rt.state);
+    let opened = l.app.selected.unwrap();
+    assert_eq!(
+        l.app.sessions[opened].scope.project, "boat://checkout/checkout-example",
+        "the runner flag does not force the OpenCode lane"
+    );
+    assert_eq!(l.app.sessions[opened].scope.provider, Provider::Codex);
+}
+
+#[test]
+fn native_wait_keeps_the_displayed_provider_through_restore() {
+    use caelum_core::application::Provider;
+    use caelum_core::remote::VmProvider;
+
+    let mut rt = design_runtime("", (1280.0, 1000.0));
+    rt.update(|s, _| crate::remote::scene(s, "remote-runner"));
+    advance(&mut rt, 0.2);
+    rt.update(|s, _| {
+        live_mut(s)
+            .app
+            .remote
+            .saved
+            .checkouts
+            .get_mut("checkout-example")
+            .unwrap()
+            .thread
+            .provider = VmProvider::Codex;
+        let l = live_mut(s);
+        l.app
+            .check_vm_destination("checkout-example", "/projects/caelum".into());
+        let machine = l.app.remote.inventory.as_ref().unwrap().machines[0].clone();
+        let checkout = l
+            .app
+            .remote
+            .saved
+            .checkouts
+            .get_mut("checkout-example")
+            .unwrap();
+        checkout.phase = caelum_core::remote::Phase::Ready {
+            machine,
+            branch: "feat/remote-checkout".into(),
+        };
+        checkout.root = Some("/home/user/project".into());
+    });
+    advance(&mut rt, 0.1);
+    click(&mut rt, "thread-tabs-new");
+    assert_eq!(
+        live(&rt.state).panels.screen,
+        crate::panels::Screen::Remote,
+        "an unready native open waits on the same remote thread"
+    );
+
+    rt.update(|s, _| {
+        live_mut(s).app.dismiss_vm_destination("checkout-example");
+    });
+    advance(&mut rt, 0.3);
+    let l = live(&rt.state);
+    let restored = l.app.selected.expect("the wait opens once ready");
+    assert_eq!(
+        l.app.sessions[restored].scope.project, "boat://checkout/checkout-example",
+        "the runner flag does not switch a displayed Codex retry to OpenCode"
+    );
+    assert_eq!(
+        l.app.sessions[restored].scope.provider,
+        Provider::Codex,
+        "open_when_ready keeps the displayed provider"
+    );
+}
+
+#[test]
+fn new_tab_is_reachable_at_800_with_the_older_tab_and_draft_intact() {
+    let mut rt = live_runtime_size((800.0, 620.0));
+    click(&mut rt, "live-session-1");
+    fill(&mut rt, "live-draft-1", "Older tab draft stays");
+    rt.update(|s, _| {
+        live_mut(s).app.sessions[1].remote_id = Some("older-opencode".into());
+    });
+    advance(&mut rt, 0.1);
+    click(&mut rt, "thread-tabs-new");
+    let l = live(&rt.state);
+    let fresh = l.app.selected.unwrap();
+    assert_ne!(fresh, 1);
+    assert!(tab(&rt, 1).is_some());
+    let opened = tab(&rt, fresh).expect("new tab is mounted at 800");
+    assert!(opened.visible[2] > 0.0 && opened.visible[3] > 0.0);
+    assert_eq!(l.drafts[1].text, "Older tab draft stays");
+}
+
+#[test]
 fn a_secondary_split_opens_the_new_thread_in_the_focused_primary_editor() {
     use caelum_core::application::Provider;
 
