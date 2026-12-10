@@ -18,7 +18,7 @@ def fixture_plan(output, scene="mermaid"):
         "fixture", "--scene", scene, "--at", READINESS_AT[0],
         "--snap", str(output / f"{scene}.png"),
         "--tree", str(output / f"{scene}.json"),
-    ], None)]
+    ], None, EXPECTATIONS[scene])]
 
 
 class CaptureTests(unittest.TestCase):
@@ -42,7 +42,7 @@ class CaptureTests(unittest.TestCase):
                     active -= 1
                 return subprocess.CompletedProcess(command, 0, name, "")
 
-            plan = [(f"capture-{index}", [f"capture-{index}"], None) for index in range(8)]
+            plan = [(f"capture-{index}", [f"capture-{index}"], None, None) for index in range(8)]
             with patch("capture.subprocess.run", side_effect=child):
                 capture_all(plan, output, workers=2)
             manifest = json.loads((output / "manifest.json").read_text())
@@ -55,9 +55,9 @@ class CaptureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             plan = [
-                ("failed", [sys.executable, "-c", "print('child failure'); raise SystemExit(3)"], None),
-                ("timeout", [sys.executable, "-c", "import time; print('waiting', flush=True); time.sleep(30)"], None),
-                ("missing", [sys.executable, "-c", "pass"], None),
+                ("failed", [sys.executable, "-c", "print('child failure'); raise SystemExit(3)"], None, None),
+                ("timeout", [sys.executable, "-c", "import time; print('waiting', flush=True); time.sleep(30)"], None, None),
+                ("missing", [sys.executable, "-c", "pass"], None, None),
             ]
             for name, *_ in plan:
                 (output / f"{name}.png").write_bytes(b"\x89PNG\r\n\x1a\nold")
@@ -80,7 +80,7 @@ class CaptureTests(unittest.TestCase):
             "session-project-filter-trigger",
             {
                 event["key"]
-                for _, _, events in plan
+                for _, _, events, _ in plan
                 if events
                 for event in events
                 if "key" in event
@@ -89,11 +89,11 @@ class CaptureTests(unittest.TestCase):
         for theme in ("dark", "light"):
             for suffix in ("", "-small"):
                 name = f"rune-{theme}-patch-expanded{suffix}"
-                _, command, events = next(item for item in plan if item[0] == name)
+                _, command, events, _ = next(item for item in plan if item[0] == name)
                 self.assertEqual(command[command.index("--at") + 1], "1.8")
                 self.assertEqual(command[command.index("--script") + 1], str(output / f"{name}-input.json"))
                 self.assertTrue(events)
-        _, command, _ = next(item for item in plan if item[0] == "rune-dark-files")
+        _, command, _, _ = next(item for item in plan if item[0] == "rune-dark-files")
         self.assertEqual(command[command.index("--at") + 1], "1")
         self.assertNotIn("--realtime", command)
         for label, expect in (
@@ -117,7 +117,8 @@ class CaptureTests(unittest.TestCase):
             for theme in ("dark", "light"):
                 for suffix in ("", "-small"):
                     name = f"rune-{theme}-{label}{suffix}"
-                    _, command, _ = next(item for item in plan if item[0] == name)
+                    _, command, _, actual = next(item for item in plan if item[0] == name)
+                    self.assertEqual(actual, expect)
                     self.assertIn("--realtime", command)
                     self.assertIn("--settle", command)
                     self.assertEqual(command[command.index("--at") + 1], "1.6")
@@ -151,8 +152,9 @@ class CaptureTests(unittest.TestCase):
             ]
             self.assertEqual(len(items), 4)
             self.assertEqual(EXPECTATIONS[label].texts, expected)
-            for _, command, events in items:
+            for _, command, events, expect in items:
                 self.assertTrue(events)
+                self.assertEqual(expect.texts, expected)
                 self.assertIn("--scene", command)
                 self.assertEqual(command[command.index("--scene") + 1], "approval-floating")
                 self.assertIn(
@@ -319,7 +321,7 @@ class CaptureTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     capture_all([], Path(directory), workers)
             with self.assertRaisesRegex(ValueError, "unique"):
-                capture_all([("same", [], None)] * 2, Path(directory), 1)
+                capture_all([("same", [], None, None)] * 2, Path(directory), 1)
             run.assert_not_called()
 
 
