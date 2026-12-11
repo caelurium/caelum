@@ -435,9 +435,6 @@ fn restore_defaults(s: &mut Workspace) {
     let l = live_mut(s);
     let p = &mut l.app.preferences;
     p.reset_appearance();
-    p.home_background = defaults.home_background;
-    p.peaceful_mode = defaults.peaceful_mode;
-    p.dim_inactive_split = defaults.dim_inactive_split;
     p.session_scope = defaults.session_scope;
     p.notifications = defaults.notifications;
     p.notification_mode = defaults.notification_mode;

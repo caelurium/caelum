@@ -483,49 +483,36 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
 
     projects::append_entries(&l.app, &mut entries);
 
-    // Settings pages
-    let pages = [
-        (
-            SettingsPage::Appearance,
-            "Settings: Appearance",
-            "Theme, density, and visual preferences",
-            "theme dark light font ui",
-        ),
-        (
-            SettingsPage::Providers,
-            "Settings: Providers",
-            "Configure Codex, OpenCode, and Antigravity providers",
-            "codex opencode antigravity api",
-        ),
-        (
-            SettingsPage::Remote,
-            "Settings: Remote machines",
-            "Manage Boat VMs and remote SSH checkouts",
-            "boat vm ssh cloud",
-        ),
-        (
-            SettingsPage::Worktrees,
-            "Settings: Worktrees",
-            "Configure default worktree directory",
-            "git checkout folder path",
-        ),
-        (
-            SettingsPage::Notifications,
-            "Settings: Notifications",
-            "Desktop alerts when sessions finish or need input",
-            "alerts sound badges",
-        ),
-        (
-            SettingsPage::About,
-            "Settings: About",
-            "Version, updates, and build information",
-            "version update info",
-        ),
-    ];
-    for (page, title, detail, keywords) in pages {
+    for page in SettingsPage::ALL {
+        let (detail, keywords) = match page {
+            SettingsPage::Appearance => (
+                "Theme, density, and visual preferences",
+                "theme dark light font ui",
+            ),
+            SettingsPage::Providers => (
+                "Configure Codex, OpenCode, and Antigravity providers",
+                "codex opencode antigravity api",
+            ),
+            SettingsPage::Remote => (
+                "Manage Boat VMs and remote SSH checkouts",
+                "boat vm ssh cloud",
+            ),
+            SettingsPage::Worktrees => (
+                "Configure default worktree directory",
+                "git checkout folder path",
+            ),
+            SettingsPage::Notifications => (
+                "Desktop alerts when sessions finish or need input",
+                "alerts sound badges",
+            ),
+            SettingsPage::About => (
+                "Version, updates, and build information",
+                "version update info",
+            ),
+        };
         entries.push(Entry::new(
             Section::Settings,
-            title,
+            format!("Settings: {}", page.label()),
             detail,
             None,
             None,
