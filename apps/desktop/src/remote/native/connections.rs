@@ -54,8 +54,8 @@ impl Connection {
         }
     }
 
-    fn queued(&mut self) -> Vec<(u64, Command)> {
-        match &mut self.phase {
+    fn retire(&mut self, id: &str, reason: &str, notices: &mut Vec<(String, Notice)>) {
+        let reads = match &mut self.phase {
             Phase::Live(LiveConnection {
                 state: LiveState::Connecting { reads },
                 ..
@@ -63,27 +63,47 @@ impl Connection {
             #[cfg(test)]
             Phase::TestConnecting { reads } => std::mem::take(reads),
             _ => Vec::new(),
-        }
+        };
+        fail_queued(reads, id, reason, notices);
+        notices.push((
+            id.into(),
+            Notice::Status(Status::Disconnected(reason.into())),
+        ));
     }
 
     /// A connection belongs to one immutable saved endpoint. Changes to the
     /// address, or forgetting the machine, retire it before it can carry work.
-    fn stale(&self, app: &Workspace) -> Option<String> {
+    fn stale(&self, app: &Workspace) -> Option<&'static str> {
         let (machine_id, endpoint) = self.ssh.as_ref()?;
-        let checkout_id = lane(&self.binding.project)?.split('/').next()?;
-        let checkout = app.remote.saved.checkouts.get(checkout_id)?;
+        let Some(checkout) = app.native_checkout(&self.binding.project) else {
+            return Some(super::Blocked::Removed.reason());
+        };
         match checkout.ssh_machine_id() {
             Some(current) if current == machine_id => {}
-            Some(_) => return Some("This checkout now uses a different SSH machine.".into()),
-            None => return Some("This checkout is no longer a personal SSH machine.".into()),
+            Some(_) => return Some("This checkout now uses a different SSH machine."),
+            None => return Some("This checkout is no longer a personal SSH machine."),
         }
         let Some(current) = app.remote.saved.ssh_machines.get(machine_id) else {
-            return Some("This SSH machine was removed.".into());
+            return Some("This SSH machine was removed.");
         };
         if current.destination != endpoint.destination || current.port != endpoint.port {
-            return Some("This SSH machine’s address changed. Reconnect to use it.".into());
+            return Some("This SSH machine’s address changed. Reconnect to use it.");
         }
         None
+    }
+}
+
+fn fail_queued(
+    reads: Vec<(u64, Command)>,
+    id: &str,
+    reason: &str,
+    notices: &mut Vec<(String, Notice)>,
+) {
+    for (request, _) in reads {
+        notices.push((
+            id.into(),
+            Notice::Event(Box::new(Event::Completed(request, Err(reason.into())))),
+        ));
     }
 }
 
@@ -118,36 +138,25 @@ impl Connections {
                 .cloned()
                 .map(|machine| (machine_id.to_owned(), machine))
         });
-        let phase = match &ssh {
-            Some((_, machine)) => match Client::start_ssh(
+        let started = match &ssh {
+            Some((_, machine)) => Client::start_ssh(
                 target,
                 runner,
                 Store::default_path(),
                 machine.clone(),
                 move || wake(),
-            ) {
-                Ok(client) => Phase::Live(LiveConnection {
-                    client,
-                    state: LiveState::Connecting { reads: Vec::new() },
-                }),
-                Err(error) => Phase::StartFailed {
-                    status: Status::Disconnected(error),
-                    announced: false,
-                },
-            },
-            None if ssh_id.is_some() => Phase::StartFailed {
-                status: Status::Disconnected("This SSH machine was removed.".into()),
+            ),
+            None if ssh_id.is_some() => Err("This SSH machine was removed.".into()),
+            None => Client::start(target, runner, Store::default_path(), move || wake()),
+        };
+        let phase = match started {
+            Ok(client) => Phase::Live(LiveConnection {
+                client,
+                state: LiveState::Connecting { reads: Vec::new() },
+            }),
+            Err(error) => Phase::StartFailed {
+                status: Status::Disconnected(error),
                 announced: false,
-            },
-            None => match Client::start(target, runner, Store::default_path(), move || wake()) {
-                Ok(client) => Phase::Live(LiveConnection {
-                    client,
-                    state: LiveState::Connecting { reads: Vec::new() },
-                }),
-                Err(error) => Phase::StartFailed {
-                    status: Status::Disconnected(error),
-                    announced: false,
-                },
             },
         };
         self.lanes.insert(
@@ -196,21 +205,6 @@ impl Connections {
         }
     }
 
-    fn retire(&mut self, id: &str, reason: &str) {
-        if let Some(mut connection) = self.lanes.remove(id) {
-            for (request, _) in connection.queued() {
-                self.retired.push((
-                    id.into(),
-                    Notice::Event(Box::new(Event::Completed(request, Err(reason.into())))),
-                ));
-            }
-        }
-        self.retired.push((
-            id.into(),
-            Notice::Status(Status::Disconnected(reason.into())),
-        ));
-    }
-
     pub(crate) fn submit(
         &mut self,
         local: &mut Runtime,
@@ -229,6 +223,13 @@ impl Connections {
             return local.submit(request, command);
         };
         let checkout = id.split('/').next().unwrap_or_default();
+        if let Some(connection) = self.lanes.get_mut(id)
+            && let Some(reason) = connection.stale(app)
+        {
+            connection.retire(id, reason, &mut self.retired);
+            self.lanes.remove(id);
+            return Err(reason.into());
+        }
         if id.ends_with("/opencode")
             && !app
                 .remote
@@ -238,12 +239,6 @@ impl Connections {
                 .is_some_and(|c| c.opencode_runner)
         {
             return Err("This machine is not an OpenCode runner.".into());
-        }
-        if let Some(connection) = self.lanes.get(id)
-            && let Some(reason) = connection.stale(app)
-        {
-            self.retire(id, &reason);
-            return Err(reason);
         }
         if !self.lanes.contains_key(id)
             && app.can_open_vm_session(checkout)
@@ -322,40 +317,18 @@ impl Connections {
     pub(super) fn drain(&mut self, app: &Workspace) -> Vec<(String, Notice)> {
         let mut batch = std::mem::take(&mut self.retired);
         self.lanes.retain(|id, lane| {
+            if let Some(reason) = lane.stale(app).or_else(|| {
+                super::unavailable(app, id.split('/').next().unwrap_or_default())
+                    .map(|block| block.reason())
+            }) {
+                lane.retire(id, reason, &mut batch);
+                return false;
+            }
             if let Phase::StartFailed { status, announced } = &mut lane.phase
                 && !*announced
             {
                 *announced = true;
                 batch.push((id.clone(), Notice::Status(status.clone())));
-            }
-            if let Some(reason) = lane.stale(app) {
-                for (request, _) in lane.queued() {
-                    batch.push((
-                        id.clone(),
-                        Notice::Event(Box::new(Event::Completed(request, Err(reason.clone())))),
-                    ));
-                }
-                batch.push((
-                    id.clone(),
-                    Notice::Status(Status::Disconnected(reason)),
-                ));
-                return false;
-            }
-            if let Some(reason) = super::unavailable(app, id.split('/').next().unwrap_or_default()) {
-                for (request, _) in lane.queued() {
-                    batch.push((
-                        id.clone(),
-                        Notice::Event(Box::new(Event::Completed(
-                            request,
-                            Err(reason.reason().into()),
-                        ))),
-                    ));
-                }
-                batch.push((
-                    id.clone(),
-                    Notice::Status(Status::Disconnected(reason.reason().into())),
-                ));
-                return false;
             }
             if let Phase::Live(live) = &mut lane.phase {
                 for notice in live.client.drain() {
@@ -370,9 +343,9 @@ impl Connections {
                             let queued = match std::mem::replace(
                                 &mut live.state,
                                 match &status {
-                                    Status::Connecting => LiveState::Connecting {
-                                        reads: Vec::new(),
-                                    },
+                                    Status::Connecting => {
+                                        LiveState::Connecting { reads: Vec::new() }
+                                    }
                                     Status::Connected => LiveState::Connected,
                                     Status::Disconnected(_) => {
                                         LiveState::Disconnected(status.clone())
@@ -397,16 +370,12 @@ impl Connections {
                                     }
                                 }
                                 Status::Disconnected(_) => {
-                                    for (request, _) in queued {
-                                        batch.push((
-                                            id.clone(),
-                                            Notice::Event(Box::new(Event::Completed(
-                                                request,
-                                                Err("The machine disconnected before this action was sent."
-                                                    .into()),
-                                            ))),
-                                        ));
-                                    }
+                                    fail_queued(
+                                        queued,
+                                        id,
+                                        "The machine disconnected before this action was sent.",
+                                        &mut batch,
+                                    );
                                 }
                                 Status::Connecting => {
                                     if let LiveState::Connecting { reads } = &mut live.state {

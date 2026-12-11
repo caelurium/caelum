@@ -79,14 +79,15 @@ pub(super) fn personal_provider(app: &caelum_core::application::Workspace, id: &
     }
 }
 
-pub(super) fn personal_lane(app: &caelum_core::application::Workspace, id: &str) -> Option<String> {
-    if !is_personal(app, id) {
-        return None;
-    }
-    Some(match personal_provider(app, id) {
+pub(super) fn personal_lane(
+    app: &caelum_core::application::Workspace,
+    id: &str,
+    provider: Option<Provider>,
+) -> String {
+    match provider.unwrap_or_else(|| personal_provider(app, id)) {
         Provider::OpenCode => format!("{id}/opencode"),
         _ => id.to_owned(),
-    })
+    }
 }
 
 pub(crate) fn selected(l: &Live) -> Option<&str> {
@@ -126,8 +127,6 @@ pub(crate) fn open(l: &mut Live, id: &str, intent: SessionIntent) -> bool {
     open_for(l, id, intent, None)
 }
 
-/// Whether the displayed provider can start a native thread on this checkout. A new-thread
-/// action must not let core fall back to another provider underneath the user.
 /// Open an explicit Codex or OpenCode session on a saved personal checkout.
 pub(crate) fn open_ssh_checkout(
     s: &mut Workspace,
@@ -136,22 +135,16 @@ pub(crate) fn open_ssh_checkout(
     intent: SessionIntent,
 ) -> bool {
     let l = live_mut(s);
-    if !is_personal(&l.app, checkout_id) {
+    if !is_personal(&l.app, checkout_id)
+        || !matches!(provider, Provider::Codex | Provider::OpenCode)
+    {
         return false;
     }
-    let (provider, lane) = match provider {
-        Provider::Codex => (Provider::Codex, checkout_id.to_owned()),
-        Provider::OpenCode => {
-            if let Some(checkout) = l.app.remote.saved.checkouts.get_mut(checkout_id) {
-                checkout.opencode_runner = true;
-            }
-            (Provider::OpenCode, format!("{checkout_id}/opencode"))
-        }
-        Provider::Antigravity => return false,
-    };
-    open_for(l, &lane, intent, Some(provider))
+    open_for(l, checkout_id, intent, Some(provider))
 }
 
+/// Whether the displayed provider can start a native thread on this checkout. A new-thread
+/// action must not let core fall back to another provider underneath the user.
 pub(crate) fn supports(project: &str, provider: Provider) -> bool {
     crate::remote::native::lane(project).is_none()
         || caelum_core::application::Scope {
@@ -191,10 +184,7 @@ pub(crate) fn open_for_thread(
         provider
     };
     let lane = if personal {
-        match provider.unwrap_or(Provider::Codex) {
-            Provider::OpenCode => format!("{checkout}/opencode"),
-            _ => checkout.to_owned(),
-        }
+        personal_lane(&l.app, checkout, provider)
     } else {
         id.to_owned()
     };
@@ -275,10 +265,7 @@ fn terminal_project(l: &Live, inspector_open: bool) -> Option<String> {
 
 /// Both the session lane and the Terminal's owner come through the same
 /// authenticated-checkout gate; local or missing projects never start SSH.
-fn ensure_target<'a>(
-    l: &Live,
-    project: &'a str,
-) -> Option<(&'a str, caelum_core::remote::native::NativeTarget)> {
+fn lane_to_connect<'a>(l: &Live, project: &'a str) -> Option<&'a str> {
     let id = checkout_id(project)?;
     let key = lane(project)?;
     if l.native.status(key).is_some()
@@ -287,22 +274,11 @@ fn ensure_target<'a>(
     {
         return None;
     }
-    let target = l
-        .app
-        .remote
-        .saved
-        .checkouts
-        .get(id)
-        .filter(|c| key == id || c.opencode_runner)
-        .and_then(|c| c.native_target())?;
-    Some((key, target))
+    (key == id || l.app.remote.saved.checkouts.get(id)?.opencode_runner).then_some(key)
 }
 
 fn ensure_lane(l: &mut Live, project: &str) {
-    if ensure_target(l, project).is_none() {
-        return;
-    }
-    let Some(id) = lane(project) else {
+    let Some(id) = lane_to_connect(l, project) else {
         return;
     };
     let Some(wake) = l.waker() else {
@@ -561,7 +537,7 @@ mod tests {
         );
         assert_eq!(terminal_project(l, open), None);
         assert_eq!(
-            ensure_target(l, "boat://checkout/checkout-example/opencode").map(|(key, _)| key),
+            lane_to_connect(l, "boat://checkout/checkout-example/opencode"),
             Some("checkout-example/opencode")
         );
 
@@ -571,7 +547,7 @@ mod tests {
             Some("boat://checkout/checkout-example")
         );
         assert_eq!(
-            ensure_target(l, "boat://checkout/checkout-example").map(|(key, _)| key),
+            lane_to_connect(l, "boat://checkout/checkout-example"),
             Some("checkout-example")
         );
     }
@@ -592,7 +568,7 @@ mod tests {
         );
         assert_eq!(session_project(l).as_deref(), Some("/projects/caelum"));
         assert_eq!(terminal_project(l, open), None);
-        assert!(ensure_target(l, "/projects/caelum").is_none());
+        assert!(lane_to_connect(l, "/projects/caelum").is_none());
 
         l.panels.inspector = Screen::Terminal;
         assert_eq!(
@@ -600,7 +576,7 @@ mod tests {
             Some("boat://checkout/checkout-example")
         );
         assert_eq!(
-            ensure_target(l, "boat://checkout/checkout-example").map(|(key, _)| key),
+            lane_to_connect(l, "boat://checkout/checkout-example"),
             Some("checkout-example")
         );
     }
@@ -630,7 +606,7 @@ mod tests {
         );
         assert_eq!(session_project(l).as_deref(), Some("/projects/caelum"));
         assert_eq!(terminal_project(l, open), None);
-        assert!(ensure_target(l, "/projects/caelum").is_none());
+        assert!(lane_to_connect(l, "/projects/caelum").is_none());
 
         l.panels.inspector = Screen::Terminal;
         assert_eq!(
@@ -638,7 +614,7 @@ mod tests {
             Some("boat://checkout/checkout-example")
         );
         assert_eq!(
-            ensure_target(l, "boat://checkout/checkout-example").map(|(key, _)| key),
+            lane_to_connect(l, "boat://checkout/checkout-example"),
             Some("checkout-example")
         );
     }

@@ -12,6 +12,13 @@ pub struct SshMachine {
 }
 
 impl SshMachine {
+    pub fn display_address(&self) -> String {
+        match self.port {
+            Some(port) => format!("{}:{port}", self.destination),
+            None => self.destination.clone(),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let name = self.name.trim();
         if name.is_empty() {

@@ -19,6 +19,13 @@ pub(super) enum Choice {
 }
 
 impl Choice {
+    pub(super) fn ssh_id(&self) -> Option<&str> {
+        match self {
+            Self::Ssh(id) => Some(id),
+            _ => None,
+        }
+    }
+
     pub(super) fn key(&self) -> String {
         match self {
             Self::General => "launch-general".to_owned(),
@@ -65,7 +72,6 @@ impl Child {
 pub(super) struct Results {
     pub(super) general: bool,
     pub(super) groups: Vec<Group>,
-    pub(super) ssh: Vec<String>,
     pub(super) choices: Vec<Choice>,
 }
 
@@ -168,40 +174,12 @@ impl Results {
                 children,
             });
         }
-        let mut ssh = Vec::new();
-        for (id, machine) in &app.remote.saved.ssh_machines {
-            let destination = match machine.port {
-                Some(port) => format!("{}:{port}", machine.destination),
-                None => machine.destination.clone(),
-            };
-            let mut terms = format!("{} {destination} ssh", machine.name);
-            for checkout in app
-                .remote
-                .saved
-                .checkouts
-                .values()
-                .filter(|checkout| checkout.ssh_machine_id() == Some(id.as_str()))
-            {
-                terms.push_str(&format!(
-                    " {} {} {}",
-                    if checkout.opencode_runner {
-                        "OpenCode"
-                    } else {
-                        "Codex"
-                    },
-                    checkout.source.repository,
-                    checkout.branch().unwrap_or("")
-                ));
-            }
-            if query.is_empty() || matches(&terms) {
-                choices.push(Choice::Ssh(id.clone()));
-                ssh.push(id.clone());
-            }
-        }
+        choices.extend(
+            super::super::matching_ssh_machines(l, &query).map(|id| Choice::Ssh(id.to_owned())),
+        );
         Self {
             general,
             groups,
-            ssh,
             choices,
         }
     }

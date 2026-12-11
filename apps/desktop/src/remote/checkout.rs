@@ -130,25 +130,16 @@ pub(crate) fn select(s: &mut Workspace, id: &str) {
 }
 
 fn native_lane(l: &Live, id: &str, provider: Option<Provider>) -> String {
-    let personal = super::native::is_personal(&l.app, id);
-    let runner = l
-        .app
-        .remote
-        .saved
-        .checkouts
-        .get(id)
-        .is_some_and(|c| c.opencode_runner);
-    let provider =
-        provider.or_else(|| personal.then(|| super::native::personal_provider(&l.app, id)));
+    let Some(checkout) = l.app.remote.saved.checkouts.get(id) else {
+        return id.to_owned();
+    };
+    if checkout.ssh_machine_id().is_some() {
+        return super::native::personal_lane(&l.app, id, provider);
+    }
     // Legacy/explicit calls without a provider keep the checkout's runner lane. A displayed
     // provider only takes that lane when it is actually OpenCode; Codex on a runner checkout
     // still uses its own native lane.
-    let opencode_lane = match provider {
-        Some(Provider::OpenCode) => runner || personal,
-        None => runner,
-        Some(_) => false,
-    };
-    if opencode_lane {
+    if checkout.opencode_runner && provider.is_none_or(|p| p == Provider::OpenCode) {
         format!("{id}/opencode")
     } else {
         id.to_owned()
@@ -180,14 +171,7 @@ pub(super) fn session_for(
 
 pub(super) fn launch_pi(s: &mut Workspace, id: &str) {
     let l = live_mut(s);
-    if l.app
-        .remote
-        .saved
-        .checkouts
-        .get(id)
-        .is_some_and(|c| c.ssh_machine_id().is_some())
-        || !l.app.can_start_vm_session(id)
-    {
+    if !l.app.can_start_vm_session(id) {
         return;
     }
     let current = if l.panels.screen == Screen::Remote {

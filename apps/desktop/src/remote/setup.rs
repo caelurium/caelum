@@ -135,7 +135,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, id: &str, c: &Checkout, padding: f32)
 fn actions(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
     let app = &live(s).app;
     if c.ssh_machine_id().is_some() {
-        let lane = crate::remote::native::personal_lane(app, id).unwrap_or_else(|| id.to_owned());
+        let lane = super::native::personal_lane(app, id, None);
         return row().w_full().center_y().flex_wrap().gap(6.0).child(
             ui::Button::new("Reconnect")
                 .icon(&ui::REFRESH)

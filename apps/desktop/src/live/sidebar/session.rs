@@ -35,10 +35,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
         let endpoint = checkout
             .ssh_machine_id()
             .and_then(|machine| app.remote.saved.ssh_machines.get(machine))
-            .map(|machine| match machine.port {
-                Some(port) => format!("SSH · {}:{port}", machine.destination),
-                None => format!("SSH · {}", machine.destination),
-            })
+            .map(|machine| format!("SSH · {}", machine.display_address()))
             .unwrap_or_else(|| "SSH".to_owned());
         (
             checkout

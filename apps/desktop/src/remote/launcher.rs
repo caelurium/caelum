@@ -8,9 +8,6 @@ use std::{
 };
 
 pub(crate) fn group(k: &Kit, project: &str, ids: Vec<String>, focused: Option<&str>) -> Option<El> {
-    if project.is_empty() {
-        return ssh_group(k, ids, focused);
-    }
     let focused = focused.map(str::to_owned);
     if ids.is_empty() {
         return None;
@@ -102,7 +99,12 @@ pub(crate) fn group(k: &Kit, project: &str, ids: Vec<String>, focused: Option<&s
 /// Personal machines belong to no local project, so they stay available in
 /// the launcher even when every project is closed. One row per saved host
 /// chooses a checkout folder; existing folders remain listed in that picker.
-pub(crate) fn ssh_group(k: &Kit, ids: Vec<String>, focused: Option<&str>) -> Option<El> {
+pub(crate) fn ssh_group<'a>(
+    k: &Kit,
+    ids: impl Iterator<Item = &'a str>,
+    focused: Option<&str>,
+) -> Option<El> {
+    let ids: Vec<_> = ids.map(str::to_owned).collect();
     let focused = focused.map(str::to_owned);
     if ids.is_empty() {
         return None;
@@ -127,24 +129,20 @@ pub(crate) fn ssh_group(k: &Kit, ids: Vec<String>, focused: Option<&str>) -> Opt
                 let Some(machine) = app.remote.saved.ssh_machines.get(id) else {
                     return col();
                 };
-                let checkouts: Vec<_> = app
+                let mut folders = app
                     .remote
                     .saved
                     .checkouts
-                    .values()
-                    .filter(|checkout| checkout.ssh_machine_id() == Some(id.as_str()))
-                    .collect();
-                let destination = match machine.port {
-                    Some(port) => format!("{}:{port}", machine.destination),
-                    None => machine.destination.clone(),
-                };
-                let detail = match checkouts.as_slice() {
-                    [] => format!("Choose a folder · {destination}"),
-                    [_] => format!(
+                    .iter()
+                    .filter(|(_, checkout)| checkout.ssh_machine_id() == Some(id.as_str()));
+                let destination = machine.display_address();
+                let detail = match (folders.next(), folders.count()) {
+                    (None, _) => format!("Choose a folder · {destination}"),
+                    (Some((checkout_id, _)), 0) => format!(
                         "{} · {destination}",
-                        crate::remote::native::personal_provider(app, id).name()
+                        super::native::personal_provider(app, checkout_id).name()
                     ),
-                    checkouts => format!("{} folders · {destination}", checkouts.len()),
+                    (_, remaining) => format!("{} folders · {destination}", remaining + 1),
                 };
                 let owner = id.clone();
                 row().w_full().center_y().gap(4.).child(

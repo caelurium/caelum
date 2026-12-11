@@ -1,3 +1,4 @@
+use super::ssh::machine_for;
 use super::*;
 use crate::live::{live, live_mut};
 use caelum_core::{application::Command, remote::Operation};
@@ -167,27 +168,15 @@ fn ssh_machine_form_requires_a_port_and_defaults_the_name_to_the_host() {
 #[test]
 fn editing_an_ssh_machine_keeps_its_checkout_links() {
     let mut rt = personal_runtime("ssh-machine-detail", (800., 620.));
-    let (id, checkouts) = {
-        let l = live(&rt.state);
-        let id = l
-            .app
-            .remote
-            .saved
-            .ssh_machines
-            .iter()
-            .find(|(_, machine)| machine.name == "build-box")
-            .map(|(id, _)| id.clone())
-            .expect("fixture machine");
-        let count = l
-            .app
-            .remote
-            .saved
-            .checkouts
-            .values()
-            .filter(|checkout| checkout.ssh_machine_id() == Some(id.as_str()))
-            .count();
-        (id, count)
-    };
+    let id = machine_for(&rt, "build-box");
+    let checkouts = live(&rt.state)
+        .app
+        .remote
+        .saved
+        .checkouts
+        .values()
+        .filter(|checkout| checkout.ssh_machine_id() == Some(id.as_str()))
+        .count();
     click(&mut rt, "ssh-edit-machine");
     fill(&mut rt, "ssh-machine-name", "build-box-renamed");
     fill(&mut rt, "ssh-machine-host", "dev@new-host.test");
@@ -215,28 +204,8 @@ fn editing_an_ssh_machine_keeps_its_checkout_links() {
 #[test]
 fn forgetting_an_ssh_machine_removes_only_its_local_links() {
     let mut rt = personal_runtime("ssh-machine-forget", (800., 620.));
-    let (forgotten, kept) = {
-        let l = live(&rt.state);
-        let forgotten = l
-            .app
-            .remote
-            .saved
-            .ssh_machines
-            .iter()
-            .find(|(_, machine)| machine.name == "build-box")
-            .map(|(id, _)| id.clone())
-            .expect("fixture machine");
-        let kept = l
-            .app
-            .remote
-            .saved
-            .ssh_machines
-            .iter()
-            .find(|(_, machine)| machine.name == "laptop")
-            .map(|(id, _)| id.clone())
-            .expect("fixture machine");
-        (forgotten, kept)
-    };
+    let forgotten = machine_for(&rt, "build-box");
+    let kept = machine_for(&rt, "laptop");
     assert!(rt.elements().iter().any(|element| {
         !element.exiting
             && element
@@ -291,15 +260,7 @@ fn forgetting_an_ssh_machine_removes_only_its_local_links() {
 #[test]
 fn opening_a_saved_host_switches_an_open_settings_page_to_its_detail() {
     let mut rt = personal_runtime("ssh-machines", (800., 620.));
-    let id = live(&rt.state)
-        .app
-        .remote
-        .saved
-        .ssh_machines
-        .iter()
-        .find(|(_, machine)| machine.name == "build-box")
-        .map(|(id, _)| id.clone())
-        .expect("fixture machine");
+    let id = machine_for(&rt, "build-box");
     rt.update(|s, _| {
         crate::live::live_mut(s).panels.settings_page = crate::settings::Page::Appearance;
         crate::remote::open_ssh_machine(s, &id);
@@ -341,4 +302,70 @@ fn relative_checkout_paths_are_rejected_before_ssh_connects() {
             .iter()
             .all(|(_, command)| !matches!(command, Command::Remote(_)))
     );
+}
+
+#[test]
+fn saving_a_new_ssh_machine_keeps_the_selected_harness() {
+    let mut rt = personal_runtime("ssh-machine-detail", (800., 620.));
+    click(&mut rt, "ssh-harness-opencode");
+    assert!(element(&rt, "ssh-harness-opencode").item_selected);
+
+    click(&mut rt, "ssh-back");
+    click(&mut rt, "add-ssh-machine");
+    fill(&mut rt, "ssh-machine-name", "workstation");
+    fill(&mut rt, "ssh-machine-host", "dev@10.0.0.8");
+    fill(&mut rt, "ssh-machine-port", "2022");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+
+    assert!(element(&rt, "ssh-harness-opencode").item_selected);
+    assert!(!element(&rt, "ssh-harness-codex").item_selected);
+    assert_eq!(element(&rt, "ssh-checkout-path").text.as_deref(), Some(""));
+}
+
+#[test]
+fn canceling_edit_or_forget_keeps_the_path_and_harness_until_back() {
+    let mut rt = personal_runtime("ssh-machine-detail", (800., 620.));
+    let id = machine_for(&rt, "build-box");
+
+    fill(&mut rt, "ssh-checkout-path", "/srv/keep");
+    click(&mut rt, "ssh-harness-opencode");
+    click(&mut rt, "ssh-edit-machine");
+    click(&mut rt, "ssh-cancel-machine");
+    assert_eq!(
+        element(&rt, "ssh-checkout-path").text.as_deref(),
+        Some("/srv/keep")
+    );
+    assert!(element(&rt, "ssh-harness-opencode").item_selected);
+
+    click(&mut rt, "ssh-forget-machine");
+    click(&mut rt, "ssh-cancel-forget");
+    assert_eq!(
+        element(&rt, "ssh-checkout-path").text.as_deref(),
+        Some("/srv/keep")
+    );
+    assert!(element(&rt, "ssh-harness-opencode").item_selected);
+
+    click(&mut rt, "ssh-back");
+    assert!(rt.find("add-ssh-machine").is_some());
+    click(&mut rt, &format!("ssh-machine-{id}"));
+    assert_eq!(element(&rt, "ssh-checkout-path").text.as_deref(), Some(""));
+    assert!(element(&rt, "ssh-harness-codex").item_selected);
+}
+
+#[test]
+fn a_machine_removed_elsewhere_falls_back_to_the_list() {
+    for scene in ["ssh-machine-detail", "ssh-machine-forget"] {
+        let mut rt = personal_runtime(scene, (800., 620.));
+        let id = machine_for(&rt, "build-box");
+        rt.update(|s, _| {
+            live_mut(s)
+                .app
+                .forget_ssh_machine(&id)
+                .expect("remove fixture machine");
+        });
+        advance(&mut rt, 0.2);
+        assert!(rt.find("add-ssh-machine").is_some(), "{scene}");
+        assert!(rt.find("ssh-back").is_none(), "{scene}");
+    }
 }

@@ -97,13 +97,14 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
     body = body.child(search_field(state, "Find session destination", k));
     let results = Results::new(l, &state.query.text);
     let active = results.choices.get(state.active);
-    let active_ssh = active.and_then(|choice| match choice {
-        Choice::Ssh(id) => Some(*id),
-        _ => None,
-    });
+    let machines = crate::remote::launcher_ssh_group(
+        k,
+        results.choices.iter().filter_map(Choice::ssh_id),
+        active.and_then(Choice::ssh_id),
+    );
     let mut projects = col().w_full().gap(12.0);
     let selected = crate::checkouts::navigation_path(l);
-    if results.groups.is_empty() && results.ssh.is_empty() {
+    if results.groups.is_empty() && machines.is_none() {
         projects = projects.child(
             ui::empty(
                 "No matching destinations",
@@ -240,14 +241,6 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
         }
         projects = projects.child(group);
     }
-    if let Some(machines) = crate::remote::launcher_group(
-        k,
-        "",
-        results.ssh.iter().map(|id| (*id).to_owned()).collect(),
-        active_ssh,
-    ) {
-        projects = projects.child(machines);
-    }
     body.child(
         col()
             .w_full()
@@ -257,7 +250,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .child(projects)
+            .child(projects.children(machines))
             .key("launcher-projects-scroll")
             .scroll_bar(k),
     )
@@ -314,6 +307,15 @@ enum Choice<'a> {
     Ssh(&'a str),
 }
 
+impl<'a> Choice<'a> {
+    fn ssh_id(&self) -> Option<&'a str> {
+        match self {
+            Self::Ssh(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 struct Group<'a> {
     project: &'a ProjectInfo,
     trees: Vec<(&'a ProjectInfo, Option<&'a GitWorktree>)>,
@@ -322,8 +324,34 @@ struct Group<'a> {
 
 struct Results<'a> {
     groups: Vec<Group<'a>>,
-    ssh: Vec<&'a str>,
     choices: Vec<Choice<'a>>,
+}
+
+fn matching_ssh_machines<'a>(l: &'a Live, query: &str) -> impl Iterator<Item = &'a str> {
+    let saved = &l.app.remote.saved;
+    saved.ssh_machines.iter().filter_map(move |(id, machine)| {
+        if query.is_empty() {
+            return Some(id.as_str());
+        }
+        let mut terms = format!("{} {} ssh", machine.name, machine.display_address());
+        for checkout in saved
+            .checkouts
+            .values()
+            .filter(|c| c.ssh_machine_id() == Some(id.as_str()))
+        {
+            let provider = if checkout.opencode_runner {
+                "OpenCode"
+            } else {
+                "Codex"
+            };
+            terms.push_str(&format!(
+                " {provider} {} {}",
+                checkout.source.repository,
+                checkout.branch().unwrap_or("")
+            ));
+        }
+        terms.to_lowercase().contains(query).then_some(id.as_str())
+    })
 }
 
 impl<'a> Results<'a> {
@@ -399,42 +427,8 @@ impl<'a> Results<'a> {
                 });
             }
         }
-        let mut ssh = Vec::new();
-        for (id, machine) in &l.app.remote.saved.ssh_machines {
-            let destination = match machine.port {
-                Some(port) => format!("{}:{port}", machine.destination),
-                None => machine.destination.clone(),
-            };
-            let mut terms = format!("{} {destination} ssh", machine.name);
-            for checkout in l
-                .app
-                .remote
-                .saved
-                .checkouts
-                .values()
-                .filter(|checkout| checkout.ssh_machine_id() == Some(id.as_str()))
-            {
-                terms.push_str(&format!(
-                    " {} {} {}",
-                    if checkout.opencode_runner {
-                        "OpenCode"
-                    } else {
-                        "Codex"
-                    },
-                    checkout.source.repository,
-                    checkout.branch().unwrap_or("")
-                ));
-            }
-            if query.is_empty() || matches(terms) {
-                choices.push(Choice::Ssh(id));
-                ssh.push(id.as_str());
-            }
-        }
-        Self {
-            choices,
-            groups,
-            ssh,
-        }
+        choices.extend(matching_ssh_machines(l, &query).map(Choice::Ssh));
+        Self { choices, groups }
     }
 }
 

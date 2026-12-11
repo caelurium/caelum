@@ -13,7 +13,7 @@ fn ssh_scene(rt: &mut Runtime<Workspace>) {
     advance(rt, 0.2);
 }
 
-fn machine_for(rt: &Runtime<Workspace>, machine: &str) -> String {
+pub(super) fn machine_for(rt: &Runtime<Workspace>, machine: &str) -> String {
     live(&rt.state)
         .app
         .remote
@@ -85,7 +85,7 @@ fn new_session_lists_a_saved_host_without_a_checkout_and_opens_its_folder_picker
     ));
     assert!(rt.find(&format!("launch-ssh-{devbox}")).is_some());
 
-    fill(&mut rt, "launch-search", "devbox");
+    fill(&mut rt, "launch-search", "DEVBOX.TEST:2222");
     advance(&mut rt, 0.2);
     let row = format!("launch-ssh-{devbox}");
     assert!(rt.find(&row).is_some());
@@ -119,6 +119,27 @@ fn new_session_lists_a_saved_host_without_a_checkout_and_opens_its_folder_picker
 }
 
 #[test]
+fn projects_picker_opens_the_host_found_by_its_checkout() {
+    let mut rt = design_runtime("", (800., 620.));
+    ssh_scene(&mut rt);
+    let laptop = machine_for(&rt, "laptop");
+    let checkout = checkout_for(&rt, "laptop");
+    rt.update(|s, _| crate::palette::destinations::toggle_projects(s, "open-launcher"));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "launch-search", "OpenCode /home/dev/webshop");
+    advance(&mut rt, 0.2);
+    assert!(rt.find(&format!("launch-ssh-{laptop}")).is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("OpenCode · work-laptop"))
+    );
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(rt.find(&format!("ssh-checkout-{checkout}")).is_some());
+}
+
+#[test]
 fn saved_host_with_folders_still_opens_the_folder_picker_without_duplicate_rows() {
     let mut rt = design_runtime("", (800., 620.));
     ssh_scene(&mut rt);
@@ -137,6 +158,7 @@ fn saved_host_with_folders_still_opens_the_folder_picker_without_duplicate_rows(
     assert!(rt.find("ssh-checkout-path").is_some());
     assert!(rt.find(&format!("ssh-checkout-{checkout}")).is_some());
 
+    click(&mut rt, "ssh-harness-opencode");
     fill(&mut rt, "ssh-checkout-path", "/srv/caelum-two");
     click(&mut rt, "ssh-open-checkout");
     advance(&mut rt, 0.2);
@@ -152,6 +174,13 @@ fn saved_host_with_folders_still_opens_the_folder_picker_without_duplicate_rows(
         })
         .map(|(id, _)| id.clone())
         .expect("second folder on the saved host");
+    let app = &live(&rt.state).app;
+    let session = &app.sessions[app.selected.expect("new OpenCode session")];
+    assert_eq!(session.scope.provider, Provider::OpenCode);
+    assert_eq!(
+        session.scope.project,
+        caelum_core::remote::native::project_key(&format!("{new_checkout}/opencode"))
+    );
     assert_eq!(
         live(&rt.state)
             .app

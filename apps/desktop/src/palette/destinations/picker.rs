@@ -143,10 +143,11 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
     let results = Results::new(l, picker, &state.query.text);
     let active = state.active.min(results.choices.len().saturating_sub(1));
     let focused = results.choices.get(active);
-    let active_ssh = focused.and_then(|choice| match choice {
-        Choice::Ssh(id) => Some(id.as_str()),
-        _ => None,
-    });
+    let machines = crate::remote::launcher_ssh_group(
+        k,
+        results.choices.iter().filter_map(Choice::ssh_id),
+        focused.and_then(Choice::ssh_id),
+    );
     let mut list = col()
         .w_full()
         .gap(4.0)
@@ -165,7 +166,7 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
             .on_press(|s: &mut Workspace| activate(s, &Choice::General)),
         );
     }
-    if results.groups.is_empty() && !results.general && results.ssh.is_empty() {
+    if results.groups.is_empty() && !results.general && machines.is_none() {
         list = list.child(
             ui::empty("No matching destinations", "Try another name.", k)
                 .key("launcher-empty")
@@ -176,9 +177,6 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
     for group in &results.groups {
         list = list.child(rows::group(l, k, group, focused));
     }
-    if let Some(machines) = crate::remote::launcher_group(k, "", results.ssh, active_ssh) {
-        list = list.child(machines);
-    }
     col()
         .w(width)
         .key("launcher-projects-scroll")
@@ -187,7 +185,7 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(list)
+        .child(list.children(machines))
         .scroll_bar(k)
 }
 

@@ -89,9 +89,6 @@ pub(crate) fn new_boat_conversation(s: &mut Workspace, id: &str) -> bool {
     let Some(c) = l.app.remote.saved.checkouts.get(id) else {
         return false;
     };
-    if c.ssh_machine_id().is_some() {
-        return false;
-    }
     let current = c.thread.provider;
     let provider = if VmProvider::CHOICES.contains(&current) {
         current

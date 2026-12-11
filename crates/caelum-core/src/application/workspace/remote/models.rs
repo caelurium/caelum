@@ -102,10 +102,7 @@ impl Workspace {
         owner: &str,
         provider: VmProvider,
     ) -> Option<&mut Thread> {
-        if self.personal_checkout(id) || self.remote.saved.selected.as_deref() != Some(id) {
-            return None;
-        }
-        if !self.can_switch_vm_thread(id) {
+        if self.remote.saved.selected.as_deref() != Some(id) || !self.can_switch_vm_thread(id) {
             return None;
         }
         let thread = &mut self.remote.saved.checkouts.get_mut(id)?.thread;

@@ -157,26 +157,7 @@ fn info(label: &str, value: impl Into<String>, k: &Kit) -> El {
         )
 }
 
-fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
-    let l = live(s);
-    let app = &l.app;
-    let machine = c.machine().unwrap();
-    let endpoint = c
-        .ssh_machine_id()
-        .and_then(|machine| app.remote.saved.ssh_machines.get(machine))
-        .map(|machine| match machine.port {
-            Some(port) => format!("{}:{port}", machine.destination),
-            None => machine.destination.clone(),
-        })
-        .unwrap_or_default();
-    let lane = crate::remote::native::personal_lane(app, id).unwrap_or_else(|| {
-        if c.opencode_runner {
-            format!("{id}/opencode")
-        } else {
-            id.to_owned()
-        }
-    });
-    let status = super::status::status_with(&app.remote, id, c, l.native.status(&lane));
+fn machine_panel(name: &str, detail: &str, state: Option<El>, k: &Kit) -> El {
     let header = row()
         .w_full()
         .center_y()
@@ -195,20 +176,33 @@ fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                 .grow(1.0)
                 .gap(2.0)
                 .child(
-                    text(&machine.name)
+                    text(name)
                         .font(k.ty.ui_medium)
                         .color(k.c.text_base)
                         .truncate(),
                 )
-                .child(ui::caption(&endpoint, k).truncate()),
-        );
-    let reconnect = lane.clone();
+                .child(ui::caption(detail, k).truncate()),
+        )
+        .children(state);
     col()
         .w_full()
         .gap(10.0)
         .pb(4.0)
         .key("remote-machine-details")
         .child(header)
+}
+
+fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
+    let l = live(s);
+    let app = &l.app;
+    let endpoint = c
+        .ssh_machine_id()
+        .and_then(|machine| app.remote.saved.ssh_machines.get(machine))
+        .map(|machine| machine.display_address())
+        .unwrap_or_default();
+    let lane = super::native::personal_lane(app, id, None);
+    let status = super::status::status_with(&app.remote, id, c, l.native.status(&lane));
+    machine_panel(c.title(), &endpoint, None, k)
         .child(ui::divider(k))
         .child(status.view(k))
         .child(ui::divider(k))
@@ -216,7 +210,7 @@ fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
             row().w_full().justify_end().child(
                 ui::Button::new("Reconnect")
                     .variant(ButtonVariant::GhostMuted)
-                    .on_press(move |s: &mut Workspace| live_mut(s).native.retry(&reconnect))
+                    .on_press(move |s: &mut Workspace| live_mut(s).native.retry(&lane))
                     .build(k)
                     .key("ssh-reconnect"),
             ),
@@ -244,38 +238,7 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                 .a11y_hidden(),
         )
         .child(ui::caption(&machine.state, k));
-    let header = row()
-        .w_full()
-        .center_y()
-        .gap(10.0)
-        .child(
-            row()
-                .size(30.0, 30.0)
-                .center()
-                .radius(7.0)
-                .fill(k.c.layer_02)
-                .child(icon(&ui::SERVER, 15.0).color(k.c.icon_accent)),
-        )
-        .child(
-            col()
-                .min_w(0.0)
-                .grow(1.0)
-                .gap(2.0)
-                .child(
-                    text(&machine.name)
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_base)
-                        .truncate(),
-                )
-                .child(ui::caption(&c.source.repository, k).truncate()),
-        )
-        .child(state_pill);
-    let mut box_ = col()
-        .w_full()
-        .gap(10.0)
-        .pb(4.0)
-        .key("remote-machine-details")
-        .child(header);
+    let mut box_ = machine_panel(&machine.name, &c.source.repository, Some(state_pill), k);
     let resume = matches!(machine.state.as_str(), "stopped" | "archived");
     let ttl = if resume {
         "Stopped".into()

@@ -11,7 +11,7 @@ use caelum_core::{
     application::Provider,
     remote::{SshMachine, native::SessionIntent},
 };
-use rune::{El, Key, TextEdit, col, icon, row, text};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{ButtonVariant, Kit, glyphs};
 
 mod scene;
@@ -20,15 +20,22 @@ pub(crate) use scene::scene;
 
 #[derive(Default)]
 pub(crate) struct State {
-    form: Option<Form>,
-    detail: Option<String>,
-    forget: Option<String>,
+    view: View,
     error: Option<String>,
     path: TextEdit,
-    path_machine: Option<String>,
     provider: Provider,
 }
 
+#[derive(Default)]
+enum View {
+    #[default]
+    List,
+    Detail(String),
+    Form(Box<Form>),
+    Forget(String),
+}
+
+#[derive(Default)]
 struct Form {
     id: Option<String>,
     name: TextEdit,
@@ -36,15 +43,19 @@ struct Form {
     port: TextEdit,
 }
 
-impl Form {
-    fn new(id: Option<String>, machine: Option<&SshMachine>) -> Self {
-        let mut form = Self {
-            id,
-            name: TextEdit::default(),
-            destination: TextEdit::default(),
-            port: TextEdit::default(),
-        };
-        if let Some(machine) = machine {
+impl View {
+    fn machine_id(&self) -> Option<&str> {
+        match self {
+            Self::Detail(id) | Self::Forget(id) => Some(id),
+            Self::Form(form) => form.id.as_deref(),
+            Self::List => None,
+        }
+    }
+
+    fn form(machine: Option<(&str, &SshMachine)>) -> Self {
+        let mut form = Box::<Form>::default();
+        if let Some((id, machine)) = machine {
+            form.id = Some(id.to_owned());
             form.name.replace_text(&machine.name);
             form.destination.replace_text(&machine.destination);
             form.port.replace_text(
@@ -57,7 +68,7 @@ impl Form {
         } else {
             form.destination.focused = true;
         }
-        form
+        Self::Form(form)
     }
 }
 
@@ -78,26 +89,13 @@ pub(crate) fn open_machine(s: &mut Workspace, id: &str) {
 }
 
 pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
-    let l = live(s);
-    let p = &l.remote.personal;
-    if p.form.is_some() {
-        return form(s, k);
+    let p = &live(s).remote.personal;
+    match &p.view {
+        View::Form(draft) => form(s, k, draft),
+        View::Forget(id) => forget(s, k, id),
+        View::Detail(id) => detail(s, k, id),
+        View::List => list(s, k),
     }
-    if let Some(id) = p
-        .forget
-        .as_deref()
-        .filter(|id| l.app.remote.saved.ssh_machines.contains_key(*id))
-    {
-        return forget(s, k, id);
-    }
-    if let Some(id) = p
-        .detail
-        .as_deref()
-        .filter(|id| l.app.remote.saved.ssh_machines.contains_key(*id))
-    {
-        return detail(s, k, id);
-    }
-    list(s, k)
 }
 
 fn list(s: &Workspace, k: &Kit) -> El {
@@ -354,11 +352,8 @@ fn detail(s: &Workspace, k: &Kit, id: &str) -> El {
     view
 }
 
-fn form(s: &Workspace, k: &Kit) -> El {
+fn form(s: &Workspace, k: &Kit, personal: &Form) -> El {
     let l = live(s);
-    let Some(personal) = l.remote.personal.form.as_ref() else {
-        return list(s, k);
-    };
     let editing = personal.id.is_some();
     col()
         .w_full()
@@ -376,23 +371,8 @@ fn form(s: &Workspace, k: &Kit) -> El {
             col().w_full().gap(4.0).child(ui::caption("Name", k)).child(
                 ui::field(&personal.name, "Name", "Defaults to the host", k)
                     .key("ssh-machine-name")
-                    .on_edit(|s: &mut Workspace| {
-                        &mut live_mut(s)
-                            .remote
-                            .personal
-                            .form
-                            .as_mut()
-                            .expect("mounted SSH machine form")
-                            .name
-                    })
-                    .on_input_key(|s: &mut Workspace, event, _| {
-                        if event.key == Key::Enter {
-                            save(s);
-                            true
-                        } else {
-                            false
-                        }
-                    }),
+                    .on_edit(|s: &mut Workspace| &mut live_mut(s).remote.personal.form_mut().name)
+                    .on_input_key(save_on_enter),
             ),
         )
         .child(
@@ -416,24 +396,9 @@ fn form(s: &Workspace, k: &Kit) -> El {
                             )
                             .key("ssh-machine-host")
                             .on_edit(|s: &mut Workspace| {
-                                &mut live_mut(s)
-                                    .remote
-                                    .personal
-                                    .form
-                                    .as_mut()
-                                    .expect("mounted SSH machine form")
-                                    .destination
+                                &mut live_mut(s).remote.personal.form_mut().destination
                             })
-                            .on_input_key(
-                                |s: &mut Workspace, event, _| {
-                                    if event.key == Key::Enter {
-                                        save(s);
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                },
-                            ),
+                            .on_input_key(save_on_enter),
                         ),
                 )
                 .child(
@@ -441,22 +406,9 @@ fn form(s: &Workspace, k: &Kit) -> El {
                         ui::field(&personal.port, "Port", "22", k)
                             .key("ssh-machine-port")
                             .on_edit(|s: &mut Workspace| {
-                                &mut live_mut(s)
-                                    .remote
-                                    .personal
-                                    .form
-                                    .as_mut()
-                                    .expect("mounted SSH machine form")
-                                    .port
+                                &mut live_mut(s).remote.personal.form_mut().port
                             })
-                            .on_input_key(|s: &mut Workspace, event, _| {
-                                if event.key == Key::Enter {
-                                    save(s);
-                                    true
-                                } else {
-                                    false
-                                }
-                            }),
+                            .on_input_key(save_on_enter),
                     ),
                 ),
         )
@@ -476,7 +428,7 @@ fn form(s: &Workspace, k: &Kit) -> El {
                 .child(
                     ui::Button::new("Cancel")
                         .variant(ButtonVariant::GhostMuted)
-                        .on_press(cancel_form)
+                        .on_press(cancel)
                         .build(k)
                         .key("ssh-cancel-machine"),
                 )
@@ -528,7 +480,7 @@ fn forget(s: &Workspace, k: &Kit, id: &str) -> El {
                 .child(
                     ui::Button::new("Cancel")
                         .variant(ButtonVariant::GhostMuted)
-                        .on_press(cancel_forget)
+                        .on_press(cancel)
                         .build(k)
                         .key("ssh-cancel-forget"),
                 )
@@ -572,82 +524,61 @@ fn endpoint(machine: &SshMachine) -> String {
 
 fn select(s: &mut Workspace, id: &str) {
     let l = live_mut(s);
-    let provider = crate::remote::native::personal_provider(&l.app, id);
     let p = &mut l.remote.personal;
-    let first = p.path_machine.as_deref() != Some(id);
-    if first {
-        p.provider = provider;
+    if p.view.machine_id() != Some(id) {
+        // The picker defaults to Codex for a new path. Saved checkouts remember their own provider.
+        p.provider = Provider::Codex;
     }
-    p.form = None;
-    p.detail = Some(id.to_owned());
-    p.forget = None;
-    p.error = None;
-    p.sync_host(Some(id));
+    p.show(View::Detail(id.to_owned()));
 }
 
 fn start_add(s: &mut Workspace) {
-    let l = live_mut(s);
-    let p = &mut l.remote.personal;
-    p.detail = None;
-    p.forget = None;
-    p.error = None;
-    p.sync_host(None);
-    p.form = Some(Form::new(None, None));
+    live_mut(s).remote.personal.show(View::form(None));
 }
 
 fn start_edit(s: &mut Workspace, id: &str) {
     let l = live_mut(s);
-    let Some(machine) = l.app.remote.saved.ssh_machines.get(id).cloned() else {
+    let Some(machine) = l.app.remote.saved.ssh_machines.get(id) else {
         return;
     };
-    let p = &mut l.remote.personal;
-    p.detail = Some(id.to_owned());
-    p.forget = None;
-    p.error = None;
-    p.form = Some(Form::new(Some(id.to_owned()), Some(&machine)));
+    l.remote.personal.show(View::form(Some((id, machine))));
 }
 
-fn cancel_form(s: &mut Workspace) {
-    let l = live_mut(s);
-    let p = &mut l.remote.personal;
-    let id = p.form.as_ref().and_then(|form| form.id.clone());
-    p.form = None;
-    p.error = None;
-    p.detail = id;
+fn cancel(s: &mut Workspace) {
+    let p = &mut live_mut(s).remote.personal;
+    let view = p
+        .view
+        .machine_id()
+        .map_or(View::List, |id| View::Detail(id.to_owned()));
+    p.show(view);
 }
 
 fn back(s: &mut Workspace) {
-    let l = live_mut(s);
-    let p = &mut l.remote.personal;
-    p.detail = None;
-    p.forget = None;
-    p.error = None;
-    p.sync_host(None);
+    live_mut(s).remote.personal.show(View::List);
 }
 
 fn start_forget(s: &mut Workspace, id: &str) {
-    let l = live_mut(s);
-    let p = &mut l.remote.personal;
-    p.detail = Some(id.to_owned());
-    p.form = None;
-    p.forget = Some(id.to_owned());
-    p.error = None;
+    live_mut(s)
+        .remote
+        .personal
+        .show(View::Forget(id.to_owned()));
 }
 
-fn cancel_forget(s: &mut Workspace) {
-    let p = &mut live_mut(s).remote.personal;
-    p.forget = None;
-    p.error = None;
+fn save_on_enter(s: &mut Workspace, event: &KeyEvent, _: &mut Tx) -> bool {
+    if event.key != Key::Enter {
+        return false;
+    }
+    save(s);
+    true
 }
 
 fn save(s: &mut Workspace) {
     let l = live_mut(s);
-    let Some(form) = l.remote.personal.form.as_ref() else {
+    let View::Form(form) = &l.remote.personal.view else {
         return;
     };
-    let id = form.id.clone();
-    let mut name = form.name.text.trim().to_owned();
-    let destination = form.destination.text.trim().to_owned();
+    let name = form.name.text.trim();
+    let destination = form.destination.text.trim();
     let port = match form.port.text.trim() {
         "" => None,
         value => match value.parse::<u16>() {
@@ -662,20 +593,12 @@ fn save(s: &mut Workspace) {
         l.remote.personal.error = Some("Enter an SSH host, alias, or IP address.".into());
         return;
     }
-    if name.is_empty() {
-        name.clone_from(&destination);
-    }
+    let name = if name.is_empty() { destination } else { name };
     match l
         .app
-        .save_ssh_machine(id.as_deref(), &name, &destination, port)
+        .save_ssh_machine(form.id.as_deref(), name, destination, port)
     {
-        Ok(id) => {
-            let p = &mut l.remote.personal;
-            p.form = None;
-            p.detail = Some(id.clone());
-            p.error = None;
-            p.sync_host(Some(&id));
-        }
+        Ok(id) => l.remote.personal.show(View::Detail(id)),
         Err(error) => l.remote.personal.error = Some(error),
     }
 }
@@ -683,13 +606,7 @@ fn save(s: &mut Workspace) {
 fn forget_machine(s: &mut Workspace, id: &str) {
     let l = live_mut(s);
     match l.app.forget_ssh_machine(id) {
-        Ok(()) => {
-            let p = &mut l.remote.personal;
-            p.detail = None;
-            p.forget = None;
-            p.error = None;
-            p.sync_host(None);
-        }
+        Ok(()) => l.remote.personal.show(View::List),
         Err(error) => l.remote.personal.error = Some(error),
     }
 }
@@ -743,10 +660,18 @@ fn open_checkout(
 }
 
 impl State {
-    fn sync_host(&mut self, id: Option<&str>) {
-        if self.path_machine.as_deref() != id {
-            self.path_machine = id.map(str::to_owned);
+    fn show(&mut self, view: View) {
+        if self.view.machine_id() != view.machine_id() {
             self.path.clear();
+        }
+        self.view = view;
+        self.error = None;
+    }
+
+    fn form_mut(&mut self) -> &mut Form {
+        match &mut self.view {
+            View::Form(form) => form,
+            _ => unreachable!("SSH machine form is mounted"),
         }
     }
 }

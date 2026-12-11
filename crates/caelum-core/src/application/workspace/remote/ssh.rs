@@ -166,28 +166,20 @@ impl Workspace {
             .saved
             .ssh_machines
             .get(machine_id)
-            .cloned()
             .ok_or("Unknown personal SSH machine.")?;
         if !valid_root(root) {
             return Err("Enter an absolute Git checkout directory on the SSH machine.".into());
         }
-        let existing = self
-            .remote
-            .saved
-            .checkouts
-            .iter()
-            .find(|(_, checkout)| {
-                checkout.ssh_machine_id() == Some(machine_id)
-                    && checkout.root.as_deref() == Some(root)
-            })
-            .map(|(id, _)| id.clone());
-        if let Some(id) = existing {
-            let checkout = self
-                .remote
+        if let Some((id, checkout)) =
+            self.remote
                 .saved
                 .checkouts
-                .get_mut(&id)
-                .expect("registered personal checkout");
+                .iter_mut()
+                .find(|(_, checkout)| {
+                    checkout.ssh_machine_id() == Some(machine_id)
+                        && checkout.root.as_deref() == Some(root)
+                })
+        {
             if provider == Provider::OpenCode {
                 checkout.opencode_runner = true;
             }
@@ -197,7 +189,7 @@ impl Workspace {
             if let Some(provider) = personal_provider_choice(provider) {
                 self.remote.saved.ssh_providers.insert(id.clone(), provider);
             }
-            return Ok(id);
+            return Ok(id.clone());
         }
 
         let id = format!("ssh-{}", uuid::Uuid::new_v4());
@@ -207,7 +199,7 @@ impl Workspace {
                 account: machine_id.to_owned(),
                 id: machine_id.to_owned(),
             },
-            name: ssh.name,
+            name: ssh.name.clone(),
             state: "ready".into(),
             auto_stop_unix: None,
         };
