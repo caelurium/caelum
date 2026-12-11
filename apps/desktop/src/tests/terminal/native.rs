@@ -14,7 +14,7 @@ fn native_terminal_tabs_type_isolate_and_close_real_shells() {
     let second_marker = format!("CAELUM_PTY_SECOND_{}", std::process::id());
     key(
         &mut rt,
-        Key::Text("printf 'TYPED:%s\\n' \"$(basename \\\"$PWD\\\")\"".into()),
+        Key::Text(r#"printf 'TYPED:%s\n' "${PWD##*/}""#.into()),
         Mods::default(),
     );
     key(&mut rt, Key::Enter, Mods::default());
@@ -104,38 +104,25 @@ fn native_terminal_ctrl_c_interrupts_foreground_sleep_and_keeps_the_shell() {
     let after = format!("CAELUM_AFTER_INTERRUPT_{}", std::process::id());
     print_marker(&mut rt, &before);
 
-    // The readiness marker prints inside the foreground job, so Ctrl+C can
-    // never race the shell's own process-group handoff.
+    // The marker comes from the foreground job, not from its echoed command.
     paste_line(
         &mut rt,
-        "sh -c 'printf \"SLEEP_STARTED\\n\"; exec sleep 30'",
+        r#"PS1='ready> '; sh -c 'printf "\033[2J\033[HSLEEP_%s\n" STARTED; exec sleep 30'"#,
     );
     wait_terminal(&mut rt, "SLEEP_STARTED");
+    // This is the native Linux event: Ctrl is also the primary modifier.
     key(
         &mut rt,
-        Key::Text("c".into()),
+        Key::Command('c'),
         Mods {
+            cmd: true,
             ctrl: true,
             ..Default::default()
         },
     );
-    thread::sleep(Duration::from_millis(150));
-    advance(&mut rt, 0.8);
-    let id = terminal_ids(&rt, &owner)[0];
-    let exited = rt
-        .state
-        .live
-        .as_ref()
-        .unwrap()
-        .panels
-        .terminals
-        .get(id)
-        .is_some_and(|tab| tab.session.has_exited());
-    assert!(
-        !exited,
-        "the shell exited after Ctrl+C: {:?}",
-        terminal_text(&rt)
-    );
+    wait_terminal(&mut rt, "ready> ");
+    paste_line(&mut rt, r#"printf 'INTERRUPT_%s\n' "$?""#);
+    wait_terminal(&mut rt, "INTERRUPT_130");
     print_marker(&mut rt, &after);
     assert_eq!(terminal_ids(&rt, &owner).len(), 1);
     assert!(element(&rt, "terminal-screen").focused);
