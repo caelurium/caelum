@@ -141,46 +141,168 @@ fn density_controls_relayout_rows_and_apply_from_the_palette() {
     );
 }
 
+fn long_density_conversation(index: usize) -> Vec<serde_json::Value> {
+    let mut messages = Vec::new();
+    for turn in 0..52 {
+        messages.push(json!({
+            "id": format!("density-user-{index}-{turn}"),
+            "type": "user",
+            "text": format!("Turn {turn} in session {index}. Read this while the transcript density changes."),
+        }));
+        messages.push(json!({
+            "id": format!("density-answer-{index}-{turn}"),
+            "type": "assistant",
+            "content": [{"id": "text", "type": "text", "text": format!(
+                "Answer {turn}.\n\nA second paragraph makes this row tall enough to preserve a visible reading anchor."
+            )}],
+        }));
+    }
+    messages
+}
+
+/// Mirrors `reading_bookmark_for`: the visible entry nearest the top is the row the density
+/// re-anchor captures, not any arbitrary visible probe.
+fn nearest_reading_entry(rt: &Runtime<Workspace>, prefix: &str, index: usize) -> (String, f32) {
+    let viewport = element(rt, &format!("{prefix}-transcript-{index}")).rect;
+    rt.elements()
+        .into_iter()
+        .filter(|element| !element.exiting)
+        .filter(|element| {
+            element.key.as_deref().is_some_and(|key| {
+                key.starts_with(&format!("{prefix}-entry-{index}-"))
+                    && element.rect[3] > 0.0
+                    && element.rect[1] < viewport[1] + viewport[3]
+                    && element.rect[1] + element.rect[3] > viewport[1]
+            })
+        })
+        .min_by(|a, b| {
+            (a.rect[1] - viewport[1])
+                .abs()
+                .total_cmp(&(b.rect[1] - viewport[1]).abs())
+        })
+        .map(|element| (element.key.unwrap(), element.rect[1] - viewport[1]))
+        .unwrap_or_else(|| panic!("no visible {prefix} entry"))
+}
+
+fn reading_entry_inset(rt: &Runtime<Workspace>, prefix: &str, index: usize, key: &str) -> f32 {
+    let viewport = element(rt, &format!("{prefix}-transcript-{index}")).rect;
+    element(rt, key).rect[1] - viewport[1]
+}
+
+fn density_from_palette(rt: &mut Runtime<Workspace>, density: &str) {
+    key(
+        rt,
+        Key::Command('k'),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    advance(rt, 0.2);
+    fill(rt, "palette-search", &format!("Density: {density}"));
+    key(rt, Key::Enter, Mods::default());
+    advance(rt, 0.4);
+}
+
 #[test]
-fn density_changes_invalidate_virtual_rows_without_jumping_the_reader() {
+fn density_settings_and_palette_keep_primary_and_split_reading_anchors() {
+    // One compact line of tolerance absorbs measured line-height rounding.
+    const LINE: f32 = 24.0;
     let mut rt = design_runtime("messages", (1280.0, 1000.0));
     rt.update(|s, _| {
-        let session = &mut live_mut(s).app.sessions[0];
-        session.conversation = Default::default();
-        let mut messages = Vec::new();
-        for index in 0..48 {
-            messages.push(json!({"id":format!("user-{index}"),"type":"user","text":format!("Message {index}. Keep the reading position while the density changes.")}));
-            messages.push(json!({"id":format!("answer-{index}"),"type":"assistant","content":[{"id":"text","type":"text","text":format!("Answer {index}.\n\nA second paragraph keeps the row tall enough to scroll.")}]}));
+        let l = live_mut(s);
+        for index in [0, 1] {
+            l.app.sessions[index].conversation.history(
+                Provider::OpenCode,
+                &long_density_conversation(index),
+                false,
+            );
         }
-        session
-            .conversation
-            .history(Provider::OpenCode, &messages, false);
+        crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical);
     });
-    advance(&mut rt, 0.5);
-    rt.update(|_, tx| tx.scroll_to_y("live-transcript-0", 2000.0));
-    advance(&mut rt, 0.4);
-    let position = live(&rt.state).reading_position(0);
-    let before = position.offset[1];
-    assert!(before > 500.0, "{before}");
-    assert!(
-        before < position.max[1] - 100.0,
-        "not far enough from the bottom: {before} / {}",
-        position.max[1]
-    );
+    advance(&mut rt, 0.6);
+    click(&mut rt, "live-draft-1");
+    rt.paste("Keep this split draft");
+    rt.update(|s, _| live_mut(s).drafts[1].set_selection(5, 10));
+    advance(&mut rt, 0.2);
+    let draft = live(&rt.state).drafts[1].text.clone();
+    let selection = live(&rt.state).drafts[1].selected().to_owned();
 
-    rt.update(|s, _| {
-        live_mut(s).app.preferences.density = TranscriptDensity::Compact;
+    rt.update(|_, tx| {
+        tx.scroll_to_y("live-transcript-0", 6000.0);
+        tx.scroll_to_y("split-transcript-1", 8000.0);
     });
     advance(&mut rt, 0.5);
-    let after = live(&rt.state).reading_position(0).offset[1];
-    assert!(
-        (after - before).abs() < 500.0,
-        "density jump: {before} -> {after}"
+    let (primary_key, primary_before) = nearest_reading_entry(&rt, "live", 0);
+    let (split_key, split_before) = nearest_reading_entry(&rt, "split", 1);
+    assert!(live(&rt.state).reading_position(0).max[1] > 7000.0);
+    assert!(live(&rt.state).reading_position(1).max[1] > 9000.0);
+
+    key(
+        &mut rt,
+        Key::Command(','),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
     );
+    advance(&mut rt, 0.3);
+    reveal(&mut rt, "density-compact");
+    click(&mut rt, "density-compact");
+    advance(&mut rt, 0.2);
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.6);
+
     assert_eq!(
         live(&rt.state).app.preferences.density,
         TranscriptDensity::Compact
     );
+    let primary_after = reading_entry_inset(&rt, "live", 0, &primary_key);
+    let split_after = reading_entry_inset(&rt, "split", 1, &split_key);
+    assert!(
+        (primary_after - primary_before).abs() < LINE,
+        "Settings primary row moved {primary_before} -> {primary_after}"
+    );
+    assert!(
+        (split_after - split_before).abs() < LINE,
+        "Settings split row moved {split_before} -> {split_after}"
+    );
+    assert_eq!(live(&rt.state).drafts[1].text, draft);
+    assert_eq!(live(&rt.state).drafts[1].selected(), selection);
+    assert_eq!(
+        live(&rt.state).split.active,
+        crate::split::ActivePane::Secondary
+    );
+    assert!(live(&rt.state).drafts[1].focused);
+
+    rt.update(|_, tx| {
+        tx.scroll_to_y("live-transcript-0", 7000.0);
+        tx.scroll_to_bottom_instant("split-transcript-1");
+    });
+    advance(&mut rt, 0.5);
+    let (primary_key, primary_before) = nearest_reading_entry(&rt, "live", 0);
+    density_from_palette(&mut rt, "Relaxed");
+    let primary_after = reading_entry_inset(&rt, "live", 0, &primary_key);
+    assert_eq!(
+        live(&rt.state).app.preferences.density,
+        TranscriptDensity::Relaxed
+    );
+    assert!(
+        (primary_after - primary_before).abs() < LINE,
+        "palette primary row moved {primary_before} -> {primary_after}"
+    );
+    assert!(
+        live(&rt.state).reading_position(1).offset[1]
+            >= live(&rt.state).reading_position(1).max[1] - 1.0,
+        "the split transcript follows the bottom"
+    );
+    assert_eq!(live(&rt.state).drafts[1].text, draft);
+    assert_eq!(live(&rt.state).drafts[1].selected(), selection);
+    assert_eq!(
+        live(&rt.state).split.active,
+        crate::split::ActivePane::Secondary
+    );
+    assert!(live(&rt.state).drafts[1].focused);
 }
 
 #[test]
