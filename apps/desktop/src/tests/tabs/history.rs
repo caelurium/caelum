@@ -85,7 +85,9 @@ fn titlebar_plus_records_boat_threads_and_forward_restores_the_new_draft() {
     use caelum_core::remote::VmProvider;
 
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
-        let mut rt = design_runtime("remote-model-draft", size);
+        let mut rt = design_runtime("", size);
+        rt.update(|s, _| crate::remote::scene(s, "remote-model-draft"));
+        advance(&mut rt, 0.2);
         let old = live(&rt.state).app.remote.saved.checkouts["checkout-example"]
             .thread
             .editor_key("checkout-example")
