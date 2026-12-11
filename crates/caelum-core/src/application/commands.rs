@@ -44,7 +44,7 @@ pub const COMMANDS: &[(&str, &str, LocalCommand)] = &[
         "Set the model effort for the next message",
         LocalCommand::Effort,
     ),
-    ("timeline", "Find an earlier prompt", LocalCommand::Timeline),
+    ("timeline", "Find a prompt or reply", LocalCommand::Timeline),
     ("files", "Browse project files", LocalCommand::Files),
     ("changes", "Review local changes", LocalCommand::Changes),
     ("settings", "Open Settings", LocalCommand::Settings),

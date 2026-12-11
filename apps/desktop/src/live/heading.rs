@@ -150,8 +150,8 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
                 "conversation-heading".to_owned()
             })
             .role("button")
-            .label(format!("{session_title} · Browse prompts"))
-            .help("Browse the prompts in this conversation")
+            .label(format!("{session_title} · Timeline"))
+            .help("Find a prompt or reply in this conversation")
             .focusable(true)
             .focus_ring(1.5, 0.0, k.c.border_focus)
             .on_press(move |s: &mut Workspace| {
@@ -230,7 +230,7 @@ pub(crate) fn session_badges(s: &Workspace, k: &Kit, index: usize, split: bool) 
         )
 }
 
-/// A quiet chevron beside the open tabs: browse the selected conversation's prompts without
+/// A quiet chevron beside the open tabs: browse the selected conversation's turns without
 /// repeating its title in a second header row.
 pub(crate) fn browse_button(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
     let l = s.live.as_ref()?;
@@ -251,8 +251,8 @@ pub(crate) fn browse_button(s: &Workspace, k: &Kit, index: usize) -> Option<El> 
         )
         .key("conversation-heading")
         .role("button")
-        .label(format!("{title} · Browse prompts"))
-        .help("Browse the prompts in this conversation")
+        .label(format!("{title} · Timeline"))
+        .help("Find a prompt or reply in this conversation")
         .focusable(true)
         .focus_ring(1.5, 0.0, k.c.border_focus)
         .on_press(move |s: &mut Workspace| {

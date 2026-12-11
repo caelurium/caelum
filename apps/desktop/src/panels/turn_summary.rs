@@ -137,11 +137,11 @@ fn actions(
     let bookmark_id = entry.id.clone();
     bar = bar.child(
         quiet_button(
-            &ui::PIN,
+            &ui::BOOKMARK,
             if bookmarked {
-                "Unpin message"
+                "Remove bookmark"
             } else {
-                "Pin message"
+                "Bookmark message"
             },
         )
         .on_press(move |s: &mut Workspace| {

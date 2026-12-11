@@ -323,10 +323,10 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
         entries.push(Entry::new(
             Section::Commands,
             "Timeline",
-            "Jump to an earlier prompt in this conversation",
+            "Find a prompt or reply in this conversation",
             None,
             None,
-            "history prompts scroll",
+            "history turns prompts replies bookmarks scroll",
             Action::Timeline,
         ));
         entries.push(Entry::new(

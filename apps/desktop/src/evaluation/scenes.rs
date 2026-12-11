@@ -620,23 +620,13 @@ pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
         }
         let session = &mut l.app.sessions[0];
         session.conversation = Default::default();
-        let prompts = [
-            "Restore the continuous PR workspace",
-            "Keep drafts independent when switching sessions",
-            "Make the model picker open above the composer",
-            "Review the patch and explain the tradeoffs",
-            "Run the workspace checks and address the failures",
-            "Polish keyboard focus and compact layouts",
-        ];
         let turns: Vec<_> = (0..48)
             .map(|n| {
+                let (prompt, reply) = super::turns::timeline_exchange(n);
                 let mut items = vec![json!({
                     "id": format!("prompt-{n}"),
                     "type": "userMessage",
-                    "content": [{"text": format!(
-                        "{}\nPlease preserve reading position and check the populated, empty and loading states.",
-                        prompts[n as usize % prompts.len()]
-                    )}]
+                    "content": [{"text": prompt}]
                 })];
                 if n % 2 == 0 {
                     items.push(json!({
@@ -657,7 +647,7 @@ pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
                 items.push(json!({
                     "id": format!("answer-{n}"),
                     "type": "agentMessage",
-                    "text": "The changes keep session ownership intact. Ready for review."
+                    "text": reply
                 }));
                 json!({
                     "id": format!("turn-{n}"),

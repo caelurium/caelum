@@ -83,14 +83,20 @@ pub fn entry_visible_in_mode(entry: &Entry, peaceful: bool) -> bool {
 
 /// Byte ranges on the original text, including case-folded Unicode matches.
 pub fn search_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    search_pattern(query)
+        .map(|re| re.find_iter(text).map(|m| m.range()).collect())
+        .unwrap_or_default()
+}
+
+/// Compile a literal, case-insensitive query once for filtering and highlighting a list.
+pub fn search_pattern(query: &str) -> Option<regex::Regex> {
     if query.trim().is_empty() {
-        return Vec::new();
+        return None;
     }
     regex::RegexBuilder::new(&regex::escape(query))
         .case_insensitive(true)
         .build()
-        .map(|re| re.find_iter(text).map(|m| m.range()).collect())
-        .unwrap_or_default()
+        .ok()
 }
 
 fn markdown_parts(text: &str, streaming: bool) -> (String, Vec<Media>) {

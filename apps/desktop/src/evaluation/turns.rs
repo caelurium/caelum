@@ -13,6 +13,40 @@ pub(super) fn show(s: &mut Workspace, name: &str) -> bool {
     true
 }
 
+pub(super) fn timeline_exchange(n: u64) -> (&'static str, &'static str) {
+    const TURNS: &[(&str, &str)] = &[
+        (
+            "Restore the review workspace",
+            "The selected file stays in view.",
+        ),
+        (
+            "Keep drafts independent",
+            "Each checkout restores its own unsent text.",
+        ),
+        (
+            "continue",
+            "Closing Terminal leaves its shell running on this checkout.",
+        ),
+        (
+            "Review the patch",
+            "The patch keeps local and remote sessions separate.",
+        ),
+        ("Run the workspace checks", "The focus regression is fixed."),
+        (
+            "Polish keyboard focus",
+            "Focus returns to the control that opened the pane.",
+        ),
+    ];
+    if n == 42 {
+        (
+            "continue",
+            "The tab strip now restores the selected thread.",
+        )
+    } else {
+        TURNS[n as usize % TURNS.len()]
+    }
+}
+
 pub(super) fn turn_summary(s: &mut Workspace, scene_name: &str, checks: bool) {
     use caelum_core::application::presentation::now;
     use caelum_core::application::{Entry, EntryKind, Provider};
@@ -95,7 +129,7 @@ pub(super) fn message_actions(s: &mut Workspace) {
     let mut answer = Entry::new(
         "opencode-action".into(),
         EntryKind::Assistant,
-        "Copy, fork and pin sit under the reply, with the recorded time.".into(),
+        "Copy, fork and bookmark sit under the reply, with the recorded time.".into(),
         true,
     );
     answer.started_at = Some(now.saturating_sub(129_000));

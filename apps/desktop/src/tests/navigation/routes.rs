@@ -154,6 +154,21 @@ fn vercel_timeline_docks_on_the_shell_and_becomes_a_page_when_narrow() {
 }
 
 #[test]
+fn escape_closes_timeline_after_editing_without_stopping_the_turn() {
+    let mut rt = design_runtime("timeline", (1280., 1000.));
+    rt.update(|s, _| {
+        let session = &mut live_mut(s).app.sessions[0];
+        session.conversation.set_working(true);
+    });
+    fill(&mut rt, "live-draft-0", "Keep this draft");
+    key(&mut rt, Key::Escape, Mods::default());
+    let l = live(&rt.state);
+    assert!(l.panels.overlay().is_none());
+    assert!(!l.app.sessions[0].stopping());
+    assert_eq!(l.drafts[0].text, "Keep this draft");
+}
+
+#[test]
 fn page_back_keeps_its_home_vm_or_review_origin() {
     for (scene, base) in [
         ("home", Screen::Home),

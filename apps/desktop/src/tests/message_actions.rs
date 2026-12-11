@@ -3,7 +3,7 @@ use caelum_core::application::{Command, Event, Reply};
 use caelum_protocol::SessionHistoryPage;
 
 #[test]
-fn completed_response_has_quiet_copy_fork_pin_and_recorded_timestamp() {
+fn completed_response_has_quiet_copy_fork_bookmark_and_recorded_timestamp() {
     let rt = design_runtime("message-actions", (1280.0, 900.0));
 
     assert!(rt.find("copy-response-0-opencode-action").is_some());
@@ -29,8 +29,14 @@ fn completed_response_has_quiet_copy_fork_pin_and_recorded_timestamp() {
 }
 
 #[test]
-fn pin_toggles_the_bookmark_for_this_response_only() {
+fn bookmark_toggles_the_message_state_for_this_response_only() {
     let mut rt = design_runtime("message-actions", (1280.0, 900.0));
+    assert_eq!(
+        element(&rt, "bookmark-response-0-opencode-action")
+            .label
+            .as_deref(),
+        Some("Bookmark message")
+    );
     click(&mut rt, "bookmark-response-0-opencode-action");
     let live = crate::live::live(&rt.state);
     assert!(live.app.sessions[0].is_bookmarked("opencode-action"));
@@ -38,7 +44,7 @@ fn pin_toggles_the_bookmark_for_this_response_only() {
         element(&rt, "bookmark-response-0-opencode-action")
             .label
             .as_deref(),
-        Some("Unpin message")
+        Some("Remove bookmark")
     );
 }
 

@@ -188,6 +188,209 @@ fn timeline_earlier_turns_page_into_the_same_list() {
     );
 }
 
+fn seed_exchanges(rt: &mut Runtime<Workspace>, turns: &[(&str, &str)]) {
+    rt.update(|s, _| {
+        let entries = &mut live_mut(s).app.sessions[0].conversation.entries;
+        entries.clear();
+        for (n, (prompt, reply)) in turns.iter().enumerate() {
+            entries.push(Entry::new(
+                format!("prompt-{n}"),
+                EntryKind::User,
+                (*prompt).into(),
+                true,
+            ));
+            entries.push(Entry::new(
+                format!("reply-{n}"),
+                EntryKind::Assistant,
+                (*reply).into(),
+                true,
+            ));
+        }
+    });
+    advance(rt, 0.1);
+}
+
+#[test]
+fn timeline_finds_a_reply_and_jumps_to_that_specific_message() {
+    let mut rt = live_runtime_size((1280., 900.));
+    seed_exchanges(
+        &mut rt,
+        &[
+            (
+                "Continue the release checklist.",
+                "Packages are signed and uploaded.",
+            ),
+            (
+                "Tidy the stale notes.",
+                "The tab strip now restores the selected thread.",
+            ),
+            ("Review the diff.", "No regressions found."),
+        ],
+    );
+    rt.update(|s, _| crate::commands::open_timeline(s));
+    advance(&mut rt, 0.3);
+    fill(&mut rt, "timeline-search", "tab strip");
+    advance(&mut rt, 0.2);
+    assert!(
+        rt.find("choose-timeline-reply-1").is_some(),
+        "the matched reply owns the row"
+    );
+    assert!(
+        rt.find("choose-timeline-prompt-1").is_none(),
+        "a reply match must not duplicate its turn"
+    );
+    assert_eq!(
+        rt.elements()
+            .into_iter()
+            .filter(|element| {
+                !element.exiting
+                    && element
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("choose-timeline-"))
+            })
+            .count(),
+        1
+    );
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.5);
+    assert!(live(&rt.state).panels.overlay().is_none());
+    assert!(revealed(&rt, "live-entry-0-reply-1"));
+}
+
+#[test]
+fn timeline_rows_keep_one_reply_excerpt_when_prompt_and_reply_match() {
+    let mut rt = live_runtime_size((1280., 900.));
+    seed_exchanges(
+        &mut rt,
+        &[("Keep the shared plan.", "The shared outcome is ready.")],
+    );
+    rt.update(|s, _| crate::commands::open_timeline(s));
+    advance(&mut rt, 0.3);
+    fill(&mut rt, "timeline-search", "shared");
+    advance(&mut rt, 0.2);
+    assert!(rt.find("choose-timeline-prompt-0").is_some());
+    assert!(rt.find("choose-timeline-reply-0").is_none());
+    assert!(rt.elements().iter().any(|element| {
+        !element.exiting && element.text.as_deref() == Some("Reply · The shared outcome is ready.")
+    }));
+}
+
+#[test]
+fn timeline_search_reads_the_reply_in_the_design_fixture() {
+    let mut rt = design_runtime("timeline", (1280., 1000.));
+    fill(&mut rt, "timeline-search", "tab strip");
+    advance(&mut rt, 0.3);
+    let texts = rt
+        .elements()
+        .into_iter()
+        .filter(|element| !element.exiting)
+        .filter_map(|element| element.text)
+        .collect::<Vec<_>>();
+    assert!(
+        texts
+            .iter()
+            .any(|text| { text.contains("The tab strip now restores the selected thread.") })
+    );
+    assert!(texts.iter().any(|text| text.contains("continue")));
+}
+
+#[test]
+fn timeline_short_prompts_show_the_reply_excerpt() {
+    let mut rt = live_runtime_size((1280., 900.));
+    seed_exchanges(&mut rt, &[("continue", "I'll check the tab strip.")]);
+    rt.update(|s, _| {
+        live_mut(s).app.sessions[0]
+            .conversation
+            .entries
+            .push(Entry::new(
+                "final-reply".into(),
+                EntryKind::Assistant,
+                "The tab strip now restores the selected thread.".into(),
+                true,
+            ));
+    });
+    rt.update(|s: &mut Workspace, _| crate::commands::open_timeline(s));
+    advance(&mut rt, 0.3);
+    assert_eq!(element(&rt, "timeline-filter-bookmarked").role, "button");
+    assert!(rt.elements().iter().any(|element| {
+        !element.exiting
+            && element.text.as_deref()
+                == Some("Reply · The tab strip now restores the selected thread.")
+    }));
+}
+
+#[test]
+fn timeline_centers_a_unicode_match_past_the_start_of_a_reply() {
+    let mut rt = live_runtime_size((800., 620.));
+    let answer = format!("{}Οδός στην Αθήνα", "日本語 ".repeat(150));
+    seed_exchanges(&mut rt, &[("continue", &answer)]);
+    rt.update(|s, _| crate::commands::open_timeline(s));
+    advance(&mut rt, 0.3);
+    fill(&mut rt, "timeline-search", "ΟΔΌΣ");
+    let result = element(&rt, "choose-timeline-reply-0");
+    assert!(
+        result
+            .label
+            .as_deref()
+            .is_some_and(|label| label.starts_with('…') && label.contains("Οδός στην Αθήνα"))
+    );
+}
+
+#[test]
+fn timeline_shows_exceptional_status_without_routine_counts() {
+    let mut rt = live_runtime_size((1280., 900.));
+    seed_exchanges(
+        &mut rt,
+        &[("Run the checks.", "The workspace checks failed.")],
+    );
+    rt.update(|s, _| {
+        let entries = &mut live_mut(s).app.sessions[0].conversation.entries;
+        entries[1].error = "cargo test exited 1".into();
+        entries.push(Entry::new(
+            "tool-0".into(),
+            EntryKind::Tool,
+            "cargo test".into(),
+            true,
+        ));
+    });
+    rt.update(|s, _| crate::commands::open_timeline(s));
+    advance(&mut rt, 0.3);
+    let texts = rt
+        .elements()
+        .into_iter()
+        .filter(|element| !element.exiting)
+        .filter_map(|element| element.text)
+        .collect::<Vec<_>>();
+    assert!(texts.iter().any(|text| text == "Error"));
+    assert!(!texts.iter().any(|text| text.contains("1 tool")));
+}
+
+#[test]
+fn timeline_bookmarks_include_replies_and_jump_to_them() {
+    let mut rt = live_runtime_size((1280., 900.));
+    seed_exchanges(
+        &mut rt,
+        &[
+            ("First prompt", "The first reply."),
+            ("Continue", "A bookmarked reply."),
+        ],
+    );
+    rt.update(|s, _| {
+        live_mut(s).app.toggle_bookmark(0, "prompt-0".into());
+        live_mut(s).app.toggle_bookmark(0, "reply-1".into());
+    });
+    rt.update(|s, _| crate::commands::open_timeline(s));
+    advance(&mut rt, 0.3);
+    click(&mut rt, "timeline-filter-bookmarked");
+    assert!(rt.find("choose-timeline-prompt-0").is_some());
+    assert!(rt.find("choose-timeline-reply-1").is_some());
+    click(&mut rt, "choose-timeline-reply-1");
+    advance(&mut rt, 0.4);
+    assert!(live(&rt.state).panels.overlay().is_none());
+    assert!(revealed(&rt, "live-entry-0-reply-1"));
+}
+
 #[test]
 fn timeline_navigation_and_composer_input_stay_with_their_split_panes() {
     let mut rt = live_runtime_size((1440., 960.));
