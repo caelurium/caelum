@@ -14,12 +14,16 @@ Choosing a local checkout or **General** keeps the text and attachments in place
 **Continue draft on VM…** asks you to confirm the machine before copying the
 draft text there. Attachments stay on this device.
 
-Right-click a project to reorder or close it. Closing retains its sessions,
-drafts, attachments, queues and running work.
+Right-click a project in the picker to reorder or close it. Closing retains
+its sessions, drafts, attachments, queues and running work.
 
-The session feed shows all open projects by default. Each title has a second
-line for the project, branch or pull request, status and last activity. Change
-**Settings → Appearance → Sidebar sessions** to **Current project** to
+The sidebar shows all open projects by default. Pinned sessions come first.
+When several projects are open, each project groups its sessions, including
+those on worktrees and VMs. The most recently active project comes first.
+Click a heading to toggle it, or press Left from a session to fold the group
+and Right to reopen it. Search includes sessions under folded headings.
+With one project, sessions are grouped by time.
+Change **Settings → Appearance → Sidebar sessions** to **Current project** to
 follow the selected project and its worktrees. On Home the feed follows the
 draft destination. **⌘F** searches session titles, projects, providers, branches
 and worktrees within the feed; **⌘K** opens the command palette. Closed
@@ -28,7 +32,7 @@ saved, and streaming tokens or selecting a session do not change its recency.
 Active sessions follow the checkout’s current Git branch, including external
 switches; archived sessions keep their recorded branch.
 
-**Sessions** also lists chats on [Boat VMs and SSH machines](remote-machines.md).
+The sidebar also lists chats on [Boat VMs and SSH machines](remote-machines.md).
 A new VM chat appears before you send its first message. Select a chat to
 return to its transcript and draft. In **Settings → Remote machines**, use
 **Add SSH machine…** for a host you manage or **Create VM…** under **Boat**.
@@ -40,7 +44,9 @@ counts to filter the list. While other sessions are waiting or running, three or
 more settled sessions start collapsed. Expand **Settled** or search to find them.
 Expand **Activity & usage** for the 14-day activity chart, machines and provider
 allowances. Select a session to return to its reading position, or press Escape
-to go back without changing your draft.
+to go back without changing your draft. Overview and pull request review
+temporarily tuck away the sidebar, inspector and terminal. You can still open
+Files or Terminal there. Your previous layout returns with the conversation.
 
 When the titlebar fills up, scroll the tabs or open the chevron beside **+** to
 choose a thread by title, project and provider. Closing a tab keeps the session
@@ -96,6 +102,7 @@ The anchored popover keeps its original session or Settings target while open. U
 current models and saved favourites remain visible; arrow keys navigate the
 windowed catalogue, including after Tab moves focus. Escape or an outside click
 closes it; its footer can save the current model, effort and agent as provider defaults.
+Hover a response or Tab to its actions to copy, fork or bookmark it.
 The duration beside the agent below a completed response measures elapsed time from the
 original message through completion, including thinking, tool work and retries.
 Restored responses use the original prompt's timestamp; loading earlier messages
@@ -123,6 +130,17 @@ pages provider history while the visible transcript stays bounded.
 Context compaction has its own transcript divider, including when the provider
 supplies no summary. It shows running, completed, failed and interrupted states;
 click a summary-bearing divider to read and copy its formatted context summary.
+
+After a turn, open a file under the reply to inspect its [recorded change](design/previews/rune-dark-turn-summary-diff.png).
+Three or more files fold into one row. **Review** opens the whole turn;
+**Review all** expands the inspector around the selected file. On narrow windows,
+even a single file opens as a page. These patches come from the turn, so later
+edits in the checkout only affect **Changes**.
+
+Choose **Add patch** to attach the snapshot to the original draft. Select line
+numbers in the diff to **Add selection** instead. **Back** or Escape returns
+to the same place in the conversation.
+
 Running OpenCode background commands appear above the composer with three truncated
 output lines, elapsed time, refresh and **Stop**. **Hide** reduces them to a command-count
 row; **Show** restores the preview. Each session remembers this choice during the app
@@ -143,7 +161,7 @@ draft gets longer, up to a window-aware limit of 420 points, then scrolls
 independently above the settings and actions. Shortening the draft reclaims space
 for the conversation. Caret, selection and undo history stay in the native editor;
 each session remembers its editor position during the app run. The transcript
-stays above the dock and the edge remains neutral while editing.
+stays above the dock and a subtle border marks focus.
 Click **2 queued** (or focus it and
 press Space) to expand queued messages; each session remembers its disclosure state.
 Paused, saving and failed queues remain identifiable when collapsed. Local queue
@@ -166,8 +184,9 @@ approval appears in the transcript. Click the rule count in the session heading
 to inspect or remove a rule, or choose **Clear rules**. Restarting Caelum clears
 all rules. Destructive, ambiguous and project-wide requests still need a decision.
 
-Background approvals show the requesting project and session. With Terminal open,
-the approval floats at the bottom of that pane, below the shell controls.
+Background approvals show the requesting project and session below the sidebar
+list. When the sidebar is hidden, they move to the bottom of the workspace,
+leaving the shell and its controls visible.
 
 Agent questions temporarily replace the composer. Answer choices and
 custom fields scroll inside it while **Submit answers** and **Dismiss** stay visible.
@@ -210,8 +229,9 @@ fails or you send while it’s loading, the pasted text stays intact.
 [See the compact composer preview](design/previews/rune-light-composer-paste-small.png).
 
 Paste or drop images for a thumbnail; open it to zoom and drag-pan the preview.
-Images remain image payloads when sent or queued. User messages use right-aligned
-Markdown bubbles with grouped file/image context and a hover/keyboard copy action.
+Images remain image payloads when sent or queued. Prompts sit on the same left
+edge as replies, with a subtle rule, grouped attachments and a copy action
+available on hover or keyboard focus.
 Message and file context menus
 provide copy, reuse and attachment actions. Up in an empty composer recalls the
 last prompt; Shift+Tab cycles available OpenCode agents. The context meter shows
@@ -452,7 +472,8 @@ while comments are selected. See
 
 ## Appearance and window lifecycle
 
-Open **… → Settings…** in the workspace toolbar, or press **⌘,**. In **Appearance**,
+Open **Settings** at the foot of the sidebar, use **… → Settings…** in the
+workspace toolbar, or press **⌘,**. In **Appearance**,
 choose System, Light or Dark. The **Light theme** and **Dark theme** menus each
 offer Caelum, Vercel, Linear, Catppuccin, Nord and Tokyo Night. Use the theme’s
 default accent or choose one of six colours.

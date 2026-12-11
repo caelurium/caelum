@@ -1,18 +1,27 @@
 # Native workspace design
 
-Caelum defaults to Vercel, with flush workspace panes, a two-line session list
-and a compact composer. The desktop bundles Inter for the interface and conversation,
-and OpenMono for code, diffs, terminal output, branch names and timestamps. Both
-have native font fallbacks. Rune supplies native text editing, animated
+Caelum defaults to Vercel. A [solo conversation](previews/rune-dark-vercel-solo.png)
+uses a centred reading column on a black or white canvas. The composer aligns
+with the edges of the conversation. At Comfortable density, prose is 15/24 pt,
+controls are 13/20 pt and metadata is 12/16 pt.
+
+The desktop bundles Inter for the interface and conversation and OpenMono for
+code, diffs, terminal output, branch names and timestamps. Both have native
+font fallbacks. Rune supplies native text editing, animated
 split panes, Markdown and windowed diffs. Local sessions have model, effort and
 agent controls; the [remote composer](../remote-machines.md) shows its Boat or
 SSH destination, provider, model and any supported reasoning effort.
 Files and changes share the side inspector. Settings is a full-window page with
 its own left section list, search and Back button. Worktree creation opens
 inline in the manager or Overview. Session actions use row-anchored popovers.
-PR review occupies the main screen.
+Overview and PR review temporarily set the docks aside. Returning to a thread
+restores its layout, including the running terminal.
 
 ## Visual reference
+
+| Conversation | Pull request review |
+| --- | --- |
+| ![Single conversation and aligned draft](previews/rune-light-vercel-solo.png) | ![Full-width file review with searchable navigation](previews/rune-dark-review.png) |
 
 | Conversation and terminal | Compact workspace |
 | --- | --- |
@@ -22,17 +31,30 @@ The web-client captures and the [earlier native Vercel workspace](previews/rune-
 show the previous designs. Native captures use the live views with offline data
 from [`workspace.json`](workspace.json).
 Screens are 1280 × 1000 at one pixel per point, except the 800 × 620 compact/crowded scenes.
-The titlebar holds the sidebar toggle, navigation and session tabs. The inspector
-and terminal sit below it. If either would crowd the conversation, the sidebar
-opens as an overlay until the preferred pane widths fit again. Background
-approvals sit at the foot of the terminal when it is open. Recorded edits appear
-above the reply actions and timing; three or more files fold into a single row.
+
+The [sidebar](previews/rune-light-session-feed.png) groups threads by project
+in activity order, with pinned threads first. Search shows a flat list, including
+matches in folded groups. The titlebar aligns with the sidebar and gives a lone
+thread room for its title. If Files or Terminal would
+crowd the conversation, the sidebar opens as an overlay. With the sidebar hidden,
+Home and Overview move into the titlebar and background approvals move from
+below the session list to a strip beneath the workspace.
+
+Recorded edits sit above the reply actions and timing. Three or more files fold
+into one row. A file opens in the adjacent inspector, or as a page below 1100
+points. **Review all** carries the selected lines into a full-window review.
+The draft accepts the original patch or selected lines even if the checkout
+has changed. Closing review restores the reading position and focus.
+
+| Recorded file | Turn review |
+| --- | --- |
+| ![Recorded diff beside its reply](previews/rune-dark-turn-summary-diff.png) | ![Compact review of all edited files](previews/rune-light-turn-summary-review-small.png) |
 
 Thread tabs shrink to 132 points before scrolling. When they no longer fit, a
 chevron next to **+** lists open threads by title, project and provider. The
 clock opens the selected thread’s timeline. Files uses the same switcher for
 crowded tabs or duplicate names, with parent folders below the filenames.
-Truncated tabs keep short extensions visible.
+Long filenames shorten in the middle, keeping the start and extension together.
 
 | Open threads | Open files |
 | --- | --- |
@@ -48,9 +70,9 @@ In the composer, **+** opens attachments, prompt templates and workspace actions
 The agent selector beside it shows the current provider and, when available,
 its agent. Click it to switch providers or choose Build, Plan or a custom agent;
 ⇧Tab cycles through the current provider’s agents. The combined model and effort
-control sits beside Send/Queue and Stop. These controls move together to a second
-row when space is tight. At the smallest widths the actions use icons.
-Settings opens from the navigation rail or the toolbar’s **…** menu.
+control includes the context meter and sits beside the square Send/Queue and
+Stop actions. These controls move together to a second row when space is tight.
+Settings opens from the sidebar footer or the toolbar’s **…** menu.
 Session actions belong to the clicked row.
 Archive Undo is a temporary bottom-centred notice above the composer, pausing on
 hover or keyboard focus. Files attach through mentions, the inspector or drops;
@@ -63,8 +85,8 @@ explicit loading, empty and error surfaces. Default surfaces stay neutral;
 colour is carried by markers, underlines, focus borders, links and solid actions.
 Active tool, reasoning, compaction, background-command, PR-check and update labels
 share a restrained 2.2-second text sheen; icon-only progress uses the same effect.
-Thinking uses a brain glyph, while compact generic activity markers use a clock.
-Compaction and general composer activity rely on their labels to keep them quiet.
+Thinking uses a brain glyph. Active threads and the composer use a small matrix
+drawn from the wordmark’s geometry.
 Reduced motion holds the highlight still. Tool details focus on output and errors,
 with raw arguments and successful exit codes omitted. Routine metadata belongs in
 expanded details; non-zero exits and failures remain visible. Compaction is a quiet
@@ -106,8 +128,9 @@ version/platform line, grouped project links and a dedicated update-status panel
 Checking, current, available, newer-build and error states share the same panel;
 downloads appear only for an available update, with a release-page fallback when
 no matching download exists. Legacy preferences import has its own labelled row.
-The transcript ends above the docked composer, which uses a flat fill and a
-neutral hairline border. A compact activity label follows session state between output
+The transcript ends above the docked composer. Its rounded surface uses a
+subtle tonal gradient and a hairline border that strengthens on focus.
+A compact activity label follows session state between output
 events, and the queue count expands into bounded controls with per-session disclosure.
 Slash commands, templates, custom commands and `@`/`#` choices float above the
 editor in grouped sections with quiet glyphs and right-aligned hints. A single
@@ -139,8 +162,8 @@ Background commands show three visual lines and open a captured-session output
 reader. Hide/Show collapses them to a command-count row, remembered per session
 during the app run. Sessions waiting on
 background commands show a waiting label in the workspace accent until foreground
-work resumes or the last command finishes. User messages use
-content-sized neutral Markdown bubbles with grouped attachments and copy actions.
+work resumes or the last command finishes. Prompts use a left rule and a
+neutral fill. Response actions appear on hover or keyboard focus.
 Statistics pairs the summary metrics at narrow widths. The daily chart supports
 hover and arrow keys, with the step count and peak for the visible range below
 it. Proportional bars show the token mix; model rows align tokens, steps and
@@ -340,10 +363,11 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Native populated sidebar](previews/rune-light-sidebar-projects.png) | ![Native compact sidebar](previews/rune-dark-sidebar-projects-small.png) |
 
-Each session has a title line and a second line for project, branch or pull
-request, status and age. Actions appear on hover or keyboard focus, leaving the
-full title width available at rest. Closing a project retains its sessions,
-drafts and running work for reopening.
+Each session has a title line and a second line for branch or pull request,
+status and age. The project appears there only when it isn't already in the
+group heading. Actions appear on hover or keyboard focus, leaving the full
+title width available at rest. Closing a project retains its sessions, drafts
+and running work for reopening.
 
 [Earlier before/after comparison (`6e56970` → `9281793`)](previews/rune-refinement-comparison.png)
 records the previous composer, Files inspector, merge panel and tool-header pass
@@ -364,6 +388,7 @@ or inside `nix develop`:
 
 ```sh
 python3 apps/desktop/preview/capture.py
+python3 apps/desktop/preview/capture.py --only vercel-solo --only vercel-workspace --only review
 python3 apps/desktop/preview/capture.py --only mermaid --only markdown-preview
 cargo run --locked -p caelum-desktop -- --design-fixture
 
