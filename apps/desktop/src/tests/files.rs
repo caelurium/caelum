@@ -66,11 +66,18 @@ fn changes_status_badges_are_semantic_and_long_paths_truncate() {
             status.visible[2] >= status.rect[2] - 1.0,
             "{path} badge is clipped: {status:?}"
         );
-        let text = element(&rt, &format!("change-path-{path}"));
+        let label = element(&rt, &format!("change-path-{path}"));
+        let text = rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                !e.exiting
+                    && e.path.starts_with(&label.path)
+                    && e.text.as_deref() == path.rsplit('/').next()
+            })
+            .expect("filename leads the row");
         assert!(text.truncate, "{path} should truncate");
-        if path.contains("deeply") || path.contains("fresh-untracked") {
-            assert!(text.text_cut, "{path} should cut at the narrow width");
-        }
+        assert!((label.rect[0] - text.rect[0]).abs() < 1.0);
         assert!(
             text.visible[2] >= 1.0 && text.rect[0] + text.rect[2] <= 800.0,
             "{path} escape the inspector: {text:?}"
@@ -89,6 +96,15 @@ fn file_tabs_reveal_keyboard_selection_and_restore_focus_after_closing() {
     ];
     let tabs =
         paths.map(|path| format!("file-tab-{}", crate::code_view::source_key(project, path)));
+    for tab in &tabs {
+        let e = element(&rt, tab);
+        assert!(
+            (e.visible[2] - e.rect[2]).abs() < 1.0,
+            "{tab} clipped: {e:?}"
+        );
+    }
+    rt.update(|s, _| s.inspector.set_width(s.inspector.min_width()));
+    advance(&mut rt, 0.4);
     click(&mut rt, &tabs[0]);
     for i in [1, 2] {
         key(&mut rt, Key::Right, Mods::default());
@@ -325,7 +341,7 @@ fn native_file_preview_attaches_an_immutable_snapshot_to_the_originating_draft()
     let gutter = rt
         .elements()
         .into_iter()
-        .find(|e| e.path.contains("source-") && e.path.ends_with("/df0.c1/gutter/nn"))
+        .find(|e| e.path.contains("source-") && e.path.ends_with("/df0.c1/new/n"))
         .unwrap();
     let [x, y, w, h] = gutter.rect;
     rt.pointer_down(x + w / 2.0, y + h / 2.0);

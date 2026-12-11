@@ -7,6 +7,7 @@ fn resizing_across_the_activity_rail_breakpoint_keeps_one_navigation_surface() {
     for (width, wide) in [(1039., false), (1040., true), (1060., true), (800., false)] {
         rt.set_viewport((width, 900.), 1.);
         advance(&mut rt, 0.3);
+        assert!(element(&rt, "main-pane").visible[2] >= 400.0, "{width}pt");
         for _ in 0..4 {
             rt.frame(1. / 60.);
             assert_eq!(rt.find("activity-rail").is_some(), wide, "{width}pt");
@@ -34,6 +35,21 @@ fn resizing_across_the_activity_rail_breakpoint_keeps_one_navigation_surface() {
     }
     click(&mut rt, "sidebar-toggle");
     advance(&mut rt, 0.3);
+    assert!(rt.state.compact_sidebar.is_peeking());
+    assert!(element(&rt, "nav-home").path.contains("compact-navigation"));
+    assert_eq!(
+        element(&rt, "sidebar-toggle").label.as_deref(),
+        Some("Hide sidebar")
+    );
+    click(&mut rt, "sidebar-toggle");
+    advance(&mut rt, 0.3);
+    assert!(!rt.state.compact_sidebar.is_peeking());
+    assert!(element(&rt, "nav-home").path.contains("workspace-titlebar"));
+    click(&mut rt, "close-inspector");
+    advance(&mut rt, 0.3);
+    assert!(rt.find("compact-navigation").is_some());
+    click(&mut rt, "sidebar-toggle");
+    advance(&mut rt, 0.3);
     for (key, screen) in [
         ("nav-home", crate::panels::Screen::Home),
         ("nav-overview", crate::panels::Screen::Overview),
@@ -43,6 +59,34 @@ fn resizing_across_the_activity_rail_breakpoint_keeps_one_navigation_surface() {
         click(&mut rt, key);
         assert_eq!(crate::live::live(&rt.state).panels.screen, screen);
         assert!(!rt.state.sidebar.is_open());
+    }
+}
+
+#[test]
+fn reopening_the_inspector_does_not_reopen_a_temporary_sidebar() {
+    for docked in [false, true] {
+        let mut rt = design_runtime("changes-statuses", (800., 620.));
+        rt.update(|s, _| {
+            s.sidebar.set_open(docked);
+            s.sidebar.set_width(310.);
+        });
+        assert!(rt.find("close-inspector").is_some());
+        click(&mut rt, "sidebar-toggle");
+        advance(&mut rt, 0.3);
+        assert!(rt.find("live-session-0").is_some());
+        let toggle = Mods {
+            cmd: true,
+            alt: true,
+            ..Default::default()
+        };
+        key(&mut rt, Key::Command('i'), toggle);
+        advance(&mut rt, 0.3);
+        assert_eq!(rt.find("live-session-0").is_some(), docked);
+        key(&mut rt, Key::Command('i'), toggle);
+        advance(&mut rt, 0.3);
+        assert!(rt.find("live-session-0").is_none());
+        assert_eq!(rt.state.sidebar.is_open(), docked);
+        assert_eq!(rt.state.sidebar.width(), 310.);
     }
 }
 
@@ -358,6 +402,13 @@ fn outer_resize_switches_rail_and_compact_navigation_below_the_titlebar() {
     rt.set_viewport((800.0, 620.0), 1.0);
     advance(&mut rt, 0.4);
     assert!(rt.find("activity-rail").is_none());
+    assert!(
+        element(&rt, "nav-overview")
+            .path
+            .contains("workspace-titlebar")
+    );
+    click(&mut rt, "sidebar-toggle");
+    advance(&mut rt, 0.4);
     assert!(rt.find("compact-navigation").is_some());
     assert!(rt.find("nav-home").is_some());
     assert!(rt.find("nav-overview").is_some());

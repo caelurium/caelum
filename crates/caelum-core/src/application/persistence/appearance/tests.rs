@@ -65,7 +65,9 @@ fn density_defaults_to_comfortable_and_migrates_the_legacy_name() {
 
 #[test]
 fn independent_mode_families_do_not_rewrite_the_other_mode_or_legacy_family() {
-    let mut preferences = Preferences::default();
+    assert_eq!(Preferences::default().theme_family, "vercel");
+    let mut preferences: Preferences =
+        serde_json::from_value(json!({"themeFamily": "caelum"})).unwrap();
     assert_eq!(preferences.theme_family_for(true), "caelum");
     assert_eq!(preferences.theme_family_for(false), "caelum");
 

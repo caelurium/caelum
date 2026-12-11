@@ -141,7 +141,7 @@ interactions = {
     "shells-hide": ("shells-many", [{"t": 0.25, "key": "toggle-background-shells"}]),
     "shells-reopen": ("shells-collapsed", [{"t": 0.25, "key": "toggle-background-shells"}]),
     "composer-shell-commands": ("shells-many", [{"t": 0.15, "key": "live-draft-0"}, {"t": 0.25, "type": "key", "name": "a", "cmd": True}, {"t": 0.4, "paste": "/"}]),
-    "vercel-select": ("settings", [{"t": 0.25, "key": "family-dark-vercel"}]),
+    "vercel-select": ("settings", [{"t": 0.25, "key": "Dark theme-trigger"}, {"t": 0.5, "key": "option1"}]),
     "vercel-providers": ("vercel-settings", [{"t": 0.25, "key": "settings-providers"}]),
     "vercel-notifications": ("vercel-settings", [{"t": 0.25, "key": "settings-notifications"}]),
     "patch-collapsed": ("vercel-patch-multi", [{"t": 0.25, "key": "tool-0-opencode-tool-patch"}]),
@@ -160,7 +160,7 @@ interactions = {
 }
 scenes += ("worktree-create", "shell-output", "shells-many", "messages", "archive", "overview", "overview-empty", "overview-blocked", "overview-long", "overview-stale")
 scenes += ("composer-options", "composer-commands", "composer-long-command", "composer-split", "files-tabs", "tools-collapsed", "merge-ready", "merge-blocked", "merge-pending", "merge-conflicts", "merge-behind", "merge-draft", "merge-merged", "merge-closed")
-scenes += ("terminal",)
+scenes += ("terminal", "vercel-workspace")
 scenes += ("merge-auto-enabled", "merge-auto-error")
 scenes += ("overview-cached",)
 scenes += ("provider-timeout", "provider-rejection")
@@ -282,6 +282,9 @@ def capture_plan(binary, output, only=()):
                 if only and label not in only:
                     continue
                 scene, events = interactions.get(label, (label, None))
+                # The inspector starts with the sidebar tucked away on small windows.
+                if compact and label in ("window-chrome", "window-chrome-collapsed"):
+                    events = [{"t": 0.25, "key": "sidebar-toggle"}] if label == "window-chrome" else []
                 name = f"rune-{theme}" + (f"-{label}" if label else "") + ("-small" if compact else "")
                 script = output / f"{name}-input.json"
                 command = [

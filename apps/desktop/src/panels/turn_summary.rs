@@ -68,7 +68,7 @@ impl SummaryCache {
     }
 }
 
-/// Assistant-turn footer: timing, recorded edits and the quiet message actions.
+/// Recorded edits belong to the answer; keep its actions and timing on one line.
 pub fn footer(
     s: &Workspace,
     k: &Kit,
@@ -77,17 +77,23 @@ pub fn footer(
     row_id: &str,
     entry: &Entry,
 ) -> Option<El> {
-    let mut parts = Vec::new();
-    if let Some(actions) = actions(s, k, index, position, row_id, entry) {
-        parts.push(actions);
+    let summary = summary(s, k, index, position, row_id);
+    let mut actions = actions(s, k, index, position, row_id, entry)?;
+    let footer = col().w_full().gap(4.0).children(summary);
+    if let Some((trigger, detail)) = latency(s, k, index, position, row_id, entry) {
+        if presentation::completed_at(entry).is_some() {
+            actions = actions.child(
+                text("·")
+                    .font(k.ty.small)
+                    .color(k.c.text_faint)
+                    .a11y_hidden(),
+            );
+        }
+        actions = actions.child(trigger);
+        Some(footer.child(actions).children(detail))
+    } else {
+        Some(footer.child(actions))
     }
-    if let Some(latency) = latency(s, k, index, position, row_id, entry) {
-        parts.push(latency);
-    }
-    if let Some(summary) = summary(s, k, index, position, row_id) {
-        parts.push(summary);
-    }
-    (!parts.is_empty()).then(|| col().w_full().gap(6.0).children(parts))
 }
 
 fn actions(
@@ -104,6 +110,7 @@ fn actions(
     let body = presentation::entry_text(entry);
     let mut bar = row()
         .w_full()
+        .flex_wrap()
         .center_y()
         .gap(2.0)
         .key(format!("response-actions-{index}-{row_id}"))
@@ -192,7 +199,7 @@ fn latency(
     position: usize,
     row_id: &str,
     entry: &Entry,
-) -> Option<El> {
+) -> Option<(El, Option<El>)> {
     if !entry.complete() {
         return None;
     }
@@ -238,20 +245,24 @@ fn summary(s: &Workspace, k: &Kit, index: usize, position: usize, row_id: &str) 
     let checks = check_row(&summary, k);
     let recorded = recorded_actions(s, k, index, position, row_id, &summary);
     let mut strip = col().w_full().gap(2.0).key(root);
+    if !summary.files.is_empty() {
+        strip = strip.mt(6.0).child(ui::divider(k).mb(4.0));
+    }
 
     if summary.files.len() >= 3 {
         let toggle = format!("turn-summary-toggle-{index}-{row_id}");
         let open = live.expanded.contains(&(index, toggle.clone()));
         let mut toggle_row = row()
             .center_y()
+            .min_h(28.0)
+            .flex_wrap()
             .gap(7.0)
             .grow(1.0)
             .min_w(0.0)
             .child(ui::disclosure(open, k))
-            .child(icon(&ui::EDIT, 14.0).color(k.c.icon_muted).a11y_hidden())
             .child(
                 text(format!("Edited {} files", summary.files.len()))
-                    .font(k.ty.small_medium)
+                    .font(theme::row_title(k))
                     .color(k.c.text_base)
                     .truncate(),
             )
@@ -276,21 +287,44 @@ fn summary(s: &Workspace, k: &Kit, index: usize, position: usize, row_id: &str) 
                     expanded.insert((index, toggle.clone()));
                 }
             });
-        let mut header = row().w_full().center_y().gap(6.0).child(toggle_row);
-        header = header.children(recorded);
-        strip = strip.child(header);
+        strip = strip.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(6.0)
+                .child(toggle_row)
+                .children(recorded),
+        );
         if open {
             strip = strip.child(file_list(s, k, index, row_id, &summary));
         }
+    } else if let [file] = summary.files.as_slice() {
+        strip = strip
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(6.0)
+                    .child(file_row(s, k, index, row_id, 0, &summary, file).grow(1.))
+                    .children(recorded),
+            )
+            .children(checks)
+            .children(recorded_diff(s, k, index, row_id, 0, file));
     } else {
-        if let Some(checks) = checks {
-            strip = strip.child(checks);
-        }
         if !summary.files.is_empty() {
             strip = strip.child(file_list(s, k, index, row_id, &summary));
         }
-        if !recorded.is_empty() {
-            strip = strip.child(row().w_full().justify_end().gap(2.0).children(recorded));
+        if checks.is_some() || !recorded.is_empty() {
+            strip = strip.child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .center_y()
+                    .gap(4.0)
+                    .children(checks)
+                    .child(rune::el().grow(1.0))
+                    .children(recorded),
+            );
         }
     }
     Some(strip)
@@ -392,10 +426,10 @@ fn inline_action(
 ) -> El {
     k.interactive(
         text(label)
-            .font(k.ty.small_medium)
+            .font(k.ty.ui_medium)
             .color(k.c.text_muted)
             .px(5.0)
-            .py(2.0)
+            .py(4.0)
             .radius(4.0),
     )
     .key(key.to_owned())
@@ -448,19 +482,15 @@ fn file_row(
         .min_w(0.0)
         .center_y()
         .gap(7.0)
-        .py(2.0)
+        .min_h(28.0)
         .child(icon(&ui::FILE, 13.0).color(k.c.icon_muted).a11y_hidden())
-        .child(
-            text(&file.path)
-                .font(k.ty.small)
-                .color(k.c.text_muted)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
+        .child(crate::code_view::file_label(&file.path, k).grow(1.0))
         .children(file.counts().map(|(a, d)| diff_counts(a, d, k)))
         .children(patch.then(|| ui::disclosure(open, k)));
-    line = line.pl(20.0).key(key.clone()).role("group");
+    if summary.files.len() >= 3 {
+        line = line.pl(20.0);
+    }
+    line = line.key(key.clone()).role("group");
     if !patch {
         return line;
     }
@@ -470,7 +500,7 @@ fn file_row(
         .key(key.clone())
         .role("button")
         .label(format!("Open recorded diff for {}", file.path))
-        .help("Open the recorded patch from this turn")
+        .help(&file.path)
         .expanded(open)
         .focusable(true)
         .focus_ring(1.5, 0.0, k.c.border_focus)

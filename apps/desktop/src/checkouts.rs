@@ -363,6 +363,7 @@ pub(crate) fn section(
     let add = (!editing_form).then(|| {
         let project_path = project.to_owned();
         ui::Button::new("New worktree")
+            .variant(ButtonVariant::Contrast)
             .icon(&crate::PLUS)
             .disabled(creating)
             .on_press(move |s| crate::worktree::open(s, project_path.clone(), provider))
@@ -386,7 +387,7 @@ pub(crate) fn section(
                         .center_y()
                         .gap(8.)
                         .child(live(s).feed.project_badge(app, project, k))
-                        .child(text(parent).font(k.ty.ui_medium).color(k.c.text_base).truncate()),
+                        .child(text(parent).font(crate::theme::section_title()).color(k.c.text_base).truncate().min_w(0.0).shrink()),
                 )
                 .role("button")
                 .label(format!("Open project {parent}"))
@@ -417,7 +418,7 @@ pub(crate) fn section(
             )
             .child(
                 ui::Button::new("Prune merged")
-                .variant(ButtonVariant::Neutral)
+                .variant(ButtonVariant::GhostMuted)
                 .disabled(eligible == 0 || preview_open)
                 .on_press({
                     let project = project.to_owned();
@@ -426,7 +427,7 @@ pub(crate) fn section(
                     }
                 })
                 .build(k)
-                .h(28.0)
+                .h(32.0)
                 .px(9.0)
                 .label("Prune merged worktrees")
                 .help(format!(
@@ -532,6 +533,7 @@ pub(crate) fn section(
                 })
                 .build(k)
                 .h(28.0)
+                .self_center()
                 .px(8.0)
                 .label(format!("Remove worktree {tree_name} from {parent}"))
                 .help(tree.locked.as_deref().unwrap_or(if tree.available {

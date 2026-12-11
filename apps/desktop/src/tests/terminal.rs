@@ -492,6 +492,24 @@ fn terminal_pane_docks_beside_the_workspace_at_compact_and_wide_sizes() {
 }
 
 #[test]
+fn background_approval_fits_the_resized_terminal_below_its_controls() {
+    let mut rt = design_runtime("vercel-workspace", (800., 620.));
+    drag_terminal_divider(&mut rt, 150.);
+    let (main, pane) = assert_terminal_dock(&rt);
+    assert_inside(&rt, "message-composer", main);
+    assert_inside(&rt, "floating-approval-overlay", pane);
+    let approval = element(&rt, "floating-approval-overlay").rect;
+    assert!(approval[1] > rect_bottom(element(&rt, "terminal-new").rect));
+    for key in [
+        "floating-approval-command",
+        "floating-approval-deny",
+        "floating-approval-approve",
+    ] {
+        assert_inside(&rt, key, approval);
+    }
+}
+
+#[test]
 fn minimum_width_keeps_the_checkout_and_six_tabs_readable_after_shell_exit() {
     let (mut rt, root) = pty_runtime_size("compact-tabs", (800.0, 620.0));
     let owner = root.to_str().unwrap();

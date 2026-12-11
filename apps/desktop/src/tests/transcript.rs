@@ -284,12 +284,13 @@ fn panes_theme_tools_and_diff_preserve_the_conversation_and_draft() {
     click(&mut rt, "diff-mode");
     assert_eq!(rt.state.diff.mode(), rune_kit::diff::DiffMode::Split);
 
+    let resized = rt.state.sidebar.width() + 40.0;
     let (x, y) = rt.find("sidebar-grip").unwrap();
     rt.pointer_down(x, y);
     rt.pointer_move(x + 40.0, y);
     rt.pointer_up(x + 40.0, y);
     advance(&mut rt, 0.5);
-    assert_eq!(rt.state.sidebar.width(), 278.0);
+    assert_eq!(rt.state.sidebar.width(), resized);
     key(
         &mut rt,
         Key::Command('b'),
@@ -304,7 +305,7 @@ fn panes_theme_tools_and_diff_preserve_the_conversation_and_draft() {
     click(&mut rt, "sidebar-toggle");
     advance(&mut rt, 0.5);
     assert!(rt.state.sidebar.is_open());
-    assert_eq!(rt.state.sidebar.width(), 278.0);
+    assert_eq!(rt.state.sidebar.width(), resized);
     assert_eq!(rt.state.active().draft.text, draft);
     assert_eq!(rt.state.active().turns[0].response(), response);
 }

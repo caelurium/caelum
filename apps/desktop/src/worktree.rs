@@ -288,6 +288,9 @@ pub fn rename_control(
                 begin_rename(s, project.clone(), path.clone(), current_name.clone());
             })
             .build(k)
+            .self_center()
+            .h(28.0)
+            .px(8.0)
             .key(key);
     }
 

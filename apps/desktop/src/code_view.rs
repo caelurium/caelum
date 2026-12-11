@@ -71,6 +71,30 @@ pub fn source_key(project: &str, path: &str) -> String {
     format!("source-{:x}", hash.finish())
 }
 
+/// Keep the filename legible before spending space on its directory.
+pub(crate) fn file_label(path: &str, k: &rune_kit::Kit) -> rune::El {
+    let (directory, file) = path.rsplit_once('/').unwrap_or(("", path));
+    rune::row()
+        .min_w(0.0)
+        .center_y()
+        .gap(7.0)
+        .help(path)
+        .child(
+            rune::text(file)
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base)
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        )
+        .children((!directory.is_empty()).then(|| {
+            crate::ui::caption(directory, k)
+                .truncate()
+                .min_w(0.0)
+                .grow(1.0)
+        }))
+}
+
 pub fn markdown_path(path: &str) -> bool {
     std::path::Path::new(path)
         .extension()
@@ -207,9 +231,10 @@ impl Document {
             return false;
         }
 
+        // A source document has only a right side. Keep context lines for
+        // neutral syntax colours and use Rune's single-column split gutter.
         let mut patch = format!(
-            "--- {}\n+++ {}\n@@ -1,{n} +1,{n} @@\n",
-            quoted("a", path),
+            "--- /dev/null\n+++ {}\n@@ -1,{n} +1,{n} @@\n",
             quoted("b", path),
             n = content.lines().count()
         );
@@ -221,6 +246,7 @@ impl Document {
         if !content.is_empty() && !content.ends_with('\n') {
             patch.push_str("\\ No newline at end of file\n");
         }
+        self.diff.set_mode(diff::DiffMode::Split);
         replace_files(&mut self.diff, diff::parse(&patch));
         self.revision = revision;
         true

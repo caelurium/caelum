@@ -13,13 +13,16 @@ pub fn disclosure(
     row_id: &str,
     details: &str,
     has_duration: bool,
-) -> El {
+) -> (El, Option<El>) {
     let key = format!("output-details-{index}-{row_id}");
     if !has_duration {
-        return text(details)
-            .key(key)
-            .font(k.ty.small)
-            .color(k.c.text_muted);
+        return (
+            text(details)
+                .key(key)
+                .font(k.ty.small)
+                .color(k.c.text_muted),
+            None,
+        );
     }
     let target = (index, row_id.to_owned());
     let close_target = target.clone();
@@ -40,7 +43,6 @@ pub fn disclosure(
                 .fill(if open { k.c.hover } else { Color::TRANSPARENT }),
         )
         .key(key.clone())
-        .self_start()
         .role("button")
         .label(details)
         .help("Toggle turn timing")
@@ -64,7 +66,7 @@ pub fn disclosure(
             }
         });
     if !open {
-        return trigger;
+        return (trigger, None);
     }
     let width = rune::memo::window_layout(&format!("{prefix}-transcript-{index}"))
         .or_else(|| rune::memo::window_layout("main-pane"))
@@ -77,11 +79,10 @@ pub fn disclosure(
             || ui::caption("Phase timing unavailable", k),
             |measured| breakdown_view(&measured, k, width),
         );
-    col()
-        .w_full()
-        .gap(4.0)
-        .child(trigger)
-        .child(timing.key(format!("turn-timing-{index}-{row_id}")))
+    (
+        trigger,
+        Some(timing.key(format!("turn-timing-{index}-{row_id}"))),
+    )
 }
 
 fn breakdown_view(breakdown: &TurnLatencyBreakdown, k: &Kit, width: f32) -> El {

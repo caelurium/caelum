@@ -280,7 +280,7 @@ fn connecting(l: &Live, owner: &str) -> bool {
 }
 
 fn hide(s: &mut Workspace, tx: &mut Tx) {
-    s.terminal_sidebar.end_peek();
+    s.compact_sidebar.end_peek();
     let l = live_mut(s);
     let pane = &mut l.panels.terminal;
     pane.open = false;

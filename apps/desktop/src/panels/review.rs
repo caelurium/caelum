@@ -474,19 +474,12 @@ fn review_files_view(
                 .build(k)
                 .key("review-nav-toggle"),
         )
-        .child(
-            ui::caption(
-                live(s)
-                    .panels
-                    .review_file
-                    .as_deref()
-                    .unwrap_or("Changed files"),
-                k,
-            )
-            .truncate()
-            .grow(1.0)
-            .min_w(0.0),
-        );
+        .children(
+            review
+                .files_loaded()
+                .then(|| super::changes::mode_toggle(s, k, true)),
+        )
+        .child(rune::el().grow(1.0));
     for (label, backwards) in [("Previous thread", true), ("Next thread", false)] {
         toolbar = toolbar.child(
             quiet_button(
@@ -660,18 +653,7 @@ fn review_file_row(
             } else {
                 rune::Color::TRANSPARENT
             })
-            .child(
-                text(&file.path)
-                    .font(k.ty.ui_medium)
-                    .color(if selected {
-                        k.c.text_accent
-                    } else {
-                        k.c.text_base
-                    })
-                    .truncate()
-                    .min_w(0.0)
-                    .help(&file.path),
-            )
+            .child(crate::code_view::file_label(&file.path, k).w_full())
             .child(meta),
     )
     .role("button")

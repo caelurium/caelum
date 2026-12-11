@@ -36,7 +36,7 @@ fn default_submit_is_monochrome_and_contrast_moves_tokens_in_both_modes() {
         0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
     };
     for dark in [false, true] {
-        let default = crate::theme::appearance(dark, "caelum", "theme");
+        let default = crate::theme::kit(dark);
         assert_eq!(default.c.bg_icon_button_contrast, default.c.text_base);
         assert_eq!(default.c.bg_contrast, default.c.text_base);
         let foreground = luminance(default.c.submit_fg);
@@ -318,21 +318,21 @@ fn density_settings_and_palette_keep_primary_and_split_reading_anchors() {
 #[test]
 fn mode_families_and_previews_are_independent() {
     let mut rt = settings_runtime();
-    reveal(&mut rt, "family-light-linear");
-    click(&mut rt, "family-light-linear");
-    reveal(&mut rt, "family-dark-vercel");
-    click(&mut rt, "family-dark-vercel");
+    click(&mut rt, "Light theme-trigger");
+    click(&mut rt, "option2");
+    click(&mut rt, "Dark theme-trigger");
+    click(&mut rt, "option1");
     advance(&mut rt, 0.3);
     let p = &live(&rt.state).app.preferences;
-    assert_eq!(p.theme_family, "caelum");
+    assert_eq!(p.theme_family, "vercel");
     assert_eq!(p.theme_family_for(false), "linear");
     assert_eq!(p.theme_family_for(true), "vercel");
     assert_eq!(
-        element(&rt, "theme-preview-system-light").fill,
+        element(&rt, "theme-preview-light").fill,
         crate::theme::appearance(false, "linear", "theme").c.bg_base
     );
     assert_eq!(
-        element(&rt, "theme-preview-system-dark").fill,
+        element(&rt, "theme-preview-dark").fill,
         crate::theme::appearance(true, "vercel", "theme").c.bg_base
     );
     let light = crate::theme::active(p, false);
@@ -393,7 +393,7 @@ fn ui_and_code_fonts_apply_live_and_fall_back_when_missing() {
     advance(&mut rt, 0.4);
     let p = &live(&rt.state).app.preferences;
     assert_eq!(p.theme, "system");
-    assert_eq!(p.theme_family, "caelum");
+    assert_eq!(p.theme_family, "vercel");
     assert_eq!(p.accent_color, "theme");
     assert_eq!(p.density, TranscriptDensity::Comfortable);
     assert_eq!(p.contrast, 0);
@@ -625,13 +625,13 @@ fn settings_search_reaches_each_modes_active_family_control() {
         &mut rt,
         "light theme family",
         "Light theme family in Appearance",
-        "family-light-linear",
+        "Light theme-trigger",
     );
     choose_search(
         &mut rt,
         "dark theme family",
         "Dark theme family in Appearance",
-        "family-dark-nord",
+        "Dark theme-trigger",
     );
 }
 

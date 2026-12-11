@@ -98,22 +98,29 @@ fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() 
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("vercel-settings", size);
         click(&mut rt, "accent-violet");
-        reveal(&mut rt, "family-dark-caelum");
-        click(&mut rt, "family-dark-caelum");
-        key(&mut rt, Key::Tab, Mods::default());
+        click(&mut rt, "Dark theme-trigger");
+        click(&mut rt, "option0");
+        rt.update(|_, tx| tx.focus("Dark theme-trigger", true));
+        advance(&mut rt, 0.2);
+        assert!(element(&rt, "Dark theme-trigger").focused);
+        key(&mut rt, Key::Text(" ".into()), Mods::default());
+        advance(&mut rt, 0.2);
+        assert!(element(&rt, "option0").focused);
+        key(&mut rt, Key::Down, Mods::default());
         advance(&mut rt, 0.1);
-        assert!(element(&rt, "family-dark-vercel").focused);
+        assert!(element(&rt, "option1").focused);
         key(&mut rt, Key::Text(" ".into()), Mods::default());
         advance(&mut rt, 0.2);
         assert_eq!(
             rt.state.live.as_ref().unwrap().app.preferences.accent_color,
             "theme"
         );
-        for mode in ["light", "dark"] {
-            for (family, _) in crate::theme::FAMILIES {
-                let key = format!("family-{mode}-{family}");
-                reveal(&mut rt, &key);
+        for mode in ["Light", "Dark"] {
+            click(&mut rt, &format!("{mode} theme-trigger"));
+            for (index, (_, family)) in crate::theme::FAMILIES.into_iter().enumerate() {
+                let key = format!("option{index}");
                 let card = element(&rt, &key);
+                assert_eq!(card.label.as_deref(), Some(family));
                 assert!(
                     card.rect
                         .iter()
@@ -122,11 +129,13 @@ fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() 
                     "{card:?}"
                 );
             }
+            key(&mut rt, Key::Escape, Mods::default());
+            advance(&mut rt, 0.2);
         }
         reveal(&mut rt, "accent-teal");
         click(&mut rt, "accent-teal");
-        reveal(&mut rt, "family-dark-vercel");
-        click(&mut rt, "family-dark-vercel");
+        click(&mut rt, "Dark theme-trigger");
+        click(&mut rt, "option1");
         rt.update(|_, tx| tx.scroll_to_y("settings-scroll", 0.0));
         advance(&mut rt, 0.3);
         for mode in ["light", "dark", "system"] {
@@ -194,8 +203,8 @@ fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() 
     assert_eq!(prefs.theme_family_for(false), "linear");
     assert!(prefs.export_appearance_json().contains("\"vercel\""));
     prefs.reset_appearance();
-    assert_eq!(prefs.theme_family_for(true), "caelum");
-    assert_eq!(prefs.theme_family_for(false), "caelum");
+    assert_eq!(prefs.theme_family_for(true), "vercel");
+    assert_eq!(prefs.theme_family_for(false), "vercel");
     assert_eq!(prefs.contrast, 0);
 }
 
@@ -891,5 +900,5 @@ fn settings_search_reaches_the_active_theme_family() {
     );
     key(&mut rt, Key::Enter, Mods::default());
     advance(&mut rt, 0.5);
-    assert!(element(&rt, "family-dark-vercel").focused);
+    assert!(element(&rt, "Dark theme-trigger").focused);
 }

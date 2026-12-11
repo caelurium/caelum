@@ -267,6 +267,11 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
         .focus_follows()
         .w_full()
         .scroll_x();
+    // The list shares the strip's inner width. The horizontal scroller itself
+    // can report its full content width when there are too many tabs to fit.
+    let tab_limit = rune::memo::window_layout("file-list").map_or(220.0, |r| {
+        (r[2] / checkout.tabs.len().max(1) as f32).clamp(112.0, 220.0)
+    });
     for path in &checkout.tabs {
         let project = project.clone();
         let path = path.clone();
@@ -283,9 +288,7 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
             .as_ref()
             .is_some_and(|f| f == &key || f == &close_key);
         let name = path.rsplit('/').next().unwrap_or(&path);
-        // Keep tabs narrower than the inspector's compact viewport. Scroll rows
-        // report their content extent here, which can exceed the visible clip.
-        let width = (rune::text::measure(name, &[], k.ty.ui, None).0 + 72.0).clamp(96.0, 220.0);
+        let width = (rune::text::measure(name, &[], k.ty.ui, None).0 + 46.0).clamp(88.0, tab_limit);
         let close = quiet_button(&glyphs::CLOSE, "Close file")
             .on_press(move |s: &mut Workspace| {
                 {
@@ -327,11 +330,6 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
                     } else {
                         rune::Color::TRANSPARENT
                     })
-                    .child(rune::icon(&ui::FILE, 13.0).color(if selected {
-                        k.c.text_accent
-                    } else {
-                        k.c.icon_muted
-                    }))
                     .child(
                         text(name)
                             .font(k.ty.ui)
@@ -384,7 +382,7 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
         // Keep a little scroll room after the last tab so focus-reveal can
         // bring it fully inside the viewport on fractional-scale layouts.
         tabs = tabs.child(rune::el().w(12.0));
-        browser = browser.child(tabs).child(ui::divider(k));
+        browser = browser.child(tabs.border_sides([0., 0., 1., 0.], k.c.border_weak));
     }
     let Some(path) = &checkout.selected_file else {
         if live.app.services.busy(&Task::Directory {

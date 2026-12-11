@@ -3,10 +3,10 @@
 use caelum_core::application::Preferences;
 
 #[cfg(target_os = "macos")]
-pub const DEFAULT_SANS: &str = "System Font, '.SF NS', system-ui";
+pub const DEFAULT_SANS: &str = "Geist, System Font, '.SF NS', system-ui";
 #[cfg(not(target_os = "macos"))]
-pub const DEFAULT_SANS: &str = "system-ui";
-pub const DEFAULT_MONO: &str = "ui-monospace";
+pub const DEFAULT_SANS: &str = "Geist, system-ui";
+pub const DEFAULT_MONO: &str = "'Geist Mono', ui-monospace";
 
 pub fn families() -> (&'static str, &'static str) {
     (DEFAULT_SANS, DEFAULT_MONO)

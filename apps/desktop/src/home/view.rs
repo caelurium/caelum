@@ -44,10 +44,10 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
         .w_full()
         .max_w(688.0)
         .px(if size[2] < 540.0 { 20.0 } else { 24.0 })
-        .gap(22.0)
+        .gap(if compact { 14.0 } else { 18.0 })
         .items_center()
         .child(
-            icon(&crate::ORBIT, if compact { 32.0 } else { 42.0 })
+            icon(&crate::ORBIT, if compact { 28.0 } else { 36.0 })
                 .color(k.c.text_base)
                 .a11y_hidden(),
         )
@@ -68,24 +68,12 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
                 .or(l.app.error.as_ref())
                 .map(|error| ui::notice("Workspace error", error, k).role("alert")),
         );
-    let scrim = if is_default {
-        k.dark.then(|| {
-            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .gradient(Color::BLACK.alpha(0.06), Color::BLACK.alpha(0.55))
-                .a11y_hidden()
-        })
+    let (top, bottom) = if is_default && k.dark {
+        (Color::BLACK.alpha(0.18), Color::BLACK.alpha(0.65))
     } else if k.dark {
-        Some(
-            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .gradient(Color::BLACK.alpha(0.28), Color::BLACK.alpha(0.62))
-                .a11y_hidden(),
-        )
+        (Color::BLACK.alpha(0.28), Color::BLACK.alpha(0.62))
     } else {
-        Some(
-            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .gradient(k.alpha(k.c.bg_base, 0.36), k.alpha(k.c.bg_base, 0.62))
-                .a11y_hidden(),
-        )
+        (k.alpha(k.c.bg_base, 0.36), k.alpha(k.c.bg_base, 0.62))
     };
     col()
         .key("home")
@@ -94,7 +82,11 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
         .min_h(0.0)
         .clip_rounded(0.0)
         .child(background)
-        .children(scrim)
+        .child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .gradient(top, bottom)
+                .a11y_hidden(),
+        )
         .child(
             col()
                 .key("home-scroll")
@@ -178,7 +170,7 @@ fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .role("form")
         .label("Start a new session")
         .w_full()
-        .gap(10.0)
+        .gap(6.0)
         .child(destination(s, k))
         .children(
             (l.app.home.attaching > 0 || !l.app.home.draft.attachments.is_empty())

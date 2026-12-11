@@ -18,7 +18,9 @@ pub(super) fn count(l: &Live) -> usize {
 
 pub(crate) fn scoped(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let rows = project_list(s, k, layers, live(s).checkouts.project.as_deref(), "")
-        .max_w(820.0)
+        .max_w(840.0)
+        .px(12.0)
+        .pt(8.0)
         .self_center();
     crate::panels::scroll(rows)
         .key("worktrees-scroll")

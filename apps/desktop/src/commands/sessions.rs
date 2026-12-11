@@ -196,7 +196,7 @@ fn refresh(s: &mut Workspace) {
 
 fn close(s: &mut Workspace) {
     if let Some(filter) = live_mut(s).commands.sessions.take() {
-        s.terminal_sidebar.end_peek();
+        s.compact_sidebar.end_peek();
         s.sidebar.set_open(filter.sidebar_was_open);
         live_mut(s).focus();
     }

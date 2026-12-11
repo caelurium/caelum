@@ -399,7 +399,9 @@ fn review_file_rows_keep_thread_links_inside_their_virtual_row() {
     let file = rt
         .elements()
         .into_iter()
-        .find(|e| e.path.contains("review-file-list") && e.text.as_deref() == Some(path))
+        .find(|e| {
+            e.path.contains("review-file-list") && e.text.as_deref() == path.rsplit('/').next()
+        })
         .unwrap();
     assert!(file.truncate, "long file paths truncate");
     assert!(

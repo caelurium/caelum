@@ -112,6 +112,20 @@ fn machine_dot_color(state: &str, k: &Kit) -> rune::Color {
     }
 }
 
+fn machine_status(state: &str, k: &Kit) -> El {
+    row()
+        .center_y()
+        .gap(6.0)
+        .child(
+            rune::el()
+                .size(6.0, 6.0)
+                .radius(3.0)
+                .fill(machine_dot_color(state, k))
+                .a11y_hidden(),
+        )
+        .child(ui::caption(state, k))
+}
+
 fn loading(label: &str, k: &Kit) -> El {
     col()
         .w_full()
@@ -162,32 +176,19 @@ pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
                         .gap(10.0)
                         .center_y()
                         .child(
-                            rune::el()
-                                .size(6.0, 6.0)
-                                .radius(3.0)
-                                .fill(machine_dot_color(&machine.state, k)),
-                        )
-                        .child(
                             col()
                                 .min_w(0.0)
                                 .grow(1.0)
                                 .gap(1.0)
                                 .child(
                                     rune::text(&machine.name)
-                                        .font(k.ty.ui_medium)
+                                        .font(crate::theme::row_title(k))
                                         .color(k.c.text_base)
                                         .truncate(),
                                 )
                                 .child(ui::caption(&machine.key.id, k).truncate()),
                         )
-                        .child(
-                            row()
-                                .px(8.0)
-                                .py(3.0)
-                                .radius(5.0)
-                                .fill(ui::tonal_fill(k))
-                                .child(ui::caption(&machine.state, k)),
-                        ),
+                        .child(machine_status(&machine.state, k)),
                 );
             }
         }
@@ -195,8 +196,8 @@ pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
             .child(ui::divider(k))
             .child(
                 rune::text("Connected machines")
-                    .font(k.ty.small_medium)
-                    .color(k.c.text_muted),
+                    .font(crate::theme::section_title())
+                    .color(k.c.text_base),
             )
             .child(machines);
     }
@@ -209,28 +210,17 @@ fn connection(s: &Workspace, k: &Kit) -> El {
     let busy = matches!(remote.connection, Connection::Loading(_));
     let mut view = col().w_full().gap(8.0);
     let connected = remote.inventory.is_some();
-    let status_pill = connected.then(|| {
-        row()
-            .center_y()
-            .gap(5.0)
-            .px(8.0)
-            .py(3.0)
-            .radius(5.0)
-            .fill(k.c.success.bg)
-            .child(rune::el().size(6.0, 6.0).radius(3.0).fill(k.c.success.icon))
-            .child(
-                rune::text("Connected")
-                    .font(k.ty.small)
-                    .color(k.c.success.fg),
-            )
-    });
     let mut card = col().w_full().gap(10.0).child(
         row()
             .w_full()
             .gap(8.0)
             .center_y()
-            .child(rune::text("Boat").font(k.ty.ui_medium).color(k.c.text_base))
-            .children(status_pill)
+            .child(
+                rune::text("Boat")
+                    .font(crate::theme::section_title())
+                    .color(k.c.text_base),
+            )
+            .children(connected.then(|| ui::caption("Connected", k)))
             .child(rune::el().grow(1.0))
             .child(
                 crate::quiet_button(&ui::REFRESH, "Refresh Boat machines")

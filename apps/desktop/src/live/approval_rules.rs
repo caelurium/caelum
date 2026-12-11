@@ -424,21 +424,27 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     let deny = prompt.clone();
     let allow_owner = owner.clone();
     let deny_owner = owner.clone();
-    // Overview's tabs and filter must remain reachable when they hide an inline request.
-    let (top, bottom) = if !page_obscured(l) && shows_overview(l) {
+    // Keep the terminal controls and Overview filters reachable.
+    let terminal = l.panels.terminal.is_open() && l.panels.route_id().is_none();
+    let (top, bottom) = if terminal || (!page_obscured(l) && shows_overview(l)) {
         (None, Some(16.0))
     } else {
-        (Some(52.0), None)
+        (Some(crate::ui::TITLEBAR_HEIGHT + 16.0), None)
+    };
+    let available = if terminal {
+        rune::memo::window_layout("terminal-pane").map_or(360., |r| r[2])
+    } else {
+        l.window_width.get()
     };
     let card = col()
         .key("floating-approval-overlay")
         .role("alertdialog")
         .label("Approval needed")
         .pin(None, top, Some(16.0), bottom)
-        .w((l.window_width.get() - 32.0).clamp(0.0, 324.0))
-        .padding(14.0)
+        .w((available - 32.0).clamp(268.0, 360.0))
+        .padding(16.0)
         .gap(10.0)
-        .radius(12.0)
+        .radius(k.radius.lg)
         .fill(k.c.layer_02)
         .border(1.0, k.c.border_strong)
         .shadow(
@@ -453,8 +459,8 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 .justify_between()
                 .gap(8.0)
                 .child(
-                    rune::text("APPROVAL NEEDED")
-                        .font(rune::TextStyle::new(10.5, 650.0))
+                    rune::text("Approval needed")
+                        .font(k.ty.ui_medium)
                         .color(k.c.warning.fg),
                 )
                 .child(
@@ -467,35 +473,29 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         .child(
             rune::text(format!("{provider} · {thread}"))
                 .key("floating-approval-owner")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base)
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
                 .truncate()
                 .w_full(),
         )
         .children(show_summary.then(|| {
             rune::text(summary)
-                .font(k.ty.ui)
-                .color(k.c.text_muted)
+                .font(crate::theme::row_title(k))
+                .color(k.c.text_base)
                 .wrap()
         }))
         .children(command.map(|command| {
             let help = command.clone();
             rune::text(command)
                 .key("floating-approval-command")
-                .font(rune::TextStyle {
-                    size: 11.5,
-                    line_height: 17.0,
-                    ..k.ty.mono
-                })
-                .color(k.c.text_muted)
-                .max_lines(3)
+                .font(k.ty.mono)
+                .color(k.c.text_base)
+                .max_lines(4)
                 .help(help)
                 .w_full()
-                .px(8.0)
-                .py(6.0)
-                .radius(6.0)
+                .padding(10.0)
+                .radius(k.radius.md)
                 .fill(k.c.bg_base)
-                .border(1.0, k.c.border_weak)
         }))
         .children(blocked.map(|reason| {
             ui::caption(reason, k)
@@ -509,10 +509,12 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 .center_y()
                 .justify_between()
                 .gap(8.0)
-                .children((total > 1).then(|| {
+                .child(if total > 1 {
                     ui::caption(format!("{} of {total}", position + 1), k)
                         .key("floating-approval-count")
-                }))
+                } else {
+                    rune::el()
+                })
                 .child(
                     row()
                         .gap(6.0)
@@ -530,7 +532,7 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                                     );
                                 })
                                 .build(k)
-                                .h(28.0)
+                                .h(32.0)
                                 .px(12.0)
                                 .key("floating-approval-deny"),
                         )
@@ -548,7 +550,7 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                                     );
                                 })
                                 .build(k)
-                                .h(28.0)
+                                .h(32.0)
                                 .px(12.0)
                                 .key("floating-approval-approve"),
                         ),

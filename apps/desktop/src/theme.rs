@@ -11,7 +11,22 @@ pub use fonts::{families, font_families};
 const BODY_SIZE: f32 = 15.0;
 
 pub fn kit(dark: bool) -> Kit {
-    appearance(dark, "caelum", "theme")
+    appearance(dark, Preferences::DEFAULT_THEME_FAMILY, "theme")
+}
+
+pub(crate) fn row_title(k: &Kit) -> TextStyle {
+    TextStyle {
+        size: 13.0,
+        ..k.ty.ui_medium
+    }
+}
+
+pub(crate) fn page_title() -> TextStyle {
+    TextStyle::new(22.0, 600.0).lh(28.0)
+}
+
+pub(crate) fn section_title() -> TextStyle {
+    TextStyle::new(16.0, 600.0).lh(22.0)
 }
 
 pub(crate) fn merged_pull_request(k: &Kit) -> Color {
@@ -190,12 +205,13 @@ pub fn appearance(dark: bool, family: &str, accent_name: &str) -> Kit {
     k.c.warning.icon = k.c.warning.fg;
     k.c.warning.bg = k.alpha(k.c.warning.fg, tint_alpha);
     k.radius.md = 6.0;
-    k.radius.lg = 14.0;
+    k.radius.lg = 10.0;
     k.ty.body = TextStyle::new(BODY_SIZE, 400.0).lh(26.0);
     k.ty.body_medium = TextStyle::new(BODY_SIZE, 550.0).lh(26.0);
     k.ty.ui = TextStyle::new(12.0, 400.0).lh(20.0);
     k.ty.ui_medium = TextStyle::new(12.0, 500.0).lh(20.0);
     k.ty.ui_compact = TextStyle::new(12.0, 400.0).lh(16.0);
+    k.ty.mono = TextStyle::new(13.0, 400.0).lh(20.0).mono();
     k.ty.small = TextStyle::new(11.0, 400.0).lh(16.0);
     k.ty.small_medium = TextStyle::new(11.0, 550.0).lh(16.0);
     k.ty.text_xsmall_medium = k.ty.small_medium;
@@ -221,7 +237,7 @@ pub fn with_density(mut k: Kit, density: TranscriptDensity) -> Kit {
             (12.5, 21.0),
             (12.5, 17.0),
             (11.5, 17.0),
-            (12.5, 19.0),
+            (13.5, 21.0),
         ),
     };
     let resize = |style: TextStyle, (size, line_height)| TextStyle {
@@ -294,7 +310,7 @@ pub fn markdown(k: &Kit) -> MarkdownStyle {
     };
     let (code_size, code_lh, code_pad, list_indent, list_gap, inline_pad) = match density {
         TranscriptDensity::Compact => (11.0, 17.0, 9.0, 18.0, 2.0, 4.0),
-        TranscriptDensity::Comfortable => (12.5, 20.0, 11.0, 20.0, 3.0, 4.5),
+        TranscriptDensity::Comfortable => (13.0, 20.0, 11.0, 20.0, 3.0, 4.5),
         TranscriptDensity::Relaxed => (13.5, 22.0, 14.0, 24.0, 5.0, 5.0),
     };
     let (para, code_gap, list_gap) = match density {

@@ -49,6 +49,7 @@ fn decoded_bytes(entry: &Option<Result<Image, String>>) -> usize {
 
 pub struct State {
     cache: Arc<ImageCache>,
+    thumbnails: RefCell<HashMap<(&'static str, bool), Image>>,
     decoded: Arc<Mutex<Decoded>>,
     hashes: RefCell<HashMap<(usize, usize, u64), blake3::Hash>>,
     changed: Arc<AtomicBool>,
@@ -96,6 +97,7 @@ impl State {
                 decoded.store(true, Ordering::Release);
                 redraw();
             }))),
+            thumbnails: Default::default(),
             decoded: Default::default(),
             hashes: Default::default(),
             changed,
@@ -107,6 +109,25 @@ impl State {
     }
     pub(crate) fn home_background(&self, id: &str, dark: bool) -> Image {
         self.cache.load(crate::home::backgrounds::bytes(id, dark))
+    }
+    pub(crate) fn home_thumbnail(
+        &self,
+        preset: &crate::home::backgrounds::Preset,
+        dark: bool,
+    ) -> Image {
+        use crate::home::backgrounds;
+        let dark_default = dark && preset.id == backgrounds::DEFAULT;
+        self.thumbnails
+            .borrow_mut()
+            .entry((preset.id, dark_default))
+            .or_insert_with(|| {
+                self.cache.load(if dark_default {
+                    backgrounds::DEFAULT_DARK_THUMBNAIL
+                } else {
+                    preset.thumbnail
+                })
+            })
+            .clone()
     }
     fn hash_data(&self, data: &str) -> blake3::Hash {
         let bytes = data.as_bytes();

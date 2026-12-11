@@ -112,8 +112,8 @@ pub struct Workspace {
     pub(crate) clock: f64,
     pub(crate) copy_feedback: crate::copy_feedback::Feedback,
     pub sidebar: PaneState,
-    /// A compact terminal split lets the sidebar peek over the left column.
-    pub(crate) terminal_sidebar: PaneState,
+    /// Temporarily floats over the conversation when the docked panes don't fit.
+    pub(crate) compact_sidebar: PaneState,
     pub inspector: PaneState,
     pub detail_inspector: PaneState,
     pub diff: DiffState,
@@ -133,7 +133,7 @@ impl Workspace {
         });
         let second = Session::new(sample.secondary_title.clone());
         let diff = DiffState::new(diff::parse(&sample.patch));
-        let sidebar = PaneState::new(238.0).range(200.0, 360.0);
+        let sidebar = PaneState::new(272.0).range(200.0, 360.0);
         Self {
             handle: None,
             live: None,
@@ -143,7 +143,7 @@ impl Workspace {
             clock: 0.0,
             copy_feedback: Default::default(),
             sidebar,
-            terminal_sidebar: sidebar.collapsed(),
+            compact_sidebar: sidebar.collapsed(),
             inspector: PaneState::new(460.0).range(280.0, 560.0).collapsed(),
             detail_inspector: PaneState::new(460.0).range(280.0, 560.0),
             diff,
@@ -282,6 +282,10 @@ impl Workspace {
 pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     s.clock = now;
     let feedback_expired = s.copy_feedback.expire(now);
+    // Closing a pane or widening the window ends the temporary sidebar.
+    if s.compact_sidebar.is_peeking() && !s.peeks_sidebar() {
+        s.compact_sidebar.end_peek();
+    }
     let sidebar_visible = s.sidebar_visible();
     if let Some(live) = &mut s.live {
         live.clock = now;

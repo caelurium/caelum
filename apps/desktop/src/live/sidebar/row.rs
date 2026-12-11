@@ -2,7 +2,7 @@ use caelum_core::application::FeedSession;
 use rune::{Color, El, col, row, text};
 use rune_kit::Kit;
 
-pub(super) const HEIGHT: f32 = 48.0;
+pub(super) const HEIGHT: f32 = 54.0;
 
 pub(super) fn key(session: &FeedSession) -> String {
     match session {
@@ -36,11 +36,17 @@ impl Card<'_> {
         } else {
             format!("{} · {} · {}", self.project, self.detail, self.age)
         };
+        let show_branch = !self.detail.is_empty()
+            && self.pull_request.is_none()
+            && self
+                .status
+                .as_ref()
+                .is_none_or(|(_, _, _, key)| key.is_none());
         let status = self.status.map(|(value, label, ink, key)| {
             let status = text(value)
                 .font(k.ty.small)
                 .color(ink)
-                .max_w(96.0)
+                .max_w(128.0)
                 .truncate()
                 .shrink()
                 .role("status")
@@ -50,7 +56,7 @@ impl Card<'_> {
                 None => status,
             }
         });
-        let mut meta = row()
+        let meta = row()
             .w_full()
             .h(16.0)
             .gap(4.0)
@@ -59,27 +65,24 @@ impl Card<'_> {
                 text(self.project)
                     .font(k.ty.small)
                     .color(k.c.text_muted)
-                    .max_w(76.0)
+                    .max_w(100.0)
                     .truncate()
                     .min_w(0.0),
             )
-            .child(text("·").font(k.ty.small).color(k.c.text_faint));
-        if let Some(pull_request) = self.pull_request {
-            meta = meta.child(pull_request);
-        }
-        if status.is_some() {
-            meta = meta
-                .children(status)
-                .child(text("·").font(k.ty.small).color(k.c.text_faint));
-        }
-        meta = meta
+            .children(self.pull_request)
+            .children(status)
+            .children(show_branch.then(|| text("·").font(k.ty.small).color(k.c.text_faint)))
             .child(
-                text(self.detail)
-                    .font(k.ty.small)
-                    .color(k.c.text_muted)
-                    .truncate()
-                    .min_w(0.0)
-                    .grow(1.0),
+                if show_branch {
+                    text(self.detail)
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .truncate()
+                } else {
+                    rune::el()
+                }
+                .min_w(0.0)
+                .grow(1.0),
             )
             .child(
                 text(self.age)
@@ -93,8 +96,8 @@ impl Card<'_> {
                 .w_full()
                 .h(HEIGHT - 4.0)
                 .px(8.0)
-                .py(4.0)
-                .gap(1.0)
+                .py(6.0)
+                .gap(2.0)
                 .hover_group()
                 .child(
                     row()
@@ -105,13 +108,16 @@ impl Card<'_> {
                         .children(self.glyph)
                         .child(
                             text(title)
-                                .font(k.ty.ui_medium)
+                                .font(crate::theme::row_title(k))
                                 .color(k.c.text_base)
                                 .truncate()
                                 .min_w(0.0)
                                 .grow(1.0),
                         )
-                        .children(self.actions),
+                        .children(
+                            self.actions
+                                .map(|actions| actions.pin(None, Some(0.0), Some(0.0), None)),
+                        ),
                 )
                 .child(meta),
         )

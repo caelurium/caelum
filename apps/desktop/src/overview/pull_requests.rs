@@ -73,21 +73,24 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                 row()
                     .w_full()
                     .px(12.0)
-                    .py(10.0)
+                    .py(8.0)
                     .gap(10.0)
                     .center_y()
-                    .radius(8.0)
+                    .radius(k.radius.md)
                     .fill(Color::TRANSPARENT)
-                    .child(icon(&PULL_REQUEST, 14.0).color(status_tone).a11y_hidden())
                     .child(
-                        row()
+                        icon(&PULL_REQUEST, 14.0)
+                            .color(k.c.icon_muted)
+                            .a11y_hidden(),
+                    )
+                    .child(
+                        col()
                             .grow(1.0)
                             .min_w(0.0)
-                            .center_y()
-                            .gap(8.0)
+                            .gap(2.0)
                             .child(
                                 text(&pr.title)
-                                    .font(k.ty.ui_medium)
+                                    .font(crate::theme::row_title(k))
                                     .color(k.c.text_base)
                                     .truncate()
                                     .shrink()
@@ -108,12 +111,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                     .child(
                         text(status_label)
                             .font(k.ty.small_medium)
-                            .color(status_tone)
-                            .px(8.0)
-                            .py(2.0)
-                            .radius(10.0)
-                            .fill(k.alpha(status_tone, 0.1))
-                            .border(1.0, k.alpha(status_tone, 0.25)),
+                            .color(status_tone),
                     ),
             )
             .key(crate::code_view::source_key(&pr.url, "pull-request"))

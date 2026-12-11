@@ -64,6 +64,13 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
             assert!(usage.path.contains("composer-controls"), "{usage:?}");
             assert!((usage.rect[3] - 28.).abs() <= 0.5);
             assert!(
+                target.rect[0] + target.rect[2] <= usage.rect[0] + 1.
+                    || target.rect[1] + target.rect[3] <= usage.rect[1] + 1.,
+                "composer groups overlap: {:?} vs {:?}",
+                target.rect,
+                usage.rect
+            );
+            assert!(
                 usage.rect[0] + usage.rect[2] <= send[0] + 1.0,
                 "context ring sits before Send: {usage:?}, send={send:?}"
             );

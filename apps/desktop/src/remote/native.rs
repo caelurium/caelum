@@ -315,72 +315,74 @@ pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
     let title = format!("{} · {message}", checkout.title());
     let id = id.to_owned();
     Some(
-        row()
-            .w_full()
-            .min_h(34.)
-            .mx(12.)
-            .mt(6.)
-            .px(10.)
-            .py(6.)
-            .gap(8.)
-            .radius(8.)
-            .fill(if warning {
-                k.alpha(k.c.warning.fg, 0.10)
-            } else {
-                k.c.layer_01
-            })
-            .border(
-                1.0,
-                if warning {
-                    k.alpha(k.c.warning.fg, 0.25)
+        rune::col().w_full().px(12.).child(
+            row()
+                .min_h(34.)
+                .mt(6.)
+                .px(10.)
+                .py(6.)
+                .gap(8.)
+                .radius(8.)
+                .fill(if warning {
+                    k.alpha(k.c.warning.fg, 0.10)
                 } else {
-                    k.c.border_base
-                },
-            )
-            .center_y()
-            .key("native-workspace-status")
-            .role("status")
-            .label(&title)
-            .child(icon(&ui::SERVER, 13.).color(if warning {
-                k.c.warning.fg
-            } else {
-                k.c.icon_muted
-            }))
-            .child(
-                text(title)
-                    .font(k.ty.small_medium)
-                    .color(if warning {
-                        k.c.text_base
+                    k.c.layer_01
+                })
+                .border(
+                    1.0,
+                    if warning {
+                        k.alpha(k.c.warning.fg, 0.25)
                     } else {
-                        k.c.text_muted
-                    })
-                    .grow(1.)
-                    .min_w(0.)
-                    .wrap(),
-            )
-            .children(action.map(|action| {
-                let (label, button_key) = match action {
-                    Action::Resume => ("Resume VM", "resume-inline-vm"),
-                    Action::Refresh => ("Refresh checkout", "refresh-inline-vm"),
-                    Action::Reconnect => ("Reconnect", "native-workspace-reconnect"),
-                    Action::NewCodex => ("New Codex session", "native-new-codex"),
-                };
-                ui::Button::new(label)
-                    .variant(if warning {
-                        ButtonVariant::Neutral
-                    } else {
-                        ButtonVariant::GhostMuted
-                    })
-                    .disabled(matches!(action, Action::Resume) && matches!(job, Some(Job::Busy(_))))
-                    .on_press(move |s: &mut Workspace| match action {
-                        Action::Reconnect => live_mut(s).native.retry(&key),
-                        Action::Refresh => live_mut(s).app.refresh_remote(&id),
-                        Action::Resume => live_mut(s).app.power_remote(&id, true),
-                        Action::NewCodex => super::new_session(s, &id),
-                    })
-                    .build(k)
-                    .key(button_key)
-            })),
+                        k.c.border_base
+                    },
+                )
+                .center_y()
+                .key("native-workspace-status")
+                .role("status")
+                .label(&title)
+                .child(icon(&ui::SERVER, 13.).color(if warning {
+                    k.c.warning.fg
+                } else {
+                    k.c.icon_muted
+                }))
+                .child(
+                    text(title)
+                        .font(k.ty.small_medium)
+                        .color(if warning {
+                            k.c.text_base
+                        } else {
+                            k.c.text_muted
+                        })
+                        .grow(1.)
+                        .min_w(0.)
+                        .wrap(),
+                )
+                .children(action.map(|action| {
+                    let (label, button_key) = match action {
+                        Action::Resume => ("Resume VM", "resume-inline-vm"),
+                        Action::Refresh => ("Refresh checkout", "refresh-inline-vm"),
+                        Action::Reconnect => ("Reconnect", "native-workspace-reconnect"),
+                        Action::NewCodex => ("New Codex session", "native-new-codex"),
+                    };
+                    ui::Button::new(label)
+                        .variant(if warning {
+                            ButtonVariant::Neutral
+                        } else {
+                            ButtonVariant::GhostMuted
+                        })
+                        .disabled(
+                            matches!(action, Action::Resume) && matches!(job, Some(Job::Busy(_))),
+                        )
+                        .on_press(move |s: &mut Workspace| match action {
+                            Action::Reconnect => live_mut(s).native.retry(&key),
+                            Action::Refresh => live_mut(s).app.refresh_remote(&id),
+                            Action::Resume => live_mut(s).app.power_remote(&id, true),
+                            Action::NewCodex => super::new_session(s, &id),
+                        })
+                        .build(k)
+                        .key(button_key)
+                })),
+        ),
     )
 }
 

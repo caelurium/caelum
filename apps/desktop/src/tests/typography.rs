@@ -1,13 +1,35 @@
 use super::*;
-use rune::{Span, TextStyle, text::TextSystem};
+use rune::text::{TextLayout, TextSystem, resolved_family_of};
 
 #[test]
-fn native_font_selection_keeps_faces_wrapping_and_monospace_fallbacks() {
+fn bundled_fonts_resolve_for_prose_and_code() {
     let app = spec();
+    let mut fonts = TextSystem::new(app.fonts, app.families);
+    let k = crate::theme::kit(true);
+    for (font, name) in [
+        (k.ty.body, "Geist"),
+        (k.ty.ui_medium, "Geist"),
+        (k.ty.mono, "Geist Mono"),
+    ] {
+        let line = fonts.layout_rich("let owner = session.key();", &[], font, 1., None);
+        assert_eq!(
+            resolved_family_of(&TextLayout::Single(line)).as_deref(),
+            Some(name)
+        );
+    }
+}
 
-    let _fonts = rune::text::with_families(app.families.0, app.families.1);
+#[cfg(target_os = "macos")]
+#[test]
+fn missing_bundled_fonts_keep_native_faces_wrapping_and_monospace_fallbacks() {
+    use rune::{Span, TextStyle};
+    // Skip the bundled names even when Geist is also installed system-wide.
+    let (sans, mono) = spec().families;
+    let sans = sans.strip_prefix("Geist, ").unwrap();
+    let mono = mono.strip_prefix("'Geist Mono', ").unwrap();
+    let _fonts = rune::text::with_families(sans, mono);
     let mut previous = TextSystem::new(&[], ("system-ui", "ui-monospace"));
-    let mut current = TextSystem::new(&[], app.families);
+    let mut current = TextSystem::new(&[], (sans, mono));
     let source = "Keep café drafts **independent**; 日本語 and emoji 🎉. Copy ⌘K. let owner = session.key();";
     let code = source.find("let owner").unwrap();
     let spans = [Span::new(code, source.len()).mono()];

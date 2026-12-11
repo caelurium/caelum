@@ -7,10 +7,11 @@ pub(crate) fn view(
     k: &Kit,
     cx: &Cx<Workspace>,
     window_width: f32,
-    sidebar_open: bool,
+    sidebar: shell::PaneState,
     pane_border: Color,
 ) -> Option<El> {
     let l = s.live.as_ref()?;
+    let sidebar_open = sidebar.is_open() || sidebar.is_peeking();
     let screen = l.panels.screen;
     let page = l.panels.placement(window_width) == Some(panels::Placement::Page);
     let split = l.split.is_visible(window_width);
@@ -100,5 +101,11 @@ pub(crate) fn view(
         Some(center) => bar.tabs(center),
         None => bar,
     };
-    Some(bar.build(k).absolute(0.0, 0.0).w_full())
+    let bar = bar.build(k).absolute(0.0, 0.0).w_full();
+    // Rune raises the floating sidebar over the toolbar band as well.
+    Some(if sidebar.is_peeking() {
+        bar.raise()
+    } else {
+        bar
+    })
 }

@@ -55,30 +55,11 @@ pub(crate) fn composer_dock(content: El, padding: f32, k: &Kit) -> El {
 }
 
 pub(crate) fn composer_surface(content: El, k: &Kit) -> El {
-    let surface = content
+    content
         .w_full()
         .padding(12.)
-        .radius(14.)
-        .on_press(|_: &mut crate::Workspace| {});
-    if !k.dark {
-        return surface.fill(k.c.layer_02).border(1., k.c.border_base);
-    }
-    surface
-        .fill(k.alpha(k.c.layer_02, 0.96))
-        .gradient(
-            k.alpha(rune::Color::WHITE, 0.025),
-            k.alpha(k.c.bg_deep, 0.03),
-        )
-        .border_gradient(
-            1.,
-            k.c.border_strong.mix(rune::Color::WHITE, 0.08),
-            k.c.border_base,
-        )
-        .box_shadow(rune::Shadow {
-            y: 1.,
-            color: k.alpha(rune::Color::WHITE, 0.04),
-            inset: true,
-            ..Default::default()
-        })
-        .shadow(2., 12., k.alpha(rune::Color::BLACK, 0.24))
+        .radius(k.radius.lg)
+        .fill(k.c.layer_01)
+        .border(1., k.c.border_base)
+        .on_press(|_: &mut crate::Workspace| {})
 }

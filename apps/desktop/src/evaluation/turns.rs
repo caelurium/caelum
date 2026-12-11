@@ -47,23 +47,27 @@ pub(super) fn timeline_exchange(n: u64) -> (&'static str, &'static str) {
     }
 }
 
+pub(super) const MULTI_PATCH: &str = "--- a/src/session.rs\n+++ b/src/session.rs\n@@ -1 +1 @@\n-restore();\n+restore_owned_draft();\n--- a/src/composer.rs\n+++ b/src/composer.rs\n@@ -1 +1 @@\n-const HEIGHT: f32 = 56.0;\n+const MAX_HEIGHT: f32 = 180.0;\n--- a/src/theme.rs\n+++ b/src/theme.rs\n@@ -1 +1 @@\n-let surface = kit.c.layer_01;\n+let surface = kit.c.bg_base;\n";
+
 pub(super) fn turn_summary(s: &mut Workspace, scene_name: &str, checks: bool) {
-    use caelum_core::application::presentation::now;
+    scene(s, scene_name);
+    finish_patch(
+        crate::live::live_mut(s),
+        scene_name == "patch-multi",
+        checks,
+        "The recorded patch stays scoped to this turn.",
+    );
+}
+
+pub(super) fn finish_patch(l: &mut crate::live::Live, multi: bool, checks: bool, reply: &str) {
     use caelum_core::application::{Entry, EntryKind, Provider};
     use caelum_core::checkpoints::{CheckpointDiff, TurnCheckpoint, excerpt};
     use serde_json::json;
-    scene(s, scene_name);
-    let now = now();
-    let l = s.live.as_mut().unwrap();
+    let now = l.feed.displayed_at();
     l.app.sessions[0].scope.provider = Provider::OpenCode;
     l.app.sessions[0].remote_id = Some("ses_turn_summary".into());
     let c = &mut l.app.sessions[0].conversation;
-    let mut response = Entry::new(
-        "reply".into(),
-        EntryKind::Assistant,
-        "The recorded patch stays scoped to this turn.".into(),
-        true,
-    );
+    let mut response = Entry::new("reply".into(), EntryKind::Assistant, reply.into(), true);
     response.started_at = Some(now.saturating_sub(134_000));
     response.metadata = json!({
         "outputStartedAt": now.saturating_sub(134_000),
@@ -78,7 +82,7 @@ pub(super) fn turn_summary(s: &mut Workspace, scene_name: &str, checks: bool) {
         ]);
     }
     c.entries.push(response);
-    let paths = if scene_name == "patch-multi" {
+    let paths = if multi {
         vec!["src/session.rs", "src/composer.rs", "src/theme.rs"]
     } else {
         vec!["src/session.rs"]

@@ -187,6 +187,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("shells-many", |s| scene(s, "shells-many")),
     ("shells-collapsed", |s| scene(s, "shells-collapsed")),
     ("vercel", |s| scene(s, "vercel")),
+    ("vercel-workspace", |s| scene(s, "vercel-workspace")),
     ("vercel-settings", |s| scene(s, "vercel-settings")),
     ("sidebar-projects", |s| scene(s, "sidebar-projects")),
     ("session-feed", |s| scene(s, "session-feed")),

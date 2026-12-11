@@ -9,7 +9,7 @@ use crate::{
     ui,
 };
 use caelum_core::{application::Provider, remote::Checkout, templates::Target};
-use rune::{El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{El, Icon, ScrollSpec, Tx, col, icon, row, text};
 use rune_kit::{Kit, Placement, ScrollBar};
 use std::rc::Rc;
 
@@ -320,10 +320,9 @@ fn target_chip(s: &Workspace, k: &Kit) -> Option<El> {
 }
 
 pub(crate) fn toolbar(s: &Workspace, k: &Kit, actions: El, status: Option<El>) -> El {
-    let width = rune::memo::window_layout("composer-controls").map_or(600., |r| r[2]);
-    let actions_width = rune::memo::window_layout("composer-submit-actions").map_or(72., |r| r[2]);
     let tools = row()
         .min_w(0.)
+        .shrink()
         .center_y()
         .gap(4.)
         .child(
@@ -342,6 +341,7 @@ pub(crate) fn toolbar(s: &Workspace, k: &Kit, actions: El, status: Option<El>) -
         .center_y()
         .justify_end()
         .gap(6.)
+        .children(status)
         .child(crate::models::pill(s, k))
         .child(
             row()
@@ -349,29 +349,18 @@ pub(crate) fn toolbar(s: &Workspace, k: &Kit, actions: El, status: Option<El>) -
                 .center_y()
                 .child(actions),
         );
-    if width < actions_width + 480. {
-        col().gap(4.).child(tools).child(
-            row()
-                .w_full()
-                .min_w(0.)
-                .center_y()
-                .gap(6.)
-                .child(el().grow(1.).min_w(0.))
-                .children(status)
-                .child(submit),
-        )
-    } else {
-        row()
-            .center_y()
-            .gap(6.)
-            .child(tools)
-            .child(el().grow(1.).min_w(0.))
-            .children(status)
-            .child(submit)
-    }
-    .key("composer-controls")
-    .w_full()
-    .min_w(0.)
+    // Wrap the two intact groups only when their intrinsic widths need it.
+    row()
+        .key("composer-controls")
+        .w_full()
+        .min_w(0.)
+        .flex_wrap()
+        .gaps(4., 6.)
+        .center_y()
+        .justify_end()
+        .child(tools)
+        .child(rune::el().grow(1.).min_w(0.))
+        .child(submit)
 }
 
 pub(crate) fn dock(

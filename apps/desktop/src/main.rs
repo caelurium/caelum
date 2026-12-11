@@ -689,12 +689,16 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             &sidebar_pane,
             move |s: &mut Workspace| {
                 if layout.peek_sidebar {
-                    &mut s.terminal_sidebar
+                    &mut s.compact_sidebar
                 } else {
                     &mut s.sidebar
                 }
             },
-            if sidebar_pane.is_open() || sidebar_pane.is_peeking() {
+            if sidebar_pane.is_peeking() {
+                sidebar(s, &k, false)
+                    .fill(k.c.layer_01)
+                    .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_base)
+            } else if sidebar_pane.is_open() {
                 sidebar(s, &k, translucent)
             } else {
                 rune::el()
@@ -742,14 +746,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         context::overlay(s, &k, &mut layers);
         live::delete_confirmation(s, &k, &mut layers);
     }
-    let titlebar = ui::titlebar::view(
-        s,
-        &k,
-        cx,
-        window_width,
-        sidebar_pane.is_open() || sidebar_pane.is_peeking(),
-        pane_border,
-    );
+    let titlebar = ui::titlebar::view(s, &k, cx, window_width, sidebar_pane, pane_border);
     let body = layout.columns(s, &k, shell, window_width);
     col()
         .key("workspace-root")

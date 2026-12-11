@@ -619,7 +619,7 @@ fn search_field(search: &TextEdit, scoped: bool, k: &Kit) -> El {
 /// The sidebar's primary New session action targets the active project's
 /// default provider instead of borrowing the selected thread's provider.
 fn new_session_default(s: &mut Workspace) {
-    s.terminal_sidebar.end_peek();
+    s.compact_sidebar.end_peek();
     let l = live_mut(s);
     let project = crate::checkouts::navigation_path(l);
     if l.panels.screen == Screen::Remote

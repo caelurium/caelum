@@ -258,7 +258,7 @@ pub fn choice(title: &str, detail: &str, selected: bool, k: &Kit) -> El {
                     .gap(2.0)
                     .child(
                         text(title)
-                            .font(k.ty.ui_medium)
+                            .font(crate::theme::row_title(k))
                             .color(k.c.text_base)
                             .truncate(),
                     )
@@ -682,7 +682,7 @@ pub fn section(title: &str, description: &str, k: &Kit) -> El {
         .pb(12.0)
         .child(
             text(title)
-                .font(TextStyle::new(16.0, 600.0))
+                .font(crate::theme::section_title())
                 .color(k.c.text_base)
                 .wrap(),
         )
@@ -701,7 +701,7 @@ pub fn session_row(title: &str, subtitle: &str, selected: bool, k: &Kit) -> Side
 }
 
 pub fn selected_row(element: El, selected: bool, k: &Kit) -> El {
-    let element = element.radius(10.0);
+    let element = element.radius(k.radius.md);
     if selected {
         element.fill(k.c.pressed)
     } else {
@@ -757,8 +757,12 @@ pub fn user_bubble_in(
         .gap(density.bubble_gap)
         .px(density.bubble_px)
         .py(density.bubble_py)
-        .radius(14.0)
-        .fill(k.c.layer_02.mix(k.c.bg_base, 0.25))
+        .radius(k.radius.lg)
+        .fill(if k.c.layer_02 == k.c.bg_base {
+            k.c.layer_01
+        } else {
+            k.c.layer_02.mix(k.c.bg_base, 0.25)
+        })
 }
 
 pub fn activity_color(
@@ -777,12 +781,11 @@ pub fn empty(title: &str, detail: &str, k: &Kit) -> El {
         .w_full()
         .py(48.0)
         .px(24.0)
-        .gap(12.0)
+        .gap(6.0)
         .items_center()
-        .child(icon(&crate::ORBIT, 28.0).color(k.c.text_accent))
         .child(
             text(title)
-                .font(TextStyle::new(20.0, 550.0))
+                .font(crate::theme::section_title())
                 .color(k.c.text_base)
                 .wrap(),
         )

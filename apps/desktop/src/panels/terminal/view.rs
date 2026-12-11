@@ -9,9 +9,8 @@ use super::{
     scroll_terminal, select_terminal, terminal_key, terminal_owner,
 };
 
-const PANE_INSET: f32 = 8.0;
 const HANDLE_W: f32 = 10.0;
-const HEADER_H: f32 = 40.0;
+const HEADER_H: f32 = 44.0;
 const MIN_PANE_W: f32 = 300.0;
 const MIN_WORKSPACE_W: f32 = 320.0;
 
@@ -215,15 +214,13 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
-        .radius(k.radius.lg)
-        .clip_rounded(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
+        .clip_rounded(0.0)
+        .fill(k.c.bg_base)
         .focus_ring_for("terminal-screen", 1.5, 0.0, k.c.border_focus)
-        .padding(1.0)
         .on_press(|_: &mut Workspace| {})
         .role("region")
         .label("Checkout terminal")
+        .child(ui::divider(k))
         .child(header)
         .child(ui::divider(k));
     if let Some(status) = status {
@@ -245,9 +242,8 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
         .child(
             rune::el()
                 .w(1.0)
-                .h(28.0)
-                .radius(0.5)
-                .fill(k.c.border_strong)
+                .h_full()
+                .fill(k.c.border_weak)
                 .a11y_hidden(),
         )
         .on_drag(move |s: &mut Workspace, drag: &mut Drag, tx: &mut Tx| {
@@ -277,9 +273,7 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
         .w(width)
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_deep)
-        .py(PANE_INSET)
-        .pr(PANE_INSET)
+        .fill(k.c.bg_base)
         .child(handle)
         .child(surface.child(screen))
 }

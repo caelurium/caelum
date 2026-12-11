@@ -116,7 +116,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         .child(
             text(&details.pull_request.title)
                 .key("review-title")
-                .font(TextStyle::new(20.0, 550.0).lh(26.0))
+                .font(crate::theme::page_title())
                 .color(k.c.text_base)
                 .wrap()
                 .max_lines(2)

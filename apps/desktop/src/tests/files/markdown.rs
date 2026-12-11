@@ -197,7 +197,7 @@ fn rendered_mode_keeps_source_selection_separate() {
         .elements()
         .into_iter()
         .find(|element| {
-            element.path.contains(&key("README.md")) && element.path.ends_with("/gutter/nn")
+            element.path.contains(&key("README.md")) && element.path.ends_with("/new/n")
         })
         .expect("source gutter");
     let [x, y, width, height] = gutter.rect;

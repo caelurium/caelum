@@ -63,7 +63,7 @@ impl Default for Preferences {
         Self {
             files: BTreeMap::new(),
             theme: "system".into(),
-            theme_family: "caelum".into(),
+            theme_family: Self::DEFAULT_THEME_FAMILY.into(),
             mode_themes: Box::default(),
             accent_color: "theme".into(),
             density: TranscriptDensity::Comfortable,
@@ -106,6 +106,8 @@ pub struct FileWorkspace {
 }
 
 impl Preferences {
+    pub const DEFAULT_THEME_FAMILY: &str = "vercel";
+
     pub fn context_thresholds(&self) -> super::ContextThresholds {
         super::ContextThresholds {
             warning_percent: self.context_warning_percent,

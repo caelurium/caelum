@@ -12,7 +12,7 @@ fn long_descriptions_leave_readiness_visible_and_checks_reachable_in_both_themes
             rt.on_key = app.on_key;
             advance(&mut rt, 0.5);
             assert!(element(&rt, "review-header").rect[3] < 170.0);
-            assert!(element(&rt, "review-title").rect[3] <= 53.0);
+            assert!(element(&rt, "review-title").rect[3] <= 56.0);
             for key in [
                 "review-approval",
                 "review-check-summary",

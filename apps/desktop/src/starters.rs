@@ -73,14 +73,16 @@ fn view(app: &Application, project: &str, k: &Kit, target: Target) -> Option<El>
         .justify_center();
     for (position, starter) in starters.into_iter().enumerate() {
         let prompt = starter.prompt;
-        actions = actions.child(
-            ui::Button::new(starter.label)
-                .on_press(move |s: &mut Workspace| fill(s, target, &prompt))
-                .build(k)
-                .key(format!("{prefix}-starter-{position}"))
-                .h(28.0)
-                .px(10.0),
-        );
+        let action = ui::Button::new(starter.label)
+            .on_press(move |s: &mut Workspace| fill(s, target, &prompt))
+            .build(k)
+            .key(format!("{prefix}-starter-{position}"))
+            .h(28.0)
+            .px(10.0);
+        actions = actions.child(match target {
+            Target::Home => action.fill(k.c.layer_01).border(1., k.c.border_base),
+            Target::Session(_) => action,
+        });
     }
     Some(actions)
 }

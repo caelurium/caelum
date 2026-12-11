@@ -135,9 +135,13 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         let patch = match patch_scene {
             "patch-long" => format!(
                 "--- a/src/session.rs\n+++ b/src/session.rs\n@@ -40,24 +40,24 @@\n{}",
-                (0..24).map(|i| format!("-    restore_slot({i});\n+    restore_owned_slot(session, {i});\n")).collect::<String>()
+                (0..24)
+                    .map(|i| format!(
+                        "-    restore_slot({i});\n+    restore_owned_slot(session, {i});\n"
+                    ))
+                    .collect::<String>()
             ),
-            "patch-multi" => "--- a/src/session.rs\n+++ b/src/session.rs\n@@ -1 +1 @@\n-restore();\n+restore_owned_draft();\n--- a/src/composer.rs\n+++ b/src/composer.rs\n@@ -1 +1 @@\n-const HEIGHT: f32 = 56.0;\n+const MAX_HEIGHT: f32 = 180.0;\n--- a/src/theme.rs\n+++ b/src/theme.rs\n@@ -1 +1 @@\n-let surface = kit.c.layer_01;\n+let surface = kit.c.bg_base;\n".into(),
+            "patch-multi" => turns::MULTI_PATCH.into(),
             _ => "@@ -1 +1 @@\n-restore();\n+restore_owned_draft();\n".into(),
         };
         let session = &mut l.app.sessions[0];

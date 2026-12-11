@@ -60,7 +60,7 @@ pub(crate) fn pill(s: &Workspace, k: &Kit) -> El {
         .center_y()
         .px(8.)
         .gap(6.)
-        .radius(12.)
+        .radius(k.radius.md)
         .child(icon(glyph(&source), 15.).color(k.c.icon_base).a11y_hidden())
         .child(
             text(name)
@@ -75,9 +75,8 @@ pub(crate) fn pill(s: &Workspace, k: &Kit) -> El {
         .min_w(0.)
         .shrink()
         .center_y()
-        .radius(14.)
-        .fill(k.c.layer_01)
-        .border(1., k.c.border_base)
+        .radius(k.radius.md)
+        .fill(k.c.layer_02)
         .child(
             segment(
                 "Model",
@@ -100,7 +99,7 @@ pub(crate) fn pill(s: &Workspace, k: &Kit) -> El {
                     .px(8.)
                     .center_y()
                     .w((rune::text::measure(value, &[], k.ty.small, None).0 + 16.).clamp(36., 96.))
-                    .radius(12.)
+                    .radius(k.radius.md)
                     .child(
                         text(value)
                             .font(k.ty.small)

@@ -41,32 +41,14 @@ fn status_badge(index: &str, worktree: &str, k: &Kit) -> (String, rune::Color) {
     (code, ink)
 }
 
-pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
-    if !review
-        && let Some(position) = live(s)
-            .panels
-            .change_file
-            .as_ref()
-            .and_then(|key| live(s).panels.change_positions.get(key))
-    {
-        position.capture("changes-diff");
-    }
-    if review
-        && let Some(key) = &live(s).panels.review
-        && let Some(position) = live(s).panels.review_positions.get(key)
-    {
-        position.capture("diff");
-    }
-    let kit = k.clone();
-    let action_kit = k.clone();
+pub(super) fn mode_toggle(s: &Workspace, k: &Kit, review: bool) -> El {
     let mode = (if review {
         &live(s).panels.diff
     } else {
         &live(s).panels.change_diff
     })
     .mode();
-    let mode_toggle = ui::segmented_track()
-        .self_start()
+    ui::segmented_track()
         .label("Diff layout")
         .child(
             ui::segment("Unified", mode == DiffMode::Unified, k)
@@ -93,19 +75,39 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
                     };
                     diff.set_mode(DiffMode::Split);
                 }),
-        );
+        )
+}
+
+pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
+    if !review
+        && let Some(position) = live(s)
+            .panels
+            .change_file
+            .as_ref()
+            .and_then(|key| live(s).panels.change_positions.get(key))
+    {
+        position.capture("changes-diff");
+    }
+    if review
+        && let Some(key) = &live(s).panels.review
+        && let Some(position) = live(s).panels.review_positions.get(key)
+    {
+        position.capture("diff");
+    }
+    let kit = k.clone();
+    let action_kit = k.clone();
     col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(
+        .children((!review).then(|| {
             row()
                 .w_full()
                 .px(12.0)
                 .py(6.0)
                 .center_y()
-                .child(mode_toggle),
-        )
+                .child(mode_toggle(s, k, false))
+        }))
         .child(
             (if review {
                 let view = DiffView::new(
@@ -381,21 +383,12 @@ pub(super) fn changes(s: &Workspace, k: &Kit) -> El {
                                 .key(format!("change-status-{path}"))
                                 .font(k.ty.small_medium)
                                 .color(ink)
-                                .w(22.0)
-                                .shrink(),
+                                .w(18.0),
                         )
                         .child(
-                            text(&path)
+                            crate::code_view::file_label(&path, k)
                                 .key(format!("change-path-{path}"))
-                                .font(rune::TextStyle {
-                                    size: 11.0,
-                                    ..k.ty.mono
-                                })
-                                .color(k.c.text_base)
-                                .truncate()
-                                .min_w(0.0)
-                                .grow(1.0)
-                                .help(&path),
+                                .grow(1.0),
                         ),
                 )
                 .key(format!("change-{path}"))

@@ -17,9 +17,6 @@ enum Target {
         scroll: &'static str,
         focus: &'static str,
     },
-    Family {
-        dark: bool,
-    },
 }
 
 impl Target {
@@ -130,14 +127,14 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
         page: Page::Appearance,
         title: "Light theme family",
         terms: "appearance theme family light mode colour color scheme caelum vercel linear catppuccin nord tokyo night",
-        target: Target::Family { dark: false },
+        target: Target::control("Light theme-trigger"),
         available: None,
     },
     SearchEntry {
         page: Page::Appearance,
         title: "Dark theme family",
         terms: "appearance theme family dark mode colour color scheme caelum vercel linear catppuccin nord tokyo night",
-        target: Target::Family { dark: true },
+        target: Target::control("Dark theme-trigger"),
         available: None,
     },
     SearchEntry {
@@ -546,17 +543,6 @@ fn choose_result(s: &mut Workspace, entry: &SearchEntry, tx: &mut Tx) {
         Target::Key { scroll, focus } => {
             tx.scroll_center_in("settings-scroll", scroll);
             tx.focus_when_shown(focus, true);
-        }
-        Target::Family { dark } => {
-            let family = l.app.preferences.theme_family_for(dark).to_owned();
-            let mode = if dark { "dark" } else { "light" };
-            let key = if crate::theme::FAMILIES.iter().any(|(id, _)| *id == family) {
-                format!("family-{mode}-{family}")
-            } else {
-                format!("family-{mode}-caelum")
-            };
-            tx.scroll_center_in("settings-scroll", key.clone());
-            tx.focus_when_shown(key, true);
         }
     }
 }

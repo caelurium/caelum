@@ -44,6 +44,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
     if !matches!(
         name,
         "session-feed"
+            | "vercel-workspace"
             | "conversation-overview"
             | "session-feed-current"
             | "session-feed-empty"
@@ -160,8 +161,49 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
     if name == "conversation-overview" {
         overview(l);
         crate::overview::open(state, &mut rune::Tx::default());
+    } else if name == "vercel-workspace" {
+        overview(l);
+        workspace(state);
     }
     true
+}
+
+/// Exercise the populated workspace with a request from a background tab.
+fn workspace(s: &mut Workspace) {
+    let l = crate::live::live_mut(s);
+    let current = &mut l.app.sessions[0];
+    current.title = "Restore draft on tab switch".into();
+    current.last_activity = Some(NOW - 120_000);
+    current.options.model = Some("GPT-5.4".into());
+    current.draft.clear();
+    let started = NOW - 207_000;
+    current.conversation = Default::default();
+    current.conversation.history(Provider::OpenCode, &[
+        json!({"id":"question","type":"user","text":"Why does my draft disappear when I switch tabs?","time":{"created":started-60_000}}),
+        json!({"id":"diagnosis","type":"assistant","time":{"created":started-59_000,"completed":started-40_000},"content":[
+            {"type":"text","text":"The tab switch resets the editor before the next session can restore its draft. The draft is still saved in `session.draft`.\n\nThe same reset also drops the scroll anchor, so returning to a long thread jumps to the latest reply."}
+        ]}),
+        json!({"id":"prompt","type":"user","text":"Keep the draft and reading position when switching sessions.","time":{"created":started}}),
+        json!({"id":"work","type":"assistant","time":{"created":started,"completed":started+73_000},"content":[
+            {"id":"think","type":"reasoning","text":"Trace the active editor and the transcript scroll anchor.","time":{"completed":started+8_000}},
+            {"id":"read","type":"tool","name":"read","state":{"status":"completed","input":{"filePath":"src/session.rs"},"time":{"start":started+8_000,"end":started+10_000}}},
+            {"id":"patch","type":"tool","name":"apply_patch","state":{"status":"completed","input":{"path":"src/session.rs","patch":super::turns::MULTI_PATCH},"time":{"start":started+10_000,"end":started+25_000}}},
+            {"id":"test","type":"tool","name":"bash","state":{"status":"completed","input":{"command":"cargo test session"},"metadata":{"exit":0},"content":[{"type":"text","text":"18 passed; 0 failed"}],"time":{"start":started+25_000,"end":started+73_000}}}
+        ]}),
+    ], false);
+    super::turns::finish_patch(
+        l,
+        true,
+        true,
+        "Switching tabs now restores the draft and scroll position for that conversation. A background reply only moves the view if you were already at the bottom.\n\nI also capped the composer at **180 px** so a long draft leaves the last reply in view.\n\nThe session tests pass, including switching tabs while a reply is streaming.",
+    );
+    for index in [0, 3, 4, 0] {
+        l.app.select(index);
+        l.sync_tabs();
+    }
+    l.sync_editors();
+    l.drafts[0].clear();
+    crate::panels::terminal_scene(s);
 }
 
 fn overview(l: &mut Live) {
@@ -199,7 +241,7 @@ fn overview(l: &mut Live) {
         project_path: session.scope.project.clone(),
         session_id: session.remote_id.clone(),
         request_id: "preview-site".into(),
-        summary: "Codex requests approval to run a command".into(),
+        summary: "Run the workspace tests?".into(),
         description:
             "Command: cargo test --workspace --locked\nWorking directory: /projects/website".into(),
     });

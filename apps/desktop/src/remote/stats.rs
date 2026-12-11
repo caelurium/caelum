@@ -5,7 +5,7 @@ use crate::{
     ui,
 };
 use caelum_core::remote::{Activity, Checkout, Job, Lifetime, Monitor, Phase, Process};
-use rune::{El, Tx, col, icon, row, text};
+use rune::{El, Tx, col, row, text};
 use rune_kit::{ButtonVariant, Kit};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -149,33 +149,10 @@ fn info(label: &str, value: impl Into<String>, k: &Kit) -> El {
 pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
     let r = &live(s).app.remote;
     let machine = c.machine().unwrap();
-    let state_pill = row()
-        .center_y()
-        .gap(5.0)
-        .px(7.0)
-        .py(2.0)
-        .radius(5.0)
-        .fill(k.c.layer_02)
-        .child(
-            rune::el()
-                .size(6.0, 6.0)
-                .radius(3.0)
-                .fill(super::machine_dot_color(&machine.state, k))
-                .a11y_hidden(),
-        )
-        .child(ui::caption(&machine.state, k));
     let header = row()
         .w_full()
         .center_y()
         .gap(10.0)
-        .child(
-            row()
-                .size(30.0, 30.0)
-                .center()
-                .radius(7.0)
-                .fill(k.c.layer_02)
-                .child(icon(&ui::SERVER, 15.0).color(k.c.icon_accent)),
-        )
         .child(
             col()
                 .min_w(0.0)
@@ -183,13 +160,13 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                 .gap(2.0)
                 .child(
                     text(&machine.name)
-                        .font(k.ty.ui_medium)
+                        .font(crate::theme::section_title())
                         .color(k.c.text_base)
                         .truncate(),
                 )
                 .child(ui::caption(&c.source.repository, k).truncate()),
         )
-        .child(state_pill);
+        .child(super::machine_status(&machine.state, k));
     let mut box_ = col()
         .w_full()
         .gap(10.0)

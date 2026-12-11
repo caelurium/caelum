@@ -226,7 +226,11 @@ fn group_header(s: &Workspace, bucket: SessionBucket, count: usize, k: &Kit) -> 
                     .radius(6.0)
                     .child(icon(chevron, 11.0).color(k.c.icon_muted).a11y_hidden())
                     .child(bucket_icon(bucket, 13.0, tone))
-                    .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
+                    .child(
+                        text(title)
+                            .font(crate::theme::section_title())
+                            .color(k.c.text_base),
+                    )
                     .child(
                         text(count.to_string())
                             .font(k.ty.small)
@@ -474,7 +478,6 @@ fn session_row(
 ) -> El {
     let l = live(s);
     let app = &l.app;
-    let (_, tone) = group_meta(bucket, k);
     let (
         title,
         meta,
@@ -628,7 +631,6 @@ fn session_row(
         .min_h(CONTROL_HEIGHT)
         .center_y()
         .gap(8.0)
-        .child(bucket_icon(bucket, 13.0, tone))
         .children(pinned.then(|| icon(&ui::PIN, 11.0).color(k.c.text_accent).a11y_hidden()))
         .child(
             row()
@@ -638,8 +640,9 @@ fn session_row(
                 .gap(8.0)
                 .child(
                     text(&title)
-                        .font(k.ty.ui_medium)
+                        .font(crate::theme::row_title(k))
                         .color(k.c.text_base)
+                        .help_when_truncated(&title)
                         .truncate()
                         .shrink()
                         .min_w(0.0),
@@ -649,11 +652,15 @@ fn session_row(
                         .font(k.ty.small)
                         .color(k.c.text_muted)
                         .truncate()
-                        .shrink()
+                        .grow(1.0)
+                        .help_when_truncated(&meta)
                         .min_w(0.0),
                 ),
         )
         .children(inline_action)
+        .children(
+            (bucket == SessionBucket::Running).then(|| running_spinner(12., k.c.text_muted, true)),
+        )
         .children(pr_badge.map(|(project, pr)| pr_pill(project, pr, k)))
         .children((!compact).then(|| text(provider).font(k.ty.small).color(k.c.text_muted)))
         .children((!age.is_empty()).then(|| {
@@ -665,10 +672,10 @@ fn session_row(
 
     let mut content = col()
         .w_full()
-        .px(12.0)
+        .px(10.0)
         .py(ROW_PADDING_Y)
         .gap(EXCERPT_GAP)
-        .radius(8.0)
+        .radius(k.radius.md)
         .fill(if highlighted {
             k.c.hover
         } else {
@@ -688,7 +695,6 @@ fn session_row(
             text(snippet)
                 .font(k.ty.small)
                 .color(snippet_tone)
-                .pl(21.0)
                 .wrap()
                 .w_full(),
         );

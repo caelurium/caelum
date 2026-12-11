@@ -81,7 +81,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
     } else if !status.is_empty() {
         Some(
             rune::el()
-                .size(5.0, 5.0)
+                .size(6.0, 6.0)
                 .radius(3.0)
                 .fill(ink)
                 .a11y_hidden(),
@@ -90,19 +90,28 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
         None
     };
     let action_key = format!("session-actions-{index}");
-    let action_visible = selected
-        || l.focus_key
-            .as_ref()
-            .is_some_and(|key| key.ends_with(&action_key))
+    let action_visible = l
+        .focus_key
+        .as_ref()
+        .is_some_and(|key| key.ends_with(&action_key))
         || crate::context::is_open_for(s, &action_key);
-    let mut actions = row().gap(2.0).center_y().child(
-        quiet_button(&ui::MORE, "Session actions")
-            .on_press(move |s: &mut Workspace| crate::context::session_button(s, index))
-            .build(k)
-            .size(20.0, 20.0)
-            .key(action_key)
-            .group_opacity(if action_visible { 1.0 } else { 0.0 }, 1.0),
-    );
+    let mut actions = row()
+        .gap(2.0)
+        .pl(4.0)
+        .center_y()
+        .radius(k.radius.md)
+        .fill(
+            k.c.bg_deep
+                .mix(k.c.text_base, if selected { 0.10 } else { 0.05 }),
+        )
+        .group_opacity(if action_visible { 1.0 } else { 0.0 }, 1.0)
+        .child(
+            quiet_button(&ui::MORE, "Session actions")
+                .on_press(move |s: &mut Workspace| crate::context::session_button(s, index))
+                .build(k)
+                .size(20.0, 20.0)
+                .key(action_key),
+        );
     if !super::super::archive_disabled(l, index) {
         actions = actions.child(
             quiet_button(&glyphs::CLOSE, "Close")
@@ -117,8 +126,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
                 .build(k)
                 .size(20.0, 20.0)
                 .key("close")
-                .focusable(false)
-                .group_opacity(0.0, 1.0),
+                .focusable(false),
         );
     }
     let pull_request = app

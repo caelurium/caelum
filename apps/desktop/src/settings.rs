@@ -124,7 +124,16 @@ pub(crate) fn is_open(s: &Workspace) -> bool {
 }
 
 pub(crate) fn heading(title: &str, detail: &str, k: &Kit) -> El {
-    ui::section(title, detail, k).pb(8.0)
+    col()
+        .w_full()
+        .gap(4.0)
+        .pb(8.0)
+        .child(
+            text(title)
+                .font(crate::theme::page_title())
+                .color(k.c.text_base),
+        )
+        .children((!detail.is_empty()).then(|| ui::caption(detail, k)))
 }
 
 pub(crate) fn row_key(title: &str) -> String {
@@ -143,11 +152,12 @@ pub(crate) fn row_key(title: &str) -> String {
 }
 
 pub(crate) fn setting_row(title: &str, detail: &str, control: El, k: &Kit) -> El {
-    let mut label = col()
-        .grow(1.0)
-        .min_w(128.0)
-        .gap(3.0)
-        .child(text(title).font(k.ty.ui_medium).color(k.c.text_base).wrap());
+    let mut label = col().grow(1.0).min_w(128.0).gap(3.0).child(
+        text(title)
+            .font(crate::theme::row_title(k))
+            .color(k.c.text_base)
+            .wrap(),
+    );
     if !detail.is_empty() {
         label = label.child(ui::caption(detail, k));
     }
@@ -168,6 +178,7 @@ pub(crate) fn setting_row(title: &str, detail: &str, control: El, k: &Kit) -> El
 pub(crate) fn window(s: &Workspace, k: &Kit, titlebar_inset: f32, layers: &mut Vec<El>) -> El {
     let page = WindowPage::new(surface(s, k, layers))
         .titlebar_inset(titlebar_inset)
+        .leading(back_button(s, k))
         .flat_main(true)
         .build(k);
     crate::live::overlays(s, k, layers);
@@ -199,41 +210,42 @@ fn surface(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .child(content(s, k, layers))
 }
 
+fn back_button(s: &Workspace, k: &Kit) -> El {
+    let route = live(s).panels.route_id();
+    k.interactive(
+        row()
+            .h(30.0)
+            .px(8.0)
+            .gap(7.0)
+            .center_y()
+            .radius(6.0)
+            .child(icon(&ui::BACK, 14.0).color(k.c.icon_muted).a11y_hidden())
+            .child(
+                text("Back to app")
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_muted)
+                    .truncate(),
+            ),
+    )
+    .role("button")
+    .label("Back to app")
+    .help("Return to the workspace")
+    .focusable(true)
+    .focus_ring(1.5, 0.0, k.c.border_focus)
+    .on_press_tx(move |s: &mut Workspace, tx| {
+        if live(s).panels.route_id() == route {
+            panels::back(s, tx);
+        }
+    })
+    .key("workspace-back")
+}
+
 fn navigation(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     let page = l.panels.settings_page;
     let query = &l.panels.settings_search;
-    let route = l.panels.route_id();
     let compact = rune::memo::window_layout("shell").is_some_and(|r| r[2] < 960.0);
     let width = if compact { 196.0 } else { 232.0 };
-    let back = k
-        .interactive(
-            row()
-                .w_full()
-                .h(30.0)
-                .px(8.0)
-                .gap(7.0)
-                .center_y()
-                .radius(6.0)
-                .child(icon(&ui::BACK, 14.0).color(k.c.icon_muted).a11y_hidden())
-                .child(
-                    text("Back to app")
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_muted)
-                        .truncate(),
-                ),
-        )
-        .role("button")
-        .label("Back to app")
-        .help("Return to the workspace")
-        .focusable(true)
-        .focus_ring(1.5, 0.0, k.c.border_focus)
-        .on_press_tx(move |s: &mut Workspace, tx| {
-            if live(s).panels.route_id() == route {
-                panels::back(s, tx);
-            }
-        })
-        .key("workspace-back");
     let search = row()
         .key("settings-search-field")
         .w_full()
@@ -307,7 +319,7 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
                     }))
                     .child(
                         text(name)
-                            .font(k.ty.ui_medium)
+                            .font(crate::theme::row_title(k))
                             .color(if page == target {
                                 k.c.text_base
                             } else {
@@ -348,7 +360,6 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
         .pb(12.0)
         .gap(6.0)
         .fill(k.c.bg_deep)
-        .child(back)
         .child(search)
         .child(sections.pt(6.0))
         .child(el().grow(1.0))
@@ -381,8 +392,14 @@ fn content(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     };
     let mut column = col()
         .w_full()
-        .max_w(680.0)
-        .px(24.0)
+        .max_w(800.0)
+        .px(
+            if rune::memo::window_layout("settings-page").is_some_and(|r| r[2] >= 960.0) {
+                40.0
+            } else {
+                24.0
+            },
+        )
         .py(20.0)
         .gap(12.0)
         .child(body);
@@ -405,7 +422,7 @@ fn content(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .min_w(0.0)
         .min_h(0.0)
         .h_full()
-        .items_center()
+        .items_start()
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
@@ -421,7 +438,7 @@ fn content(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
 
 fn page_body(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     match live(s).panels.settings_page {
-        Page::Appearance => panels::appearance_settings(s, k),
+        Page::Appearance => panels::appearance_settings(s, k, layers),
         Page::Providers => providers(s, k, layers),
         Page::Remote => crate::remote::settings(s, k),
         Page::Worktrees => sections::worktrees(s, k),
@@ -447,7 +464,7 @@ fn restore_defaults(s: &mut Workspace) {
     p.context_critical_percent = defaults.context_critical_percent;
 }
 
-fn picker(
+pub(crate) fn picker(
     s: &Workspace,
     k: &Kit,
     layers: &mut Vec<El>,

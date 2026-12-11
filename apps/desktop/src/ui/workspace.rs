@@ -1,4 +1,4 @@
-//! Fit the terminal beside the workspace without changing its saved dock settings.
+//! Fit workspace panes without changing the user's saved dock settings.
 use rune::{El, col, row};
 use rune_kit::{
     Kit,
@@ -16,73 +16,27 @@ pub(crate) struct Layout {
 }
 
 impl Workspace {
-    fn terminal_split(&self) -> Option<Layout> {
-        let l = self.live.as_ref()?;
-        if !l.panels.terminal.is_open() || l.panels.route_id().is_some() {
-            return None;
-        }
-        let window = l.window_width.get();
-        let rail = if super::rail::visible(window) {
-            super::rail::WIDTH
-        } else {
-            0.0
-        };
-        let room = window - rail;
-        // A session split already has two editors to fit to the left of the terminal.
-        let min_pair =
-            if l.split.is_visible(window) && l.split.orientation == SplitOrientation::Vertical {
-                crate::split::COMPACT_WIDTH
-            } else {
-                720.0
-            };
-        let mut inspector = self.inspector;
-        let files_min = if inspector.is_open() {
-            inspector.min_width()
-        } else {
-            0.0
-        };
-        let peek_sidebar = room - self.sidebar.width() - files_min < min_pair;
-        let sidebar = if peek_sidebar {
-            self.terminal_sidebar.with_width(self.sidebar.width())
-        } else {
-            self.sidebar
-        };
-        let room = room - sidebar.shown_width();
-        let inspector_in_main = inspector.is_open() && room - files_min < min_pair;
-        if inspector_in_main {
-            inspector.set_open(false);
-        } else if inspector.is_open() {
-            inspector.set_width(inspector.width().min(room - min_pair));
-        }
-        Some(Layout {
-            sidebar,
-            inspector,
-            peek_sidebar,
-            inspector_in_main,
-            terminal_space: Some(room - inspector.shown_width()),
+    pub(crate) fn peeks_sidebar(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| {
+            let window = l.window_width.get();
+            Layout::new(self, window, l.panels.placement(window)).peek_sidebar
         })
     }
 
     pub(crate) fn sidebar_visible(&self) -> bool {
-        if self
-            .terminal_split()
-            .is_some_and(|split| split.peek_sidebar)
-        {
-            self.terminal_sidebar.is_peeking()
+        if self.peeks_sidebar() {
+            self.compact_sidebar.is_peeking()
         } else {
             self.sidebar.is_open()
         }
     }
 
     pub(crate) fn set_sidebar_visible(&mut self, visible: bool) {
-        if self
-            .terminal_split()
-            .is_some_and(|split| split.peek_sidebar)
-        {
+        if self.peeks_sidebar() {
             if visible {
-                self.terminal_sidebar.peek();
+                self.compact_sidebar.peek();
             } else {
-                self.terminal_sidebar.end_peek();
+                self.compact_sidebar.end_peek();
             }
         } else {
             self.sidebar.set_open(visible);
@@ -94,8 +48,8 @@ impl Workspace {
     }
 
     pub(crate) fn finish_sidebar_navigation(&mut self) {
-        if self.terminal_sidebar.is_peeking() {
-            self.terminal_sidebar.end_peek();
+        if self.compact_sidebar.is_peeking() {
+            self.compact_sidebar.end_peek();
             self.focus();
         }
     }
@@ -103,32 +57,63 @@ impl Workspace {
 
 impl Layout {
     pub(crate) fn new(s: &Workspace, window: f32, route: Option<panels::Placement>) -> Self {
-        if let Some(split) = s.terminal_split() {
-            return split;
-        }
+        let room = if super::rail::visible(window) {
+            window - super::rail::WIDTH
+        } else {
+            window
+        };
+        let workspace = s.live.as_ref().filter(|_| route.is_none());
+        let terminal = workspace.filter(|l| l.panels.terminal.is_open());
+        // Reserve room for the draft and, when present, the terminal. A vertical
+        // session split has two editors to fit beside the terminal.
+        let min_main = match terminal {
+            Some(l)
+                if l.split.is_visible(window)
+                    && l.split.orientation == SplitOrientation::Vertical =>
+            {
+                crate::split::COMPACT_WIDTH
+            }
+            Some(_) => 800.0,
+            None if workspace.is_some() => 400.0,
+            None => 320.0,
+        };
         let mut sidebar = s.sidebar;
         let mut inspector = s.inspector;
         if let Some(place) = route {
             inspector = s.detail_inspector;
             inspector.set_open(place == panels::Placement::Detail);
-            if place == panels::Placement::Page && window - sidebar.shown_width() < 320.0 {
+            if place == panels::Placement::Page && room - sidebar.shown_width() < min_main {
                 sidebar.set_open(false);
             }
         }
-        inspector.set_width(
-            inspector
-                .width()
-                .min(window - s.sidebar.shown_width() - 280.0),
-        );
-        if inspector.is_open() {
-            sidebar.set_width(s.sidebar.width().min(window - inspector.width() - 280.0));
+        let files_min = if inspector.is_open() {
+            inspector.min_width()
+        } else {
+            0.0
+        };
+        let peek_sidebar = workspace.is_some()
+            && (terminal.is_some() || inspector.is_open())
+            && room - sidebar.width() - files_min < min_main;
+        if peek_sidebar {
+            sidebar = s.compact_sidebar.with_width(sidebar.width());
+        }
+        let available = room - sidebar.shown_width();
+        let inspector_in_main =
+            terminal.is_some() && inspector.is_open() && available - files_min < min_main;
+        if inspector_in_main {
+            inspector.set_open(false);
+        } else if inspector.is_open() {
+            inspector.set_width(inspector.width().min(available - min_main));
+            if sidebar.is_open() {
+                sidebar.set_width(sidebar.width().min(room - inspector.width() - min_main));
+            }
         }
         Self {
             sidebar,
             inspector,
-            peek_sidebar: false,
-            inspector_in_main: false,
-            terminal_space: None,
+            peek_sidebar,
+            inspector_in_main,
+            terminal_space: terminal.map(|_| available - inspector.shown_width()),
         }
     }
 

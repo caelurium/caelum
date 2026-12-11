@@ -300,7 +300,7 @@ fn repository(source: &Source, standalone: bool, existing: bool, k: &Kit) -> El 
                 .gap(2.0)
                 .child(
                     text(&source.repository)
-                        .font(k.ty.ui_medium)
+                        .font(crate::theme::row_title(k))
                         .color(k.c.text_base)
                         .truncate()
                         .help(&source.project),
@@ -412,21 +412,6 @@ fn machine_list(
         let detail = blocker
             .map(str::to_owned)
             .unwrap_or_else(|| machine.key.id.clone());
-        let state_badge = row()
-            .center_y()
-            .gap(5.0)
-            .px(7.0)
-            .py(2.0)
-            .radius(5.0)
-            .fill(k.c.layer_02)
-            .child(
-                rune::el()
-                    .size(6.0, 6.0)
-                    .radius(3.0)
-                    .fill(super::machine_dot_color(&machine.state, k))
-                    .a11y_hidden(),
-            )
-            .child(ui::caption(&machine.state, k));
         let owner = machine.clone();
         let expected = source.clone();
         let route = l.panels.route_id();
@@ -445,7 +430,6 @@ fn machine_list(
                         .min_h(32.0)
                         .center_y()
                         .gap(10.0)
-                        .child(icon(&ui::SERVER, 14.0).color(k.c.icon_muted))
                         .child(
                             col()
                                 .min_w(0.0)
@@ -453,7 +437,7 @@ fn machine_list(
                                 .gap(2.0)
                                 .child(
                                     text(&machine.name)
-                                        .font(k.ty.ui_medium)
+                                        .font(crate::theme::row_title(k))
                                         .color(k.c.text_base)
                                         .truncate(),
                                 )
@@ -467,7 +451,7 @@ fn machine_list(
                                         .wrap(),
                                 ),
                         )
-                        .child(state_badge)
+                        .child(super::machine_status(&machine.state, k))
                         .child(
                             text(action)
                                 .font(k.ty.small_medium)
