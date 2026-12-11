@@ -158,26 +158,32 @@ pub(crate) fn open_for_thread(
     Some(index)
 }
 
-/// The session's checkout and the visible Terminal's owner can differ: Home's
-/// destination, the remote screen's selection and a focused Boat split do not
-/// have to match `active_project`. A runner lane is pinned to its base checkout.
-/// Only the visible Terminal adds its owner, so hidden panes start no extra lane.
-fn ensure_projects(l: &Live) -> Vec<String> {
-    let mut projects = Vec::new();
-    if let Some(project) = crate::checkouts::navigation_path(l) {
-        projects.push(project.to_owned());
-    } else if l.panels.screen == Screen::Remote
-        && let Some(selected) = l.app.remote.saved.selected.as_deref()
-    {
-        projects.push(caelum_core::remote::native::project_key(selected));
+/// Home's destination, the remote screen's selection and a focused Boat split
+/// can own the session lane without `active_project` pointing at them.
+fn session_project(l: &Live) -> Option<String> {
+    crate::checkouts::navigation_path(l)
+        .map(str::to_owned)
+        .or_else(|| {
+            (l.panels.screen == Screen::Remote)
+                .then(|| {
+                    l.app
+                        .remote
+                        .saved
+                        .selected
+                        .as_deref()
+                        .map(caelum_core::remote::native::project_key)
+                })
+                .flatten()
+        })
+}
+
+/// The Terminal dock keeps its selected screen after Hide, so its owner may be
+/// added only while the actual inspector is open and the route/modal guards pass.
+fn terminal_project(l: &Live, inspector_open: bool) -> Option<String> {
+    if !inspector_open || !crate::panels::terminal_panel_visible(l) {
+        return None;
     }
-    if crate::panels::terminal_panel_visible(l)
-        && let Some(owner) = crate::panels::terminal_owner(l)
-        && !projects.contains(&owner)
-    {
-        projects.push(owner);
-    }
-    projects
+    crate::panels::terminal_owner(l)
 }
 
 /// Both the session lane and the Terminal's owner come through the same
@@ -205,13 +211,25 @@ fn ensure_target<'a>(
     Some((key, target))
 }
 
+fn ensure_lane(l: &mut Live, project: &str) {
+    if let Some((key, target)) = ensure_target(l, project)
+        && let Some(wake) = l.waker()
+    {
+        l.native.ensure(key, target, wake);
+    }
+}
+
+/// Workspace-level hook: the Terminal adds a lane only while its inspector is
+/// open. The session lane stays owned by `poll`.
+pub(crate) fn ensure_terminal(l: &mut Live, inspector_open: bool) {
+    if let Some(project) = terminal_project(l, inspector_open) {
+        ensure_lane(l, &project);
+    }
+}
+
 pub(crate) fn poll(l: &mut Live) -> bool {
-    for project in ensure_projects(l) {
-        if let Some((key, target)) = ensure_target(l, &project)
-            && let Some(wake) = l.waker()
-        {
-            l.native.ensure(key, target, wake);
-        }
+    if let Some(project) = session_project(l) {
+        ensure_lane(l, &project);
     }
     let mut changed = false;
     for (key, notice) in l.native.drain(&l.app) {
@@ -413,6 +431,8 @@ mod tests {
     #[test]
     fn runner_only_connection_keeps_its_session_lane_and_adds_the_base_terminal_lane() {
         let mut state = workspace("remote-runner");
+        state.inspector.set_open(true);
+        let open = state.inspector.is_open();
         let l = live_mut(&mut state);
         l.app.active_project = Some("boat://checkout/checkout-example/opencode".into());
         l.panels.screen = Screen::Files;
@@ -423,9 +443,10 @@ mod tests {
             Some("boat://checkout/checkout-example")
         );
         assert_eq!(
-            ensure_projects(l),
-            ["boat://checkout/checkout-example/opencode"]
+            session_project(l).as_deref(),
+            Some("boat://checkout/checkout-example/opencode")
         );
+        assert_eq!(terminal_project(l, open), None);
         assert_eq!(
             ensure_target(l, "boat://checkout/checkout-example/opencode").map(|(key, _)| key),
             Some("checkout-example/opencode")
@@ -433,11 +454,8 @@ mod tests {
 
         l.panels.inspector = Screen::Terminal;
         assert_eq!(
-            ensure_projects(l),
-            [
-                "boat://checkout/checkout-example/opencode",
-                "boat://checkout/checkout-example",
-            ]
+            terminal_project(l, open).as_deref(),
+            Some("boat://checkout/checkout-example")
         );
         assert_eq!(
             ensure_target(l, "boat://checkout/checkout-example").map(|(key, _)| key),
@@ -448,6 +466,8 @@ mod tests {
     #[test]
     fn selected_boat_checkout_ensures_its_terminal_lane_over_a_stale_local_project() {
         let mut state = workspace("remote-runner");
+        state.inspector.set_open(true);
+        let open = state.inspector.is_open();
         let l = live_mut(&mut state);
         l.app.active_project = Some("/projects/caelum".into());
         l.panels.screen = Screen::Remote;
@@ -457,13 +477,14 @@ mod tests {
             owner(l).as_deref(),
             Some("boat://checkout/checkout-example")
         );
-        assert_eq!(ensure_projects(l), ["/projects/caelum"]);
+        assert_eq!(session_project(l).as_deref(), Some("/projects/caelum"));
+        assert_eq!(terminal_project(l, open), None);
         assert!(ensure_target(l, "/projects/caelum").is_none());
 
         l.panels.inspector = Screen::Terminal;
         assert_eq!(
-            ensure_projects(l),
-            ["/projects/caelum", "boat://checkout/checkout-example"]
+            terminal_project(l, open).as_deref(),
+            Some("boat://checkout/checkout-example")
         );
         assert_eq!(
             ensure_target(l, "boat://checkout/checkout-example").map(|(key, _)| key),
@@ -474,6 +495,8 @@ mod tests {
     #[test]
     fn focused_boat_split_ensures_its_terminal_lane_over_a_stale_local_project() {
         let mut state = workspace("remote-runner");
+        state.inspector.set_open(true);
+        let open = state.inspector.is_open();
         let l = live_mut(&mut state);
         l.app.select(0);
         let primary = l.app.selected.unwrap();
@@ -492,17 +515,41 @@ mod tests {
             owner(l).as_deref(),
             Some("boat://checkout/checkout-example")
         );
-        assert_eq!(ensure_projects(l), ["/projects/caelum"]);
+        assert_eq!(session_project(l).as_deref(), Some("/projects/caelum"));
+        assert_eq!(terminal_project(l, open), None);
         assert!(ensure_target(l, "/projects/caelum").is_none());
 
         l.panels.inspector = Screen::Terminal;
         assert_eq!(
-            ensure_projects(l),
-            ["/projects/caelum", "boat://checkout/checkout-example"]
+            terminal_project(l, open).as_deref(),
+            Some("boat://checkout/checkout-example")
         );
         assert_eq!(
             ensure_target(l, "boat://checkout/checkout-example").map(|(key, _)| key),
             Some("checkout-example")
         );
+    }
+
+    #[test]
+    fn hiding_the_terminal_dock_keeps_its_selection_but_stops_ensuring_its_lane() {
+        let mut state = workspace("remote-runner");
+        state.inspector.set_open(true);
+        {
+            let open = state.inspector.is_open();
+            let l = live_mut(&mut state);
+            l.app.active_project = Some("boat://checkout/checkout-example".into());
+            l.panels.screen = Screen::Files;
+            l.panels.inspector = Screen::Terminal;
+            assert_eq!(
+                terminal_project(l, open).as_deref(),
+                Some("boat://checkout/checkout-example")
+            );
+        }
+
+        state.inspector.set_open(false);
+        let open = state.inspector.is_open();
+        let l = live_mut(&mut state);
+        assert_eq!(l.panels.inspector, Screen::Terminal);
+        assert_eq!(terminal_project(l, open), None);
     }
 }
