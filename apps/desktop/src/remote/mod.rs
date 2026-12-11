@@ -6,6 +6,7 @@ mod handoff;
 mod inspection;
 mod launcher;
 pub(crate) mod native;
+mod personal;
 mod picker;
 mod scene;
 mod setup;
@@ -30,6 +31,7 @@ pub(crate) use inspection::clear as close_inspection;
 pub(crate) use inspection::inspect_remote as inspect_machine;
 pub(crate) use inspection::machine;
 pub(crate) use launcher::group as launcher_group;
+pub(crate) use personal::open_machine as open_ssh_machine;
 pub(crate) use picker::{open, picker};
 pub(crate) use scene::scene;
 pub(crate) use sidebar::{finish_removals, removal, request_removal, section as sidebar};
@@ -52,6 +54,7 @@ pub(crate) struct State {
     key: TextEdit,
     form: picker::Form,
     pub(crate) setup: Setup,
+    personal: personal::State,
     folders: create::Folders,
     restored: bool,
     editors: std::collections::HashMap<String, conversation::Editors>,
@@ -137,6 +140,8 @@ pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
                         .then(|| create_button(k).key("settings-create-vm")),
                 ),
         )
+        .child(personal::settings(s, k))
+        .child(ui::divider(k))
         .child(connection(s, k));
     if let Some(list) = &live(s).app.remote.inventory {
         let mut machines = col().w_full().gap(0.0);
@@ -238,7 +243,8 @@ fn connection(s: &Workspace, k: &Kit) -> El {
                         l.app.list_machines();
                         l.schedule();
                     })
-                    .build(k),
+                    .build(k)
+                    .key("refresh-boat-machines"),
             )
             .children(connected.then(|| {
                 ui::Button::new("Disconnect")

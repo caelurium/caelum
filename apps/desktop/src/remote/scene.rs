@@ -8,6 +8,10 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
         super::native::scene(s, name == "native-offline");
         return;
     }
+    if name.starts_with("ssh-") {
+        super::personal::scene(s, name);
+        return;
+    }
     let l = live_mut(s);
     let source = Source {
         project: l.app.projects[0].path.clone(),

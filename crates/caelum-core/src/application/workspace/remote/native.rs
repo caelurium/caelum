@@ -3,7 +3,7 @@ mod requests;
 
 use super::{Pending, Workspace};
 use crate::{
-    application::{Command, Event, Provider, Reply, Scope},
+    application::{native_checkouts, Command, Event, Provider, Reply, Scope},
     remote::{
         native::{checkout_id, project_key, SessionIntent},
         Job, Operation, Outcome, Phase, VmLink,
@@ -62,9 +62,19 @@ impl Workspace {
         self.remote.saved.checkouts.get(checkout_id(project)?)
     }
 
+    /// Personal SSH checkouts bypass every Boat lifecycle and managed-chat API.
+    pub(in crate::application::workspace) fn personal_checkout(&self, id: &str) -> bool {
+        self.remote
+            .saved
+            .checkouts
+            .get(id)
+            .is_some_and(|c| native_checkouts::is_personal_checkout(id, c))
+    }
+
     pub fn can_open_vm_session(&self, id: &str) -> bool {
         self.remote.saved.checkouts.get(id).is_some_and(|c| {
-            matches!(&c.phase, Phase::Ready { machine, .. } if matches!(machine.state.as_str(),"idle"|"ready"|"running"))
+            let personal = native_checkouts::is_personal_checkout(id, c);
+            matches!(&c.phase, Phase::Ready { machine, .. } if personal || matches!(machine.state.as_str(),"idle"|"ready"|"running"))
                 && c.root.is_some()
                 && !matches!(self.remote.jobs.get(id),Some(Job::Deleting(_)))
         })
@@ -152,6 +162,17 @@ impl Workspace {
         i: usize,
         attempt: super::super::submission::Attempt,
     ) {
+        if self
+            .native_checkout(&self.sessions[i].scope.project)
+            .is_some_and(|c| c.ssh_machine_id().is_some())
+        {
+            self.fail_submission(
+                i,
+                attempt,
+                "Handing off to a personal SSH checkout is not supported.".into(),
+            );
+            return;
+        }
         let s = &self.sessions[i];
         let target = self
             .native_checkout(&s.scope.project)

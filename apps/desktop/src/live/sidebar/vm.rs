@@ -16,12 +16,26 @@ pub(super) fn view(s: &Workspace, k: &Kit, link: &VmLink, position: usize, count
         && app.remote.saved.selected.as_ref() == Some(&link.checkout);
     let available = app.can_open_vm_thread(link);
     let title = t.title();
-    let project = crate::checkouts::project_name(app, app.group_path(&c.source.project));
+    let personal = c.ssh_machine_id().is_some();
+    let project = if personal {
+        c.title()
+    } else {
+        crate::checkouts::project_name(app, app.group_path(&c.source.project))
+    };
     let provider = t.provider.name();
     let age = super::age(t.last_activity, l.feed.displayed_at()).0;
-    let destination = c
-        .branch()
-        .map_or_else(|| c.title().to_owned(), |b| format!("{} · {b}", c.title()));
+    let destination = if let Some(endpoint) = c
+        .ssh_machine_id()
+        .and_then(|machine| app.remote.saved.ssh_machines.get(machine))
+    {
+        match endpoint.port {
+            Some(port) => format!("SSH · {}:{port}", endpoint.destination),
+            None => format!("SSH · {}", endpoint.destination),
+        }
+    } else {
+        c.branch()
+            .map_or_else(|| c.title().to_owned(), |b| format!("{} · {b}", c.title()))
+    };
     let bottom = row()
         .w_full()
         .h(20.)
@@ -53,12 +67,18 @@ pub(super) fn view(s: &Workspace, k: &Kit, link: &VmLink, position: usize, count
             .then(|| icon(&ui::CLOCK, 10.).color(k.c.icon_muted).a11y_hidden()),
     }
     .build(k, bottom, selected, position, count)
-    .description(format!("{project}, VM {destination}, {provider}"))
+    .description(if personal {
+        format!("{project}, SSH, {provider}")
+    } else {
+        format!("{project}, VM {destination}, {provider}")
+    })
     .help(if available {
         format!(
-            "{title}\nVM {destination}\n{} · {provider}",
+            "{title}\n{destination}\n{} · {provider}",
             c.source.repository
         )
+    } else if personal {
+        format!("Finish the current machine operation to switch to {title}.")
     } else {
         format!("Finish the current VM operation to switch to {title}.")
     })

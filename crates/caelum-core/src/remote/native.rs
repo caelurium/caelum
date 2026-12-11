@@ -22,7 +22,7 @@ pub(crate) use ssh::Access;
 
 use super::{
     checkout::{repo_name, valid_root},
-    MachineId,
+    Host, MachineId,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -45,18 +45,36 @@ pub struct NativeTarget {
 
 impl NativeTarget {
     pub fn root(&self) -> Result<String, String> {
-        if self.machine.account.trim().is_empty()
-            || self.machine.id.is_empty()
-            || self.machine.id.len() > 256
-            || !self
-                .machine
-                .id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-        {
-            return Err("A native workspace needs an identified Boat machine.".into());
+        match self.machine.host {
+            Host::Boat => {
+                if self.machine.account.trim().is_empty()
+                    || self.machine.id.is_empty()
+                    || self.machine.id.len() > 256
+                    || !self
+                        .machine
+                        .id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+                {
+                    return Err("A native workspace needs an identified Boat machine.".into());
+                }
+                repo_name(&self.repository)?;
+            }
+            // A personal checkout is identified by its machine UUID and exact
+            // physical directory, which need not look like a GitHub slug.
+            Host::Ssh => {
+                if self.machine.id.is_empty()
+                    || self.machine.id.len() > 256
+                    || !self
+                        .machine
+                        .id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+                {
+                    return Err("A native workspace needs an identified SSH machine.".into());
+                }
+            }
         }
-        repo_name(&self.repository)?;
         if !valid_root(&self.checkout_root) {
             return Err("Refresh the VM checkout to verify its directory.".into());
         }

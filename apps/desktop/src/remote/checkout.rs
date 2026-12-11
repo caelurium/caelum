@@ -59,9 +59,12 @@ pub(crate) fn enter(s: &mut Workspace) {
         return;
     }
     if let Some(id) = live(s).app.remote.saved.selected.clone()
-        && live(s).app.remote.saved.checkouts[&id]
+        && (live(s).app.remote.saved.checkouts[&id]
             .thread
             .awaiting_native()
+            || live(s).app.remote.saved.checkouts[&id]
+                .ssh_machine_id()
+                .is_some())
     {
         session(s, &id, SessionIntent::Reopen);
         return;
@@ -71,6 +74,17 @@ pub(crate) fn enter(s: &mut Workspace) {
 
 pub(crate) fn open_session_row(s: &mut Workspace, link: &VmLink) {
     dismiss_wait(live_mut(s));
+    if live(s)
+        .app
+        .remote
+        .saved
+        .checkouts
+        .get(&link.checkout)
+        .is_some_and(|c| c.ssh_machine_id().is_some())
+    {
+        session(s, &link.checkout, SessionIntent::Reopen);
+        return;
+    }
     if live_mut(s).app.open_vm_thread(link) {
         if live(s).app.remote.saved.checkouts[&link.checkout]
             .thread
@@ -107,6 +121,9 @@ pub(crate) fn select(s: &mut Workspace, id: &str) {
 }
 
 fn native_lane(l: &Live, id: &str) -> String {
+    if let Some(lane) = super::native::personal_lane(&l.app, id) {
+        return lane;
+    }
     if l.app
         .remote
         .saved
@@ -121,6 +138,22 @@ fn native_lane(l: &Live, id: &str) -> String {
 }
 
 pub(super) fn session(s: &mut Workspace, id: &str, intent: SessionIntent) {
+    if live(s)
+        .app
+        .remote
+        .saved
+        .checkouts
+        .get(id)
+        .is_some_and(|c| c.ssh_machine_id().is_some())
+    {
+        let provider = super::native::personal_provider(&live(s).app, id);
+        if super::native::open_ssh_checkout(s, id, provider, intent) {
+            return;
+        }
+        live_mut(s).app.remote.saved.selected = Some(id.to_owned());
+        show(s, true);
+        return;
+    }
     let lane = native_lane(live(s), id);
     if super::native::open(live_mut(s), &lane, intent) {
         return;
@@ -134,7 +167,14 @@ pub(super) fn session(s: &mut Workspace, id: &str, intent: SessionIntent) {
 
 pub(super) fn launch_pi(s: &mut Workspace, id: &str) {
     let l = live_mut(s);
-    if !l.app.can_start_vm_session(id) {
+    if l.app
+        .remote
+        .saved
+        .checkouts
+        .get(id)
+        .is_some_and(|c| c.ssh_machine_id().is_some())
+        || !l.app.can_start_vm_session(id)
+    {
         return;
     }
     let current = if l.panels.screen == Screen::Remote {
@@ -181,16 +221,22 @@ pub(crate) fn sync(l: &mut Live, tx: &mut Tx) -> bool {
             && l.app.selected.is_none()
             && let Some(id) = l.app.remote.saved.selected.clone()
         {
-            l.app.select_remote(&id);
+            if l.app.remote.saved.checkouts[&id].ssh_machine_id().is_some() {
+                l.app.leave_conversation();
+                l.app.active_project = None;
+            } else {
+                l.app.select_remote(&id);
+            }
             l.panels.screen = Screen::Remote;
             let checkout = &l.app.remote.saved.checkouts[&id];
             let thread = &checkout.thread;
-            if (thread.is_blank()
-                && matches!(
-                    thread.provider,
-                    caelum_core::remote::VmProvider::Codex
-                        | caelum_core::remote::VmProvider::OpenCode
-                ))
+            if checkout.ssh_machine_id().is_some()
+                || (thread.is_blank()
+                    && matches!(
+                        thread.provider,
+                        caelum_core::remote::VmProvider::Codex
+                            | caelum_core::remote::VmProvider::OpenCode
+                    ))
                 || thread.awaiting_native()
             {
                 l.remote.open_when_ready = Some((id, Open::Native(SessionIntent::Reopen)));

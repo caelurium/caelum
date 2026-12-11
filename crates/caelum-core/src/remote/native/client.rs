@@ -1,5 +1,8 @@
 use super::{commands, ssh, NativeTarget};
-use crate::application::{Command, Event, ProviderRuntime, Runtime};
+use crate::{
+    application::{Command, Event, ProviderRuntime, Runtime},
+    remote::{Host, SshMachine},
+};
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::{mpsc, watch, Notify};
 
@@ -101,9 +104,31 @@ impl Client {
         parent_store: PathBuf,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
+        if target.machine.host != Host::Boat {
+            return Err("Use the personal SSH connection for this machine.".into());
+        }
         let root = target.root()?;
         Self::with_tunnel(root, runner, wake, async move || {
             ssh::open(&target, &parent_store).await
+        })
+    }
+
+    /// Attach to a personal machine through the user's own OpenSSH config,
+    /// agent and known_hosts. Boat credentials and runner setup are never used.
+    pub fn start_ssh(
+        target: NativeTarget,
+        runner: bool,
+        parent_store: PathBuf,
+        machine: SshMachine,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, String> {
+        if target.machine.host != Host::Ssh {
+            return Err("Use Boat to connect to this machine.".into());
+        }
+        let root = target.root()?;
+        machine.validate()?;
+        Self::with_tunnel(root, runner, wake, async move || {
+            ssh::personal(&target, &machine, &parent_store).await
         })
     }
 

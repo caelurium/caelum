@@ -91,6 +91,10 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
     );
     let results = Results::new(l, &state.query.text);
     let active = results.choices.get(state.active);
+    let active_ssh = active.and_then(|choice| match choice {
+        Choice::Ssh(id) => Some(*id),
+        _ => None,
+    });
     let mut projects = col().w_full().gap(12.0);
     let selected = crate::checkouts::navigation_path(l);
     if results.general {
@@ -106,7 +110,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
             .on_press(|s: &mut Workspace| crate::home::select_destination(live_mut(s), None)),
         );
     }
-    if results.groups.is_empty() && !results.general {
+    if results.groups.is_empty() && !results.general && results.ssh.is_empty() {
         projects = projects.child(ui::empty(
             "No matching destinations",
             "Try another name or open a folder.",
@@ -242,6 +246,14 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
         }
         projects = projects.child(group);
     }
+    if let Some(machines) = crate::remote::launcher_group(
+        k,
+        "",
+        results.ssh.iter().map(|id| (*id).to_owned()).collect(),
+        active_ssh,
+    ) {
+        projects = projects.child(machines);
+    }
     body.child(
         col()
             .w_full()
@@ -297,6 +309,7 @@ enum Choice<'a> {
     General,
     Local(&'a str),
     Vm(&'a str),
+    Ssh(&'a str),
 }
 
 struct Group<'a> {
@@ -308,6 +321,7 @@ struct Group<'a> {
 struct Results<'a> {
     general: bool,
     groups: Vec<Group<'a>>,
+    ssh: Vec<&'a str>,
     choices: Vec<Choice<'a>>,
 }
 
@@ -357,6 +371,9 @@ impl<'a> Results<'a> {
             );
             let mut vms = Vec::new();
             for (id, checkout) in &l.app.remote.saved.checkouts {
+                if checkout.ssh_machine_id().is_some() {
+                    continue;
+                }
                 if let caelum_core::remote::Phase::Ready { machine, branch } = &checkout.phase
                     && l.app.group_path(&checkout.source.project) == project.path
                     && (parent
@@ -382,10 +399,42 @@ impl<'a> Results<'a> {
                 });
             }
         }
+        let mut ssh = Vec::new();
+        for (id, machine) in &l.app.remote.saved.ssh_machines {
+            let destination = match machine.port {
+                Some(port) => format!("{}:{port}", machine.destination),
+                None => machine.destination.clone(),
+            };
+            let mut terms = format!("{} {destination} ssh", machine.name);
+            for checkout in l
+                .app
+                .remote
+                .saved
+                .checkouts
+                .values()
+                .filter(|checkout| checkout.ssh_machine_id() == Some(id.as_str()))
+            {
+                terms.push_str(&format!(
+                    " {} {} {}",
+                    if checkout.opencode_runner {
+                        "OpenCode"
+                    } else {
+                        "Codex"
+                    },
+                    checkout.source.repository,
+                    checkout.branch().unwrap_or("")
+                ));
+            }
+            if matches(terms) {
+                choices.push(Choice::Ssh(id));
+                ssh.push(id.as_str());
+            }
+        }
         Self {
             general,
             choices,
             groups,
+            ssh,
         }
     }
 }
@@ -427,6 +476,10 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
                         let id = (*id).to_owned();
                         crate::remote::new_session(s, &id);
                     }
+                    Choice::Ssh(id) => {
+                        let id = (*id).to_owned();
+                        crate::remote::open_ssh_machine(s, &id);
+                    }
                 }
             }
             return true;
@@ -437,6 +490,7 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Choice::General => "launch-general".to_owned(),
         Choice::Local(path) => crate::code_view::source_key(path, "launch"),
         Choice::Vm(id) => format!("launch-vm-row-{id}"),
+        Choice::Ssh(id) => format!("launch-ssh-{id}"),
     };
     live_mut(s).panels.palette_mut().unwrap().active = next;
     tx.focus("launch-search", false);

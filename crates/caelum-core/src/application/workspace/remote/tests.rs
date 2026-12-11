@@ -1,5 +1,6 @@
 mod handoff;
 mod native;
+mod personal;
 mod templates;
 
 use crate::{

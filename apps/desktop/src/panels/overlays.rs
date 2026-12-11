@@ -288,7 +288,23 @@ pub(super) fn body<'a>(
 ) -> Option<(&'a str, El)> {
     let screen = payload.screen();
     Some(match screen {
-        Screen::VmStats => ("Machine stats", crate::remote::machine(s, k)),
+        Screen::VmStats => {
+            let ssh = matches!(
+                live(s).panels.vm_stats(),
+                Some(crate::remote::Inspection::Remote { checkout, .. })
+                    if live(s)
+                        .app
+                        .remote
+                        .saved
+                        .checkouts
+                        .get(checkout)
+                        .is_some_and(|c| c.ssh_machine_id().is_some())
+            );
+            (
+                if ssh { "SSH machine" } else { "Machine stats" },
+                crate::remote::machine(s, k),
+            )
+        }
         Screen::Settings => ("Settings", crate::settings::view(s, k, menus)),
         Screen::VmSetup => (
             live(s).remote.setup.title(),

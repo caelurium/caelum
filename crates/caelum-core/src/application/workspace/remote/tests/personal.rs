@@ -1,0 +1,359 @@
+use super::*;
+use crate::application::{FeedSession, HandoffSource, Provider, Scope, SessionScope, Task};
+use std::time::Instant;
+
+fn disk_round_trip(app: &Workspace, path: &std::path::Path) -> Workspace {
+    let store = crate::application::Store(path.to_path_buf());
+    store.save(&app.snapshot()).unwrap();
+    let loaded = store.load().unwrap().expect("saved workspace");
+    let mut restored = Workspace::default();
+    restored.enable_store(path.to_path_buf());
+    let (load, _) = restored.commands().pop().unwrap();
+    restored.apply(Event::Completed(
+        load,
+        Ok(Reply::Snapshot(Some(Box::new(loaded)))),
+    ));
+    restored.projects.clear();
+    restored.remote.connection = Connection::SignedOut;
+    restored
+}
+
+fn personal(app: &mut Workspace, root: &str) -> (String, String, String) {
+    let machine = app
+        .save_ssh_machine(None, "Workstation", "devbox", None)
+        .unwrap();
+    let id = app
+        .register_ssh_checkout(&machine, root, Provider::Codex)
+        .unwrap();
+    let project = crate::remote::native::project_key(&id);
+    (machine, id, project)
+}
+
+#[test]
+fn personal_sessions_remain_visible_and_restore_without_local_projects() {
+    let mut app = Workspace::default();
+    let (machine, id, project) = personal(&mut app, "/srv/project");
+    let index = app.new_session(Scope {
+        project: project.clone(),
+        provider: Provider::Codex,
+    });
+    app.sessions[index].draft = "unsent personal draft".into();
+    app.remote.saved.selected = Some(id.clone());
+
+    if let crate::remote::Phase::Ready { machine, .. } =
+        &mut app.remote.saved.checkouts.get_mut(&id).unwrap().phase
+    {
+        machine.state = "stopped".into();
+    }
+    assert!(
+        app.can_open_vm_session(&id),
+        "a saved personal checkout reopens without waiting for a power lifecycle"
+    );
+
+    assert!(app.projects.is_empty());
+    assert!(app.project_is_open(&project));
+    assert_eq!(
+        app.session_worktree(&app.sessions[index]),
+        Some("project"),
+        "personal identities use the checkout folder, not the machine name twice"
+    );
+    assert_eq!(
+        app.available_providers(Some(&project)),
+        [Provider::Codex],
+        "personal checkouts use the native Codex lane"
+    );
+    let runner = format!("{project}/opencode");
+    assert_eq!(
+        app.available_providers(Some(&runner)),
+        [Provider::OpenCode],
+        "personal checkouts use the native /opencode lane"
+    );
+    assert_eq!(app.session_feed(None, "", false), [index]);
+    assert_eq!(
+        app.dashboard_sessions("", false),
+        [FeedSession::Local(index)]
+    );
+    app.remote
+        .saved
+        .checkouts
+        .get_mut(&id)
+        .unwrap()
+        .thread
+        .draft = "not a managed chat".into();
+    assert_eq!(
+        app.dashboard_sessions("", false),
+        [FeedSession::Local(index)],
+        "personal checkouts never surface a managed Boat/Pi chat row"
+    );
+
+    app.projects.push(caelum_protocol::ProjectInfo {
+        name: "Local".into(),
+        path: "/local".into(),
+    });
+    app.active_project = Some("/local".into());
+    app.close_project("/local");
+    assert!(app.projects.is_empty());
+    assert_eq!(app.session_feed(None, "", false), [index]);
+
+    app.preferences.session_scope = SessionScope::CurrentProject;
+    app.remote.saved.selected = None;
+    assert_eq!(
+        app.session_feed(None, "", false),
+        [index],
+        "a personal checkout needs no local current project"
+    );
+
+    app.remote.saved.selected = Some(id);
+    let snapshot = Box::new(app.snapshot());
+    let mut restored = Workspace::default();
+    restored.enable_store("/unused-in-reducer-test".into());
+    let (load, _) = restored.commands().pop().unwrap();
+    restored.apply(Event::Completed(load, Ok(Reply::Snapshot(Some(snapshot)))));
+    assert_eq!(restored.sessions.len(), 1);
+    assert_eq!(restored.sessions[0].draft, "unsent personal draft");
+    assert_eq!(
+        restored.remote.saved.ssh_machines[&machine].destination,
+        "devbox"
+    );
+    assert!(restored.project_is_open(&project));
+    assert_eq!(restored.session_feed(None, "", false), [0]);
+    assert!(restored.remote.saved.ssh_machines.contains_key(&machine));
+    assert!(restored
+        .commands()
+        .iter()
+        .all(|(_, command)| !matches!(command, Command::Remote(_))));
+}
+
+#[test]
+fn selecting_and_using_a_personal_checkout_never_issues_boat_operations() {
+    let mut app = Workspace::default();
+    let (_, id, project) = personal(&mut app, "/srv/project");
+
+    app.select_remote(&id);
+    app.check_vm_destination(&id, project.clone());
+    assert!(!app.remote.branch_checks.contains_key(&id));
+    app.refresh_remote(&id);
+    app.power_remote(&id, true);
+    app.set_vm_lifetime(&id, crate::remote::Lifetime::Hour);
+    assert!(!app.can_set_vm_lifetime(&id));
+    assert!(app.monitor_remote(Some(&id), Instant::now()).is_none());
+    assert!(!app.send_remote(&id, "hello"));
+    app.follow_remote(&id);
+    app.interrupt_remote(&id);
+    app.review_remote(&id);
+    assert!(!app.new_vm_session(&id, crate::remote::VmProvider::Pi));
+    assert!(!app.can_switch_vm_thread(&id));
+    assert!(!app.can_start_vm_session(&id));
+    assert!(
+        app.run_checkout_command(project.clone(), "touch /tmp/personal".into())
+            .is_none(),
+        "native checkout commands never run on the laptop"
+    );
+    assert!(!app.stop_checkout_command(&project));
+
+    app.home.draft.project = Some(project.clone());
+    assert_eq!(
+        app.handoff_blocker(HandoffSource::HomeDraft),
+        Some("Choose an open local session.")
+    );
+    assert!(!app.begin_vm_handoff(HandoffSource::HomeDraft));
+
+    app.show_templates(Some(crate::templates::Target::Checkout(project)));
+    let commands = app.commands();
+    assert!(
+        commands
+            .iter()
+            .all(|(_, command)| !matches!(command, Command::Remote(_))),
+        "{commands:?}"
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|(_, command)| matches!(command, Command::Task(Task::Templates { .. }))),
+        "{commands:?}"
+    );
+    app.show_templates(Some(crate::templates::Target::Boat(id.clone())));
+    assert!(
+        app.commands().is_empty(),
+        "Boat template reads are unavailable for personal checkouts"
+    );
+}
+
+#[test]
+fn personal_turn_and_reconnect_do_not_fall_back_to_boat() {
+    let mut app = Workspace::default();
+    let (machine, id, project) = personal(&mut app, "/srv/project");
+    let index = app.new_session(Scope {
+        project: project.clone(),
+        provider: Provider::Codex,
+    });
+    app.sessions[index].draft = "keep me".into();
+
+    assert!(app.send(index, "hello".into()));
+    let commands = app.commands();
+    assert!(
+        commands
+            .iter()
+            .all(|(_, command)| !matches!(command, Command::Remote(_))),
+        "{commands:?}"
+    );
+
+    let events = app.native_connection_lost(&project);
+    for event in events {
+        app.apply(event);
+    }
+    app.sessions[index].draft = "keep me".into();
+    assert!(app.sessions[index].disconnected || app.sessions[index].draft == "keep me");
+    assert_eq!(
+        app.remote.saved.checkouts[&id].ssh_machine_id(),
+        Some(machine.as_str())
+    );
+    assert!(app.commands().is_empty());
+}
+
+#[test]
+fn boat_account_changes_preserve_personal_checkouts_and_drafts() {
+    let mut app = Workspace::default();
+    let (machine, id, project) = personal(&mut app, "/srv/project");
+    let index = app.new_session(Scope {
+        project,
+        provider: Provider::Codex,
+    });
+    app.sessions[index].draft = "survives account change".into();
+
+    app.connect_boat("boat-key".into());
+    let (request, command) = app.commands().pop().unwrap();
+    assert!(matches!(
+        command,
+        Command::Remote(crate::remote::Operation::Connect(_))
+    ));
+    app.apply(Event::Completed(
+        request,
+        Ok(Reply::Remote(crate::remote::Outcome::Inventory(
+            crate::remote::Inventory {
+                account: "another-account".into(),
+                machines: Vec::new(),
+            },
+        ))),
+    ));
+    assert!(app.remote.saved.checkouts.contains_key(&id));
+    assert!(app.remote.saved.ssh_machines.contains_key(&machine));
+    assert_eq!(app.sessions[index].draft, "survives account change");
+    assert_eq!(app.session_feed(None, "", false), [index]);
+    assert!(app.commands().is_empty());
+}
+
+#[test]
+fn same_root_on_two_hosts_restores_as_two_identities() {
+    let mut app = Workspace::default();
+    let first_machine = app.save_ssh_machine(None, "First", "first", None).unwrap();
+    let second_machine = app
+        .save_ssh_machine(None, "Second", "second", None)
+        .unwrap();
+    let first = app
+        .register_ssh_checkout(&first_machine, "/srv/project", Provider::Codex)
+        .unwrap();
+    let second = app
+        .register_ssh_checkout(&second_machine, "/srv/project", Provider::Codex)
+        .unwrap();
+    assert_ne!(first, second);
+    let first_project = crate::remote::native::project_key(&first);
+    let second_project = crate::remote::native::project_key(&second);
+    assert_ne!(first_project, second_project);
+    assert_eq!(
+        app.native_checkout(&first_project)
+            .map(|c| c.ssh_machine_id()),
+        Some(Some(first_machine.as_str()))
+    );
+    assert_eq!(
+        app.native_checkout(&second_project)
+            .map(|c| c.ssh_machine_id()),
+        Some(Some(second_machine.as_str()))
+    );
+
+    let snapshot = Box::new(app.snapshot());
+    let mut restored = Workspace::default();
+    restored.enable_store("/unused-in-reducer-test".into());
+    let (load, _) = restored.commands().pop().unwrap();
+    restored.apply(Event::Completed(load, Ok(Reply::Snapshot(Some(snapshot)))));
+    assert!(restored.remote.saved.checkouts.contains_key(&first));
+    assert!(restored.remote.saved.checkouts.contains_key(&second));
+    assert_eq!(restored.remote.saved.checkouts.len(), 2);
+}
+
+#[test]
+fn personal_provider_and_drafts_survive_disk_round_trip_with_two_providers() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.json");
+    let mut app = Workspace::default();
+    let machine = app
+        .save_ssh_machine(None, "build-box", "dev@example.test", Some(2222))
+        .unwrap();
+    let id = app
+        .register_ssh_checkout(&machine, "/srv/caelum", Provider::Codex)
+        .unwrap();
+    app.register_ssh_checkout(&machine, "/srv/caelum", Provider::OpenCode)
+        .unwrap();
+    let codex_project = crate::remote::native::project_key(&id);
+    let opencode_project = crate::remote::native::project_key(&format!("{id}/opencode"));
+    let codex = app.new_session(Scope {
+        project: codex_project,
+        provider: Provider::Codex,
+    });
+    app.sessions[codex].draft = "codex draft".into();
+    let opencode = app.new_session(Scope {
+        project: opencode_project,
+        provider: Provider::OpenCode,
+    });
+    app.sessions[opencode].draft = "opencode draft".into();
+    app.select(codex);
+    assert_eq!(app.personal_provider(&id), Some(VmProvider::Codex));
+    assert!(
+        app.remote.saved.checkouts[&id].opencode_runner,
+        "Codex selection must not disable the eligible OpenCode lane"
+    );
+
+    let mut restored = disk_round_trip(&app, &path);
+    assert!(restored.projects.is_empty());
+    assert!(matches!(restored.remote.connection, Connection::SignedOut));
+    assert_eq!(
+        restored.remote.saved.ssh_providers.get(&id),
+        Some(&VmProvider::Codex)
+    );
+    assert_eq!(restored.personal_provider(&id), Some(VmProvider::Codex));
+    let codex = restored.personal_session(&id, VmProvider::Codex).unwrap();
+    assert_eq!(restored.sessions[codex].draft, "codex draft");
+    assert!(restored.sessions.iter().any(|session| {
+        session.scope.provider == Provider::OpenCode && session.draft == "opencode draft"
+    }));
+    assert!(restored
+        .commands()
+        .iter()
+        .all(|(_, command)| !matches!(command, Command::Remote(_))));
+
+    let opencode = restored
+        .sessions
+        .iter()
+        .position(|session| session.scope.provider == Provider::OpenCode)
+        .unwrap();
+    restored.select(opencode);
+    assert_eq!(restored.personal_provider(&id), Some(VmProvider::OpenCode));
+
+    let mut reloaded = disk_round_trip(&restored, &path);
+    assert_eq!(
+        reloaded.remote.saved.ssh_providers.get(&id),
+        Some(&VmProvider::OpenCode)
+    );
+    assert_eq!(reloaded.personal_provider(&id), Some(VmProvider::OpenCode));
+    let opencode = reloaded
+        .personal_session(&id, VmProvider::OpenCode)
+        .unwrap();
+    assert_eq!(reloaded.sessions[opencode].draft, "opencode draft");
+    assert!(reloaded.sessions.iter().any(|session| {
+        session.scope.provider == Provider::Codex && session.draft == "codex draft"
+    }));
+    assert!(reloaded
+        .commands()
+        .iter()
+        .all(|(_, command)| !matches!(command, Command::Remote(_))));
+}

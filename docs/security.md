@@ -30,6 +30,31 @@ The Codex adapter starts `codex app-server --listen stdio://` with an explicit a
 
 The OpenCode adapter first discovers the registered background service, accepts only a loopback endpoint, and verifies readiness, PID, and version through `/api/info`. Its optional registered password is used for Basic authentication. This externally owned service is never registered for termination by Caelum. The fallback starts `opencode serve --hostname 127.0.0.1 --port <available-port>` with the validated project as its working directory. OpenCode generates a random password by default; Caelum captures it from startup output and keeps it in memory for local Basic authentication. If `OPENCODE_SERVER_PASSWORD` is configured, Caelum reuses it instead. Provider credentials remain under OpenCode's control.
 
+## Personal SSH machines
+
+**Settings → Remote machines → Add SSH machine…** stores only a display name,
+an OpenSSH destination, an optional port and the checkout paths chosen for that
+machine. It does not store a key, password or provider credential. The address
+may be an SSH config alias or `[user@]host`; Caelum does not resolve or contact
+it until the user opens a checkout.
+
+- Caelum runs the system `ssh` with the user's own configuration, identity
+  files, agent and `known_hosts`. It uses strict host-key checking and does not
+  add unknown hosts or accept changed host keys automatically. Authentication
+  failures and host-key problems are reported with a manual diagnostic command.
+- Checkout paths must be absolute and normalized. The connection verifies over
+  SSH that the selected directory is the Git top-level directory before any
+  provider work starts. Remote file and Git operations stay under that checkout.
+- Codex or OpenCode must already be installed and configured on the host.
+  Provider credentials, extensions and process output remain on the machine;
+  Caelum does not copy local provider credentials or install host packages.
+- Ordinary LAN and SSH reachability is used. A Tailscale address requires only
+  that the user's existing SSH configuration and key work; Caelum has no
+  Tailscale account or API integration.
+- **Forget…** removes the saved endpoint, its checkout paths, and the local
+  drafts and session links for those checkouts. It does not contact the machine
+  or alter remote files, Git history or provider sessions.
+
 ## Desktop launch and storage
 
 `caelum://open?path=…` accepts a single absolute project path, then uses the same

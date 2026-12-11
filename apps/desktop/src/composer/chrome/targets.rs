@@ -83,13 +83,15 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
                 ));
             }
             let id = id.to_owned();
+            let detail = if vm.ssh_machine_id().is_some() {
+                "SSH · connection"
+            } else {
+                "Remote VM · machine stats"
+            };
             items.push(
-                Item::new(
-                    "target-machine-stats",
-                    vm.title(),
-                    "Remote VM · machine stats",
-                    move |s, _| crate::remote::inspect_machine(live_mut(s), &id),
-                )
+                Item::new("target-machine-stats", vm.title(), detail, move |s, _| {
+                    crate::remote::inspect_machine(live_mut(s), &id)
+                })
                 .current(true),
             );
         }

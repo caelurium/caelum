@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise Codex, SFTP and Git over OpenSSH with an isolated VM home."""
+"""Exercise Codex, OpenCode, SFTP and Git over OpenSSH with an isolated home."""
 import argparse
 import asyncio
 import json
@@ -9,6 +9,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 from contextlib import asynccontextmanager, nullcontext
 
@@ -22,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 async def run(home, real_codex, api, calls, approval):
     project = home / "Boat's checkout"
     project.mkdir()
+    remote_only = home / "Remote only"
+    remote_only.mkdir()
     binary = home / ".local/bin"
     binary.mkdir(parents=True)
     remote = {"HOME": str(home), "PATH": f"{binary}:/usr/bin:/bin", "LANG": "C",
@@ -55,9 +58,10 @@ env_key = "CAELUM_TEST_KEY"
             f"python3 '{fake_server}'\n"
         )
         (binary / "codex").chmod(0o700)
+        remote["CAELUM_CODEX_FIXTURE_LOG"] = str(home / "codex-events.log")
 
-    def git(*args):
-        subprocess.run(["git", *args], cwd=project, env=remote, check=True, stdout=subprocess.DEVNULL)
+    def git(*args, cwd=project):
+        subprocess.run(["git", *args], cwd=cwd, env=remote, check=True, stdout=subprocess.DEVNULL)
 
     git("init", "-b", "feat/native")
     git("remote", "add", "origin", "https://github.com/example/project.git")
@@ -65,6 +69,13 @@ env_key = "CAELUM_TEST_KEY"
     git("add", "note.txt")
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.org", "commit", "-m", "fixture")
     (project / "note.txt").write_text("VM edit\n")
+
+    # A personal checkout needs no origin, GitHub slug or published ref.
+    git("init", "-b", "main", cwd=remote_only)
+    (remote_only / "note.txt").write_text("remote only\n")
+    git("add", "note.txt", cwd=remote_only)
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.org",
+        "commit", "-m", "remote only", cwd=remote_only)
     (project / "outside").symlink_to(home)
     commands = project / ".caelum/commands"
     commands.mkdir(parents=True)
@@ -78,6 +89,7 @@ env_key = "CAELUM_TEST_KEY"
     login.write_private_key(home / "client")
     (home / "client").chmod(0o600)
     login.write_public_key(home / "client.pub")
+    host = asyncssh.generate_private_key("ssh-ed25519")
     phases = (
         ["native_new_session_over_openssh", "native_resume_after_vm_stop"]
         if real_codex
@@ -85,29 +97,133 @@ env_key = "CAELUM_TEST_KEY"
     )
     if approval:
         phases = ["native_pending_approval_over_openssh"]
-    for phase in phases:
-        await exercise(home, project, remote, phase)
-        if real_codex:
-            assert calls == ["turn"], f"expected one explicit turn and no replay, got {calls}"
-        if approval:
-            assert not (project / "approval-fixture").exists()
+    phases.append("native_ssh_")
+    phases.append("native_personal_opencode_over_openssh")
+    if not real_codex:
+        phases.append("native_personal_provider_turn")
+    service = start_opencode(home, remote)
+    try:
+        for phase in phases:
+            await exercise(home, project, remote_only, remote, host, phase)
+            if real_codex:
+                assert calls == ["turn"], f"expected one explicit turn and no replay, got {calls}"
+            if approval:
+                assert not (project / "approval-fixture").exists()
+    finally:
+        service.terminate()
+        try:
+            service.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            service.kill()
+            service.wait()
 
 
-async def exercise(home, project, remote, phase):
-    async with ssh_endpoint(home, remote):
+def test_environment(home, project, remote_only):
+    endpoint = json.loads((home / "endpoint.json").read_text())["sshEndpoint"]
+    env = {
+        **os.environ,
+        "HOME": str(home),
+        "CAELUM_NATIVE_SSH_FIXTURE": str(home),
+        "CAELUM_NATIVE_SSH_ROOT": str(project),
+        "CAELUM_NATIVE_SSH_REMOTE_ROOT": str(remote_only),
+        "CAELUM_NATIVE_SSH_PORT": endpoint.rsplit(":", 1)[1],
+        "CAELUM_NATIVE_SSH_CONFIG": str(home / ".ssh/config"),
+        "CAELUM_NATIVE_SSH_MASTER_PID_FILE": str(home / "ssh-master.pid"),
+    }
+    inherited = os.environ.get("HOME")
+    for name, default in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")):
+        if name not in env and inherited:
+            env[name] = str(Path(inherited) / default)
+    env.pop("SSH_AUTH_SOCK", None)
+    env.pop("XDG_STATE_HOME", None)
+    return env
+
+
+def start_opencode(home, remote):
+    fixture = ROOT / "scripts/dev/fixtures/fake_native_opencode.py"
+    sentinel = home / "local-credential-read"
+    service = subprocess.Popen(
+        [sys.executable, str(fixture)],
+        env={**remote, "CAELUM_OPENCODE_SENTINEL": str(sentinel)},
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    url = service.stdout.readline().strip()
+    if not url.startswith("http://127.0.0.1:"):
+        service.kill()
+        raise RuntimeError(f"OpenCode fixture did not start: {url!r}")
+    local = home / ".local/state/opencode"
+    local.mkdir(parents=True, mode=0o700)
+    registration = local / "service.json"
+    registration.write_text(json.dumps({
+        "url": url,
+        "password": "fixture-secret",
+    }))
+    os.chmod(registration, 0o600)
+    return service
+
+
+async def exercise(home, project, remote_only, remote, host, phase):
+    async with ssh_endpoint(home, remote, host):
         test = await asyncio.create_subprocess_exec(
             "cargo", "test", "--locked", "-p", "caelum-core", phase, "--", "--ignored",
-            cwd=ROOT, env={**os.environ, "CAELUM_NATIVE_SSH_FIXTURE": str(home),
-                           "CAELUM_NATIVE_SSH_ROOT": str(project)},
+            cwd=ROOT, env=test_environment(home, project, remote_only),
         )
         if await test.wait():
             raise RuntimeError("native workspace smoke failed")
 
 
-@asynccontextmanager
-async def ssh_endpoint(home, remote):
-    host = asyncssh.generate_private_key("ssh-ed25519")
+def configure_personal(home, port, host):
+    """Give the test process an isolated OpenSSH config and known_hosts."""
+    directory = home / ".ssh"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    os.chmod(directory, 0o700)
+    fingerprint = host.export_public_key().decode().strip()
+    trusted = directory / "known_hosts"
+    trusted.write_text(f"[127.0.0.1]:{port} {fingerprint}\n")
+    os.chmod(trusted, 0o600)
+    untrusted = directory / "untrusted_known_hosts"
+    untrusted.write_text("")
+    os.chmod(untrusted, 0o600)
+    other = asyncssh.generate_private_key("ssh-ed25519")
+    changed = directory / "changed_known_hosts"
+    changed.write_text(
+        f"[127.0.0.1]:{port} {other.export_public_key().decode().strip()}\n")
+    os.chmod(changed, 0o600)
+    settings = f'''  IdentityFile "{home}/client"
+  IdentitiesOnly yes
+  GlobalKnownHostsFile /dev/null
+  StrictHostKeyChecking yes
+'''
+    config = directory / "config"
+    config.write_text(
+        f'''Host caelum-fixture
+  HostName 127.0.0.1
+  Port {port}
+  User user
+  UserKnownHostsFile "{trusted}"
+{settings}
+Host 127.0.0.1
+  User user
+  UserKnownHostsFile "{trusted}"
+{settings}
+Host caelum-untrusted
+  HostName 127.0.0.1
+  Port {port}
+  User user
+  UserKnownHostsFile "{untrusted}"
+{settings}
+Host caelum-changed
+  HostName 127.0.0.1
+  Port {port}
+  User user
+  UserKnownHostsFile "{changed}"
+{settings}''')
+    os.chmod(config, 0o600)
 
+
+@asynccontextmanager
+async def ssh_endpoint(home, remote, host):
     groups = set()
     async def attach(channel):
         child = await asyncio.create_subprocess_exec(
@@ -151,6 +267,7 @@ async def ssh_endpoint(home, remote):
         "ok": True, "type": "sshkey", "sshEndpoint": f"127.0.0.1:{port}",
         "sshUser": "user", "hostKey": host.export_public_key().decode().strip(),
     }))
+    configure_personal(home, port, host)
     try:
         yield
     finally:

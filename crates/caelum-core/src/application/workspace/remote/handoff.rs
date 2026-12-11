@@ -73,6 +73,16 @@ impl VmHandoff {
 impl Workspace {
     pub fn handoff_blocker(&self, source: HandoffSource) -> Option<&'static str> {
         let Some(index) = source.session() else {
+            let personal = self
+                .home
+                .draft
+                .project
+                .as_deref()
+                .and_then(|project| self.native_checkout(project))
+                .is_some_and(|checkout| checkout.ssh_machine_id().is_some());
+            if personal {
+                return Some("Choose an open local session.");
+            }
             return (self.home.draft.project.is_none()
                 || self.home.opening()
                 || !self.home_project_available())

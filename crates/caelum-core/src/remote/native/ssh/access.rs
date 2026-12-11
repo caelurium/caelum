@@ -60,6 +60,7 @@ pub(crate) struct Access {
     pub(crate) codex_used: std::sync::atomic::AtomicBool,
     pub(crate) opencode_used: std::sync::atomic::AtomicBool,
     pub(crate) runner: bool,
+    pub(crate) personal: Option<String>,
     pub(crate) live: std::sync::Arc<std::sync::atomic::AtomicBool>,
     shutdown: tokio::sync::watch::Sender<bool>,
 }
@@ -78,6 +79,17 @@ impl Access {
         Ok(cmd)
     }
     pub(crate) fn new(socket: PathBuf, host: String, root: String) -> Self {
+        Self::with_transport(socket, host, root, None)
+    }
+    pub(crate) fn personal(socket: PathBuf, host: String, root: String, name: String) -> Self {
+        Self::with_transport(socket, host, root, Some(name))
+    }
+    fn with_transport(
+        socket: PathBuf,
+        host: String,
+        root: String,
+        personal: Option<String>,
+    ) -> Self {
         let (shutdown, _) = tokio::sync::watch::channel(false);
         let live = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
         let io = Handle::current();
@@ -100,6 +112,7 @@ impl Access {
             codex_used: Default::default(),
             opencode_used: Default::default(),
             runner: false,
+            personal,
             live,
             shutdown,
         }

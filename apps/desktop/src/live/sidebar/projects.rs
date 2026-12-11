@@ -130,6 +130,10 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         }
         projects = projects.child(group);
     }
+    if let Some((machines, machine_height)) = crate::remote::sidebar(s, k, "") {
+        projects = projects.child(machines);
+        height += machine_height;
+    }
     col()
         .key("projects-section")
         .w_full()

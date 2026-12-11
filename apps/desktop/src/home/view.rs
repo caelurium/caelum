@@ -124,7 +124,19 @@ fn destination(s: &Workspace, k: &Kit) -> El {
     if let Some(path) = path {
         let root = app.group_path(path);
         let project = crate::checkouts::project_name(app, root);
-        name = if root == path {
+        name = if app
+            .native_checkout(path)
+            .is_some_and(|checkout| checkout.ssh_machine_id().is_some())
+        {
+            let folder = app
+                .native_checkout(path)
+                .and_then(|checkout| checkout.personal_folder())
+                .filter(|folder| !folder.is_empty() && *folder != project);
+            folder.map_or_else(
+                || project.to_owned(),
+                |folder| format!("{project} / {folder}"),
+            )
+        } else if root == path {
             if project.is_empty() { path } else { project }.to_owned()
         } else {
             let checkout = app.managed_worktrees(root).find(|t| t.project.path == path);

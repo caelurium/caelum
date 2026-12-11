@@ -7,10 +7,10 @@ use crate::{
     ui,
 };
 use caelum_core::{
-    application::Provider,
+    application::{Provider, Scope},
     remote::{
-        Job,
-        native::{SessionIntent, Status, checkout_id, lane},
+        Checkout, Job, VmProvider,
+        native::{SessionIntent, Status, checkout_id, lane, project_key},
     },
 };
 pub(crate) use connections::Connections;
@@ -21,6 +21,7 @@ enum Blocked {
     Removed,
     Account,
     Stopped,
+    SshRemoved,
 }
 
 impl Blocked {
@@ -29,7 +30,52 @@ impl Blocked {
             Self::Removed => "VM checkout removed.",
             Self::Account => "Connect the Boat account that owns this session in Settings.",
             Self::Stopped => "VM stopped. Your draft is saved.",
+            Self::SshRemoved => "Saved SSH machine removed.",
         }
+    }
+}
+
+pub(super) fn is_personal(c: &Checkout) -> bool {
+    c.ssh_machine_id().is_some()
+}
+
+/// The last explicitly selected provider for a personal checkout. This must not
+/// use `opencode_runner`: that only records whether the OpenCode lane is eligible.
+pub(super) fn personal_provider(app: &caelum_core::application::Workspace, id: &str) -> Provider {
+    match app.personal_provider(id) {
+        Some(VmProvider::OpenCode) => Provider::OpenCode,
+        _ => Provider::Codex,
+    }
+}
+
+pub(super) fn personal_lane(app: &caelum_core::application::Workspace, id: &str) -> Option<String> {
+    if !app.remote.saved.checkouts.get(id).is_some_and(is_personal) {
+        return None;
+    }
+    Some(match personal_provider(app, id) {
+        Provider::OpenCode => format!("{id}/opencode"),
+        _ => id.to_owned(),
+    })
+}
+
+fn personal(app: &caelum_core::application::Workspace, id: &str) -> bool {
+    app.remote.saved.checkouts.get(id).is_some_and(is_personal)
+}
+
+fn can_open(app: &caelum_core::application::Workspace, id: &str) -> bool {
+    let Some(c) = app.remote.saved.checkouts.get(id) else {
+        return false;
+    };
+    if is_personal(c) {
+        c.root.is_some()
+            && !matches!(app.remote.jobs.get(id), Some(Job::Deleting(_)))
+            && app
+                .remote
+                .saved
+                .ssh_machines
+                .contains_key(c.ssh_machine_id().unwrap())
+    } else {
+        app.can_open_vm_session(id)
     }
 }
 
@@ -37,6 +83,12 @@ fn unavailable(app: &caelum_core::application::Workspace, id: &str) -> Option<Bl
     let Some(c) = app.remote.saved.checkouts.get(id) else {
         return Some(Blocked::Removed);
     };
+    if let Some(machine) = c.ssh_machine_id() {
+        if !app.remote.saved.ssh_machines.contains_key(machine) {
+            return Some(Blocked::SshRemoved);
+        }
+        return None;
+    }
     if matches!(
         app.remote.connection,
         caelum_core::remote::Connection::SignedOut
@@ -81,7 +133,7 @@ pub(crate) fn project_ready(l: &Live, project: &str) -> bool {
             && (!caelum_core::remote::native::runner_project(project)
                 || l.app.remote.saved.checkouts[id].opencode_runner)
             && !matches!(l.app.remote.jobs.get(id), Some(Job::Deleting(_)))
-            && l.app.can_open_vm_session(id)
+            && can_open(&l.app, id)
             && !matches!(
                 l.native.status(lane(project).unwrap_or(id)),
                 Some(Status::Disconnected(_))
@@ -89,15 +141,7 @@ pub(crate) fn project_ready(l: &Live, project: &str) -> bool {
     })
 }
 
-pub(crate) fn open(l: &mut Live, id: &str, intent: SessionIntent) -> bool {
-    let (checkout, opened) = if let Some(machine) = id.strip_suffix("/opencode") {
-        (machine, l.app.open_runner_lead(machine, intent))
-    } else {
-        (id, l.app.open_vm_session(id, intent))
-    };
-    if opened.is_none() {
-        return false;
-    }
+fn finish_open(l: &mut Live, checkout: &str, id: &str) -> bool {
     l.panels.clear_routes();
     if l.fixture && l.native.status(id).is_none() {
         l.native.fixture(
@@ -119,23 +163,121 @@ pub(crate) fn open(l: &mut Live, id: &str, intent: SessionIntent) -> bool {
     true
 }
 
+pub(crate) fn open(l: &mut Live, id: &str, intent: SessionIntent) -> bool {
+    let checkout = id.split('/').next().unwrap_or(id);
+    if personal(&l.app, checkout) {
+        return open_personal(l, id, intent);
+    }
+    let (checkout, opened) = if let Some(machine) = id.strip_suffix("/opencode") {
+        (machine, l.app.open_runner_lead(machine, intent))
+    } else {
+        (id, l.app.open_vm_session(id, intent))
+    };
+    if opened.is_none() {
+        return false;
+    }
+    finish_open(l, checkout, id)
+}
+
+/// Open a normal native session on a saved personal checkout. The machine is
+/// not contacted here; the connection starts when the screen polls.
+fn open_personal(l: &mut Live, id: &str, intent: SessionIntent) -> bool {
+    let checkout = id.split('/').next().unwrap_or(id);
+    if !personal(&l.app, checkout) {
+        return false;
+    }
+    let provider = if id.ends_with("/opencode") {
+        if let Some(c) = l.app.remote.saved.checkouts.get_mut(checkout) {
+            c.opencode_runner = true;
+        }
+        Provider::OpenCode
+    } else {
+        Provider::Codex
+    };
+    if intent == SessionIntent::Reopen
+        && let Some(index) = l.app.personal_session(
+            checkout,
+            match provider {
+                Provider::OpenCode => VmProvider::OpenCode,
+                _ => VmProvider::Codex,
+            },
+        )
+    {
+        l.app.select(index);
+        return finish_open(l, checkout, id);
+    }
+    let opened = if provider == Provider::OpenCode {
+        l.app.open_runner_lead(checkout, intent)
+    } else {
+        l.app.open_vm_session(checkout, intent)
+    };
+    let opened = opened.or_else(|| {
+        let project = project_key(id);
+        if intent == SessionIntent::Reopen
+            && let Some(index) = l.app.sessions.iter().rposition(|s| {
+                s.scope.project == project
+                    && s.scope.provider == provider
+                    && !s.archived()
+                    && !s.forgotten()
+            })
+        {
+            l.app.select(index);
+            return Some(index);
+        }
+        Some(l.app.project_draft(Scope { project, provider }))
+    });
+    let Some(_) = opened else {
+        return false;
+    };
+    finish_open(l, checkout, id)
+}
+
+/// Used by the saved-machine form to open the checkout it just registered.
+pub(crate) fn open_ssh_checkout(
+    s: &mut Workspace,
+    checkout_id: &str,
+    provider: Provider,
+    intent: SessionIntent,
+) -> bool {
+    let l = live_mut(s);
+    let Some(c) = l.app.remote.saved.checkouts.get_mut(checkout_id) else {
+        return false;
+    };
+    if !is_personal(c) {
+        return false;
+    }
+    let vm = match provider {
+        Provider::Codex => VmProvider::Codex,
+        Provider::OpenCode => VmProvider::OpenCode,
+        Provider::Antigravity => return false,
+    };
+    if c.thread.is_blank() {
+        c.thread.provider = vm;
+    }
+    let lane = if provider == Provider::OpenCode {
+        c.opencode_runner = true;
+        format!("{checkout_id}/opencode")
+    } else {
+        checkout_id.to_owned()
+    };
+    open_personal(l, &lane, intent)
+}
+
 pub(crate) fn poll(l: &mut Live) -> bool {
     if let Some(project) = l.app.active_project.as_deref()
         && let (Some(id), Some(key)) = (checkout_id(project), lane(project))
         && l.native.status(key).is_none()
-        && l.app.can_open_vm_session(id)
+        && can_open(&l.app, id)
         && unavailable(&l.app, id).is_none()
-        && let Some(target) = l
-            .app
+        && l.app
             .remote
             .saved
             .checkouts
             .get(id)
-            .filter(|c| key == id || c.opencode_runner)
-            .and_then(|c| c.native_target())
+            .is_some_and(|c| key == id || c.opencode_runner)
         && let Some(wake) = l.waker()
     {
-        l.native.ensure(key, target, wake);
+        l.native.ensure(&l.app, key, wake);
     }
     let mut changed = false;
     for (key, notice) in l.native.drain(&l.app) {
@@ -152,7 +294,8 @@ pub(crate) fn poll(l: &mut Live) -> bool {
                     Status::Disconnected(_) => {
                         let retired = l.app.native_connection_lost(&project);
                         l.apply_events(retired);
-                        if unavailable(&l.app, id).is_none()
+                        if !personal(&l.app, id)
+                            && unavailable(&l.app, id).is_none()
                             && !l.app.remote.jobs.contains_key(id)
                             && l.app.can_open_vm_session(id)
                         {
@@ -182,11 +325,14 @@ pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
         Reconnect,
         NewCodex,
     }
-    let stopped = checkout
-        .machine()
-        .is_some_and(|m| matches!(m.state.as_str(), "stopped" | "archived"));
+    let personal = is_personal(checkout);
+    let stopped = !personal
+        && checkout
+            .machine()
+            .is_some_and(|m| matches!(m.state.as_str(), "stopped" | "archived"));
     let key = lane(l.app.active_project.as_deref()?)?.to_owned();
     let (message, action, warning) = match (unavailable(&l.app, id), job, l.native.status(&key)) {
+        (_, Some(Job::Deleting(_)), _) if personal => ("Removing machine…", None, true),
         (_, Some(Job::Deleting(_)), _) => ("Deleting VM on Boat…", None, true),
         (Some(block), _, _) => (
             block.reason(),
@@ -199,20 +345,37 @@ pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
             .is_some_and(|i| !l.app.sessions[i].scope.provider_available()) =>
         {
             (
-                "OpenCode is unavailable for native VM sessions. Your draft is saved.",
-                l.app.can_open_vm_session(id).then_some(Action::NewCodex),
+                if personal {
+                    "OpenCode is unavailable for native sessions. Your draft is saved."
+                } else {
+                    "OpenCode is unavailable for native VM sessions. Your draft is saved."
+                },
+                can_open(&l.app, id).then_some(Action::NewCodex),
                 true,
             )
         }
         (_, _, Some(Status::Connected)) => return None,
         (_, _, Some(Status::Disconnected(e))) => (e.as_str(), Some(Action::Reconnect), true),
+        (_, Some(Job::Failed(e)), _) if personal => (e.as_str(), Some(Action::Reconnect), true),
         (_, Some(Job::Failed(e)), _) => (e.as_str(), Some(Action::Refresh), true),
-        _ if !l.app.can_open_vm_session(id) => (
-            "Preparing VM checkout…",
-            job.is_none().then_some(Action::Refresh),
+        _ if !can_open(&l.app, id) => (
+            if personal {
+                "SSH checkout needs a folder."
+            } else {
+                "Preparing VM checkout…"
+            },
+            (!personal && job.is_none()).then_some(Action::Refresh),
+            personal,
+        ),
+        _ => (
+            if personal {
+                "Connecting over SSH…"
+            } else {
+                "Connecting to VM…"
+            },
+            None,
             false,
         ),
-        _ => ("Connecting to VM…", None, false),
     };
     let title = format!("{} · {message}", checkout.title());
     let id = id.to_owned();

@@ -4,27 +4,31 @@ use crate::remote::{Job, Machine, Phase, Thread, Turn};
 
 impl Workspace {
     pub fn can_switch_vm_thread(&self, id: &str) -> bool {
-        self.remote.saved.checkouts.get(id).is_some_and(|c| {
-            c.thread.turn() == &Turn::Idle
-                && !matches!(
-                    c.phase,
-                    Phase::Create(_)
-                        | Phase::Prepare {
-                            new_branch: Some(_),
-                            ..
-                        }
-                )
-        }) && !matches!(
-            self.remote.jobs.get(id),
-            Some(Job::Busy(_) | Job::Wait(_) | Job::Deleting(_))
-        ) && !matches!(self.remote.feeds.get(id), Some(Job::Busy(_) | Job::Wait(_)))
+        !self.personal_checkout(id)
+            && self.remote.saved.checkouts.get(id).is_some_and(|c| {
+                c.thread.turn() == &Turn::Idle
+                    && !matches!(
+                        c.phase,
+                        Phase::Create(_)
+                            | Phase::Prepare {
+                                new_branch: Some(_),
+                                ..
+                            }
+                    )
+            })
+            && !matches!(
+                self.remote.jobs.get(id),
+                Some(Job::Busy(_) | Job::Wait(_) | Job::Deleting(_))
+            )
+            && !matches!(self.remote.feeds.get(id), Some(Job::Busy(_) | Job::Wait(_)))
             && !matches!(self.remote.lifetimes.get(id), Some(Job::Busy(_)))
             && !self.remote.interrupts.contains_key(id)
             && !self.publishing(id)
     }
 
     pub fn can_start_vm_session(&self, id: &str) -> bool {
-        self.can_switch_vm_thread(id)
+        !self.personal_checkout(id)
+            && self.can_switch_vm_thread(id)
             && matches!(self.remote.saved.checkouts[id].phase, Phase::Ready { .. })
     }
 
@@ -55,7 +59,10 @@ impl Workspace {
 
     /// Opening a blank editor never submits a prompt or changes the VM branch.
     pub fn new_vm_session(&mut self, id: &str, provider: VmProvider) -> bool {
-        if !VmProvider::CHOICES.contains(&provider) || !self.can_start_vm_session(id) {
+        if self.personal_checkout(id)
+            || !VmProvider::CHOICES.contains(&provider)
+            || !self.can_start_vm_session(id)
+        {
             return false;
         }
         let c = self.remote.saved.checkouts.get_mut(id).unwrap();
@@ -84,7 +91,8 @@ impl Workspace {
 
     /// The next Send uses this harness in the same Boat conversation.
     pub fn set_vm_provider(&mut self, id: &str, owner: &str, provider: VmProvider) -> bool {
-        if !VmProvider::CHOICES.contains(&provider)
+        if self.personal_checkout(id)
+            || !VmProvider::CHOICES.contains(&provider)
             || self.remote.saved.selected.as_deref() != Some(id)
             || !self.can_switch_vm_thread(id)
         {
@@ -102,7 +110,9 @@ impl Workspace {
     }
 
     pub fn switch_vm_thread(&mut self, id: &str, thread: &str) -> bool {
-        if self.remote.saved.selected.as_deref() != Some(id) || !self.activate_vm_thread(id, thread)
+        if self.personal_checkout(id)
+            || self.remote.saved.selected.as_deref() != Some(id)
+            || !self.activate_vm_thread(id, thread)
         {
             return false;
         }

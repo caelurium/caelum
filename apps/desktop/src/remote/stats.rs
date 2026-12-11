@@ -31,6 +31,9 @@ pub(super) fn sync(l: &mut Live, tx: &mut Tx, now: Instant) {
         .checkouts
         .iter()
         .filter_map(|(id, checkout)| {
+            if checkout.ssh_machine_id().is_some() {
+                return None;
+            }
             let Phase::Ready { machine, .. } = &checkout.phase else {
                 return None;
             };
@@ -101,6 +104,10 @@ pub(super) fn sync(l: &mut Live, tx: &mut Tx, now: Instant) {
         l.app.monitor_remote(None, now);
         return;
     };
+    if checkout.ssh_machine_id().is_some() {
+        l.app.monitor_remote(None, now);
+        return;
+    }
     let visible = (inspected.is_some() || (wide() && checkout.pinned_stats)).then(|| id.clone());
     if let Some(at) = l.app.monitor_remote(visible.as_deref(), now) {
         tx.wake_after(at.saturating_duration_since(now));
@@ -112,7 +119,11 @@ fn process(p: &Process) -> String {
 }
 
 pub(super) fn pinned(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> Option<El> {
-    if !c.pinned_stats || !wide() || super::inspection::owner(live(s)) == Some(id) {
+    if c.ssh_machine_id().is_some()
+        || !c.pinned_stats
+        || !wide()
+        || super::inspection::owner(live(s)) == Some(id)
+    {
         return None;
     }
     let sample = live(s).app.remote.monitor.sample(id)?;
@@ -146,7 +157,76 @@ fn info(label: &str, value: impl Into<String>, k: &Kit) -> El {
         )
 }
 
+fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
+    let l = live(s);
+    let app = &l.app;
+    let machine = c.machine().unwrap();
+    let endpoint = c
+        .ssh_machine_id()
+        .and_then(|machine| app.remote.saved.ssh_machines.get(machine))
+        .map(|machine| match machine.port {
+            Some(port) => format!("{}:{port}", machine.destination),
+            None => machine.destination.clone(),
+        })
+        .unwrap_or_default();
+    let lane = crate::remote::native::personal_lane(app, id).unwrap_or_else(|| {
+        if c.opencode_runner {
+            format!("{id}/opencode")
+        } else {
+            id.to_owned()
+        }
+    });
+    let status = super::status::status_with(&app.remote, id, c, l.native.status(&lane));
+    let header = row()
+        .w_full()
+        .center_y()
+        .gap(10.0)
+        .child(
+            row()
+                .size(30.0, 30.0)
+                .center()
+                .radius(7.0)
+                .fill(k.c.layer_02)
+                .child(icon(&ui::SERVER, 15.0).color(k.c.icon_accent)),
+        )
+        .child(
+            col()
+                .min_w(0.0)
+                .grow(1.0)
+                .gap(2.0)
+                .child(
+                    text(&machine.name)
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base)
+                        .truncate(),
+                )
+                .child(ui::caption(&endpoint, k).truncate()),
+        );
+    let reconnect = lane.clone();
+    col()
+        .w_full()
+        .gap(10.0)
+        .pb(4.0)
+        .key("remote-machine-details")
+        .child(header)
+        .child(ui::divider(k))
+        .child(status.view(k))
+        .child(ui::divider(k))
+        .child(
+            row().w_full().justify_end().child(
+                ui::Button::new("Reconnect")
+                    .variant(ButtonVariant::GhostMuted)
+                    .on_press(move |s: &mut Workspace| live_mut(s).native.retry(&reconnect))
+                    .build(k)
+                    .key("ssh-reconnect"),
+            ),
+        )
+}
+
 pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
+    if c.ssh_machine_id().is_some() {
+        return ssh_details(s, k, id, c);
+    }
     let r = &live(s).app.remote;
     let machine = c.machine().unwrap();
     let state_pill = row()

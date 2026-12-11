@@ -71,9 +71,6 @@ pub(crate) fn open(l: &mut crate::live::Live) {
         };
         panels::open_page(l, panels::Screen::Settings);
     }
-    if l.panels.settings_page == Page::Remote && !l.fixture {
-        l.app.list_machines();
-    }
 }
 
 pub(crate) fn heading(title: &str, detail: &str, k: &Kit) -> El {
@@ -160,10 +157,6 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 let p = &mut live_mut(s).panels;
                 p.settings_page = target;
                 p.settings_menu = None;
-                if target == Page::Remote {
-                    live_mut(s).app.list_machines();
-                    live_mut(s).schedule();
-                }
                 tx.scroll_to_y("settings-scroll", 0.0);
             })
             .key(format!("settings-{}", name.to_lowercase())),

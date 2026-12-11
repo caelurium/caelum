@@ -1,7 +1,7 @@
 use super::harness::Harness;
 use super::{
     boat::{api, Boat},
-    credentials, Credential, Inventory, Machines, Operation, Outcome,
+    credentials, Credential, Host, Inventory, MachineId, Machines, Operation, Outcome,
 };
 use std::{sync::OnceLock, time::Duration};
 use tokio::{
@@ -29,11 +29,63 @@ pub(crate) struct Backend {
     closed: tokio::sync::watch::Sender<bool>,
 }
 
+/// A personal SSH checkout never names a local project.
+fn personal_project(project: &str) -> bool {
+    project.starts_with("ssh://checkout/")
+}
+
+fn boat_machine(machine: &MachineId) -> Result<(), String> {
+    if machine.host == Host::Boat {
+        Ok(())
+    } else {
+        Err("This machine is not managed by Boat.".into())
+    }
+}
+
+/// Refuse personal machines and checkout keys before this backend can read a
+/// Boat credential or open an account connection.
+fn boat_only(operation: &Operation) -> Result<(), String> {
+    let local_project = |project: &str| {
+        if personal_project(project) {
+            Err("Personal SSH checkouts do not use Boat operations.".into())
+        } else {
+            Ok(())
+        }
+    };
+    match operation {
+        Operation::Create(source, _) => local_project(&source.project),
+        Operation::Discover(project) | Operation::DiscoverHandoff(project) => {
+            local_project(project)
+        }
+        Operation::MatchCheckout(project, target, _) => {
+            local_project(project)?;
+            boat_machine(&target.machine)
+        }
+        Operation::Prepare(target, _, _)
+        | Operation::Prompt(target, _)
+        | Operation::Follow(target, ..)
+        | Operation::Interrupt(target, _)
+        | Operation::Recover(target, ..)
+        | Operation::Git(target, _)
+        | Operation::Templates(target) => boat_machine(&target.machine),
+        Operation::Power(key, _)
+        | Operation::Delete(key)
+        | Operation::Lifetime(key, _)
+        | Operation::InspectTool(key, _)
+        | Operation::Stats(key) => boat_machine(key),
+        Operation::Connect(_)
+        | Operation::Inventory
+        | Operation::Models
+        | Operation::Disconnect => Ok(()),
+    }
+}
+
 impl Backend {
     pub(crate) fn shutdown(&self) {
         self.closed.send_replace(true);
     }
     pub(crate) fn execute(&self, op: &Operation) -> Result<Outcome, String> {
+        boat_only(op)?;
         let rt = self.runtime.get_or_init(|| {
             let runtime = Builder::new_current_thread()
                 .enable_all()
@@ -288,5 +340,83 @@ async fn run_connection(
                 None => break,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remote::{Lifetime, Plan, Size, Source, Target};
+
+    fn source(project: &str) -> Source {
+        Source {
+            project: project.into(),
+            account: "owner".into(),
+            repository: "example/project".into(),
+            base: "main".into(),
+            publish: None,
+            published_tip: None,
+            environment: None,
+        }
+    }
+
+    #[test]
+    fn personal_checkouts_never_initialize_the_boat_backend() {
+        let backend = Backend::default();
+        let plan = Plan {
+            token: "ssh-1".into(),
+            branch: "main".into(),
+            size: Size::Small,
+            lifetime: Lifetime::HalfHour,
+        };
+        let error = backend
+            .execute(&Operation::Create(source("ssh://checkout/ssh-1"), plan))
+            .unwrap_err();
+        assert!(error.contains("Personal SSH"), "{error}");
+        let error = backend
+            .execute(&Operation::Discover("ssh://checkout/ssh-1".into()))
+            .unwrap_err();
+        assert!(error.contains("Personal SSH"), "{error}");
+        assert!(backend.runtime.get().is_none());
+    }
+
+    #[test]
+    fn personal_machine_operations_fail_before_boat_connection() {
+        let backend = Backend::default();
+        let target = Target {
+            opencode_runner: false,
+            machine: MachineId {
+                host: Host::Ssh,
+                account: String::new(),
+                id: "machine".into(),
+            },
+            repository: "remote-only".into(),
+            root: Some("/srv/project".into()),
+            required_base: None,
+        };
+        for operation in [
+            Operation::Prepare(target.clone(), "main".into(), None),
+            Operation::Power(target.machine.clone(), true),
+            Operation::Stats(target.machine.clone()),
+        ] {
+            let error = backend.execute(&operation).unwrap_err();
+            assert!(error.contains("not managed by Boat"), "{error}");
+        }
+        assert!(backend.runtime.get().is_none());
+    }
+
+    #[test]
+    fn local_discovery_remains_a_boat_operation() {
+        assert!(boat_only(&Operation::Discover("/local/project".into())).is_ok());
+        assert!(boat_only(&Operation::Create(
+            source("/local/project"),
+            Plan {
+                token: "vm".into(),
+                branch: "main".into(),
+                size: Size::Small,
+                lifetime: Lifetime::HalfHour,
+            }
+        ))
+        .is_ok());
     }
 }

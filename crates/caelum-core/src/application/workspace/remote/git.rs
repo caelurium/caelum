@@ -34,6 +34,9 @@ impl Workspace {
     }
 
     fn git_request(&mut self, id: &str, action: GitAction) {
+        if self.personal_checkout(id) {
+            return;
+        }
         let Some(c) = self.remote.saved.checkouts.get(id) else {
             return;
         };
@@ -60,6 +63,10 @@ impl Workspace {
     }
 
     pub(super) fn complete_git(&mut self, id: &str, request: u64, result: Result<Outcome, String>) {
+        if self.personal_checkout(id) {
+            self.remote.changes.remove(id);
+            return;
+        }
         if !matches!(self.remote.changes.get(id),Some(Changes::Loading{request:r,..}) if *r==request)
         {
             return;

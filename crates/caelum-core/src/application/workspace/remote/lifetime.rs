@@ -6,11 +6,13 @@ use crate::{
 
 impl Workspace {
     pub fn can_set_vm_lifetime(&self, id: &str) -> bool {
-        self.remote
-            .saved
-            .checkouts
-            .get(id)
-            .is_some_and(|c| matches!(c.phase, Phase::Ready { .. }))
+        !self.personal_checkout(id)
+            && self
+                .remote
+                .saved
+                .checkouts
+                .get(id)
+                .is_some_and(|c| matches!(c.phase, Phase::Ready { .. }))
             && !self.remote.jobs.contains_key(id)
             && !matches!(self.remote.lifetimes.get(id), Some(Job::Busy(_)))
     }

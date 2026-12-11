@@ -19,7 +19,14 @@ impl Feed {
                 None => Self::General,
             };
         }
-        if app.projects.is_empty() {
+        if app.projects.is_empty()
+            && !app
+                .remote
+                .saved
+                .checkouts
+                .values()
+                .any(|c| c.ssh_machine_id().is_some())
+        {
             return Self::General;
         }
         Self::Workspace {

@@ -74,11 +74,19 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
     let (project, branch, ink) = if session.unbound {
         ("General".to_owned(), None, k.c.border_strong)
     } else {
-        let name = checkouts::project_name(&l.app, l.app.group_path(path));
+        let name = l
+            .app
+            .native_checkout(path)
+            .filter(|checkout| checkout.ssh_machine_id().is_some())
+            .and_then(|checkout| checkout.machine())
+            .map_or_else(
+                || checkouts::project_name(&l.app, l.app.group_path(path)).to_owned(),
+                |machine| machine.name.clone(),
+            );
         let project = l
             .app
             .session_worktree(session)
-            .map_or_else(|| name.to_owned(), |tree| format!("{name} / {tree}"));
+            .map_or_else(|| name.clone(), |tree| format!("{name} / {tree}"));
         let branch = l.app.session_branch(session);
         let ink = l.feed.project_ink(&l.app, path, k);
         (project, branch, ink)

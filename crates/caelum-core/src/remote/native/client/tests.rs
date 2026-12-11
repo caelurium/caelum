@@ -1,7 +1,7 @@
 use super::*;
 use crate::application::{ExportFormat, Options, Provider, Scope, SessionKey};
 use crate::remote::native::{Binding, NativeTarget};
-use crate::remote::{Host, MachineId};
+use crate::remote::{Host, MachineId, SshMachine};
 use std::sync::mpsc as blocking;
 
 #[test]
@@ -56,6 +56,44 @@ fn runner_dispatch_rejects_codex_commands_on_opencode_runner() {
             effort: None,
         })
         .is_err());
+}
+
+#[test]
+fn boat_and_personal_connections_do_not_cross_route() {
+    let machine = SshMachine {
+        name: "Fixture".into(),
+        destination: "fixture".into(),
+        port: None,
+    };
+    let boat = NativeTarget {
+        machine: MachineId {
+            host: Host::Boat,
+            account: "account".into(),
+            id: "vm".into(),
+        },
+        repository: "example/project".into(),
+        checkout_root: "/vm/project".into(),
+    };
+    assert!(
+        Client::start_ssh(boat, false, std::path::PathBuf::new(), machine, || {})
+            .err()
+            .unwrap()
+            .contains("Use Boat")
+    );
+
+    let ssh = NativeTarget {
+        machine: MachineId {
+            host: Host::Ssh,
+            account: String::new(),
+            id: "fixture".into(),
+        },
+        repository: "remote-only".into(),
+        checkout_root: "/home/me/remote-only".into(),
+    };
+    assert!(Client::start(ssh, false, std::path::PathBuf::new(), || {})
+        .err()
+        .unwrap()
+        .contains("personal SSH"));
 }
 
 #[test]

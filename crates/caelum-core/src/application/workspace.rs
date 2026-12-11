@@ -401,6 +401,9 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn run_checkout_command(&mut self, project: String, command: String) -> Option<u64> {
+        if self.native_checkout(&project).is_some() {
+            return None;
+        }
         if let Some(blocker) = self.worktree_prune_blocker(&project) {
             self.services.checkouts.entry(project).or_default().error = Some(blocker.into());
             return None;
@@ -420,6 +423,9 @@ impl Workspace {
     }
 
     pub fn stop_checkout_command(&mut self, project: &str) -> bool {
+        if self.native_checkout(project).is_some() {
+            return false;
+        }
         let Some(run_id) = self.runner.running_id(project) else {
             return false;
         };

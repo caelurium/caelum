@@ -21,7 +21,10 @@ pub(crate) fn start(s: &mut Workspace, id: &str) {
         Screen::Remote => l.app.remote.saved.selected.as_deref(),
         _ => super::native::selected(l),
     };
-    if crate::palette::destinations::shown(l) && current_vm != Some(id) {
+    if crate::palette::destinations::shown(l)
+        && current_vm != Some(id)
+        && l.app.remote.saved.checkouts[id].ssh_machine_id().is_none()
+    {
         let source = &l.app.remote.saved.checkouts[id].source.project;
         let project = super::launch_source_for(l, source).to_owned();
         l.app.check_vm_destination(id, project);
@@ -35,6 +38,9 @@ pub(crate) fn new_boat_conversation(s: &mut Workspace, id: &str) -> bool {
     let Some(c) = l.app.remote.saved.checkouts.get(id) else {
         return false;
     };
+    if c.ssh_machine_id().is_some() {
+        return false;
+    }
     let current = c.thread.provider;
     let provider = if VmProvider::CHOICES.contains(&current) {
         current

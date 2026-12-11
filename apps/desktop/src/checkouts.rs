@@ -258,6 +258,14 @@ pub fn name(tree: &GitWorktree) -> &str {
 }
 
 pub fn project_name<'a>(app: &'a Application, project: &'a str) -> &'a str {
+    if let Some(name) = app
+        .native_checkout(project)
+        .filter(|checkout| checkout.ssh_machine_id().is_some())
+        .and_then(|checkout| checkout.machine())
+        .map(|machine| machine.name.as_str())
+    {
+        return name;
+    }
     app.projects
         .iter()
         .find(|p| p.path == project)

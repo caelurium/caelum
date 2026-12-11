@@ -3,7 +3,7 @@ mod access;
 mod exec;
 use crate::remote::{
     boat::{api, Boat},
-    credentials,
+    credentials, SshMachine,
 };
 pub(crate) use access::Access;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -216,6 +216,181 @@ pub(super) async fn open(target: &NativeTarget, parent_store: &Path) -> Result<T
     Ok(tunnel)
 }
 
+/// A personal machine trusts the user's own OpenSSH configuration, agent and
+/// known_hosts. Caelum never supplies a private key or weakens host checking.
+pub(super) async fn personal(
+    target: &NativeTarget,
+    machine: &SshMachine,
+    parent_store: &Path,
+) -> Result<Tunnel, String> {
+    checked_machine(machine)?;
+    let root = target.root()?;
+    let owner = target.clone();
+    let parent = parent_store.to_owned();
+    let metadata = tokio::task::spawn_blocking(move || {
+        owner.with_live_profile(&parent, || {
+            let store = owner.store_path(&parent);
+            access::Metadata::open(&owner, &parent, &store)
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let mut tunnel = connect_personal(machine, &root).await?;
+    std::sync::Arc::get_mut(&mut tunnel.access)
+        .expect("new personal SSH attempt")
+        .metadata = Some(std::sync::Arc::new(metadata));
+    Ok(tunnel)
+}
+
+fn checked_machine(machine: &SshMachine) -> Result<(), String> {
+    machine.validate()
+}
+
+async fn connect_personal(machine: &SshMachine, root: &str) -> Result<Tunnel, String> {
+    let control = tempfile::Builder::new()
+        .prefix("caelum-ssh-")
+        .tempdir_in("/tmp")
+        .map_err(|e| e.to_string())?;
+    let socket = control.path().join("control");
+    let mut command = Command::new("ssh");
+    // The loopback smoke test runs inside a real account, so it supplies an
+    // isolated config. Shipped builds always read the user's own OpenSSH config.
+    #[cfg(test)]
+    if let Some(config) = std::env::var_os("CAELUM_NATIVE_SSH_CONFIG") {
+        command.arg("-F").arg(config);
+    }
+    command.args([
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "ExitOnForwardFailure=yes",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=10",
+        "-o",
+        "ServerAliveCountMax=2",
+        "-M",
+        "-S",
+    ]);
+    command.arg(&socket);
+    if let Some(port) = machine.port {
+        command.arg("-p").arg(port.to_string());
+    }
+    let mut child = command
+        .arg("--")
+        .arg(&machine.destination)
+        .arg("cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("Start OpenSSH: {e}"))?;
+    #[cfg(test)]
+    if let (Some(path), Some(pid)) = (
+        std::env::var_os("CAELUM_NATIVE_SSH_MASTER_PID_FILE"),
+        child.id(),
+    ) {
+        let _ = fs::write(path, pid.to_string());
+    }
+    let stderr = child.stderr.take().expect("piped stderr");
+    let stderr_task =
+        tokio::spawn(async move { read_diagnostic(stderr).await.unwrap_or_default() });
+    if exec::handshake(&mut child).await.is_err() {
+        let _ = child.kill().await;
+        let (_, stderr_bytes) = tokio::join!(child.wait(), stderr_task);
+        return Err(personal_failure(
+            &machine.destination,
+            machine.port,
+            stderr_bytes.unwrap_or_default(),
+        ));
+    }
+    let tunnel = Tunnel {
+        _keepalive: child.stdin.take().expect("piped stdin"),
+        _stderr: stderr_task,
+        child,
+        access: std::sync::Arc::new(Access::personal(
+            socket,
+            machine.destination.clone(),
+            root.to_owned(),
+            machine.destination.clone(),
+        )),
+        _pin: control,
+    };
+    verify_personal(&tunnel.access, &machine.destination, root).await?;
+    Ok(tunnel)
+}
+
+async fn verify_personal(access: &Access, destination: &str, root: &str) -> Result<(), String> {
+    let reply = access
+        .exec("git", &["-C", root, "rev-parse", "--show-toplevel"])
+        .await
+        .map_err(|e| {
+            format!("Could not inspect the Git checkout at {root} on {destination}: {e}")
+        })?;
+    if reply.code == 127 {
+        return Err(format!(
+            "Git is not available to a non-interactive SSH session on {destination}. Install Git for that account or add it to the non-interactive PATH, then reconnect."
+        ));
+    }
+    if reply.code != 0 {
+        return Err(format!(
+            "{root} is not a Git checkout on {destination}. Open the checkout’s absolute top-level directory and reconnect."
+        ));
+    }
+    let top = reply.text()?.trim_end_matches('\n');
+    if top != root || !top.starts_with('/') {
+        return Err(format!(
+            "{root} is not the verified Git top-level on {destination} (Git reports {top}). Use the absolute top-level directory and reconnect."
+        ));
+    }
+    Ok(())
+}
+
+fn personal_failure(destination: &str, port: Option<u16>, bytes: Vec<u8>) -> String {
+    let detail = diagnostic_text(&bytes);
+    let lower = detail.to_ascii_lowercase();
+    let command = match port {
+        Some(port) => format!("ssh -p {port} -- {destination}"),
+        None => format!("ssh -- {destination}"),
+    };
+    let message = if lower.contains("remote host identification has changed")
+        || (lower.contains("host key") && lower.contains("changed"))
+    {
+        format!(
+            "The host key for {destination} has changed. Verify the new fingerprint with the machine owner and remove only the stale known_hosts entry yourself; Caelum will not accept a changed key. Run `{command}` to inspect it."
+        )
+    } else if lower.contains("host key verification failed")
+        || (lower.contains("no ") && lower.contains(" host key is known"))
+    {
+        format!(
+            "SSH does not trust {destination} yet. In Terminal, run `{command}` once, compare the host key fingerprint with the machine owner, then reconnect. Caelum will not accept an unknown host key automatically."
+        )
+    } else if lower.contains("permission denied")
+        || lower.contains("authentication failed")
+        || lower.contains("no such identity")
+    {
+        format!(
+            "SSH could not sign in to {destination}. Check the user, key and agent in your OpenSSH config with `{command}`."
+        )
+    } else {
+        format!(
+            "Could not open the verified SSH master to {destination}. Check the host, port and OpenSSH config with `{command}`."
+        )
+    };
+    if detail.is_empty() {
+        message
+    } else {
+        format!("{message} {detail}")
+    }
+}
+
 pub(super) async fn runner_tunnel(
     boat: &Boat,
     target: &NativeTarget,
@@ -357,14 +532,18 @@ async fn read_diagnostic(
     }
 }
 
-fn with_diagnostic(message: String, bytes: Vec<u8>) -> String {
-    let detail = String::from_utf8_lossy(&bytes)
+fn diagnostic_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
         .chars()
         .filter(|c| !c.is_control() || *c == ' ')
         .take(512)
         .collect::<String>()
         .trim()
-        .to_owned();
+        .to_owned()
+}
+
+fn with_diagnostic(message: String, bytes: Vec<u8>) -> String {
+    let detail = diagnostic_text(&bytes);
     if detail.is_empty() {
         message
     } else {

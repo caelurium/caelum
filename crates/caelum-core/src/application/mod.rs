@@ -8,6 +8,7 @@ mod export;
 mod feed;
 pub mod forms;
 mod inbox;
+mod native_checkouts;
 mod notifications;
 pub(crate) mod paste;
 mod persistence;
