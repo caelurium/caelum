@@ -273,14 +273,21 @@ fn tab_size(rt: &Runtime<Workspace>, id: TerminalId) -> (u16, u16) {
 fn assert_screen_fits(rt: &Runtime<Workspace>, id: TerminalId) {
     let (rows, cols) = tab_size(rt, id);
     let screen = element(rt, "terminal-screen").rect;
-    let usable_width = screen[2] - 16.0;
-    let usable_height = screen[3] - 16.0;
-    let fitted = (usable_width / terminal::CELL_W).floor() as i64;
+    let line = element(rt, "terminal-line-0");
+    let style = line.text_style.unwrap();
+    assert_eq!((style.size, style.line_height), (13.0, 20.0));
+    let _fonts = rune::text::with_families(rt.font_families().0, rt.font_families().1);
+    let font = rune::TextStyle::new(style.size, 400.0)
+        .mono()
+        .lh(style.line_height);
+    let cell_width = rune::text::measure("0000000000", &[], font, None).0 / 10.0;
+    let fitted = (line.rect[2] / cell_width).floor() as i64;
     assert!(
         (fitted - i64::from(cols)).abs() <= 1,
         "columns {cols} do not follow the visible screen {screen:?}"
     );
-    let fitted = (usable_height / terminal::CELL_H).floor() as i64;
+    let inset = line.rect[1] - screen[1];
+    let fitted = ((screen[3] - 2.0 * inset) / line.rect[3]).floor() as i64;
     assert!(
         (fitted - i64::from(rows)).abs() <= 1,
         "rows {rows} do not follow the visible screen {screen:?}"
@@ -447,6 +454,10 @@ fn terminal_pane_docks_beside_the_workspace_at_compact_and_wide_sizes() {
         let mut rt = design_runtime("terminal", size);
         wait_pane(&mut rt);
         let (main, pane) = assert_terminal_dock(&rt);
+        assert!(
+            main[2] > pane[2],
+            "the default split leaves the workspace wider"
+        );
         assert_inside(&rt, "message-composer", main);
 
         let ids = terminal_ids(&rt, "/projects/caelum");

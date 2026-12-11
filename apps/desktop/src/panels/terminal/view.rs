@@ -1,58 +1,40 @@
 //! Terminal pane drawing: header, tab strip, live screen and resize edge.
-use rune::{Cursor, Drag, El, Phase, TextStyle, Tx, col, row};
+use rune::{Cursor, Drag, El, Phase, TextStyle, Tx, col, icon, row, text};
 use rune_kit::{Kit, ScrollBar, glyphs};
 
 use crate::{Workspace, live::live_mut, quiet_button, ui};
 
 use super::{
-    SCREEN_PAD, active_id, availability, close_terminal, hide, new_terminal, resize,
+    SCREEN_PAD, active_id, availability, close_terminal, grid, hide, new_terminal, resize,
     scroll_terminal, select_terminal, terminal_key, terminal_owner,
 };
 
 const PANE_INSET: f32 = 8.0;
-const HANDLE_W: f32 = 8.0;
-const HEADER_H: f32 = 34.0;
-const CHECKOUT_W: f32 = 120.0;
-const ACTION_W: f32 = 24.0;
-const HEADER_GAP: f32 = 3.0;
-const MAX_TAB_W: f32 = 132.0;
-const NUMBERED_TAB_W: f32 = 20.0;
-const TAB_GAP: f32 = 2.0;
+const HANDLE_W: f32 = 10.0;
+const HEADER_H: f32 = 40.0;
 const MIN_PANE_W: f32 = 300.0;
 const MIN_WORKSPACE_W: f32 = 320.0;
-const DEFAULT_WORKSPACE_W: f32 = 400.0;
-const DEFAULT_SHELL_W: f32 = 600.0;
-const DEFAULT_RATIO: f32 = 0.5;
 
 /// Reserve a usable column on each side; share the space if neither minimum fits.
 fn width_bounds(available_width: f32) -> (f32, f32) {
-    let minimum = (available_width * DEFAULT_RATIO).min(MIN_PANE_W);
+    let minimum = (available_width * 0.5).min(MIN_PANE_W);
     let maximum = (available_width - MIN_WORKSPACE_W).max(minimum);
     (minimum, maximum)
 }
 
-/// Half the budget, or up to a readable 600-point shell while leaving a
-/// conversation-sized workspace, whichever is wider.
+/// Keep the conversation wider on first open; dragging may give either side more room.
 fn pane_width(chosen: f32, available_width: f32) -> f32 {
     let (minimum, maximum) = width_bounds(available_width);
     let width = if chosen > 0.0 {
         chosen
     } else {
-        let balanced = available_width * DEFAULT_RATIO;
-        let readable = (available_width - DEFAULT_WORKSPACE_W).min(DEFAULT_SHELL_W);
-        balanced.max(readable)
+        (available_width * 0.46).min(600.0)
     };
     width.clamp(minimum, maximum)
 }
 
 fn status_label(message: impl Into<String>, color: rune::Color, k: &Kit) -> El {
     ui::caption(message, k).color(color).padding(10.0).wrap()
-}
-
-/// A narrow side pane cannot show every full title, but numbered shells must
-/// stay distinguishable. "Terminal 3" becomes "3"; other titles keep their text.
-fn compact_title(title: &str) -> &str {
-    title.strip_prefix("Terminal ").unwrap_or(title)
 }
 
 pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
@@ -82,90 +64,89 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
     let active = owner
         .as_deref()
         .and_then(|owner| l.panels.terminals.get(active_id(l, owner)?));
-    let mono = TextStyle {
-        size: 11.5,
-        line_height: crate::terminal::CELL_H,
-        ..k.ty.mono
-    };
-    let close = active.map(|tab| (tab.owner.clone(), tab.id));
-
-    // Natural-width tabs keep one or two titles quiet. When the checkout label
-    // and actions leave too little room, switch every label to its compact form
-    // so all six remain reachable instead of later tabs falling off the strip.
-    let header_inner = (width - PANE_INSET * 2.0 - HANDLE_W - 2.0 - 16.0).max(0.0);
-    let exited = active.is_some_and(|tab| tab.session.has_exited());
-    let status_width = if exited {
-        rune::text::measure("Exited", &[], k.ty.small, None)
-            .0
-            .ceil()
-            + HEADER_GAP
-    } else {
-        0.0
-    };
-    let controls = ACTION_W * 3.0 + 1.0 + HEADER_GAP * 5.0;
-    let gaps = TAB_GAP * tabs.len().saturating_sub(1) as f32;
-    let label_room = header_inner - controls - status_width - gaps;
-    // Shorten the checkout before taking space from any numbered tab.
-    let checkout_limit = (label_room - NUMBERED_TAB_W * tabs.len() as f32).clamp(0.0, CHECKOUT_W);
-    let checkout = rune::text::measure(&project, &[], k.ty.small, None)
-        .0
-        .ceil()
-        .min(checkout_limit);
-    let natural = tabs
-        .iter()
-        .map(|tab| rune::text::measure(&tab.title, &[], k.ty.ui, None).0 + 16.0)
-        .sum::<f32>();
-    let compact = natural > label_room - checkout;
-
+    let single = tabs.len() == 1;
     let mut strip = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(TAB_GAP)
+        .gap(1.0)
         .center_y()
         .role("tablist")
         .label("Terminal sessions");
     for tab in &tabs {
         let id = tab.id;
         let tab_owner = tab.owner.clone();
-        let title = tab.title.clone();
         let selected = active.is_some_and(|active| active.id == id);
-        let label = if compact {
-            compact_title(&title)
+        let key = format!("terminal-tab-{}", id.0);
+        let label = if single {
+            project.as_str()
         } else {
-            &title
+            tab.title.strip_prefix("Terminal ").unwrap_or(&tab.title)
         };
-        strip = strip.child(
-            ui::tab(label, selected, k)
-                .h(26.0)
-                .px(if compact { 5.0 } else { 8.0 })
-                .shrink()
-                .min_w(0.0)
-                .max_w(MAX_TAB_W)
-                .label(title.clone())
-                .help(title)
-                .on_press_tx(move |s: &mut Workspace, tx| {
-                    select_terminal(s, tab_owner.clone(), id, tx);
-                })
-                .key(format!("terminal-tab-{}", id.0)),
-        );
+        let button = ui::tab(label, selected, k)
+            .fill(rune::Color::TRANSPARENT)
+            .px(if single { 2.0 } else { 4.0 })
+            .min_w(if single { 0.0 } else { 20.0 })
+            .shrink()
+            .h(26.0)
+            .label(&tab.title)
+            .help(format!("{project} · {}", tab.title))
+            .on_press_tx(move |s: &mut Workspace, tx| {
+                select_terminal(s, tab_owner.clone(), id, tx);
+            })
+            .key(&key);
+        let mut slot = row().center_y().hover_group().child(button);
+        if single {
+            slot = slot.shrink().min_w(0.0);
+        }
+        if selected {
+            let owner = tab.owner.clone();
+            let focused = l.focus_key.as_deref() == Some(&key)
+                || l.focus_key.as_deref() == Some("terminal-close");
+            if !single {
+                slot = slot.fill(ui::tonal_fill(k)).radius(k.radius.md);
+            }
+            slot = slot.child(
+                quiet_button(&glyphs::CLOSE, "Close terminal")
+                    .on_press_tx(move |s: &mut Workspace, tx| {
+                        close_terminal(s, owner.clone(), id, tx)
+                    })
+                    .build(k)
+                    .key("terminal-close")
+                    .help("Close the selected shell")
+                    .size(20.0, 24.0)
+                    .group_opacity(if !single || focused { 1.0 } else { 0.0 }, 1.0),
+            );
+        }
+        strip = strip.child(slot);
+    }
+    if single {
+        strip = strip.shrink().min_w(0.0);
     }
 
     let spawn_owner = owner.clone();
+    let exited = active.is_some_and(|tab| tab.session.has_exited());
     let header = row()
         .w_full()
         .h(HEADER_H)
         .px(8.0)
-        .gap(HEADER_GAP)
+        .gap(4.0)
         .center_y()
         .child(
-            ui::caption(&project, k)
-                .max_w(checkout_limit)
-                .truncate()
-                .shrink()
-                .help(project),
+            icon(&ui::TERMINAL, 14.0)
+                .color(k.c.icon_muted)
+                .help(&project),
         )
+        .children((!single).then(|| {
+            text(&project)
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base)
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .truncate()
+                .help(&project)
+        }))
         .child(strip)
-        .children(exited.then(|| ui::caption("Exited", k).color(k.c.text_faint)))
+        .children(single.then(|| rune::el().grow(1.0)))
+        .children(exited.then(|| ui::caption("Exited", k)))
         .child(
             quiet_button(&crate::PLUS, "New terminal")
                 .disabled(available.is_err() || tabs.len() >= crate::terminal::MAX_TABS)
@@ -179,26 +160,7 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
                 .help("Open another shell in this checkout"),
         )
         .child(
-            quiet_button(&glyphs::CLOSE, "Close terminal")
-                .disabled(close.is_none())
-                .on_press_tx(move |s: &mut Workspace, tx| {
-                    if let Some((owner, id)) = close.clone() {
-                        close_terminal(s, owner, id, tx);
-                    }
-                })
-                .build(k)
-                .key("terminal-close")
-                .help("Close this shell"),
-        )
-        .child(
-            rune::el()
-                .w(1.0)
-                .h(16.0)
-                .fill(k.c.border_weak)
-                .a11y_hidden(),
-        )
-        .child(
-            quiet_button(&glyphs::CARET_RIGHT, "Hide terminal")
+            quiet_button(&rune_kit::shell::INSPECTOR, "Hide terminal")
                 .on_press_tx(hide)
                 .build(k)
                 .key("terminal-hide")
@@ -222,24 +184,29 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
 
     let focused = l.focus_key.as_deref() == Some("terminal-screen");
     let screen = if let Some(tab) = active {
-        // Each PTY needs its own layout watch, including when navigation changes
-        // the displayed checkout without changing the pane's dimensions.
+        let mono = TextStyle {
+            size: 13.0,
+            line_height: crate::terminal::CELL_H,
+            ..k.ty.mono
+        };
+        let cell_width = rune::text::measure("0", &[], mono, None).0;
+        // Changing tabs or code fonts needs a fresh measurement even at the same pane width.
         col()
-            .key(format!("terminal-viewport-{}", tab.id.0))
+            .key(format!(
+                "terminal-viewport-{}-{}",
+                tab.id.0,
+                cell_width.to_bits()
+            ))
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .child(terminal_screen(tab, &mono, focused, k))
+            .child(terminal_screen(tab, &mono, cell_width, focused, k))
     } else {
         col().w_full().grow(1.0).min_h(0.0)
     };
 
-    let rim = if k.dark {
-        k.c.border_strong.mix(k.c.bg_base, 0.25)
-    } else {
-        k.c.border_base
-    };
     let mut surface = col()
+        .key("terminal-surface")
         .grow(1.0)
         .h_full()
         .min_w(0.0)
@@ -247,9 +214,12 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
         .radius(k.radius.lg)
         .clip_rounded(k.radius.lg)
         .fill(k.c.layer_01)
-        .border(1.0, rim)
+        .border(1.0, k.c.border_base)
+        .focus_ring_for("terminal-screen", 1.5, 0.0, k.c.border_focus)
         .padding(1.0)
         .on_press(|_: &mut Workspace| {})
+        .role("region")
+        .label("Checkout terminal")
         .child(header)
         .child(ui::divider(k));
     if let Some(status) = status {
@@ -271,7 +241,7 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
         .child(
             rune::el()
                 .w(1.0)
-                .h(32.0)
+                .h(28.0)
                 .radius(0.5)
                 .fill(k.c.border_strong)
                 .a11y_hidden(),
@@ -304,12 +274,19 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
         .h_full()
         .min_h(0.0)
         .fill(k.c.bg_deep)
-        .padding(PANE_INSET)
+        .py(PANE_INSET)
+        .pr(PANE_INSET)
         .child(handle)
         .child(surface.child(screen))
 }
 
-fn terminal_screen(tab: &crate::terminal::Tab, mono: &TextStyle, focused: bool, k: &Kit) -> El {
+fn terminal_screen(
+    tab: &crate::terminal::Tab,
+    mono: &TextStyle,
+    cell_width: f32,
+    focused: bool,
+    k: &Kit,
+) -> El {
     let mut parser = tab.session.parser();
     let max_scroll = parser.screen().scrollback_len();
     let scroll = tab.scrollback_rows.round().clamp(0.0, max_scroll as f32) as usize;
@@ -322,7 +299,7 @@ fn terminal_screen(tab: &crate::terminal::Tab, mono: &TextStyle, focused: bool, 
         cols: cols.get(),
         cursor_row,
         cursor_col,
-        cursor_visible: scroll == 0 && !screen.hide_cursor(),
+        cursor_visible: scroll == 0 && !screen.hide_cursor() && !tab.session.has_exited(),
         focused,
         mono,
         k,
@@ -345,14 +322,15 @@ fn terminal_screen(tab: &crate::terminal::Tab, mono: &TextStyle, focused: bool, 
         .grow(1.0)
         .min_h(0.0)
         .padding(SCREEN_PAD)
-        .fill(k.c.bg_base)
         .role("log")
         .label("Terminal output")
         .focusable(true)
-        .focus_ring(1.0, -1.0, k.c.border_focus)
+        .no_focus_ring()
         .on_wheel(move |s: &mut Workspace, ev, _| scroll_terminal(s, &wheel_owner, id, ev.dy))
         .on_key(move |s: &mut Workspace, ev, tx| terminal_key(s, &key_owner, id, ev, tx))
-        .on_layout_tx(move |s: &mut Workspace, rect, _| resize(s, &layout_owner, id, rect))
+        .on_layout_tx(move |s: &mut Workspace, rect, tx| {
+            resize(s, &layout_owner, id, grid(rect, cell_width, tx.scale()));
+        })
         .on_focus_change(move |s: &mut Workspace, focused, _| {
             let state = &mut live_mut(s).panels.terminal;
             if focused {

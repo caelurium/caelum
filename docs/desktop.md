@@ -362,9 +362,11 @@ and retains its scrollback.
 In the shell, **Control+C** interrupts the foreground command and **Esc** goes
 to the running program. On Linux, **Ctrl+Shift+C/V** copies or pastes.
 
-Opening Terminal reuses a running shell or starts a new one. **+** opens another
-shell for the same checkout, up to six tabs. If all six have exited, close one
-to make room. Closing the last tab hides the pane.
+Opening Terminal reuses a running shell or starts a new one. New local tabs on
+macOS and Linux use the shell configured for your account. On macOS it starts
+as a login shell and reads your profile. **+** opens another shell in the same
+checkout, up to six tabs. If all six have exited, close one to make room.
+Closing the last tab hides the pane and returns focus to the workspace.
 VM shells use the checkout’s SSH connection. If it disconnects, you can still
 read the transcript; reconnect to open a new shell.
 **Run checkout command** remains the one-shot runner for attaching output.

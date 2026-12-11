@@ -1,6 +1,7 @@
 use std::{collections::HashMap, path::Path, sync::Arc};
 
 use caelum_core::application::Workspace as Application;
+use portable_pty::PtySize;
 use rune::{KeyEvent, Tx};
 
 pub(crate) use crate::checkouts::displayed_checkout as terminal_owner;
@@ -13,7 +14,7 @@ use crate::{
 mod view;
 pub(crate) use view::pane;
 
-const SCREEN_PAD: f32 = 8.0;
+const SCREEN_PAD: f32 = 12.0;
 const MIN_COLS: u16 = 20;
 const MIN_ROWS: u16 = 4;
 
@@ -22,9 +23,8 @@ pub(crate) struct State {
     open: bool,
     /// A chosen side-pane width in points; zero means the default fit.
     width: f32,
-    /// The last laid-out screen rect. Switching tabs fits the new PTY from it
-    /// even when the pane geometry itself did not change.
-    rect: Option<[f32; 4]>,
+    /// New and newly selected tabs use the grid last measured on screen.
+    size: PtySize,
     /// The control that opened the pane, scoped to its workspace view.
     prior_focus: Option<super::navigation::Origin>,
     active: HashMap<String, TerminalId>,
@@ -212,24 +212,22 @@ fn live_id(l: &Live, owner: &str) -> Option<TerminalId> {
         .map(|tab| tab.id)
 }
 
-fn grid([_, _, width, height]: [f32; 4]) -> (u16, u16) {
-    let cols = (((width - SCREEN_PAD * 2.0) / terminal::CELL_W).floor() as i64)
-        .clamp(i64::from(MIN_COLS), i64::from(MAX_COLS)) as u16;
-    let rows = (((height - SCREEN_PAD * 2.0) / terminal::CELL_H).floor() as i64)
-        .clamp(i64::from(MIN_ROWS), i64::from(MAX_ROWS)) as u16;
-    (cols, rows)
+fn grid([_, _, width, height]: [f32; 4], cell_width: f32, scale: f32) -> PtySize {
+    let cols = (((width - SCREEN_PAD * 2.0) / cell_width) as u16).clamp(MIN_COLS, MAX_COLS);
+    let rows = (((height - SCREEN_PAD * 2.0) / terminal::CELL_H) as u16).clamp(MIN_ROWS, MAX_ROWS);
+    PtySize {
+        cols,
+        rows,
+        pixel_width: (f32::from(cols) * cell_width * scale).round() as u16,
+        pixel_height: (f32::from(rows) * terminal::CELL_H * scale).round() as u16,
+    }
 }
 
-/// Size the newly active tab from the pane's last rect. Rune only re-fires a
-/// layout watch when the screen moves, so switching tabs needs this explicit
-/// fit even though the geometry is unchanged.
+/// Switching tabs may not move the pane, so fit the newly active PTY explicitly.
 fn fit_tab(l: &mut Live, owner: &str, id: TerminalId) {
-    let Some(rect) = l.panels.terminal.rect else {
-        return;
-    };
-    let (cols, rows) = grid(rect);
+    let size = l.panels.terminal.size;
     if let Some(tab) = drawn_tab_mut(l, owner, id) {
-        tab.session.resize(cols, rows);
+        tab.session.resize(size);
     }
 }
 
@@ -245,9 +243,9 @@ fn focus_terminal(l: &mut Live, owner: &str, id: TerminalId, tx: &mut Tx) {
 }
 
 fn spawn_terminal(l: &mut Live, owner: &str, spawn: Spawn, tx: &mut Tx) {
-    let (cols, rows) = l.panels.terminal.rect.map(grid).unwrap_or((80, 24));
+    let size = l.panels.terminal.size;
     let wake = l.waker().unwrap_or_else(|| Arc::new(|| {}));
-    match l.panels.terminals.spawn(owner, spawn, cols, rows, wake) {
+    match l.panels.terminals.spawn(owner, spawn, size, wake) {
         Ok(id) => focus_terminal(l, owner, id, tx),
         Err(error) => {
             l.panels.terminal.pending = None;
@@ -437,14 +435,13 @@ fn scroll_terminal(s: &mut Workspace, owner: &str, id: TerminalId, dy: f32) -> b
     true
 }
 
-fn resize(s: &mut Workspace, owner: &str, id: TerminalId, rect: [f32; 4]) {
+fn resize(s: &mut Workspace, owner: &str, id: TerminalId, size: PtySize) {
     let l = live_mut(s);
     let Some(tab) = drawn_tab_mut(l, owner, id) else {
         return;
     };
-    let (cols, rows) = grid(rect);
-    tab.session.resize(cols, rows);
-    l.panels.terminal.rect = Some(rect);
+    tab.session.resize(size);
+    l.panels.terminal.size = size;
 }
 
 fn terminal_key(
@@ -555,7 +552,6 @@ pub(crate) fn scene(s: &mut Workspace) {
 
 const FIXTURE: &[u8] = b"\x1b[36m$\x1b[0m git status\r\n\
 \x1b[1mOn branch main\x1b[0m\r\n\
-Your branch is up to date with \x1b[32m'origin/main'\x1b[0m.\r\n\
 \r\n\
 nothing to commit, working tree clean\r\n\
 \r\n\
@@ -1110,12 +1106,14 @@ mod tests {
     fn a_newly_selected_tab_takes_the_cached_pane_size_even_under_a_layer() {
         let mut state = Workspace::live(None);
         let owner = "/projects/history";
+        let size = grid([0.0, 0.0, 690.0, 170.0], 8.0, 2.0);
+        let expected = (size.rows, size.cols);
         let (first, second) = {
             let l = state.live.as_mut().unwrap();
             l.app.active_project = Some(owner.into());
             l.panels.screen = Screen::Files;
             l.panels.terminal.show_for_test();
-            l.panels.terminal.rect = Some([0.0, 0.0, 690.0, 170.0]);
+            l.panels.terminal.size = size;
             let first = l
                 .panels
                 .terminals
@@ -1127,15 +1125,14 @@ mod tests {
             l.panels.terminal.active.insert(owner.into(), first);
             (first, second)
         };
-        let expected = grid([0.0, 0.0, 690.0, 170.0]);
         select_terminal(&mut state, owner.into(), first, &mut Tx::default());
-        assert_eq!(screen_size(&state, first), (expected.1, expected.0));
+        assert_eq!(screen_size(&state, first), expected);
         select_terminal(&mut state, owner.into(), second, &mut Tx::default());
-        assert_eq!(screen_size(&state, second), (expected.1, expected.0));
+        assert_eq!(screen_size(&state, second), expected);
 
         // Layers may obscure keyboard focus, but the drawn pane keeps sizing.
         live_mut(&mut state).panels.set_overlay(Some(Screen::Fork));
         select_terminal(&mut state, owner.into(), first, &mut Tx::default());
-        assert_eq!(screen_size(&state, first), (expected.1, expected.0));
+        assert_eq!(screen_size(&state, first), expected);
     }
 }
