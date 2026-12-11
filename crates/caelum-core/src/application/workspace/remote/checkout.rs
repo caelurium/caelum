@@ -1,12 +1,20 @@
 use super::{Lane, Pending, Workspace};
 use crate::{
     application::{Command, Reply},
-    remote::{native::SessionIntent, *},
+    remote::{
+        native::{checkout_id, SessionIntent},
+        *,
+    },
 };
 use std::time::{Duration, Instant};
 
 impl Workspace {
     pub fn remote_picker(&mut self, project: String) {
+        // Personal SSH checkouts are registered and connected by their own
+        // native flow; opening the Boat picker must not list Boat machines.
+        if checkout_id(&project).is_some_and(|id| self.personal_checkout(id)) {
+            return;
+        }
         if let Some(h) = self.vm_handoff() {
             if h.project == project {
                 self.discover_remote_source(project, true);
@@ -242,6 +250,9 @@ impl Workspace {
     }
 
     pub fn check_vm_destination(&mut self, id: &str, project: String) {
+        if self.personal_checkout(id) {
+            return;
+        }
         self.dismiss_vm_destination(id);
         self.remote.branch_checks.insert(id.into(), project);
         self.select_remote(id);
@@ -271,6 +282,11 @@ impl Workspace {
         let Some(c) = self.remote.saved.checkouts.get(id) else {
             return;
         };
+        // Personal checkouts are connected by their native SSH client. Boat
+        // create/prepare/match requests must never be synthesized for them.
+        if self.personal_checkout(id) {
+            return;
+        }
         let op = match &c.phase {
             Phase::Create(plan) => Operation::Create(c.source.clone(), plan.clone()),
             Phase::Ready { .. }
@@ -299,7 +315,7 @@ impl Workspace {
     }
 
     pub fn power_remote(&mut self, id: &str, resume: bool) {
-        if self.publishing(id) {
+        if self.publishing(id) || self.personal_checkout(id) {
             return;
         }
         if let Some(machine) = self
@@ -314,6 +330,11 @@ impl Workspace {
     }
 
     fn checkout_request(&mut self, id: &str, op: Operation) {
+        // Defensive final gate: no caller can route a Boat request at a
+        // personal checkout, even if it skipped the operation-specific guard.
+        if self.personal_checkout(id) {
+            return;
+        }
         if matches!(
             self.remote.jobs.get(id),
             Some(Job::Busy(_) | Job::Deleting(_))

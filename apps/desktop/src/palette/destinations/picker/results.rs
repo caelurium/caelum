@@ -15,14 +15,23 @@ pub(super) enum Choice {
     Project(String),
     Local(String),
     Vm(String),
+    Ssh(String),
 }
 
 impl Choice {
+    pub(super) fn ssh_id(&self) -> Option<&str> {
+        match self {
+            Self::Ssh(id) => Some(id),
+            _ => None,
+        }
+    }
+
     pub(super) fn key(&self) -> String {
         match self {
             Self::General => "launch-general".to_owned(),
             Self::Project(path) | Self::Local(path) => crate::code_view::source_key(path, "launch"),
             Self::Vm(id) => format!("launch-vm-{id}"),
+            Self::Ssh(id) => format!("launch-ssh-{id}"),
         }
     }
 }
@@ -165,6 +174,9 @@ impl Results {
                 children,
             });
         }
+        choices.extend(
+            super::super::matching_ssh_machines(l, &query).map(|id| Choice::Ssh(id.to_owned())),
+        );
         Self {
             general,
             groups,
@@ -221,6 +233,9 @@ fn children(
     disambiguate(&mut locals);
     let mut vms = Vec::new();
     for (id, checkout) in &app.remote.saved.checkouts {
+        if checkout.ssh_machine_id().is_some() {
+            continue;
+        }
         let Phase::Ready { machine, branch } = &checkout.phase else {
             continue;
         };

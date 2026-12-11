@@ -18,7 +18,11 @@ pub(super) struct Wire<'a> {
     output: BufReader<ChildStdout>,
 }
 impl<'a> Wire<'a> {
-    pub(super) fn start(cmd: &mut Command, registry: &'a ProcessRegistry) -> Result<Self, String> {
+    pub(super) fn start(
+        cmd: &mut Command,
+        registry: &'a ProcessRegistry,
+        io: &tokio::runtime::Runtime,
+    ) -> Result<Self, String> {
         let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -31,6 +35,9 @@ impl<'a> Wire<'a> {
             registry,
             registry.register(child).map_err(|e| e.to_string())?,
         );
+        // Only pipe conversion needs the I/O driver. The caller registers
+        // and drops the child outside block_on so the registry can block.
+        let _entered = io.enter();
         Ok(Self {
             _child: child,
             input: ChildStdin::from_std(input).map_err(|e| e.to_string())?,

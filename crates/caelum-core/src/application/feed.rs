@@ -63,7 +63,14 @@ impl Workspace {
         self.project_is_open(path)
             && match self.feed_project(project) {
                 Some(project) => self.group_path(path) == project,
-                None => self.preferences.session_scope == SessionScope::AllProjects,
+                // A personal checkout needs no local project group; keep it
+                // visible when the current project filter has nothing to name.
+                None => {
+                    self.preferences.session_scope == SessionScope::AllProjects
+                        || self
+                            .native_checkout(path)
+                            .is_some_and(|c| c.ssh_machine_id().is_some())
+                }
             }
     }
 
@@ -252,6 +259,9 @@ impl Workspace {
     pub fn session_worktree<'a>(&'a self, session: &'a Session) -> Option<&'a str> {
         let path = &session.scope.project;
         if let Some(checkout) = self.native_checkout(path) {
+            if checkout.ssh_machine_id().is_some() {
+                return checkout.personal_folder();
+            }
             return Some(checkout.title());
         }
         if self.group_path(path) == path {
@@ -288,7 +298,12 @@ impl Workspace {
             if !self.project_is_open(&checkout.source.project) {
                 continue;
             }
+            let personal = checkout.ssh_machine_id().is_some();
             for thread in checkout.threads() {
+                // Native personal sessions record their own activity.
+                if personal {
+                    continue;
+                }
                 record(thread.last_activity, &mut days, &mut prior);
             }
         }

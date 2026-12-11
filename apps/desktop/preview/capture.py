@@ -188,6 +188,7 @@ scenes += ("fork",)
 scenes += ("checkpoints",)
 scenes += ("remote-working", "remote-creating", "remote-setup-failed", "remote-stopped")
 scenes += ("remote-machine", "remote-changes", "remote-picker", "remote-settings", "remote-create")
+scenes += ("ssh-machines", "ssh-machine-form", "ssh-machine-detail", "ssh-machine-forget", "ssh-checkout-picker")
 scenes += ("native-connected", "native-offline")
 scenes += ("remote-runner",)
 scenes += ("edit-branch", "rewind-checkpoint", "rename-session")
@@ -211,6 +212,10 @@ class Expect(NamedTuple):
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 EXPECTATIONS = {
+    "ssh-checkout-picker": Expect(
+        (("textbox", "Checkout folder"), ("button", "Browse…"), ("button", "Create checkout"), ("button", "Open /srv/caelum with Codex")),
+        texts=("Open SSH checkout", "build-box", "Default workspace"),
+    ),
     "approval-floating": Expect(
         (("alertdialog", "Approval needed"), ("button", "Approve"), ("button", "Deny"))
     ),

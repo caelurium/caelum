@@ -58,7 +58,7 @@ fn runtime(size: (f32, f32)) -> Runtime<Workspace> {
     rt
 }
 
-fn advance(rt: &mut Runtime<Workspace>, seconds: f64) {
+pub(crate) fn advance(rt: &mut Runtime<Workspace>, seconds: f64) {
     for _ in 0..(seconds * 60.0).ceil() as usize {
         rt.frame(1.0 / 60.0);
         if let Some(focused) = crate::live::presented_focus(rt) {
@@ -67,14 +67,14 @@ fn advance(rt: &mut Runtime<Workspace>, seconds: f64) {
     }
 }
 
-fn element(rt: &Runtime<Workspace>, key: &str) -> ElementInfo {
+pub(crate) fn element(rt: &Runtime<Workspace>, key: &str) -> ElementInfo {
     rt.elements()
         .into_iter()
         .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
         .unwrap_or_else(|| panic!("missing {key}"))
 }
 
-fn click(rt: &mut Runtime<Workspace>, key: &str) {
+pub(crate) fn click(rt: &mut Runtime<Workspace>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
@@ -82,19 +82,19 @@ fn click(rt: &mut Runtime<Workspace>, key: &str) {
     advance(rt, 0.1);
 }
 
-fn reveal(rt: &mut Runtime<Workspace>, key: &str) {
+pub(crate) fn reveal(rt: &mut Runtime<Workspace>, key: &str) {
     rt.update(|_, tx| tx.scroll_into_view(key));
     advance(rt, 0.2);
     let row = element(rt, key);
     assert!(row.visible[3] >= row.rect[3] - 1.0, "{row:?}");
 }
 
-fn key(rt: &mut Runtime<Workspace>, key: Key, mods: Mods) {
+pub(crate) fn key(rt: &mut Runtime<Workspace>, key: Key, mods: Mods) {
     rt.key(KeyEvent { key, mods });
     rt.frame(1.0 / 60.0);
 }
 
-fn fill(rt: &mut Runtime<Workspace>, field: &str, value: &str) {
+pub(crate) fn fill(rt: &mut Runtime<Workspace>, field: &str, value: &str) {
     click(rt, field);
     key(
         rt,
@@ -173,7 +173,7 @@ fn choose_context(rt: &mut Runtime<Workspace>, label: &str) {
     assert!(!crate::context::is_open(&rt.state));
 }
 
-fn design_runtime(scene: &str, size: (f32, f32)) -> Runtime<Workspace> {
+pub(crate) fn design_runtime(scene: &str, size: (f32, f32)) -> Runtime<Workspace> {
     let app = spec();
     let mut state = crate::evaluation::design();
     if !crate::home::scene(&mut state, scene) {

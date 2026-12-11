@@ -22,6 +22,8 @@ pub(super) struct Form {
     size: Size,
     lifetime: Lifetime,
     tab: Tab,
+    /// Only used by the generic chooser, before Boat is selected.
+    pub(super) project: Option<String>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -71,13 +73,75 @@ impl Form {
     }
 }
 
-pub(crate) fn open(s: &mut Workspace, project: String) {
+/// Offer saved SSH hosts before looking up a project on Boat.
+pub(crate) fn open(s: &mut Workspace, project: Option<String>) {
     let l = live_mut(s);
+    let project = project.filter(|p| {
+        !p.trim().is_empty()
+            && !p.starts_with("ssh:")
+            && !caelum_core::remote::native::checkout_id(p)
+                .is_some_and(|id| l.app.personal_checkout(id))
+    });
     l.app.dismiss_vm_handoff();
     l.remote.form = Form::for_entry(l);
+    if !l.app.remote.saved.ssh_machines.is_empty() {
+        l.remote.form.project = project;
+        super::Setup::Choose.open(l);
+    } else if let Some(project) = project {
+        open_boat(l, project);
+    }
+}
+
+fn open_boat(l: &mut Live, project: String) {
     l.app.remote_picker(project);
     super::Setup::Pick.open(l);
     l.schedule();
+}
+
+pub(crate) fn choose_view(s: &Workspace, k: &Kit) -> El {
+    let l = live(s);
+    let mut list = col().w_full().gap(4.0);
+    if let Some(project) = l.remote.form.project.as_deref() {
+        let owner = project.to_owned();
+        let detail = l
+            .app
+            .projects
+            .iter()
+            .find(|candidate| candidate.path == project)
+            .map_or(project, |candidate| candidate.name.as_str());
+        list = list.child(
+            ui::choice("Boat VM", detail, false, k)
+                .key("remote-choose-boat")
+                .on_press(move |s: &mut Workspace| select_boat(s, &owner)),
+        );
+    }
+    list = list.children(super::launcher_ssh_group(
+        k,
+        l.app.remote.saved.ssh_machines.keys().map(String::as_str),
+        None,
+    ));
+    col()
+        .key("remote-destinations-scroll")
+        .w_full()
+        .min_h(0.0)
+        .shrink()
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(list)
+        .scroll_bar(k)
+}
+
+fn select_boat(s: &mut Workspace, project: &str) {
+    let l = live_mut(s);
+    if l.panels.overlay() != Some(Screen::VmSetup)
+        || l.remote.setup != super::Setup::Choose
+        || l.remote.form.project.as_deref() != Some(project)
+    {
+        return;
+    }
+    l.remote.form.project = None;
+    open_boat(l, project.to_owned());
 }
 
 pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {

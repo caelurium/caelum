@@ -9,7 +9,16 @@ pub(super) fn retire_vm_sessions(snapshot: &mut Value) {
     else {
         return;
     };
-    for checkout in checkouts.values_mut() {
+    for (id, checkout) in checkouts.iter_mut() {
+        // Personal SSH threads are native conversations with their own history.
+        if id.starts_with("ssh-")
+            || checkout
+                .pointer("/source/project")
+                .and_then(Value::as_str)
+                .is_some_and(|project| project.starts_with("ssh://checkout/"))
+        {
+            continue;
+        }
         if let Some(t) = checkout.get_mut("thread") {
             retire(t);
         }

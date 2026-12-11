@@ -60,6 +60,9 @@ impl Filter {
         let Some(c) = l.app.remote.saved.checkouts.get(id) else {
             return vec![];
         };
+        if c.ssh_machine_id().is_some() {
+            return local.collect();
+        }
         std::iter::once(&c.thread)
             .chain(&c.other_threads)
             .filter(|t| !(has_local && t.local_id.is_none() && t.is_blank()))
@@ -79,16 +82,34 @@ impl Filter {
     }
 
     pub fn can_switch(&self, l: &Live) -> bool {
-        !matches!(&self.source, Source::Machine(id) if !l.app.can_switch_vm_thread(id))
+        match &self.source {
+            Source::Machine(id) => {
+                l.app
+                    .remote
+                    .saved
+                    .checkouts
+                    .get(id)
+                    .is_some_and(|c| c.ssh_machine_id().is_some())
+                    || l.app.can_switch_vm_thread(id)
+            }
+            Source::History(_) => true,
+        }
     }
 
     pub fn notice<'a>(&self, l: &'a Live) -> Option<&'a str> {
         match &self.source {
             Source::History(scope) => l.app.notices.get(scope).map(String::as_str),
-            Source::Machine(id) if !l.app.can_switch_vm_thread(id) => {
-                Some("Finish the current VM operation before switching conversations.")
+            Source::Machine(id) => {
+                let personal = l
+                    .app
+                    .remote
+                    .saved
+                    .checkouts
+                    .get(id)
+                    .is_some_and(|c| c.ssh_machine_id().is_some());
+                (!personal && !l.app.can_switch_vm_thread(id))
+                    .then_some("Finish the current VM operation before switching conversations.")
             }
-            _ => None,
         }
     }
 
@@ -105,20 +126,38 @@ impl Filter {
                     .build(k)
                     .key("refresh-provider-history"),
             ),
-            Source::Machine(id) => (
-                l.app
+            Source::Machine(id) => {
+                let personal = l
+                    .app
                     .remote
                     .saved
                     .checkouts
                     .get(id)
-                    .map_or("VM", |c| c.title())
-                    .to_owned(),
-                quiet_button(&crate::PLUS, "New Boat conversation")
-                    .disabled(!l.app.can_start_vm_session(id))
-                    .on_press(new_conversation)
-                    .build(k)
-                    .key("new-vm-session"),
-            ),
+                    .is_some_and(|c| c.ssh_machine_id().is_some());
+                let action = if personal {
+                    quiet_button(&crate::PLUS, "New session")
+                        .disabled(!l.app.can_open_vm_session(id))
+                        .on_press(new_native_session)
+                        .build(k)
+                        .key("new-vm-session")
+                } else {
+                    quiet_button(&crate::PLUS, "New Boat conversation")
+                        .disabled(!l.app.can_start_vm_session(id))
+                        .on_press(new_conversation)
+                        .build(k)
+                        .key("new-vm-session")
+                };
+                (
+                    l.app
+                        .remote
+                        .saved
+                        .checkouts
+                        .get(id)
+                        .map_or("VM", |c| c.title())
+                        .to_owned(),
+                    action,
+                )
+            }
         };
         SidebarHeader::new(label)
             .count(count)
@@ -214,6 +253,19 @@ fn new_conversation(s: &mut Workspace) {
     if crate::remote::new_boat_conversation(s, &id) {
         close(s);
     }
+}
+
+fn new_native_session(s: &mut Workspace) {
+    let Some(Filter {
+        source: Source::Machine(id),
+        ..
+    }) = &live(s).commands.sessions
+    else {
+        return;
+    };
+    let id = id.clone();
+    crate::remote::new_session(s, &id);
+    close(s);
 }
 
 pub fn choose(s: &mut Workspace, target: &FeedSession, tx: &mut Tx) {

@@ -281,6 +281,14 @@ pub fn name(tree: &GitWorktree) -> &str {
 }
 
 pub fn project_name<'a>(app: &'a Application, project: &'a str) -> &'a str {
+    if let Some(name) = app
+        .native_checkout(project)
+        .filter(|checkout| checkout.ssh_machine_id().is_some())
+        .and_then(|checkout| checkout.machine())
+        .map(|machine| machine.name.as_str())
+    {
+        return name;
+    }
     app.projects
         .iter()
         .find(|p| p.path == project)
@@ -292,6 +300,18 @@ pub fn project_name<'a>(app: &'a Application, project: &'a str) -> &'a str {
 pub(crate) fn checkout_label(app: &Application, path: &str) -> String {
     let root = app.group_path(path);
     let project = project_name(app, root);
+    if let Some(personal) = app
+        .native_checkout(path)
+        .filter(|checkout| checkout.ssh_machine_id().is_some())
+    {
+        let folder = personal
+            .personal_folder()
+            .filter(|folder| !folder.is_empty() && *folder != project);
+        return folder.map_or_else(
+            || project.to_owned(),
+            |folder| format!("{project} / {folder}"),
+        );
+    }
     if root == path {
         return if project.is_empty() { path } else { project }.to_owned();
     }

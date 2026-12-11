@@ -4,20 +4,24 @@ use crate::remote::{Job, Machine, Phase, Thread, Turn};
 
 impl Workspace {
     pub fn can_switch_vm_thread(&self, id: &str) -> bool {
-        self.remote.saved.checkouts.get(id).is_some_and(|c| {
-            c.thread.turn() == &Turn::Idle
-                && !matches!(
-                    c.phase,
-                    Phase::Create(_)
-                        | Phase::Prepare {
-                            new_branch: Some(_),
-                            ..
-                        }
-                )
-        }) && !matches!(
-            self.remote.jobs.get(id),
-            Some(Job::Busy(_) | Job::Wait(_) | Job::Deleting(_))
-        ) && !matches!(self.remote.feeds.get(id), Some(Job::Busy(_) | Job::Wait(_)))
+        let Some(checkout) = self.remote.saved.checkouts.get(id) else {
+            return false;
+        };
+        !checkout.is_personal(id)
+            && checkout.thread.turn() == &Turn::Idle
+            && !matches!(
+                checkout.phase,
+                Phase::Create(_)
+                    | Phase::Prepare {
+                        new_branch: Some(_),
+                        ..
+                    }
+            )
+            && !matches!(
+                self.remote.jobs.get(id),
+                Some(Job::Busy(_) | Job::Wait(_) | Job::Deleting(_))
+            )
+            && !matches!(self.remote.feeds.get(id), Some(Job::Busy(_) | Job::Wait(_)))
             && !matches!(self.remote.lifetimes.get(id), Some(Job::Busy(_)))
             && !self.remote.interrupts.contains_key(id)
             && !self.publishing(id)

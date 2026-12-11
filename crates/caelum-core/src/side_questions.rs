@@ -117,8 +117,8 @@ pub(crate) fn run_codex_prompt(
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
+    let mut wire = wire::Wire::start(&mut cmd, processes, &io)?;
     io.block_on(async {
-        let mut wire = wire::Wire::start(&mut cmd, processes)?;
         let mut ignore = |_: &str| {};
         tokio::time::timeout(
             Duration::from_secs(30),
@@ -141,12 +141,7 @@ fn execute(
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
-    // Pipe conversion needs the I/O driver, while registering and reaping
-    // the child must happen outside the async turn.
-    let mut wire = {
-        let _entered = io.enter();
-        wire::Wire::start(&mut cmd, processes)?
-    };
+    let mut wire = wire::Wire::start(&mut cmd, processes, &io)?;
     let mut until = turn.until.clone();
     io.block_on(async {
         let mut last = None;

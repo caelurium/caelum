@@ -191,7 +191,7 @@ impl Conversation {
                 .collect(),
             Provider::Antigravity => antigravity::history_entries(data),
         };
-        reconciliation::merge(self, entries, older);
+        reconciliation::merge_history(self, provider, entries, older);
         if !older {
             for entry in &self.entries {
                 self.tasks.apply_entry(entry, entry.started_at);

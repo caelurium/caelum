@@ -112,9 +112,6 @@ pub(crate) fn open(l: &mut crate::live::Live) {
         l.panels.settings_search_cursor = 0;
         panels::open_page(l, panels::Screen::Settings);
     }
-    if l.panels.settings_page == Page::Remote && !l.fixture {
-        l.app.list_machines();
-    }
 }
 
 pub(crate) fn is_open(s: &Workspace) -> bool {
@@ -341,10 +338,6 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
                 l.panels.settings_search.clear();
                 l.panels.settings_search.focused = false;
                 l.panels.settings_search_cursor = 0;
-                if target == Page::Remote {
-                    l.app.list_machines();
-                    l.schedule();
-                }
                 tx.scroll_to_y("settings-scroll", 0.0);
             })
             .key(target.key()),

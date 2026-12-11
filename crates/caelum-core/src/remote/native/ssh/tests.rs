@@ -85,6 +85,28 @@ fn an_incomplete_pin_or_unusable_forwarded_endpoint_never_falls_back() {
     }
 }
 
+#[test]
+fn personal_first_use_and_changed_keys_never_autoaccept() {
+    let first = personal_failure(
+        "dev-box",
+        None,
+        "No ED25519 host key is known for dev-box and you have requested strict checking.\nHost key verification failed.\n",
+    );
+    assert!(first.contains("ssh -- dev-box"));
+    assert!(first.contains("will not accept an unknown host key"));
+
+    let changed = personal_failure(
+        "dev-box",
+        Some(2222),
+        "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key for dev-box has changed.\n",
+    );
+    assert!(changed.contains("ssh -p 2222 -- dev-box"));
+    assert!(changed.contains("will not accept a changed key"));
+
+    let denied = personal_failure("team@dev-box", None, "Permission denied (publickey).\n");
+    assert!(denied.contains("user, key and agent"));
+}
+
 #[tokio::test]
 async fn remote_paths_do_not_depend_on_the_laptop_filesystem() {
     use crate::{

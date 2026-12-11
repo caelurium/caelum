@@ -2,6 +2,7 @@
 
 An AI coding workspace for Apple Silicon Macs and Linux, with a native Rune desktop app and standalone Rust CLI. Work with project-scoped **Codex** and **OpenCode** sessions, browse files, review changes and manage GitHub pull requests in one place.
 
+- Native Codex and OpenCode sessions on Boat VMs or your own SSH machines.
 - Independent session drafts, streamed responses, tool activity and restored history.
 - Project and worktree navigation with remembered sessions and live Git status.
 - File search, read-only previews and file/selection attachments.
@@ -27,7 +28,7 @@ The repository also provides a `nix develop` shell. See [development setup](docs
 ## Documentation
 
 - [Desktop guide](docs/desktop.md) — sessions, commands, files, worktrees, settings and shortcuts
-- [Remote machines](docs/remote-machines.md) — continue a session with Codex or Pi on Boat and publish from the VM
+- [Remote machines](docs/remote-machines.md) — run Codex or OpenCode on Boat or on an SSH machine you control
 - [Pull requests](docs/pull-requests.md) — discovery, review feedback, checks and merging
 - [CLI guide](docs/cli.md) — terminal sessions and opening desktop projects
 - [Codex setup](docs/codex.md) · [OpenCode setup](docs/opencode.md)

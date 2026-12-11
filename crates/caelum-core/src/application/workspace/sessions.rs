@@ -373,6 +373,7 @@ impl Workspace {
             self.refresh(index);
         }
         self.restore_previous_pages(index);
+        self.remember_personal_provider(index);
     }
 
     pub(super) fn creating(&self, scope: &Scope) -> bool {

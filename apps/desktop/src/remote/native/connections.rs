@@ -1,12 +1,18 @@
 use caelum_core::{
     application::{Command, Event, Runtime, Store, Task, Workspace},
-    remote::native::{Binding, Client, NativeTarget, Notice, Status, lane, terminal::Launch},
+    remote::{
+        Host, SshMachine,
+        native::{Binding, Client, NativeTarget, Notice, Status, lane, terminal::Launch},
+    },
 };
 use rune::Waker;
 use std::collections::BTreeMap;
 
 struct Connection {
     binding: Binding,
+    /// The exact saved endpoint this tunnel was opened for. Editing the machine
+    /// must never redirect a pending request to the new address.
+    ssh: Option<(String, SshMachine)>,
     phase: Phase,
 }
 
@@ -47,25 +53,104 @@ impl Connection {
             Phase::TestConnecting { .. } => &Status::Connecting,
         }
     }
+
+    fn retire(&mut self, id: &str, reason: &str, notices: &mut Vec<(String, Notice)>) {
+        let reads = match &mut self.phase {
+            Phase::Live(LiveConnection {
+                state: LiveState::Connecting { reads },
+                ..
+            }) => std::mem::take(reads),
+            #[cfg(test)]
+            Phase::TestConnecting { reads } => std::mem::take(reads),
+            _ => Vec::new(),
+        };
+        fail_queued(reads, id, reason, notices);
+        notices.push((
+            id.into(),
+            Notice::Status(Status::Disconnected(reason.into())),
+        ));
+    }
+
+    /// A connection belongs to one immutable saved endpoint. Changes to the
+    /// address, or forgetting the machine, retire it before it can carry work.
+    fn stale(&self, app: &Workspace) -> Option<&'static str> {
+        let (machine_id, endpoint) = self.ssh.as_ref()?;
+        let Some(checkout) = app.native_checkout(&self.binding.project) else {
+            return Some(super::Blocked::Removed.reason());
+        };
+        match checkout.ssh_machine_id() {
+            Some(current) if current == machine_id => {}
+            Some(_) => return Some("This checkout now uses a different SSH machine."),
+            None => return Some("This checkout is no longer a personal SSH machine."),
+        }
+        let Some(current) = app.remote.saved.ssh_machines.get(machine_id) else {
+            return Some("This SSH machine was removed.");
+        };
+        if current.destination != endpoint.destination || current.port != endpoint.port {
+            return Some("This SSH machine’s address changed. Reconnect to use it.");
+        }
+        None
+    }
+}
+
+fn fail_queued(
+    reads: Vec<(u64, Command)>,
+    id: &str,
+    reason: &str,
+    notices: &mut Vec<(String, Notice)>,
+) {
+    for (request, _) in reads {
+        notices.push((
+            id.into(),
+            Notice::Event(Box::new(Event::Completed(request, Err(reason.into())))),
+        ));
+    }
 }
 
 #[derive(Default)]
-pub(crate) struct Connections(BTreeMap<String, Connection>);
+pub(crate) struct Connections {
+    lanes: BTreeMap<String, Connection>,
+    retired: Vec<(String, Notice)>,
+}
 
 impl Connections {
-    pub(super) fn ensure(&mut self, id: &str, target: NativeTarget, wake: Waker) {
-        if self.0.contains_key(id) {
+    pub(super) fn ensure(&mut self, app: &Workspace, id: &str, wake: Waker) {
+        if self.lanes.contains_key(id) {
             return;
         }
+        let checkout_id = id.split('/').next().unwrap_or_default();
+        let Some(checkout) = app.remote.saved.checkouts.get(checkout_id) else {
+            return;
+        };
+        let Some(target) = checkout.native_target() else {
+            return;
+        };
         let Ok(binding) = Binding::new(id, &target) else {
             return;
         };
-        let phase = match Client::start(
-            target,
-            id.ends_with("/opencode"),
-            Store::default_path(),
-            move || wake(),
-        ) {
+        let runner = id.ends_with("/opencode");
+        let ssh = checkout.ssh_machine_id().and_then(|machine_id| {
+            app.remote
+                .saved
+                .ssh_machines
+                .get(machine_id)
+                .cloned()
+                .map(|machine| (machine_id.to_owned(), machine))
+        });
+        let started = match &ssh {
+            Some((_, machine)) => Client::start_ssh(
+                target,
+                runner,
+                Store::default_path(),
+                machine.clone(),
+                move || wake(),
+            ),
+            None if checkout.is_personal(checkout_id) => {
+                Err("This SSH machine was removed.".into())
+            }
+            None => Client::start(target, runner, Store::default_path(), move || wake()),
+        };
+        let phase = match started {
             Ok(client) => Phase::Live(LiveConnection {
                 client,
                 state: LiveState::Connecting { reads: Vec::new() },
@@ -75,10 +160,18 @@ impl Connections {
                 announced: false,
             },
         };
-        self.0.insert(id.into(), Connection { binding, phase });
+        self.lanes.insert(
+            id.into(),
+            Connection {
+                binding,
+                ssh,
+                phase,
+            },
+        );
     }
+
     pub(crate) fn status(&self, id: &str) -> Option<&Status> {
-        Some(self.0.get(id)?.status())
+        Some(self.lanes.get(id)?.status())
     }
 
     /// A PTY launch for the exact checkout is only available through its live,
@@ -93,22 +186,22 @@ impl Connections {
                     state: LiveState::Connected,
                 }),
             ..
-        }) = self.0.get(id)
+        }) = self.lanes.get(id)
         else {
             return Err("Reconnect to the VM before opening a terminal.".into());
         };
         client.terminal()
     }
 
-    pub(super) fn retry(&mut self, id: &str) {
+    pub(crate) fn retry(&mut self, id: &str) {
         if let Some(Connection {
             phase: Phase::Live(live),
             ..
-        }) = self.0.get(id)
+        }) = self.lanes.get(id)
         {
             live.client.reconnect();
         } else {
-            self.0.remove(id);
+            self.lanes.remove(id);
         }
     }
 
@@ -120,10 +213,23 @@ impl Connections {
         request: u64,
         mut command: Command,
     ) -> Result<(), String> {
-        let Some(id) = Binding::owner(&mut command).and_then(|p| lane(p)) else {
+        let Some(owner) = Binding::owner(&mut command) else {
+            return local.submit(request, command);
+        };
+        let Some(id) = lane(owner) else {
+            if owner.starts_with("ssh://") {
+                return Err("This action has an invalid SSH scope.".into());
+            }
             return local.submit(request, command);
         };
         let checkout = id.split('/').next().unwrap_or_default();
+        if let Some(connection) = self.lanes.get_mut(id)
+            && let Some(reason) = connection.stale(app)
+        {
+            connection.retire(id, reason, &mut self.retired);
+            self.lanes.remove(id);
+            return Err(reason.into());
+        }
         if id.ends_with("/opencode")
             && !app
                 .remote
@@ -132,31 +238,23 @@ impl Connections {
                 .get(checkout)
                 .is_some_and(|c| c.opencode_runner)
         {
-            return Err("This VM is not an OpenCode runner.".into());
+            return Err("This machine is not an OpenCode runner.".into());
         }
-        if !self.0.contains_key(id)
+        if !self.lanes.contains_key(id)
             && app.can_open_vm_session(checkout)
             && super::unavailable(app, checkout).is_none()
-            && let (Some(target), Some(wake)) = (
-                app.remote
-                    .saved
-                    .checkouts
-                    .get(checkout)
-                    .and_then(|checkout| checkout.native_target()),
-                wake,
-            )
+            && let Some(wake) = wake
         {
-            self.ensure(id, target, wake);
+            self.ensure(app, id, wake);
         }
         let lane = self
-            .0
+            .lanes
             .get_mut(id)
-            .ok_or("Could not connect to the ready VM checkout.")?;
+            .ok_or("Could not connect to the ready machine checkout.")?;
         let command = lane.binding.outgoing(command)?;
         let queueable = matches!(
             &command,
             Command::Choices(_)
-                | Command::Skills(_)
                 | Command::SetSubagentModel { .. }
                 | Command::SetOrchestratorPreset { .. }
                 | Command::Start(_, _)
@@ -207,28 +305,30 @@ impl Connections {
                 state: LiveState::Connected,
             }) => client.submit(request, command),
             Phase::Live(_) | Phase::StartFailed { .. } | Phase::Fixture(_) => {
-                Err("Reconnect to the VM before trying again.".into())
+                Err("Reconnect to the machine before trying again.".into())
             }
             #[cfg(test)]
-            Phase::TestConnecting { .. } => Err("Reconnect to the VM before trying again.".into()),
+            Phase::TestConnecting { .. } => {
+                Err("Reconnect to the machine before trying again.".into())
+            }
         }
     }
 
     pub(super) fn drain(&mut self, app: &Workspace) -> Vec<(String, Notice)> {
-        let mut batch = Vec::new();
-        self.0.retain(|id, lane| {
+        let mut batch = std::mem::take(&mut self.retired);
+        self.lanes.retain(|id, lane| {
+            if let Some(reason) = lane.stale(app).or_else(|| {
+                super::unavailable(app, id.split('/').next().unwrap_or_default())
+                    .map(|block| block.reason())
+            }) {
+                lane.retire(id, reason, &mut batch);
+                return false;
+            }
             if let Phase::StartFailed { status, announced } = &mut lane.phase
                 && !*announced
             {
                 *announced = true;
                 batch.push((id.clone(), Notice::Status(status.clone())));
-            }
-            if let Some(reason) = super::unavailable(app, id.split('/').next().unwrap_or_default()) {
-                batch.push((
-                    id.clone(),
-                    Notice::Status(Status::Disconnected(reason.reason().into())),
-                ));
-                return false;
             }
             if let Phase::Live(live) = &mut lane.phase {
                 for notice in live.client.drain() {
@@ -243,9 +343,9 @@ impl Connections {
                             let queued = match std::mem::replace(
                                 &mut live.state,
                                 match &status {
-                                    Status::Connecting => LiveState::Connecting {
-                                        reads: Vec::new(),
-                                    },
+                                    Status::Connecting => {
+                                        LiveState::Connecting { reads: Vec::new() }
+                                    }
                                     Status::Connected => LiveState::Connected,
                                     Status::Disconnected(_) => {
                                         LiveState::Disconnected(status.clone())
@@ -270,16 +370,12 @@ impl Connections {
                                     }
                                 }
                                 Status::Disconnected(_) => {
-                                    for (request, _) in queued {
-                                        batch.push((
-                                            id.clone(),
-                                            Notice::Event(Box::new(Event::Completed(
-                                                request,
-                                                Err("The VM disconnected before this action was sent."
-                                                    .into()),
-                                            ))),
-                                        ));
-                                    }
+                                    fail_queued(
+                                        queued,
+                                        id,
+                                        "The machine disconnected before this action was sent.",
+                                        &mut batch,
+                                    );
                                 }
                                 Status::Connecting => {
                                     if let LiveState::Connecting { reads } = &mut live.state {
@@ -300,14 +396,22 @@ impl Connections {
 
     pub(crate) fn fixture(&mut self, id: &str, target: NativeTarget, offline: bool) {
         let status = if offline {
-            Status::Disconnected("VM disconnected. Your draft is saved.".into())
+            Status::Disconnected(
+                if target.machine.host == Host::Ssh {
+                    "SSH disconnected. Your draft is saved."
+                } else {
+                    "VM disconnected. Your draft is saved."
+                }
+                .into(),
+            )
         } else {
             Status::Connected
         };
-        self.0.insert(
+        self.lanes.insert(
             id.into(),
             Connection {
                 binding: Binding::new(id, &target).unwrap(),
+                ssh: None,
                 phase: Phase::Fixture(status),
             },
         );

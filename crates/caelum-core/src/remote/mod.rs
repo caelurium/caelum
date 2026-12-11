@@ -9,6 +9,7 @@ mod lifetime;
 mod models;
 pub mod native;
 mod runtime;
+mod ssh;
 mod stats;
 mod tools;
 
@@ -17,6 +18,7 @@ pub use chat::Continuation;
 pub use chat::Message;
 pub(crate) use chat::RecentChat;
 pub(crate) use checkout::github_slug;
+pub(crate) use checkout::valid_root;
 pub use checkout::BranchPublication;
 pub use checkout::ProviderDefaults;
 pub use checkout::PublishedBase;
@@ -29,6 +31,7 @@ pub use lifetime::Lifetime;
 pub use models::ModelCatalogue;
 pub use models::ModelLists;
 pub(crate) use runtime::Backend;
+pub use ssh::SshMachine;
 pub use stats::{Activity, Monitor, Process, Sample};
 pub use tools::ToolCall;
 pub use tools::ToolInspection;
@@ -58,6 +61,7 @@ impl fmt::Debug for Credential {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Host {
     Boat,
+    Ssh,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

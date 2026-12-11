@@ -15,6 +15,7 @@ impl Workspace {
         key: &str,
     ) -> Option<(&MachineId, &ToolSource, ToolState)> {
         if self.remote.saved.selected.as_deref() != Some(id)
+            || self.personal_checkout(id)
             || matches!(self.remote.jobs.get(id), Some(Job::Deleting(_)))
         {
             return None;

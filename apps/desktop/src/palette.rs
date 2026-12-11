@@ -181,10 +181,10 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
     entries.push(Entry::new(
         Section::Commands,
         "New session launcher",
-        "Choose a local project, worktree, or remote VM",
+        "Choose a project, worktree, or remote machine",
         Some("⇧⌘N"),
         None,
-        "start checkout vm worktree",
+        "start checkout vm ssh worktree",
         Action::Launcher,
     ));
     entries.extend([

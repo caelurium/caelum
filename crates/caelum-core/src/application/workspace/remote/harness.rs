@@ -4,6 +4,9 @@ use std::time::{Duration, Instant};
 
 impl Workspace {
     pub fn send_remote_draft(&mut self, id: &str, text: &str) -> Result<bool, String> {
+        if self.personal_checkout(id) {
+            return Ok(false);
+        }
         let expanded = self
             .templates
             .expand(&crate::templates::Target::Boat(id.into()), text)?;
@@ -11,7 +14,7 @@ impl Workspace {
     }
 
     pub fn send_remote(&mut self, id: &str, text: &str) -> bool {
-        if self.publishing(id) {
+        if self.publishing(id) || self.personal_checkout(id) {
             return false;
         }
         let Some(c) = self.remote.saved.checkouts.get_mut(id) else {
@@ -52,6 +55,9 @@ impl Workspace {
     }
 
     pub fn recover_remote(&mut self, id: &str, prompt: &str) {
+        if self.personal_checkout(id) {
+            return;
+        }
         let Some(c) = self.remote.saved.checkouts.get(id) else {
             return;
         };
@@ -70,6 +76,9 @@ impl Workspace {
 
     /// After inspecting Boat, the user can discard the uncertain submission. No network effect.
     pub fn dismiss_remote_submission(&mut self, id: &str) {
+        if self.personal_checkout(id) {
+            return;
+        }
         if matches!(self.remote.feeds.get(id), Some(Job::Busy(_)))
             || matches!(self.remote.jobs.get(id), Some(Job::Deleting(_)))
         {
@@ -88,6 +97,9 @@ impl Workspace {
     }
 
     pub fn follow_remote(&mut self, id: &str) {
+        if self.personal_checkout(id) {
+            return;
+        }
         let Some(c) = self.remote.saved.checkouts.get(id) else {
             return;
         };
@@ -100,6 +112,9 @@ impl Workspace {
     }
 
     fn feed_request(&mut self, id: &str, op: Operation) {
+        if self.personal_checkout(id) {
+            return;
+        }
         if matches!(self.remote.feeds.get(id), Some(Job::Busy(_)))
             || matches!(self.remote.jobs.get(id), Some(Job::Deleting(_)))
         {
@@ -110,7 +125,8 @@ impl Workspace {
     }
 
     pub fn interrupt_remote(&mut self, id: &str) {
-        if self.remote.interrupts.contains_key(id)
+        if self.personal_checkout(id)
+            || self.remote.interrupts.contains_key(id)
             || matches!(self.remote.jobs.get(id), Some(Job::Deleting(_)))
         {
             return;

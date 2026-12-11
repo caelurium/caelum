@@ -1,17 +1,29 @@
 use super::{commands, NativeTarget};
 use crate::application::{Command, Event, Reply, Task, TaskReply};
 
-/// The saved checkout ID names a Boat account/machine/repository. A VM path alone
-/// cannot distinguish two machines (or a local checkout with the same path).
+/// The saved checkout ID names a machine and repository, or a personal SSH
+/// machine and physical root. A VM path alone cannot distinguish two machines
+/// (or a local checkout with the same path).
 pub fn project_key(checkout: &str) -> String {
-    format!("boat://checkout/{checkout}")
+    let scheme = if checkout.starts_with("ssh-") {
+        "ssh"
+    } else {
+        "boat"
+    };
+    format!("{scheme}://checkout/{checkout}")
 }
 pub fn checkout_id(project: &str) -> Option<&str> {
-    project.strip_prefix("boat://checkout/")?.split('/').next()
+    checkout_path(project)?.split('/').next()
+}
+
+fn checkout_path(project: &str) -> Option<&str> {
+    project
+        .strip_prefix("boat://checkout/")
+        .or_else(|| project.strip_prefix("ssh://checkout/"))
 }
 
 pub fn lane(project: &str) -> Option<&str> {
-    let path = project.strip_prefix("boat://checkout/")?;
+    let path = checkout_path(project)?;
     Some(
         path.split_once("/opencode/")
             .map_or(path, |(_, worker)| &path[..path.len() - worker.len() - 1]),

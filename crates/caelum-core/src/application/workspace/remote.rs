@@ -8,6 +8,7 @@ mod link;
 mod models;
 mod native;
 mod removal;
+mod ssh;
 mod stats;
 #[cfg(test)]
 mod tests;

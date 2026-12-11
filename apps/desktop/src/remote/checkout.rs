@@ -63,9 +63,12 @@ pub(crate) fn enter(s: &mut Workspace) {
         return;
     }
     if let Some(id) = live(s).app.remote.saved.selected.clone()
-        && live(s).app.remote.saved.checkouts[&id]
+        && (live(s).app.remote.saved.checkouts[&id]
             .thread
             .awaiting_native()
+            || live(s).app.remote.saved.checkouts[&id]
+                .ssh_machine_id()
+                .is_some())
     {
         session(s, &id, SessionIntent::Reopen);
         return;
@@ -75,6 +78,17 @@ pub(crate) fn enter(s: &mut Workspace) {
 
 pub(crate) fn open_session_row(s: &mut Workspace, link: &VmLink) {
     dismiss_wait(live_mut(s));
+    if live(s)
+        .app
+        .remote
+        .saved
+        .checkouts
+        .get(&link.checkout)
+        .is_some_and(|c| c.ssh_machine_id().is_some())
+    {
+        session(s, &link.checkout, SessionIntent::Reopen);
+        return;
+    }
     let local = live(s).app.local_for_vm_thread(link);
     if live_mut(s).app.open_vm_thread(link) {
         if live(s).app.remote.saved.checkouts[&link.checkout]
@@ -116,17 +130,16 @@ pub(crate) fn select(s: &mut Workspace, id: &str) {
 }
 
 fn native_lane(l: &Live, id: &str, provider: Option<Provider>) -> String {
-    let runner = l
-        .app
-        .remote
-        .saved
-        .checkouts
-        .get(id)
-        .is_some_and(|c| c.opencode_runner);
+    let Some(checkout) = l.app.remote.saved.checkouts.get(id) else {
+        return id.to_owned();
+    };
+    if checkout.is_personal(id) {
+        return super::native::personal_lane(&l.app, id, provider);
+    }
     // Legacy/explicit calls without a provider keep the checkout's runner lane. A displayed
     // provider only takes that lane when it is actually OpenCode; Codex on a runner checkout
     // still uses its own native lane.
-    if runner && provider.is_none_or(|provider| provider == Provider::OpenCode) {
+    if checkout.opencode_runner && provider.is_none_or(|p| p == Provider::OpenCode) {
         format!("{id}/opencode")
     } else {
         id.to_owned()
@@ -134,7 +147,11 @@ fn native_lane(l: &Live, id: &str, provider: Option<Provider>) -> String {
 }
 
 pub(super) fn session(s: &mut Workspace, id: &str, intent: SessionIntent) {
-    session_for(s, id, intent, None);
+    let provider = live(s)
+        .app
+        .personal_checkout(id)
+        .then(|| super::native::personal_provider(&live(s).app, id));
+    session_for(s, id, intent, provider);
 }
 
 pub(super) fn session_for(
@@ -201,21 +218,31 @@ pub(crate) fn sync(l: &mut Live, tx: &mut Tx) -> bool {
         l.remote.restored = true;
         if !l.app.opening_project()
             && l.app.selected.is_none()
-            && let Some(id) = l.app.remote.saved.selected.clone()
+            && let Some(id) = l
+                .app
+                .remote
+                .saved
+                .selected
+                .take()
+                .filter(|id| l.app.remote.saved.checkouts.contains_key(id))
         {
             l.app.select_remote(&id);
             l.panels.screen = Screen::Remote;
             let checkout = &l.app.remote.saved.checkouts[&id];
+            let personal = checkout.is_personal(&id);
             let thread = &checkout.thread;
-            if (thread.is_blank()
-                && matches!(
-                    thread.provider,
-                    caelum_core::remote::VmProvider::Codex
-                        | caelum_core::remote::VmProvider::OpenCode
-                ))
+            if personal
+                || (thread.is_blank()
+                    && matches!(
+                        thread.provider,
+                        caelum_core::remote::VmProvider::Codex
+                            | caelum_core::remote::VmProvider::OpenCode
+                    ))
                 || thread.awaiting_native()
             {
-                l.remote.open_when_ready = Some((id, Open::Native(SessionIntent::Reopen, None)));
+                let provider = personal.then(|| super::native::personal_provider(&l.app, &id));
+                l.remote.open_when_ready =
+                    Some((id, Open::Native(SessionIntent::Reopen, provider)));
             }
             changed = true;
         }
@@ -263,6 +290,7 @@ pub(crate) fn sync(l: &mut Live, tx: &mut Tx) -> bool {
         tx.wake_after(at.saturating_duration_since(now));
     }
     changed |= super::changes::sync(l);
+    changed |= super::personal::poll(l);
     changed
 }
 

@@ -22,10 +22,21 @@ impl Access {
             };
             let path = format!("{state}/opencode/service.json");
             let (_channel, files) = self.sftp().await?;
-            service::Service::new(self, &files, &path)?
+            let endpoint = service::Service::new(self, &files, &path)?
                 .endpoint()
-                .await?
-                .ok_or_else(|| "OpenCode is offline. Refresh the runner checkout.".into())
+                .await
+                .map_err(|e| match self.personal_destination() {
+                    Some(name) => format!(
+                        "{e} Repair or restart the compatible OpenCode service on {name}, then reconnect."
+                    ),
+                    None => e,
+                })?;
+            endpoint.ok_or_else(|| match self.personal_destination() {
+                Some(name) => format!(
+                    "OpenCode is not running on {name}. Start OpenCode there and keep its loopback service running, then reconnect."
+                ),
+                None => "OpenCode is offline. Refresh the runner checkout.".into(),
+            })
         })
     }
 
@@ -68,6 +79,9 @@ pub(in crate::remote) async fn prepare_runner(
     boat: &Boat,
     target: NativeTarget,
 ) -> Result<(), String> {
+    if target.machine.host != crate::remote::Host::Boat {
+        return Err("Boat runner setup cannot run on a personal SSH machine.".into());
+    }
     let tunnel =
         ssh::runner_tunnel(boat, &target, crate::application::Store::default_path()).await?;
     tunnel
@@ -157,4 +171,32 @@ async fn prepare_at(access: &Access, home: &str, state: &str) -> Result<(), Stri
         auth::sync_openai_oauth(port, &password, payload).await;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod personal_tests {
+    use super::*;
+    use crate::remote::{Host, MachineId};
+
+    #[tokio::test]
+    async fn boat_runner_setup_never_runs_for_a_personal_machine() {
+        let boat = Boat {
+            client: boat_sdk::Client::from_config(boat_sdk::Config::new("example-key").unwrap())
+                .unwrap(),
+            account: "account".into(),
+        };
+        let target = NativeTarget {
+            machine: MachineId {
+                host: Host::Ssh,
+                account: String::new(),
+                id: "ssh-fixture".into(),
+            },
+            repository: "remote-only".into(),
+            checkout_root: "/home/user/remote-only".into(),
+        };
+        assert!(prepare_runner(&boat, target)
+            .await
+            .unwrap_err()
+            .contains("personal SSH machine"));
+    }
 }

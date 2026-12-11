@@ -32,6 +32,7 @@ pub(super) fn rows(l: &Live) -> Vec<Row> {
     let name = project
         .as_deref()
         .map_or_else(String::new, |project| project_name(l, project));
+    let has_hosts = !l.app.remote.saved.ssh_machines.is_empty();
     let key = |name: &str, suffix: &str| {
         project.as_deref().map_or_else(
             || suffix.to_owned(),
@@ -73,7 +74,7 @@ pub(super) fn rows(l: &Live) -> Vec<Row> {
                 format!("Open {name} on a remote machine…")
             },
             key: key("launch-remote", "launch-remote"),
-            enabled: project.is_some(),
+            enabled: project.is_some() || has_hosts,
         },
         Row {
             action: Action::CreateVm,
@@ -144,12 +145,11 @@ pub(super) fn activate(s: &mut Workspace, tx: &mut Tx, action: &Action) {
             crate::checkouts::manage(s, project);
         }
         Action::Remote(project) => {
-            let Some(project) = project else {
-                return;
-            };
-            let source = crate::remote::launch_source_for(live(s), project).to_owned();
+            let project = project
+                .as_deref()
+                .map(|project| crate::remote::launch_source_for(live(s), project).to_owned());
             close_and_settle(s);
-            crate::remote::open(s, source);
+            crate::remote::open(s, project);
         }
         Action::CreateVm => {
             close_and_settle(s);

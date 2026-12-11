@@ -54,21 +54,26 @@ fn resolved_launch_provider(l: &crate::live::Live) -> caelum_core::application::
 }
 
 fn search_field(state: &State, label: &str, k: &Kit) -> El {
-    ui::field(&state.query, label, "Find a project, worktree or VM…", k)
-        .edit_menu_changed(
-            "launch-search",
-            |s| Some(&mut live_mut(s).panels.palette_mut()?.query),
-            |s, tx| {
-                if let Some(state) = live_mut(s).panels.palette_mut() {
-                    state.active = 0;
-                    if let Mode::Projects(picker) = &mut state.mode {
-                        picker.reset_for_search();
-                    }
+    ui::field(
+        &state.query,
+        label,
+        "Find a project, worktree or machine…",
+        k,
+    )
+    .edit_menu_changed(
+        "launch-search",
+        |s| Some(&mut live_mut(s).panels.palette_mut()?.query),
+        |s, tx| {
+            if let Some(state) = live_mut(s).panels.palette_mut() {
+                state.active = 0;
+                if let Mode::Projects(picker) = &mut state.mode {
+                    picker.reset_for_search();
                 }
-                tx.scroll_to_instant("launcher-projects-scroll", 0., 0.);
-            },
-        )
-        .on_input_key(on_key)
+            }
+            tx.scroll_to_instant("launcher-projects-scroll", 0., 0.);
+        },
+    )
+    .on_input_key(on_key)
 }
 
 pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
@@ -97,9 +102,14 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
     body = body.child(search_field(state, "Find session destination", k));
     let results = Results::new(l, &state.query.text);
     let active = results.choices.get(state.active);
+    let machines = crate::remote::launcher_ssh_group(
+        k,
+        results.choices.iter().filter_map(Choice::ssh_id),
+        active.and_then(Choice::ssh_id),
+    );
     let mut projects = col().w_full().gap(12.0);
     let selected = crate::checkouts::navigation_path(l);
-    if results.groups.is_empty() {
+    if results.groups.is_empty() && machines.is_none() {
         projects = projects.child(
             ui::empty(
                 "No matching destinations",
@@ -147,7 +157,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
                 .child(
                     quiet_button(&ui::SERVER, "Run on remote machine…")
                         .on_press(move |s: &mut Workspace| {
-                            crate::remote::open(s, remote_project.clone())
+                            crate::remote::open(s, Some(remote_project.clone()))
                         })
                         .build(k)
                         .key(crate::code_view::source_key(&project.path, "launch-remote")),
@@ -245,7 +255,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .child(projects)
+            .child(projects.children(machines))
             .key("launcher-projects-scroll")
             .scroll_bar(k),
     )
@@ -299,6 +309,16 @@ fn launch(s: &mut Workspace, path: &str) {
 enum Choice<'a> {
     Local(&'a str),
     Vm(&'a str),
+    Ssh(&'a str),
+}
+
+impl<'a> Choice<'a> {
+    fn ssh_id(&self) -> Option<&'a str> {
+        match self {
+            Self::Ssh(id) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 struct Group<'a> {
@@ -310,6 +330,29 @@ struct Group<'a> {
 struct Results<'a> {
     groups: Vec<Group<'a>>,
     choices: Vec<Choice<'a>>,
+}
+
+fn matching_ssh_machines<'a>(l: &'a Live, query: &str) -> impl Iterator<Item = &'a str> {
+    let saved = &l.app.remote.saved;
+    saved.ssh_machines.iter().filter_map(move |(id, machine)| {
+        if query.is_empty() {
+            return Some(id.as_str());
+        }
+        let mut terms = format!("{} {} ssh", machine.name, machine.display_address());
+        for (checkout_id, checkout) in saved
+            .checkouts
+            .iter()
+            .filter(|(_, c)| c.ssh_machine_id() == Some(id.as_str()))
+        {
+            let provider = crate::remote::native::personal_provider(&l.app, checkout_id).name();
+            terms.push_str(&format!(
+                " {provider} {} {}",
+                checkout.source.repository,
+                checkout.branch().unwrap_or("")
+            ));
+        }
+        terms.to_lowercase().contains(query).then_some(id.as_str())
+    })
 }
 
 impl<'a> Results<'a> {
@@ -357,6 +400,9 @@ impl<'a> Results<'a> {
             );
             let mut vms = Vec::new();
             for (id, checkout) in &l.app.remote.saved.checkouts {
+                if checkout.ssh_machine_id().is_some() {
+                    continue;
+                }
                 if let caelum_core::remote::Phase::Ready { machine, branch } = &checkout.phase
                     && l.app.group_path(&checkout.source.project) == project.path
                     && (parent
@@ -382,6 +428,7 @@ impl<'a> Results<'a> {
                 });
             }
         }
+        choices.extend(matching_ssh_machines(l, &query).map(Choice::Ssh));
         Self { choices, groups }
     }
 }
@@ -425,6 +472,10 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
                         let id = (*id).to_owned();
                         crate::remote::new_session(s, &id);
                     }
+                    Choice::Ssh(id) => {
+                        let id = (*id).to_owned();
+                        crate::remote::open_ssh_machine(s, &id);
+                    }
                 }
             }
             return true;
@@ -434,6 +485,7 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let key = match &results.choices[next] {
         Choice::Local(path) => crate::code_view::source_key(path, "launch"),
         Choice::Vm(id) => format!("launch-vm-row-{id}"),
+        Choice::Ssh(id) => format!("launch-ssh-{id}"),
     };
     live_mut(s).panels.palette_mut().unwrap().active = next;
     tx.focus("launch-search", false);

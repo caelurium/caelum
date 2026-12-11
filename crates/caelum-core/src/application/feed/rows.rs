@@ -98,7 +98,12 @@ impl Workspace {
             if !includes(&c.source.project) {
                 continue;
             }
+            let personal = c.ssh_machine_id().is_some();
             for t in c.threads() {
+                // Personal checkouts have no managed Boat/Pi chat rows at all.
+                if personal {
+                    continue;
+                }
                 if t.is_blank()
                     && t.local_id.is_none()
                     && self.sessions.iter().any(|s| {
@@ -170,10 +175,16 @@ impl Workspace {
                     .to_lowercase()
                     .contains(&query)
                 };
+                let personal = c.ssh_machine_id().is_some();
                 for t in c.threads() {
                     let active = t.turn() != &Turn::Idle;
                     let activity_order = matches!(feed, Feed::Sidebar { .. }) && active;
                     if active_only && !active {
+                        continue;
+                    }
+                    // Personal checkouts have no managed Boat/Pi chat row; their
+                    // drafts and sessions live in the native session slots.
+                    if personal {
                         continue;
                     }
                     if t.is_blank()

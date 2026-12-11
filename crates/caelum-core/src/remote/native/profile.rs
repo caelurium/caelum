@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests;
 use super::{digest, NativeTarget};
-use crate::remote::MachineId;
+use crate::remote::{Host, MachineId};
 use std::{
     fs,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
@@ -32,8 +32,14 @@ fn guard(owner: &Path) -> Result<fs::File, String> {
 }
 impl NativeTarget {
     pub fn store_path(&self, parent: &Path) -> PathBuf {
+        let repository = match self.machine.host {
+            Host::Boat => digest(self.repository.to_ascii_lowercase().as_bytes()),
+            // Personal machines have no repository slug. Keep drafts isolated by
+            // the machine UUID and the exact, case-sensitive physical root.
+            Host::Ssh => digest(format!("{}\0{}", self.machine.id, self.checkout_root).as_bytes()),
+        };
         owner(parent, &self.machine)
-            .join(digest(self.repository.to_ascii_lowercase().as_bytes()))
+            .join(repository)
             .join("workspace.json")
     }
     pub fn with_live_profile<T>(

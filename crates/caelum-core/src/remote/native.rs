@@ -20,10 +20,14 @@ pub use client::Status;
 pub(crate) use profile::retire;
 pub(super) use runner::prepare_runner;
 pub(crate) use ssh::Access;
+pub use ssh::{
+    browse_ssh_directory, create_ssh_checkout, SshCheckoutRequest, SshDirectory,
+    SshDirectoryRequest,
+};
 
 use super::{
     checkout::{repo_name, valid_root},
-    MachineId,
+    Host, MachineId,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -46,18 +50,22 @@ pub struct NativeTarget {
 
 impl NativeTarget {
     pub fn root(&self) -> Result<String, String> {
-        if self.machine.account.trim().is_empty()
-            || self.machine.id.is_empty()
-            || self.machine.id.len() > 256
-            || !self
-                .machine
+        let machine = &self.machine;
+        let valid_id = (1..=256).contains(&machine.id.len())
+            && machine
                 .id
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-        {
-            return Err("A native workspace needs an identified Boat machine.".into());
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b));
+        if !valid_id || (machine.host == Host::Boat && machine.account.trim().is_empty()) {
+            return Err(match machine.host {
+                Host::Boat => "A native workspace needs an identified Boat machine.",
+                Host::Ssh => "A native workspace needs an identified SSH machine.",
+            }
+            .into());
         }
-        repo_name(&self.repository)?;
+        if machine.host == Host::Boat {
+            repo_name(&self.repository)?;
+        }
         if !valid_root(&self.checkout_root) {
             return Err("Refresh the VM checkout to verify its directory.".into());
         }

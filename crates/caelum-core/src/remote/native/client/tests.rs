@@ -1,7 +1,7 @@
 use super::*;
 use crate::application::{ExportFormat, Options, Provider, Scope, SessionKey};
 use crate::remote::native::{Binding, NativeTarget};
-use crate::remote::{Host, MachineId};
+use crate::remote::{Host, MachineId, SshMachine};
 use std::{
     path::Path,
     sync::{atomic::AtomicBool, mpsc as blocking},
@@ -59,6 +59,53 @@ fn runner_dispatch_rejects_codex_commands_on_opencode_runner() {
             effort: None,
         })
         .is_err());
+}
+
+#[test]
+fn connections_reject_the_wrong_transport_and_invalid_ssh_settings() {
+    let machine = SshMachine {
+        name: "Fixture".into(),
+        destination: "fixture".into(),
+        port: None,
+    };
+    let boat = NativeTarget {
+        machine: MachineId {
+            host: Host::Boat,
+            account: "account".into(),
+            id: "vm".into(),
+        },
+        repository: "example/project".into(),
+        checkout_root: "/vm/project".into(),
+    };
+    assert!(
+        Client::start_ssh(boat, false, PathBuf::new(), machine.clone(), || {})
+            .err()
+            .unwrap()
+            .contains("Use Boat")
+    );
+
+    let ssh = NativeTarget {
+        machine: MachineId {
+            host: Host::Ssh,
+            account: String::new(),
+            id: "fixture".into(),
+        },
+        repository: "remote-only".into(),
+        checkout_root: "/home/me/remote-only".into(),
+    };
+    assert!(Client::start(ssh.clone(), false, PathBuf::new(), || {})
+        .err()
+        .unwrap()
+        .contains("personal SSH"));
+    let invalid = SshMachine {
+        port: Some(0),
+        ..machine
+    };
+    let validation = invalid.validate().unwrap_err();
+    assert_eq!(
+        Client::start_ssh(ssh, false, PathBuf::new(), invalid, || {}).err(),
+        Some(validation),
+    );
 }
 
 #[test]

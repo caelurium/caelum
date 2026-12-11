@@ -143,11 +143,16 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
     let results = Results::new(l, picker, &state.query.text);
     let active = state.active.min(results.choices.len().saturating_sub(1));
     let focused = results.choices.get(active);
+    let machines = crate::remote::launcher_ssh_group(
+        k,
+        results.choices.iter().filter_map(Choice::ssh_id),
+        focused.and_then(Choice::ssh_id),
+    );
     let mut list = col()
         .w_full()
         .gap(4.0)
         .role("list")
-        .label("Projects, worktrees and VMs");
+        .label("Projects, worktrees and remote machines");
     if results.general {
         list = list.child(
             ui::choice(
@@ -161,7 +166,7 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
             .on_press(|s: &mut Workspace| activate(s, &Choice::General)),
         );
     }
-    if results.groups.is_empty() && !results.general {
+    if results.groups.is_empty() && !results.general && machines.is_none() {
         list = list.child(
             ui::empty("No matching destinations", "Try another name.", k)
                 .key("launcher-empty")
@@ -180,14 +185,14 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(list)
+        .child(list.children(machines))
         .scroll_bar(k)
 }
 
 fn view(s: &Workspace, k: &Kit, state: &State, picker: &Picker, outer: f32, height: f32) -> El {
     let width = (outer - 12.0).max(1.0);
-    let search = super::search_field(state, "Find a project, worktree or VM", k).autofocus();
-    let manage = quiet_button(&ui::MORE, "Manage projects, worktrees and VMs")
+    let search = super::search_field(state, "Find a project, worktree or machine", k).autofocus();
+    let manage = quiet_button(&ui::MORE, "Manage projects, worktrees and remote machines")
         .expanded(picker.menu)
         .on_press_tx(|s: &mut Workspace, tx| {
             if let Some(picker) = picker_mut(s) {
@@ -223,6 +228,7 @@ fn activate(s: &mut Workspace, choice: &Choice) {
         Choice::General => switch::general(s),
         Choice::Project(path) | Choice::Local(path) => switch::local(s, path),
         Choice::Vm(id) => switch::vm(s, id),
+        Choice::Ssh(id) => crate::remote::open_ssh_machine(s, id),
     }
     if live(s).panels.overlay() == Some(Screen::Palette) {
         close(s);
