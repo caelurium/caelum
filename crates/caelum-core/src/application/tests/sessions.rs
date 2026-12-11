@@ -9,9 +9,11 @@ fn new_thread_keeps_only_the_displayed_draft_and_claims_only_unused_slots() {
     let named = app.new_session(scope.clone());
     let typed = app.new_session(scope.clone());
     let spare = app.new_session(scope.clone());
+    let indented = app.new_session(scope.clone());
     app.sessions[displayed].draft = "Keep my draft".into();
     app.sessions[named].title = "Review the provider adapters".into();
     app.sessions[typed].draft = "Someone else's unsent work".into();
+    app.sessions[indented].draft = "\n    ".into();
 
     app.select(displayed);
     assert_eq!(app.new_thread(scope.clone(), Some(displayed)), displayed);
@@ -28,6 +30,8 @@ fn new_thread_keeps_only_the_displayed_draft_and_claims_only_unused_slots() {
     assert_eq!(fresh, app.sessions.len() - 1);
     assert_ne!(fresh, named);
     assert_ne!(fresh, typed);
+    assert_ne!(fresh, indented);
+    assert_eq!(app.sessions[indented].draft, "\n    ");
 }
 
 #[test]
