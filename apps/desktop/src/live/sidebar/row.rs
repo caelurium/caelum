@@ -67,6 +67,7 @@ impl Card<'_> {
                     .font(k.ty.small)
                     .color(k.c.text_muted)
                     .max_w(100.0)
+                    .help_when_truncated(self.project)
                     .truncate()
                     .min_w(0.0),
             )
@@ -75,7 +76,9 @@ impl Card<'_> {
             .children(show_branch.then(|| text("·").font(k.ty.small).color(k.c.text_faint)))
             .child(
                 if show_branch {
-                    ui::metadata(self.detail, k).truncate()
+                    ui::metadata(self.detail, k)
+                        .truncate()
+                        .help_when_truncated(self.detail)
                 } else {
                     rune::el()
                 }
@@ -105,9 +108,17 @@ impl Card<'_> {
                         .children(self.glyph)
                         .child(
                             text(title)
-                                .font(crate::theme::row_title(k))
+                                .font(rune::TextStyle {
+                                    weight: if selected {
+                                        600.0
+                                    } else {
+                                        k.ty.ui_medium.weight
+                                    },
+                                    ..crate::theme::row_title(k)
+                                })
                                 .color(k.c.text_base)
                                 .truncate()
+                                .help_when_truncated(title)
                                 .min_w(0.0)
                                 .grow(1.0),
                         )
@@ -124,7 +135,7 @@ impl Card<'_> {
         .focusable(true)
         .focus_selected(selected)
         .focus_group()
-        .focus_ring(1.0, 0.0, k.c.border_focus)
+        .focus_ring(1.5, -1.5, k.c.border_focus)
         .position_in_set(position + 1, count)
     }
 }

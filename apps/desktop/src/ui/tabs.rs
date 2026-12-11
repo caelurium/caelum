@@ -13,10 +13,13 @@ use caelum_core::{
     application::{FeedSession, Workspace as Application},
     remote::VmLink,
 };
-use rune::{El, Tx, icon};
+use rune::{El, Tx, icon, row};
 use rune_kit::{
     ControlSize, IconButton, IconButtonVariant, Kit, glyphs,
-    shell::{TabDragState, TabItem, TabItemStatus, TabOrientation, TabReorder, TabStrip, TabWords},
+    shell::{
+        TabDragState, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabReorder, TabStrip,
+        TabWords,
+    },
 };
 
 #[derive(Clone)]
@@ -106,6 +109,7 @@ pub(crate) struct Close {
 pub struct State {
     open: Vec<Open>,
     drag: TabDragState,
+    revealed: Option<(usize, usize, u32)>,
 }
 
 impl State {
@@ -177,6 +181,19 @@ impl State {
         self.open.iter().find(|tab| tab.matches(feed)).map(Open::id)
     }
 
+    // Reveal on selection or resize, but let the user scroll away to browse other tabs.
+    pub(crate) fn reveal(&mut self, active: Option<&FeedSession>, width: f32, tx: &mut Tx) {
+        let target = active
+            .and_then(|feed| self.open.iter().position(|tab| tab.matches(feed)))
+            .map(|index| (index, self.open.len(), width as u32));
+        if self.revealed != target {
+            self.revealed = target;
+            if let Some((index, ..)) = target {
+                tx.scroll_into_view(format!("t-{}", self.open[index].id()));
+            }
+        }
+    }
+
     fn get(&self, id: &str) -> Option<Open> {
         self.open.iter().find(|tab| tab.id() == id).cloned()
     }
@@ -221,6 +238,8 @@ fn activate(s: &mut Workspace, tab: &Open) {
 pub(crate) fn select(s: &mut Workspace, id: &str) {
     let tab = live(s).tabs.get(id);
     if let Some(tab) = tab {
+        // The switcher can reselect the active tab after the user scrolled it away.
+        live_mut(s).tabs.revealed = None;
         activate(s, &tab);
     }
 }
@@ -300,17 +319,16 @@ fn status(
     status.filter(|status| !active || *status == TabItemStatus::Busy)
 }
 
-fn item<'a>(s: &'a Workspace, k: &Kit, tab: &Open, active: bool) -> TabItem<'a, Workspace> {
-    let l = live(s);
-    let (title, provider) = match tab {
+fn identity(app: &Application, tab: &Open) -> (String, String) {
+    match tab {
         Open::Local { index, .. } => {
-            let session = &l.app.sessions[*index];
+            let session = &app.sessions[*index];
             (
                 title(session),
                 ui::provider_name(session.scope.provider).to_owned(),
             )
         }
-        Open::Vm(link) => link.resolve(&l.app.remote.saved).map_or_else(
+        Open::Vm(link) => link.resolve(&app.remote.saved).map_or_else(
             || ("Untitled session".to_owned(), "VM".to_owned()),
             |(_, thread)| {
                 (
@@ -319,7 +337,12 @@ fn item<'a>(s: &'a Workspace, k: &Kit, tab: &Open, active: bool) -> TabItem<'a, 
                 )
             },
         ),
-    };
+    }
+}
+
+fn item<'a>(s: &'a Workspace, k: &Kit, tab: &Open, active: bool) -> TabItem<'a, Workspace> {
+    let l = live(s);
+    let (title, provider) = identity(&l.app, tab);
     let glyph = icon(ui::provider_glyph_named(&provider), 14.0)
         .color(if active {
             k.c.icon_base
@@ -364,12 +387,63 @@ pub(crate) fn strip(s: &Workspace, k: &Kit, viewport: Option<f32>) -> El {
             item(s, k, tab, is_active)
         })
         .collect();
-    let drag = &l.tabs.drag;
+    const MIN_WIDTH: f32 = 132.0;
+    const GAP: f32 = 3.0;
+    let crowded = items.len() > 1
+        && viewport.is_some_and(|w| items.len() as f32 * (MIN_WIDTH + GAP) + 28.0 > w);
+    let trailing = if crowded {
+        row()
+            .center_y()
+            .gap(GAP)
+            .child(plus(k))
+            .child(crate::context::tab_switcher(
+                s,
+                k,
+                "thread-switcher",
+                "Open threads",
+                |l| {
+                    let active = l.app.selected_feed_session();
+                    l.tabs
+                        .open
+                        .iter()
+                        .map(|tab| {
+                            let (title, provider) = identity(&l.app, tab);
+                            let project = match tab {
+                                Open::Local { index, .. } => crate::checkouts::project_name(
+                                    &l.app,
+                                    &l.app.sessions[*index].scope.project,
+                                ),
+                                Open::Vm(link) => link
+                                    .resolve(&l.app.remote.saved)
+                                    .map_or("VM", |(c, _)| c.title()),
+                            };
+                            crate::context::Tab {
+                                id: tab.id(),
+                                title,
+                                detail: Some(format!("{project} · {provider}")),
+                                selected: active.as_ref().is_some_and(|feed| tab.matches(feed)),
+                            }
+                        })
+                        .collect()
+                },
+                |s, id, _| select(s, id),
+            ))
+    } else {
+        plus(k)
+    };
     TabStrip::new("thread-tabs-bar", TabOrientation::Horizontal)
+        .label("Open threads")
         .tabs(items)
         .active(active.as_deref())
         .viewport_width(viewport)
-        .drag_state(drag, |s: &mut Workspace| &mut live_mut(s).tabs.drag)
+        .gap(GAP)
+        .overflow(TabOverflow::ShrinkThenScroll {
+            min_width: MIN_WIDTH,
+            max_width: 224.0,
+            pinned_width: 36.0,
+            fade_width: 12.0,
+        })
+        .drag_state(&l.tabs.drag, |s: &mut Workspace| &mut live_mut(s).tabs.drag)
         .close_icon(&glyphs::CLOSE)
         .close_tab_stop(true)
         .words(TabWords {
@@ -379,7 +453,8 @@ pub(crate) fn strip(s: &Workspace, k: &Kit, viewport: Option<f32>) -> El {
             unread: "Unread",
             failed: "Failed",
         })
-        .trailing_action(plus(k))
+        .trailing_action(trailing)
+        .trailing_width(if crowded { 56.0 + GAP } else { 28.0 })
         .on_select(|s: &mut Workspace, id: &str, _: &mut Tx| select(s, id))
         .on_close(|s: &mut Workspace, id: &str, _: &mut Tx| close(s, id))
         .on_reorder(|s: &mut Workspace, reorder: TabReorder, _: &mut Tx| self::reorder(s, reorder))

@@ -137,8 +137,9 @@ pub struct State {
     pub archived: bool,
     summary_open: bool,
     pub(super) bucket_filter: Option<SessionBucket>,
+    filtered_collapsed: bool,
     pub cursor: Option<FeedSession>,
-    pub collapsed: [bool; 3],
+    collapsed: [Option<bool>; 3],
     hold_approval_position: Rc<Cell<bool>>,
     return_to: Option<Screen>,
     pub(super) pending_bookmark: Cell<Option<usize>>,
@@ -157,8 +158,9 @@ impl Default for State {
             archived: false,
             summary_open: false,
             bucket_filter: None,
+            filtered_collapsed: false,
             cursor: None,
-            collapsed: [false; 3],
+            collapsed: [None; 3],
             hold_approval_position: Default::default(),
             return_to: None,
             pending_bookmark: Cell::new(None),
@@ -205,17 +207,12 @@ impl State {
         }
     }
 
-    pub(super) fn is_collapsed(&self, bucket: SessionBucket) -> bool {
-        self.collapsed[Self::bucket_index(bucket)]
-    }
-
-    pub(super) fn toggle_bucket(&mut self, bucket: SessionBucket) {
-        let slot = &mut self.collapsed[Self::bucket_index(bucket)];
-        *slot = !*slot;
-    }
-
-    pub(super) fn expand_bucket(&mut self, bucket: SessionBucket) {
-        self.collapsed[Self::bucket_index(bucket)] = false;
+    pub(super) fn set_collapsed(&mut self, bucket: SessionBucket, collapsed: bool) {
+        if self.bucket_filter == Some(bucket) {
+            self.filtered_collapsed = collapsed;
+        } else {
+            self.collapsed[Self::bucket_index(bucket)] = Some(collapsed);
+        }
     }
 }
 
@@ -480,7 +477,8 @@ pub(super) fn choose(s: &mut Workspace, id: &FeedSession, tx: &mut Tx) {
 pub(super) fn next_waiting(s: &mut Workspace, tx: &mut Tx) {
     let l = live_mut(s);
     l.overview.tab = Tab::Sessions;
-    l.overview.expand_bucket(SessionBucket::Waiting);
+    l.overview.bucket_filter = None;
+    l.overview.set_collapsed(SessionBucket::Waiting, false);
     let rows = sessions::ordered_sessions(l);
     let start = l
         .overview

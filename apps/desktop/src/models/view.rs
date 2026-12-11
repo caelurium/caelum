@@ -35,8 +35,11 @@ fn filters(s: &Workspace, items: &[Model], k: &Kit) -> El {
     for m in items.iter().filter(|m| !m.id.is_empty() && m.available) {
         connections.insert(&m.connection_id, &m.connection);
     }
-    let mut rail = ui::segmented_track()
-        .py(0.0)
+    // Tab visits each filter; arrow keys belong to the searchable results.
+    let mut rail = row()
+        .gap(2.0)
+        .center_y()
+        .role("tablist")
         .label("Filter models")
         .child(
             ui::inline_choice("All", *active == Filter::All, k.ty.small, k)

@@ -8,6 +8,11 @@ impl Live {
         self.sync_appearance(tx);
         let stream = self.stream_snapshot();
         self.sync_tabs();
+        self.tabs.reveal(
+            self.app.selected_feed_session().as_ref(),
+            self.window_width.get(),
+            tx,
+        );
         let routes_changed = crate::panels::sync_routes(self, tx);
         self.app.conversation_hidden =
             self.panels.screen != crate::panels::Screen::Conversation || self.base_obscured();

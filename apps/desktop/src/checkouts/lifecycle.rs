@@ -132,13 +132,6 @@ pub(crate) fn note(worktree: &WorktreeLifecycle, idle_days: u32) -> Option<Strin
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-pub(crate) fn detail(worktree: &WorktreeLifecycle, idle_days: u32, status: &str) -> String {
-    match note(worktree, idle_days) {
-        Some(note) => format!("{} · {status} · {note}", branch(worktree)),
-        None => format!("{} · {status}", branch(worktree)),
-    }
-}
-
 pub(crate) fn skip_reason(worktree: &WorktreeLifecycle, idle_days: u32) -> Option<String> {
     if worktree.eligible() {
         return None;

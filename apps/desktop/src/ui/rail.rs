@@ -1,6 +1,6 @@
 use crate::{Workspace, live::live_mut, panels::Screen, ui};
 use caelum_core::application::{Provider, Scope};
-use rune::{Color, El, Icon, col, el, icon, row};
+use rune::{Color, El, Icon, col, el, icon, row, text};
 use rune_kit::Kit;
 
 pub(super) const WIDTH: f32 = 44.0;
@@ -45,7 +45,7 @@ fn rail_button(
         k.c.icon_muted
     };
     let bg = if active {
-        k.c.hover
+        ui::tonal_fill(k)
     } else {
         Color::TRANSPARENT
     };
@@ -54,9 +54,15 @@ fn rail_button(
         row()
             .size(30.0, 30.0)
             .center()
-            .radius(7.0)
+            .radius(6.0)
             .fill(bg)
-            .child(icon(glyph, glyph_size).color(fg).a11y_hidden())
+            .hover_group()
+            .child(
+                icon(glyph, glyph_size)
+                    .color(fg)
+                    .group_color(k.c.icon_base)
+                    .a11y_hidden(),
+            )
             .children(dot.map(|c| {
                 el().size(6.0, 6.0)
                     .radius(3.0)
@@ -69,8 +75,65 @@ fn rail_button(
     .label(label.clone())
     .help(label)
     .focusable(true)
+    .focus_selected(active)
     .focus_ring(1.5, 0.0, k.c.border_focus)
     .on_press(on_press)
+}
+
+pub(crate) fn compact(l: &crate::live::Live, k: &Kit) -> El {
+    let home = l.panels.screen == Screen::Home;
+    let overview = matches!(l.panels.screen, Screen::Overview | Screen::Stats);
+    let destination = |glyph, name: &'static str, active, open: fn(&mut Workspace)| {
+        rail_button(glyph, name, active, None, 14.0, k, move |s| {
+            open(s);
+            s.finish_sidebar_navigation();
+        })
+        .w_fit()
+        .px(9.0)
+        .gap(6.0)
+        .child(
+            text(name)
+                .font(k.ty.ui_medium)
+                .color(if active {
+                    k.c.text_base
+                } else {
+                    k.c.text_muted
+                })
+                .group_color(k.c.text_base),
+        )
+    };
+    row()
+        .key("compact-navigation")
+        .role("navigation")
+        .label("Workspace navigation")
+        .focus_group()
+        .w_full()
+        .h(36.0)
+        .gap(2.0)
+        .center_y()
+        .child(destination(&HOME_ICON, "Home", home, crate::home::open).key("nav-home"))
+        .child(
+            destination(
+                &OVERVIEW_ICON,
+                "Overview",
+                overview,
+                crate::overview::open_from_nav,
+            )
+            .children((l.app.waiting_session_count() > 0).then(|| {
+                el().size(6.0, 6.0)
+                    .radius(3.0)
+                    .fill(k.c.warning.fg)
+                    .a11y_hidden()
+            }))
+            .key("nav-overview"),
+        )
+        .child(el().grow(1.0))
+        .child(
+            rail_button(&SETTINGS_ICON, "Settings", false, None, 14.0, k, |s| {
+                crate::settings::open(live_mut(s))
+            })
+            .key("nav-settings"),
+        )
 }
 
 fn provider_status(
@@ -132,7 +195,9 @@ pub(super) fn destinations(l: &crate::live::Live, k: &Kit) -> [El; 2] {
         rail_button(
             &OVERVIEW_ICON,
             "Overview",
-            screen == Screen::Overview && l.overview.tab != crate::overview::Tab::PullRequests,
+            screen == Screen::Stats
+                || (screen == Screen::Overview
+                    && l.overview.tab != crate::overview::Tab::PullRequests),
             (l.app.waiting_session_count() > 0).then_some(k.c.warning.fg),
             15.0,
             k,
@@ -167,7 +232,9 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> Option<El> {
             rail_button(
                 &ui::PULL_REQUEST,
                 "Pull requests",
-                screen == Screen::Overview && l.overview.tab == crate::overview::Tab::PullRequests,
+                screen == Screen::Review
+                    || (screen == Screen::Overview
+                        && l.overview.tab == crate::overview::Tab::PullRequests),
                 None,
                 15.0,
                 k,

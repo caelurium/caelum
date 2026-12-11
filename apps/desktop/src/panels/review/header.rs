@@ -16,7 +16,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
     let details = target
         .and_then(|key| l.app.services.reviews.get(key))
         .and_then(|review| review.details());
-    let mut navigation = row().w_full().center_y().gap(8.0).child(
+    let mut navigation = row().w_full().center_y().gap(6.0).child(
         quiet_button(&ui::BACK, "Back to session")
             .on_press(|s: &mut Workspace| {
                 let l = live_mut(s);
@@ -103,7 +103,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
     let mut header = col()
         .key("review-header")
         .w_full()
-        .gap(6.0)
+        .gap(4.0)
         .child(navigation);
     let Some(details) = details else {
         return header;
@@ -112,11 +112,16 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         .author
         .as_ref()
         .map_or("Unknown author", |author| author.login.as_str());
+    let compact = rune::memo::window_layout("review-header").is_some_and(|r| r[2] < 640.0);
     header = header
         .child(
             text(&details.pull_request.title)
                 .key("review-title")
-                .font(crate::theme::page_title())
+                .font(if compact {
+                    rune::TextStyle::new(18.0, 600.0).lh(24.0)
+                } else {
+                    crate::theme::page_title()
+                })
                 .color(k.c.text_base)
                 .wrap()
                 .max_lines(2)
@@ -147,16 +152,17 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                         .child(branch(&details.pull_request.base_ref_name, false, k)),
                 ),
         );
-    let mut tabs = row().gap(4.0);
-    for (tab, name) in [
-        "Overview".to_owned(),
-        format!("Files changed ({})", details.changed_files),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    let mut tabs = ui::segmented_track().label("Pull request");
+    for (tab, name) in ["Overview", "Files changed"].into_iter().enumerate() {
+        let mut segment = ui::segment(name, l.panels.review_tab == tab, k);
+        if tab == 1 {
+            segment = segment
+                .label(format!("{name} ({})", details.changed_files))
+                .gap(6.0)
+                .child(ui::metadata(details.changed_files.to_string(), k).a11y_hidden());
+        }
         tabs = tabs.child(
-            ui::tab(&name, l.panels.review_tab == tab, k)
+            segment
                 .on_press(move |s: &mut Workspace| live_mut(s).panels.review_tab = tab)
                 .key(format!("review-tab-{tab}")),
         );
@@ -215,10 +221,6 @@ fn branch(name: &str, head: bool, k: &Kit) -> El {
         .shrink()
         .min_w(0.0)
         .max_w(280.0)
-        .px(6.0)
-        .py(3.0)
-        .radius(4.0)
-        .fill(k.c.layer_02)
         .help(format!(
             "{} branch: {name}",
             if head { "Head" } else { "Base" }
@@ -233,12 +235,16 @@ fn state(details: &GitHubPullRequestDetails, k: &Kit) -> El {
         "OPEN" => ("Open", k.c.success.fg),
         other => (other, k.c.text_muted),
     };
-    ui::caption(name, k)
-        .key("review-state")
-        .color(color)
-        .px(7.0)
-        .py(2.0)
-        .radius(5.0)
-        .fill(k.alpha(color, 0.10))
-        .border(1.0, k.alpha(color, 0.18))
+    row()
+        .center_y()
+        .gap(5.0)
+        .pl(3.0)
+        .child(
+            rune::el()
+                .size(6.0, 6.0)
+                .radius(3.0)
+                .fill(color)
+                .a11y_hidden(),
+        )
+        .child(ui::caption(name, k).key("review-state"))
 }

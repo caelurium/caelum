@@ -1,6 +1,6 @@
 use caelum_core::application::{Preferences, TranscriptDensity};
 use rune::{El, FileDialogOptions, TextEdit, col, row, text};
-use rune_kit::{ButtonVariant, Kit, Switch};
+use rune_kit::{ButtonVariant, Kit, Menu, MenuItem, Placement, Switch};
 
 use crate::live::{live, live_mut};
 use crate::panels::Screen;
@@ -205,6 +205,90 @@ fn font_fields(s: &Workspace, preferences: &Preferences, k: &Kit) -> El {
         .child(apply)
 }
 
+fn import_appearance(s: &mut Workspace, tx: &mut rune::Tx) {
+    let route = live(s).panels.route_id();
+    tx.open_file(
+        FileDialogOptions {
+            title: "Import appearance JSON".into(),
+            ..Default::default()
+        }
+        .filter("JSON", &["json"]),
+        move |s: &mut Workspace, result, _| {
+            if !appearance_owner(s, route) {
+                return;
+            }
+            let l = live_mut(s);
+            let result = match result {
+                Ok(Some(path)) => std::fs::read_to_string(path)
+                    .map_err(|error| error.to_string())
+                    .and_then(|text| l.app.preferences.apply_appearance_json(&text)),
+                Ok(None) => return,
+                Err(error) => Err(error.to_string()),
+            };
+            match result {
+                Ok(()) => l.panels.appearance.reload(&l.app.preferences),
+                Err(error) => l.panels.appearance.error = Some(error),
+            }
+        },
+    )
+}
+
+fn actions(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
+    let close = |s: &mut Workspace| live_mut(s).panels.settings_menu = None;
+    let open = live(s).panels.settings_menu.as_deref() == Some("appearance-actions");
+    Menu::new("appearance-actions")
+        .label("Appearance actions")
+        .placement(Placement::BottomEnd)
+        .min_width(200.0)
+        .open(open)
+        .on_close(close)
+        .item(
+            MenuItem::new("Copy JSON")
+                .key("appearance-copy")
+                .on_select_tx(move |s: &mut Workspace, tx| {
+                    close(s);
+                    let json = live(s).app.preferences.export_appearance_json();
+                    crate::copy_feedback::text(s, tx, "appearance-actions-trigger", json);
+                }),
+        )
+        .item(
+            MenuItem::new("Import theme JSON…")
+                .key("appearance-import")
+                .on_select_tx(move |s: &mut Workspace, tx| {
+                    close(s);
+                    import_appearance(s, tx);
+                }),
+        )
+        .separator()
+        .item(
+            MenuItem::new("Reset appearance")
+                .key("appearance-reset")
+                .on_select(move |s: &mut Workspace| {
+                    close(s);
+                    reset_appearance(s);
+                }),
+        )
+        .build(k, layers);
+    // Anchor to the focusable button itself so Escape also returns here from search.
+    let trigger = if s
+        .copy_feedback
+        .is_active("appearance-actions-trigger", s.clock)
+    {
+        crate::quiet_button(&rune_kit::glyphs::CHECK, "Copied")
+    } else {
+        crate::quiet_button(&ui::MORE, "Appearance actions")
+    };
+    trigger
+        .expanded(open)
+        .on_press(|s: &mut Workspace| {
+            live_mut(s).panels.settings_menu = Some("appearance-actions".into());
+        })
+        .build(k)
+        .has_popup(rune::HasPopup::Menu)
+        .controls("appearance-actions-menu")
+        .key("appearance-actions-trigger")
+}
+
 pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let preferences = &live(s).app.preferences;
     let active_family = preferences.theme_family_for(k.dark);
@@ -220,81 +304,7 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) 
                 .font(theme::page_title())
                 .color(k.c.text_base),
         )
-        .child(
-            row()
-                .gap(6.0)
-                .center_y()
-                .child(
-                    ui::Button::new("Copy JSON")
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press_tx(|s, tx| {
-                            let json = live(s).app.preferences.export_appearance_json();
-                            crate::copy_feedback::text(s, tx, "appearance-copy", json);
-                        })
-                        .build(k)
-                        .h(26.0)
-                        .px(8.0)
-                        .key("appearance-copy"),
-                )
-                .child(
-                    ui::Button::new("Import…")
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press_tx(|s: &mut Workspace, tx| {
-                            let route = live(s).panels.route_id();
-                            tx.open_file(
-                                FileDialogOptions {
-                                    title: "Import appearance JSON".into(),
-                                    ..Default::default()
-                                }
-                                .filter("JSON", &["json"]),
-                                move |s: &mut Workspace, result, _| {
-                                    if !appearance_owner(s, route) {
-                                        return;
-                                    }
-                                    match result {
-                                        Ok(Some(path)) => {
-                                            match std::fs::read_to_string(&path)
-                                                .map_err(|error| error.to_string())
-                                                .and_then(|text| {
-                                                    live_mut(s)
-                                                        .app
-                                                        .preferences
-                                                        .apply_appearance_json(&text)
-                                                }) {
-                                                Ok(()) => {
-                                                    let l = live_mut(s);
-                                                    l.panels.appearance.reload(&l.app.preferences);
-                                                }
-                                                Err(error) => {
-                                                    live_mut(s).panels.appearance.error =
-                                                        Some(error);
-                                                }
-                                            }
-                                        }
-                                        Err(error) => {
-                                            live_mut(s).panels.appearance.error =
-                                                Some(error.to_string());
-                                        }
-                                        _ => {}
-                                    }
-                                },
-                            )
-                        })
-                        .build(k)
-                        .h(26.0)
-                        .px(8.0)
-                        .key("appearance-import"),
-                )
-                .child(
-                    ui::Button::new("Reset")
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press(reset_appearance)
-                        .build(k)
-                        .h(26.0)
-                        .px(8.0)
-                        .key("appearance-reset"),
-                ),
-        );
+        .child(actions(s, k, layers));
     let mut content = col().w_full().gap(2.0).child(header);
     if let Some(error) = &live(s).panels.appearance.error {
         content = content.child(
@@ -306,7 +316,7 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) 
                 .key("appearance-import-error"),
         );
     }
-    let mut modes = ui::segmented_track();
+    let mut modes = ui::segmented_track().label("Mode");
     for (mode, name) in [("system", "System"), ("light", "Light"), ("dark", "Dark")] {
         modes = modes.child(
             ui::segment(name, preferences.theme == mode, k)
@@ -321,7 +331,14 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) 
         .child(family_row(s, false, k, layers))
         .child(family_row(s, true, k, layers))
         .child(ui::divider(k));
-    let mut accents = row().flex_wrap().gap(10.0).center_y().justify_end();
+    let mut accents = row()
+        .role("radiogroup")
+        .label("Accent colour")
+        .focus_group()
+        .flex_wrap()
+        .gap(10.0)
+        .center_y()
+        .justify_end();
     for accent in theme::ACCENTS {
         let palette = theme::appearance(k.dark, active_family, accent);
         let dot = rune::el().size(22.0, 22.0).radius(11.0);
@@ -340,8 +357,10 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) 
         };
         accents = accents.child(
             k.interactive(swatch)
-                .role("button")
+                .role("radio")
                 .label(format!("{accent} accent"))
+                .checked(preferences.accent_color == accent)
+                .focus_selected(preferences.accent_color == accent)
                 .focusable(true)
                 .focus_ring(1.5, 2.0, k.c.border_focus)
                 .on_press(move |s: &mut Workspace| {
@@ -356,7 +375,7 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) 
         accents,
         k,
     ));
-    let mut densities = ui::segmented_track();
+    let mut densities = ui::segmented_track().label("Density");
     for density in TranscriptDensity::ALL {
         densities = densities.child(
             ui::segment(density.label(), preferences.density == density, k)
@@ -367,7 +386,7 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) 
                 }),
         );
     }
-    let mut contrasts = ui::segmented_track();
+    let mut contrasts = ui::segmented_track().label("Contrast");
     for (level, key, label) in [
         (-1i8, "soft", "Soft"),
         (0, "default", "Default"),
@@ -412,7 +431,7 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) 
             translucent,
             k,
         ));
-    let mut scopes = ui::segmented_track();
+    let mut scopes = ui::segmented_track().label("Sidebar sessions");
     for (scope, key, label) in [
         (
             caelum_core::application::SessionScope::AllProjects,

@@ -160,6 +160,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "sidebar-worktrees-many"
             | "sidebar-worktrees-projects"
             | "sidebar-worktrees-vercel"
+            | "worktree-manager"
     ) {
         if name == "sidebar-worktrees-vercel" {
             l.app.preferences.theme_family = "vercel".into();
@@ -223,7 +224,10 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
                 .insert("/projects/rune".into(), true);
         }
         l.app.select(0);
-        finish_fixture_reads(l);
+        if name == "worktree-manager" {
+            crate::checkouts::manage(state, project.into());
+        }
+        finish_fixture_reads(crate::live::live_mut(state));
         return true;
     }
     if name == "sidebar-projects" {

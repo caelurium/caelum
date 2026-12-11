@@ -159,7 +159,7 @@ pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
         View::Form(draft) => form(s, k, draft),
         View::Forget(id) => forget(s, k, id),
         View::Detail(id) if live(s).app.remote.saved.ssh_machines.contains_key(id) => {
-            detail(s, k, id)
+            folders(s, k, id)
         }
         View::Detail(_) | View::List => list(s, k),
     }
@@ -167,7 +167,11 @@ pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
 
 fn list(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
-    let mut rows = col().w_full().gap(0.0);
+    let mut rows = col()
+        .w_full()
+        .focus_group()
+        .role("list")
+        .label("SSH machines");
     if l.app.remote.saved.ssh_machines.is_empty() {
         rows = rows.child(
             row()
@@ -181,35 +185,36 @@ fn list(s: &Workspace, k: &Kit) -> El {
                 rows = rows.child(ui::divider(k));
             }
             let owner = id.clone();
-            let endpoint = endpoint(machine);
+            let endpoint = machine.display_address();
             rows = rows.child(
                 k.interactive(
                     row()
                         .w_full()
                         .min_h(44.0)
                         .py(8.0)
+                        .px(8.0)
+                        .radius(k.radius.md)
+                        .hover_group()
                         .gap(10.0)
                         .center_y()
+                        .child(super::machine_identity(
+                            &machine.name,
+                            &endpoint,
+                            crate::theme::row_title(k),
+                            k,
+                        ))
                         .child(
-                            col()
-                                .min_w(0.0)
-                                .grow(1.0)
-                                .gap(1.0)
-                                .child(
-                                    text(&machine.name)
-                                        .font(crate::theme::row_title(k))
-                                        .color(k.c.text_base)
-                                        .truncate(),
-                                )
-                                .child(ui::caption(&endpoint, k).truncate().help(&endpoint)),
-                        )
-                        .child(icon(&glyphs::CARET_RIGHT, 12.0).color(k.c.icon_muted)),
+                            icon(&glyphs::CARET_RIGHT, 12.0)
+                                .color(k.c.icon_muted)
+                                .group_color(k.c.icon_base)
+                                .a11y_hidden(),
+                        ),
                 )
                 .role("button")
                 .label(format!("Open SSH machine {}", machine.name))
                 .description(&endpoint)
                 .focusable(true)
-                .focus_ring(1.5, 0.0, k.c.border_focus)
+                .focus_ring(1.5, -1.5, k.c.border_focus)
                 .key(format!("ssh-machine-{id}"))
                 .on_press(move |s: &mut Workspace| select(s, &owner)),
             );
@@ -246,43 +251,6 @@ fn list(s: &Workspace, k: &Kit) -> El {
                 .as_ref()
                 .map(|error| ui::notice("Couldn’t use this SSH machine", error, k).role("alert")),
         )
-}
-
-fn detail(s: &Workspace, k: &Kit, id: &str) -> El {
-    let edit_owner = id.to_owned();
-    let forget_owner = id.to_owned();
-    col()
-        .w_full()
-        .gap(10.0)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(6.0)
-                .child(
-                    ui::Button::new("All SSH machines")
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press(back)
-                        .build(k)
-                        .key("ssh-back"),
-                )
-                .child(rune::el().grow(1.0))
-                .child(
-                    ui::Button::new("Edit")
-                        .variant(ButtonVariant::Neutral)
-                        .on_press(move |s: &mut Workspace| start_edit(s, &edit_owner))
-                        .build(k)
-                        .key("ssh-edit-machine"),
-                )
-                .child(
-                    ui::Button::new("Forget…")
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press(move |s: &mut Workspace| start_forget(s, &forget_owner))
-                        .build(k)
-                        .key("ssh-forget-machine"),
-                ),
-        )
-        .child(folders(s, k, id))
 }
 
 fn form(s: &Workspace, k: &Kit, personal: &Form) -> El {
@@ -390,7 +358,7 @@ fn forget(s: &Workspace, k: &Kit, id: &str) -> El {
                 .color(k.c.text_base)
                 .wrap(),
         )
-        .child(ui::caption(endpoint(machine), k).selectable(true))
+        .child(ui::metadata(machine.display_address(), k).wrap().selectable(true))
         .child(
             ui::caption(
                 "Caelum removes the saved endpoint, its checkout paths, and the drafts and session links for those checkouts on this computer. Files, Git history and provider sessions on the host are not touched.",
@@ -465,19 +433,16 @@ fn harness(s: &Workspace, k: &Kit, machine_id: &str) -> El {
     crate::settings::setting_row("Harness", "", track, k)
 }
 
-fn endpoint(machine: &SshMachine) -> String {
-    machine.port.map_or_else(
-        || machine.destination.clone(),
-        |port| format!("{} · port {port}", machine.destination),
-    )
-}
-
 fn select(s: &mut Workspace, id: &str) {
-    live_mut(s).remote.personal.select(id);
+    let l = live_mut(s);
+    l.remote.personal.select(id);
+    l.panels.focus_route("ssh-checkout-path");
 }
 
 fn start_add(s: &mut Workspace) {
-    live_mut(s).remote.personal.show(View::form(None));
+    let l = live_mut(s);
+    l.remote.personal.show(View::form(None));
+    l.panels.focus_route("ssh-machine-host");
 }
 
 fn start_edit(s: &mut Workspace, id: &str) {
@@ -486,10 +451,17 @@ fn start_edit(s: &mut Workspace, id: &str) {
         return;
     };
     l.remote.personal.show(View::form(Some((id, machine))));
+    l.panels.focus_route("ssh-machine-name");
 }
 
 fn cancel(s: &mut Workspace) {
-    let p = &mut live_mut(s).remote.personal;
+    let l = live_mut(s);
+    let p = &mut l.remote.personal;
+    l.panels.focus_route(match &p.view {
+        View::Forget(_) => "ssh-forget-machine",
+        View::Form(form) if form.id.is_some() => "ssh-edit-machine",
+        _ => "add-ssh-machine",
+    });
     let view = p
         .view
         .machine_id()
@@ -498,14 +470,17 @@ fn cancel(s: &mut Workspace) {
 }
 
 fn back(s: &mut Workspace) {
-    live_mut(s).remote.personal.show(View::List);
+    let l = live_mut(s);
+    if let Some(id) = l.remote.personal.view.machine_id() {
+        l.panels.focus_route(format!("ssh-machine-{id}"));
+    }
+    l.remote.personal.show(View::List);
 }
 
 fn start_forget(s: &mut Workspace, id: &str) {
-    live_mut(s)
-        .remote
-        .personal
-        .show(View::Forget(id.to_owned()));
+    let l = live_mut(s);
+    l.remote.personal.show(View::Forget(id.to_owned()));
+    l.panels.focus_route("ssh-cancel-forget");
 }
 
 fn save_on_enter(s: &mut Workspace, event: &KeyEvent, _: &mut Tx) -> bool {
@@ -559,6 +534,7 @@ fn forget_machine(s: &mut Workspace, id: &str) {
                 l.home.editor = TextEdit::new("");
             }
             l.remote.personal.show(View::List);
+            l.panels.focus_route("add-ssh-machine");
         }
         Err(error) => l.remote.personal.error = Some(error),
     }

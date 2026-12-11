@@ -13,6 +13,7 @@ use rune_kit::Kit;
 enum Target {
     Section,
     Row(&'static str),
+    AppearanceAction(&'static str),
     Key {
         scroll: &'static str,
         focus: &'static str,
@@ -225,21 +226,21 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
         page: Page::Appearance,
         title: "Copy JSON",
         terms: "appearance export copy json theme",
-        target: Target::control("appearance-copy"),
+        target: Target::AppearanceAction("appearance-copy"),
         available: None,
     },
     SearchEntry {
         page: Page::Appearance,
         title: "Import theme JSON",
         terms: "appearance import theme json appearance share load",
-        target: Target::control("appearance-import"),
+        target: Target::AppearanceAction("appearance-import"),
         available: None,
     },
     SearchEntry {
         page: Page::Appearance,
         title: "Reset appearance",
         terms: "appearance reset defaults theme accent density fonts contrast",
-        target: Target::control("appearance-reset"),
+        target: Target::AppearanceAction("appearance-reset"),
         available: None,
     },
     SearchEntry {
@@ -538,6 +539,11 @@ fn choose_result(s: &mut Workspace, entry: &SearchEntry, tx: &mut Tx) {
         }
         Target::Row(focus) => {
             tx.scroll_center_in("settings-scroll", row_key(entry.title));
+            tx.focus_when_shown(focus, true);
+        }
+        Target::AppearanceAction(focus) => {
+            l.panels.settings_menu = Some("appearance-actions".into());
+            tx.scroll_to_y("settings-scroll", 0.0);
             tx.focus_when_shown(focus, true);
         }
         Target::Key { scroll, focus } => {

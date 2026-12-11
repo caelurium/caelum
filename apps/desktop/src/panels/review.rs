@@ -61,7 +61,7 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(12.0)
+        .gap(6.0)
         .child(header::view(s, k));
     let Some((project, url)) = &live(s).panels.review else {
         return content.child(ui::empty(

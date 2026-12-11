@@ -270,30 +270,7 @@ fn start(
     }
 }
 
-pub fn rename_control(
-    s: &Workspace,
-    k: &Kit,
-    project: String,
-    path: &str,
-    current_name: &str,
-) -> El {
-    let editing = is_renaming(s, path);
-    if !editing {
-        let path = path.to_owned();
-        let current_name = current_name.to_owned();
-        let key = crate::code_view::source_key(&path, "rename-worktree");
-        return ui::Button::new("Rename")
-            .variant(ButtonVariant::GhostMuted)
-            .on_press(move |s: &mut Workspace| {
-                begin_rename(s, project.clone(), path.clone(), current_name.clone());
-            })
-            .build(k)
-            .self_center()
-            .h(28.0)
-            .px(8.0)
-            .key(key);
-    }
-
+pub fn rename_control(s: &Workspace, k: &Kit) -> El {
     let form = live(s).panels.rename_worktree.as_ref().unwrap();
     let name_key = crate::code_view::source_key(&form.path, "rename-worktree-name");
     let save_key = crate::code_view::source_key(&form.path, "save-worktree-name");

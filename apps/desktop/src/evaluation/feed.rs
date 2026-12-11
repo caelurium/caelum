@@ -44,6 +44,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
     if !matches!(
         name,
         "session-feed"
+            | "thread-tabs"
             | "vercel-workspace"
             | "conversation-overview"
             | "session-feed-current"
@@ -84,7 +85,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
             45,
         ),
     ];
-    if name == "session-feed-colours" {
+    if matches!(name, "session-feed-colours" | "thread-tabs") {
         projects.extend([
             (
                 "/projects/glance",
@@ -155,6 +156,13 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
     }
     if name == "session-feed-many" {
         many(l, 2000);
+    }
+    if name == "thread-tabs" {
+        worktree_sessions(l);
+        for index in (0..l.app.sessions.len()).rev() {
+            l.app.select(index);
+            l.sync_tabs();
+        }
     }
     l.app.select(0);
     l.sync_editors();

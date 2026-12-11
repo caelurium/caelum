@@ -28,6 +28,46 @@ fn close_tab(rt: &mut Runtime<Workspace>, slot: usize) {
 }
 
 #[test]
+fn crowded_tabs_reveal_selected_threads_and_switch_by_identity() {
+    let mut rt = design_runtime("session-feed-many", (800.0, 620.0));
+    for i in 1..18 {
+        rt.update(|s, _| crate::live::select_session(s, i));
+        advance(&mut rt, 0.1);
+    }
+    advance(&mut rt, 0.4);
+    let active = tab(&rt, 17).unwrap();
+    assert!(
+        active.rect[2] >= 132.0 && active.visible[2] >= active.rect[2] - 1.0,
+        "{active:?}"
+    );
+    for key in ["thread-tabs-new", "thread-switcher-trigger"] {
+        let e = element(&rt, key);
+        assert!(
+            e.visible[2] >= e.rect[2] - 1.0 && e.visible[2] >= 20.0,
+            "{key}: {:?} visible {:?}, strip {:?}",
+            e.rect,
+            e.visible,
+            element(&rt, "thread-tabs-bar").rect
+        );
+    }
+    click(&mut rt, "thread-switcher-trigger");
+    key(&mut rt, Key::End, Mods::default());
+    advance(&mut rt, 0.4);
+    let last = element(&rt, "thread-switcher-17");
+    assert!(
+        last.focused && last.visible[3] >= last.rect[3] - 1.0,
+        "{last:?}"
+    );
+    key(&mut rt, Key::Home, Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.4);
+    assert_eq!(live(&rt.state).app.selected, Some(0));
+    let first = tab(&rt, 0).unwrap();
+    assert!(first.visible[2] >= first.rect[2] - 1.0);
+    assert!(rt.find("thread-switcher-menu").is_none());
+}
+
+#[test]
 fn open_threads_are_a_stable_working_set_not_the_recents_feed() {
     let mut rt = live_runtime_size((1280.0, 1000.0));
     assert!(rt.find("workspace-titlebar").is_some());

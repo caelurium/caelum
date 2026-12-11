@@ -489,92 +489,114 @@ pub(crate) fn section(
         let tree_busy = removing || is_renaming_task(app, project, &tree.path);
         let status = if removing {
             "Removing…".into()
+        } else if tree_busy {
+            "Renaming…".into()
         } else {
             status(app, tree)
         };
-        let detail = lifecycle::lifecycle(app, project, &tree.path).map_or_else(
-            || {
-                format!(
-                    "{} · {status}",
-                    tree.branch.as_deref().unwrap_or("Detached HEAD")
-                )
-            },
-            |worktree| lifecycle::detail(worktree, idle_days, &status),
+        let lifecycle = lifecycle::lifecycle(app, project, &tree.path);
+        let branch = lifecycle.map_or_else(
+            || tree.branch.as_deref().unwrap_or("Detached HEAD"),
+            lifecycle::branch,
         );
+        let note = lifecycle.and_then(|tree| lifecycle::note(tree, idle_days));
+        let detail = match &note {
+            Some(note) => format!("{branch} · {status} · {note}"),
+            None => format!("{branch} · {status}"),
+        };
         let managed = app.managed_worktrees(project).any(|t| t.path == tree.path);
-        let mut line = row()
+        let origin = crate::code_view::source_key(
+            &tree.project.path,
+            if managed {
+                "manage-checkout"
+            } else {
+                "overview-worktree"
+            },
+        );
+        let enabled = tree.available && !tree_busy;
+        let title = row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(
+                text(tree_name)
+                    .font(crate::theme::row_title(k))
+                    .color(k.c.text_base)
+                    .min_w(0.0)
+                    .grow(1.0)
+                    .truncate()
+                    .help_when_truncated(tree_name),
+            )
+            .child(ui::caption(&status, k).color(if tree.available {
+                k.c.text_muted
+            } else {
+                k.c.warning.fg
+            }));
+        let meta = row()
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .child(
+                ui::metadata(branch, k)
+                    .min_w(0.0)
+                    .shrink()
+                    .truncate()
+                    .help_when_truncated(branch),
+            )
+            .children(note.map(|note| {
+                ui::caption(format!("· {note}"), k)
+                    .shrink()
+                    .min_w(0.0)
+                    .truncate()
+                    .help_when_truncated(note)
+            }));
+        let open = k
+            .interactive(
+                col()
+                    .min_h(58.0)
+                    .px(8.0)
+                    .py(8.0)
+                    .justify_center()
+                    .gap(3.0)
+                    .child(title)
+                    .child(meta),
+            )
+            .role("button")
+            .focusable(enabled)
+            .focus_selected(current)
+            .focus_ring(1.5, -1.5, k.c.border_focus);
+        let line = row()
             .w_full()
             .gap(4.0)
             .center_y()
             .py(3.0)
             .child(crate::context::worktree(
-                ui::choice(tree_name, &detail, current, k)
+                ui::selected_row(open, current, k)
                     .grow(1.0)
                     .min_w(0.0)
-                    .h(58.0)
-                    .disabled(!tree.available || tree_busy)
+                    .disabled(!enabled)
                     .label(format!("Open worktree {tree_name} for {parent}"))
+                    .description(&detail)
                     .help(format!("{}\n{}\n{detail}", parent, tree.project.path))
-                    .key(crate::code_view::source_key(
-                        &tree.project.path,
-                        if managed {
-                            "manage-checkout"
-                        } else {
-                            "overview-worktree"
-                        },
-                    ))
+                    .key(&origin)
                     .on_press(move |s: &mut Workspace| select(s, &path)),
                 project.into(),
                 tree.path.clone(),
-                crate::code_view::source_key(&tree.project.path, "manage-checkout"),
-            ));
-        if managed && !editing && !tree_busy && tree.locked.is_none() {
-            line = line.child(crate::worktree::rename_control(
-                s,
-                k,
-                project.to_owned(),
-                &tree.path,
-                tree_name,
-            ));
-        }
-        line = line.child(
-            ui::Button::new(if removing { "Removing…" } else { "Remove" })
-                .variant(ButtonVariant::GhostMuted)
-                .disabled(removal(app, project, &tree.path).is_none())
-                .on_press({
-                    let project = project.to_owned();
-                    let path = tree.path.clone();
-                    move |s: &mut Workspace| {
-                        let app = &mut live_mut(s).app;
-                        if let Some(task) = removal(app, &project, &path) {
-                            app.task(task);
-                        }
-                    }
-                })
-                .build(k)
-                .h(28.0)
-                .self_center()
-                .px(8.0)
-                .label(format!("Remove worktree {tree_name} from {parent}"))
-                .help(tree.locked.as_deref().unwrap_or(if tree.available {
-                    "Remove worktree; keep its branch and commits"
-                } else {
-                    "Remove missing worktree entry; keep its branch and commits"
-                }))
-                .key(crate::code_view::source_key(
-                    &tree.project.path,
-                    "remove-worktree",
-                )),
-        );
+                origin,
+            ))
+            .child(
+                crate::context::worktree_button(
+                    s,
+                    k,
+                    project.to_owned(),
+                    tree.path.clone(),
+                    tree_name,
+                )
+                .disabled(editing || tree_busy),
+            );
         rows = rows.child(line);
         if managed && editing {
-            rows = rows.child(crate::worktree::rename_control(
-                s,
-                k,
-                project.to_owned(),
-                &tree.path,
-                tree_name,
-            ));
+            rows = rows.child(crate::worktree::rename_control(s, k));
         }
     }
     if count == 0 {

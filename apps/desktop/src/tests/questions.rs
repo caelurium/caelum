@@ -487,6 +487,51 @@ fn native_question_forms_send_scoped_values_and_keep_invalid_answers_editable() 
 }
 
 #[test]
+fn statistics_keyboard_readout_follows_the_displayed_range() {
+    let mut rt = design_runtime("stats", (800., 620.));
+    rt.update(|s, tx| {
+        let l = crate::live::live_mut(s);
+        let owner = l.commands.stats_target.as_ref().unwrap();
+        let stats = l
+            .app
+            .services
+            .checkouts
+            .get_mut(owner)
+            .unwrap()
+            .stats
+            .as_mut()
+            .unwrap();
+        // The all-time peak just precedes the chart's visible range.
+        stats.activity = vec![caelum_protocol::StatsActivity {
+            date: "2026-08-31".into(),
+            steps: 1000,
+        }];
+        for month in ["09", "10"] {
+            stats
+                .activity
+                .extend((1..=30).map(|d| caelum_protocol::StatsActivity {
+                    date: format!("2026-{month}-{d:02}"),
+                    steps: d,
+                }));
+        }
+        stats.steps = 1930;
+        tx.focus("stats-provider-All", true);
+    });
+    advance(&mut rt, 0.2);
+    let readout = |rt: &Runtime<Workspace>| element(rt, "stats-activity-readout").text.unwrap();
+    assert_eq!(readout(&rt), "930 steps · Peak 30/day");
+    key(&mut rt, Key::Tab, Mods::default());
+    advance(&mut rt, 0.2);
+    assert_eq!(readout(&rt), "2026-09-01 · 1 step");
+    key(&mut rt, Key::End, Mods::default());
+    advance(&mut rt, 0.2);
+    assert_eq!(readout(&rt), "2026-10-30 · 30 steps");
+    key(&mut rt, Key::Left, Mods::default());
+    advance(&mut rt, 0.2);
+    assert_eq!(readout(&rt), "2026-10-29 · 29 steps");
+}
+
+#[test]
 fn codex_side_questions_and_stats_provider_filters_dispatch_expected_commands() {
     use caelum_core::application::{Command, Task};
     use caelum_protocol::StatsProvider;

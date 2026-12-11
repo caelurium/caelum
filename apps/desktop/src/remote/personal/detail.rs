@@ -8,12 +8,48 @@ use crate::{
 use rune::{El, Key, col, icon, row, text};
 use rune_kit::{ButtonVariant, Kit, glyphs};
 
+fn header(k: &Kit, id: &str, machine: &caelum_core::remote::SshMachine, picker: bool) -> El {
+    let identity = super::super::machine_identity(
+        &machine.name,
+        &machine.display_address(),
+        crate::theme::section_title(),
+        k,
+    );
+    let header = row().w_full().center_y().gap(6.0);
+    if picker {
+        return header.child(identity);
+    }
+    let edit = id.to_owned();
+    let forget = id.to_owned();
+    header
+        .child(
+            crate::quiet_button(&ui::BACK, "All SSH machines")
+                .on_press(super::back)
+                .build(k)
+                .key("ssh-back"),
+        )
+        .child(identity)
+        .child(
+            ui::Button::new("Edit")
+                .variant(ButtonVariant::Neutral)
+                .on_press(move |s: &mut Workspace| super::start_edit(s, &edit))
+                .build(k)
+                .key("ssh-edit-machine"),
+        )
+        .child(
+            ui::Button::new("Forget…")
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(move |s: &mut Workspace| super::start_forget(s, &forget))
+                .build(k)
+                .key("ssh-forget-machine"),
+        )
+}
+
 pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
     let l = live(s);
     let Some(machine) = l.app.remote.saved.ssh_machines.get(id) else {
         return ui::caption("Saved SSH machine removed.", k);
     };
-    let endpoint = super::endpoint(machine);
     let owner = id.to_owned();
     let enter_owner = owner.clone();
     let browse_owner = owner.clone();
@@ -31,18 +67,7 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
     let mut view = col()
         .w_full()
         .gap(10.0)
-        .child(
-            col()
-                .w_full()
-                .gap(2.0)
-                .child(
-                    text(&machine.name)
-                        .font(crate::theme::section_title())
-                        .color(k.c.text_base)
-                        .wrap(),
-                )
-                .child(ui::caption(&endpoint, k).selectable(true).help(&endpoint)),
-        )
+        .child(header(k, id, machine, super::in_picker(l)))
         .child(ui::divider(k))
         .child(super::harness(s, k, id))
         .child(
@@ -141,7 +166,11 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
         .filter(|(_, checkout)| checkout.ssh_machine_id() == Some(id))
         .collect();
     if !checkouts.is_empty() {
-        let mut rows = col().w_full().gap(0.0);
+        let mut rows = col()
+            .w_full()
+            .focus_group()
+            .role("list")
+            .label("Saved checkouts");
         for (index, (checkout_id, checkout)) in checkouts.into_iter().enumerate() {
             if index > 0 {
                 rows = rows.child(ui::divider(k));
@@ -151,6 +180,8 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                 .as_deref()
                 .unwrap_or(&checkout.source.repository);
             let provider = super::checkout_provider(&l.app, Some(checkout_id), p.provider);
+            let lane = crate::remote::native::personal_lane(&l.app, checkout_id, Some(provider));
+            let connection = l.native.status(&lane);
             let owner = checkout_id.clone();
             rows = rows.child(
                 k.interactive(
@@ -158,30 +189,43 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                         .w_full()
                         .min_h(40.0)
                         .py(7.0)
+                        .px(8.0)
+                        .radius(k.radius.md)
+                        .hover_group()
                         .gap(10.0)
                         .center_y()
-                        .child(icon(&ui::FOLDER, 14.0).color(k.c.icon_muted))
+                        .child(icon(&ui::FOLDER, 14.0).color(k.c.icon_muted).a11y_hidden())
                         .child(
-                            col()
+                            text(root)
+                                .font(k.ty.mono)
+                                .color(k.c.text_base)
                                 .min_w(0.0)
                                 .grow(1.0)
-                                .gap(1.0)
-                                .child(
-                                    text(root)
-                                        .font(crate::theme::row_title(k))
-                                        .color(k.c.text_base)
-                                        .truncate()
-                                        .help(root),
-                                )
-                                .child(ui::caption(provider.name(), k)),
+                                .truncate()
+                                .help_when_truncated(root),
                         )
-                        .child(icon(&glyphs::CARET_RIGHT, 12.0).color(k.c.icon_muted)),
+                        .children(connection.map(|status| {
+                            crate::remote::status::status_with(
+                                &l.app.remote,
+                                checkout_id,
+                                checkout,
+                                Some(status),
+                            )
+                            .view(k)
+                        }))
+                        .child(ui::caption(provider.name(), k))
+                        .child(
+                            icon(&glyphs::CARET_RIGHT, 12.0)
+                                .color(k.c.icon_muted)
+                                .group_color(k.c.icon_base)
+                                .a11y_hidden(),
+                        ),
                 )
                 .role("button")
                 .label(format!("Open {root} with {}", provider.name()))
                 .description(root)
                 .focusable(true)
-                .focus_ring(1.5, 0.0, k.c.border_focus)
+                .focus_ring(1.5, -1.5, k.c.border_focus)
                 .key(format!("ssh-checkout-{checkout_id}"))
                 .on_press(move |s: &mut Workspace| super::open_saved(s, &owner)),
             );

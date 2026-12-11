@@ -1,4 +1,4 @@
-//! GitHub-style review readiness, expandable checks and a joined merge action.
+//! Review readiness, expandable checks and a joined merge action.
 use crate::{
     Workspace,
     live::{live, live_mut},
@@ -14,30 +14,21 @@ use rune::{El, col, row, text};
 use rune_kit::{ButtonVariant, Kit, SelectAppearance, glyphs};
 
 fn status(title: &str, detail: &str, outcome: Outcome, k: &Kit) -> El {
-    let tint = match outcome {
-        Outcome::Failure => k.alpha(k.c.danger.fg, 0.055),
-        Outcome::Interrupted => k.alpha(k.c.warning.fg, 0.055),
-        _ => rune::Color::TRANSPARENT,
-    };
+    let needs_detail = matches!(
+        outcome,
+        Outcome::Failure | Outcome::Interrupted | Outcome::Running | Outcome::Unknown
+    );
     row()
         .w_full()
-        .gap(10.0)
-        .px(
-            if matches!(outcome, Outcome::Failure | Outcome::Interrupted) {
-                10.0
-            } else {
-                0.0
-            },
-        )
-        .py(9.0)
+        .min_h(34.0)
+        .gap(8.0)
+        .px(4.0)
+        .py(6.0)
         .radius(6.0)
         .center_y()
-        .fill(tint)
-        .child(if outcome == Outcome::Running {
-            rune::icon(&ui::CLOCK, 14.0).color(k.c.icon_muted)
-        } else {
-            ui::outcome(outcome, k)
-        })
+        .description(detail)
+        .help(detail)
+        .child(ui::outcome(outcome, k))
         .child(
             col()
                 .grow(1.0)
@@ -48,7 +39,7 @@ fn status(title: &str, detail: &str, outcome: Outcome, k: &Kit) -> El {
                 } else {
                     text(title).font(k.ty.ui_medium).color(k.c.text_base).wrap()
                 })
-                .child(ui::caption(detail, k)),
+                .children(needs_detail.then(|| ui::caption(detail, k))),
         )
 }
 
@@ -106,11 +97,7 @@ pub fn view(
             row()
                 .gap(6.0)
                 .center_y()
-                .child(
-                    text(count_label)
-                        .font(k.ty.small_medium)
-                        .color(k.c.text_muted),
-                )
+                .child(ui::metadata(count_label, k))
                 .child(ui::disclosure(open, k)),
         );
         col().key("review-check-summary").w_full().child(
@@ -411,23 +398,10 @@ pub fn view(
     };
     let busy = l.app.services.busy(&task);
     let ready = readiness.can_merge;
-    let green = rune::color::hex(if k.dark { "#238636" } else { "#1f883d" }).unwrap();
     let mut merge_kit = k.clone();
-    if ready {
-        merge_kit.c.bg_accent = green;
-        merge_kit.c.submit_fg = rune::Color::WHITE;
-        merge_kit.c.icon_muted = rune::Color::WHITE;
-    } else {
-        merge_kit.c.icon_muted = k.c.icon_base;
-    }
-    let selector_fill = if ready {
-        if l.panels.merge_menu {
-            k.alpha(rune::Color::WHITE, 0.14)
-        } else {
-            rune::Color::TRANSPARENT
-        }
-    } else if l.panels.merge_menu {
-        k.c.hover
+    merge_kit.c.icon_muted = if ready { k.c.submit_fg } else { k.c.icon_base };
+    let selector_fill = if l.panels.merge_menu {
+        k.alpha(merge_kit.c.icon_muted, 0.12)
     } else {
         rune::Color::TRANSPARENT
     };
@@ -472,7 +446,7 @@ pub fn view(
         })
         .disabled(busy || !ready)
         .on_press(move |s: &mut Workspace| live_mut(s).app.task(task.clone()))
-        .build(&merge_kit)
+        .build(k)
         .key("merge-pull-request")
         .h(34.0)
         .radius(0.0)
@@ -480,12 +454,16 @@ pub fn view(
     let split = row()
         .key("merge-controls")
         .h(34.0)
-        .radius(8.0)
-        .clip_rounded(8.0)
-        .fill(if ready { green } else { ui::tonal_fill(k) })
+        .radius(k.radius.md)
+        .clip_rounded(k.radius.md)
+        .fill(if ready {
+            k.c.bg_accent
+        } else {
+            ui::tonal_fill(k)
+        })
         .child(merge_action)
         .child(rune::el().w(1.0).h_full().fill(if ready {
-            k.alpha(rune::Color::WHITE, 0.25)
+            k.alpha(k.c.submit_fg, 0.25)
         } else {
             k.c.border_base
         }))
@@ -499,6 +477,7 @@ pub fn view(
             .child(split)
             .child(
             ui::Button::new(if busy { "Working…" } else { auto_label })
+                .variant(ButtonVariant::GhostMuted)
                 .disabled(busy)
                 .on_press(move |s: &mut Workspace| live_mut(s).app.task(auto_merge.clone()))
                 .build(k)

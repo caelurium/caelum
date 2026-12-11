@@ -22,6 +22,7 @@ pub(crate) fn button(s: &mut Workspace, index: usize) {
         Anchor::Trigger {
             key: format!("session-actions-{index}"),
             menu: "session",
+            label: "Session actions",
         },
         index,
         Place::Row,

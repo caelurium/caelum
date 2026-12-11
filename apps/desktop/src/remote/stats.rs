@@ -139,43 +139,29 @@ pub(super) fn pinned(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> Option<E
     )
 }
 
-fn info(label: &str, value: impl Into<String>, k: &Kit) -> El {
+fn info(label: &str, value: El, k: &Kit) -> El {
     row()
         .w_full()
         .center_y()
         .justify_between()
         .gap(12.0)
-        .py(6.0)
-        .child(ui::caption(label, k))
-        .child(
-            text(value.into())
-                .font(k.ty.small_medium)
-                .color(k.c.text_base)
-                .truncate()
-                .shrink()
-                .min_w(0.0),
-        )
+        .min_h(32.0)
+        .child(text(label).font(k.ty.ui).color(k.c.text_muted))
+        .child(value.shrink().min_w(0.0))
 }
 
-fn machine_panel(name: &str, detail: &str, state: Option<El>, k: &Kit) -> El {
+fn machine_panel(name: &str, detail: &str, state: El, k: &Kit) -> El {
     let header = row()
         .w_full()
         .center_y()
         .gap(10.0)
-        .child(
-            col()
-                .min_w(0.0)
-                .grow(1.0)
-                .gap(2.0)
-                .child(
-                    text(name)
-                        .font(crate::theme::section_title())
-                        .color(k.c.text_base)
-                        .truncate(),
-                )
-                .child(ui::caption(detail, k).truncate()),
-        )
-        .children(state);
+        .child(super::machine_identity(
+            name,
+            detail,
+            crate::theme::section_title(),
+            k,
+        ))
+        .child(state);
     col()
         .w_full()
         .gap(10.0)
@@ -192,16 +178,55 @@ fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
         .and_then(|machine| app.remote.saved.ssh_machines.get(machine))
         .map(|machine| machine.display_address())
         .unwrap_or_default();
-    let lane = super::native::personal_lane(app, id, None);
+    let provider = super::native::personal_provider(app, id);
+    let lane = super::native::personal_lane(app, id, Some(provider));
     let status = super::status::status_with(&app.remote, id, c, l.native.status(&lane));
-    machine_panel(c.title(), &endpoint, None, k)
+    let path = c.root.as_deref().unwrap_or(&c.source.repository);
+    let copy_key = crate::code_view::source_key(id, "ssh-copy-root");
+    let copy = crate::copy_feedback::button(s, &copy_key, "Copy checkout path")
+        .on_press_tx({
+            let key = copy_key.clone();
+            let path = path.to_owned();
+            move |s: &mut Workspace, tx| {
+                crate::copy_feedback::text(s, tx, key.clone(), path.clone())
+            }
+        })
+        .build(k)
+        .key(copy_key);
+    machine_panel(c.title(), &endpoint, status.view(k), k)
         .child(ui::divider(k))
-        .child(status.view(k))
+        .child(info(
+            "Checkout",
+            row()
+                .gap(4.0)
+                .center_y()
+                .child(
+                    ui::metadata(path, k)
+                        .color(k.c.text_base)
+                        .truncate()
+                        .min_w(0.0)
+                        .shrink()
+                        .help_when_truncated(path),
+                )
+                .child(copy),
+            k,
+        ))
+        .child(info(
+            "Harness",
+            text(provider.name())
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+            k,
+        ))
         .child(ui::divider(k))
         .child(
             row().w_full().justify_end().child(
                 ui::Button::new("Reconnect")
-                    .variant(ButtonVariant::GhostMuted)
+                    .variant(ButtonVariant::Neutral)
+                    .disabled(matches!(
+                        l.native.status(&lane),
+                        Some(caelum_core::remote::native::Status::Connecting)
+                    ))
                     .on_press(move |s: &mut Workspace| live_mut(s).native.retry(&lane))
                     .build(k)
                     .key("ssh-reconnect"),
@@ -215,76 +240,6 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
     }
     let r = &live(s).app.remote;
     let machine = c.machine().unwrap();
-    let mut box_ = machine_panel(
-        &machine.name,
-        &c.source.repository,
-        Some(super::machine_status(&machine.state, k)),
-        k,
-    );
-    let resume = matches!(machine.state.as_str(), "stopped" | "archived");
-    let ttl = if resume {
-        "Stopped".into()
-    } else {
-        machine.auto_stop_unix.map_or_else(
-            || "Off".into(),
-            |t| {
-                let left = t.saturating_sub(unix_now());
-                if left <= 0 {
-                    "Due now".into()
-                } else {
-                    let mins = left.div_euclid(60) + i64::from(left % 60 != 0);
-                    match (mins / 60, mins % 60) {
-                        (0, m) => format!("in {m} min"),
-                        (h, 0) => format!("in {h} h"),
-                        (h, m) => format!("in {h} h {m} min"),
-                    }
-                }
-            },
-        )
-    };
-    let mut metrics = col()
-        .w_full()
-        .gap(0.0)
-        .child(ui::divider(k))
-        .child(info("Auto-stop", ttl, k))
-        .child(ui::divider(k))
-        .child(info(
-            "Active thread",
-            super::status::status(r, id, c).label,
-            k,
-        ));
-    let sample = r.monitor.sample(id);
-    if let Some(sample) = sample {
-        if let (Some(cpu), Some(ram)) = (sample.vcpu, sample.memory_gb) {
-            metrics = metrics.child(ui::divider(k)).child(info(
-                "Capacity",
-                format!("{cpu} vCPU · {ram} GB RAM"),
-                k,
-            ));
-        }
-        let (label, p) = match &sample.activity {
-            Activity::Live(p) => ("Busy now", p.as_ref()),
-            Activity::LastSample(p) => ("Last sample", p.as_ref()),
-            Activity::Unavailable => ("Processes", None),
-        };
-        let value = p.map_or_else(
-            || "No process sample".into(),
-            |p| {
-                let cpu = process(p);
-                p.memory_mb
-                    .map_or(cpu.clone(), |ram| format!("{cpu} · {ram:.0} MB RAM"))
-            },
-        );
-        metrics = metrics.child(ui::divider(k)).child(info(label, value, k));
-    }
-    box_ = box_.child(metrics.child(ui::divider(k)));
-    if let Monitor::Failed { owner, error } = &r.monitor
-        && owner == id
-    {
-        box_ = box_.child(ui::notice("Couldn’t read machine stats", error, k).role("alert"));
-    } else if sample.is_none() && matches!(c.phase, Phase::Ready { .. }) {
-        box_ = box_.child(super::loading("Reading machine stats…", k));
-    }
     let route = live(s).panels.route_id();
     let target = id.to_owned();
     let key = machine.key.clone();
@@ -295,16 +250,92 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
             && l.app.remote.saved.checkouts.get(&target)?.machine()?.key == key)
             .then(|| target.clone())
     };
+    let refresh = crate::quiet_button(&ui::REFRESH, "Refresh machine stats")
+        .on_press({
+            let owner = owner.clone();
+            move |s: &mut Workspace| {
+                let Some(id) = owner(s) else { return };
+                let l = live_mut(s);
+                l.app.remote.monitor = Monitor::Off;
+                l.app.refresh_remote(&id);
+            }
+        })
+        .build(k)
+        .key("remote-refresh-stats");
+    let mut panel = machine_panel(
+        &machine.name,
+        &c.source.repository,
+        row()
+            .center_y()
+            .gap(6.0)
+            .child(super::machine_status(&machine.state, k))
+            .child(refresh),
+        k,
+    )
+    .child(ui::divider(k));
+    let resume = matches!(machine.state.as_str(), "stopped" | "archived");
+    let mut metrics = col().w_full().child(info(
+        "Active thread",
+        super::status::status(r, id, c).view(k),
+        k,
+    ));
+    let sample = r.monitor.sample(id);
+    if let Some(sample) = sample {
+        if let (Some(cpu), Some(ram)) = (sample.vcpu, sample.memory_gb) {
+            metrics = metrics.child(info(
+                "Capacity",
+                ui::metadata(format!("{cpu} vCPU · {ram} GB RAM"), k).color(k.c.text_base),
+                k,
+            ));
+        }
+        let (label, p) = match &sample.activity {
+            Activity::Live(p) => ("Busy now", p.as_ref()),
+            Activity::LastSample(p) => ("Last sample", p.as_ref()),
+            Activity::Unavailable => ("Processes", None),
+        };
+        let value = if let Some(p) = p {
+            let cpu = format!("{:.0}% CPU", p.cpu_percent);
+            let usage = match p.memory_mb {
+                Some(ram) => format!("{cpu} · {ram:.0} MB"),
+                None => cpu,
+            };
+            row()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text(&p.name)
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base)
+                        .truncate()
+                        .shrink()
+                        .min_w(0.0)
+                        .help_when_truncated(&p.name),
+                )
+                .child(ui::metadata(usage, k).color(k.c.text_base))
+        } else {
+            ui::caption("No process sample", k)
+        };
+        metrics = metrics.child(info(label, value, k));
+    }
+    panel = panel.child(metrics);
+    if let Monitor::Failed { owner, error } = &r.monitor
+        && owner == id
+    {
+        panel = panel.child(ui::notice("Couldn’t read machine stats", error, k).role("alert"));
+    } else if sample.is_none() && matches!(c.phase, Phase::Ready { .. }) {
+        panel = panel.child(super::loading("Reading machine stats…", k));
+    }
     if !resume {
         let editable = live(s).app.can_set_vm_lifetime(id);
         let mut choices = ui::segmented_track()
-            .self_start()
+            .w_full()
             .flex_wrap()
             .role("radiogroup")
             .label("Set auto-stop from now");
         for time in Lifetime::CHOICES {
             let active = c.lifetime == time;
             let segment = ui::segment(time.label(), active, k)
+                .grow(1.0)
                 .role("radio")
                 .checked(active)
                 .key(format!("set-vm-lifetime-{}", time.label()));
@@ -319,32 +350,30 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                 segment.disabled(true).opacity(0.5)
             });
         }
-        box_ = box_.child(
-            col()
-                .w_full()
-                .gap(5.0)
-                .child(
-                    text("Set auto-stop from now")
-                        .font(k.ty.small_medium)
-                        .color(k.c.text_base),
-                )
-                .child(choices)
-                .child(
-                    ui::caption(
-                        "Active native turns renew auto-stop using the saved lifetime.",
+        panel =
+            panel.child(ui::divider(k)).child(
+                col()
+                    .w_full()
+                    .gap(4.0)
+                    .child(info(
+                        "Auto-stop",
+                        text(auto_stop(machine.auto_stop_unix))
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base),
                         k,
-                    )
-                    .wrap(),
-                ),
-        );
+                    ))
+                    .child(choices.help(
+                        "Set auto-stop from now. Active native turns renew the saved lifetime.",
+                    )),
+            );
     }
     if let Some(job) = r.lifetimes.get(id) {
-        box_ = box_.child(match job {
+        panel = panel.child(match job {
             Job::Failed(e) => ui::notice("Couldn’t update auto-stop", e, k).role("alert"),
             _ => super::loading("Updating auto-stop…", k),
         });
     }
-    box_.child(ui::divider(k)).child(
+    panel.child(ui::divider(k)).child(
         row()
             .w_full()
             .flex_wrap()
@@ -381,19 +410,6 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                     .build(k)
             }))
             .child(
-                crate::quiet_button(&ui::REFRESH, "Refresh machine stats")
-                    .on_press({
-                        let owner = owner.clone();
-                        move |s: &mut Workspace| {
-                            let Some(id) = owner(s) else { return };
-                            let l = live_mut(s);
-                            l.app.remote.monitor = Monitor::Off;
-                            l.app.refresh_remote(&id);
-                        }
-                    })
-                    .build(k),
-            )
-            .child(
                 ui::Button::new(if resume { "Resume" } else { "Stop machine" })
                     .variant(if resume {
                         ButtonVariant::Contrast
@@ -408,4 +424,20 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                     .build(k),
             ),
     )
+}
+
+fn auto_stop(deadline: Option<i64>) -> String {
+    let Some(deadline) = deadline else {
+        return "Off".into();
+    };
+    let left = deadline.saturating_sub(unix_now());
+    if left <= 0 {
+        return "Due now".into();
+    }
+    let mins = left.div_euclid(60) + i64::from(left % 60 != 0);
+    match (mins / 60, mins % 60) {
+        (0, m) => format!("in {m} min"),
+        (h, 0) => format!("in {h} h"),
+        (h, m) => format!("in {h} h {m} min"),
+    }
 }

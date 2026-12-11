@@ -214,6 +214,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("session-feed-current", |s| scene(s, "session-feed-current")),
     ("session-feed-empty", |s| scene(s, "session-feed-empty")),
     ("session-feed-many", |s| scene(s, "session-feed-many")),
+    ("thread-tabs", |s| scene(s, "thread-tabs")),
     ("messages", |s| scene(s, "messages")),
     ("archive", |s| scene(s, "archive")),
     ("overview", |s| scene(s, "overview")),
@@ -223,6 +224,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("overview-stale", |s| scene(s, "overview-stale")),
     ("overview-cached", |s| scene(s, "overview-cached")),
     ("worktrees", |s| scene(s, "worktrees")),
+    ("worktree-manager", |s| scene(s, "worktree-manager")),
     ("vercel-worktrees", |s| scene(s, "vercel-worktrees")),
     ("vercel-worktrees-empty", |s| {
         scene(s, "vercel-worktrees-empty")
@@ -706,12 +708,14 @@ pub(super) fn apply_stats(l: &mut crate::live::Live, project: &str, name: &str) 
     use serde_json::json;
     let tokens = json!({"input":420000,"output":120000,"reasoning":80000,"cache":{"read":920000,"write":12000}});
     l.app.services.checkouts.get_mut(project).unwrap().stats = Some(serde_json::from_value(json!({
-        "range":{"from":0,"to":1800000000000_u64},"sessions":24,"subagents":8,"prompts":126,"steps":372,
+        "range":{"from":0,"to":1800000000000_u64},"sessions":24,"subagents":8,"prompts":126,"steps":393,
         "tokens":tokens,
-        "cost":14.28,"durationMs":7382000,"activeDays":12,"streak":4,
-        "activity":(1..=30).map(|i| json!({"date":format!("2026-10-{i:02}"),"steps":if i%6==0 {0} else {(i*17)%35+2}})).collect::<Vec<_>>(),
-        "models":[{"model":{"providerID":"openai","id":"gpt-5.3-codex"},"steps":242,"tokens":tokens,"cost":10.14},
-            {"model":{"providerID":"anthropic","id":"claude-sonnet-4-6"},"steps":130,"tokens":tokens,"cost":4.14}]
+        "cost":14.28,"durationMs":7382000,"activeDays":25,"streak":4,
+        "activity":(1..=30).map(|i| json!({"date":format!("2026-10-{i:02}"),"steps":if i%6==2 {0} else {(i*17)%27+2}})).collect::<Vec<_>>(),
+        "models":[{"model":{"providerID":"openai","id":"gpt-5.3-codex"},"steps":242,"cost":10.14,
+            "tokens":{"input":270000,"output":90000,"reasoning":60000,"cache":{"read":650000,"write":8000}}},
+            {"model":{"providerID":"anthropic","id":"claude-sonnet-4-6"},"steps":151,"cost":4.14,
+            "tokens":{"input":150000,"output":30000,"reasoning":20000,"cache":{"read":270000,"write":4000}}}]
     })).unwrap());
     let checkout = l.app.services.checkouts.get_mut(project).unwrap();
     checkout.stats_projects = vec![

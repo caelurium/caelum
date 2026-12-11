@@ -86,6 +86,56 @@ fn changes_status_badges_are_semantic_and_long_paths_truncate() {
 }
 
 #[test]
+fn narrow_file_switcher_distinguishes_same_named_files_and_returns_focus() {
+    let mut rt = design_runtime("files-tabs", (800.0, 620.0));
+    let project = "/projects/caelum";
+    rt.update(|s, _| {
+        let c = s
+            .live
+            .as_mut()
+            .unwrap()
+            .app
+            .services
+            .checkouts
+            .get_mut(project)
+            .unwrap();
+        c.tabs
+            .extend(["client/main.rs".to_owned(), "server/main.rs".to_owned()]);
+    });
+    advance(&mut rt, 0.3);
+    click(&mut rt, "file-switcher-trigger");
+    let entry = element(&rt, "file-switcher-4");
+    assert_eq!(entry.label.as_deref(), Some("main.rs"));
+    assert_eq!(entry.description.as_deref(), Some("server"));
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, "file-switcher-trigger").focused);
+    click(&mut rt, "file-switcher-trigger");
+    click(&mut rt, "file-switcher-4");
+    advance(&mut rt, 0.3);
+    let c = &rt.state.live.as_ref().unwrap().app.services.checkouts[project];
+    assert_eq!(c.selected_file.as_deref(), Some("server/main.rs"));
+    let tab = element(
+        &rt,
+        &format!(
+            "file-tab-{}",
+            crate::code_view::source_key(project, "server/main.rs")
+        ),
+    );
+    assert!(tab.visible[2] >= tab.rect[2] - 1.0);
+    click(&mut rt, "file-tree-Cargo.toml");
+    advance(&mut rt, 0.3);
+    let first = element(
+        &rt,
+        &format!(
+            "file-tab-{}",
+            crate::code_view::source_key(project, "Cargo.toml")
+        ),
+    );
+    assert!(first.item_selected && first.visible[2] >= first.rect[2] - 1.0);
+}
+
+#[test]
 fn file_tabs_reveal_keyboard_selection_and_restore_focus_after_closing() {
     let mut rt = design_runtime("files-tabs", (800.0, 620.0));
     let project = "/projects/caelum";

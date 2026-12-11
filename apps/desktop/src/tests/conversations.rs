@@ -221,6 +221,8 @@ fn narrow_overview_keeps_its_counters_and_feed_in_view() {
         "feed viewport: {:?}",
         scroll.visible
     );
+    reveal(&mut rt, "overview-group-Settled");
+    click(&mut rt, "overview-group-Settled");
     reveal(&mut rt, "overview-session-2");
 }
 
@@ -361,6 +363,8 @@ fn overview_excerpts_wrap_within_their_rows_and_settled_rows_stay_compact() {
     assert!(height > 24.0, "expected a multiline excerpt");
     assert!(snippet.rect[1] >= row.visible[1]);
     assert!(snippet.rect[1] + height <= row.visible[1] + row.visible[3] + 1.0);
+    reveal(&mut rt, "overview-group-Settled");
+    click(&mut rt, "overview-group-Settled");
     reveal(&mut rt, "overview-session-2");
     assert!(element(&rt, "overview-session-2").rect[3] + height <= row.rect[3] + 1.0);
 }
@@ -486,16 +490,22 @@ fn overview_windows_large_projects_and_finds_sessions_outside_the_sidebar_filter
     assert!((1..64).contains(&mounted), "{mounted} mounted");
     let distant = "overview-session-1000";
     assert!(rt.find(distant).is_none());
+    rt.update(|s, _| {
+        live_mut(s)
+            .overview
+            .set_collapsed(caelum_core::application::SessionBucket::Settled, false)
+    });
+    advance(&mut rt, 0.2);
     rt.update(|_, tx| tx.scroll_center_in_instant("overview-scroll", distant));
     advance(&mut rt, 0.3);
     let anchor = element(&rt, distant);
     assert!((anchor.rect[3] - anchor.visible[3]).abs() < 1.0);
     // Removing and restoring the taller running section must preserve the keyed anchor.
-    for _ in 0..2 {
+    for collapsed in [true, false] {
         rt.update(|s, _| {
             live_mut(s)
                 .overview
-                .toggle_bucket(caelum_core::application::SessionBucket::Running);
+                .set_collapsed(caelum_core::application::SessionBucket::Running, collapsed);
         });
         advance(&mut rt, 0.4);
         assert!((element(&rt, distant).rect[1] - anchor.rect[1]).abs() < 1.0);
@@ -582,6 +592,10 @@ fn overview_status_filter_badges_toggle_bucket_filtering() {
     let mut rt = design_runtime("conversation-overview", (1280., 1000.));
     assert!(rt.find("overview-filter-running").is_some());
     assert!(rt.find("overview-filter-settled").is_some());
+    assert!(rt.find("overview-session-0").is_none());
+    fill(&mut rt, "overview-search", "Refine the session workspace");
+    assert!(rt.find("overview-session-0").is_some());
+    fill(&mut rt, "overview-search", "");
     click(&mut rt, "overview-filter-running");
     assert_eq!(
         live(&rt.state).overview.bucket_filter,
@@ -592,8 +606,17 @@ fn overview_status_filter_badges_toggle_bucket_filtering() {
         live(&rt.state).overview.bucket_filter,
         Some(SessionBucket::Settled)
     );
+    assert!(rt.find("overview-session-0").is_some());
     click(&mut rt, "overview-filter-settled");
     assert_eq!(live(&rt.state).overview.bucket_filter, None);
+    assert!(rt.find("overview-session-0").is_none());
+    click(&mut rt, "overview-group-Settled");
+    assert!(rt.find("overview-session-0").is_some());
+    click(&mut rt, "overview-filter-settled");
+    click(&mut rt, "overview-group-Settled");
+    assert!(rt.find("overview-session-0").is_none());
+    click(&mut rt, "overview-filter-settled");
+    assert!(rt.find("overview-session-0").is_some());
 }
 
 #[test]

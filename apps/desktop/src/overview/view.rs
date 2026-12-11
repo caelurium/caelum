@@ -232,11 +232,8 @@ fn status_filter_badge(
     .on_press(move |s: &mut Workspace| {
         let o = &mut live_mut(s).overview;
         o.tab = Tab::Sessions;
-        o.bucket_filter = if o.bucket_filter == Some(bucket) {
-            None
-        } else {
-            Some(bucket)
-        };
+        o.bucket_filter = (o.bucket_filter != Some(bucket)).then_some(bucket);
+        o.filtered_collapsed = false;
         o.cursor = None;
     })
 }

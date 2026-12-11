@@ -388,7 +388,8 @@ fn ui_and_code_fonts_apply_live_and_fall_back_when_missing() {
         p.providers.entry("codex".into()).or_default().model = Some("saved".into());
     });
     advance(&mut rt, 0.2);
-    reveal(&mut rt, "appearance-reset");
+    reveal(&mut rt, "appearance-actions-trigger");
+    click(&mut rt, "appearance-actions-trigger");
     click(&mut rt, "appearance-reset");
     advance(&mut rt, 0.4);
     let p = &live(&rt.state).app.preferences;
@@ -463,7 +464,7 @@ fn appearance_json_copies_and_imports_without_touching_other_preferences() {
         p.worktree_directory = "/saved".into();
     });
     advance(&mut rt, 0.2);
-    reveal(&mut rt, "appearance-copy");
+    click(&mut rt, "appearance-actions-trigger");
     click(&mut rt, "appearance-copy");
     advance(&mut rt, 0.2);
     let json = clipboard.text().unwrap();
@@ -486,7 +487,7 @@ fn appearance_json_copies_and_imports_without_touching_other_preferences() {
         p.worktree_directory = "/keep".into();
     });
     advance(&mut rt, 0.2);
-    reveal(&mut rt, "appearance-import");
+    click(&mut rt, "appearance-actions-trigger");
     click(&mut rt, "appearance-import");
     rt.resolve_file_dialog(Some(path.clone())).unwrap();
     advance(&mut rt, 0.4);
@@ -506,6 +507,7 @@ fn appearance_json_copies_and_imports_without_touching_other_preferences() {
     assert!(fonts.1.starts_with("MonoLisa"));
 
     std::fs::write(&path, r#"{"density": "dense"}"#).unwrap();
+    click(&mut rt, "appearance-actions-trigger");
     click(&mut rt, "appearance-import");
     rt.resolve_file_dialog(Some(path.clone())).unwrap();
     advance(&mut rt, 0.3);
@@ -609,6 +611,11 @@ fn settings_search_reaches_fonts_theme_json_and_section_resets() {
         ),
     ] {
         choose_search(&mut rt, query, label, key);
+        if key.starts_with("appearance-") {
+            super::key(&mut rt, Key::Escape, Mods::default());
+            advance(&mut rt, 0.2);
+            assert!(element(&rt, "appearance-actions-trigger").focused);
+        }
     }
 }
 

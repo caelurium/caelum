@@ -123,10 +123,7 @@ fn providers(l: &Live, owner: &Owner, k: &Kit) -> El {
     if choices.is_empty() {
         return ui::caption("No providers available for this checkout.", k).padding(6.);
     }
-    let mut track = ui::segmented_track()
-        .w_full()
-        .focus_group()
-        .label("Provider");
+    let mut track = ui::segmented_track().w_full().label("Provider");
     for tab in choices {
         let enabled = owner.can_browse(l, &tab);
         let target = owner.clone();

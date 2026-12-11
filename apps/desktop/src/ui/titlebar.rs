@@ -71,7 +71,7 @@ pub(crate) fn view(
     } else {
         None
     };
-    // The cluster gains the browse chevron and session badges when a page route
+    // The cluster gains the timeline action and session badges when a page route
     // returns. Land it at once so its buttons never glide under the pointer or
     // across the tabs; presence and colour springs are unaffected.
     let mut trailing = row().center_y().gap(4.0).instant_changes();

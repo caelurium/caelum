@@ -19,6 +19,83 @@ fn context_project(l: &Live) -> Option<String> {
     l.app.active_project.clone()
 }
 
+fn select_tab(s: &mut Workspace, path: &str, tx: &mut Tx) {
+    let l = live_mut(s);
+    let Some(project) = context_project(l) else {
+        return;
+    };
+    let Some(checkout) = l.app.services.checkouts.get(&project) else {
+        return;
+    };
+    if !checkout.tabs.iter().any(|tab| tab == path) {
+        return;
+    }
+    if checkout.selected_file.as_deref() == Some(path) {
+        tx.scroll_into_view(format!(
+            "file-tab-{}",
+            crate::code_view::source_key(&project, path)
+        ));
+    } else {
+        l.panels.preview_page = 0;
+        l.panels.selection = None;
+    }
+    l.app.open_file(project, path.to_owned());
+}
+
+fn tab_switcher(s: &Workspace, k: &Kit) -> El {
+    crate::context::tab_switcher(
+        s,
+        k,
+        "file-switcher",
+        "Open files",
+        |l| {
+            let Some(c) = context_project(l).and_then(|p| l.app.services.checkouts.get(&p)) else {
+                return vec![];
+            };
+            c.tabs
+                .iter()
+                .map(|path| {
+                    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+                    crate::context::Tab {
+                        id: path.clone(),
+                        title: name.into(),
+                        detail: (!dir.is_empty()).then(|| dir.into()),
+                        selected: c.selected_file.as_ref() == Some(path),
+                    }
+                })
+                .collect()
+        },
+        select_tab,
+    )
+}
+
+fn tab_name(name: &str, selected: bool, truncated: bool, k: &Kit) -> El {
+    let label = |s: &str| {
+        text(s)
+            .font(if selected { k.ty.ui_medium } else { k.ty.ui })
+            .color(if selected {
+                k.c.text_base
+            } else {
+                k.c.text_muted
+            })
+            .group_color(k.c.text_base)
+    };
+    // Only split a clipped filename, so normal text keeps its kerning.
+    let Some(dot) = name
+        .rfind('.')
+        .filter(|&i| truncated && i > 0 && name.len() - i <= 6)
+    else {
+        return label(name).min_w(0.0).grow(1.0).truncate();
+    };
+    let (stem, suffix) = name.split_at(dot);
+    row()
+        .min_w(0.0)
+        .grow(1.0)
+        .center_y()
+        .child(label(stem).min_w(0.0).shrink().truncate())
+        .child(label(suffix))
+}
+
 fn refresh_project(l: &mut Live, project: &str) {
     if let Some(path) = l
         .app
@@ -265,14 +342,28 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
         .label("Open files")
         .focus_group()
         .focus_follows()
-        .w_full()
+        .min_w(0.0)
+        .grow(1.0)
         .scroll_x();
-    // The list shares the strip's inner width. The horizontal scroller itself
-    // can report its full content width when there are too many tabs to fit.
-    let tab_limit = rune::memo::window_layout("file-list").map_or(220.0, |r| {
-        (r[2] / checkout.tabs.len().max(1) as f32).clamp(112.0, 220.0)
-    });
-    for path in &checkout.tabs {
+    // Measure the fixed sibling, never the scroller's (potentially unbounded) content.
+    let available = rune::memo::window_layout("file-list").map_or(376.0, |r| r[2]);
+    let count = checkout.tabs.len().max(1) as f32;
+    let mut names = std::collections::HashSet::new();
+    let mut crowded = false;
+    let widths = checkout
+        .tabs
+        .iter()
+        .map(|path| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let width = (rune::text::measure(name, &[], k.ty.ui_medium, None).0 + 42.0).max(86.0);
+            crowded |= !names.insert(name) || width > (available / count).min(240.0);
+            width
+        })
+        .collect::<Vec<_>>();
+    let switcher = count > 1.0 && crowded;
+    let space = available - if switcher { 28.0 } else { 0.0 };
+    let limit = (space / count).clamp(108.0, 240.0);
+    for (path, natural) in checkout.tabs.iter().zip(widths) {
         let project = project.clone();
         let path = path.clone();
         let close_path = path.clone();
@@ -288,7 +379,7 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
             .as_ref()
             .is_some_and(|f| f == &key || f == &close_key);
         let name = path.rsplit('/').next().unwrap_or(&path);
-        let width = (rune::text::measure(name, &[], k.ty.ui, None).0 + 46.0).clamp(88.0, tab_limit);
+        let width = natural.min(limit);
         let close = quiet_button(&glyphs::CLOSE, "Close file")
             .on_press(move |s: &mut Workspace| {
                 {
@@ -315,41 +406,32 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
             .build(k)
             .key(close_key)
             .label(format!("Close {path}"))
-            .size(22.0, 24.0)
-            .group_opacity(if focused { 1.0 } else { 0.0 }, 1.0);
+            .size(20.0, 24.0)
+            .group_opacity(if selected || focused { 1.0 } else { 0.0 }, 1.0);
         tabs = tabs.child(crate::context::path(
             k.interactive(
                 row()
-                    .h(34.0)
+                    .h(32.0)
                     .w(width)
                     .px(8.0)
-                    .gap(6.0)
+                    .gap(4.0)
                     .center_y()
                     .fill(if selected {
                         k.c.layer_01
                     } else {
                         rune::Color::TRANSPARENT
                     })
-                    .child(
-                        text(name)
-                            .font(k.ty.ui)
-                            .color(if selected {
-                                k.c.text_base
-                            } else {
-                                k.c.text_muted
-                            })
-                            .truncate()
-                            .min_w(0.0)
-                            .grow(1.0),
-                    )
+                    .child(tab_name(name, selected, natural > limit, k))
                     .child(close)
                     .children(selected.then(|| {
-                        rune::el().h(2.0).fill(k.c.text_accent).pin(
-                            Some(0.0),
-                            None,
-                            Some(0.0),
-                            Some(0.0),
-                        )
+                        // The underline mounts once per selection, including opens from
+                        // the file tree, search, links and restored checkouts.
+                        let tab = key.clone();
+                        rune::el()
+                            .h(2.0)
+                            .fill(k.c.text_accent)
+                            .pin(Some(0.0), None, Some(0.0), Some(0.0))
+                            .on_mount(move |_: &mut Workspace, tx| tx.scroll_into_view(&tab))
                     })),
             )
             .key(key)
@@ -365,13 +447,8 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
             })
             .focusable(true)
             .focus_selected(selected)
-            .focus_ring(1.5, 0.0, k.c.border_focus)
-            .on_press(move |s: &mut Workspace| {
-                let l = live_mut(s);
-                l.panels.preview_page = 0;
-                l.panels.selection = None;
-                l.app.open_file(project.clone(), path.clone());
-            }),
+            .focus_ring(1.5, -1.5, k.c.border_focus)
+            .on_press_tx(move |s, tx| select_tab(s, &path, tx)),
             context_project,
             context_path,
             false,
@@ -382,7 +459,14 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
         // Keep a little scroll room after the last tab so focus-reveal can
         // bring it fully inside the viewport on fractional-scale layouts.
         tabs = tabs.child(rune::el().w(12.0));
-        browser = browser.child(tabs.border_sides([0., 0., 1., 0.], k.c.border_weak));
+        browser = browser.child(
+            row()
+                .w_full()
+                .center_y()
+                .border_sides([0., 0., 1., 0.], k.c.border_weak)
+                .child(tabs)
+                .children(switcher.then(|| tab_switcher(s, k))),
+        );
     }
     let Some(path) = &checkout.selected_file else {
         if live.app.services.busy(&Task::Directory {

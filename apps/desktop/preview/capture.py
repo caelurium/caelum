@@ -15,6 +15,8 @@ scenes = ("", "inspector", "compact", "settings", "providers", "provider-error",
 interactions = {
     "window-chrome": ("inspector", []),
     "window-chrome-collapsed": ("inspector", [{"t": 0.25, "key": "sidebar-toggle"}]),
+    "thread-switcher": ("thread-tabs", [{"t": 0.35, "key": "thread-switcher-trigger"}]),
+    "file-switcher": ("files-tabs", [{"t": 0.35, "key": "file-switcher-trigger"}]),
     "project-switcher": ("sidebar-worktrees-projects", [{"t": 0.25, "key": "open-launcher"}]),
     "project-switcher-search": ("sidebar-worktrees-projects", [
         {"t": 0.25, "key": "open-launcher"}, {"t": 0.5, "paste": "fix/key-navigation"},
@@ -26,7 +28,12 @@ interactions = {
     "vm-first-effort": ("remote-model-draft", [{"t": 0.1, "key": "vm-model-trigger"}, {"t": 0.24, "key": "model-tab-codex"}, {"t": 0.42, "key": "vm-model-item-example/reasoner"}, {"t": 0.58, "key": "vm-effort-trigger"}, {"t": 0.76, "key": "effort-stop-high"}]),
     "vm-first-model": ("remote-model-draft", [{"t": 0.2, "key": "vm-model-trigger"}, {"t": 0.4, "key": "vm-model-item-example/fast"}, {"t": 0.65, "key": "vm-model-trigger"}]),
     "vm-session-launcher": ("remote-machine", [{"t": 0.1, "type": "key", "name": "Escape"}, {"t": 0.3, "type": "key", "name": "n", "cmd": True, "shift": True}, {"t": 0.5, "key": "launch-provider-codex"}]),
-    "vm-session-sidebar": ("remote-machine", [{"t": 0.1, "type": "key", "name": "Escape"}, {"t": 0.3, "type": "key", "name": "n", "cmd": True}]),
+    "vm-session-sidebar": ("remote-machine", [
+        {"t": 0.1, "type": "key", "name": "Escape"},
+        {"t": 0.25, "key": "vm-threads"},
+        {"t": 0.45, "key": "new-vm-session"},
+        {"t": 0.6, "type": "move", "x": 0, "y": 0},
+    ]),
     "remote-provider": ("remote-machine", [{"t": 0.1, "type": "key", "name": "Escape"}, {"t": 0.35, "key": "agent-trigger"}]),
     "remote-sessions": ("remote-machine", [{"t": 0.1, "type": "key", "name": "Escape"}, {"t": 0.25, "key": "vm-threads"}, {"t": 0.45, "key": "new-vm-session"}, {"t": 0.7, "key": "vm-threads"}]),
     "remote-create-ready": ("remote-create", []),
@@ -72,7 +79,11 @@ interactions = {
     "model-focus": ("models", [{"t": 0.25, "type": "key", "name": "Tab"}]),
     "models-connection": ("models", [{"t": 0.25, "key": "model-filter-connection-opencode-go"}]),
     "models-favorites": ("models", [{"t": 0.25, "key": "model-filter-favorites"}]),
-    "models-search": ("models", [{"t": 0.25, "key": "model-search"}, {"t": 0.4, "paste": "moonshot go"}]),
+    "models-search": ("models", [
+        {"t": 0.25, "key": "model-search"},
+        {"t": 0.4, "paste": "moonshot go"},
+        {"t": 0.5, "type": "move", "x": 0, "y": 0},
+    ]),
     "settings-hover": ("settings", [{"t": 0.25, "type": "move", "key": "settings-providers"}]),
     "settings-search": ("vercel-settings", [{"t": 0.15, "type": "key", "name": "f", "cmd": True}, {"t": 0.35, "paste": "contrast"}]),
     "settings-search-density": ("vercel-settings", [{"t": 0.15, "type": "key", "name": "f", "cmd": True}, {"t": 0.3, "paste": "relaxed"}, {"t": 0.5, "type": "key", "name": "Enter"}]),
@@ -174,7 +185,7 @@ scenes += ("subagent-running", "subagent-completed", "subagent-failed", "subagen
 scenes += ("session-feed", "session-feed-current", "session-feed-empty", "session-feed-many", "session-feed-colours", "session-review-feedback")
 scenes += ("conversation-overview",)
 scenes += ("sidebar-worktrees", "sidebar-worktrees-many", "sidebar-worktrees-projects", "sidebar-worktrees-vercel", "worktrees-empty")
-scenes += ("vercel-worktrees", "vercel-worktrees-empty")
+scenes += ("vercel-worktrees", "vercel-worktrees-empty", "worktree-manager")
 scenes += ("vercel-timeline",)
 scenes += ("patch-short", "patch-long", "patch-multi", "vercel-patch-short", "vercel-patch-long", "vercel-patch-multi")
 scenes += ("about-checking", "about-current", "about-update", "about-release", "about-ahead", "about-error", "vercel-about", "vercel-about-update")
@@ -212,6 +223,15 @@ class Expect(NamedTuple):
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 EXPECTATIONS = {
+    "thread-switcher": Expect((("menu", "Open threads"), ("menuitemcheckbox", "Restore the worktree sidebar"))),
+    "file-switcher": Expect((("menu", "Open files"), ("menuitemcheckbox", "independent_session_workspace.rs"))),
+    "vm-session-sidebar": Expect(
+        (("listitem", "New VM session"), ("listitem", "Add a health check and show me the changes."))
+    ),
+    "worktree-manager": Expect(
+        (("button", "Actions for caelum-native"), ("button", "Actions for caelum-providers")),
+        texts=("1 working", "1 queued"),
+    ),
     "ssh-checkout-picker": Expect(
         (("textbox", "Checkout folder"), ("button", "Browse…"), ("button", "Create checkout"), ("button", "Open /srv/caelum with Codex")),
         texts=("Open SSH checkout", "build-box", "Default workspace"),

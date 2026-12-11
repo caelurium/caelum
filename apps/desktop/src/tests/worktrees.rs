@@ -235,8 +235,15 @@ fn worktree_labels_can_be_edited_from_the_checkout_list() {
     let rename_key = crate::code_view::source_key(path, "rename-worktree");
     let name_key = crate::code_view::source_key(path, "rename-worktree-name");
     let save_key = crate::code_view::source_key(path, "save-worktree-name");
+    let actions = crate::code_view::source_key(path, "worktree-actions");
+    click(&mut rt, &actions);
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, &actions).focused);
+    click(&mut rt, &actions);
     assert!(element(&rt, &rename_key).visible[3] > 0.0);
     click(&mut rt, &rename_key);
+    assert!(element(&rt, &name_key).focused);
     fill(&mut rt, &name_key, "Fix checkout picker");
     click(&mut rt, &save_key);
 
@@ -765,7 +772,10 @@ fn external_and_missing_worktrees_are_removable_in_the_manager() {
     for path in ["/scratch/external-review", missing] {
         let remove_key = crate::code_view::source_key(path, "remove-worktree");
         let rename_key = crate::code_view::source_key(path, "rename-worktree");
-        assert!(rt.find(&rename_key).is_none());
+        let actions = crate::code_view::source_key(path, "worktree-actions");
+        reveal(&mut rt, &actions);
+        click(&mut rt, &actions);
+        assert!(!element(&rt, &rename_key).focusable);
         reveal(&mut rt, &remove_key);
         click(&mut rt, &remove_key);
         assert!(

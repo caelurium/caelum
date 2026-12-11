@@ -282,7 +282,12 @@ pub fn tab(title: &str, selected: bool, k: &Kit) -> El {
 }
 
 pub fn segmented_track() -> El {
-    row().gap(2.0).py(3.0).center_y().role("tablist")
+    row()
+        .gap(2.0)
+        .py(3.0)
+        .center_y()
+        .role("tablist")
+        .focus_group()
 }
 
 pub fn segment(title: &str, selected: bool, k: &Kit) -> El {
@@ -327,31 +332,6 @@ pub fn inline_choice(title: &str, selected: bool, font: TextStyle, k: &Kit) -> E
     .focusable(true)
     .focus_selected(selected)
     .focus_ring(1.5, -1.5, k.c.border_focus)
-}
-
-pub fn highlighted_tab(title: &str, selected: bool, k: &Kit) -> El {
-    k.interactive(
-        row()
-            .h(30.0)
-            .px(10.0)
-            .center_y()
-            .radius(6.0)
-            .fill(if selected {
-                k.c.hover
-            } else {
-                rune::Color::TRANSPARENT
-            })
-            .child(text(title).font(k.ty.ui_medium).color(if selected {
-                k.c.text_accent
-            } else {
-                k.c.text_muted
-            })),
-    )
-    .role("tab")
-    .label(title)
-    .focusable(true)
-    .focus_selected(selected)
-    .focus_ring(1.5, 0.0, k.c.border_focus)
 }
 
 pub fn notice(title: &str, detail: &str, k: &Kit) -> El {

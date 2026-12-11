@@ -339,6 +339,7 @@ fn canceling_edit_or_forget_keeps_the_path_and_harness_until_back() {
     click(&mut rt, "ssh-harness-opencode");
     click(&mut rt, "ssh-edit-machine");
     click(&mut rt, "ssh-cancel-machine");
+    assert!(element(&rt, "ssh-edit-machine").focused);
     assert_eq!(
         element(&rt, "ssh-checkout-path").text.as_deref(),
         Some("/srv/keep")
@@ -347,6 +348,7 @@ fn canceling_edit_or_forget_keeps_the_path_and_harness_until_back() {
 
     click(&mut rt, "ssh-forget-machine");
     click(&mut rt, "ssh-cancel-forget");
+    assert!(element(&rt, "ssh-forget-machine").focused);
     assert_eq!(
         element(&rt, "ssh-checkout-path").text.as_deref(),
         Some("/srv/keep")
@@ -355,7 +357,9 @@ fn canceling_edit_or_forget_keeps_the_path_and_harness_until_back() {
 
     click(&mut rt, "ssh-back");
     assert!(rt.find("add-ssh-machine").is_some());
+    assert!(element(&rt, &format!("ssh-machine-{id}")).focused);
     click(&mut rt, &format!("ssh-machine-{id}"));
+    assert!(element(&rt, "ssh-checkout-path").focused);
     assert_eq!(element(&rt, "ssh-checkout-path").text.as_deref(), Some(""));
     assert!(element(&rt, "ssh-harness-codex").item_selected);
 }

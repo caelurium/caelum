@@ -230,8 +230,7 @@ pub(crate) fn session_badges(s: &Workspace, k: &Kit, index: usize, split: bool) 
         )
 }
 
-/// A quiet chevron beside the open tabs: browse the selected conversation's turns without
-/// repeating its title in a second header row.
+/// Keep the timeline visually distinct from the open-thread switcher beside it.
 pub(crate) fn browse_button(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
     let l = s.live.as_ref()?;
     let session = l.app.sessions.get(index)?;
@@ -247,7 +246,13 @@ pub(crate) fn browse_button(s: &Workspace, k: &Kit, index: usize) -> Option<El> 
                 .size(24.0, 24.0)
                 .center()
                 .radius(6.0)
-                .child(icon(&glyphs::CHEVRON_DOWN, 12.0).color(k.c.icon_muted)),
+                .hover_group()
+                .child(
+                    icon(&ui::CLOCK, 14.0)
+                        .color(k.c.icon_muted)
+                        .group_color(k.c.icon_base)
+                        .a11y_hidden(),
+                ),
         )
         .key("conversation-heading")
         .role("button")

@@ -290,7 +290,7 @@ fn threads(s: &Workspace, k: &Kit) -> El {
         .min_h(0.0)
         .gap(4.0)
         .label("Threads")
-        .children((!ui::rail::visible(l.window_width.get())).then(|| compact_nav(l, k)));
+        .children((!ui::rail::visible(l.window_width.get())).then(|| ui::rail::compact(l, k)));
     if let Some(filter) = &l.commands.sessions {
         let rows = Rc::new(filter.rows(l));
         return scoped_sidebar(s, k, root, filter, rows);
@@ -432,43 +432,6 @@ fn empty_state(title: &str, k: &Kit) -> El {
         .child(ui::caption(title, k).color(k.c.text_muted))
 }
 
-fn compact_nav(l: &super::Live, k: &Kit) -> El {
-    let home = l.panels.screen == crate::panels::Screen::Home;
-    let overview = l.panels.screen == crate::panels::Screen::Overview;
-    let settings = l.panels.overlay() == Some(crate::panels::Screen::Settings);
-    row()
-        .key("compact-navigation")
-        .w_full()
-        .h(30.0)
-        .px(4.0)
-        .gap(2.0)
-        .center_y()
-        .child(
-            ui::highlighted_tab("Home", home, k)
-                .grow(1.0)
-                .on_press(|s: &mut Workspace| {
-                    crate::home::open(s);
-                    s.finish_sidebar_navigation();
-                })
-                .key("nav-home"),
-        )
-        .child(
-            ui::highlighted_tab("Overview", overview, k)
-                .grow(1.0)
-                .on_press(|s: &mut Workspace| {
-                    crate::overview::open_from_nav(s);
-                    s.finish_sidebar_navigation();
-                })
-                .key("nav-overview"),
-        )
-        .child(
-            ui::highlighted_tab("Settings", settings, k)
-                .grow(1.0)
-                .on_press(|s: &mut Workspace| crate::settings::open(live_mut(s)))
-                .key("nav-settings"),
-        )
-}
-
 fn action_bar(l: &super::Live, k: &Kit) -> El {
     let feed = Feed::for_screen(&l.app, l.panels.screen);
     let search_open = l.panels.searching_sessions;
@@ -477,7 +440,6 @@ fn action_bar(l: &super::Live, k: &Kit) -> El {
         .key("thread-actions")
         .w_full()
         .h(32.0)
-        .px(4.0)
         .gap(1.0)
         .center_y()
         .child(
@@ -505,6 +467,7 @@ fn action_bar(l: &super::Live, k: &Kit) -> El {
             .label("Projects")
             .help("Projects, worktrees and remote machines")
             .expanded(picker_open)
+            .focusable(true)
             .focus_ring(1.5, 0.0, k.c.border_focus)
             .on_press(|s: &mut Workspace| {
                 crate::palette::destinations::toggle_projects(s, "open-launcher")

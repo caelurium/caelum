@@ -623,6 +623,10 @@ fn personal_machine_details_show_connection_controls_without_boat_stats() {
     });
     advance(&mut rt, 0.2);
     assert!(rt.find("ssh-reconnect").is_some());
+    let copy = crate::code_view::source_key(&id, "ssh-copy-root");
+    click(&mut rt, &copy);
+    assert_eq!(element(&rt, &copy).label.as_deref(), Some("Copied"));
+    assert_no_boat_work(&mut rt);
     assert!(rt.elements().iter().all(|element| {
         element.exiting
             || !matches!(

@@ -176,6 +176,7 @@ pub(crate) fn window(s: &Workspace, k: &Kit, titlebar_inset: f32, layers: &mut V
     let page = WindowPage::new(surface(s, k, layers))
         .titlebar_inset(titlebar_inset)
         .leading(back_button(s, k))
+        .title("Settings")
         .flat_main(true)
         .build(k);
     crate::live::overlays(s, k, layers);
@@ -217,10 +218,12 @@ fn back_button(s: &Workspace, k: &Kit) -> El {
             .center_y()
             .radius(6.0)
             .child(icon(&ui::BACK, 14.0).color(k.c.icon_muted).a11y_hidden())
+            .hover_group()
             .child(
-                text("Back to app")
+                text("Back")
                     .font(k.ty.ui_medium)
                     .color(k.c.text_muted)
+                    .group_color(k.c.text_base)
                     .truncate(),
             ),
     )
@@ -292,6 +295,7 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
         .role("tablist")
         .label("Settings sections")
         .focus_group()
+        .focus_follows()
         .key("settings-navigation");
     for target in Page::ALL {
         let name = target.label();
@@ -303,17 +307,23 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
                     .px(8.0)
                     .gap(8.0)
                     .center_y()
+                    .hover_group()
                     .radius(6.0)
                     .fill(if page == target {
-                        k.c.hover
+                        ui::tonal_fill(k)
                     } else {
                         rune::Color::TRANSPARENT
                     })
-                    .child(icon(target.glyph(), 14.0).color(if page == target {
-                        k.c.icon_base
-                    } else {
-                        k.c.icon_muted
-                    }))
+                    .child(
+                        icon(target.glyph(), 14.0)
+                            .color(if page == target {
+                                k.c.icon_base
+                            } else {
+                                k.c.icon_muted
+                            })
+                            .group_color(k.c.icon_base)
+                            .a11y_hidden(),
+                    )
                     .child(
                         text(name)
                             .font(crate::theme::row_title(k))
@@ -322,12 +332,13 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
                             } else {
                                 k.c.text_muted
                             })
+                            .group_color(k.c.text_base)
+                            .help_when_truncated(name)
                             .truncate(),
                     ),
             )
             .role("tab")
             .label(name)
-            .help(name)
             .focusable(true)
             .focus_selected(page == target)
             .focus_ring(1.5, 0.0, k.c.border_focus)

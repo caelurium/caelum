@@ -29,6 +29,7 @@ enum ListRow {
     Header {
         bucket: SessionBucket,
         count: usize,
+        collapsed: bool,
     },
     Session {
         id: FeedSession,
@@ -51,7 +52,13 @@ fn waiting_priority(l: &Live, id: &FeedSession) -> u8 {
         })
 }
 
-fn session_groups(l: &Live) -> [(SessionBucket, Vec<FeedSession>); 3] {
+struct Group {
+    bucket: SessionBucket,
+    rows: Vec<FeedSession>,
+    collapsed: bool,
+}
+
+fn session_groups(l: &Live) -> [Group; 3] {
     let mut waiting = Vec::new();
     let mut running = Vec::new();
     let mut settled = Vec::new();
@@ -70,25 +77,41 @@ fn session_groups(l: &Live) -> [(SessionBucket, Vec<FeedSession>); 3] {
         }
     }
     waiting.sort_by_key(|id| waiting_priority(l, id));
+    // Keep history available when browsing, searching, or filtering. Only fold
+    // a backlog by default; explicit disclosure choices take precedence.
+    let fold_history = !l.overview.archived
+        && l.overview.search.text.trim().is_empty()
+        && settled.len() >= 3
+        && (!waiting.is_empty() || !running.is_empty());
     [
         (SessionBucket::Waiting, waiting),
         (SessionBucket::Running, running),
         (SessionBucket::Settled, settled),
     ]
+    .map(|(bucket, rows)| Group {
+        bucket,
+        rows,
+        collapsed: if l.overview.bucket_filter == Some(bucket) {
+            l.overview.filtered_collapsed
+        } else {
+            l.overview.collapsed[super::State::bucket_index(bucket)]
+                .unwrap_or(bucket == SessionBucket::Settled && fold_history)
+        },
+    })
 }
 
 pub(super) fn ordered_sessions(l: &Live) -> Vec<FeedSession> {
     session_groups(l)
         .into_iter()
-        .filter(|(bucket, _)| !l.overview.is_collapsed(*bucket))
-        .flat_map(|(_, group)| group)
+        .filter(|group| !group.collapsed)
+        .flat_map(|group| group.rows)
         .collect()
 }
 
 pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
     let l = live(s);
     let groups = session_groups(l);
-    if groups.iter().all(|(_, group)| group.is_empty()) {
+    if groups.iter().all(|group| group.rows.is_empty()) {
         let (title, detail) = if let Some(bucket) = l.overview.bucket_filter {
             match bucket {
                 SessionBucket::Running => (
@@ -129,23 +152,29 @@ pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
     }
     let mut flat = Vec::new();
     let mut estimated_height = 0.0;
-    for (bucket, group) in groups {
-        if group.is_empty() {
+    for Group {
+        bucket,
+        rows,
+        collapsed,
+    } in groups
+    {
+        if rows.is_empty() {
             continue;
         }
         flat.push(ListRow::Header {
             bucket,
-            count: group.len(),
+            count: rows.len(),
+            collapsed,
         });
         estimated_height += HEADER_HEIGHT + 12.0;
-        if !l.overview.is_collapsed(bucket) {
+        if !collapsed {
             // Rune accepts one estimate for unvisited rows and measures mounted rows by key.
             let mut height = CONTROL_HEIGHT + 2.0 * ROW_PADDING_Y + ROW_SPACING;
             if bucket != SessionBucket::Settled {
                 height += EXCERPT_GAP + k.ty.small.line_height;
             }
-            estimated_height += group.len() as f32 * height;
-            for id in group {
+            estimated_height += rows.len() as f32 * height;
+            for id in rows {
                 flat.push(ListRow::Session { id, bucket });
             }
         }
@@ -177,7 +206,11 @@ pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
                 ListRow::Session { id, .. } => row_key(id).into(),
             },
             move |s: &Workspace, i| match &rows[i] {
-                ListRow::Header { bucket, count } => group_header(s, *bucket, *count, &kit),
+                ListRow::Header {
+                    bucket,
+                    count,
+                    collapsed,
+                } => group_header(*bucket, *count, *collapsed, &kit),
                 ListRow::Session { id, bucket } => {
                     session_row(s, id, *bucket, selected.as_ref() == Some(id), compact, &kit)
                 }
@@ -202,8 +235,7 @@ fn bucket_icon(bucket: SessionBucket, size: f32, tone: Color) -> El {
     }
 }
 
-fn group_header(s: &Workspace, bucket: SessionBucket, count: usize, k: &Kit) -> El {
-    let collapsed = live(s).overview.is_collapsed(bucket);
+fn group_header(bucket: SessionBucket, count: usize, collapsed: bool, k: &Kit) -> El {
     let (title, tone) = group_meta(bucket, k);
     let chevron = if collapsed {
         &glyphs::CARET_RIGHT
@@ -242,7 +274,9 @@ fn group_header(s: &Workspace, bucket: SessionBucket, count: usize, k: &Kit) -> 
             .expanded(!collapsed)
             .focusable(true)
             .focus_ring(1.5, 0.0, k.c.border_focus)
-            .on_press(move |s: &mut Workspace| live_mut(s).overview.toggle_bucket(bucket)),
+            .on_press(move |s: &mut Workspace| {
+                live_mut(s).overview.set_collapsed(bucket, !collapsed)
+            }),
         )
         .child(ui::divider(k))
 }
