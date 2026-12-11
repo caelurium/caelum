@@ -367,6 +367,39 @@ mod tests {
         thread
     }
 
+    fn home_draft_with_two_vms() -> Workspace {
+        let mut s = Workspace::live(None);
+        let l = live_mut(&mut s);
+        project(&mut l.app, "/root", "Root");
+        l.panels.screen = Screen::Home;
+        l.app.home.draft.project = Some("/root".into());
+        l.app.home.draft.text = "Home draft".into();
+        l.home.editor.replace_text("Home draft");
+        l.app.home.draft.attachments.push(Attachment::new(
+            "/root/notes.txt".into(),
+            "notes".into(),
+            None,
+            false,
+        ));
+        let mut machines = Vec::new();
+        for (checkout, id, name) in [
+            ("checkout-a", "vm-a", "dev-a"),
+            ("checkout-b", "vm-b", "dev-b"),
+        ] {
+            let machine = named_machine("example", id, name);
+            l.app.remote.saved.checkouts.insert(
+                checkout.into(),
+                checkout_to("/root", saved_thread(), machine.clone()),
+            );
+            machines.push(machine);
+        }
+        l.app.remote.inventory = Some(Inventory {
+            account: "example".into(),
+            machines,
+        });
+        s
+    }
+
     fn assert_no_new_work(s: &mut Workspace) {
         let commands = live_mut(s).app.commands();
         assert!(commands.iter().all(|(_, command)| !matches!(
@@ -786,36 +819,8 @@ mod tests {
             ("checkout-a", "vm-a", "dev-a"),
             ("checkout-b", "vm-b", "dev-b"),
         ] {
-            let mut s = Workspace::live(None);
-            let l = live_mut(&mut s);
-            project(&mut l.app, "/root", "Root");
-            l.panels.screen = Screen::Home;
-            l.app.home.draft.project = Some("/root".into());
-            l.app.home.draft.text = "Home draft".into();
-            l.app.home.draft.attachments.push(Attachment::new(
-                "/root/notes.txt".into(),
-                "notes".into(),
-                None,
-                false,
-            ));
-            l.home.editor.replace_text("Home draft");
-            let a = named_machine("example", "vm-a", "dev-a");
-            let b = named_machine("example", "vm-b", "dev-b");
-            l.app.remote.inventory = Some(Inventory {
-                account: "example".into(),
-                machines: vec![a.clone(), b.clone()],
-            });
-            l.app
-                .remote
-                .saved
-                .checkouts
-                .insert("checkout-a".into(), checkout_to("/root", saved_thread(), a));
-            l.app
-                .remote
-                .saved
-                .checkouts
-                .insert("checkout-b".into(), checkout_to("/root", saved_thread(), b));
-            let sessions = l.app.sessions.len();
+            let mut s = home_draft_with_two_vms();
+            let sessions = live(&s).app.sessions.len();
 
             vm(&mut s, selected);
             let l = live(&s);
@@ -832,36 +837,8 @@ mod tests {
 
     #[test]
     fn targeted_home_handoff_renders_only_the_chosen_machine() {
-        let mut s = Workspace::live(None);
-        let l = live_mut(&mut s);
-        project(&mut l.app, "/root", "Root");
-        l.panels.screen = Screen::Home;
-        l.app.home.draft.project = Some("/root".into());
-        l.app.home.draft.text = "Home draft".into();
-        l.app.home.draft.attachments.push(Attachment::new(
-            "/root/notes.txt".into(),
-            "notes".into(),
-            None,
-            false,
-        ));
-        l.home.editor.replace_text("Home draft");
-        let a = named_machine("example", "vm-a", "dev-a");
-        let b = named_machine("example", "vm-b", "dev-b");
-        l.app.remote.inventory = Some(Inventory {
-            account: "example".into(),
-            machines: vec![a.clone(), b.clone()],
-        });
-        l.app
-            .remote
-            .saved
-            .checkouts
-            .insert("checkout-a".into(), checkout_to("/root", saved_thread(), a));
-        l.app
-            .remote
-            .saved
-            .checkouts
-            .insert("checkout-b".into(), checkout_to("/root", saved_thread(), b));
-        let sessions = l.app.sessions.len();
+        let mut s = home_draft_with_two_vms();
+        let sessions = live(&s).app.sessions.len();
 
         vm(&mut s, "checkout-a");
         let source = live(&s).app.remote.saved.checkouts["checkout-a"]
@@ -900,35 +877,7 @@ mod tests {
 
     #[test]
     fn targeted_home_handoff_failed_source_keeps_target_and_retries() {
-        let mut s = Workspace::live(None);
-        let l = live_mut(&mut s);
-        project(&mut l.app, "/root", "Root");
-        l.panels.screen = Screen::Home;
-        l.app.home.draft.project = Some("/root".into());
-        l.app.home.draft.text = "Home draft".into();
-        l.app.home.draft.attachments.push(Attachment::new(
-            "/root/notes.txt".into(),
-            "notes".into(),
-            None,
-            false,
-        ));
-        l.home.editor.replace_text("Home draft");
-        let a = named_machine("example", "vm-a", "dev-a");
-        let b = named_machine("example", "vm-b", "dev-b");
-        l.app.remote.inventory = Some(Inventory {
-            account: "example".into(),
-            machines: vec![a.clone(), b.clone()],
-        });
-        l.app
-            .remote
-            .saved
-            .checkouts
-            .insert("checkout-a".into(), checkout_to("/root", saved_thread(), a));
-        l.app
-            .remote
-            .saved
-            .checkouts
-            .insert("checkout-b".into(), checkout_to("/root", saved_thread(), b));
+        let mut s = home_draft_with_two_vms();
 
         vm(&mut s, "checkout-a");
         live_mut(&mut s).app.remote.picker = Some(Picker::Failed {
