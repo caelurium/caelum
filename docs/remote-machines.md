@@ -135,9 +135,10 @@ on this computer. No Boat account, local clone or GitHub origin is required.
 
 ### Before you connect
 
-- Have a working OpenSSH destination: an alias from `~/.ssh/config` or a
-  `[user@]host` address, plus an optional port. Caelum uses your existing SSH
-  configuration, `known_hosts`, key and agent.
+- Use an alias from `~/.ssh/config` or a `[user@]host` address. IPv6 addresses
+  work with or without brackets, for example `dev@[fd7a:115c:a1e0::1]`.
+  Enter the port separately. Caelum uses your existing SSH configuration,
+  `known_hosts`, key and agent.
 - Trust the host key first. Caelum verifies it with strict host checking and
   never accepts an unknown key or replaces a changed one. Run the `ssh` command
   shown in the error in Terminal, compare the host key fingerprint with the

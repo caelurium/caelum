@@ -108,7 +108,8 @@ fn native_ssh_creates_and_reuses_default_checkouts_over_openssh() {
     assert_eq!(Path::new(&root), default);
     assert_eq!(git(&default, &["rev-parse", "--show-toplevel"]), root);
     fs::write(default.join("remote work"), "unsaved changes").unwrap();
-    assert_eq!(create().unwrap(), root);
+    // The isolated SSH config maps the bare IPv6 host to this same fixture.
+    assert_eq!(checkout("user@[::1]", None).unwrap(), root);
     assert_eq!(
         fs::read_to_string(default.join("remote work")).unwrap(),
         "unsaved changes"

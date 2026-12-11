@@ -195,7 +195,7 @@ def configure_personal(home, port, host):
     config = directory / "config"
     # The client must still reject unknown keys when the user's config would accept them.
     config.write_text(
-        f'''Host caelum-fixture caelum-untrusted caelum-changed
+        f'''Host caelum-fixture caelum-untrusted caelum-changed ::1
   HostName 127.0.0.1
   Port {port}
 Host caelum-untrusted

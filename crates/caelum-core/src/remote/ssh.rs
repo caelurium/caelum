@@ -13,10 +13,22 @@ pub struct SshMachine {
 
 impl SshMachine {
     pub fn display_address(&self) -> String {
-        match self.port {
-            Some(port) => format!("{}:{port}", self.destination),
-            None => self.destination.clone(),
+        let Some(port) = self.port else {
+            return self.destination.clone();
+        };
+        let host = self.destination.rsplit('@').next().unwrap_or_default();
+        if host.contains(':') && !host.starts_with('[') {
+            let login = &self.destination[..self.destination.len() - host.len()];
+            format!("{login}[{host}]:{port}")
+        } else {
+            format!("{}:{port}", self.destination)
         }
+    }
+
+    /// Validation permits brackets only around an IPv6 literal. OpenSSH takes
+    /// the port separately and treats brackets in the hostname as literal text.
+    pub(super) fn openssh_destination(&self) -> String {
+        self.destination.replace(['[', ']'], "")
     }
 
     pub fn validate(&self) -> Result<(), String> {

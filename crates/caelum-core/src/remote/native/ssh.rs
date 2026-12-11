@@ -284,7 +284,7 @@ async fn start_master(login: Login<'_>, root: &str) -> Result<Tunnel, String> {
                 .arg(endpoint.port.to_string())
                 .arg("-l")
                 .arg(&endpoint.user);
-            &endpoint.host
+            endpoint.host.clone()
         }
         Login::Personal(machine) => {
             // The smoke fixture supplies an isolated user configuration.
@@ -295,7 +295,7 @@ async fn start_master(login: Login<'_>, root: &str) -> Result<Tunnel, String> {
             if let Some(port) = machine.port {
                 command.arg("-p").arg(port.to_string());
             }
-            &machine.destination
+            machine.openssh_destination()
         }
     };
     let mut child = command
@@ -320,7 +320,7 @@ async fn start_master(login: Login<'_>, root: &str) -> Result<Tunnel, String> {
         ])
         .arg(&socket)
         .arg("--")
-        .arg(destination)
+        .arg(&destination)
         .arg("cat")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -345,9 +345,7 @@ async fn start_master(login: Login<'_>, root: &str) -> Result<Tunnel, String> {
         let detail = diagnostic_text(&stderr_bytes.unwrap_or_default());
         let message = match login {
             Login::Boat { .. } => "Could not establish the verified SSH master.".into(),
-            Login::Personal(machine) => {
-                personal_failure(&machine.destination, machine.port, &detail)
-            }
+            Login::Personal(machine) => personal_failure(&destination, machine.port, &detail),
         };
         return Err(if detail.is_empty() {
             message
@@ -359,7 +357,7 @@ async fn start_master(login: Login<'_>, root: &str) -> Result<Tunnel, String> {
     Ok(Tunnel {
         _keepalive: child.stdin.take().expect("piped stdin"),
         child,
-        access: std::sync::Arc::new(Access::new(socket, destination.clone(), root.to_owned())),
+        access: std::sync::Arc::new(Access::new(socket, destination, root.to_owned())),
         _control_dir: control_dir,
     })
 }

@@ -50,6 +50,19 @@ fn plain_aliases_users_and_ip_addresses_are_valid() {
 }
 
 #[test]
+fn ipv6_brackets_separate_the_port_only_for_display() {
+    for address in ["me@fd7a:115c:a1e0::1", "me@[fd7a:115c:a1e0::1]"] {
+        let mut machine = machine(address);
+        assert_eq!(machine.display_address(), "me@[fd7a:115c:a1e0::1]:2222");
+        assert_eq!(machine.openssh_destination(), "me@fd7a:115c:a1e0::1");
+        machine.port = None;
+        assert_eq!(machine.display_address(), address);
+    }
+    assert_eq!(machine("::1").display_address(), "[::1]:2222");
+    assert_eq!(machine("dev@box").display_address(), "dev@box:2222");
+}
+
+#[test]
 fn options_shell_syntax_and_malformed_addresses_are_rejected() {
     for destination in [
         "",
