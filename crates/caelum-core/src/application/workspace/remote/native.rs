@@ -39,7 +39,7 @@ impl Workspace {
             return Some(i);
         }
         if intent == SessionIntent::New {
-            return Some(self.project_draft(scope));
+            return Some(self.new_thread(scope, self.selected));
         }
         if let Some(i) = self
             .sessions

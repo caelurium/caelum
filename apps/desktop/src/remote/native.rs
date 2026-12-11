@@ -93,6 +93,17 @@ pub(crate) fn open(l: &mut Live, id: &str, intent: SessionIntent) -> bool {
     open_for(l, id, intent, None)
 }
 
+/// Whether the displayed provider can start a native thread on this checkout. A new-thread
+/// action must not let core fall back to another provider underneath the user.
+pub(crate) fn supports(project: &str, provider: Provider) -> bool {
+    crate::remote::native::lane(project).is_none()
+        || caelum_core::application::Scope {
+            project: project.into(),
+            provider,
+        }
+        .provider_available()
+}
+
 /// Open a native VM editor with the provider the displayed conversation actually uses. The
 /// runner lane stays OpenCode; other lanes fall back to their available provider in core.
 pub(crate) fn open_for(

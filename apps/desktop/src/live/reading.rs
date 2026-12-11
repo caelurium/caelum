@@ -64,6 +64,7 @@ pub(super) fn wrap_with_jump(
         .children(pill)
 }
 
+#[derive(Clone)]
 pub(crate) struct Bookmark {
     pub(super) prefix: &'static str,
     pub(super) owner: usize,
