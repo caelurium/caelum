@@ -162,3 +162,60 @@ fn checkout_refresh_coalesces_edits_without_losing_inflight_file_updates() {
         Some("file.rs")
     );
 }
+
+#[test]
+fn partial_checkpoint_restore_refreshes_the_remaining_diff() {
+    let project = "/checkpoint";
+    let tree = "a".repeat(40);
+    let mut app = Workspace::default();
+
+    app.task(Task::RestoreCheckpoint {
+        project: project.into(),
+        tree_oid: tree.clone(),
+        expected_worktree: Some("b".repeat(40)),
+        paths: Some(vec!["src/session.rs".into()]),
+        edits: None,
+    });
+    let (request, _) = app.commands().pop().expect("partial restore");
+    app.apply(Event::Completed(
+        request,
+        Ok(Reply::Task(TaskReply::CheckpointRestored(vec![
+            "src/session.rs".into(),
+        ]))),
+    ));
+    let next = app.commands();
+    assert!(app.services.checkouts[project].checkpoint_diff.is_none());
+    assert!(next.iter().any(|(_, command)| matches!(
+        command,
+        Command::Task(Task::CheckpointDiff { project: p, tree_oid })
+            if p == project && tree_oid == &tree
+    )));
+    assert!(next.iter().any(|(_, command)| matches!(
+        command,
+        Command::Task(Task::Git { project: p }) if p == project
+    )));
+
+    app.task(Task::RestoreCheckpoint {
+        project: project.into(),
+        tree_oid: tree.clone(),
+        expected_worktree: Some("c".repeat(40)),
+        paths: None,
+        edits: None,
+    });
+    let (request, _) = app.commands().pop().expect("full restore");
+    app.apply(Event::Completed(
+        request,
+        Ok(Reply::Task(TaskReply::CheckpointRestored(Vec::new()))),
+    ));
+    assert!(app
+        .commands()
+        .iter()
+        .all(|(_, command)| !matches!(command, Command::Task(Task::CheckpointDiff { .. }))));
+    assert_eq!(
+        app.services.checkouts[project]
+            .checkpoint_diff
+            .as_ref()
+            .map(|(oid, _)| oid.as_str()),
+        Some(tree.as_str())
+    );
+}
