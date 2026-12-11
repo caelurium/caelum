@@ -492,25 +492,33 @@ fn terminal_pane_docks_beside_the_workspace_at_compact_and_wide_sizes() {
 }
 
 #[test]
-fn all_six_tab_numbers_stay_readable_at_minimum_width_with_a_long_checkout() {
-    let mut rt = design_runtime("terminal", (800.0, 620.0));
-    let owner = "/projects/caelum";
+fn minimum_width_keeps_the_checkout_and_six_tabs_readable_after_shell_exit() {
+    let (mut rt, root) = pty_runtime_size("compact-tabs", (800.0, 620.0));
+    let owner = root.to_str().unwrap();
+    let name = "A checkout with a long project name";
+    open_terminal(&mut rt, owner);
+    let first = terminal_ids(&rt, owner)[0];
     rt.update(|s, _| {
         let l = crate::live::live_mut(s);
         let project = l.app.projects.iter_mut().find(|p| p.path == owner).unwrap();
-        project.name = "A checkout with a long project name".into();
-        for n in 3..=terminal::MAX_TABS {
+        project.name = name.into();
+        for n in 2..=terminal::MAX_TABS {
             l.panels
                 .terminals
                 .fixture(owner, format!("Terminal {n}"), 40, 24, b"$ ");
         }
     });
     drag_terminal_divider(&mut rt, 200.0);
+    assert_eq!(element(&rt, "terminal-pane").rect[2], 300.0);
+    let checkout = element(&rt, "terminal-checkout");
+    assert_eq!(checkout.text.as_deref(), Some(name));
+    assert!(checkout.rect[2] >= 42.0, "checkout collapsed: {checkout:?}");
     let elements = rt.elements();
     for (index, id) in terminal_ids(&rt, owner).iter().enumerate() {
         let tab = element(&rt, &format!("terminal-tab-{}", id.0));
         let number = (index + 1).to_string();
         assert_eq!(tab.label, Some(format!("Terminal {number}")));
+        assert!(tab.rect[2] >= 24.0, "tab {number} is too narrow: {tab:?}");
         assert!(
             elements.iter().any(|e| !e.exiting
                 && e.path.starts_with(&tab.path)
@@ -519,6 +527,15 @@ fn all_six_tab_numbers_stay_readable_at_minimum_width_with_a_long_checkout() {
             "tab {number} needs a visible digit inside its hit target"
         );
     }
+
+    paste_line(&mut rt, "exit");
+    wait_exited(&mut rt, first);
+    advance(&mut rt, 0.2);
+    let tab = element(&rt, &format!("terminal-tab-{}", first.0));
+    assert_eq!(tab.description.as_deref(), Some("Shell exited"));
+    assert_eq!(element(&rt, "terminal-checkout").rect, checkout.rect);
+    drop(rt);
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

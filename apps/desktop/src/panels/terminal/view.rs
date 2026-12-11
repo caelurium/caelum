@@ -1,5 +1,5 @@
 //! Terminal pane drawing: header, tab strip, live screen and resize edge.
-use rune::{Cursor, Drag, El, Phase, TextStyle, Tx, col, icon, row, text};
+use rune::{Cursor, Drag, El, Phase, TextStyle, Tx, col, row, text};
 use rune_kit::{Kit, ScrollBar, glyphs};
 
 use crate::{Workspace, live::live_mut, quiet_button, ui};
@@ -65,11 +65,7 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
         .as_deref()
         .and_then(|owner| l.panels.terminals.get(active_id(l, owner)?));
     let single = tabs.len() == 1;
-    let mut strip = row()
-        .gap(1.0)
-        .center_y()
-        .role("tablist")
-        .label("Terminal sessions");
+    let mut strip = row().center_y().role("tablist").label("Terminal sessions");
     for tab in &tabs {
         let id = tab.id;
         let tab_owner = tab.owner.clone();
@@ -80,10 +76,11 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
         } else {
             tab.title.strip_prefix("Terminal ").unwrap_or(&tab.title)
         };
-        let button = ui::tab(label, selected, k)
+        let mut button = ui::tab(label, selected, k)
             .fill(rune::Color::TRANSPARENT)
-            .px(if single { 2.0 } else { 4.0 })
-            .min_w(if single { 0.0 } else { 20.0 })
+            .px(2.0)
+            .gap(2.0)
+            .min_w(if single { 0.0 } else { 24.0 })
             .shrink()
             .h(26.0)
             .label(&tab.title)
@@ -92,6 +89,18 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
                 select_terminal(s, tab_owner.clone(), id, tx);
             })
             .key(&key);
+        if selected && tab.session.has_exited() {
+            button = button
+                .description("Shell exited")
+                .help_row("Shell exited")
+                .child(
+                    rune::el()
+                        .size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(k.c.text_muted)
+                        .a11y_hidden(),
+                );
+        }
         let mut slot = row().center_y().hover_group().child(button);
         if single {
             slot = slot.shrink().min_w(0.0);
@@ -111,7 +120,7 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
                     .build(k)
                     .key("terminal-close")
                     .help("Close the selected shell")
-                    .size(20.0, 24.0)
+                    .size(24.0, 24.0)
                     .group_opacity(if !single || focused { 1.0 } else { 0.0 }, 1.0),
             );
         }
@@ -122,31 +131,26 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
     }
 
     let spawn_owner = owner.clone();
-    let exited = active.is_some_and(|tab| tab.session.has_exited());
     let header = row()
         .w_full()
         .h(HEADER_H)
-        .px(8.0)
-        .gap(4.0)
+        .pl(SCREEN_PAD)
+        .pr(4.0)
+        .gap(2.0)
         .center_y()
-        .child(
-            icon(&ui::TERMINAL, 14.0)
-                .color(k.c.icon_muted)
-                .help(&project),
-        )
         .children((!single).then(|| {
             text(&project)
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base)
+                .key("terminal-checkout")
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0)
                 .truncate()
-                .help(&project)
+                .help_when_truncated(&project)
         }))
         .child(strip)
         .children(single.then(|| rune::el().grow(1.0)))
-        .children(exited.then(|| ui::caption("Exited", k)))
         .child(
             quiet_button(&crate::PLUS, "New terminal")
                 .disabled(available.is_err() || tabs.len() >= crate::terminal::MAX_TABS)
