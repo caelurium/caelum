@@ -700,11 +700,7 @@ fn titlebar_plus_records_boat_threads_and_forward_restores_the_new_draft() {
     use caelum_core::remote::VmProvider;
 
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
-        let mut rt = design_runtime("", size);
-        rt.update(|s, _| crate::remote::scene(s, "remote-machine"));
-        advance(&mut rt, 0.2);
-        key(&mut rt, Key::Escape, Mods::default());
-        advance(&mut rt, 0.2);
+        let mut rt = design_runtime("remote-model-draft", size);
         let old = live(&rt.state).app.remote.saved.checkouts["checkout-example"]
             .thread
             .editor_key("checkout-example")
@@ -718,13 +714,11 @@ fn titlebar_plus_records_boat_threads_and_forward_restores_the_new_draft() {
             .to_owned();
         assert_ne!(fresh, old, "{size:?}");
         assert!(l.panels.history.can_go_back(), "{size:?}");
-        assert!(
-            matches!(
-                l.app.remote.saved.checkouts["checkout-example"]
-                    .thread
-                    .provider,
-                VmProvider::OpenCode | VmProvider::Pi
-            ),
+        assert_eq!(
+            l.app.remote.saved.checkouts["checkout-example"]
+                .thread
+                .provider,
+            VmProvider::Pi,
             "{size:?}"
         );
 
