@@ -68,9 +68,8 @@ impl Browser {
             .into_iter()
             .map(|t| {
                 let target = &session.conversation.entries[t.target_position];
-                let prompt = &session.conversation.entries[t.position];
+                let anchor = &session.conversation.entries[t.position];
                 let id = session.transcript_id(target).into_owned();
-                let prompt_id = session.transcript_id(prompt).into_owned();
                 let target_text = presentation::entry_text(target);
                 let reply = target.kind() == EntryKind::Assistant;
                 let label = match query {
@@ -78,7 +77,9 @@ impl Browser {
                     None => first_line(&target_text).unwrap_or_else(|| "Attached context".into()),
                 };
                 let context = if reply {
-                    first_line(&presentation::entry_text(prompt))
+                    (anchor.kind() == EntryKind::User)
+                        .then(|| first_line(&presentation::entry_text(anchor)))
+                        .flatten()
                         .map(|text| format!("Prompt · {text}"))
                 } else if let (Some(position), Some(pattern)) = (t.matched_reply, query) {
                     let text = presentation::entry_text(&session.conversation.entries[position]);
@@ -103,8 +104,9 @@ impl Browser {
                 };
                 Turn {
                     key: format!("timeline-{id}"),
-                    current: self.current.as_deref() == Some(prompt_id.as_str()),
-                    group: Some(day_bucket(prompt)),
+                    current: self.current.as_deref()
+                        == Some(session.transcript_id(anchor).as_ref()),
+                    group: Some(day_bucket(anchor)),
                     bookmarked: session.is_bookmarked(&target.id),
                     label,
                     context,

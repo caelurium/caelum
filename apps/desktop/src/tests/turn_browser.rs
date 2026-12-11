@@ -259,6 +259,26 @@ fn timeline_finds_a_reply_and_jumps_to_that_specific_message() {
 }
 
 #[test]
+fn timeline_finds_a_reply_before_its_prompt_has_loaded() {
+    let mut rt = live_runtime_size((800., 620.));
+    seed_exchanges(&mut rt, &[("Continue.", "The deployment finished.")]);
+    rt.update(|s, _| {
+        let session = &mut live_mut(s).app.sessions[0];
+        session.conversation.entries.remove(0);
+        crate::commands::open_timeline(s);
+    });
+    advance(&mut rt, 0.3);
+    fill(&mut rt, "timeline-search", "deployment");
+    let result = element(&rt, "choose-timeline-reply-0");
+    assert!(result.label.as_deref().is_some_and(|text| {
+        text.contains("The deployment finished.") && !text.contains("Prompt ·")
+    }));
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.4);
+    assert!(revealed(&rt, "live-entry-0-reply-0"));
+}
+
+#[test]
 fn timeline_rows_keep_one_reply_excerpt_when_prompt_and_reply_match() {
     let mut rt = live_runtime_size((1280., 900.));
     seed_exchanges(

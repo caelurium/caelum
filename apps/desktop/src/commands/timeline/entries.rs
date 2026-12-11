@@ -2,7 +2,7 @@ use caelum_core::application::{Entry, EntryKind, presentation};
 
 pub(super) const DAY_MS: u64 = 86_400_000;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct TurnSummary {
     pub(super) position: usize,
     pub(super) target_position: usize,
@@ -14,48 +14,31 @@ pub(super) struct TurnSummary {
 }
 
 fn summarize_turns(entries: &[Entry]) -> Vec<TurnSummary> {
-    let positions: Vec<usize> = entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| entry.kind() == EntryKind::User && presentation::entry_visible(entry))
-        .map(|(i, _)| i)
-        .collect();
-
-    positions
-        .iter()
-        .enumerate()
-        .map(|(idx, &start)| {
-            let end = positions.get(idx + 1).copied().unwrap_or(entries.len());
-            let mut reply = None;
-            let mut failed = false;
-            let mut running = false;
-            let mut compacted = false;
-            for (offset, entry) in entries[start + 1..end].iter().enumerate() {
-                let position = start + 1 + offset;
-                if entry.kind() == EntryKind::Assistant && presentation::entry_visible(entry) {
-                    reply = Some(position);
-                }
-                if !entry.complete() {
-                    running = true;
-                }
-                if !entry.error.is_empty() || matches!(entry.status(), "error" | "failed") {
-                    failed = true;
-                }
-                if entry.kind() == EntryKind::Compaction {
-                    compacted = true;
-                }
+    let mut turns = Vec::new();
+    for (position, entry) in entries.iter().enumerate() {
+        let prompt = entry.kind() == EntryKind::User && presentation::entry_visible(entry);
+        let reply = entry.kind() == EntryKind::Assistant && presentation::entry_visible(entry);
+        // A page can start inside a turn, before the prompt has been loaded.
+        if prompt || (turns.is_empty() && reply) {
+            turns.push(TurnSummary {
+                position,
+                target_position: position,
+                ..Default::default()
+            });
+            if prompt {
+                continue;
             }
-            TurnSummary {
-                position: start,
-                target_position: start,
-                reply,
-                matched_reply: None,
-                failed,
-                running,
-                compacted,
+        }
+        if let Some(turn) = turns.last_mut() {
+            if reply {
+                turn.reply = Some(position);
             }
-        })
-        .collect()
+            turn.running |= !entry.complete();
+            turn.failed |= !entry.error.is_empty() || matches!(entry.status(), "error" | "failed");
+            turn.compacted |= entry.kind() == EntryKind::Compaction;
+        }
+    }
+    turns
 }
 
 pub(super) fn matching_turns(
@@ -86,7 +69,7 @@ pub(super) fn matching_turns(
             }
             let hit =
                 query.is_none_or(|pattern| pattern.is_match(&presentation::entry_text(entry)));
-            if position == turn.position {
+            if entry.kind() == EntryKind::User {
                 prompt_matches = hit;
             } else if hit && entry.kind() == EntryKind::Assistant && reply_match.is_none() {
                 reply_match = Some(position);
