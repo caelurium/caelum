@@ -133,7 +133,7 @@ fn native_lane(l: &Live, id: &str, provider: Option<Provider>) -> String {
     let Some(checkout) = l.app.remote.saved.checkouts.get(id) else {
         return id.to_owned();
     };
-    if checkout.ssh_machine_id().is_some() {
+    if checkout.is_personal(id) {
         return super::native::personal_lane(&l.app, id, provider);
     }
     // Legacy/explicit calls without a provider keep the checkout's runner lane. A displayed
@@ -147,7 +147,9 @@ fn native_lane(l: &Live, id: &str, provider: Option<Provider>) -> String {
 }
 
 pub(super) fn session(s: &mut Workspace, id: &str, intent: SessionIntent) {
-    let provider = super::native::is_personal(&live(s).app, id)
+    let provider = live(s)
+        .app
+        .personal_checkout(id)
         .then(|| super::native::personal_provider(&live(s).app, id));
     session_for(s, id, intent, provider);
 }

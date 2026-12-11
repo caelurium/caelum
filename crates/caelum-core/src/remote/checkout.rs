@@ -116,7 +116,15 @@ pub struct ProviderDefaults {
 }
 
 impl Checkout {
-    /// The saved personal SSH machine, or `None` for a Boat checkout.
+    /// A personal checkout never belongs to Boat, even if an incomplete saved
+    /// record retains only its checkout ID or its project URI.
+    pub fn is_personal(&self, id: &str) -> bool {
+        self.ssh_machine_id().is_some()
+            || id.starts_with("ssh-")
+            || self.source.project.starts_with("ssh://checkout/")
+    }
+
+    /// The saved endpoint ID when this checkout has an SSH machine.
     pub fn ssh_machine_id(&self) -> Option<&str> {
         let machine = self.machine()?;
         (machine.key.host == super::Host::Ssh).then_some(machine.key.id.as_str())

@@ -1,7 +1,10 @@
 use super::{Lane, Pending, Workspace};
 use crate::{
     application::{Command, Reply},
-    remote::{native::SessionIntent, *},
+    remote::{
+        native::{checkout_id, SessionIntent},
+        *,
+    },
 };
 use std::time::{Duration, Instant};
 
@@ -9,9 +12,7 @@ impl Workspace {
     pub fn remote_picker(&mut self, project: String) {
         // Personal SSH checkouts are registered and connected by their own
         // native flow; opening the Boat picker must not list Boat machines.
-        if self.native_checkout(&project).is_some_and(|c| {
-            crate::application::native_checkouts::is_personal_checkout(&project, c)
-        }) {
+        if checkout_id(&project).is_some_and(|id| self.personal_checkout(id)) {
             return;
         }
         if let Some(h) = self.vm_handoff() {

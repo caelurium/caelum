@@ -129,8 +129,7 @@ impl Connections {
             return;
         };
         let runner = id.ends_with("/opencode");
-        let ssh_id = checkout.ssh_machine_id();
-        let ssh = ssh_id.and_then(|machine_id| {
+        let ssh = checkout.ssh_machine_id().and_then(|machine_id| {
             app.remote
                 .saved
                 .ssh_machines
@@ -146,7 +145,9 @@ impl Connections {
                 machine.clone(),
                 move || wake(),
             ),
-            None if ssh_id.is_some() => Err("This SSH machine was removed.".into()),
+            None if checkout.is_personal(checkout_id) => {
+                Err("This SSH machine was removed.".into())
+            }
             None => Client::start(target, runner, Store::default_path(), move || wake()),
         };
         let phase = match started {

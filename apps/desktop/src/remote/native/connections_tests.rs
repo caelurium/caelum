@@ -203,6 +203,57 @@ fn removing_an_endpoint_before_its_start_error_is_shown_announces_one_disconnect
 }
 
 #[test]
+fn incomplete_personal_checkouts_never_start_a_boat_connection() {
+    fn assert_removed(app: &Workspace, id: &str) {
+        assert!(matches!(
+            super::super::unavailable(app, id),
+            Some(super::super::Blocked::SshRemoved)
+        ));
+        let mut connections = Connections::default();
+        connections.ensure(app, id, std::sync::Arc::new(|| {}));
+        assert!(
+            matches!(connections.status(id), Some(Status::Disconnected(error)) if error.contains("SSH machine was removed"))
+        );
+        let notices = connections.drain(app);
+        assert!(
+            matches!(notices.as_slice(), [(owner, Notice::Status(Status::Disconnected(error)))] if owner == id && error.contains("SSH machine removed"))
+        );
+        assert!(connections.drain(app).is_empty());
+    }
+
+    let mut app = Workspace::default();
+    let machine = app
+        .save_ssh_machine(None, "Workstation", "devbox", None)
+        .unwrap();
+    let id = app
+        .register_ssh_checkout(&machine, "/srv/project", Provider::Codex)
+        .unwrap();
+    app.remote.saved.ssh_machines.remove(&machine);
+    assert_removed(&app, &id);
+
+    // Each personal identity marker must block an otherwise valid Boat target.
+    let mut checkout = app.remote.saved.checkouts.remove(&id).unwrap();
+    let personal_project = checkout.source.project.clone();
+    let caelum_core::remote::Phase::Ready { machine, .. } = &mut checkout.phase else {
+        panic!("expected a registered checkout");
+    };
+    machine.key.host = Host::Boat;
+    checkout.source.repository = "example/project".into();
+    assert!(checkout.native_target().is_some());
+    for (key, project) in [
+        (id.as_str(), "/local/project"),
+        ("legacy-slot", personal_project.as_str()),
+    ] {
+        checkout.source.project = project.into();
+        app.remote
+            .saved
+            .checkouts
+            .insert(key.into(), checkout.clone());
+        assert_removed(&app, key);
+    }
+}
+
+#[test]
 fn editing_a_saved_ssh_endpoint_retires_queued_work_and_requires_reconnect() {
     let mut app = Workspace::default();
     let machine = app

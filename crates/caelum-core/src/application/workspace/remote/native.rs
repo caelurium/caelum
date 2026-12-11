@@ -3,7 +3,7 @@ mod requests;
 
 use super::{Pending, Workspace};
 use crate::{
-    application::{native_checkouts, Command, Event, Provider, Reply, Scope},
+    application::{Command, Event, Provider, Reply, Scope},
     remote::{
         native::{checkout_id, project_key, SessionIntent},
         Job, Operation, Outcome, Phase, VmLink,
@@ -74,17 +74,17 @@ impl Workspace {
     }
 
     /// Personal SSH checkouts bypass every Boat lifecycle and managed-chat API.
-    pub(in crate::application::workspace) fn personal_checkout(&self, id: &str) -> bool {
+    pub fn personal_checkout(&self, id: &str) -> bool {
         self.remote
             .saved
             .checkouts
             .get(id)
-            .is_some_and(|c| native_checkouts::is_personal_checkout(id, c))
+            .is_some_and(|c| c.is_personal(id))
     }
 
     pub fn can_open_vm_session(&self, id: &str) -> bool {
         self.remote.saved.checkouts.get(id).is_some_and(|c| {
-            let personal = native_checkouts::is_personal_checkout(id, c);
+            let personal = c.is_personal(id);
             matches!(&c.phase, Phase::Ready { machine, .. } if personal || machine.is_ready())
                 && c.root.is_some()
                 && !matches!(self.remote.jobs.get(id), Some(Job::Deleting(_)))

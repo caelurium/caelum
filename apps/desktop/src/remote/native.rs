@@ -39,9 +39,11 @@ fn unavailable(app: &caelum_core::application::Workspace, id: &str) -> Option<Bl
     let Some(c) = app.remote.saved.checkouts.get(id) else {
         return Some(Blocked::Removed);
     };
-    if let Some(machine) = c.ssh_machine_id() {
-        return (!app.remote.saved.ssh_machines.contains_key(machine))
-            .then_some(Blocked::SshRemoved);
+    if c.is_personal(id) {
+        let saved = c
+            .ssh_machine_id()
+            .is_some_and(|machine| app.remote.saved.ssh_machines.contains_key(machine));
+        return (!saved).then_some(Blocked::SshRemoved);
     }
     if matches!(
         app.remote.connection,
@@ -60,14 +62,6 @@ fn unavailable(app: &caelum_core::application::Workspace, id: &str) -> Option<Bl
         return Some(Blocked::Stopped);
     }
     None
-}
-
-pub(super) fn is_personal(app: &caelum_core::application::Workspace, id: &str) -> bool {
-    app.remote
-        .saved
-        .checkouts
-        .get(id)
-        .is_some_and(|c| c.ssh_machine_id().is_some())
 }
 
 /// The last explicitly selected provider for a personal checkout. This must not
@@ -135,7 +129,7 @@ pub(crate) fn open_ssh_checkout(
     intent: SessionIntent,
 ) -> bool {
     let l = live_mut(s);
-    if !is_personal(&l.app, checkout_id)
+    if !l.app.personal_checkout(checkout_id)
         || !matches!(provider, Provider::Codex | Provider::OpenCode)
     {
         return false;
@@ -175,7 +169,7 @@ pub(crate) fn open_for_thread(
     displayed: Option<usize>,
 ) -> Option<usize> {
     let checkout = id.split('/').next().unwrap_or(id);
-    let personal = is_personal(&l.app, checkout);
+    let personal = l.app.personal_checkout(checkout);
     let provider = if id.ends_with("/opencode") {
         Some(Provider::OpenCode)
     } else if personal {
@@ -314,7 +308,7 @@ pub(crate) fn poll(l: &mut Live) -> bool {
                     Status::Disconnected(_) => {
                         let retired = l.app.native_connection_lost(&project);
                         l.apply_events(retired);
-                        if !is_personal(&l.app, id)
+                        if !l.app.personal_checkout(id)
                             && unavailable(&l.app, id).is_none()
                             && !l.app.remote.jobs.contains_key(id)
                             && l.app.can_open_vm_session(id)

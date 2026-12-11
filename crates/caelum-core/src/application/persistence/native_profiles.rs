@@ -1,5 +1,5 @@
 use super::{Snapshot, Store};
-use crate::{application::native_checkouts, remote::native::NativeTarget};
+use crate::remote::native::NativeTarget;
 
 impl Store {
     /// Import the former per-VM window's drafts into regular stable session slots.
@@ -12,7 +12,7 @@ impl Store {
         let mut changed = false;
         for (id, c) in &mut state.remote.checkouts {
             // Personal checkouts never had a nearby Boat VM window profile.
-            if native_checkouts::is_personal_checkout(id, c) {
+            if c.is_personal(id) {
                 continue;
             }
             let imported = state.remote.imported_profiles.contains(id);

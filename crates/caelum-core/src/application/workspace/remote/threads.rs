@@ -1,5 +1,4 @@
 use super::Workspace;
-use crate::application::native_checkouts::is_personal_checkout;
 use crate::remote::VmProvider;
 use crate::remote::{Job, Machine, Phase, Thread, Turn};
 
@@ -8,7 +7,7 @@ impl Workspace {
         let Some(checkout) = self.remote.saved.checkouts.get(id) else {
             return false;
         };
-        !is_personal_checkout(id, checkout)
+        !checkout.is_personal(id)
             && checkout.thread.turn() == &Turn::Idle
             && !matches!(
                 checkout.phase,
