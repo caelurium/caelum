@@ -8,8 +8,27 @@ use crate::{
     select::Select,
     ui,
 };
-use rune::{Color, El, SurfaceFit, TextStyle, col, el, icon, text_input};
+use rune::{Color, El, Shape, SurfaceFit, TextStyle, canvas, col, el, text_input};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
+
+fn wordmark(k: &Kit, compact: bool) -> El {
+    // One outline per letter on a nine-unit grid, with reverse contours for the counters.
+    const CAELUM: &str = "
+        M9 18H47V29H11V54H47V65H9V56H0V27H9Z
+        M57 18H95V27H104V65H66V56H57V45H66V36H93V29H57Z M68 47V54H93V47Z
+        M123 18H152V27H161V47H125V54H161V65H123V56H114V27H123Z M125 29V36H150V29Z
+        M171 0H191V54H200V65H189V56H180V11H171Z
+        M210 18H221V54H246V18H257V65H219V56H210Z
+        M267 18H296V27H303V18H323V27H332V65H321V29H305V65H294V29H278V65H267Z";
+    let scale = if compact { 0.4 } else { 0.5 };
+    let shape = Shape::new()
+        .view_box(332.0, 65.0)
+        .fill_svg(CAELUM, k.c.text_base);
+    canvas(shape)
+        .key("home-wordmark")
+        .size(332.0 * scale, 65.0 * scale)
+        .label("Caelum")
+}
 
 pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) -> El {
     let l = live(s);
@@ -46,11 +65,7 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
         .px(if size[2] < 540.0 { 20.0 } else { 24.0 })
         .gap(if compact { 14.0 } else { 18.0 })
         .items_center()
-        .child(
-            icon(&crate::ORBIT, if compact { 28.0 } else { 36.0 })
-                .color(k.c.text_base)
-                .a11y_hidden(),
-        )
+        .child(wordmark(k, compact))
         .child(composer(s, k, layers))
         .children(crate::starters::home(s, k))
         .children(

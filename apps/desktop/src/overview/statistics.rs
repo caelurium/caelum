@@ -288,9 +288,9 @@ pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 row()
                     .w_full()
                     .justify_between()
-                    .child(ui::caption(&days[0].date, k))
+                    .child(ui::metadata(&days[0].date, k))
                     .child(ui::caption(format!("{} steps", stats.steps), k))
-                    .child(ui::caption(&days[days.len() - 1].date, k)),
+                    .child(ui::metadata(&days[days.len() - 1].date, k)),
             );
         }
         body = body.child(ui::divider(k)).child(activity);

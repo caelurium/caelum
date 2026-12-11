@@ -337,7 +337,7 @@ pub(super) fn changes(s: &Workspace, k: &Kit) -> El {
                     .truncate(),
             )
             .children(branch_text.map(|branch| {
-                ui::caption(format!("· {branch}"), k)
+                ui::metadata(format!("· {branch}"), k)
                     .truncate()
                     .min_w(0.0)
                     .grow(1.0)

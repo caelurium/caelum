@@ -1,8 +1,9 @@
 # Native workspace design
 
 Caelum defaults to Vercel, with flush workspace panes, a two-line session list
-and a compact composer. The desktop bundles Geist for the interface and Geist
-Mono for code, with native font fallbacks. Rune supplies native text editing, animated
+and a compact composer. The desktop bundles Inter for the interface and conversation,
+and OpenMono for code, diffs, terminal output, branch names and timestamps. Both
+have native font fallbacks. Rune supplies native text editing, animated
 split panes, Markdown and windowed diffs. Local sessions have model, effort and
 agent controls; the [remote composer](../remote-machines.md) shows its Boat or
 SSH destination, provider, model and any supported reasoning effort.
@@ -27,7 +28,8 @@ opens as an overlay until the preferred pane widths fit again. Background
 approvals sit at the foot of the terminal when it is open. Recorded edits appear
 above the reply actions and timing; three or more files fold into a single row.
 
-On Home, choosing a project or worktree
+On [Home](previews/rune-dark-home.png), the geometric Caelum wordmark takes
+its colour from the active theme. Choosing a project or worktree
 in the sidebar or [launcher](previews/rune-light-home-projects-small.png) (⇧⌘N)
 targets the unsent draft. The composer shows the destination; choosing
 **General** in the launcher clears it.

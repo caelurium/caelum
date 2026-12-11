@@ -245,7 +245,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                             .grow(1.0)
                             .min_w(0.0),
                     )
-                    .child(ui::caption(format!("{age} ago"), k)),
+                    .child(ui::metadata(format!("{age} ago"), k)),
             )
             .key(format!("checkpoint-item-{id}"))
             .role("button")

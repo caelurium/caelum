@@ -97,12 +97,10 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                                     .min_w(0.0),
                             )
                             .child(
-                                text(format!(
-                                    "{name} · #{} · into {}",
-                                    pr.number, pr.base_ref_name
-                                ))
-                                .font(k.ty.small)
-                                .color(k.c.text_muted)
+                                ui::metadata(
+                                    format!("{name} · #{} · into {}", pr.number, pr.base_ref_name),
+                                    k,
+                                )
                                 .truncate()
                                 .shrink()
                                 .min_w(0.0),

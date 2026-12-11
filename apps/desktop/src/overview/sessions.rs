@@ -648,9 +648,7 @@ fn session_row(
                         .min_w(0.0),
                 )
                 .child(
-                    text(&meta)
-                        .font(k.ty.small)
-                        .color(k.c.text_muted)
+                    ui::metadata(&meta, k)
                         .truncate()
                         .grow(1.0)
                         .help_when_truncated(&meta)
@@ -663,12 +661,9 @@ fn session_row(
         )
         .children(pr_badge.map(|(project, pr)| pr_pill(project, pr, k)))
         .children((!compact).then(|| text(provider).font(k.ty.small).color(k.c.text_muted)))
-        .children((!age.is_empty()).then(|| {
-            text(&age)
-                .font(k.ty.small)
-                .color(k.c.text_faint)
-                .min_w(26.0)
-        }));
+        .children(
+            (!age.is_empty()).then(|| ui::metadata(&age, k).color(k.c.text_faint).min_w(26.0)),
+        );
 
     let mut content = col()
         .w_full()

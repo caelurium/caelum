@@ -182,11 +182,11 @@ fn family_row(s: &Workspace, dark: bool, k: &Kit, layers: &mut Vec<El>) -> El {
 
 fn font_fields(s: &Workspace, preferences: &Preferences, k: &Kit) -> El {
     let editors = &live(s).panels.appearance;
-    let ui_font = ui::field(&editors.ui_font, "UI font", "Geist", k)
+    let ui_font = ui::field(&editors.ui_font, "UI font", "Inter", k)
         .key("ui-font-field")
         .on_edit(|s: &mut Workspace| &mut live_mut(s).panels.appearance.ui_font)
         .on_submit(|s: &mut Workspace, _| apply_fonts(s));
-    let code_font = ui::field(&editors.code_font, "Code font", "Geist Mono", k)
+    let code_font = ui::field(&editors.code_font, "Code font", "OpenMono", k)
         .key("code-font-field")
         .on_edit(|s: &mut Workspace| &mut live_mut(s).panels.appearance.code_font)
         .on_submit(|s: &mut Workspace, _| apply_fonts(s));

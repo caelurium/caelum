@@ -92,7 +92,7 @@ pub(super) fn comment_view(
                 .key(format!("select-comment-{}", comment.id)),
         )
         .child(rune::el().grow(1.0))
-        .child(ui::caption(
+        .child(ui::metadata(
             comment.created_at.split('T').next().unwrap_or_default(),
             k,
         ))

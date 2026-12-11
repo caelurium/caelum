@@ -165,8 +165,7 @@ fn actions(
     );
     if let Some(at) = presentation::completed_at(entry) {
         bar = bar.child(
-            text(presentation::relative(at, live(s).feed.displayed_at()))
-                .font(k.ty.small)
+            ui::metadata(presentation::relative(at, live(s).feed.displayed_at()), k)
                 .color(k.c.text_faint)
                 .pl(6.0)
                 .key(format!("response-time-{index}-{row_id}")),
@@ -650,16 +649,8 @@ fn diff_counts(additions: u64, deletions: u64, k: &Kit) -> El {
     row()
         .center_y()
         .gap(5.0)
-        .child(
-            text(format!("+{additions}"))
-                .font(k.ty.small_medium)
-                .color(k.c.success.fg),
-        )
-        .child(
-            text(format!("-{deletions}"))
-                .font(k.ty.small_medium)
-                .color(k.c.danger.fg),
-        )
+        .child(ui::metadata(format!("+{additions}"), k).color(k.c.success.fg))
+        .child(ui::metadata(format!("-{deletions}"), k).color(k.c.danger.fg))
 }
 
 fn counts(summary: &TurnSummary) -> Option<(u64, u64)> {

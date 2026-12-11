@@ -349,13 +349,13 @@ pub(crate) fn toolbar(s: &Workspace, k: &Kit, actions: El, status: Option<El>) -
                 .center_y()
                 .child(actions),
         );
-    // Wrap the two intact groups only when their intrinsic widths need it.
+    // The spacer has a gap on each side: leave 6pt total before wrapping the groups.
     row()
         .key("composer-controls")
         .w_full()
         .min_w(0.)
         .flex_wrap()
-        .gaps(4., 6.)
+        .gaps(4., 3.)
         .center_y()
         .justify_end()
         .child(tools)

@@ -1,3 +1,4 @@
+use crate::ui;
 use caelum_core::application::FeedSession;
 use rune::{Color, El, col, row, text};
 use rune_kit::Kit;
@@ -74,10 +75,7 @@ impl Card<'_> {
             .children(show_branch.then(|| text("·").font(k.ty.small).color(k.c.text_faint)))
             .child(
                 if show_branch {
-                    text(self.detail)
-                        .font(k.ty.small)
-                        .color(k.c.text_muted)
-                        .truncate()
+                    ui::metadata(self.detail, k).truncate()
                 } else {
                     rune::el()
                 }
@@ -85,9 +83,8 @@ impl Card<'_> {
                 .grow(1.0),
             )
             .child(
-                text(self.age)
+                ui::metadata(self.age, k)
                     .key("session-age")
-                    .font(k.ty.small)
                     .color(k.c.text_faint)
                     .shrink(),
             );

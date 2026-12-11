@@ -454,7 +454,8 @@ pure-black dark workspace with a white light workspace and monochrome controls.
 Saved theme choices take precedence. The former **Black backgrounds** setting
 migrates to Vercel. Switching to Vercel also selects its default accent.
 Under **Fonts**, enter a UI or code font and choose **Apply**. Clear either
-field and apply to use the bundled Geist or Geist Mono font again.
+field and apply to restore its bundled default: Inter for the interface and
+conversations, OpenMono for code, diffs, the terminal and short technical labels.
 
 Settings has keyboard-navigable pages for Appearance, Providers, Remote machines,
 Worktrees, Notifications and About, with compact,

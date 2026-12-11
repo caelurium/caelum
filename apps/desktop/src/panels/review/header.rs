@@ -1,6 +1,6 @@
 use caelum_core::application::Task;
 use caelum_protocol::GitHubPullRequestDetails;
-use rune::{El, TextStyle, col, icon, row, text};
+use rune::{El, col, icon, row, text};
 use rune_kit::Kit;
 
 use crate::{
@@ -52,7 +52,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                     .key("review-repository"),
             )
             .children((!number.is_empty()).then(|| {
-                ui::caption(format!("#{number}"), k)
+                ui::metadata(format!("#{number}"), k)
                     .color(k.c.text_base)
                     .key("review-number")
             }))
@@ -174,10 +174,11 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                     row()
                         .gap(6.0)
                         .child(
-                            ui::caption(format!("+{}", details.additions), k).color(k.c.success.fg),
+                            ui::metadata(format!("+{}", details.additions), k)
+                                .color(k.c.success.fg),
                         )
                         .child(
-                            ui::caption(format!("−{}", details.deletions), k).color(k.c.danger.fg),
+                            ui::metadata(format!("−{}", details.deletions), k).color(k.c.danger.fg),
                         ),
                 )
                 .children(target.and_then(|key| {
@@ -207,9 +208,8 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
 }
 
 fn branch(name: &str, head: bool, k: &Kit) -> El {
-    text(name)
+    ui::metadata(name, k)
         .key(if head { "review-head" } else { "review-base" })
-        .font(TextStyle::new(11.0, 450.0).mono())
         .color(if head { k.c.text_base } else { k.c.text_muted })
         .truncate()
         .shrink()

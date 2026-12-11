@@ -2,7 +2,7 @@ use super::live;
 use crate::{Workspace, quiet_button, ui};
 use caelum_core::application::presentation::ActivityKind;
 use caelum_protocol::GitHubPullRequest;
-use rune::{El, icon, row, text};
+use rune::{El, icon, row};
 use rune_kit::{Kit, glyphs};
 
 pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count: usize) -> El {
@@ -252,7 +252,7 @@ fn pull_request_button(
             .center_y()
             .radius(4.0)
             .child(icon(&ui::PULL_REQUEST, 11.0).color(ink).a11y_hidden())
-            .child(text(number).font(k.ty.small_medium).color(ink)),
+            .child(ui::metadata(number, k).color(ink)),
     )
     .role("button")
     .label(&label)
@@ -272,11 +272,7 @@ fn merged_badge(number: u64, k: &Kit) -> El {
         .center_y()
         .radius(4.0)
         .child(icon(&ui::PULL_REQUEST, 11.0).color(ink).a11y_hidden())
-        .child(
-            text(format!("#{number}"))
-                .font(k.ty.small_medium)
-                .color(ink),
-        )
+        .child(ui::metadata(format!("#{number}"), k).color(ink))
         .role("status")
         .label(label.clone())
         .help(label)

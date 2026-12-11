@@ -675,6 +675,12 @@ pub fn caption(value: impl Into<String>, k: &Kit) -> El {
         .wrap()
 }
 
+pub fn metadata(value: impl Into<String>, k: &Kit) -> El {
+    text(value.into())
+        .font(k.ty.small.mono())
+        .color(k.c.text_muted)
+}
+
 pub fn section(title: &str, description: &str, k: &Kit) -> El {
     col()
         .w_full()

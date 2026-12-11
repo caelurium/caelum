@@ -34,9 +34,7 @@ pub fn disclosure(
     let open = live(s).panels.expanded_timings.contains(&target);
     let trigger = k
         .interactive(
-            text(details)
-                .font(k.ty.small)
-                .color(k.c.text_muted)
+            ui::metadata(details, k)
                 .px(4.0)
                 .py(1.0)
                 .radius(4.0)

@@ -52,9 +52,15 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-# Geist and Geist Mono
+# Inter and OpenMono
 
-Copyright 2026 The Geist Project Authors (https://github.com/vercel/geist-font)
+Inter: Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+
+OpenMono (single-cell build, converted from WOFF2 to TrueType):
+
+Copyright (c) 2015-2026, Renzhi Li (aka. Belleve Invis, belleve@typeof.net)
+Copyright (c) 2025, Ahmed Hatem (https://github.com/ahatem).
+Copyright (c) 2026, Anomaly.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
