@@ -91,7 +91,6 @@ pub struct Live {
     pub(crate) patches: std::collections::HashMap<(usize, String), crate::code_view::Document>,
     patch_inputs: patches::Inputs,
     pub(crate) caches: rows_cache::Caches,
-    pub(crate) menu: Option<(&'static str, usize)>,
     pub attach_menu: Option<usize>,
     rules_owner: Option<caelum_core::application::SessionKey>,
     delete_confirmation: Option<usize>,
@@ -165,7 +164,6 @@ impl Live {
             patches: Default::default(),
             patch_inputs: Default::default(),
             caches: Default::default(),
-            menu: None,
             attach_menu: None,
             rules_owner: None,
             delete_confirmation: None,
@@ -232,7 +230,6 @@ impl Live {
         self.app.archive(index, archived);
 
         self.sync_editors();
-        self.menu = None;
         self.panels.set_overlay(None);
         crate::context::close_live(self);
         if self.app.selected != selected || (!archived && !self.app.sessions[index].archived()) {
@@ -246,7 +243,6 @@ impl Live {
         if self.app.sessions.get(index).is_some_and(|session| {
             session.archived() && !session.forgotten() && !archive_disabled(self, index)
         }) {
-            self.menu = None;
             crate::context::close_live(self);
             self.delete_confirmation = Some(index);
         }
@@ -285,7 +281,6 @@ impl Live {
         self.app.close_project(project);
         self.sync_editors();
         crate::context::close_live(self);
-        self.menu = None;
         if (selected != self.app.selected || review)
             && !matches!(
                 self.panels.screen,

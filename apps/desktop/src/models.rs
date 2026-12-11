@@ -75,7 +75,6 @@ impl Picker {
 }
 
 fn blur(l: &mut Live, owner: &Owner) {
-    l.menu = None;
     l.panels.settings_menu = None;
     for draft in &mut l.drafts {
         draft.focused = false;

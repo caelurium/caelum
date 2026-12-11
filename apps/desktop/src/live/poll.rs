@@ -178,10 +178,7 @@ impl Live {
         }
         self.sync_editors();
         self.forms.sync(&self.app.questions);
-        if crate::questions::sync(self, tx) {
-            self.menu = None;
-            changed = true;
-        }
+        changed |= crate::questions::sync(self, tx);
         changed |= crate::commands::rename::sync(self, tx);
         changed |= crate::composer::sync(self, tx);
         changed |= crate::models::sync(self);
@@ -225,7 +222,6 @@ impl Live {
                     .entry(root)
                     .or_insert(true);
             }
-            self.menu = None;
             if let Some(previous) = self.last_selected
                 && self.last_selected != self.app.selected
             {

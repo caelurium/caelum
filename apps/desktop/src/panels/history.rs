@@ -64,24 +64,15 @@ impl SessionHistory {
         let cursor = self.cursor;
         let mut position = 0;
         let mut before = 0;
-        let mut cursor_valid = false;
         self.entries.retain(|entry| {
             let keep = valid(entry);
-            if keep {
-                if position < cursor {
-                    before += 1;
-                } else if position == cursor {
-                    cursor_valid = true;
-                }
+            if keep && position < cursor {
+                before += 1;
             }
             position += 1;
             keep
         });
-        self.cursor = if cursor_valid {
-            before
-        } else {
-            before.min(self.entries.len().saturating_sub(1))
-        };
+        self.cursor = before.min(self.entries.len().saturating_sub(1));
     }
 }
 

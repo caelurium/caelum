@@ -86,7 +86,6 @@ impl Live {
         {
             self.split.active = ActivePane::Primary;
         }
-        self.menu = None;
         self.attach_menu = None;
         self.panels.screen = Screen::Conversation;
         self.focus();

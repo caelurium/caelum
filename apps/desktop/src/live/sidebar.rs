@@ -122,7 +122,6 @@ impl State {
             }
         }
     }
-    pub fn close(&mut self) {}
     pub fn hidden(&mut self) {
         self.visible.clear();
         self.set_display_clock(self.displayed_at());
@@ -664,8 +663,6 @@ fn close_search(s: &mut Workspace, tx: &mut Tx) {
     tx.focus(focus, false);
 }
 
-pub(super) fn overlays(_s: &Workspace, _k: &Kit, _layers: &mut Vec<El>) {}
-
 pub(crate) fn select(s: &mut Workspace, index: usize) {
     select_at(s, index, true);
 }
@@ -703,7 +700,6 @@ fn select_at(s: &mut Workspace, index: usize, record: bool) {
         .entry(group)
         .or_insert(false);
     l.panels.screen = Screen::Conversation;
-    l.menu = None;
     l.sync_tabs();
 }
 

@@ -79,7 +79,6 @@ fn refresh_task(app: &Application, project: &str) -> Task {
 
 pub fn manage(s: &mut Workspace, project: String) {
     let l = live_mut(s);
-    l.feed.close();
     let project = l.app.group_path(&project).to_owned();
     l.checkouts.provider = crate::worktree::provider(l, &project);
     refresh(l, &project);
@@ -205,7 +204,6 @@ pub fn select(s: &mut Workspace, path: &str) {
 }
 
 fn show_selected(l: &mut crate::live::Live) {
-    l.feed.close();
     l.sync_editors();
     l.panels.screen = Screen::Conversation;
     l.panels.clear_routes();

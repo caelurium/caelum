@@ -111,7 +111,6 @@ pub(super) struct Menu(Draft, Kind);
 fn open(s: &mut Workspace, kind: Kind) {
     let l = live_mut(s);
     l.composer.menu = Draft::current(l).map(|o| Menu(o, kind));
-    l.menu = None;
 }
 
 fn close(s: &mut Workspace) {

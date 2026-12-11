@@ -14,7 +14,6 @@ pub fn new_general_session(s: &mut Workspace) {
     let index = l.app.new_general_session(provider);
     l.sync_editors();
     l.drafts[index].focused = true;
-    l.menu = None;
     l.attach_menu = None;
     l.panels.screen = crate::panels::Screen::Conversation;
 }
@@ -52,7 +51,6 @@ pub(crate) fn archive_disabled(live: &Live, index: usize) -> bool {
 }
 
 pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
-    super::sidebar::overlays(s, k, layers);
     super::approval_rules::floating_overlay(s, k, layers);
     let l = live(s);
     if let Some(index) = l.app.last_archived() {
