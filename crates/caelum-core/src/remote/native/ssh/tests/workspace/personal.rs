@@ -2,11 +2,19 @@ use super::{parity, Desktop};
 use crate::{
     application::{Command, Event, Options, Provider, Reply, Scope, Task, TaskReply},
     remote::{
-        native::{Binding, Client, NativeTarget, Notice, Status},
+        native::{
+            browse_ssh_directory, Binding, Client, NativeTarget, Notice, SshDirectory, Status,
+        },
         Host, MachineId, SshMachine,
     },
 };
-use std::{collections::VecDeque, env, fs, path::PathBuf, sync::mpsc};
+use std::{
+    collections::VecDeque,
+    env, fs,
+    path::PathBuf,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 fn fixture() -> PathBuf {
     PathBuf::from(env::var_os("CAELUM_NATIVE_SSH_FIXTURE").expect("SSH fixture"))
@@ -268,6 +276,98 @@ fn native_personal_opencode_over_openssh() {
         "{error}"
     );
     assert!(error.contains("Start OpenCode"), "{error}");
+}
+
+fn browse(machine: SshMachine, directory: Option<String>) -> Result<SshDirectory, String> {
+    let (wake, woken) = mpsc::channel();
+    let request = browse_ssh_directory(machine, directory, move || {
+        let _ = wake.send(());
+    })
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(result) = request.try_recv() {
+            return result;
+        }
+        assert!(Instant::now() < deadline, "folder browsing timed out");
+        let _ = woken.recv_timeout(Duration::from_millis(100));
+    }
+}
+
+#[test]
+#[ignore = "run scripts/dev/smoke_native_workspace.py with the loopback SSH fixture"]
+fn native_ssh_directory_over_openssh() {
+    let home = fs::canonicalize(fixture()).unwrap();
+    let port = environment("CAELUM_NATIVE_SSH_PORT").parse().unwrap();
+    let machine = |destination: &str| SshMachine {
+        name: "Fixture SSH".into(),
+        destination: destination.into(),
+        port: Some(port),
+    };
+
+    let top = browse(machine("127.0.0.1"), None).unwrap();
+    assert_eq!(PathBuf::from(&top.path), home);
+    assert!(!top.truncated);
+    assert!(top.folders.windows(2).all(|pair| pair[0] <= pair[1]));
+    assert!(top.folders.iter().any(|name| name == "Boat's checkout"));
+    assert!(top.folders.iter().any(|name| name == "Remote only"));
+
+    let checkout = format!("{}/Boat's checkout", top.path);
+    let listing = browse(machine("127.0.0.1"), Some(checkout.clone())).unwrap();
+    assert_eq!(listing.path, checkout);
+    assert!(listing.folders.iter().any(|name| name == ".git"));
+    assert!(listing.folders.iter().any(|name| name == ".caelum"));
+    assert!(!listing.folders.iter().any(|name| name == "note.txt"));
+    assert!(!listing.folders.iter().any(|name| name == "outside"));
+    assert!(!listing.truncated);
+
+    let spaced = browse(
+        machine("127.0.0.1"),
+        Some(format!("{}/Remote only", top.path)),
+    )
+    .unwrap();
+    assert_eq!(spaced.path, format!("{}/Remote only", top.path));
+
+    let bounded = home.join("Bounded entries");
+    fs::create_dir_all(&bounded).unwrap();
+    for index in 0..600 {
+        fs::create_dir_all(bounded.join(format!("dir-{index:04}"))).unwrap();
+    }
+    for index in 0..4200 {
+        fs::write(bounded.join(format!("tiny-{index:05}")), []).unwrap();
+    }
+    let bound = browse(
+        machine("127.0.0.1"),
+        Some(bounded.to_string_lossy().into_owned()),
+    )
+    .unwrap();
+    assert_eq!(bound.path, bounded.to_string_lossy());
+    assert!(bound.truncated);
+    assert!(bound.folders.len() <= 500);
+    assert!(bound.folders.windows(2).all(|pair| pair[0] <= pair[1]));
+    assert!(bound.folders.iter().all(|name| name.starts_with("dir-")));
+
+    let known = fixture().join(".ssh/known_hosts");
+    let before = fs::read(&known).unwrap();
+    for (destination, changed) in [("caelum-untrusted", false), ("caelum-changed", true)] {
+        let error = browse(machine(destination), None).unwrap_err();
+        assert!(error.contains(destination), "{error}");
+        if changed {
+            assert!(error.contains("changed"), "{error}");
+            assert!(error.contains("will not accept a changed key"), "{error}");
+        } else {
+            assert!(error.contains("does not trust"), "{error}");
+            assert!(
+                error.contains("will not accept an unknown host key"),
+                "{error}"
+            );
+        }
+    }
+    assert_eq!(
+        fs::read(&known).unwrap(),
+        before,
+        "browsing must not add or replace a host key"
+    );
 }
 
 #[test]

@@ -49,7 +49,15 @@ impl Access {
             .await;
     }
 
-    pub(in crate::remote::native) async fn sftp(&self) -> Result<(Child, SftpSession), String> {
+    pub(in crate::remote::native) async fn sftp_stream(
+        &self,
+    ) -> Result<
+        (
+            Child,
+            tokio::io::Join<tokio::process::ChildStdout, tokio::process::ChildStdin>,
+        ),
+        String,
+    > {
         let mut child = self
             .channel(&["-s"])
             .arg("sftp")
@@ -71,6 +79,11 @@ impl Access {
             child.stdout.take().expect("piped stdout"),
             child.stdin.take().expect("piped stdin"),
         );
+        Ok((child, stream))
+    }
+
+    pub(in crate::remote::native) async fn sftp(&self) -> Result<(Child, SftpSession), String> {
+        let (child, stream) = self.sftp_stream().await?;
         let session = SftpSession::new(stream).await.map_err(error)?;
         Ok((child, session))
     }
