@@ -213,8 +213,8 @@ MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 EXPECTATIONS = {
     "ssh-checkout-picker": Expect(
-        (("textbox", "Remote Git root"), ("button", "Browse…"), ("button", "Open checkout"), ("button", "Open /srv/caelum with Codex")),
-        texts=("Open SSH checkout", "build-box"),
+        (("textbox", "Checkout folder"), ("button", "Browse…"), ("button", "Create checkout"), ("button", "Open /srv/caelum with Codex")),
+        texts=("Open SSH checkout", "build-box", "Default workspace"),
     ),
     "approval-floating": Expect(
         (("alertdialog", "Approval needed"), ("button", "Approve"), ("button", "Deny"))

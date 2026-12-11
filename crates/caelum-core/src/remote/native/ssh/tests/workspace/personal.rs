@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod create;
+
 fn fixture() -> PathBuf {
     PathBuf::from(env::var_os("CAELUM_NATIVE_SSH_FIXTURE").expect("SSH fixture"))
 }
@@ -137,7 +139,7 @@ fn native_ssh_remote_only_over_openssh() {
 #[test]
 #[ignore = "run scripts/dev/smoke_native_workspace.py with the fake Codex fixture"]
 fn native_personal_provider_turn() {
-    let root = environment("CAELUM_NATIVE_SSH_REMOTE_ROOT");
+    let root = create::checkout("caelum-fixture", None).unwrap();
     let port = environment("CAELUM_NATIVE_SSH_PORT").parse().unwrap();
     let log = fixture().join("codex-events.log");
     let _ = fs::remove_file(&log);

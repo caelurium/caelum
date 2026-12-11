@@ -2,7 +2,7 @@
 
 A Boat VM has its own Git checkout and disk. Choose it as the destination for
 a native Codex session or a Boat-managed Pi conversation. Both run on the VM.
-You can also open an existing checkout on a machine you already reach with SSH;
+You can also create or open a checkout on a machine you already reach with SSH;
 see [Use your own SSH machine](#use-your-own-ssh-machine).
 
 Configure credentials for the harness and model in [Boat → Agents & Proxying](https://boat.dev/dashboard?tab=agents).
@@ -128,10 +128,10 @@ expire.
 
 ## Use your own SSH machine
 
-Caelum can open an existing Git checkout on a machine you already reach with
-SSH. The Codex or OpenCode process runs on that host; Caelum keeps the editor,
-drafts and session links on this computer. It does not clone the repository
-locally and does not need a GitHub origin.
+Caelum creates Git checkouts under `~/.caelum/checkouts` in the SSH account’s
+home directory. You can also open an existing repository elsewhere on the host.
+Codex or OpenCode runs there; Caelum keeps the editor, drafts and session links
+on this computer. No Boat account, local clone or GitHub origin is required.
 
 ### Before you connect
 
@@ -142,7 +142,7 @@ locally and does not need a GitHub origin.
   never accepts an unknown key or replaces a changed one. Run the `ssh` command
   shown in the error in Terminal, compare the host key fingerprint with the
   machine owner, and fix the `known_hosts` entry yourself before retrying.
-- Install and sign in to Codex on the host, or run a compatible OpenCode
+- Install Git on the host. Sign in to Codex there, or run a compatible OpenCode
   service there under the SSH account. Caelum uses that account’s provider
   credentials. The provider need not be installed on this computer.
 - Use ordinary LAN or SSH reachability. A Tailscale address works when your SSH
@@ -155,18 +155,28 @@ locally and does not need a GitHub origin.
 2. Click **Add SSH machine…**.
 3. Enter a name, the host or SSH alias and an optional port, then click
    **Save machine**. This only saves the endpoint; Caelum does not connect.
-4. Click **Browse…** to choose a directory on the SSH host, starting in your
-   remote home, or enter an absolute path such as `/srv/project`. Choose the
-   repository’s top-level folder and **Codex** or **OpenCode**, then click
-   **Open checkout**. Caelum verifies the Git root over SSH before starting
-   the provider.
+4. Choose **Codex** or **OpenCode** and click **Create checkout**. From Settings,
+   this initializes `~/.caelum/checkouts/workspace` on the host. To use an
+   existing repository, click **Browse…** or enter its absolute top-level path
+   (for example, `/srv/project`), then click **Open checkout**.
 5. To return from Settings, select a folder under **Saved checkouts** to reopen
    its remembered provider, session and draft.
 
-To use the machine from **Home**, click **Local** in the composer, choose the
-machine by name, then browse for a Git root or select a saved checkout. Your
-message and attachments stay in the composer; **Send** starts the session on
-that host. **Projects** and the **New session** launcher also list saved hosts.
+To use the machine from **Home**, click **Local**, choose the machine, then
+**Create checkout** or select a saved checkout. With no project selected,
+Caelum uses the host’s `workspace` checkout. Your message and attachments stay
+in the composer; **Send** starts the session.
+
+From a local Git project’s composer or **Open on remote machine…** action,
+**Create checkout** copies that worktree’s committed `HEAD` and its history
+over SSH into a separate checkout. Unpublished commits are included; staged,
+unstaged and untracked files stay local. Each local worktree gets its own
+remote checkout, even when two worktrees share a repository. Opening it again
+keeps remote edits and commits. The copies have independent Git configuration;
+to publish from the host, configure a remote there. A shallow clone needs its
+full history before it can seed a new checkout.
+
+**Projects** and the **New session** launcher also list saved hosts.
 In **Overview**, expand **Activity & usage** to find them under **Machines**.
 From a conversation, choosing a saved checkout reopens its session and leaves
 the previous conversation’s draft in place.

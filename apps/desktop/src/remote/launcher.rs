@@ -137,7 +137,7 @@ pub(crate) fn ssh_group<'a>(
                     .filter(|(_, checkout)| checkout.ssh_machine_id() == Some(id.as_str()));
                 let destination = machine.display_address();
                 let detail = match (folders.next(), folders.count()) {
-                    (None, _) => format!("Choose a folder · {destination}"),
+                    (None, _) => destination,
                     (Some((checkout_id, _)), 0) => format!(
                         "{} · {destination}",
                         super::native::personal_provider(app, checkout_id).name()

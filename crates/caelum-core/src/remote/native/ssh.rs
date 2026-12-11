@@ -1,7 +1,9 @@
 use super::NativeTarget;
 mod access;
 mod browse;
+mod create;
 mod exec;
+mod request;
 use crate::remote::{
     boat::{api, Boat},
     credentials, SshMachine,
@@ -10,6 +12,7 @@ pub(crate) use access::Access;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use boat_sdk::access::models::{SshKeyRequest, SshKeyResponse};
 pub use browse::{browse_ssh_directory, SshDirectory, SshDirectoryRequest};
+pub use create::{create_ssh_checkout, SshCheckoutRequest};
 use std::{
     fs,
     net::{IpAddr, SocketAddr},

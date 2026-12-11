@@ -23,7 +23,7 @@ pub(super) struct Form {
     lifetime: Lifetime,
     tab: Tab,
     /// Only used by the generic chooser, before Boat is selected.
-    project: Option<String>,
+    pub(super) project: Option<String>,
 }
 
 #[derive(Default, PartialEq, Eq)]

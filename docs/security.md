@@ -36,7 +36,7 @@ The OpenCode adapter first discovers the registered background service, accepts 
 an OpenSSH destination, an optional port and the checkout paths chosen for that
 machine. It does not store a key, password or provider credential. The address
 may be an SSH config alias or `[user@]host`; Caelum does not resolve or contact
-it until the user opens a checkout.
+it until the user browses, creates or opens a checkout.
 
 - Caelum runs the system `ssh` with the user's own configuration, identity
   files, agent and `known_hosts`. It uses strict host-key checking and does not
@@ -45,9 +45,13 @@ it until the user opens a checkout.
 - Checkout paths must be absolute and normalized. The connection verifies over
   SSH that the selected directory is the Git top-level directory before any
   provider work starts. Remote file and Git operations stay under that checkout.
+- When you create a checkout from a local project, Caelum transfers the selected
+  `HEAD` and its reachable Git history over the verified SSH connection.
+  Working-tree changes, other branch refs and local Git configuration stay on
+  this computer. Creating a checkout without a project transfers no repository.
 - Codex or OpenCode must already be installed and configured on the host.
-  Provider credentials, extensions and process output remain on the machine;
-  Caelum does not copy local provider credentials or install host packages.
+  Caelum uses the host’s provider credentials and extensions. It does not copy
+  local provider credentials or install host packages.
 - Ordinary LAN and SSH reachability is used. A Tailscale address requires only
   that the user's existing SSH configuration and key work; Caelum has no
   Tailscale account or API integration.

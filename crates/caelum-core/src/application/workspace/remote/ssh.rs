@@ -162,6 +162,25 @@ impl Workspace {
         self.remote.saved.ssh_providers.insert(id, provider);
     }
 
+    /// Find the local identity for this host and exact Git root, including
+    /// older records that only kept the path in `source.repository`.
+    pub fn ssh_checkout_at(&self, machine_id: &str, root: &str) -> Option<&str> {
+        let root = root.trim_end_matches('/');
+        self.remote
+            .saved
+            .checkouts
+            .iter()
+            .find_map(|(id, checkout)| {
+                (checkout.ssh_machine_id() == Some(machine_id)
+                    && checkout
+                        .root
+                        .as_deref()
+                        .unwrap_or(&checkout.source.repository)
+                        == root)
+                    .then_some(id.as_str())
+            })
+    }
+
     /// Register or reuse a personal checkout by its exact, case-sensitive Git
     /// root. The root is verified over the SSH master before any provider I/O.
     pub fn register_ssh_checkout(
@@ -180,20 +199,13 @@ impl Workspace {
         if !valid_root(root) {
             return Err("Enter an absolute Git checkout directory on the SSH machine.".into());
         }
-        if let Some((id, checkout)) =
-            self.remote
+        if let Some(id) = self.ssh_checkout_at(machine_id, root).map(str::to_owned) {
+            let checkout = self
+                .remote
                 .saved
                 .checkouts
-                .iter_mut()
-                .find(|(_, checkout)| {
-                    checkout.ssh_machine_id() == Some(machine_id)
-                        && checkout
-                            .root
-                            .as_deref()
-                            .unwrap_or(&checkout.source.repository)
-                            == root
-                })
-        {
+                .get_mut(&id)
+                .expect("saved SSH checkout");
             checkout.root.get_or_insert_with(|| root.to_owned());
             if provider == Provider::OpenCode {
                 checkout.opencode_runner = true;
@@ -204,7 +216,7 @@ impl Workspace {
             if let Some(provider) = personal_provider_choice(provider) {
                 self.remote.saved.ssh_providers.insert(id.clone(), provider);
             }
-            return Ok(id.clone());
+            return Ok(id);
         }
 
         let id = format!("ssh-{}", uuid::Uuid::new_v4());

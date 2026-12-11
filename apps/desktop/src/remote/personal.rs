@@ -15,8 +15,11 @@ use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 
 mod browse;
+mod create;
+mod detail;
 mod scene;
 
+use detail::folders;
 pub(crate) use scene::scene;
 
 #[derive(Default)]
@@ -25,7 +28,12 @@ pub(crate) struct State {
     error: Option<String>,
     path: TextEdit,
     provider: Provider,
+    provider_explicit: bool,
     browse: browse::State,
+    /// The exact local project this host flow may seed a checkout from. It is
+    /// captured when the host is opened and never re-derived later.
+    source: Option<create::Source>,
+    create: create::State,
 }
 
 #[derive(Default)]
@@ -75,6 +83,18 @@ impl View {
 }
 
 pub(crate) fn open_machine(s: &mut Workspace, id: &str) {
+    let l = live(s);
+    let project =
+        if l.panels.overlay() == Some(Screen::VmSetup) && l.remote.setup == super::Setup::Choose {
+            l.remote.form.project.clone()
+        } else {
+            None
+        };
+    open_machine_for(s, id, project.as_deref());
+}
+
+/// Only a project chooser or a project-bound composer supplies a source.
+pub(crate) fn open_machine_for(s: &mut Workspace, id: &str, project: Option<&str>) {
     if !live(s).app.remote.saved.ssh_machines.contains_key(id) {
         return;
     }
@@ -87,6 +107,17 @@ pub(crate) fn open_machine(s: &mut Workspace, id: &str) {
         super::Setup::Ssh.open(l);
     }
     l.panels.focus_route("ssh-checkout-path");
+    if let Some(path) =
+        project.filter(|path| caelum_core::remote::native::checkout_id(path).is_none())
+        && let Some(surface) = browse::Surface::current(l)
+    {
+        let label = crate::checkouts::checkout_label(&l.app, path);
+        l.remote.personal.source = Some(create::Source {
+            path: path.to_owned(),
+            label,
+            surface,
+        });
+    }
 }
 
 pub(super) fn folder_picker(s: &Workspace, k: &Kit) -> El {
@@ -237,159 +268,6 @@ fn detail(s: &Workspace, k: &Kit, id: &str) -> El {
         .child(folders(s, k, id))
 }
 
-fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
-    let l = live(s);
-    let Some(machine) = l.app.remote.saved.ssh_machines.get(id) else {
-        return ui::caption("Saved SSH machine removed.", k);
-    };
-    let endpoint = endpoint(machine);
-    let owner = id.to_owned();
-    let enter_owner = owner.clone();
-    let browse_owner = owner.clone();
-    let browsing = l.remote.personal.browse.is_open(id);
-    let pending = l.remote.personal.browse.pending(id);
-    let mut view = col()
-        .w_full()
-        .gap(10.0)
-        .child(
-            col()
-                .w_full()
-                .gap(2.0)
-                .child(
-                    text(&machine.name)
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_base),
-                )
-                .child(ui::caption(&endpoint, k).selectable(true).help(&endpoint)),
-        )
-        .child(ui::divider(k))
-        .child(harness(s, k))
-        .child(
-            col()
-                .w_full()
-                .gap(4.0)
-                .child(ui::caption("Remote Git root", k))
-                .child(
-                    row()
-                        .w_full()
-                        .flex_wrap()
-                        .gap(8.0)
-                        .center_y()
-                        .child(
-                            ui::field(
-                                &l.remote.personal.path,
-                                "Remote Git root",
-                                "/home/you/project",
-                                k,
-                            )
-                            .grow(1.0)
-                            .min_w(160.0)
-                            .key("ssh-checkout-path")
-                            .help(l.remote.personal.path.text.clone())
-                            .on_edit(|s: &mut Workspace| &mut live_mut(s).remote.personal.path)
-                            .on_input_change(|s: &mut Workspace, _| browse::path_edited(s))
-                            .on_input_key(
-                                move |s: &mut Workspace, event, _| {
-                                    if event.key == Key::Enter {
-                                        open_current(s, &enter_owner);
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                },
-                            ),
-                        )
-                        .child(
-                            ui::Button::new(if browsing { "Close" } else { "Browse…" })
-                                .variant(ButtonVariant::Neutral)
-                                .on_press(move |s: &mut Workspace| browse::toggle(s, &browse_owner))
-                                .build(k)
-                                .key("ssh-browse"),
-                        )
-                        .child(
-                            ui::Button::new("Open checkout")
-                                .variant(ButtonVariant::Contrast)
-                                .disabled(pending || l.remote.personal.path.text.trim().is_empty())
-                                .on_press(move |s: &mut Workspace| open_current(s, &owner))
-                                .build(k)
-                                .key("ssh-open-checkout"),
-                        ),
-                ),
-        )
-        .children(browse::view(s, k, id));
-    view = view.children(
-        l.remote
-            .personal
-            .error
-            .as_ref()
-            .map(|error| ui::notice("Couldn’t open the SSH checkout", error, k).role("alert")),
-    );
-    let checkouts: Vec<_> = l
-        .app
-        .remote
-        .saved
-        .checkouts
-        .iter()
-        .filter(|(_, checkout)| checkout.ssh_machine_id() == Some(id))
-        .collect();
-    if !checkouts.is_empty() {
-        let mut rows = col().w_full().gap(0.0);
-        for (index, (checkout_id, checkout)) in checkouts.into_iter().enumerate() {
-            if index > 0 {
-                rows = rows.child(ui::divider(k));
-            }
-            let root = checkout
-                .root
-                .as_deref()
-                .unwrap_or(&checkout.source.repository);
-            let provider = crate::remote::native::personal_provider(&l.app, checkout_id);
-            let owner = checkout_id.clone();
-            rows = rows.child(
-                k.interactive(
-                    row()
-                        .w_full()
-                        .min_h(40.0)
-                        .py(7.0)
-                        .gap(10.0)
-                        .center_y()
-                        .child(icon(&ui::FOLDER, 14.0).color(k.c.icon_muted))
-                        .child(
-                            col()
-                                .min_w(0.0)
-                                .grow(1.0)
-                                .gap(1.0)
-                                .child(
-                                    text(root)
-                                        .font(k.ty.ui_medium)
-                                        .color(k.c.text_base)
-                                        .truncate()
-                                        .help(root),
-                                )
-                                .child(ui::caption(provider.name(), k)),
-                        )
-                        .child(icon(&glyphs::CARET_RIGHT, 12.0).color(k.c.icon_muted)),
-                )
-                .role("button")
-                .label(format!("Open {root} with {}", provider.name()))
-                .description(root)
-                .focusable(true)
-                .focus_ring(1.5, 0.0, k.c.border_focus)
-                .key(format!("ssh-checkout-{checkout_id}"))
-                .on_press(move |s: &mut Workspace| open_saved(s, &owner)),
-            );
-        }
-        view = view
-            .child(ui::divider(k))
-            .child(
-                text("Saved checkouts")
-                    .font(k.ty.small_medium)
-                    .color(k.c.text_muted),
-            )
-            .child(rows);
-    }
-    view
-}
-
 fn form(s: &Workspace, k: &Kit, personal: &Form) -> El {
     let l = live(s);
     let editing = personal.id.is_some();
@@ -533,15 +411,25 @@ fn forget(s: &Workspace, k: &Kit, id: &str) -> El {
 }
 
 fn harness(s: &Workspace, k: &Kit) -> El {
-    let selected = live(s).remote.personal.provider;
+    let l = live(s);
+    let selected = l.remote.personal.provider;
+    let creating = l.remote.personal.create.pending();
     let mut track = ui::segmented_track().role("radiogroup").label("Harness");
     for provider in [Provider::Codex, Provider::OpenCode] {
         track = track.child(
             ui::segment(provider.name(), selected == provider, k)
                 .role("radio")
                 .checked(selected == provider)
+                .disabled(creating)
+                .opacity(if creating { 0.5 } else { 1.0 })
                 .key(format!("ssh-harness-{}", provider.as_str()))
-                .on_press(move |s: &mut Workspace| live_mut(s).remote.personal.provider = provider),
+                .on_press(move |s: &mut Workspace| {
+                    let p = &mut live_mut(s).remote.personal;
+                    if !p.create.pending() {
+                        p.provider = provider;
+                        p.provider_explicit = true;
+                    }
+                }),
         );
     }
     row()
@@ -563,10 +451,12 @@ fn endpoint(machine: &SshMachine) -> String {
 fn select(s: &mut Workspace, id: &str) {
     let l = live_mut(s);
     let p = &mut l.remote.personal;
-    if p.view.machine_id() != Some(id) {
-        // The picker defaults to Codex for a new path. Saved checkouts remember their own provider.
-        p.provider = Provider::Codex;
-    }
+    // A fresh host selection always starts from the Create action and Codex.
+    // Saved checkouts remember their own provider when opened by their row.
+    // Form edits and cancels within the same selection do not pass through here.
+    p.provider = Provider::Codex;
+    p.path.clear();
+    p.provider_explicit = false;
     p.show(View::Detail(id.to_owned()));
 }
 
@@ -660,7 +550,7 @@ fn forget_machine(s: &mut Workspace, id: &str) {
 
 fn open_current(s: &mut Workspace, machine_id: &str) {
     let l = live(s);
-    if l.remote.personal.browse.pending(machine_id) {
+    if l.remote.personal.browse.pending(machine_id) || l.remote.personal.create.pending() {
         return;
     }
     let root = l.remote.personal.path.text.trim_start().to_owned();
@@ -670,7 +560,10 @@ fn open_current(s: &mut Workspace, machine_id: &str) {
             Some("Enter the absolute Git checkout directory on the host.".into());
         return;
     }
-    open_checkout(s, machine_id, &root, provider, SessionIntent::New);
+    match activate_checkout_live(live_mut(s), machine_id, &root, provider, SessionIntent::New) {
+        Ok(()) => live_mut(s).remote.personal.error = None,
+        Err(error) => live_mut(s).remote.personal.error = Some(error),
+    }
 }
 
 fn open_saved(s: &mut Workspace, checkout_id: &str) {
@@ -687,45 +580,56 @@ fn open_saved(s: &mut Workspace, checkout_id: &str) {
         .unwrap_or(&checkout.source.repository)
         .clone();
     let provider = crate::remote::native::personal_provider(&l.app, checkout_id);
-    open_checkout(s, &machine_id, &root, provider, SessionIntent::Reopen);
+    live_mut(s).remote.personal.create.cancel();
+    match activate_checkout_live(
+        live_mut(s),
+        &machine_id,
+        &root,
+        provider,
+        SessionIntent::Reopen,
+    ) {
+        Ok(()) => live_mut(s).remote.personal.error = None,
+        Err(error) => live_mut(s).remote.personal.error = Some(error),
+    }
 }
 
-fn open_checkout(
-    s: &mut Workspace,
+/// Register (and thereby repair) the exact root, then activate it. The caller
+/// chooses the provider and whether this is a new or reopened conversation.
+pub(super) fn activate_checkout_live(
+    l: &mut crate::live::Live,
     machine_id: &str,
     root: &str,
     provider: Provider,
     intent: SessionIntent,
-) {
-    let registered = live_mut(s)
-        .app
-        .register_ssh_checkout(machine_id, root, provider);
-    match registered {
-        Ok(checkout)
-            if live(s).panels.overlay() == Some(Screen::VmSetup)
-                && live(s).remote.setup == super::Setup::Ssh
-                && live(s).panels.screen == Screen::Home =>
-        {
-            let l = live_mut(s);
-            let lane = super::native::personal_lane(&l.app, &checkout, Some(provider));
-            let project = caelum_core::remote::native::project_key(&lane);
-            crate::home::select_destination(l, Some(&project));
-        }
-        Ok(checkout) => {
-            if !crate::remote::native::open_ssh_checkout(s, &checkout, provider, intent) {
-                live_mut(s).remote.personal.error =
-                    Some("The SSH checkout could not be opened.".into());
-            } else {
-                live_mut(s).remote.personal.error = None;
-            }
-        }
-        Err(error) => live_mut(s).remote.personal.error = Some(error),
+) -> Result<(), String> {
+    let root = root.trim_end_matches('/');
+    if root.is_empty() {
+        return Err("The SSH checkout has no directory.".into());
+    }
+    let checkout_id = l.app.register_ssh_checkout(machine_id, root, provider)?;
+
+    l.remote.personal.path.replace_text(root);
+    if l.panels.overlay() == Some(Screen::VmSetup)
+        && l.remote.setup == super::Setup::Ssh
+        && l.panels.screen == Screen::Home
+    {
+        let lane = super::native::personal_lane(&l.app, &checkout_id, Some(provider));
+        let project = caelum_core::remote::native::project_key(&lane);
+        crate::home::select_destination(l, Some(&project));
+        return Ok(());
+    }
+    if crate::remote::native::open_ssh_checkout(l, &checkout_id, provider, intent) {
+        Ok(())
+    } else {
+        Err("The SSH checkout could not be opened.".into())
     }
 }
 
 impl State {
     fn show(&mut self, view: View) {
         self.browse.close();
+        self.create.cancel();
+        self.source = None;
         if self.view.machine_id() != view.machine_id() {
             self.path.clear();
         }
@@ -742,5 +646,7 @@ impl State {
 }
 
 pub(super) fn poll(l: &mut crate::live::Live) -> bool {
-    browse::poll(l)
+    let browse = browse::poll(l);
+    let create = create::poll(l);
+    browse || create
 }

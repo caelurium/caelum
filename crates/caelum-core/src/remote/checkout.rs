@@ -235,7 +235,7 @@ impl PublishedBase {
     }
 }
 
-fn valid_tip(tip: &str) -> bool {
+pub(super) fn valid_tip(tip: &str) -> bool {
     matches!(tip.len(), 40 | 64) && tip.bytes().all(|b| b.is_ascii_hexdigit())
 }
 

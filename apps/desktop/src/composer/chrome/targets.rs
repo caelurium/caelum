@@ -80,12 +80,16 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
     ];
     for (id, machine) in &l.app.remote.saved.ssh_machines {
         let host = id.clone();
+        let project = owner
+            .project(l)
+            .filter(|_| checkout.is_none())
+            .map(str::to_owned);
         items.push(
             Item::new(
                 format!("target-ssh-{id}"),
                 &machine.name,
                 format!("Open SSH checkout · {}", machine.display_address()),
-                move |s, _| crate::remote::open_ssh_machine(s, &host),
+                move |s, _| crate::remote::open_ssh_machine_for(s, &host, project.as_deref()),
             )
             .current(ssh == Some(id.as_str())),
         );

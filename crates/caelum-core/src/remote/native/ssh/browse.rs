@@ -1,13 +1,13 @@
 //! Read-only folder discovery for a personal SSH host. Browsing starts its
 //! own verified OpenSSH master and never opens a checkout or Git repository.
 
-use super::{start_master, Access, Login};
+use super::{request::SshRequest, start_master, Access, Login};
 use crate::remote::{valid_root, SshMachine};
 use russh_sftp::{
     client::{error::Error as SftpError, RawSftpSession},
     protocol::{Name, StatusCode},
 };
-use std::{sync::mpsc, time::Duration};
+use std::time::Duration;
 
 const MAX_FOLDERS: usize = 500;
 const MAX_ENTRIES: usize = 4096;
@@ -23,32 +23,7 @@ pub struct SshDirectory {
     pub truncated: bool,
 }
 
-/// A folder listing that completes on a worker thread. Poll [`Self::try_recv`];
-/// dropping the request cancels the worker and its SSH master.
-#[derive(Debug)]
-pub struct SshDirectoryRequest {
-    receiver: mpsc::Receiver<Result<SshDirectory, String>>,
-    cancel: tokio::sync::watch::Sender<bool>,
-}
-
-impl SshDirectoryRequest {
-    /// `None` means the worker is still browsing.
-    pub fn try_recv(&self) -> Option<Result<SshDirectory, String>> {
-        match self.receiver.try_recv() {
-            Ok(result) => Some(result),
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => Some(Err(
-                "SSH folder browsing stopped before returning a listing.".into(),
-            )),
-        }
-    }
-}
-
-impl Drop for SshDirectoryRequest {
-    fn drop(&mut self) {
-        self.cancel.send_replace(true);
-    }
-}
+pub type SshDirectoryRequest = SshRequest<SshDirectory>;
 
 /// Browse one remote directory through the user's own OpenSSH configuration.
 /// `None` starts at the server-side home; `Some` must be an absolute remote path.
@@ -66,39 +41,14 @@ pub fn browse_ssh_directory(
             return Err("The remote folder path is not supported.".into());
         }
     }
-    let (sender, receiver) = mpsc::channel();
-    let (cancel, cancelled) = tokio::sync::watch::channel(false);
-    std::thread::Builder::new()
-        .name("caelum-ssh-browse".into())
-        .spawn(move || {
-            let result = run(machine, directory, cancelled);
-            if sender.send(result).is_ok() {
-                wake();
-            }
-        })
-        .map_err(|e| format!("Could not start SSH folder browsing: {e}"))?;
-    Ok(SshDirectoryRequest { receiver, cancel })
-}
-
-fn run(
-    machine: SshMachine,
-    directory: Option<String>,
-    mut cancelled: tokio::sync::watch::Receiver<bool>,
-) -> Result<SshDirectory, String> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| format!("Could not start SSH folder browsing: {e}"))?;
-    let work = async {
-        let tunnel = start_master(Login::Personal(&machine), "").await?;
-        browse_directory(&tunnel.access, directory.as_deref()).await
-    };
-    runtime.block_on(async {
-        tokio::select! {
-            _ = cancelled.changed() => Err("Folder browsing was cancelled.".to_owned()),
-            result = work => result,
-        }
-    })
+    SshRequest::start(
+        "caelum-ssh-browse",
+        async move {
+            let tunnel = start_master(Login::Personal(&machine), "").await?;
+            browse_directory(&tunnel.access, directory.as_deref()).await
+        },
+        wake,
+    )
 }
 
 async fn browse_directory(
@@ -312,17 +262,6 @@ mod tests {
         assert!(!valid_child("/", ""));
         assert!(!valid_child("/", ".."));
         assert!(!valid_child("/home", "line\nbreak"));
-    }
-
-    #[test]
-    fn a_disconnected_request_reports_an_error_instead_of_pending() {
-        let (sender, receiver) = mpsc::channel();
-        drop(sender);
-        let request = SshDirectoryRequest {
-            receiver,
-            cancel: tokio::sync::watch::channel(false).0,
-        };
-        assert!(matches!(request.try_recv(), Some(Err(error)) if !error.is_empty()));
     }
 
     #[test]

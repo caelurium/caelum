@@ -153,7 +153,7 @@ fn new_session_lists_a_saved_host_without_a_checkout_and_opens_its_folder_picker
     let l = live(&rt.state);
     assert_eq!(l.panels.overlay(), Some(Screen::VmSetup));
     assert!(rt.find("ssh-checkout-path").is_some());
-    assert!(rt.find("ssh-open-checkout").is_some());
+    assert!(rt.find("ssh-create-checkout").is_some());
 
     fill(&mut rt, "ssh-checkout-path", "/srv/devbox");
     click(&mut rt, "ssh-open-checkout");

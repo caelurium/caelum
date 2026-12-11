@@ -154,7 +154,7 @@ fn saved_ssh_host_is_listed_once_and_opens_its_folder_chooser() {
     rt.pointer_up(x, y);
     frames(&mut rt, 15);
     assert!(rt.find("ssh-checkout-path").is_some());
-    assert!(rt.find("ssh-open-checkout").is_some());
+    assert!(rt.find("ssh-create-checkout").is_some());
 }
 
 #[test]
@@ -213,5 +213,5 @@ fn host_beyond_the_two_row_limit_can_be_focused_scrolled_to_and_clicked() {
     rt.pointer_up(x, y);
     frames(&mut rt, 15);
     assert!(rt.find("ssh-checkout-path").is_some());
-    assert!(rt.find("ssh-open-checkout").is_some());
+    assert!(rt.find("ssh-create-checkout").is_some());
 }

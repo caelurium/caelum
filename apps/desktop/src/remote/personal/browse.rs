@@ -15,13 +15,13 @@ use rune::{El, ScrollSpec, Waker, col, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Surface {
+pub(super) enum Surface {
     Settings(Option<u64>),
     Setup(Option<u64>),
 }
 
 impl Surface {
-    fn current(l: &Live) -> Option<Self> {
+    pub(super) fn current(l: &Live) -> Option<Self> {
         match l.panels.overlay() {
             Some(Screen::VmSetup) if l.remote.setup == Setup::Ssh => {
                 Some(Self::Setup(l.panels.route_id()))
@@ -554,7 +554,7 @@ mod tests {
         add_host(&mut rt, "Workbench", "dev@workbench");
         assert!(live(&rt.state).app.remote.saved.checkouts.is_empty());
 
-        for key in ["ssh-checkout-path", "ssh-browse", "ssh-open-checkout"] {
+        for key in ["ssh-checkout-path", "ssh-browse", "ssh-create-checkout"] {
             assert_visible(&mut rt, key);
         }
         assert_eq!(browse_label(&rt), "Browse…");
@@ -568,7 +568,7 @@ mod tests {
         assert!(rt.find("ssh-browse-loading").is_some());
         assert_eq!(requested(&rt), None);
 
-        click(&mut rt, "ssh-open-checkout");
+        click(&mut rt, "ssh-create-checkout");
         advance(&mut rt, 0.1);
         assert_eq!(checkout_count(&rt), 0);
         click(&mut rt, "ssh-checkout-path");

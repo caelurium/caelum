@@ -123,12 +123,11 @@ pub(crate) fn open(l: &mut Live, id: &str, intent: SessionIntent) -> bool {
 
 /// Open an explicit Codex or OpenCode session on a saved personal checkout.
 pub(crate) fn open_ssh_checkout(
-    s: &mut Workspace,
+    l: &mut Live,
     checkout_id: &str,
     provider: Provider,
     intent: SessionIntent,
 ) -> bool {
-    let l = live_mut(s);
     if !l.app.personal_checkout(checkout_id)
         || !matches!(provider, Provider::Codex | Provider::OpenCode)
     {

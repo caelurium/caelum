@@ -33,6 +33,7 @@ pub(crate) use inspection::inspect_remote as inspect_machine;
 pub(crate) use inspection::machine;
 pub(crate) use launcher::{group as launcher_group, ssh_group as launcher_ssh_group};
 pub(crate) use personal::open_machine as open_ssh_machine;
+pub(crate) use personal::open_machine_for as open_ssh_machine_for;
 pub(crate) use picker::{open, picker};
 pub(crate) use scene::scene;
 pub(crate) use sidebar::{finish_removals, removal, request_removal};

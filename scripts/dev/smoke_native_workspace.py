@@ -219,23 +219,25 @@ async def ssh_endpoint(home, remote, host):
     async def attach(channel):
         child = await asyncio.create_subprocess_exec(
             "/bin/sh", "-c", channel.command, cwd=home, env=remote,
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, start_new_session=True,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE, start_new_session=True,
         )
         if "nohup " in channel.command:
             groups.add(child.pid)
+        async def copy(reader, writer):
+            while data := await reader.read(65536):
+                writer.write(data)
+                await writer.drain()
+
         async def input_stream():
             try:
-                while data := await channel.stdin.read(65536):
-                    child.stdin.write(data)
-                    await child.stdin.drain()
+                await copy(channel.stdin, child.stdin)
             finally:
                 child.stdin.close()
 
         incoming = asyncio.create_task(input_stream())
         try:
-            while data := await child.stdout.read(65536):
-                channel.stdout.write(data)
-                await channel.stdout.drain()
+            await asyncio.gather(copy(child.stdout, channel.stdout), copy(child.stderr, channel.stderr))
             channel.exit(await child.wait())
         finally:
             incoming.cancel()
