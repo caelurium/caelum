@@ -137,14 +137,7 @@ impl Workspace {
                 && !s.forgotten()
                 && !s.archived()
                 && (intent == SessionIntent::Reopen
-                    || (ready
-                        && s.scope.provider == provider
-                        && !s.has_context()
-                        && s.native_handoff.is_none()
-                        && s.failed_prompt.is_none()
-                        && !s.options_dirty
-                        && !s.working()
-                        && s.attaching == 0))
+                    || (ready && s.scope.provider == provider && s.unused_thread_draft()))
         };
         let existing = self
             .remembered_checkouts

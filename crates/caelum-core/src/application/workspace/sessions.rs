@@ -1,6 +1,29 @@
 use super::{update_summary, Pending, Session, Workspace};
 use crate::application::{Command, Provider, Scope, Summary};
 
+impl Session {
+    fn unsent_thread(&self) -> bool {
+        self.remote_id.is_none()
+            && self.provider_switch.threads.is_empty()
+            && self.conversation.entries.is_empty()
+            && !self.archived()
+            && !self.forgotten()
+            && !self.working()
+    }
+
+    /// Only an untouched slot may be claimed from another composer. `has_context`
+    /// ignores whitespace for navigation, but even an indentation-only draft belongs to its tab.
+    pub(super) fn unused_thread_draft(&self) -> bool {
+        self.unsent_thread()
+            && self.draft.is_empty()
+            && !self.has_context()
+            && self.native_handoff.is_none()
+            && self.failed_prompt.is_none()
+            && !self.options_dirty
+            && self.attaching == 0
+    }
+}
+
 impl Workspace {
     pub fn refresh_open_sessions(&mut self) {
         let sessions: Vec<_> = self
@@ -259,83 +282,23 @@ impl Workspace {
         }
     }
 
-    /// Whether the user is already looking at a local draft that a new-thread
-    /// action may keep in place. A conversation with history is established and
-    /// never counts as a draft, even before it has a provider session ID.
-    fn reusable_draft(&self, index: usize, scope: &Scope) -> bool {
-        self.sessions.get(index).is_some_and(|s| {
-            s.scope == *scope
-                && s.remote_id.is_none()
-                && s.provider_switch.threads.is_empty()
-                && s.conversation.entries.is_empty()
-                && !s.archived()
-                && !s.forgotten()
-                && !s.working()
-        })
-    }
-
-    /// A genuinely unused placeholder. Anything titled, typed, queued, attached
-    /// or handed over belongs to its own draft and is never claimed by another
-    /// tab's new-thread action.
-    fn unused_draft(&self, index: usize, scope: &Scope) -> bool {
-        self.sessions.get(index).is_some_and(|s| {
-            s.scope == *scope
-                && !s.has_context()
-                && s.provider_switch.threads.is_empty()
-                && s.native_handoff.is_none()
-                && s.failed_prompt.is_none()
-                && !s.options_dirty
-                && s.attaching == 0
-                && !s.working()
-                && !s.archived()
-                && !s.forgotten()
-        })
-    }
-
-    /// Whether the displayed General composer is still an unsent draft. The
-    /// scratch project is unique per session, so ownership follows the unbound
-    /// flag and provider instead of a scope match.
-    fn reusable_general_draft(&self, index: usize, provider: Provider) -> bool {
-        self.sessions.get(index).is_some_and(|s| {
-            s.unbound
-                && s.scope.provider == provider
-                && s.remote_id.is_none()
-                && s.provider_switch.threads.is_empty()
-                && s.conversation.entries.is_empty()
-                && !s.archived()
-                && !s.forgotten()
-                && !s.working()
-        })
-    }
-
-    fn unused_general_draft(&self, index: usize, provider: Provider) -> bool {
-        self.sessions.get(index).is_some_and(|s| {
-            s.unbound
-                && s.scope.provider == provider
-                && !s.has_context()
-                && s.provider_switch.threads.is_empty()
-                && s.native_handoff.is_none()
-                && s.failed_prompt.is_none()
-                && !s.options_dirty
-                && s.attaching == 0
-                && !s.working()
-                && !s.archived()
-                && !s.forgotten()
-        })
-    }
-
     /// Starts a thread from the titlebar or shortcut. The displayed local draft
     /// keeps its slot while it is still unsent; otherwise claim an unused
     /// placeholder or open a fresh slot. The displayed slot may live in a split
     /// pane, so reusing it must not select it in the hidden primary.
     pub fn new_thread(&mut self, scope: Scope, displayed: Option<usize>) -> usize {
         let scope = scope.for_new_session();
-        if let Some(index) = displayed.filter(|&index| self.reusable_draft(index, &scope)) {
+        if let Some(index) = displayed.filter(|&i| {
+            self.sessions
+                .get(i)
+                .is_some_and(|s| s.scope == scope && s.unsent_thread())
+        }) {
             return index;
         }
-        if let Some(index) = (0..self.sessions.len())
-            .rev()
-            .find(|&index| self.unused_draft(index, &scope))
+        if let Some(index) = self
+            .sessions
+            .iter()
+            .rposition(|s| s.scope == scope && s.unused_thread_draft())
         {
             self.select(index);
             return index;
@@ -346,13 +309,18 @@ impl Workspace {
     /// The General equivalent of [`Self::new_thread`]. A displayed nonempty
     /// General draft keeps its slot instead of spawning another scratch session.
     pub fn new_general_thread(&mut self, provider: Provider, displayed: Option<usize>) -> usize {
-        if let Some(index) = displayed.filter(|&index| self.reusable_general_draft(index, provider))
-        {
+        let general = |s: &Session| s.unbound && s.scope.provider == provider;
+        if let Some(index) = displayed.filter(|&i| {
+            self.sessions
+                .get(i)
+                .is_some_and(|s| general(s) && s.unsent_thread())
+        }) {
             return index;
         }
-        if let Some(index) = (0..self.sessions.len())
-            .rev()
-            .find(|&index| self.unused_general_draft(index, provider))
+        if let Some(index) = self
+            .sessions
+            .iter()
+            .rposition(|s| general(s) && s.unused_thread_draft())
         {
             self.select(index);
             return index;
