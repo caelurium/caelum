@@ -112,8 +112,23 @@ pub(crate) fn open_for(
     intent: SessionIntent,
     provider: Option<Provider>,
 ) -> bool {
+    open_for_thread(l, id, intent, provider, None).is_some()
+}
+
+/// Opens the native editor and returns its session slot. `displayed` is the focused composer,
+/// which may be the secondary split pane rather than the hidden primary selection.
+pub(crate) fn open_for_thread(
+    l: &mut Live,
+    id: &str,
+    intent: SessionIntent,
+    provider: Option<Provider>,
+    displayed: Option<usize>,
+) -> Option<usize> {
     let (checkout, opened) = if let Some(machine) = id.strip_suffix("/opencode") {
-        (machine, l.app.open_runner_lead(machine, intent))
+        (
+            machine,
+            l.app.open_runner_lead_for(machine, intent, displayed),
+        )
     } else {
         (
             id,
@@ -121,9 +136,7 @@ pub(crate) fn open_for(
                 .open_vm_session_for(id, provider.unwrap_or(Provider::Codex), intent),
         )
     };
-    if opened.is_none() {
-        return false;
-    }
+    let index = opened?;
     l.panels.clear_routes();
     if l.fixture && l.native.status(id).is_none() {
         l.native.fixture(
@@ -142,7 +155,7 @@ pub(crate) fn open_for(
     l.sync_editors();
     l.focus();
     l.schedule();
-    true
+    Some(index)
 }
 
 /// The session's checkout and the visible Terminal's owner can differ: Home's

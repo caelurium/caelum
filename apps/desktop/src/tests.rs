@@ -21,6 +21,7 @@ mod lifecycle;
 mod message_actions;
 mod models;
 mod navigation;
+mod new_thread;
 mod paste_hydration;
 mod provider_errors;
 mod providers;
