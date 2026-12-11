@@ -114,8 +114,7 @@ fn current_owner(l: &Live, owner: &str) -> bool {
 }
 
 fn terminal_panel_visible(l: &Live) -> bool {
-    l.panels.screen != Screen::Remote
-        && l.panels.route_id().is_none()
+    l.panels.route_id().is_none()
         && l.panels.inspector == Screen::Terminal
         && l.panels.overlay().is_none()
         && l.panels.modal().is_none()
@@ -689,11 +688,20 @@ mod tests {
         let l = state.live.as_mut().unwrap();
         l.app.remote.saved.selected = Some("machine".into());
         l.panels.screen = Screen::Remote;
+        l.panels.inspector = Screen::Terminal;
+        let owner = "boat://checkout/machine";
+        let id = l
+            .panels
+            .terminals
+            .fixture(owner, "Terminal 1", 40, 8, b"$ ");
+        assert!(terminal_visible(l, owner, id));
         assert_eq!(
             terminal_owner(l).as_deref(),
             Some("boat://checkout/machine")
         );
         assert!(spawn_target(l, "boat://checkout/machine").is_err());
+        l.app.remote.saved.selected = Some("other".into());
+        assert!(!terminal_visible(l, owner, id));
     }
 
     #[test]
