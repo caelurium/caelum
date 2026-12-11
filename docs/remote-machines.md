@@ -28,7 +28,7 @@ Configure credentials for the harness and model in [Boat → Agents & Proxying](
    environment or creates a dedicated one. Unpublished commits, staged changes
    and files on your laptop stay there.
 
-![Create VM with the checkout’s published branch and selected machine size](design/previews/rune-light-remote-create-ready-small.png)
+![Create VM with the branch to publish and selected machine size](design/previews/rune-light-remote-create-ready-small.png)
 
 To attach instead, right-click a project, choose **Open on remote machine…**,
 and choose the machine under **Existing VM**. It must have a
@@ -162,7 +162,9 @@ on this computer. No Boat account, local clone or GitHub origin is required.
    (for example, `/srv/project`), then click **Open checkout**.
 5. Select a folder under **Saved checkouts**, browse to it, or enter the same
    path to reopen its remembered session and draft. Choosing a different
-   harness opens that provider’s session for the same checkout.
+   harness opens that provider’s session for the same checkout. In the session’s
+   machine details, use **Copy checkout path** beside the remote folder to copy
+   its full path.
 
 To use the machine from **Home**, click **Local**, choose the machine, then
 **Create checkout** or select a saved checkout. With no project selected,
@@ -227,7 +229,7 @@ checkout). The dialog shows the published branch, or which branch **Create VM**
 will publish from `origin/main`. Opening the dialog never creates a ref. Attaching
 to an existing VM does not publish or switch its branch; it must already match.
 
-![Handoff showing the session’s published commit and options for a new VM](design/previews/rune-dark-remote-handoff-new-small.png)
+![Handoff showing the base commit and options for a new VM](design/previews/rune-dark-remote-handoff-new-small.png)
 
 Choose an existing VM, or choose the size and auto-stop time and click
 **Create VM**. While Boat prepares the checkout, a progress card takes the
@@ -277,8 +279,8 @@ Reopen Caelum and select the saved conversation row to continue the same thread.
 If Boat may have accepted a prompt but the acknowledgement was lost, check
 Boat and reconnect using the prompt ID.
 
-When the VM is ready and its turn has finished, choose **Conversations… →
-New Boat conversation** in the management view. **Sessions**
+When the VM is ready and its turn has finished, choose **Conversations** and
+click **+** beside the machine name to start a new Boat conversation. **Sessions**
 immediately selects the new chat and keeps the previous chat in the list.
 Click either row to return to its draft. Both use the same VM files and branch.
 Only **Send** starts the new Boat conversation.
@@ -327,14 +329,15 @@ created. A setup that has no Boat machine ID can only be discarded locally.
 Click the server icon in the remote composer or the original linked session for
 machine stats: capacity, the auto-stop deadline, and the busiest sampled process.
 From the original session, **Open VM conversation** returns to its specific
-thread. **Pin stats to VM composer** keeps process activity visible on the VM.
+thread. **Pin stats** keeps process activity visible in the VM composer.
 
 The default lifetime is **1 h**. For longer work, choose **8 h**, **24 h**,
 or **Until stopped**. Boat automatically moves a timed VM’s deadline forward
 while a managed Boat prompt is running or waiting, even if Caelum is closed.
-Standalone commands and services don’t renew it. In machine stats, **Set from
-now** changes the remaining time without interrupting the turn. **Until stopped**
-keeps billing until you stop the VM; trials require a timer of at most 2 h.
+Standalone commands and services don’t renew it. In machine stats, choosing a
+duration under **Auto-stop** resets the timer from now without interrupting
+the turn. **Until stopped** keeps billing until you stop the VM; trials require
+a timer of at most 2 h.
 See [Boat’s auto-stop guide](https://docs.boat.dev/long-running-tasks/auto-stop.md).
 
 For a managed Git commit or push in a Boat conversation, open **Changes** from

@@ -36,12 +36,16 @@ return to its transcript and draft. In **Settings → Remote machines**, use
 **Overview** (**⌘J**, **Ctrl+J** on Linux) groups sessions across checkouts,
 including VMs. **Waiting for you** puts questions and approvals first. Click
 the waiting count to highlight the next request, or use the running and settled
-counts to filter the list. Expand **Activity & usage** for the 14-day activity
-chart, machines and provider allowances. Select a session to return to its
-reading position, or press Escape to go back without changing your draft.
+counts to filter the list. While other sessions are waiting or running, three or
+more settled sessions start collapsed. Expand **Settled** or search to find them.
+Expand **Activity & usage** for the 14-day activity chart, machines and provider
+allowances. Select a session to return to its reading position, or press Escape
+to go back without changing your draft.
 
-Open **Timeline** from the conversation heading to find a prompt or reply
-without replacing your draft.
+When the titlebar fills up, scroll the tabs or open the chevron beside **+** to
+choose a thread by title, project and provider. Closing a tab keeps the session
+in the sidebar. The clock beside the tabs opens **Timeline** to find a prompt
+or reply without replacing your draft.
 
 **Needs input** appears on a session row when its agent has a question or approval
 waiting. In the open conversation, the same label appears beside the session title.
@@ -343,7 +347,9 @@ and provider, including Boat. OpenCode server history takes precedence over
 locally observed OpenCode turns. Other providers and offline OpenCode use
 completed turns observed by Caelum. Observed time is summed turn duration;
 concurrent turns can overlap. Native and managed VM turns belong to their Boat
-checkout. Activity dates are UTC.
+checkout. Activity dates are UTC. Hover a bar or use the arrow keys in the chart
+to inspect a day. The total and peak below the bars cover the displayed dates
+(up to 60 days). The token breakdown and per-model usage cover the full filter.
 
 Turn measurements live in `usage-v1.sqlite3` beside `branches.sqlite3`, with no
 prompts or replies. When a provider omits token usage, Caelum approximates one
@@ -382,10 +388,11 @@ context; use **Changes** for edits not yet committed. For PR feedback, open the
 pull request in the main review screen. Directories and results are paged,
 source previews are read-only with syntax highlighting, virtualized lines and
 **⌘F** search. Markdown files also offer a rendered preview; switch back to
-source to select lines for the prompt. Filename tabs use an active underline
-and reveal their close button on hover or keyboard focus. Arrow keys switch
-tabs; Tab reaches the focused tab's close button, and closing it returns focus
-to a remaining tab. Tabs, folders and
+source to select lines for the prompt. The selected tab has an underline and a
+close button. Other tabs reveal their close button on hover or keyboard focus.
+When names repeat or space runs short, the **Open files** chevron lists files
+with their parent folders. Arrow keys switch tabs; Tab reaches the focused tab's
+close button, and closing it returns focus to a remaining tab. Tabs, folders and
 reading positions persist. Native checkout watches,
 provider/tool events, **Refresh** and foreground activation reload files and Changes
 while preserving position. Repeated edits and staging coalesce; an edit during an
@@ -395,10 +402,11 @@ changes and continuous PR review share the same native code/diff surfaces.
 
 Expand a project in **Projects** to see its worktrees, or search by branch.
 Selecting a worktree restores its session, draft and reading position. In the
-worktree manager, **Merged**, **Closed** and **Stale** identify worktrees whose
+worktree manager, **Merged**, **Closed** and **Idle** identify worktrees whose
 pull request has finished or which have been clean and idle beyond the configured threshold.
-Right-click a worktree in the picker, manager or new-session launcher and choose
-**Delete worktree** to remove it.
+Use the **…** menu on a worktree row or right-click a worktree in the picker,
+manager or new-session launcher. You can copy the path, open a split, rename a
+managed worktree or choose **Delete worktree** to remove the checkout.
 Caelum remembers created worktrees across restarts and storage-directory changes,
 and recognises older worktrees in that project's Caelum storage folder.
 Use **Refresh worktrees** to update the list and cleanup eligibility, or
@@ -449,7 +457,9 @@ choose System, Light or Dark. The **Light theme** and **Dark theme** menus each
 offer Caelum, Vercel, Linear, Catppuccin, Nord and Tokyo Night. Use the theme’s
 default accent or choose one of six colours.
 
-New installations and **Reset** use **Vercel** in both modes. It pairs a
+Use **…** beside **Appearance** for **Copy JSON**, **Import theme JSON…** or
+**Reset appearance**. Settings search can take you straight to each action.
+New installations and **Reset appearance** use **Vercel** in both modes. It pairs a
 pure-black dark workspace with a white light workspace and monochrome controls.
 Saved theme choices take precedence. The former **Black backgrounds** setting
 migrates to Vercel. Switching to Vercel also selects its default accent.

@@ -70,7 +70,7 @@ refresh failures retain loaded data and expose a retryable error.
 ## Branch updates and merging
 
 **Update branch** appears when the branch is behind and requests GitHub's
-base-into-head update. A joined green merge button and dropdown offer merge commit,
+base-into-head update. Use the dropdown beside **Merge** to choose a merge commit,
 squash or rebase. Pending, blocked and conflicting states disable merging; draft,
 merged and closed PRs omit the merge action. Both mutations pin the displayed head; GitHub checks
 permissions and repository rules. In-flight mutations remain locked across

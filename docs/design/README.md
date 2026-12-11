@@ -8,8 +8,8 @@ split panes, Markdown and windowed diffs. Local sessions have model, effort and
 agent controls; the [remote composer](../remote-machines.md) shows its Boat or
 SSH destination, provider, model and any supported reasoning effort.
 Files and changes share the side inspector. Settings is a full-window page with
-its own left section list, search and Back to app; worktree creation uses a
-focus-scoped dialog. Session actions use row-anchored popovers.
+its own left section list, search and Back button. Worktree creation opens
+inline in the manager or Overview. Session actions use row-anchored popovers.
 PR review occupies the main screen.
 
 ## Visual reference
@@ -28,6 +28,16 @@ opens as an overlay until the preferred pane widths fit again. Background
 approvals sit at the foot of the terminal when it is open. Recorded edits appear
 above the reply actions and timing; three or more files fold into a single row.
 
+Thread tabs shrink to 132 points before scrolling. When they no longer fit, a
+chevron next to **+** lists open threads by title, project and provider. The
+clock opens the selected thread’s timeline. Files uses the same switcher for
+crowded tabs or duplicate names, with parent folders below the filenames.
+Truncated tabs keep short extensions visible.
+
+| Open threads | Open files |
+| --- | --- |
+| ![Thread switcher with project and provider names](previews/rune-dark-thread-switcher-small.png) | ![File switcher with the full filename and parent directory](previews/rune-light-file-switcher-small.png) |
+
 On [Home](previews/rune-dark-home.png), the geometric Caelum wordmark takes
 its colour from the active theme. Choosing a project or worktree
 in the sidebar or [launcher](previews/rune-light-home-projects-small.png) (⇧⌘N)
@@ -40,8 +50,8 @@ its agent. Click it to switch providers or choose Build, Plan or a custom agent;
 ⇧Tab cycles through the current provider’s agents. The combined model and effort
 control sits beside Send/Queue and Stop. These controls move together to a second
 row when space is tight. At the smallest widths the actions use icons.
-Settings lives in the toolbar’s **…** workspace menu, archive
-filtering sits beside Sessions, and session actions belong to the clicked row.
+Settings opens from the navigation rail or the toolbar’s **…** menu.
+Session actions belong to the clicked row.
 Archive Undo is a temporary bottom-centred notice above the composer, pausing on
 hover or keyboard focus. Files attach through mentions, the inspector or drops;
 images also support paste.
@@ -83,10 +93,14 @@ stay in the diff headers. Headers use the conversation background, and selection
 and hunk gaps follow the theme accent. Settings uses a left section list with
 search, aligned label/control rows and page-specific heights with scrollable
 overflow. Switching sections resets scrolling and dismisses the previous page's
-dropdown. Restore defaults preserves provider credentials and worktree storage.
+dropdown. The **…** menu beside Appearance holds JSON export, import and
+appearance reset. Settings search can focus those actions directly.
+Restore defaults preserves provider credentials and worktree storage.
 Provider model fields show their friendly names.
 In Remote machines, **Add SSH machine** sits beside the list of saved hosts
-and **Create VM** beside the Boat connection.
+and **Create VM** beside the Boat connection. SSH details pair the host and
+endpoint with harness selection and saved paths. Boat machine stats show
+thread status, capacity and process usage above the auto-stop controls.
 Settings sections have quiet icons. About uses a theme-aware Orbit mark, a compact
 version/platform line, grouped project links and a dedicated update-status panel.
 Checking, current, available, newer-build and error states share the same panel;
@@ -111,21 +125,26 @@ share the zoom/pan reader. Reads and failures
 are named per file in the originating draft.
 PR review has Overview and Files changed tabs, searchable file/thread navigation,
 inline feedback and a selected-feedback bar naming its destination session.
-The overview has a centred 960-point reading column, separate review/check/branch
-rows, expandable checks and a joined GitHub-green merge button and method dropdown.
-Filename tabs in the inspector share the available width before scrolling.
+The overview has a centred 960-point reading column. Readiness rows keep
+failures and pending checks visible and collapse successful checks to a line.
+The merge action and method dropdown share the theme’s primary fill.
 The source viewer keeps Add to prompt / Add selection, refresh and find in its
 sticky header. Changes and PR navigation put the filename before the directory.
 Shared dropdowns keep field controls distinct from quiet
 inline composer choices. Worktree creation provides a selected suggested branch,
-searchable base and automatic location preview. Background commands show three
-visual lines and open a captured-session output reader. Hide/Show collapses them to
-a command-count row, remembered per session during the app run. Sessions waiting on
+searchable base and automatic location preview. The manager separates current
+activity from branch, PR and cleanup information. The row’s **…** menu and
+right-click menu share split, path, rename and deletion actions.
+Background commands show three visual lines and open a captured-session output
+reader. Hide/Show collapses them to a command-count row, remembered per session
+during the app run. Sessions waiting on
 background commands show a waiting label in the workspace accent until foreground
 work resumes or the last command finishes. User messages use
 content-sized neutral Markdown bubbles with grouped attachments and copy actions.
-Statistics uses summary/chart/token/model sections; timeline has date groups,
-excerpts, highlighted search and stable prompt jumps.
+Statistics pairs the summary metrics at narrow widths. The daily chart supports
+hover and arrow keys, with the step count and peak for the visible range below
+it. Proportional bars show the token mix; model rows align tokens, steps and
+cost. Timeline has date groups, excerpts, highlighted search and stable prompt jumps.
 
 | | Historical polished reference | Native Caelum |
 | --- | --- | --- |
@@ -134,7 +153,9 @@ excerpts, highlighted search and stable prompt jumps.
 
 Overview (⌘J) groups sessions into **Waiting for you**, **Running** and
 **Settled**. Questions and approvals have inline actions. The counts above
-the tabs navigate pending requests or filter the list.
+the tabs navigate pending requests or filter the list. When there is active
+work, three or more settled sessions start folded. Searching or filtering for
+settled sessions reveals the matching history.
 
 | Conversation overview | Compact overview |
 | --- | --- |
@@ -267,17 +288,13 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Custom session actions](previews/rune-dark-context-session.png) | ![Custom editing actions](previews/rune-light-context-editor-small.png) |
 
-| Caelum worktrees | Compact project navigation |
+| Worktree activity | Branch search |
 | --- | --- |
-| ![Caelum worktree folders and activity](previews/rune-dark-sidebar-worktrees.png) | ![Worktrees inside their parent project](previews/rune-light-sidebar-worktrees-small.png) |
+| ![Working and queued sessions across worktrees](previews/rune-dark-sidebar-worktrees-vercel.png) | ![Matching worktree inside its parent project](previews/rune-light-project-switcher-search-small.png) |
 
 | Multiple project groups | Project-scoped worktree manager |
 | --- | --- |
-| ![Worktree ownership across projects](previews/rune-dark-sidebar-worktrees-projects.png) | ![Compact Caelum worktree manager](previews/rune-light-worktree-manager-small.png) |
-
-| Vercel worktrees | Compact Vercel worktrees |
-| --- | --- |
-| ![Flat Vercel worktree hierarchy](previews/rune-dark-sidebar-worktrees-vercel.png) | ![Light Vercel worktrees](previews/rune-light-sidebar-worktrees-vercel-small.png) |
+| ![Worktree ownership across projects](previews/rune-dark-project-switcher-small.png) | ![Compact Caelum worktree manager](previews/rune-light-worktree-manager-small.png) |
 
 | Compact file tabs | Tool icons and details |
 | --- | --- |
@@ -298,6 +315,10 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | Remote machines | SSH checkout |
 | --- | --- |
 | ![Saved SSH hosts and Boat connection settings](previews/rune-light-ssh-machines-small.png) | ![Harness, checkout folder and saved checkouts on an SSH host](previews/rune-dark-ssh-machine-detail-small.png) |
+
+| Boat machine stats | Appearance actions |
+| --- | --- |
+| ![Machine activity and auto-stop controls](previews/rune-light-remote-machine-small.png) | ![Import selected from Settings search](previews/rune-dark-settings-search-import-small.png) |
 
 | About Caelum | Available update |
 | --- | --- |
