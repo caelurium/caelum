@@ -9,7 +9,7 @@ mod vm;
 use std::rc::Rc;
 
 use caelum_core::application::{FeedSession, Workspace as Application};
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text_input};
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text, text_input};
 use rune_kit::{Kit, ScrollBar, glyphs};
 
 use super::{live, live_mut};
@@ -467,6 +467,7 @@ fn compact_nav(l: &super::Live, k: &Kit) -> El {
 fn action_bar(l: &super::Live, k: &Kit) -> El {
     let feed = Feed::for_screen(&l.app, l.panels.screen);
     let search_open = l.panels.searching_sessions;
+    let picker_open = crate::palette::destinations::picker_shown(l);
     row()
         .key("thread-actions")
         .w_full()
@@ -475,10 +476,34 @@ fn action_bar(l: &super::Live, k: &Kit) -> El {
         .gap(1.0)
         .center_y()
         .child(
-            quiet_button(&ui::FOLDER, "Projects and worktrees")
-                .on_press(crate::panels::open_launcher)
-                .build(k)
-                .key("open-launcher"),
+            k.interactive(
+                row()
+                    .h(28.0)
+                    .px(8.0)
+                    .gap(3.0)
+                    .center_y()
+                    .radius(6.0)
+                    .fill(if picker_open {
+                        k.c.hover
+                    } else {
+                        rune::Color::TRANSPARENT
+                    })
+                    .child(text("Projects").font(k.ty.ui_medium).color(if picker_open {
+                        k.c.text_base
+                    } else {
+                        k.c.text_muted
+                    }))
+                    .child(icon(&glyphs::CHEVRON_DOWN, 10.0).color(k.c.icon_muted)),
+            )
+            .key("open-launcher")
+            .role("button")
+            .label("Projects")
+            .help("Projects, worktrees and VMs")
+            .expanded(picker_open)
+            .focus_ring(1.5, 0.0, k.c.border_focus)
+            .on_press(|s: &mut Workspace| {
+                crate::palette::destinations::toggle_projects(s, "open-launcher")
+            }),
         )
         .child(
             quiet_button(&glyphs::SEARCH, "Search sessions · ⌘F")

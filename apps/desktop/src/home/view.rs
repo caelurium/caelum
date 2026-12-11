@@ -4,7 +4,7 @@ use crate::{
     Workspace,
     context::EditMenu,
     live::{live, live_mut},
-    on_key, panels,
+    on_key,
     select::Select,
     ui,
 };
@@ -122,18 +122,7 @@ fn destination(s: &Workspace, k: &Kit) -> El {
     let path = app.home.draft.project.as_deref();
     let mut name = "General".to_owned();
     if let Some(path) = path {
-        let root = app.group_path(path);
-        let project = crate::checkouts::project_name(app, root);
-        name = if root == path {
-            if project.is_empty() { path } else { project }.to_owned()
-        } else {
-            let checkout = app.managed_worktrees(root).find(|t| t.project.path == path);
-            let checkout = checkout.map_or_else(
-                || crate::checkouts::project_name(app, path),
-                crate::checkouts::name,
-            );
-            format!("{project} / {checkout}")
-        };
+        name = crate::checkouts::checkout_label(app, path);
         if !app.checkout_available(path) {
             name = format!("Unavailable: {name}");
         }
@@ -141,8 +130,8 @@ fn destination(s: &Workspace, k: &Kit) -> El {
     Select::new::<&str>("home-destination", &[])
         .label("Session destination")
         .current(Some(&name))
-        .open(crate::palette::destinations::shown(l))
-        .on_toggle(panels::open_launcher)
+        .open(crate::palette::destinations::picker_shown(l))
+        .on_toggle(super::destination_picker)
         .trigger(k)
         .self_start()
         .help(path.unwrap_or("General (no project)"))

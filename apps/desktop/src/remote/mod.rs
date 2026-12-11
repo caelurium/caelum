@@ -24,6 +24,7 @@ pub(crate) use conversation::focus;
 pub(crate) use conversation::{draft_editor, draft_editor_mut, send as send_draft};
 pub(crate) use create::button as create_button;
 pub(crate) use create::open as open_create;
+pub(crate) use handoff::begin_home;
 pub(crate) use handoff::open as handoff;
 pub(crate) use inspection::Inspection;
 pub(crate) use inspection::clear as close_inspection;

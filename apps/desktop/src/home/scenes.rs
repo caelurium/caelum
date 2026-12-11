@@ -29,7 +29,7 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) -> bool {
     if name == "home-projects" {
         l.app.home.draft.project = None;
         l.app.active_project = None;
-        crate::panels::open_launcher(s);
+        super::destination_picker(s);
     }
     true
 }

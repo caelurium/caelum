@@ -192,7 +192,7 @@ fn new_session_shortcuts_use_codex_on_the_vm_even_with_opencode_selected_for_loc
 }
 
 #[test]
-fn a_vm_launch_from_home_checks_its_chosen_worktree_and_keeps_the_boat_chat_parked_on_mismatch() {
+fn a_vm_launch_from_home_is_an_explicit_handoff_of_the_chosen_worktree() {
     let mut rt = design_runtime("sidebar-worktrees", (800., 620.));
     let id = "checkout-example";
     let tree = "/projects/caelum-native";
@@ -206,29 +206,38 @@ fn a_vm_launch_from_home_checks_its_chosen_worktree_and_keeps_the_boat_chat_park
         live(&rt.state).app.home.draft.project.as_deref(),
         Some(tree)
     );
+    let sessions = live(&rt.state).app.sessions.len();
     show_launcher(&mut rt);
     fill(&mut rt, "launch-search", "feat/remote-checkout");
+    let row = element(&rt, "launch-vm-checkout-example");
+    assert!(
+        row.label
+            .as_deref()
+            .is_some_and(|label| label.contains("Continue draft on VM")),
+        "Home VM row must name the handoff: {row:?}"
+    );
     click(&mut rt, "launch-vm-checkout-example");
-    assert!(rt.find("remote-setup-composer").is_some());
-    let commands = live_mut(&mut rt.state).app.commands();
-    let check = commands.iter().find_map(|(r,c)| matches!(c, Command::Remote(Operation::MatchCheckout(p,t,None)) if p == tree && t.machine.id == "vm-example").then_some(*r)).unwrap();
-    rt.update(|s, _| {
-        live_mut(s).apply(Event::Completed(
-            check,
-            Err("The VM is on a different branch.".into()),
-        ))
-    });
-    advance(&mut rt, 0.2);
-    assert!(rt.find("refresh-remote-checkout").is_some());
-    assert!(rt.find("vm-provider-trigger").is_none());
-    assert!(rt.find("remote-draft-checkout-example").is_none());
-    let l = live_mut(&mut rt.state);
-    assert!(l.app.selected.is_none());
+    assert_eq!(
+        live(&rt.state).panels.overlay(),
+        Some(Screen::VmSetup),
+        "Home VM is an explicit handoff, not a silent new thread"
+    );
+    if live(&rt.state).app.vm_handoff().is_none() {
+        click(&mut rt, "vm-home-draft");
+        advance(&mut rt, 0.2);
+    }
+    let l = live(&rt.state);
+    let handoff = l.app.vm_handoff().expect("Home draft handoff");
+    assert_eq!(handoff.project, tree);
+    assert_eq!(l.app.selected, None);
+    assert_eq!(l.app.sessions.len(), sessions);
+    assert_eq!(l.app.home.draft.project.as_deref(), Some(tree));
     assert_eq!(
         l.app.remote.saved.checkouts[id].thread.conversation(),
         Some("thread-example")
     );
-    assert!(l.app.commands().iter().all(|(_, c)| !matches!(
+    let commands = live_mut(&mut rt.state).app.commands();
+    assert!(commands.iter().all(|(_, c)| !matches!(
         c,
         Command::Start(..) | Command::Send(..) | Command::Remote(Operation::Prompt(..))
     )));

@@ -74,6 +74,10 @@ pub fn open(s: &mut Workspace) {
     s.inspector.set_open(false);
 }
 
+fn destination_picker(s: &mut Workspace) {
+    crate::palette::destinations::toggle_projects(s, "home-destination-trigger");
+}
+
 pub(crate) fn select_destination(l: &mut Live, path: Option<&str>) {
     if path.is_some_and(|p| !l.app.checkout_available(p)) {
         return;
@@ -106,7 +110,7 @@ pub fn send(s: &mut Workspace, tx: &mut Tx) {
     let trace = l.latency.begin("send_home");
     l.app.home.draft.text.clone_from(&l.home.editor.text);
     if !l.app.home_project_available() {
-        crate::panels::open_launcher(s);
+        destination_picker(s);
         return;
     }
     if let Some(index) = l.app.send_home() {

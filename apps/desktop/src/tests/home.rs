@@ -24,6 +24,9 @@ fn assert_destination(rt: &Runtime<Workspace>, name: &str) {
 
 fn choose_destination(rt: &mut Runtime<Workspace>, key: &str) {
     click(rt, DESTINATION);
+    if rt.find(key).is_none() {
+        click(rt, "picker-manage");
+    }
     click(rt, key);
 }
 
@@ -141,7 +144,8 @@ fn choosing_a_folder_from_home_preserves_input_and_creates_no_session() {
     );
     assert_eq!(live(&rt.state).app.sessions.len(), count);
     assert_eq!(live(&rt.state).panels.screen, Screen::Home);
-    assert!(crate::palette::destinations::shown(live(&rt.state)));
+    assert!(crate::palette::destinations::picker_shown(live(&rt.state)));
+    click(&mut rt, "picker-manage");
     click(&mut rt, "launch-open-folder");
     rt.resolve_file_dialog(Some("/chosen".into())).unwrap();
     advance(&mut rt, 0.2);
@@ -221,6 +225,20 @@ fn late_folder_results_cannot_replace_the_chosen_destination() {
     assert_destination(&rt, "General");
     assert_eq!(live(&rt.state).home.editor.text, "Keep this draft");
     assert!(element(&rt, "home-draft").focused);
+}
+
+#[test]
+fn sending_to_a_missing_home_checkout_reopens_the_draft_destination_picker() {
+    let mut rt = design_runtime("home-draft", (800., 620.));
+    rt.update(|s, _| live_mut(s).app.home.draft.project = Some("/missing".into()));
+    fill(&mut rt, "home-draft", "Keep this idea");
+    click(&mut rt, "home-send");
+    assert!(rt.find("project-picker").is_some());
+    click(&mut rt, "launch-general");
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, Screen::Home);
+    assert_eq!(l.home.editor.text, "Keep this idea");
+    assert_eq!(l.app.home.draft.attachments.len(), 1);
 }
 
 #[test]

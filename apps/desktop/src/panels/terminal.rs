@@ -5,6 +5,7 @@ use rune::{El, KeyEvent, TextStyle, Tx, col, row};
 use rune_kit::{Kit, ScrollBar, glyphs};
 
 use super::Screen;
+pub(crate) use crate::checkouts::displayed_checkout as terminal_owner;
 use crate::{
     Workspace,
     live::{Live, live, live_mut},
@@ -82,43 +83,6 @@ pub(crate) fn local_cwd(app: &Application, project: Option<&str>) -> Result<Stri
         return Err("This checkout is no longer available locally.");
     }
     Ok(project.to_owned())
-}
-
-/// The checkout the Terminal tab belongs to. Home's selected destination wins
-/// over the previous conversation's project; the remote screen may have no
-/// `active_project`, so its selected checkout is used instead. A runner lane is
-/// pinned to its base checkout; the launch still holds the exact checkout root.
-pub(crate) fn terminal_owner(l: &Live) -> Option<String> {
-    let project = match l.panels.screen {
-        Screen::Remote => {
-            return l
-                .app
-                .remote
-                .saved
-                .selected
-                .as_deref()
-                .map(caelum_core::remote::native::project_key);
-        }
-        Screen::Home => l.app.home.draft.project.as_deref(),
-        Screen::Conversation => {
-            let index = crate::split::composer_target(l)?;
-            let session = l.app.sessions.get(index)?;
-            (!session.unbound).then_some(session.scope.project.as_str())
-        }
-        _ if l
-            .app
-            .selected
-            .and_then(|index| l.app.sessions.get(index))
-            .is_some_and(|session| session.unbound) =>
-        {
-            None
-        }
-        _ => crate::checkouts::navigation_path(l),
-    }?;
-    Some(match caelum_core::remote::native::checkout_id(project) {
-        Some(id) => caelum_core::remote::native::project_key(id),
-        None => project.to_owned(),
-    })
 }
 
 fn current_owner(l: &Live, owner: &str) -> bool {

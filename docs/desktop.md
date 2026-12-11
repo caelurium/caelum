@@ -352,8 +352,9 @@ Unpriced turns are marked and excluded from cost totals.
 
 Choose **Terminal** at the right of the workspace, or **Open Terminal** in the
 command palette, to focus a shell in the current checkout. If none is running,
-Terminal opens one and keeps any exited tabs for reading. **+** opens another
-shell. Switching inspector tabs or hiding the inspector leaves shells running.
+Terminal opens one and keeps exited tabs for reading. **+** opens another shell.
+Each checkout has six tabs; if all six have exited, close one to open a fresh shell.
+Switching inspector tabs or hiding the inspector leaves shells running.
 VM checkouts use their SSH connection.
 **Run checkout command** remains the one-shot runner for attaching output.
 

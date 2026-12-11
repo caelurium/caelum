@@ -10,11 +10,28 @@ use crate::live::Live;
 use crate::panels::Screen;
 use caelum_protocol::{GitWorktree, ProjectInfo};
 
+pub(super) mod picker;
+mod switch;
+
+pub(crate) use picker::{shown as picker_shown, toggle_projects};
+
 pub fn open_launcher(s: &mut Workspace) {
     open(live_mut(s));
 }
 
+pub(crate) fn picker_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> bool {
+    if !picker::shown(live(s)) {
+        return false;
+    }
+    picker::overlay(s, k, layers);
+    true
+}
+
 pub(crate) fn open(l: &mut Live) {
+    if l.panels.screen == Screen::Home {
+        picker::open_picker(l, Some("home-destination-trigger".into()));
+        return;
+    }
     l.refresh_installed_providers();
     let preferred = crate::split::composer_target(l)
         .map(|i| &l.app.sessions[i].scope)
@@ -51,8 +68,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
     let mut body = col().w_full().min_h(0.0).gap(12.0);
     let available = l.app.available_providers(None);
     let launch_provider = resolved_launch_provider(l);
-    let home = crate::home::is_home(s);
-    if !home && available.len() > 1 {
+    if available.len() > 1 {
         let mut provider_tabs = ui::segmented_track();
         for provider in available {
             provider_tabs = provider_tabs.child(
@@ -93,20 +109,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
     let active = results.choices.get(state.active);
     let mut projects = col().w_full().gap(12.0);
     let selected = crate::checkouts::navigation_path(l);
-    if results.general {
-        projects = projects.child(
-            ui::choice(
-                "General",
-                "Continue without a project",
-                selected.is_none(),
-                k,
-            )
-            .key("launch-general")
-            .fill(focus_fill(active == Some(&Choice::General), k))
-            .on_press(|s: &mut Workspace| crate::home::select_destination(live_mut(s), None)),
-        );
-    }
-    if results.groups.is_empty() && !results.general {
+    if results.groups.is_empty() {
         projects = projects.child(
             ui::empty(
                 "No matching destinations",
@@ -165,11 +168,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
                             crate::worktree::open(
                                 s,
                                 tree_project.clone(),
-                                if crate::home::is_home(s) {
-                                    live(s).app.home_provider()
-                                } else {
-                                    resolved_launch_provider(live(s))
-                                },
+                                resolved_launch_provider(live(s)),
                             )
                         })
                         .build(k)
@@ -221,11 +220,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
                     ))
                     .disabled(!l.app.checkout_available(&checkout.path))
                     .h(48.0)
-                    .label(if home {
-                        format!("Use {} / {name} for this draft", project.name)
-                    } else {
-                        format!("New session in {} / {name}", project.name)
-                    })
+                    .label(format!("New session in {} / {name}", project.name))
                     .help(&checkout.path)
                     .on_press(move |s: &mut Workspace| launch(s, &path))
                     .key(&key);
@@ -309,7 +304,6 @@ fn launch(s: &mut Workspace, path: &str) {
 
 #[derive(PartialEq)]
 enum Choice<'a> {
-    General,
     Local(&'a str),
     Vm(&'a str),
 }
@@ -321,7 +315,6 @@ struct Group<'a> {
 }
 
 struct Results<'a> {
-    general: bool,
     groups: Vec<Group<'a>>,
     choices: Vec<Choice<'a>>,
 }
@@ -330,8 +323,7 @@ impl<'a> Results<'a> {
     fn new(l: &'a Live, query: &str) -> Self {
         let query = query.trim().to_lowercase();
         let matches = |s: String| s.to_lowercase().contains(&query);
-        let general = l.panels.screen == Screen::Home && "general".contains(&query);
-        let mut choices: Vec<_> = general.then_some(Choice::General).into_iter().collect();
+        let mut choices = Vec::new();
         let mut groups = Vec::new();
         for project in l
             .app
@@ -397,11 +389,7 @@ impl<'a> Results<'a> {
                 });
             }
         }
-        Self {
-            general,
-            choices,
-            groups,
-        }
+        Self { choices, groups }
     }
 }
 
@@ -418,6 +406,9 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(state) = l.panels.palette() else {
         return false;
     };
+    if state.picker.is_some() {
+        return picker::on_key(s, ev, tx);
+    }
     if ev.key == Key::Enter && tx.focused().is_some_and(|key| key != "launch-search") {
         return false;
     }
@@ -433,14 +424,17 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Enter => {
             if !tx.key_repeat() {
                 match &results.choices[current] {
-                    Choice::General => crate::home::select_destination(live_mut(s), None),
                     Choice::Local(path) => {
                         let path = (*path).to_owned();
                         launch(s, &path);
                     }
                     Choice::Vm(id) => {
                         let id = (*id).to_owned();
-                        crate::remote::new_session(s, &id);
+                        if crate::home::is_home(s) {
+                            switch::vm(s, &id);
+                        } else {
+                            crate::remote::new_session(s, &id);
+                        }
                     }
                 }
             }
@@ -449,7 +443,6 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         _ => return false,
     };
     let key = match &results.choices[next] {
-        Choice::General => "launch-general".to_owned(),
         Choice::Local(path) => crate::code_view::source_key(path, "launch"),
         Choice::Vm(id) => format!("launch-vm-row-{id}"),
     };

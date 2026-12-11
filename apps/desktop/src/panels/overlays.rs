@@ -386,6 +386,9 @@ pub(super) fn body<'a>(
 }
 
 pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
+    if crate::palette::destinations::picker_overlay(s, k, layers) {
+        return;
+    }
     let Some(payload) = &live(s).panels.overlay else {
         return;
     };

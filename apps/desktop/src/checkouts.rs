@@ -154,6 +154,30 @@ pub(crate) fn navigation_path(l: &Live) -> Option<&str> {
     }
 }
 
+/// Checkout shown by Home, the focused conversation pane, or the remote screen.
+/// Native runner lanes share their owning checkout for navigation and shells.
+pub(crate) fn displayed_checkout(l: &Live) -> Option<String> {
+    use caelum_core::remote::native::{checkout_id, project_key};
+    let project = match l.panels.screen {
+        Screen::Remote => return l.app.remote.saved.selected.as_deref().map(project_key),
+        Screen::Home => l.app.home.draft.project.as_deref(),
+        Screen::Conversation => {
+            let session = l.app.sessions.get(crate::split::composer_target(l)?)?;
+            (!session.unbound).then_some(session.scope.project.as_str())
+        }
+        _ if l
+            .app
+            .selected
+            .and_then(|index| l.app.sessions.get(index))
+            .is_some_and(|session| session.unbound) =>
+        {
+            None
+        }
+        _ => navigation_path(l),
+    }?;
+    Some(checkout_id(project).map_or_else(|| project.to_owned(), project_key))
+}
+
 pub fn select_project(s: &mut Workspace, path: &str) {
     let l = live_mut(s);
     if l.panels.screen == Screen::Home {

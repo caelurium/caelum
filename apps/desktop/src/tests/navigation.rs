@@ -1,4 +1,5 @@
 use super::*;
+use crate::live::{live, live_mut};
 mod routes;
 
 #[test]
@@ -324,6 +325,233 @@ fn launcher_keeps_uniform_rows_and_shows_hints_and_empty_state() {
         rt.find(&crate::code_view::source_key("/projects/caelum", "launch"))
             .is_none()
     );
+}
+
+#[test]
+fn project_picker_is_anchored_and_searches_collapsed_worktrees() {
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800.0, 620.0));
+    click(&mut rt, "open-launcher");
+    assert_eq!(
+        live(&rt.state).panels.overlay(),
+        Some(crate::panels::Screen::Palette)
+    );
+    let picker = element(&rt, "project-picker");
+    assert!(
+        picker.rect[2] <= 432.0 && picker.visible[2] > 0.0,
+        "the picker stays a lightweight anchored surface: {picker:?}"
+    );
+    let list = element(&rt, "launcher-projects-scroll");
+    let inside = |outer: [f32; 4], inner: [f32; 4]| {
+        inner[0] >= outer[0] - 1.0
+            && inner[1] >= outer[1] - 1.0
+            && inner[0] + inner[2] <= outer[0] + outer[2] + 1.0
+            && inner[1] + inner[3] <= outer[1] + outer[3] + 1.0
+    };
+    assert!(
+        inside(picker.rect, list.rect),
+        "the scroll viewport stays inside the popup: list={list:?} picker={picker:?}"
+    );
+    let selected = element(&rt, &launch_key("/projects/caelum"));
+    assert!(
+        inside(picker.rect, selected.rect),
+        "the selected row stays inside the popup: row={selected:?} picker={picker:?}"
+    );
+    let check = rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.role == "icon"
+                && element.path.starts_with(&format!("{}/", selected.path))
+        })
+        .expect("selected destination check");
+    assert!(
+        inside(picker.rect, check.rect),
+        "the selected check stays inside the popup: check={check:?} picker={picker:?}"
+    );
+    let target = launch_key("/worktrees/rune/key-navigation");
+    assert!(
+        rt.find(&target).is_none(),
+        "inactive worktrees stay behind their project disclosure"
+    );
+    fill(&mut rt, "launch-search", "key-navigation");
+    assert!(
+        rt.find(&target).is_some(),
+        "search reaches worktrees while their project is collapsed"
+    );
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(
+        live(&rt.state).app.active_project.as_deref(),
+        Some("/worktrees/rune/key-navigation")
+    );
+    assert!(live(&rt.state).panels.overlay().is_none());
+}
+
+#[test]
+fn project_picker_opens_a_recent_exact_checkout_in_two_clicks_without_duplicates() {
+    use caelum_core::application::{Provider, Scope};
+
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800.0, 620.0));
+    let path = "/worktrees/rune/key-navigation";
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        let selected = l.app.selected;
+        let active = l.app.active_project.clone();
+        let index = l.app.new_session(Scope {
+            project: path.into(),
+            provider: Provider::Codex,
+        });
+        l.app.sessions[index].last_activity = Some(1);
+        l.app.selected = selected;
+        l.app.active_project = active;
+        l.sync_editors();
+    });
+    click(&mut rt, "open-launcher");
+    let target = launch_key(path);
+    assert!(
+        rt.find(&target).is_some(),
+        "a recent checkout under a collapsed project is an inline shortcut"
+    );
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|element| {
+                !element.exiting && element.key.as_deref() == Some(target.as_str())
+            })
+            .count(),
+        1,
+        "the shortcut is not duplicated"
+    );
+    click(&mut rt, &target);
+    assert_eq!(
+        live(&rt.state).app.active_project.as_deref(),
+        Some(path),
+        "Projects -> recent checkout is enough to switch"
+    );
+
+    click(&mut rt, "open-launcher");
+    click(
+        &mut rt,
+        &crate::code_view::source_key("/projects/rune", "disclosure"),
+    );
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|element| {
+                !element.exiting && element.key.as_deref() == Some(target.as_str())
+            })
+            .count(),
+        1,
+        "expanding the project does not duplicate its recent shortcut"
+    );
+}
+
+#[test]
+fn project_picker_management_keyboard_restores_the_chooser() {
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800.0, 620.0));
+    click(&mut rt, "open-launcher");
+    click(&mut rt, "picker-manage");
+    assert!(rt.find("picker-manage-menu").is_some());
+    key(&mut rt, Key::Down, Mods::default());
+    let focused = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.focused && !element.exiting)
+        .and_then(|element| element.key)
+        .unwrap_or_default();
+    assert!(
+        focused.starts_with("source-") || focused == "launch-worktree",
+        "management keyboard focus stays on a management row: {focused}"
+    );
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(
+        rt.find("picker-manage-menu").is_none(),
+        "Escape restores the destination chooser"
+    );
+    assert_eq!(
+        live(&rt.state).panels.overlay(),
+        Some(crate::panels::Screen::Palette)
+    );
+    assert!(element(&rt, "launch-search").focused);
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(live(&rt.state).panels.overlay().is_none());
+}
+
+#[test]
+fn home_general_picker_marks_the_actual_general_destination() {
+    let mut rt = design_runtime("home", (800.0, 620.0));
+    rt.update(|s, _| live_mut(s).app.home.draft.project = None);
+    click(&mut rt, "home-destination-trigger");
+    let general = element(&rt, "launch-general");
+    let check = rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.role == "icon"
+                && element.path.starts_with(&format!("{}/", general.path))
+        })
+        .expect("General check");
+    assert!(
+        check.opacity > 0.5,
+        "General shows its actual selected check: {check:?}"
+    );
+}
+
+#[test]
+fn project_picker_management_fits_the_compact_picker_and_keeps_tab_focus() {
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800.0, 620.0));
+    click(&mut rt, "open-launcher");
+    click(&mut rt, "picker-manage");
+    let menu = element(&rt, "picker-manage-menu");
+    assert!(menu.visible[3] > 0.0);
+    assert!(
+        menu.rect[1] + menu.rect[3] <= 620.0,
+        "management stays inside the 800x620 window: {menu:?}"
+    );
+    for key in [
+        "launch-open-folder",
+        "launch-create-vm",
+        "launch-remote-settings",
+        "launch-worktree-settings",
+    ] {
+        let row = element(&rt, key);
+        assert!(row.focusable, "{key} must be keyboard reachable: {row:?}");
+        assert!(
+            row.visible[3] >= row.rect[3] - 1.0,
+            "{key} must fit or scroll into view: {row:?}"
+        );
+    }
+    for _ in 0..8 {
+        if element(&rt, "launch-worktree-settings").focused {
+            break;
+        }
+        key(&mut rt, Key::Tab, Mods::default());
+    }
+    assert!(element(&rt, "launch-worktree-settings").focused);
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(
+        live(&rt.state).panels.settings_page,
+        crate::settings::Page::Worktrees
+    );
+}
+
+#[test]
+fn home_destination_uses_the_same_picker_without_provider_chrome() {
+    let mut rt = design_runtime("home", (800.0, 620.0));
+    click(&mut rt, "home-destination-trigger");
+    assert_eq!(
+        live(&rt.state).panels.overlay(),
+        Some(crate::panels::Screen::Palette)
+    );
+    assert!(rt.find("project-picker").is_some());
+    assert!(rt.find("launch-general").is_some());
+    assert!(
+        rt.find("launch-provider-opencode").is_none(),
+        "the project switcher is not the provider-specific launcher"
+    );
+    let project = launch_key("/projects/caelum");
+    assert!(rt.find(&project).is_some());
 }
 
 #[test]

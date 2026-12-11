@@ -23,6 +23,7 @@ pub struct State {
     pub query: TextEdit,
     pub active: usize,
     pub(crate) destinations: bool,
+    pub(crate) picker: Option<destinations::picker::Picker>,
 }
 
 impl State {
@@ -33,6 +34,7 @@ impl State {
             query,
             active: 0,
             destinations: false,
+            picker: None,
         }
     }
 }
