@@ -588,7 +588,7 @@ fn new_session_default(s: &mut Workspace) {
         || l.app.default_provider_for(None),
         |project| l.app.project_default_provider(project),
     );
-    l.start_draft(project.map(str::to_owned), provider);
+    l.start_draft(project.map(str::to_owned), provider, None);
 }
 
 fn toggle_search(s: &mut Workspace, tx: &mut Tx) {

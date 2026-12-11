@@ -31,6 +31,22 @@ fn new_thread_keeps_only_the_displayed_draft_and_claims_only_unused_slots() {
 }
 
 #[test]
+fn new_thread_keeps_a_split_displayed_draft_without_selecting_it() {
+    let mut app = Workspace::default();
+    let scope = scope(Provider::Codex, "/project");
+    let primary = app.new_session(scope.clone());
+    let secondary = app.new_session(scope.clone());
+    app.sessions[primary].draft = "Hidden primary work".into();
+    app.sessions[secondary].draft = "Focused secondary work".into();
+    app.select(primary);
+
+    assert_eq!(app.new_thread(scope.clone(), Some(secondary)), secondary);
+    assert_eq!(app.selected, Some(primary));
+    assert_eq!(app.sessions[primary].draft, "Hidden primary work");
+    assert_eq!(app.sessions[secondary].draft, "Focused secondary work");
+}
+
+#[test]
 fn refresh_open_sessions_refreshes_every_open_active_session_only() {
     let mut app = Workspace::default();
     app.projects.extend([

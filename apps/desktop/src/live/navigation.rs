@@ -21,31 +21,17 @@ impl Live {
         });
     }
 
-    fn reusable_general(&self, provider: Provider) -> Option<usize> {
-        self.app.sessions.iter().rposition(|session| {
-            session.unbound
-                && session.scope.provider == provider
-                && !session.archived()
-                && !session.forgotten()
-                && !session.working()
-                && session.remote_id.is_none()
-                && session.conversation.entries.is_empty()
-                && session.draft.trim().is_empty()
-                && session.attachments.is_empty()
-                && session.queue.is_empty()
-                && session.inbox.items.is_empty()
-                && session.title == "New session"
-        })
-    }
-
     pub fn new_session(&mut self) {
+        let target = crate::split::composer_target(self);
+        let displayed = (self.panels.screen == Screen::Conversation)
+            .then_some(target)
+            .flatten();
         let (project, provider) = if self.panels.screen == Screen::Home {
             (
                 self.app.home.draft.project.clone(),
                 self.app.home_provider(),
             )
-        } else if let Some(session) =
-            crate::split::composer_target(self).and_then(|i| self.app.sessions.get(i))
+        } else if let Some(session) = target.and_then(|i| self.app.sessions.get(i))
             && !session.archived()
             && !session.forgotten()
         {
@@ -60,10 +46,15 @@ impl Live {
             });
             (project.map(str::to_owned), provider)
         };
-        self.start_draft(project, provider);
+        self.start_draft(project, provider, displayed);
     }
 
-    pub(super) fn start_draft(&mut self, project: Option<String>, provider: Provider) {
+    pub(super) fn start_draft(
+        &mut self,
+        project: Option<String>,
+        provider: Provider,
+        displayed: Option<usize>,
+    ) {
         self.schedule();
         if let Some(project) = project.as_deref()
             && !crate::remote::native::supports(project, provider)
@@ -76,29 +67,19 @@ impl Live {
         self.reveal_new_session();
         let index = match project {
             Some(ref project) if let Some(id) = caelum_core::remote::native::lane(project) => {
-                if !crate::remote::native::open_for(
+                let Some(index) = crate::remote::native::open_for_thread(
                     self,
                     id,
                     caelum_core::remote::native::SessionIntent::New,
                     Some(provider),
-                ) {
-                    return;
-                }
-                let Some(index) = self.app.selected else {
+                    displayed,
+                ) else {
                     return;
                 };
                 index
             }
-            Some(project) => self
-                .app
-                .new_thread(Scope { project, provider }, self.app.selected),
-            None => {
-                let index = self
-                    .reusable_general(provider)
-                    .unwrap_or_else(|| self.app.new_general_session(provider));
-                self.app.select(index);
-                index
-            }
+            Some(project) => self.app.new_thread(Scope { project, provider }, displayed),
+            None => self.app.new_general_thread(provider, displayed),
         };
         self.sync_editors();
         if from_secondary && self.split.visible_secondary() != Some(&SecondaryPane::Session(index))
