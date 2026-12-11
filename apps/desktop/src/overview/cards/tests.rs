@@ -20,6 +20,12 @@ fn populated_machine_and_usage_rows_fit_inside_their_cards() {
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
+        let (x, y) = rt.find("overview-summary-toggle").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
         let elements = rt.elements();
         let pane = rt.presented("main-pane").unwrap().0;
         for key in ["overview-card-machines", "overview-card-usage"] {

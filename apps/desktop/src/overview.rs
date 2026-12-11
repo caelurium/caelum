@@ -135,6 +135,7 @@ pub struct State {
     pub tab: Tab,
     pub search: TextEdit,
     pub archived: bool,
+    summary_open: bool,
     pub(super) bucket_filter: Option<SessionBucket>,
     pub cursor: Option<FeedSession>,
     pub collapsed: [bool; 3],
@@ -154,6 +155,7 @@ impl Default for State {
             tab: Tab::Sessions,
             search: TextEdit::new(""),
             archived: false,
+            summary_open: false,
             bucket_filter: None,
             cursor: None,
             collapsed: [false; 3],
@@ -357,6 +359,9 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
     let mut changed = false;
     if !l.fixture && !l.app.window_background {
         changed |= l.overview.tick(l.feed.displayed_at(), tx);
+        if !l.overview.summary_open {
+            return changed;
+        }
         let now = Instant::now();
         let should_poll_host = l
             .overview

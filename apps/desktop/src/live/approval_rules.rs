@@ -221,14 +221,17 @@ fn visible_inline(l: &Live, index: usize, page: bool) -> bool {
         )
 }
 
-fn overview_rows(l: &Live) -> Option<std::collections::HashSet<usize>> {
-    let shown = l.panels.screen == Screen::Overview
+fn shows_overview(l: &Live) -> bool {
+    l.panels.screen == Screen::Overview
         || (l.split.is_visible(l.window_width.get())
             && matches!(
                 l.split.visible_secondary(),
                 Some(crate::split::SecondaryPane::Overview)
-            ));
-    (shown && l.overview.tab == crate::overview::Tab::Sessions)
+            ))
+}
+
+fn overview_rows(l: &Live) -> Option<std::collections::HashSet<usize>> {
+    (shows_overview(l) && l.overview.tab == crate::overview::Tab::Sessions)
         .then(|| crate::overview::visible_session_indices(l))
 }
 
@@ -421,11 +424,17 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     let deny = prompt.clone();
     let allow_owner = owner.clone();
     let deny_owner = owner.clone();
+    // Overview's tabs and filter must remain reachable when they hide an inline request.
+    let (top, bottom) = if !page_obscured(l) && shows_overview(l) {
+        (None, Some(16.0))
+    } else {
+        (Some(52.0), None)
+    };
     let card = col()
         .key("floating-approval-overlay")
         .role("alertdialog")
         .label("Approval needed")
-        .pin(None, Some(52.0), Some(16.0), None)
+        .pin(None, top, Some(16.0), bottom)
         .w((l.window_width.get() - 32.0).clamp(0.0, 324.0))
         .padding(14.0)
         .gap(10.0)

@@ -30,11 +30,8 @@ fn tile_shows(rt: &Runtime<Workspace>, key: &str, content: &str) -> bool {
 fn overview_allowance_uses_the_clicked_provider_scope_and_returns_to_its_filter() {
     use caelum_core::application::{Provider, Task};
     let mut rt = design_runtime("conversation-overview", (800., 620.));
-    // This test targets allowance routing; clear the seeded approval so the
-    // floating card does not cover the allowance card it needs to click.
-    rt.update(|s, _| live_mut(s).app.approvals.clear());
-    advance(&mut rt, 0.2);
     fill(&mut rt, "overview-search", "unchanged");
+    click(&mut rt, "overview-summary-toggle");
     click(&mut rt, "overview-allowance-antigravity-Gemini-5h");
     let l = live_mut(&mut rt.state);
     assert_eq!(l.panels.overlay(), Some(Screen::Usage));
@@ -143,9 +140,9 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("conversation-overview", size);
         assert_eq!(live(&rt.state).panels.screen, Screen::Overview);
-        assert!(rt.find("overview-card-activity").is_some());
-        assert!(rt.find("overview-card-machines").is_some());
-        assert!(rt.find("overview-card-usage").is_some());
+        assert!(rt.find("overview-cards").is_none());
+        let first_request = element(&rt, "overview-session-1");
+        assert!(first_request.visible[3] >= first_request.rect[3] - 1.0);
         assert!(rt.find("overview-group-Waiting").is_some());
         assert!(rt.find("overview-group-Running").is_some());
         assert!(rt.find("overview-group-Settled").is_some());
