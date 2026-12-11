@@ -62,7 +62,7 @@ fn runner_dispatch_rejects_codex_commands_on_opencode_runner() {
 }
 
 #[test]
-fn boat_and_personal_connections_do_not_cross_route() {
+fn connections_reject_the_wrong_transport_and_invalid_ssh_settings() {
     let machine = SshMachine {
         name: "Fixture".into(),
         destination: "fixture".into(),
@@ -78,7 +78,7 @@ fn boat_and_personal_connections_do_not_cross_route() {
         checkout_root: "/vm/project".into(),
     };
     assert!(
-        Client::start_ssh(boat, false, std::path::PathBuf::new(), machine, || {})
+        Client::start_ssh(boat, false, PathBuf::new(), machine.clone(), || {})
             .err()
             .unwrap()
             .contains("Use Boat")
@@ -93,10 +93,19 @@ fn boat_and_personal_connections_do_not_cross_route() {
         repository: "remote-only".into(),
         checkout_root: "/home/me/remote-only".into(),
     };
-    assert!(Client::start(ssh, false, std::path::PathBuf::new(), || {})
+    assert!(Client::start(ssh.clone(), false, PathBuf::new(), || {})
         .err()
         .unwrap()
         .contains("personal SSH"));
+    let invalid = SshMachine {
+        port: Some(0),
+        ..machine
+    };
+    let validation = invalid.validate().unwrap_err();
+    assert_eq!(
+        Client::start_ssh(ssh, false, PathBuf::new(), invalid, || {}).err(),
+        Some(validation),
+    );
 }
 
 #[test]

@@ -5,11 +5,7 @@ use crate::application::{Command, Event, Reply, Task, TaskReply};
 /// machine and physical root. A VM path alone cannot distinguish two machines
 /// (or a local checkout with the same path).
 pub fn project_key(checkout: &str) -> String {
-    let scheme = if checkout
-        .split('/')
-        .next()
-        .is_some_and(|checkout| checkout.starts_with("ssh-"))
-    {
+    let scheme = if checkout.starts_with("ssh-") {
         "ssh"
     } else {
         "boat"

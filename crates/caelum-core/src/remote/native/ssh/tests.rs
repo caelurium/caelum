@@ -86,55 +86,11 @@ fn an_incomplete_pin_or_unusable_forwarded_endpoint_never_falls_back() {
 }
 
 #[test]
-fn personal_destinations_use_the_saved_machine_validation() {
-    let machine = |destination: &str| SshMachine {
-        name: "Host".into(),
-        destination: destination.into(),
-        port: None,
-    };
-    for good in [
-        "workstation",
-        "team@dev-box",
-        "laptop.tailnet.ts.net",
-        "user@100.64.0.7",
-        "user@[fd7a:115c:a1e0::1]",
-        "[fe80::1]",
-    ] {
-        machine(good)
-            .validate()
-            .unwrap_or_else(|e| panic!("{good}: {e}"));
-    }
-    for bad in [
-        "",
-        "-oProxyCommand=sh",
-        "host name",
-        "host\nname",
-        "host;reboot",
-        "host`whoami`",
-        "*",
-    ] {
-        assert!(machine(bad).validate().is_err(), "{bad}");
-    }
-    // The saved validator accepts a valid user@hostname longer than 255 bytes;
-    // transport must use the same validator instead of rejecting it later.
-    let host = [
-        "a".repeat(63),
-        "b".repeat(63),
-        "c".repeat(63),
-        "d".repeat(61),
-    ]
-    .join(".");
-    let longest = format!("user@{host}");
-    assert!(longest.len() > 255 && longest.len() <= 320);
-    machine(&longest).validate().unwrap();
-}
-
-#[test]
 fn personal_first_use_and_changed_keys_never_autoaccept() {
     let first = personal_failure(
         "dev-box",
         None,
-        b"No ED25519 host key is known for dev-box and you have requested strict checking.\nHost key verification failed.\n".to_vec(),
+        "No ED25519 host key is known for dev-box and you have requested strict checking.\nHost key verification failed.\n",
     );
     assert!(first.contains("ssh -- dev-box"));
     assert!(first.contains("will not accept an unknown host key"));
@@ -142,17 +98,12 @@ fn personal_first_use_and_changed_keys_never_autoaccept() {
     let changed = personal_failure(
         "dev-box",
         Some(2222),
-        b"WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key for dev-box has changed.\n"
-            .to_vec(),
+        "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key for dev-box has changed.\n",
     );
     assert!(changed.contains("ssh -p 2222 -- dev-box"));
     assert!(changed.contains("will not accept a changed key"));
 
-    let denied = personal_failure(
-        "team@dev-box",
-        None,
-        b"Permission denied (publickey).\n".to_vec(),
-    );
+    let denied = personal_failure("team@dev-box", None, "Permission denied (publickey).\n");
     assert!(denied.contains("user, key and agent"));
 }
 

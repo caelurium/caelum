@@ -25,13 +25,13 @@ impl Access {
             let endpoint = service::Service::new(self, &files, &path)?
                 .endpoint()
                 .await
-                .map_err(|e| match &self.personal {
+                .map_err(|e| match self.personal_destination() {
                     Some(name) => format!(
                         "{e} Repair or restart the compatible OpenCode service on {name}, then reconnect."
                     ),
                     None => e,
                 })?;
-            endpoint.ok_or_else(|| match &self.personal {
+            endpoint.ok_or_else(|| match self.personal_destination() {
                 Some(name) => format!(
                     "OpenCode is not running on {name}. Start OpenCode there and keep its loopback service running, then reconnect."
                 ),

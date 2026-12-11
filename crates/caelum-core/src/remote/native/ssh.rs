@@ -26,9 +26,8 @@ pub(super) struct Tunnel {
     // Child::wait closes its stdin; keep the master session's lifetime distinct
     // from its exit observer.
     _keepalive: tokio::process::ChildStdin,
-    _stderr: tokio::task::JoinHandle<Vec<u8>>,
     pub access: std::sync::Arc<Access>,
-    _pin: tempfile::TempDir,
+    _control_dir: tempfile::TempDir,
 }
 
 impl Drop for Tunnel {
@@ -223,8 +222,8 @@ pub(super) async fn personal(
     machine: &SshMachine,
     parent_store: &Path,
 ) -> Result<Tunnel, String> {
-    checked_machine(machine)?;
-    let root = target.root()?;
+    // Client::start_ssh validated this immutable target and destination.
+    let root = &target.checkout_root;
     let owner = target.clone();
     let parent = parent_store.to_owned();
     let metadata = tokio::task::spawn_blocking(move || {
@@ -235,56 +234,88 @@ pub(super) async fn personal(
     })
     .await
     .map_err(|e| e.to_string())??;
-    let mut tunnel = connect_personal(machine, &root).await?;
+    let mut tunnel = start_master(Login::Personal(machine), root).await?;
+    verify_personal(&tunnel.access, &machine.destination, root).await?;
     std::sync::Arc::get_mut(&mut tunnel.access)
         .expect("new personal SSH attempt")
         .metadata = Some(std::sync::Arc::new(metadata));
     Ok(tunnel)
 }
 
-fn checked_machine(machine: &SshMachine) -> Result<(), String> {
-    machine.validate()
+enum Login<'a> {
+    Boat { key: PathBuf, endpoint: Endpoint },
+    Personal(&'a SshMachine),
 }
 
-async fn connect_personal(machine: &SshMachine, root: &str) -> Result<Tunnel, String> {
-    let control = tempfile::Builder::new()
-        .prefix("caelum-ssh-")
+async fn start_master(login: Login<'_>, root: &str) -> Result<Tunnel, String> {
+    let control_dir = tempfile::Builder::new()
+        .prefix("caelum-")
         .tempdir_in("/tmp")
         .map_err(|e| e.to_string())?;
-    let socket = control.path().join("control");
+    let socket = control_dir.path().join("control");
     let mut command = Command::new("ssh");
-    // The loopback smoke test runs inside a real account, so it supplies an
-    // isolated config. Shipped builds always read the user's own OpenSSH config.
-    #[cfg(test)]
-    if let Some(config) = std::env::var_os("CAELUM_NATIVE_SSH_CONFIG") {
-        command.arg("-F").arg(config);
-    }
-    command.args([
-        "-T",
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "StrictHostKeyChecking=yes",
-        "-o",
-        "ForwardAgent=no",
-        "-o",
-        "ExitOnForwardFailure=yes",
-        "-o",
-        "ConnectTimeout=10",
-        "-o",
-        "ServerAliveInterval=10",
-        "-o",
-        "ServerAliveCountMax=2",
-        "-M",
-        "-S",
-    ]);
-    command.arg(&socket);
-    if let Some(port) = machine.port {
-        command.arg("-p").arg(port.to_string());
-    }
+    let destination = match &login {
+        Login::Boat { key, endpoint } => {
+            let known = control_dir.path().join("known_hosts");
+            fs::write(&known, &endpoint.pin).map_err(|e| e.to_string())?;
+            command
+                .args([
+                    "-F",
+                    "/dev/null",
+                    "-o",
+                    "HostKeyAlias=caelum-boat",
+                    "-o",
+                    "GlobalKnownHostsFile=/dev/null",
+                    "-o",
+                    "IdentitiesOnly=yes",
+                    "-o",
+                    "IdentityAgent=none",
+                ])
+                .arg("-o")
+                .arg(format!("UserKnownHostsFile=\"{}\"", known.display()))
+                .arg("-i")
+                .arg(key)
+                .arg("-p")
+                .arg(endpoint.port.to_string())
+                .arg("-l")
+                .arg(&endpoint.user);
+            &endpoint.host
+        }
+        Login::Personal(machine) => {
+            // The smoke fixture supplies an isolated user configuration.
+            #[cfg(test)]
+            if let Some(config) = std::env::var_os("CAELUM_NATIVE_SSH_CONFIG") {
+                command.arg("-F").arg(config);
+            }
+            if let Some(port) = machine.port {
+                command.arg("-p").arg(port.to_string());
+            }
+            &machine.destination
+        }
+    };
     let mut child = command
+        .args([
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            "ForwardAgent=no",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "ServerAliveInterval=10",
+            "-o",
+            "ServerAliveCountMax=2",
+            "-M",
+            "-S",
+        ])
+        .arg(&socket)
         .arg("--")
-        .arg(&machine.destination)
+        .arg(destination)
         .arg("cat")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -293,7 +324,8 @@ async fn connect_personal(machine: &SshMachine, root: &str) -> Result<Tunnel, St
         .spawn()
         .map_err(|e| format!("Start OpenSSH: {e}"))?;
     #[cfg(test)]
-    if let (Some(path), Some(pid)) = (
+    if let (Login::Personal(_), Some(path), Some(pid)) = (
+        &login,
         std::env::var_os("CAELUM_NATIVE_SSH_MASTER_PID_FILE"),
         child.id(),
     ) {
@@ -305,26 +337,26 @@ async fn connect_personal(machine: &SshMachine, root: &str) -> Result<Tunnel, St
     if exec::handshake(&mut child).await.is_err() {
         let _ = child.kill().await;
         let (_, stderr_bytes) = tokio::join!(child.wait(), stderr_task);
-        return Err(personal_failure(
-            &machine.destination,
-            machine.port,
-            stderr_bytes.unwrap_or_default(),
-        ));
+        let detail = diagnostic_text(&stderr_bytes.unwrap_or_default());
+        let message = match login {
+            Login::Boat { .. } => "Could not establish the verified SSH master.".into(),
+            Login::Personal(machine) => {
+                personal_failure(&machine.destination, machine.port, &detail)
+            }
+        };
+        return Err(if detail.is_empty() {
+            message
+        } else {
+            format!("{message} {detail}")
+        });
     }
-    let tunnel = Tunnel {
+    // Dropping the JoinHandle leaves the stderr drain running until the child exits.
+    Ok(Tunnel {
         _keepalive: child.stdin.take().expect("piped stdin"),
-        _stderr: stderr_task,
         child,
-        access: std::sync::Arc::new(Access::personal(
-            socket,
-            machine.destination.clone(),
-            root.to_owned(),
-            machine.destination.clone(),
-        )),
-        _pin: control,
-    };
-    verify_personal(&tunnel.access, &machine.destination, root).await?;
-    Ok(tunnel)
+        access: std::sync::Arc::new(Access::new(socket, destination.clone(), root.to_owned())),
+        _control_dir: control_dir,
+    })
 }
 
 async fn verify_personal(access: &Access, destination: &str, root: &str) -> Result<(), String> {
@@ -353,14 +385,13 @@ async fn verify_personal(access: &Access, destination: &str, root: &str) -> Resu
     Ok(())
 }
 
-fn personal_failure(destination: &str, port: Option<u16>, bytes: Vec<u8>) -> String {
-    let detail = diagnostic_text(&bytes);
+fn personal_failure(destination: &str, port: Option<u16>, detail: &str) -> String {
     let lower = detail.to_ascii_lowercase();
     let command = match port {
         Some(port) => format!("ssh -p {port} -- {destination}"),
         None => format!("ssh -- {destination}"),
     };
-    let message = if lower.contains("remote host identification has changed")
+    if lower.contains("remote host identification has changed")
         || (lower.contains("host key") && lower.contains("changed"))
     {
         format!(
@@ -383,11 +414,6 @@ fn personal_failure(destination: &str, port: Option<u16>, bytes: Vec<u8>) -> Str
         format!(
             "Could not open the verified SSH master to {destination}. Check the host, port and OpenSSH config with `{command}`."
         )
-    };
-    if detail.is_empty() {
-        message
-    } else {
-        format!("{message} {detail}")
     }
 }
 
@@ -429,78 +455,7 @@ async fn connect(
     repository: &str,
     root: &str,
 ) -> Result<Tunnel, String> {
-    let pin = tempfile::Builder::new()
-        .prefix("caelum-")
-        .tempdir_in("/tmp")
-        .map_err(|e| e.to_string())?;
-    let known = pin.path().join("known_hosts");
-    fs::write(&known, endpoint.pin).map_err(|e| e.to_string())?;
-    let socket = pin.path().join("control");
-    let mut child = Command::new("ssh")
-        .args([
-            "-F",
-            "/dev/null",
-            "-T",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "HostKeyAlias=caelum-boat",
-            "-o",
-            "GlobalKnownHostsFile=/dev/null",
-            "-o",
-            "IdentitiesOnly=yes",
-            "-o",
-            "IdentityAgent=none",
-            "-o",
-            "ForwardAgent=no",
-            "-o",
-            "ExitOnForwardFailure=yes",
-            "-o",
-            "ConnectTimeout=10",
-            "-o",
-            "ServerAliveInterval=10",
-            "-o",
-            "ServerAliveCountMax=2",
-        ])
-        .args(["-M", "-S"])
-        .arg(&socket)
-        .arg("-o")
-        .arg(format!("UserKnownHostsFile=\"{}\"", known.display()))
-        .arg("-i")
-        .arg(key)
-        .arg("-p")
-        .arg(endpoint.port.to_string())
-        .arg("-l")
-        .arg(endpoint.user)
-        .arg("--")
-        .arg(&endpoint.host)
-        .arg("cat")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| format!("Start OpenSSH: {e}"))?;
-    let stderr = child.stderr.take().expect("piped stderr");
-    let stderr_task =
-        tokio::spawn(async move { read_diagnostic(stderr).await.unwrap_or_default() });
-    if exec::handshake(&mut child).await.is_err() {
-        let _ = child.kill().await;
-        let (_, stderr_bytes) = tokio::join!(child.wait(), stderr_task);
-        return Err(with_diagnostic(
-            "Could not establish the verified SSH master.".into(),
-            stderr_bytes.unwrap_or_default(),
-        ));
-    }
-    let tunnel = Tunnel {
-        _keepalive: child.stdin.take().expect("piped stdin"),
-        _stderr: stderr_task,
-        child,
-        access: std::sync::Arc::new(Access::new(socket, endpoint.host, root.to_owned())),
-        _pin: pin,
-    };
+    let tunnel = start_master(Login::Boat { key, endpoint }, root).await?;
     let toplevel = ["-C", root, "rev-parse", "--show-toplevel"];
     let upstream = ["-C", root, "remote", "get-url", "origin"];
     let (top, origin) = tokio::try_join!(
@@ -535,20 +490,11 @@ async fn read_diagnostic(
 fn diagnostic_text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)
         .chars()
-        .filter(|c| !c.is_control() || *c == ' ')
+        .filter(|c| !c.is_control())
         .take(512)
         .collect::<String>()
         .trim()
         .to_owned()
-}
-
-fn with_diagnostic(message: String, bytes: Vec<u8>) -> String {
-    let detail = diagnostic_text(&bytes);
-    if detail.is_empty() {
-        message
-    } else {
-        format!("{message} {detail}")
-    }
 }
 
 #[cfg(test)]

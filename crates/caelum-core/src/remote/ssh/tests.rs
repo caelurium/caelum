@@ -26,12 +26,24 @@ fn plain_aliases_users_and_ip_addresses_are_valid() {
         "ubuntu@[2001:db8::1]",
         "user@::1",
         "build_host-1",
+        "laptop.tailnet.ts.net",
+        "user@100.64.0.7",
+        "user@[fd7a:115c:a1e0::1]",
+        "[fe80::1]",
     ] {
         machine(destination).validate().unwrap();
     }
+    // The host can be 253 bytes before adding the login name.
+    let host = [
+        "a".repeat(63),
+        "b".repeat(63),
+        "c".repeat(63),
+        "d".repeat(61),
+    ]
+    .join(".");
     SshMachine {
         port: None,
-        ..machine("devbox")
+        ..machine(&format!("user@{host}"))
     }
     .validate()
     .unwrap();
@@ -61,6 +73,7 @@ fn options_shell_syntax_and_malformed_addresses_are_rejected() {
         "devbox\\x",
         "devbox#comment",
         "devbox?",
+        "*",
         "host:bad",
         "fe80::1%en0",
     ] {

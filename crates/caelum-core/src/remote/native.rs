@@ -46,35 +46,21 @@ pub struct NativeTarget {
 
 impl NativeTarget {
     pub fn root(&self) -> Result<String, String> {
-        match self.machine.host {
-            Host::Boat => {
-                if self.machine.account.trim().is_empty()
-                    || self.machine.id.is_empty()
-                    || self.machine.id.len() > 256
-                    || !self
-                        .machine
-                        .id
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-                {
-                    return Err("A native workspace needs an identified Boat machine.".into());
-                }
-                repo_name(&self.repository)?;
+        let machine = &self.machine;
+        let valid_id = (1..=256).contains(&machine.id.len())
+            && machine
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b));
+        if !valid_id || (machine.host == Host::Boat && machine.account.trim().is_empty()) {
+            return Err(match machine.host {
+                Host::Boat => "A native workspace needs an identified Boat machine.",
+                Host::Ssh => "A native workspace needs an identified SSH machine.",
             }
-            // A personal checkout is identified by its machine UUID and exact
-            // physical directory, which need not look like a GitHub slug.
-            Host::Ssh => {
-                if self.machine.id.is_empty()
-                    || self.machine.id.len() > 256
-                    || !self
-                        .machine
-                        .id
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-                {
-                    return Err("A native workspace needs an identified SSH machine.".into());
-                }
-            }
+            .into());
+        }
+        if machine.host == Host::Boat {
+            repo_name(&self.repository)?;
         }
         if !valid_root(&self.checkout_root) {
             return Err("Refresh the VM checkout to verify its directory.".into());

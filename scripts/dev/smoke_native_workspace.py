@@ -198,35 +198,25 @@ def configure_personal(home, port, host):
     changed.write_text(
         f"[127.0.0.1]:{port} {other.export_public_key().decode().strip()}\n")
     os.chmod(changed, 0o600)
-    settings = f'''  IdentityFile "{home}/client"
+    config = directory / "config"
+    # The client must still reject unknown keys when the user's config would accept them.
+    config.write_text(
+        f'''Host caelum-fixture caelum-untrusted caelum-changed
+  HostName 127.0.0.1
+  Port {port}
+Host caelum-fixture 127.0.0.1
+  UserKnownHostsFile "{trusted}"
+Host caelum-untrusted
+  UserKnownHostsFile "{untrusted}"
+Host caelum-changed
+  UserKnownHostsFile "{changed}"
+Host *
+  User user
+  IdentityFile "{home}/client"
   IdentitiesOnly yes
   GlobalKnownHostsFile /dev/null
-  StrictHostKeyChecking yes
-'''
-    config = directory / "config"
-    config.write_text(
-        f'''Host caelum-fixture
-  HostName 127.0.0.1
-  Port {port}
-  User user
-  UserKnownHostsFile "{trusted}"
-{settings}
-Host 127.0.0.1
-  User user
-  UserKnownHostsFile "{trusted}"
-{settings}
-Host caelum-untrusted
-  HostName 127.0.0.1
-  Port {port}
-  User user
-  UserKnownHostsFile "{untrusted}"
-{settings}
-Host caelum-changed
-  HostName 127.0.0.1
-  Port {port}
-  User user
-  UserKnownHostsFile "{changed}"
-{settings}''')
+  StrictHostKeyChecking accept-new
+''')
     os.chmod(config, 0o600)
 
 
