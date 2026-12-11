@@ -765,17 +765,11 @@ pub(super) fn input_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         .settings_search_cursor
         .min(entries.len().saturating_sub(1));
     match ev.key {
-        Key::Down => {
-            let next = (current + 1) % entries.len();
-            live_mut(s).panels.settings_search_cursor = next;
-            reveal_result(tx, next);
-            true
-        }
-        Key::Up => {
-            let next = if current == 0 {
-                entries.len() - 1
+        Key::Down | Key::Up => {
+            let next = if ev.key == Key::Down {
+                (current + 1) % entries.len()
             } else {
-                current - 1
+                current.checked_sub(1).unwrap_or(entries.len() - 1)
             };
             live_mut(s).panels.settings_search_cursor = next;
             reveal_result(tx, next);
@@ -791,15 +785,11 @@ pub(super) fn input_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if !is_open(s) {
+    if !is_open(s) || !ev.is_command('f') {
         return false;
     }
-    if ev.is_command('f') {
-        let l = live_mut(s);
-        l.panels.settings_search.focused = true;
-        tx.focus_when_shown("settings-search", true);
-        tx.select_all_text("settings-search");
-        return true;
-    }
-    false
+    live_mut(s).panels.settings_search.focused = true;
+    tx.focus_when_shown("settings-search", true);
+    tx.select_all_text("settings-search");
+    true
 }

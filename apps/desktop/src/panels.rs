@@ -25,8 +25,7 @@ mod queue;
 mod review;
 mod task_rail;
 mod terminal;
-pub(crate) use terminal::paste as terminal_paste;
-pub(crate) use terminal::scene as terminal_scene;
+pub(crate) use terminal::{paste as terminal_paste, scene as terminal_scene};
 mod turn_latency;
 mod turn_summary;
 
@@ -725,19 +724,21 @@ pub(crate) fn find_files(s: &mut Workspace, content: bool) {
     panels.search.focused = true;
 }
 
+fn checkout_error(s: &Workspace) -> Option<&str> {
+    let app = &live(s).app;
+    app.services
+        .checkouts
+        .get(app.active_project.as_ref()?)?
+        .error
+        .as_deref()
+}
+
 pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let mut surface = col().w_full().grow(1.0).min_h(0.0).gap(10.0).padding(16.0);
     if let Some(error) = live(s).app.persistence_error() {
         surface = surface.child(label(error, k));
     }
-    if let Some(project) = &live(s).app.active_project
-        && let Some(error) = live(s)
-            .app
-            .services
-            .checkouts
-            .get(project)
-            .and_then(|c| c.error.as_ref())
-    {
+    if let Some(error) = checkout_error(s) {
         surface = surface.child(label(error, k));
     }
     surface.child(review(s, k, layers))
@@ -780,15 +781,7 @@ pub fn inspector(s: &Workspace, k: &Kit) -> El {
             ),
         )
         .child(rune::el().w_full().h(1.0).fill(k.c.border_base));
-    if !remote
-        && let Some(project) = &live(s).app.active_project
-        && let Some(error) = live(s)
-            .app
-            .services
-            .checkouts
-            .get(project)
-            .and_then(|c| c.error.as_ref())
-    {
+    if !remote && let Some(error) = checkout_error(s) {
         content = content.child(ui::caption(error, k).color(k.c.danger.fg).padding(12.0));
     }
     content.child(match (remote, live(s).panels.inspector) {
