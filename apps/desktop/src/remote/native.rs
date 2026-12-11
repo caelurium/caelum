@@ -132,8 +132,12 @@ pub(crate) fn open_for_thread(
     } else {
         (
             id,
-            l.app
-                .open_vm_session_for(id, provider.unwrap_or(Provider::Codex), intent),
+            l.app.open_vm_session_for_thread(
+                id,
+                provider.unwrap_or(Provider::Codex),
+                intent,
+                displayed,
+            ),
         )
     };
     let index = opened?;

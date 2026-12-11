@@ -175,12 +175,14 @@ fn new_session_shortcuts_use_codex_on_the_vm_even_with_opencode_selected_for_loc
         (VmProvider::OpenCode, "Park this draft")
     );
     fill(&mut rt, &format!("live-draft-{first}"), "Second draft");
+    let before = live(&rt.state).app.sessions.len();
     shortcut(&mut rt, false);
     let app = &mut live_mut(&mut rt.state).app;
     let second = app.selected.unwrap();
-    assert_ne!(second, first);
+    assert_eq!(second, first, "the displayed native draft keeps its slot");
+    assert_eq!(app.sessions.len(), before);
     assert_eq!(app.sessions[second].scope, app.sessions[first].scope);
-    assert!(app.sessions[second].remote_id.is_none() && app.sessions[second].draft.is_empty());
+    assert_eq!(app.sessions[second].scope.provider, Provider::Codex);
     assert_eq!(app.sessions[first].draft, "Second draft");
     assert!(
         app.commands()
