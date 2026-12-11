@@ -17,7 +17,7 @@ pub(crate) enum Placement {
     Page,
 }
 
-struct Origin {
+pub(super) struct Origin {
     screen: Screen,
     project: Option<String>,
     selected: Option<usize>,
@@ -37,7 +37,7 @@ fn remote(l: &Live) -> Option<(&str, &str)> {
 }
 
 impl Origin {
-    fn new(l: &Live) -> Self {
+    pub(super) fn new(l: &Live, focus: Option<String>) -> Self {
         Self {
             screen: l.panels.screen,
             project: l.app.active_project.clone(),
@@ -47,7 +47,7 @@ impl Origin {
             remote: remote(l).map(|(id, thread)| (id.into(), thread.into())),
             review: l.panels.review.clone(),
             home: (l.panels.screen == Screen::Home).then(|| l.app.home.generation()),
-            focus: l.focus_key.clone(),
+            focus,
             trigger: None,
         }
     }
@@ -61,6 +61,10 @@ impl Origin {
             && self.review == l.panels.review
             && self.remote.as_ref().map(|(a, b)| (a.as_str(), b.as_str())) == remote(l)
             && self.home.is_none_or(|g| g == l.app.home.generation())
+    }
+
+    pub(super) fn into_focus(self, l: &Live) -> Option<String> {
+        self.matches(l).then_some(self.focus).flatten()
     }
 }
 
@@ -174,7 +178,7 @@ pub(crate) fn route_current(l: &mut Live, placement: Placement) {
     if l.panels.stale_page(l) {
         l.panels.clear_routes();
     }
-    let mut origin = Origin::new(l);
+    let mut origin = Origin::new(l, l.focus_key.clone());
     // Replace a temporary inspector in place; reopening a page preserves its
     // original return destination instead of pushing another copy.
     let replaced = l.panels.route().is_some_and(|r| {

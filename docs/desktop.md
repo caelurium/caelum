@@ -352,12 +352,24 @@ Unpriced turns are marked and excluded from cost totals.
 
 ## Files, changes, Terminal and worktrees
 
-Choose **Terminal** at the right of the workspace, or **Open Terminal** in the
-command palette, to focus a shell in the current checkout. If none is running,
-Terminal opens one and keeps exited tabs for reading. **+** opens another shell.
-Each checkout has six tabs; if all six have exited, close one to open a fresh shell.
-Switching inspector tabs or hiding the inspector leaves shells running.
-VM checkouts use their SSH connection.
+Press **Control + backtick** or choose **… → Open Terminal** to focus a shell in
+the current checkout. **Open Terminal** is also in the command palette. The pane
+opens to the right of the workspace. Drag the vertical divider left or right to
+resize the pane, or double-click it to reset the width. In a narrow window, the
+sidebar opens over the left column; Files and Changes use that column when
+opened. Press the shortcut again to hide the terminal. The shell keeps running
+and retains its scrollback.
+In the shell, **Control+C** interrupts the foreground command and **Esc** goes
+to the running program. On Linux, **Ctrl+Shift+C/V** copies or pastes.
+
+Opening Terminal reuses a running shell or starts a new one. New local tabs on
+macOS and Linux use the shell configured for your account. On macOS it starts
+as a login shell and reads your profile. **+** opens another shell in the same
+checkout, up to six tabs. A dot beside the selected tab name or number means
+its shell has exited. If all six have exited, close one to make room.
+Closing the last tab hides the pane and returns focus to the workspace.
+VM shells use the checkout’s SSH connection. If it disconnects, you can still
+read the transcript; reconnect to open a new shell.
 **Run checkout command** remains the one-shot runner for attaching output.
 
 The toolbar’s **…** workspace menu offers **Find a file…** (**⌘P**) and
@@ -467,6 +479,7 @@ a project through the CLI brings it back. **⌘Q** quits and saves the latest dr
 | ⌘L | Focus composer |
 | ⌘\\ / ⇧⌘B | Toggle sidebar |
 | ⌥⌘I | Toggle inspector |
+| Control + backtick | Show or hide the checkout terminal |
 | ⌘P | Files/search |
 | ⇧⌘F | Content search |
 | ⌘F | Search the open source file |

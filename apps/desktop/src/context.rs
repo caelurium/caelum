@@ -202,12 +202,14 @@ fn show(
 }
 
 pub fn is_open(s: &Workspace) -> bool {
-    s.live.as_ref().is_some_and(|l| {
-        l.context
-            .opened
-            .as_ref()
-            .is_some_and(|m| m.scope == Scope::of(l))
-    })
+    s.live.as_ref().is_some_and(is_open_in)
+}
+
+pub(crate) fn is_open_in(l: &Live) -> bool {
+    l.context
+        .opened
+        .as_ref()
+        .is_some_and(|m| m.scope == Scope::of(l))
 }
 
 pub fn is_open_for(s: &Workspace, origin: &str) -> bool {

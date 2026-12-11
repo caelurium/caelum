@@ -53,6 +53,9 @@ pub(super) fn view(s: &Workspace, k: &Kit, link: &VmLink, position: usize, count
     .disabled(!available)
     .focusable(available);
     let target = link.clone();
-    let card = card.on_press(move |s: &mut Workspace| crate::remote::open_session_row(s, &target));
+    let card = card.on_press(move |s: &mut Workspace| {
+        crate::remote::open_session_row(s, &target);
+        s.finish_sidebar_navigation();
+    });
     ui::selected_row(card, selected, k).mb(4.)
 }

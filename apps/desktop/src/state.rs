@@ -112,6 +112,8 @@ pub struct Workspace {
     pub(crate) clock: f64,
     pub(crate) copy_feedback: crate::copy_feedback::Feedback,
     pub sidebar: PaneState,
+    /// A compact terminal split lets the sidebar peek over the left column.
+    pub(crate) terminal_sidebar: PaneState,
     pub inspector: PaneState,
     pub detail_inspector: PaneState,
     pub diff: DiffState,
@@ -131,6 +133,7 @@ impl Workspace {
         });
         let second = Session::new(sample.secondary_title.clone());
         let diff = DiffState::new(diff::parse(&sample.patch));
+        let sidebar = PaneState::new(238.0).range(200.0, 360.0);
         Self {
             handle: None,
             live: None,
@@ -139,7 +142,8 @@ impl Workspace {
             selected: 0,
             clock: 0.0,
             copy_feedback: Default::default(),
-            sidebar: PaneState::new(238.0).range(200.0, 360.0),
+            sidebar,
+            terminal_sidebar: sidebar.collapsed(),
             inspector: PaneState::new(460.0).range(280.0, 560.0).collapsed(),
             detail_inspector: PaneState::new(460.0).range(280.0, 560.0),
             diff,
@@ -278,15 +282,15 @@ impl Workspace {
 pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     s.clock = now;
     let feedback_expired = s.copy_feedback.expire(now);
-    let inspector_open = s.inspector.is_open();
+    let sidebar_visible = s.sidebar_visible();
     if let Some(live) = &mut s.live {
         live.clock = now;
-        if !s.sidebar.is_open() {
+        if !sidebar_visible {
             live.feed.hidden();
         }
-        crate::remote::native::ensure_terminal(live, inspector_open);
+        crate::remote::native::ensure_terminal(live);
         let mut changed = live.poll(tx);
-        changed |= crate::panels::poll_terminal_open(live, inspector_open, tx);
+        changed |= crate::panels::poll_terminal_open(live, tx);
         if !live.app.remote.removed.is_empty() {
             return crate::remote::finish_removals(s);
         }

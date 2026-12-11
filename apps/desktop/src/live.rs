@@ -202,6 +202,14 @@ impl Live {
         }
     }
 
+    pub(crate) fn terminal_unobscured(&self) -> bool {
+        self.panels.overlay().is_none()
+            && self.delete_confirmation.is_none()
+            && self.attach_menu.is_none()
+            && !self.models.is_open()
+            && !crate::context::is_open_in(self)
+    }
+
     pub fn focus(&mut self) {
         if self.panels.screen == crate::panels::Screen::Remote {
             crate::remote::focus(self);

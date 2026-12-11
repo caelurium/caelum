@@ -398,7 +398,7 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
     }
     entries.push(Entry::new(
         Section::Commands,
-        if s.sidebar.is_open() {
+        if s.sidebar_visible() {
             "Hide sidebar"
         } else {
             "Show sidebar"

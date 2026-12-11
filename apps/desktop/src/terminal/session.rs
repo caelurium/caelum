@@ -4,10 +4,10 @@
 //! ever locks that screen for a frame. Input is queued to a writer thread so a
 //! slow foreground job cannot block the frame loop.
 use std::{
-    ffi::OsString,
+    ffi::OsStr,
     io::{Read, Write},
     num::NonZeroU16,
-    path::PathBuf,
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -20,6 +20,8 @@ use std::{
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use rune::Waker;
 
+use super::shell;
+
 /// Keep the parser's memory bounded even when a command floods the terminal.
 pub(crate) const SCROLLBACK: usize = 1_000;
 pub(crate) const MAX_COLS: u16 = 240;
@@ -27,73 +29,56 @@ pub(crate) const MAX_ROWS: u16 = 80;
 const READ_BYTES: usize = 8 * 1024;
 const READER_WAIT: Duration = Duration::from_millis(250);
 
-/// Everything needed to start a local process in a PTY.
-///
-/// The program, arguments, working directory and environment are explicit, like
-/// [`std::process::Command`]. The local terminal passes [`Spawn::local_shell`].
-/// A remote terminal transport may instead pass an `ssh` program and arguments
-/// **only after** its peer has proved a trusted transport; this type never
-/// guesses a host or silently falls back to a local checkout.
-pub(crate) struct Spawn {
-    pub program: OsString,
-    pub args: Vec<OsString>,
-    /// A local working directory, or `None` for a transport such as SSH whose
-    /// checkout lives on the remote host.
-    pub cwd: Option<PathBuf>,
-    pub env: Vec<(OsString, OsString)>,
-}
+/// A local checkout shell or an explicit, verified SSH command.
+pub(crate) struct Spawn(CommandBuilder);
 
 impl Spawn {
-    pub(crate) fn new(
-        program: impl Into<OsString>,
-        args: impl IntoIterator<Item = impl Into<OsString>>,
-        cwd: impl Into<PathBuf>,
-    ) -> Self {
-        Self {
-            program: program.into(),
-            args: args.into_iter().map(Into::into).collect(),
-            cwd: Some(cwd.into()),
-            env: Vec::new(),
-        }
+    fn new(command: CommandBuilder) -> Self {
+        Self(command)
+            .env("TERM", "xterm-256color")
+            .env("COLORTERM", "truecolor")
     }
 
     /// A transport command with no local working directory. The caller must
     /// supply a verified remote checkout in the argv; nothing is inferred here.
     pub(crate) fn detached(
-        program: impl Into<OsString>,
-        args: impl IntoIterator<Item = impl Into<OsString>>,
+        program: impl AsRef<OsStr>,
+        args: impl IntoIterator<Item = impl AsRef<OsStr>>,
     ) -> Self {
-        Self {
-            program: program.into(),
-            args: args.into_iter().map(Into::into).collect(),
-            cwd: None,
-            env: vec![
-                ("TERM".into(), "xterm-256color".into()),
-                ("COLORTERM".into(), "truecolor".into()),
-            ],
-        }
+        let mut command = CommandBuilder::new(program);
+        command.args(args);
+        Self::new(command)
     }
 
-    /// The user's shell in the selected local checkout. No remote target is
-    /// inferred from the project path.
-    pub(crate) fn local_shell(cwd: impl Into<PathBuf>) -> Self {
-        let program = std::env::var_os("SHELL")
-            .filter(|shell| !shell.is_empty())
-            .unwrap_or_else(|| {
-                if cfg!(windows) {
-                    std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into())
-                } else {
-                    "/bin/sh".into()
-                }
-            });
-        Self::new(program, std::iter::empty::<OsString>(), cwd)
-            .env("TERM", "xterm-256color")
-            .env("COLORTERM", "truecolor")
-            .env("TERM_PROGRAM", "Caelum")
+    pub(crate) fn local_shell(cwd: impl AsRef<Path>) -> Self {
+        let inherited = std::env::var_os("SHELL");
+        let account = shell::account_login_shell();
+        Self::local_shell_with(cwd, inherited.as_deref(), account.as_deref())
     }
 
-    pub(crate) fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
-        self.env.push((key.into(), value.into()));
+    fn local_shell_with(
+        cwd: impl AsRef<Path>,
+        inherited: Option<&OsStr>,
+        account: Option<&OsStr>,
+    ) -> Self {
+        let program = shell::local_shell(inherited, account);
+
+        // macOS GUI apps start with launchd's PATH. Let portable-pty invoke
+        // the account's login shell (-argv0) so it reads its own profile. The
+        // explicit SHELL keeps a launcher's value out of that lookup, and other
+        // Unix systems keep their existing explicit, non-login argv.
+        #[cfg(target_os = "macos")]
+        let mut command = CommandBuilder::new_default_prog();
+        #[cfg(not(target_os = "macos"))]
+        let mut command = CommandBuilder::new(&program);
+        #[cfg(unix)]
+        command.env("SHELL", &program);
+        command.cwd(cwd.as_ref());
+        Self::new(command).env("TERM_PROGRAM", "Caelum")
+    }
+
+    fn env(mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Self {
+        self.0.env(key, value);
         self
     }
 }
@@ -119,40 +104,30 @@ pub(crate) struct PtySession {
 }
 
 impl PtySession {
-    pub(crate) fn spawn(spawn: Spawn, cols: u16, rows: u16, wake: Waker) -> Result<Self, String> {
-        if spawn.program.is_empty() {
+    pub(crate) fn spawn(Spawn(command): Spawn, size: PtySize, wake: Waker) -> Result<Self, String> {
+        let program = command.get_argv().first();
+        if program.is_some_and(|p| p.is_empty()) {
             return Err("The terminal shell is empty.".into());
         }
-        if let Some(cwd) = &spawn.cwd
-            && !cwd.is_dir()
+        if command
+            .get_cwd()
+            .is_some_and(|cwd| !Path::new(cwd).is_dir())
         {
             return Err("The checkout directory is not available.".into());
         }
-        let cols = cols.clamp(2, MAX_COLS);
-        let rows = rows.clamp(2, MAX_ROWS);
-        let size = PtySize {
-            rows,
-            cols,
-            pixel_width: cols.saturating_mul(7),
-            pixel_height: rows.saturating_mul(17),
-        };
+        let cols = size.cols.clamp(2, MAX_COLS);
+        let rows = size.rows.clamp(2, MAX_ROWS);
         let pair = native_pty_system()
-            .openpty(size)
+            .openpty(PtySize { cols, rows, ..size })
             .map_err(|error| format!("Could not open a terminal: {error}"))?;
-        let mut command = CommandBuilder::new(&spawn.program);
-        command.args(&spawn.args);
-        if let Some(cwd) = &spawn.cwd {
-            command.cwd(cwd);
-        }
-        for (key, value) in &spawn.env {
-            command.env(key, value);
-        }
-        let child = pair.slave.spawn_command(command).map_err(|error| {
-            format!(
-                "Could not start {}: {error}",
-                spawn.program.to_string_lossy()
-            )
-        })?;
+        let started = program.map_or_else(
+            || "the login shell".into(),
+            |p| p.to_string_lossy().into_owned(),
+        );
+        let child = pair
+            .slave
+            .spawn_command(command)
+            .map_err(|error| format!("Could not start {started}: {error}"))?;
         drop(pair.slave);
         let process_id = child.process_id();
         let mut reader = pair
@@ -239,8 +214,7 @@ impl PtySession {
         })
     }
 
-    /// A static, parsed screen with no child or threads. Preview scenes use this
-    /// so opening the Terminal tab never starts a process.
+    /// A static, parsed screen for previews, with no child process or threads.
     pub(crate) fn fixture(cols: u16, rows: u16, bytes: &[u8]) -> Self {
         let mut parser = vt100::Parser::new(
             NonZeroU16::new(rows.clamp(2, MAX_ROWS)).unwrap_or(NonZeroU16::MIN),
@@ -329,24 +303,17 @@ impl PtySession {
         self.write(paste_bytes(text, bracketed))
     }
 
-    pub(crate) fn resize(&self, cols: u16, rows: u16) {
-        let cols = cols.clamp(2, MAX_COLS);
-        let rows = rows.clamp(2, MAX_ROWS);
-        if let Ok(parser) = self.parser.lock() {
+    pub(crate) fn resize(&self, size: PtySize) {
+        let cols = size.cols.clamp(2, MAX_COLS);
+        let rows = size.rows.clamp(2, MAX_ROWS);
+        if let Some(master) = &self.master {
+            let _ = master.resize(PtySize { cols, rows, ..size });
+        }
+        if let Ok(mut parser) = self.parser.lock() {
             let (current_rows, current_cols) = parser.screen().size();
             if current_rows.get() == rows && current_cols.get() == cols {
                 return;
             }
-        }
-        if let Some(master) = &self.master {
-            let _ = master.resize(PtySize {
-                rows,
-                cols,
-                pixel_width: cols.saturating_mul(7),
-                pixel_height: rows.saturating_mul(17),
-            });
-        }
-        if let Ok(mut parser) = self.parser.lock() {
             parser.set_size(
                 NonZeroU16::new(rows).unwrap_or(NonZeroU16::MIN),
                 NonZeroU16::new(cols).unwrap_or(NonZeroU16::MIN),
@@ -542,7 +509,6 @@ pub(crate) fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     fn wake() -> Waker {
         Arc::new(|| {})
@@ -571,23 +537,121 @@ mod tests {
             .find_map(|line| line.trim().parse::<u32>().ok())
     }
 
-    #[cfg(unix)]
-    fn shell() -> PtySession {
-        PtySession::spawn(
-            Spawn::new("/bin/sh", std::iter::empty::<&str>(), std::env::temp_dir()),
-            40,
-            12,
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn login_shell_loads_its_profile_path_and_keeps_the_project_cwd() {
+        let root =
+            std::env::temp_dir().join(format!("caelum-terminal-login-{}", std::process::id()));
+        let home = root.join("home");
+        let checkout = root.join(format!("checkout-{}-login", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&checkout).unwrap();
+        std::fs::write(
+            home.join(".profile"),
+            "PATH=\"$HOME/profile-bin:$PATH\"\nexport PATH\n",
+        )
+        .unwrap();
+        let spawn = Spawn::local_shell(&checkout)
+            .env("HOME", &home)
+            .env("SHELL", "/bin/sh");
+        let mut session = PtySession::spawn(
+            spawn,
+            PtySize {
+                cols: 40,
+                rows: 12,
+                ..PtySize::default()
+            },
             wake(),
         )
-        .unwrap()
+        .unwrap();
+        assert!(session.write(
+            b"printf 'CAELUM_PATH_%s\\n' \"$(basename \"${PATH%%:*}\")\"; printf 'CAELUM_CWD_%s\\n' \"$(basename \"$PWD\")\"\r".to_vec()
+        ));
+        wait_for(&session, "CAELUM_PATH_profile-bin");
+        wait_for(&session, checkout.file_name().unwrap().to_str().unwrap());
+        session.shutdown();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn inherited_launcher_shell_does_not_replace_the_account_login_shell() {
+        let root =
+            std::env::temp_dir().join(format!("caelum-terminal-account-{}", std::process::id()));
+        let home = root.join("home");
+        let checkout = root.join("checkout");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&checkout).unwrap();
+        // Inject the launcher value instead of mutating this process's
+        // environment, which parallel tests share.
+        let spawn = Spawn::local_shell_with(
+            &checkout,
+            Some(OsStr::new("/bin/bash")),
+            Some(OsStr::new("/bin/sh")),
+        )
+        .env("HOME", &home);
+        assert!(
+            spawn.0.is_default_prog(),
+            "macOS must keep the login-shell argv0"
+        );
+        assert_eq!(spawn.0.get_env("SHELL"), Some(OsStr::new("/bin/sh")));
+        let mut session = PtySession::spawn(
+            spawn,
+            PtySize {
+                cols: 40,
+                rows: 12,
+                ..PtySize::default()
+            },
+            wake(),
+        )
+        .unwrap();
+        assert!(
+            session.write(
+                b"printf 'CAELUM_LOGIN_%s\\n' \"$0\"; printf 'CAELUM_SHELL_%s\\n' \"$SHELL\"\r"
+                    .to_vec()
+            )
+        );
+        wait_for(&session, "CAELUM_LOGIN_-sh");
+        wait_for(&session, "CAELUM_SHELL_/bin/sh");
+        let contents = session.parser().screen().contents();
+        assert!(!contents.contains("CAELUM_LOGIN_-bash"), "{contents:?}");
+        session.shutdown();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn linux_uses_the_account_shell_without_a_login_argv() {
+        let spawn = Spawn::local_shell_with(
+            std::env::temp_dir(),
+            Some(OsStr::new("/bin/bash")),
+            Some(OsStr::new("/bin/sh")),
+        );
+        assert!(!spawn.0.is_default_prog());
+        assert_eq!(spawn.0.get_env("SHELL"), Some(OsStr::new("/bin/sh")));
+        assert_eq!(
+            spawn.0.get_argv().first().map(|arg| arg.as_os_str()),
+            Some(OsStr::new("/bin/sh"))
+        );
     }
 
     #[cfg(unix)]
-    fn shell_at(cwd: &Path) -> PtySession {
+    fn shell() -> PtySession {
+        shell_at(&std::env::temp_dir(), &[])
+    }
+
+    #[cfg(unix)]
+    fn shell_at(cwd: &Path, args: &[&str]) -> PtySession {
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args(args);
+        command.cwd(cwd);
         PtySession::spawn(
-            Spawn::new("/bin/sh", std::iter::empty::<&str>(), cwd),
-            40,
-            12,
+            Spawn(command),
+            PtySize {
+                cols: 40,
+                rows: 12,
+                ..PtySize::default()
+            },
             wake(),
         )
         .unwrap()
@@ -624,7 +688,11 @@ mod tests {
         let session = shell();
         assert!(session.write(b"stty size\r".to_vec()));
         wait_for(&session, "12 40");
-        session.resize(30, 10);
+        session.resize(PtySize {
+            cols: 30,
+            rows: 10,
+            ..PtySize::default()
+        });
         assert!(session.write(b"stty size\r".to_vec()));
         wait_for(&session, "10 30");
     }
@@ -638,8 +706,8 @@ mod tests {
         let second = root.join("checkout-two-c3d4");
         std::fs::create_dir_all(&first).unwrap();
         std::fs::create_dir_all(&second).unwrap();
-        let one = shell_at(&first);
-        let two = shell_at(&second);
+        let one = shell_at(&first, &[]);
+        let two = shell_at(&second, &[]);
         assert!(one.write(b"pwd\r".to_vec()));
         assert!(two.write(b"pwd\r".to_vec()));
         wait_for(&one, first.to_str().unwrap());
@@ -739,17 +807,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn closing_a_tab_stops_the_shell_process_group() {
-        let session = PtySession::spawn(
-            Spawn::new(
-                "/bin/sh",
-                ["-c", "sleep 30 & echo $!; wait"],
-                std::env::temp_dir(),
-            ),
-            40,
-            12,
-            wake(),
-        )
-        .unwrap();
+        let session = shell_at(&std::env::temp_dir(), &["-c", "sleep 30 & echo $!; wait"]);
         let pid = loop {
             if let Some(pid) = sleep_pid(&session) {
                 break pid;

@@ -2,12 +2,14 @@
 mod keys;
 mod screen;
 mod session;
+mod shell;
 
 pub(crate) use keys::encode;
-pub(crate) use screen::{CELL_H, CELL_W, ScreenView};
+pub(crate) use screen::{CELL_H, ScreenView};
 pub(crate) use session::{MAX_COLS, MAX_ROWS, PtySession, Spawn};
 
 use caelum_core::application::Workspace as Application;
+use portable_pty::PtySize;
 use rune::Waker;
 use std::time::{Duration, Instant};
 
@@ -50,14 +52,13 @@ impl Terminals {
         &mut self,
         owner: &str,
         spawn: Spawn,
-        cols: u16,
-        rows: u16,
+        size: PtySize,
         wake: Waker,
     ) -> Result<TerminalId, String> {
         if self.tabs_for(owner).count() >= MAX_TABS {
             return Err("Close a terminal before opening another.".into());
         }
-        let session = PtySession::spawn(spawn, cols, rows, wake)?;
+        let session = PtySession::spawn(spawn, size, wake)?;
         Ok(self.insert(owner.to_owned(), None, session))
     }
 
