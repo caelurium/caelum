@@ -50,6 +50,7 @@ pub struct VmHandoff {
     pub title: String,
     provider: VmProvider,
     draft: String,
+    target: Option<Machine>,
     pub phase: HandoffPhase,
 }
 
@@ -67,6 +68,12 @@ impl VmHandoff {
             }
             Origin::Session { index, .. } => HandoffSource::Composer(index),
         }
+    }
+
+    /// A destination chosen before the confirmation page opened. The generic
+    /// Continue on VM flow leaves this empty so it can list every machine.
+    pub fn target(&self) -> Option<&Machine> {
+        self.target.as_ref()
     }
 }
 
@@ -112,6 +119,15 @@ impl Workspace {
     }
 
     pub fn begin_vm_handoff(&mut self, source: HandoffSource) -> bool {
+        self.begin_vm_handoff_target(source, None)
+    }
+
+    /// Starts a handoff whose confirmation can only use this registered VM.
+    pub fn begin_vm_handoff_to(&mut self, source: HandoffSource, target: Machine) -> bool {
+        self.begin_vm_handoff_target(source, Some(target))
+    }
+
+    fn begin_vm_handoff_target(&mut self, source: HandoffSource, target: Option<Machine>) -> bool {
         if self.handoff_blocker(source).is_some() {
             return false;
         }
@@ -156,6 +172,7 @@ impl Workspace {
             title,
             provider: VmProvider::Codex,
             draft,
+            target,
             phase,
         });
         self.remote.picker = None;
@@ -231,6 +248,43 @@ impl Workspace {
         }
     }
 
+    /// The chosen machine must still be the same registered, ready destination.
+    /// A targeted handoff never falls back to another machine or a new VM.
+    pub fn handoff_target_blocker(&self, machine: &Machine) -> Option<&'static str> {
+        if let Some(blocker) = self.handoff_machine_blocker(machine) {
+            return Some(blocker);
+        }
+        let Some(inventory) = &self.remote.inventory else {
+            return Some("Connect the Boat account that owns this VM.");
+        };
+        if inventory.account != machine.key.account {
+            return Some("This VM belongs to another Boat account.");
+        }
+        let Some(current) = inventory
+            .machines
+            .iter()
+            .find(|item| item.key == machine.key)
+        else {
+            return Some("This VM is no longer available.");
+        };
+        let Some((_, checkout)) = self.registered_checkout(&machine.key) else {
+            return Some("This VM is no longer available.");
+        };
+        if !current.is_ready()
+            || !matches!(&checkout.phase, crate::remote::Phase::Ready { machine, .. } if machine.is_ready())
+        {
+            return Some("Resume this VM before continuing the draft.");
+        }
+        None
+    }
+
+    fn accepts_handoff_target(&self, handoff: &VmHandoff, destination: &VmDestination) -> bool {
+        handoff.target().is_none_or(|target| {
+            matches!(destination, VmDestination::Existing(machine) if machine.key == target.key)
+                && self.handoff_target_blocker(target).is_none()
+        })
+    }
+
     /// Re-read the worktree branch and its published tip immediately before
     /// admission. After admission, a provisioning retry only needs the saved plan.
     pub fn confirm_vm_handoff(&mut self, destination: VmDestination, provider: VmProvider) {
@@ -242,6 +296,7 @@ impl Workspace {
             || !matches!(h.phase, HandoffPhase::Ready(_))
             || source.project != h.project
             || source.published_tip.is_none()
+            || !self.accepts_handoff_target(h, &destination)
         {
             return;
         }
@@ -329,6 +384,7 @@ impl Workspace {
         if !matches!(h.phase, HandoffPhase::Ready(_))
             || source.project != h.project
             || source.account != inventory.account
+            || !self.accepts_handoff_target(h, &destination)
         {
             return None;
         }
@@ -345,8 +401,9 @@ impl Workspace {
                 id
             }
             VmDestination::Existing(m) => {
-                if self.handoff_machine_blocker(&m).is_some()
-                    || !inventory.machines.iter().any(|v| v.key == m.key)
+                if h.target().is_none()
+                    && (self.handoff_machine_blocker(&m).is_some()
+                        || !inventory.machines.iter().any(|v| v.key == m.key))
                 {
                     return None;
                 }

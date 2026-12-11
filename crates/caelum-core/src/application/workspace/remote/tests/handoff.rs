@@ -68,6 +68,93 @@ fn new_vm() -> VmDestination {
     }
 }
 
+fn targeted(app: &mut Workspace) -> (String, Machine) {
+    let index = local(app);
+    let req = reading(app, index);
+    ready(app, req);
+    let target = machine("vm");
+    let id = app.register_machine(target.clone()).unwrap();
+    let checkout = app.remote.saved.checkouts.get_mut(&id).unwrap();
+    checkout.phase = Phase::Ready {
+        machine: target.clone(),
+        branch: "feature/local".into(),
+    };
+    checkout.root = Some("/workspace/checkout".into());
+    app.dismiss_vm_handoff();
+    app.remote.picker = Some(Picker::Ready(source()));
+    assert!(app.begin_vm_handoff_to(HandoffSource::Composer(index), target.clone()));
+    let req = app
+        .commands()
+        .into_iter()
+        .find_map(|(req, command)| matches!(command, Command::HandoffChat(_)).then_some(req))
+        .unwrap();
+    ready(app, req);
+    (id, target)
+}
+
+#[test]
+fn targeted_handoff_rechecks_the_chosen_machine_before_confirm_and_entry() {
+    for unavailable_state in [None, Some("stopped"), Some("provisioning"), Some("failed")] {
+        let mut app = Workspace::default();
+        let (id, target) = targeted(&mut app);
+        let _ = app.commands();
+
+        if let Some(state) = unavailable_state {
+            app.remote.inventory.as_mut().unwrap().machines[0].state = state.into();
+            app.confirm_vm_handoff(VmDestination::Existing(target.clone()), VmProvider::Codex);
+            assert!(
+                matches!(app.vm_handoff().unwrap().phase, HandoffPhase::Ready(_)),
+                "a target in state {state} cannot be confirmed"
+            );
+            assert!(app.commands().is_empty());
+            app.remote.inventory.as_mut().unwrap().machines[0].state = "idle".into();
+        }
+
+        app.confirm_vm_handoff(VmDestination::Existing(target.clone()), VmProvider::Codex);
+        let (req, Command::Remote(Operation::DiscoverHandoff(_))) = app.commands().pop().unwrap()
+        else {
+            panic!("expected targeted branch re-read")
+        };
+        app.apply(Event::Completed(
+            req,
+            Ok(Reply::Remote(Outcome::Source(source()))),
+        ));
+        assert!(matches!(
+            app.vm_handoff().unwrap().phase,
+            HandoffPhase::Verified(..)
+        ));
+        let _ = app.commands();
+        let checkouts = app.remote.saved.checkouts.len();
+
+        if let Some(state) = unavailable_state {
+            app.remote.inventory.as_mut().unwrap().machines[0].state = state.into();
+        } else {
+            app.remote.saved.checkouts.remove(&id);
+        }
+        assert!(
+            !app.enter_confirmed_vm(),
+            "the chosen target must be rechecked after Verify"
+        );
+        assert!(matches!(
+            app.vm_handoff().unwrap().phase,
+            HandoffPhase::Failed(_)
+        ));
+        if unavailable_state.is_some() {
+            assert_eq!(app.remote.saved.checkouts.len(), checkouts);
+            assert!(app.remote.saved.checkouts.contains_key(&id));
+        } else {
+            assert_eq!(app.remote.saved.checkouts.len(), checkouts - 1);
+            assert!(!app.remote.saved.checkouts.contains_key(&id));
+        }
+        assert!(app.commands().iter().all(|(_, command)| !matches!(
+            command,
+            Command::Start(..)
+                | Command::Send(..)
+                | Command::Remote(Operation::Create(..) | Operation::Prepare(..))
+        )));
+    }
+}
+
 #[test]
 fn inline_handoff_checks_the_published_base_then_sends_bounded_context_on_first_send_only() {
     use crate::application::{Options, SessionKey, Summary};

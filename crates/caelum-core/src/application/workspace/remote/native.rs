@@ -75,9 +75,9 @@ impl Workspace {
 
     pub fn can_open_vm_session(&self, id: &str) -> bool {
         self.remote.saved.checkouts.get(id).is_some_and(|c| {
-            matches!(&c.phase, Phase::Ready { machine, .. } if matches!(machine.state.as_str(),"idle"|"ready"|"running"))
+            matches!(&c.phase, Phase::Ready { machine, .. } if machine.is_ready())
                 && c.root.is_some()
-                && !matches!(self.remote.jobs.get(id),Some(Job::Deleting(_)))
+                && !matches!(self.remote.jobs.get(id), Some(Job::Deleting(_)))
         })
     }
 
@@ -167,6 +167,30 @@ impl Workspace {
             return None;
         }
         Some(self.new_session(Scope { project, provider }))
+    }
+
+    /// The last remembered native session for this exact checkout lane and
+    /// provider. A newer session in the list must not replace the thread the
+    /// user was actually using.
+    pub fn remembered_native_session(&self, project: &str, provider: Provider) -> Option<usize> {
+        let usable = |index: usize| {
+            self.sessions.get(index).is_some_and(|session| {
+                session.scope.project == project
+                    && session.scope.provider == provider
+                    && !session.archived()
+                    && !session.forgotten()
+            })
+        };
+        self.remembered_checkouts
+            .get(project)
+            .copied()
+            .filter(|&index| usable(index))
+            .or_else(|| {
+                self.remembered
+                    .get(project)
+                    .copied()
+                    .filter(|&index| usable(index))
+            })
     }
 
     pub(super) fn inline_link(&self, link: &VmLink) -> Option<usize> {

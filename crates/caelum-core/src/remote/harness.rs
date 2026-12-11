@@ -34,7 +34,8 @@ impl VmProvider {
         }
     }
 
-    pub(crate) fn native(self) -> Option<crate::application::Provider> {
+    /// The provider used by this harness's native session lane, if it has one.
+    pub fn native(self) -> Option<crate::application::Provider> {
         use crate::application::Provider;
         match self {
             Self::Codex => Some(Provider::Codex),
