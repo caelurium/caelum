@@ -2,8 +2,7 @@
 use rune::{Color, El, Span, TextStyle, text};
 use rune_kit::Kit;
 
-pub(crate) const CELL_W: f32 = 6.9;
-pub(crate) const CELL_H: f32 = 17.0;
+pub(crate) const CELL_H: f32 = 20.0;
 
 pub(crate) struct ScreenView<'a> {
     pub screen: &'a vt100::Screen,
@@ -101,12 +100,12 @@ fn style(cell: &vt100::Cell, cursor: bool, focused: bool, k: &Kit) -> CellStyle 
     let mut fg = ansi(cell.fgcolor(), k).unwrap_or(k.c.text_base);
     let mut bg = ansi(cell.bgcolor(), k);
     if cell.inverse() {
-        let inverse_bg = bg.unwrap_or(k.c.bg_base);
+        let inverse_bg = bg.unwrap_or(k.c.layer_01);
         bg = Some(fg);
         fg = inverse_bg;
     }
     if cell.dim() {
-        fg = fg.mix(k.c.bg_base, 0.35);
+        fg = fg.mix(k.c.layer_01, 0.35);
     }
     if cursor {
         bg = Some(if focused {
@@ -115,7 +114,7 @@ fn style(cell: &vt100::Cell, cursor: bool, focused: bool, k: &Kit) -> CellStyle 
             k.alpha(k.c.text_base, 0.32)
         });
         if focused {
-            fg = k.c.bg_base;
+            fg = k.c.layer_01;
         }
     }
     CellStyle {

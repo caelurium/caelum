@@ -26,6 +26,7 @@ wgpu = { version = "~30.0.1", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+nix = { version = "0.28", features = ["user"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 futures-util = "0.3"

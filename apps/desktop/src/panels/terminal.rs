@@ -1,25 +1,32 @@
 use std::{collections::HashMap, path::Path, sync::Arc};
 
 use caelum_core::application::Workspace as Application;
-use rune::{El, KeyEvent, TextStyle, Tx, col, row};
-use rune_kit::{Kit, ScrollBar, glyphs};
+use portable_pty::PtySize;
+use rune::{KeyEvent, Tx};
 
-use super::Screen;
 pub(crate) use crate::checkouts::displayed_checkout as terminal_owner;
 use crate::{
     Workspace,
     live::{Live, live, live_mut},
-    quiet_button,
     terminal::{self, MAX_COLS, MAX_ROWS, Spawn, TerminalId},
-    ui,
 };
 
-const SCREEN_PAD: f32 = 8.0;
+mod view;
+pub(crate) use view::pane;
+
+const SCREEN_PAD: f32 = 12.0;
 const MIN_COLS: u16 = 20;
 const MIN_ROWS: u16 = 4;
 
 #[derive(Default)]
 pub(crate) struct State {
+    open: bool,
+    /// A chosen side-pane width in points; zero means the default fit.
+    width: f32,
+    /// New and newly selected tabs use the grid last measured on screen.
+    size: PtySize,
+    /// The control that opened the pane, scoped to its workspace view.
+    prior_focus: Option<super::navigation::Origin>,
     active: HashMap<String, TerminalId>,
     focused: Option<(String, TerminalId)>,
     /// A terminal requested from an explicit open action while its VM lane is
@@ -33,14 +40,16 @@ struct Notice {
     message: String,
 }
 
-fn note(l: &mut Live, owner: &str, message: impl Into<String>) {
-    l.panels.terminal.notice = Some(Notice {
-        owner: owner.to_owned(),
-        message: message.into(),
-    });
-}
-
 impl State {
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
+    #[cfg(test)]
+    pub(crate) fn show_for_test(&mut self) {
+        self.open = true;
+    }
+
     pub(super) fn retain_open(
         &mut self,
         app: &Application,
@@ -65,13 +74,20 @@ impl State {
     }
 }
 
+fn note(l: &mut Live, owner: &str, message: impl Into<String>) {
+    l.panels.terminal.notice = Some(Notice {
+        owner: owner.to_owned(),
+        message: message.into(),
+    });
+}
+
 /// A console command always runs on the local machine. VM project keys and
 /// checkouts that are no longer present must never fall back to a local process.
 fn owned_local_checkout<'a>(
     app: &Application,
     project: Option<&'a str>,
 ) -> Result<&'a str, &'static str> {
-    let project = project.ok_or("No local checkout is selected.")?;
+    let project = project.ok_or("No checkout is selected.")?;
     if caelum_core::remote::native::checkout_id(project).is_some() {
         return Err("This checkout runs on a VM. Local terminals are unavailable.");
     }
@@ -93,11 +109,17 @@ fn current_owner(l: &Live, owner: &str) -> bool {
     terminal_owner(l).as_deref() == Some(owner)
 }
 
+/// The pane is on screen: it is open and no workspace route has replaced the
+/// base workspace. Overlays and modals layer over a pane that stays drawn.
+fn panel_drawn(l: &Live) -> bool {
+    l.panels.terminal.open && l.panels.route_id().is_none()
+}
+
+/// The pane may take input: it is drawn, and no overlay or modal sits over it.
+/// Layout and PTY sizing still follow `panel_drawn`; only keyboard, paste and
+/// wheel input wait for the top layer to close.
 pub(crate) fn terminal_panel_visible(l: &Live) -> bool {
-    l.panels.route_id().is_none()
-        && l.panels.inspector == Screen::Terminal
-        && l.panels.overlay().is_none()
-        && l.panels.modal().is_none()
+    l.panels.terminal.open && l.terminal_unobscured()
 }
 
 fn terminal_visible(l: &Live, owner: &str, id: TerminalId) -> bool {
@@ -115,10 +137,34 @@ fn visible_tab_mut<'a>(
     l.panels.terminals.get_mut(id)
 }
 
+/// The active tab for sizing, independent of keyboard/overlay focus. A pane
+/// layered over by a modal still lays its shell out at the pane's size.
+fn drawn_tab_mut<'a>(
+    l: &'a mut Live,
+    owner: &str,
+    id: TerminalId,
+) -> Option<&'a mut terminal::Tab> {
+    if !panel_drawn(l) || !current_owner(l, owner) || active_id(l, owner) != Some(id) {
+        return None;
+    }
+    l.panels.terminals.get_mut(id)
+}
+
+fn vm_launch(
+    l: &Live,
+    owner: &str,
+) -> Result<caelum_core::remote::native::terminal::Launch, String> {
+    let launch = l.native.terminal(owner)?;
+    if !crate::remote::native::project_ready(l, owner) {
+        return Err("This VM checkout is no longer available.".into());
+    }
+    Ok(launch)
+}
+
 fn availability(l: &Live, owner: Option<&str>) -> Result<(), String> {
     let owner = owner.ok_or("No checkout is selected.")?;
     if caelum_core::remote::native::checkout_id(owner).is_some() {
-        l.native.terminal(owner).map(|_| ())
+        vm_launch(l, owner).map(|_| ())
     } else {
         owned_local_checkout(&l.app, Some(owner))
             .map(|_| ())
@@ -128,11 +174,8 @@ fn availability(l: &Live, owner: Option<&str>) -> Result<(), String> {
 
 fn spawn_target(l: &Live, owner: &str) -> Result<Spawn, String> {
     if caelum_core::remote::native::checkout_id(owner).is_some() {
-        let launch = l.native.terminal(owner)?;
-        return Ok(Spawn::detached(
-            launch.program(),
-            launch.args().iter().cloned(),
-        ));
+        let launch = vm_launch(l, owner)?;
+        return Ok(Spawn::detached(launch.program(), launch.args()));
     }
     let cwd = local_cwd(&l.app, Some(owner))?;
     Ok(Spawn::local_shell(cwd))
@@ -169,25 +212,44 @@ fn live_id(l: &Live, owner: &str) -> Option<TerminalId> {
         .map(|tab| tab.id)
 }
 
+fn grid([_, _, width, height]: [f32; 4], cell_width: f32, scale: f32) -> PtySize {
+    let cols = (((width - SCREEN_PAD * 2.0) / cell_width) as u16).clamp(MIN_COLS, MAX_COLS);
+    let rows = (((height - SCREEN_PAD * 2.0) / terminal::CELL_H) as u16).clamp(MIN_ROWS, MAX_ROWS);
+    PtySize {
+        cols,
+        rows,
+        pixel_width: (f32::from(cols) * cell_width * scale).round() as u16,
+        pixel_height: (f32::from(rows) * terminal::CELL_H * scale).round() as u16,
+    }
+}
+
+/// Switching tabs may not move the pane, so fit the newly active PTY explicitly.
+fn fit_tab(l: &mut Live, owner: &str, id: TerminalId) {
+    let size = l.panels.terminal.size;
+    if let Some(tab) = drawn_tab_mut(l, owner, id) {
+        tab.session.resize(size);
+    }
+}
+
 fn focus_terminal(l: &mut Live, owner: &str, id: TerminalId, tx: &mut Tx) {
     l.panels.terminal.active.insert(owner.to_owned(), id);
     l.panels.terminal.focused = Some((owner.to_owned(), id));
     l.panels.terminal.pending = None;
     l.panels.terminal.notice = None;
-    tx.focus_when_shown("terminal-screen", false);
+    fit_tab(l, owner, id);
+    if terminal_panel_visible(l) {
+        tx.focus_when_shown("terminal-screen", false);
+    }
 }
 
-fn spawn_terminal(l: &mut Live, owner: String, spawn: Spawn, tx: &mut Tx) -> bool {
+fn spawn_terminal(l: &mut Live, owner: &str, spawn: Spawn, tx: &mut Tx) {
+    let size = l.panels.terminal.size;
     let wake = l.waker().unwrap_or_else(|| Arc::new(|| {}));
-    match l.panels.terminals.spawn(&owner, spawn, 80, 24, wake) {
-        Ok(id) => {
-            focus_terminal(l, &owner, id, tx);
-            true
-        }
+    match l.panels.terminals.spawn(owner, spawn, size, wake) {
+        Ok(id) => focus_terminal(l, owner, id, tx),
         Err(error) => {
             l.panels.terminal.pending = None;
-            note(l, &owner, error);
-            false
+            note(l, owner, error);
         }
     }
 }
@@ -217,76 +279,94 @@ fn connecting(l: &Live, owner: &str) -> bool {
     }
 }
 
-/// Explicit Terminal activation: show the dock, then focus the active shell for
-/// the displayed checkout or create its first one. This is the only path that
-/// may create a shell besides the instance `+`; rendering, hiding, reopening and
-/// owner switches merely keep or drop existing state.
-pub(crate) fn open(s: &mut Workspace, tx: &mut Tx) {
-    super::show(s, Screen::Terminal);
+fn hide(s: &mut Workspace, tx: &mut Tx) {
+    s.terminal_sidebar.end_peek();
     let l = live_mut(s);
+    let pane = &mut l.panels.terminal;
+    pane.open = false;
+    pane.pending = None;
+    pane.focused = None;
+    pane.notice = None;
+    if let Some(key) = pane
+        .prior_focus
+        .take()
+        .and_then(|origin| origin.into_focus(l))
+    {
+        tx.focus(key, false);
+    } else {
+        l.focus();
+    }
+}
+
+/// Explicit Terminal activation: show the pane, then focus the active shell for
+/// the displayed checkout or create its first one. This is the only path that
+/// may create a shell besides `+`. Showing another checkout or resizing the pane
+/// never creates a shell.
+pub(crate) fn open(s: &mut Workspace, tx: &mut Tx) {
+    let l = live_mut(s);
+    l.panels.clear_routes();
+    l.panels.terminal.open = true;
     let Some(owner) = terminal_owner(l) else {
         l.panels.terminal.pending = None;
         return;
     };
-    // A queued activation from another Home/VM state must not spawn here.
-    if !terminal_panel_visible(l) || !current_owner(l, &owner) {
-        return;
-    }
-    if let Some(id) = live_id(l, &owner) {
-        focus_terminal(l, &owner, id, tx);
-        return;
-    }
-    match spawn_target(l, &owner) {
-        Ok(spawn) => {
-            spawn_terminal(l, owner, spawn, tx);
-        }
-        Err(reason) => {
-            if connecting(l, &owner) {
-                l.panels.terminal.pending = Some(owner);
-                l.panels.terminal.notice = None;
-            } else {
-                l.panels.terminal.pending = None;
-                note(l, &owner, reason);
-            }
-        }
+    if terminal_panel_visible(l) {
+        activate(l, owner, tx);
     }
 }
 
-/// Resolve a pending explicit open after the VM lane reports Connected. The
-/// request is dropped if the dock closed, the owner changed, or the lane is
-/// disconnected; no render call can start a shell.
-pub(crate) fn poll_open(l: &mut Live, inspector_open: bool, tx: &mut Tx) -> bool {
-    let Some(owner) = l.panels.terminal.pending.clone() else {
-        return false;
-    };
-    if !inspector_open || !terminal_panel_visible(l) || !current_owner(l, &owner) {
-        l.panels.terminal.pending = None;
-        return false;
-    }
+/// Complete an explicit request, or keep it pending until its SSH lane is ready.
+fn activate(l: &mut Live, owner: String, tx: &mut Tx) -> bool {
     if let Some(id) = live_id(l, &owner) {
         focus_terminal(l, &owner, id, tx);
         return true;
     }
     match spawn_target(l, &owner) {
-        Ok(spawn) => spawn_terminal(l, owner, spawn, tx),
-        Err(reason) => {
-            if connecting(l, &owner) {
-                false
-            } else {
-                l.panels.terminal.pending = None;
-                if current_owner(l, &owner) {
-                    note(l, &owner, reason);
-                }
-                false
-            }
+        Ok(spawn) => spawn_terminal(l, &owner, spawn, tx),
+        Err(_) if connecting(l, &owner) => {
+            l.panels.terminal.pending = Some(owner);
+            l.panels.terminal.notice = None;
+            return false;
         }
+        Err(reason) => {
+            l.panels.terminal.pending = None;
+            note(l, &owner, reason);
+        }
+    }
+    true
+}
+
+/// The Terminal shortcut: hide an open pane, otherwise perform an explicit
+/// open. Repeats never spawn from the view; only an explicit call may create a
+/// shell.
+pub(crate) fn toggle(s: &mut Workspace, tx: &mut Tx) {
+    if live(s).panels.terminal.open {
+        hide(s, tx);
+    } else {
+        let l = live_mut(s);
+        l.panels.terminal.prior_focus = Some(super::navigation::Origin::new(
+            l,
+            tx.focused().map(str::to_owned),
+        ));
+        open(s, tx);
     }
 }
 
-fn new_terminal(s: &mut Workspace, owner: String, tx: &mut Tx) {
-    if !s.inspector.is_open() {
-        return;
+/// Resolve a pending explicit open after the VM lane reports Connected. The
+/// request is dropped if the pane hides, the owner changes, or the lane is
+/// disconnected; no render call can start a shell.
+pub(crate) fn poll_open(l: &mut Live, tx: &mut Tx) -> bool {
+    let Some(owner) = l.panels.terminal.pending.clone() else {
+        return false;
+    };
+    if !terminal_panel_visible(l) || !current_owner(l, &owner) {
+        l.panels.terminal.pending = None;
+        return true;
     }
+    activate(l, owner, tx)
+}
+
+fn new_terminal(s: &mut Workspace, owner: String, tx: &mut Tx) {
     let l = live_mut(s);
     // A click that was queued before a Home/VM switch must not open a shell in
     // the checkout that happens to be current now.
@@ -300,48 +380,40 @@ fn new_terminal(s: &mut Workspace, owner: String, tx: &mut Tx) {
             return;
         }
     };
-    spawn_terminal(l, owner, spawn, tx);
+    spawn_terminal(l, &owner, spawn, tx);
 }
 
 fn close_terminal(s: &mut Workspace, owner: String, id: TerminalId, tx: &mut Tx) {
-    if !s.inspector.is_open() {
-        return;
-    }
-    let l = live_mut(s);
-    if !terminal_visible(l, &owner, id) {
-        return;
-    }
-    if !l.panels.terminals.remove(id) {
-        return;
-    }
-    let next = l.panels.terminals.tabs_for(&owner).next().map(|tab| tab.id);
-    match next {
-        Some(next) => {
-            l.panels.terminal.active.insert(owner.clone(), next);
-            l.panels.terminal.focused = Some((owner, next));
-            tx.focus_when_shown("terminal-screen", false);
+    let fold = {
+        let l = live_mut(s);
+        if !terminal_visible(l, &owner, id) {
+            return;
         }
-        None => {
-            l.panels.terminal.active.remove(&owner);
-            if l.panels
-                .terminal
-                .focused
-                .as_ref()
-                .is_some_and(|(focused, _)| focused == &owner)
-            {
+        if !l.panels.terminals.remove(id) {
+            return;
+        }
+        let next = l.panels.terminals.tabs_for(&owner).next().map(|tab| tab.id);
+        match next {
+            Some(next) => {
+                focus_terminal(l, &owner, next, tx);
+                false
+            }
+            None => {
+                l.panels.terminal.active.remove(&owner);
                 l.panels.terminal.focused = None;
+                l.panels.terminal.notice = None;
+                true
             }
         }
+    };
+    if fold {
+        hide(s, tx);
     }
-    l.panels.terminal.notice = None;
 }
 
 fn select_terminal(s: &mut Workspace, owner: String, id: TerminalId, tx: &mut Tx) {
-    if !s.inspector.is_open() {
-        return;
-    }
     let l = live_mut(s);
-    if !terminal_panel_visible(l)
+    if !panel_drawn(l)
         || !current_owner(l, &owner)
         || l.panels
             .terminals
@@ -350,16 +422,10 @@ fn select_terminal(s: &mut Workspace, owner: String, id: TerminalId, tx: &mut Tx
     {
         return;
     }
-    l.panels.terminal.active.insert(owner.clone(), id);
-    l.panels.terminal.focused = Some((owner, id));
-    l.panels.terminal.notice = None;
-    tx.focus_when_shown("terminal-screen", false);
+    focus_terminal(l, &owner, id, tx);
 }
 
 fn scroll_terminal(s: &mut Workspace, owner: &str, id: TerminalId, dy: f32) -> bool {
-    if !s.inspector.is_open() {
-        return false;
-    }
     let l = live_mut(s);
     let Some(tab) = visible_tab_mut(l, owner, id) else {
         return false;
@@ -369,19 +435,13 @@ fn scroll_terminal(s: &mut Workspace, owner: &str, id: TerminalId, dy: f32) -> b
     true
 }
 
-fn resize(s: &mut Workspace, owner: &str, id: TerminalId, [_, _, width, height]: [f32; 4]) {
-    if !s.inspector.is_open() {
-        return;
-    }
+fn resize(s: &mut Workspace, owner: &str, id: TerminalId, size: PtySize) {
     let l = live_mut(s);
-    let Some(tab) = visible_tab_mut(l, owner, id) else {
+    let Some(tab) = drawn_tab_mut(l, owner, id) else {
         return;
     };
-    let cols = (((width - SCREEN_PAD * 2.0) / terminal::CELL_W).floor() as i64)
-        .clamp(i64::from(MIN_COLS), i64::from(MAX_COLS)) as u16;
-    let rows = (((height - SCREEN_PAD * 2.0) / terminal::CELL_H).floor() as i64)
-        .clamp(i64::from(MIN_ROWS), i64::from(MAX_ROWS)) as u16;
-    tab.session.resize(cols, rows);
+    tab.session.resize(size);
+    l.panels.terminal.size = size;
 }
 
 fn terminal_key(
@@ -391,13 +451,13 @@ fn terminal_key(
     ev: &KeyEvent,
     tx: &mut Tx,
 ) -> bool {
-    if !s.inspector.is_open() {
-        return false;
-    }
     let l = live_mut(s);
     let Some(tab) = visible_tab_mut(l, owner, id) else {
         return false;
     };
+    if clipboard_key(owner, id, ev, tx) {
+        return true;
+    }
     let application_cursor = tab.session.parser().screen().application_cursor();
     let Some(bytes) = terminal::encode(ev, tx.key_base(), application_cursor) else {
         return false;
@@ -413,9 +473,34 @@ fn terminal_key(
     true
 }
 
+fn clipboard_key(owner: &str, id: TerminalId, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let mods = ev.mods;
+    let ctrl_shift = mods.cmd && mods.ctrl && mods.shift && !mods.alt && !mods.logo;
+    if ctrl_shift && ev.is_command('c') {
+        if let Some(selection) = tx.text_selection() {
+            tx.copy(selection.text().to_owned());
+        }
+        return true;
+    }
+    // Plain Ctrl+V quotes the next character in a Unix terminal.
+    if (!mods.ctrl && ev.edit_command() == Some('v')) || (ctrl_shift && ev.is_command('v')) {
+        // The OS may return the clipboard after the user switched checkout or tab.
+        let target = (owner.to_owned(), id);
+        tx.read_clipboard(move |s: &mut Workspace, content, tx| {
+            if tx.focus_within("terminal-screen")
+                && live(s).panels.terminal.focused.as_ref() == Some(&target)
+            {
+                paste(s, content.text());
+            }
+        });
+        return true;
+    }
+    false
+}
+
 /// Paste into the focused terminal, using the shell's bracketed-paste mode.
 pub(crate) fn paste(s: &mut Workspace, text: &str) {
-    if text.is_empty() || !s.inspector.is_open() {
+    if text.is_empty() {
         return;
     }
     let l = live_mut(s);
@@ -435,221 +520,10 @@ pub(crate) fn paste(s: &mut Workspace, text: &str) {
     }
 }
 
-pub(super) fn view(s: &Workspace, k: &Kit) -> El {
-    let l = live(s);
-    let owner = terminal_owner(l);
-    let project = owner.as_deref().map_or_else(
-        || "workspace".into(),
-        |owner| match caelum_core::remote::native::checkout_id(owner) {
-            Some(id) => l
-                .app
-                .remote
-                .saved
-                .checkouts
-                .get(id)
-                .map_or_else(|| id.to_owned(), |checkout| checkout.title().to_owned()),
-            None => crate::checkouts::checkout_label(&l.app, owner),
-        },
-    );
-    let available = availability(l, owner.as_deref());
-    let tabs: Vec<&terminal::Tab> = match owner.as_deref() {
-        Some(owner) => l.panels.terminals.tabs_for(owner).collect(),
-        None => Vec::new(),
-    };
-    let active = owner
-        .as_deref()
-        .and_then(|owner| l.panels.terminals.get(active_id(l, owner)?));
-    let mono = TextStyle {
-        size: 11.5,
-        line_height: terminal::CELL_H,
-        ..k.ty.mono
-    };
-
-    let close = active.map(|tab| (tab.owner.clone(), tab.id));
-    let header = row()
-        .w_full()
-        .px(10.0)
-        .py(5.0)
-        .center_y()
-        .gap(4.0)
-        .child(ui::caption(project, k).truncate().grow(1.0).min_w(0.0))
-        .children(
-            active
-                .filter(|tab| tab.session.has_exited() && available.is_ok())
-                .map(|_| ui::caption("Exited", k).color(k.c.text_faint)),
-        );
-
-    let mut content = col()
-        .key("inspector-terminal")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(header)
-        .child(ui::divider(k));
-    if !tabs.is_empty() {
-        let spawn_owner = owner.clone();
-        let mut strip = row()
-            .w_full()
-            .px(8.0)
-            .py(4.0)
-            .gap(2.0)
-            .center_y()
-            .flex_wrap()
-            .role("tablist")
-            .label("Terminal sessions");
-        for tab in &tabs {
-            let id = tab.id;
-            let owner = tab.owner.clone();
-            let selected = active.is_some_and(|active| active.id == id);
-            strip = strip.child(
-                ui::tab(&tab.title, selected, k)
-                    .h(26.0)
-                    .on_press_tx(move |s: &mut Workspace, tx| {
-                        select_terminal(s, owner.clone(), id, tx);
-                    })
-                    .key(format!("terminal-tab-{}", id.0)),
-            );
-        }
-        strip = strip
-            .child(
-                quiet_button(&crate::PLUS, "New terminal")
-                    .disabled(available.is_err() || tabs.len() >= terminal::MAX_TABS)
-                    .on_press_tx(move |s: &mut Workspace, tx| {
-                        if let Some(owner) = spawn_owner.clone() {
-                            new_terminal(s, owner, tx);
-                        }
-                    })
-                    .build(k)
-                    .key("terminal-new")
-                    .help("Open another shell in this checkout"),
-            )
-            .child(rune::el().grow(1.0).min_w(0.0))
-            .child(
-                quiet_button(&glyphs::CLOSE, "Close terminal")
-                    .disabled(close.is_none())
-                    .on_press_tx(move |s: &mut Workspace, tx| {
-                        if let Some((owner, id)) = close.clone() {
-                            close_terminal(s, owner, id, tx);
-                        }
-                    })
-                    .build(k)
-                    .key("terminal-close")
-                    .help("Close this shell; the dock stays open"),
-            );
-        content = content.child(strip).child(ui::divider(k));
-    }
-    let pending = owner
-        .as_deref()
-        .is_some_and(|owner| l.panels.terminal.pending.as_deref() == Some(owner));
-    if let Some(notice) = &l.panels.terminal.notice
-        && owner.as_deref() == Some(notice.owner.as_str())
-    {
-        content = content.child(
-            ui::caption(&notice.message, k)
-                .color(k.c.danger.fg)
-                .padding(10.0)
-                .wrap(),
-        );
-    } else if pending {
-        content = content.child(
-            ui::caption("Connecting to the VM…", k)
-                .color(k.c.text_muted)
-                .padding(10.0)
-                .wrap(),
-        );
-    } else if let Err(reason) = &available {
-        content = content.child(
-            ui::caption(reason, k)
-                .color(k.c.text_faint)
-                .padding(10.0)
-                .wrap(),
-        );
-    }
-
-    let focused = l.focus_key.as_deref() == Some("terminal-screen");
-    let screen = if let Some(tab) = active {
-        terminal_screen(tab, &mono, focused, k)
-    } else if available.is_ok() {
-        col()
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .padding(10.0)
-            .child(ui::caption("No terminal open.", k).color(k.c.text_faint))
-    } else {
-        col().w_full().grow(1.0).min_h(0.0)
-    };
-    content.child(screen)
-}
-
-fn terminal_screen(tab: &terminal::Tab, mono: &TextStyle, focused: bool, k: &Kit) -> El {
-    let mut parser = tab.session.parser();
-    let max_scroll = parser.screen().scrollback_len();
-    let scroll = tab.scrollback_rows.round().clamp(0.0, max_scroll as f32) as usize;
-    parser.screen_mut().set_scrollback(scroll);
-    let screen = parser.screen();
-    let (rows, cols) = screen.size();
-    let (cursor_row, cursor_col) = screen.cursor_position();
-    let view = terminal::ScreenView {
-        screen,
-        cols: cols.get(),
-        cursor_row,
-        cursor_col,
-        cursor_visible: scroll == 0 && !screen.hide_cursor(),
-        focused,
-        mono,
-        k,
-    };
-    let mut lines = col().w_full().gap(0.0);
-    for row in 0..rows.get() {
-        lines = lines.child(view.line(row).key(format!("terminal-line-{row}")));
-    }
-    drop(parser);
-    let owner = tab.owner.clone();
-    let id = tab.id;
-    let key_owner = owner.clone();
-    let layout_owner = owner.clone();
-    let focus_owner = owner.clone();
-    let press_owner = owner.clone();
-    let wheel_owner = owner.clone();
-    col()
-        .key("terminal-screen")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .padding(SCREEN_PAD)
-        .fill(k.c.bg_base)
-        .role("log")
-        .label("Terminal output")
-        .focusable(true)
-        .focus_ring(1.0, -1.0, k.c.border_focus)
-        .on_wheel(move |s: &mut Workspace, ev, _| scroll_terminal(s, &wheel_owner, id, ev.dy))
-        .on_key(move |s: &mut Workspace, ev, tx| terminal_key(s, &key_owner, id, ev, tx))
-        .on_layout_tx(move |s: &mut Workspace, rect, _| resize(s, &layout_owner, id, rect))
-        .on_focus_change(move |s: &mut Workspace, focused, _| {
-            let state = &mut live_mut(s).panels.terminal;
-            if focused {
-                state.focused = Some((focus_owner.clone(), id));
-            } else if state
-                .focused
-                .as_ref()
-                .is_some_and(|(owner, focused)| owner == &focus_owner && *focused == id)
-            {
-                state.focused = None;
-            }
-        })
-        .on_press_tx(move |s: &mut Workspace, _| {
-            live_mut(s).panels.terminal.focused = Some((press_owner.clone(), id));
-        })
-        .scroll(rune::ScrollSpec { stick_bottom: true })
-        .child(lines)
-        .scroll_bar(k)
-}
-
 /// Offline first-run scene: a parsed prompt and result, with no child process.
 pub(crate) fn scene(s: &mut Workspace) {
     {
-        let l = s.live.as_mut().expect("live workspace");
+        let l = live_mut(s);
         let owner = l
             .app
             .active_project
@@ -667,37 +541,26 @@ pub(crate) fn scene(s: &mut Workspace) {
             24,
             b"$ cargo test --workspace\r\ntest result: ok\r\n",
         );
-        l.panels.terminal.active.insert(owner, first);
-        l.panels.terminal.notice = None;
+        l.panels.terminal = State {
+            open: true,
+            active: HashMap::from([(owner, first)]),
+            ..Default::default()
+        };
+        l.panels.clear_routes();
     }
-    super::show(s, Screen::Terminal);
 }
 
 const FIXTURE: &[u8] = b"\x1b[36m$\x1b[0m git status\r\n\
 \x1b[1mOn branch main\x1b[0m\r\n\
-Your branch is up to date with \x1b[32m'origin/main'\x1b[0m.\r\n\
 \r\n\
-Changes not staged for commit:\r\n\
-  \x1b[31mmodified:   src/workspace.rs\x1b[0m\r\n\
-  \x1b[31mmodified:   apps/desktop/src/panels/terminal.rs\x1b[0m\r\n\
-\r\n\
-\x1b[36m$\x1b[0m cargo test --workspace\r\n\
-   Compiling caelum-desktop v0.1.250\r\n\
-    Finished `test` profile [optimized] target(s) in 2.31s\r\n\
-     Running unittests src/main.rs\r\n\
-\r\n\
-running 432 tests\r\n\
-test application::session::restores_draft ... \x1b[32mok\x1b[0m\r\n\
-test application::workspace::keeps_owner ... \x1b[32mok\x1b[0m\r\n\
-test terminal::pty::resizes_screen ... \x1b[32mok\x1b[0m\r\n\
-\r\n\
-\x1b[32mtest result: ok.\x1b[0m 432 passed; 0 failed\r\n\
+nothing to commit, working tree clean\r\n\
 \r\n\
 \x1b[36m$\x1b[0m ";
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panels::Screen;
     use crate::split::{ActivePane, SecondaryPane};
     use rune::Key;
 
@@ -713,6 +576,7 @@ mod tests {
         });
         l.app.active_project = Some(previous.into());
         l.panels.screen = Screen::Home;
+        l.panels.terminal.show_for_test();
         for owner in [Some("boat://checkout/example"), None] {
             live_mut(&mut state).app.home.draft.project = owner.map(str::to_owned);
             new_terminal(&mut state, previous.into(), &mut Tx::default());
@@ -722,6 +586,19 @@ mod tests {
         new_terminal(&mut state, previous.into(), &mut Tx::default());
         assert_eq!(live(&state).panels.terminals.tabs_for(previous).count(), 0);
         std::fs::remove_dir(previous).unwrap();
+    }
+
+    fn screen_size(state: &Workspace, id: TerminalId) -> (u16, u16) {
+        let size = live(state)
+            .panels
+            .terminals
+            .get(id)
+            .unwrap()
+            .session
+            .parser()
+            .screen()
+            .size();
+        (size.0.get(), size.1.get())
     }
 
     fn checkout(name: &str) -> std::path::PathBuf {
@@ -785,10 +662,10 @@ mod tests {
     #[test]
     fn remote_screen_owns_its_selected_checkout_without_an_active_project() {
         let mut state = Workspace::live(None);
-        let l = state.live.as_mut().unwrap();
+        let l = live_mut(&mut state);
         l.app.remote.saved.selected = Some("machine".into());
         l.panels.screen = Screen::Remote;
-        l.panels.inspector = Screen::Terminal;
+        l.panels.terminal.show_for_test();
         let owner = "boat://checkout/machine";
         let id = l
             .panels
@@ -807,7 +684,7 @@ mod tests {
     #[test]
     fn remote_screen_without_a_selection_never_falls_back_to_a_local_checkout() {
         let mut state = Workspace::live(None);
-        let l = state.live.as_mut().unwrap();
+        let l = live_mut(&mut state);
         l.app.active_project = Some("/projects/local".into());
         l.app.remote.saved.selected = None;
         l.panels.screen = Screen::Remote;
@@ -818,7 +695,7 @@ mod tests {
     #[test]
     fn a_runner_lane_is_pinned_to_its_base_checkout() {
         let mut state = Workspace::live(None);
-        let l = state.live.as_mut().unwrap();
+        let l = live_mut(&mut state);
         l.app.active_project = Some("boat://checkout/machine/opencode".into());
         l.panels.screen = Screen::Files;
         assert_eq!(
@@ -831,7 +708,7 @@ mod tests {
     #[test]
     fn home_vm_destination_wins_over_the_previous_conversation_checkout() {
         let mut state = Workspace::live(None);
-        let l = state.live.as_mut().unwrap();
+        let l = live_mut(&mut state);
         l.app.active_project = Some("/projects/local".into());
         l.app.home.draft.project = Some("boat://checkout/machine".into());
         l.panels.screen = Screen::Home;
@@ -845,7 +722,7 @@ mod tests {
     #[test]
     fn home_general_has_no_terminal_owner() {
         let mut state = Workspace::live(None);
-        let l = state.live.as_mut().unwrap();
+        let l = live_mut(&mut state);
         l.app.active_project = Some("/projects/local".into());
         l.app.home.draft.project = None;
         l.panels.screen = Screen::Home;
@@ -864,7 +741,7 @@ mod tests {
             let l = state.live.as_mut().unwrap();
             l.app.active_project = Some("/projects/history".into());
             l.panels.screen = Screen::Files;
-            l.panels.inspector = Screen::Terminal;
+            l.panels.terminal.show_for_test();
             let id = l.panels.terminals.fixture(
                 "/projects/history",
                 "Terminal 1",
@@ -878,7 +755,6 @@ mod tests {
                 .insert("/projects/history".into(), id);
             id
         };
-        state.inspector.set_open(true);
         assert!(scroll_terminal(&mut state, "/projects/history", id, 120.0));
         assert!(
             live(&state)
@@ -910,11 +786,10 @@ mod tests {
     fn terminal_view_state_survives_disconnect_but_not_checkout_removal() {
         let mut state = crate::evaluation::design();
         crate::remote::scene(&mut state, "remote-changes");
-        state.inspector.set_open(true);
         let owner = "boat://checkout/checkout-example";
         let l = live_mut(&mut state);
         l.panels.screen = Screen::Remote;
-        l.panels.inspector = Screen::Terminal;
+        l.panels.terminal.show_for_test();
         let id = l
             .panels
             .terminals
@@ -965,13 +840,13 @@ mod tests {
     }
 
     #[test]
-    fn key_and_paste_from_a_hidden_tab_or_closed_inspector_are_ignored() {
+    fn key_and_paste_from_a_hidden_tab_or_hidden_pane_are_ignored() {
         let mut state = Workspace::live(None);
         let (first, second) = {
             let l = state.live.as_mut().unwrap();
             l.app.active_project = Some("/projects/history".into());
             l.panels.screen = Screen::Files;
-            l.panels.inspector = Screen::Terminal;
+            l.panels.terminal.show_for_test();
             let first = l.panels.terminals.fixture(
                 "/projects/history",
                 "Terminal 1",
@@ -993,7 +868,6 @@ mod tests {
             l.panels.terminal.focus_for_test("/projects/history", first);
             (first, second)
         };
-        state.inspector.set_open(true);
         let event = KeyEvent {
             key: Key::Text("x".into()),
             mods: Default::default(),
@@ -1015,7 +889,7 @@ mod tests {
                 .notice
                 .is_none()
         );
-        state.inspector.set_open(false);
+        hide(&mut state, &mut Tx::default());
         paste(&mut state, "hidden paste");
         assert!(
             state
@@ -1085,12 +959,11 @@ mod tests {
             l.app.active_project = Some("/projects/local".into());
             l.app.home.draft.project = Some("/projects/local".into());
             l.panels.screen = Screen::Home;
-            l.panels.inspector = Screen::Terminal;
+            l.panels.terminal.show_for_test();
             l.panels.terminal.pending = Some("boat://checkout/machine".into());
         }
-        state.inspector.set_open(true);
         let l = state.live.as_mut().unwrap();
-        assert!(!poll_open(l, true, &mut Tx::default()));
+        assert!(poll_open(l, &mut Tx::default()));
         assert_eq!(l.panels.terminal.pending, None);
         assert_eq!(l.panels.terminals.tabs_for("/projects/local").count(), 0);
     }
@@ -1099,12 +972,11 @@ mod tests {
     fn a_pending_vm_open_waits_only_for_the_signed_in_owners_ready_lane() {
         let mut state = crate::evaluation::design();
         crate::remote::scene(&mut state, "remote-changes");
-        state.inspector.set_open(true);
         let owner = "boat://checkout/checkout-example";
         {
             let l = state.live.as_mut().unwrap();
             l.panels.screen = Screen::Remote;
-            l.panels.inspector = Screen::Terminal;
+            l.panels.terminal.show_for_test();
             assert!(
                 connecting(l, owner),
                 "a ready checkout from the signed-in account may wait for its lane"
@@ -1117,7 +989,7 @@ mod tests {
             l.panels.terminal.pending = Some(owner.into());
         }
         let l = state.live.as_mut().unwrap();
-        assert!(!poll_open(l, true, &mut Tx::default()));
+        assert!(poll_open(l, &mut Tx::default()));
         assert_eq!(
             l.panels.terminal.pending, None,
             "changing the account drops the stale pending request"
@@ -1126,18 +998,18 @@ mod tests {
     }
 
     #[test]
-    fn a_pending_open_never_spawns_once_the_dock_is_hidden() {
+    fn a_pending_open_never_spawns_once_the_pane_is_hidden() {
         let mut state = Workspace::live(None);
         {
             let l = state.live.as_mut().unwrap();
             l.app.active_project = Some("/projects/local".into());
             l.panels.screen = Screen::Files;
-            l.panels.inspector = Screen::Terminal;
+            l.panels.terminal.show_for_test();
             l.panels.terminal.pending = Some("/projects/local".into());
         }
-        state.inspector.set_open(false);
+        hide(&mut state, &mut Tx::default());
         let l = state.live.as_mut().unwrap();
-        assert!(!poll_open(l, false, &mut Tx::default()));
+        assert!(!poll_open(l, &mut Tx::default()));
         assert_eq!(l.panels.terminal.pending, None);
         assert_eq!(l.panels.terminals.tabs_for("/projects/local").count(), 0);
     }
@@ -1149,6 +1021,7 @@ mod tests {
             let l = state.live.as_mut().unwrap();
             l.app.active_project = Some("/projects/previous".into());
             l.panels.screen = Screen::Remote;
+            l.panels.terminal.show_for_test();
             l.app.remote.saved.selected = Some("next".into());
             let id = l.panels.terminals.fixture(
                 "/projects/previous",
@@ -1175,5 +1048,91 @@ mod tests {
         let l = state.live.as_ref().unwrap();
         assert!(l.panels.terminal.notice.is_none());
         assert_eq!(l.panels.terminals.tabs_for("/projects/previous").count(), 1);
+    }
+
+    #[test]
+    fn open_and_hide_are_independent_of_the_inspector() {
+        let mut state = Workspace::live(None);
+        {
+            let l = live_mut(&mut state);
+            l.app.active_project = Some("/projects/local".into());
+            l.panels.screen = Screen::Home;
+            l.app.home.draft.project = None;
+        }
+        state.inspector.set_open(false);
+        open(&mut state, &mut Tx::default());
+        assert!(live(&state).panels.terminal.is_open());
+        assert!(
+            !state.inspector.is_open(),
+            "opening never changes the inspector"
+        );
+        assert_eq!(
+            live(&state)
+                .panels
+                .terminals
+                .tabs_for("/projects/local")
+                .count(),
+            0
+        );
+
+        toggle(&mut state, &mut Tx::default());
+        assert!(!live(&state).panels.terminal.is_open());
+        assert!(!state.inspector.is_open());
+    }
+
+    #[test]
+    fn closing_the_last_tab_folds_the_pane_away() {
+        let mut state = Workspace::live(None);
+        let owner = "/projects/history";
+        let id = {
+            let l = state.live.as_mut().unwrap();
+            l.app.active_project = Some(owner.into());
+            l.panels.screen = Screen::Files;
+            l.panels.terminal.show_for_test();
+            let id = l
+                .panels
+                .terminals
+                .fixture(owner, "Terminal 1", 40, 8, b"$ history\r\n");
+            l.panels.terminal.active.insert(owner.into(), id);
+            id
+        };
+        close_terminal(&mut state, owner.into(), id, &mut Tx::default());
+        let l = live(&state);
+        assert!(!l.panels.terminal.is_open());
+        assert!(l.panels.terminals.tabs_for(owner).next().is_none());
+    }
+
+    #[test]
+    fn a_newly_selected_tab_takes_the_cached_pane_size_even_under_a_layer() {
+        let mut state = Workspace::live(None);
+        let owner = "/projects/history";
+        let size = grid([0.0, 0.0, 690.0, 170.0], 8.0, 2.0);
+        let expected = (size.rows, size.cols);
+        let (first, second) = {
+            let l = state.live.as_mut().unwrap();
+            l.app.active_project = Some(owner.into());
+            l.panels.screen = Screen::Files;
+            l.panels.terminal.show_for_test();
+            l.panels.terminal.size = size;
+            let first = l
+                .panels
+                .terminals
+                .fixture(owner, "Terminal 1", 20, 4, b"$ first\r\n");
+            let second = l
+                .panels
+                .terminals
+                .fixture(owner, "Terminal 2", 20, 4, b"$ second\r\n");
+            l.panels.terminal.active.insert(owner.into(), first);
+            (first, second)
+        };
+        select_terminal(&mut state, owner.into(), first, &mut Tx::default());
+        assert_eq!(screen_size(&state, first), expected);
+        select_terminal(&mut state, owner.into(), second, &mut Tx::default());
+        assert_eq!(screen_size(&state, second), expected);
+
+        // Layers may obscure keyboard focus, but the drawn pane keeps sizing.
+        live_mut(&mut state).panels.set_overlay(Some(Screen::Fork));
+        select_terminal(&mut state, owner.into(), first, &mut Tx::default());
+        assert_eq!(screen_size(&state, first), expected);
     }
 }

@@ -4,6 +4,7 @@ pub(crate) mod rail;
 pub(crate) mod slider;
 pub(crate) mod tabs;
 pub(crate) mod titlebar;
+pub(crate) mod workspace;
 
 pub(crate) use composer::composer;
 pub(crate) use composer::composer_card;

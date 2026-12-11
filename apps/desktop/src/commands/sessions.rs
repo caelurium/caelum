@@ -190,7 +190,7 @@ fn open(s: &mut Workspace, source: Source, tx: &mut Tx) {
         .sessions
         .as_ref()
         .map_or_else(|| s.sidebar.is_open(), |f| f.sidebar_was_open);
-    s.sidebar.set_open(true);
+    s.set_sidebar_visible(true);
     let l = live_mut(s);
     for editor in &mut l.drafts {
         editor.focused = false;
@@ -235,6 +235,7 @@ fn refresh(s: &mut Workspace) {
 
 fn close(s: &mut Workspace) {
     if let Some(filter) = live_mut(s).commands.sessions.take() {
+        s.terminal_sidebar.end_peek();
         s.sidebar.set_open(filter.sidebar_was_open);
         live_mut(s).focus();
     }

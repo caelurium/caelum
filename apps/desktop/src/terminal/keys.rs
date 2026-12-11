@@ -12,10 +12,11 @@ pub(crate) fn encode(
     let mods = ev.mods;
     // macOS Command belongs to the app, not the shell. Off macOS Ctrl is also
     // the primary modifier, so only a primary chord without Ctrl is a shortcut.
-    if matches!(ev.key, Key::Command(_)) || (mods.cmd && !mods.ctrl) {
+    if mods.cmd && !mods.ctrl {
         return None;
     }
     match &ev.key {
+        Key::Command(key) => command_bytes(*key, base, mods),
         Key::Text(text) => text_bytes(text, base, mods),
         Key::Enter => Some(prefix_esc(b"\r".to_vec(), mods.alt)),
         Key::Tab if mods.shift => Some(b"\x1b[Z".to_vec()),
@@ -30,10 +31,35 @@ pub(crate) fn encode(
     }
 }
 
+/// Off macOS, Ctrl chords arrive as [`Key::Command`] with `mods.ctrl` (Rune's
+/// platform primary modifier). Cmd/Super chords on macOS have `mods.ctrl` clear,
+/// and desktop chords such as Ctrl+Shift+C/V are left for the app to handle.
+fn command_bytes(key: char, base: Option<char>, mods: Mods) -> Option<Vec<u8>> {
+    if !mods.ctrl || mods.logo {
+        return None;
+    }
+    // Ctrl+Shift+C/V is the desktop's terminal copy/paste on Linux. Returning
+    // None lets the chord reach the app instead of the shell.
+    if mods.shift && !mods.alt && matches!(key.to_ascii_lowercase(), 'c' | 'v') {
+        return None;
+    }
+    // Ctrl+Alt can be AltGr on Linux. Rune reports the laid-out character as
+    // the command when it is a symbol rather than the key's base letter
+    // (German AltGr+Q is Command('@') with base 'q'); that is text, not a
+    // control chord. A plain Ctrl+Alt+letter still sends ESC + the control.
+    if mods.alt
+        && !key.is_ascii_alphabetic()
+        && (!key.is_ascii() || base.is_some_and(|base| !base.eq_ignore_ascii_case(&key)))
+    {
+        return Some(key.to_string().into_bytes());
+    }
+    control(key).map(|byte| prefix_esc(vec![byte], mods.alt))
+}
+
 fn text_bytes(text: &str, base: Option<char>, mods: Mods) -> Option<Vec<u8>> {
     // AltGr on Linux reports Ctrl+Alt with the composed character; it is text,
-    // not a control chord.
-    if cfg!(target_os = "linux") && mods.ctrl && mods.alt && !mods.shift {
+    // not a control chord. Shift is part of some AltGr levels too.
+    if cfg!(target_os = "linux") && mods.ctrl && mods.alt {
         return Some(text.as_bytes().to_vec());
     }
     if mods.ctrl {
@@ -173,6 +199,88 @@ mod tests {
         assert_eq!(
             encode(&event(Key::Text("c".into()), ctrl), Some('c'), false),
             Some(vec![0x03])
+        );
+    }
+
+    #[test]
+    fn linux_control_commands_reach_the_shell_as_raw_bytes() {
+        // Pinned Rune on Linux reports Ctrl+C as Command('c') with cmd and ctrl
+        // set, not as Text("\u{3}"). Ctrl+D and Ctrl+Z take the same path.
+        let ctrl = Mods {
+            ctrl: true,
+            cmd: true,
+            ..Default::default()
+        };
+        for (key, byte) in [('c', 0x03), ('d', 0x04), ('z', 0x1a)] {
+            assert_eq!(
+                encode(&event(Key::Command(key), ctrl), Some(key), false),
+                Some(vec![byte]),
+                "Ctrl+{key}"
+            );
+        }
+        // A non-US layout still sends the US key's control byte.
+        assert_eq!(
+            encode(&event(Key::Command('v'), ctrl), Some('м'), false),
+            Some(vec![0x16])
+        );
+    }
+
+    #[test]
+    fn linux_ctrl_shift_copy_paste_stays_with_the_desktop() {
+        let copy = Mods {
+            ctrl: true,
+            cmd: true,
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(encode(&event(Key::Command('c'), copy), None, false), None);
+        assert_eq!(encode(&event(Key::Command('v'), copy), None, false), None);
+        // Only the copy/paste pair is reserved; other Ctrl+Shift chords are
+        // still control bytes for the shell.
+        assert_eq!(
+            encode(&event(Key::Command('d'), copy), None, false),
+            Some(vec![0x04])
+        );
+    }
+
+    #[test]
+    fn linux_altgr_composed_text_is_not_a_control_chord() {
+        let altgr = Mods {
+            ctrl: true,
+            cmd: true,
+            alt: true,
+            ..Default::default()
+        };
+        // German AltGr+Q arrives as Command('@') with base 'q'.
+        assert_eq!(
+            encode(&event(Key::Command('@'), altgr), Some('q'), false),
+            Some(b"@".to_vec())
+        );
+        // A symbol with no ASCII base (Euro on AltGr+E) is composed too.
+        assert_eq!(
+            encode(&event(Key::Command('€'), altgr), Some('e'), false),
+            Some("€".as_bytes().to_vec())
+        );
+        // Plain Ctrl+Alt+Q stays an ESC-prefixed control chord.
+        assert_eq!(
+            encode(&event(Key::Command('q'), altgr), Some('q'), false),
+            Some(b"\x1b\x11".to_vec())
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_ctrl_alt_composed_text_is_text_even_with_shift() {
+        let altgr = Mods {
+            ctrl: true,
+            cmd: true,
+            alt: true,
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            encode(&event(Key::Text("€".into()), altgr), Some('e'), false),
+            Some("€".as_bytes().to_vec())
         );
     }
 

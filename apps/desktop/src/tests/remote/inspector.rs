@@ -56,13 +56,17 @@ fn boat_inspector_tabs_keep_remote_controls_and_block_local_fallbacks() {
             rt.update(|s, _| {
                 live_mut(s).app.commands();
             });
-            for tab in ["nav-files", "nav-changes", "nav-terminal"] {
+            for tab in ["nav-files", "nav-changes"] {
                 let tab = element(&rt, tab);
                 assert!(
                     tab.visible[2] >= tab.rect[2] - 1.0,
                     "{size:?} dark={dark} {tab:?}"
                 );
             }
+            assert!(
+                rt.find("nav-terminal").is_none() && rt.find("open-terminal").is_none(),
+                "the terminal is a workspace pane, not a titlebar button or inspector tab"
+            );
             assert_eq!(
                 rt.elements()
                     .iter()
@@ -83,16 +87,9 @@ fn boat_inspector_tabs_keep_remote_controls_and_block_local_fallbacks() {
             assert!(rt.find("file-tree-local-only.rs").is_none());
             assert!(has_text(&rt, "Files unavailable"), "{size:?} dark={dark}");
 
-            click(&mut rt, "nav-terminal");
-            assert!(rt.find("nav-terminal").is_some());
             assert!(
-                rt.find("terminal-new").is_none(),
-                "additional-instance + only appears beside a live shell tab"
-            );
-            assert!(
-                has_text(&rt, "Connecting to the VM…")
-                    || has_text(&rt, "Reconnect to the VM before opening a terminal."),
-                "an unavailable Boat terminal explains itself"
+                rt.find("terminal-pane").is_none(),
+                "a closed terminal pane leaves the remote inspector untouched"
             );
 
             for _ in 0..2 {
