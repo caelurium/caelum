@@ -138,7 +138,9 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         content = content.child(notices);
     }
     content = content
-        .child(crate::merge::view(s, k, project, url, details, layers))
+        .children(
+            (!review.cached()).then(|| crate::merge::view(s, k, project, url, details, layers)),
+        )
         .child(
             col()
                 .key("review-description")

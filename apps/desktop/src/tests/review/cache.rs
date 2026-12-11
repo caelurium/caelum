@@ -27,13 +27,8 @@ fn cached_reviews_show_files_without_presenting_old_checks_as_current() {
             element(&rt, "review-cached").text.as_deref(),
             Some("Cached · refreshing")
         );
-        let k = crate::theme::kit(dark);
-        let cached = element(&rt, "review-cached-readiness");
-        assert!(cached.visible[3] > 0.0);
-        assert_eq!(cached.fill, k.c.layer_01);
-        assert_eq!(cached.border_color, Some(k.c.border_base));
-        assert!(cached.inset[0] >= 9.0);
         for key in [
+            "review-merge-box",
             "merge-pull-request",
             "set-auto-merge",
             "review-check-summary",
