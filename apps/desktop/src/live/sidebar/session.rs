@@ -89,16 +89,18 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
     } else {
         None
     };
+    let action_key = format!("session-actions-{index}");
     let action_visible = selected
         || l.focus_key
             .as_ref()
-            .is_some_and(|key| key.ends_with(&format!("session-actions-{index}")));
+            .is_some_and(|key| key.ends_with(&action_key))
+        || crate::context::is_open_for(s, &action_key);
     let mut actions = row().gap(2.0).center_y().child(
         quiet_button(&ui::MORE, "Session actions")
-            .on_press(move |s: &mut Workspace| super::live_mut(s).session_menu = Some(index))
+            .on_press(move |s: &mut Workspace| crate::context::session_button(s, index))
             .build(k)
             .size(20.0, 20.0)
-            .key(format!("session-actions-{index}"))
+            .key(action_key)
             .group_opacity(if action_visible { 1.0 } else { 0.0 }, 1.0),
     );
     if !super::super::archive_disabled(l, index) {

@@ -501,6 +501,106 @@ fn context_menu_can_rename_the_clicked_worktree() {
     )));
 }
 
+fn session_menu_entries(rt: &Runtime<Workspace>, menu: &str) -> Vec<(String, bool)> {
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.role == "menuitem" && e.path.contains(menu))
+        .filter_map(|e| e.label.map(|label| (label, e.focusable)))
+        .collect()
+}
+
+#[test]
+fn session_actions_share_one_compact_menu_from_the_button_and_secondary_press() {
+    let mut rt = live_runtime_size((800.0, 620.0));
+    rt.update(|s, _| {
+        let l = s.live.as_mut().unwrap();
+        l.app.sessions[1].remote_id = Some("background".into());
+        l.app.sessions[1].title = "Background session".into();
+    });
+    secondary(&mut rt, "live-session-1");
+    let context = session_menu_entries(&rt, "context-menu");
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    click(&mut rt, "session-actions-1");
+    let button = session_menu_entries(&rt, "session-menu");
+    assert_eq!(context, button);
+    let labels: Vec<_> = button.iter().map(|(label, _)| label.as_str()).collect();
+    for label in [
+        "Pin session",
+        "Rename session…",
+        "Refresh session",
+        "Split vertical",
+        "Split horizontal",
+        "Copy session title",
+        "Copy session ID",
+        "Export Markdown…",
+        "Export JSON…",
+        "Archive session",
+    ] {
+        assert!(labels.contains(&label), "missing {label}: {labels:?}");
+    }
+    assert!(!labels.contains(&"Delete session permanently"));
+}
+
+#[test]
+fn session_menu_escape_returns_focus_and_switching_closes_it() {
+    let mut rt = live_runtime_size((800.0, 620.0));
+    rt.update(|s, _| {
+        s.live.as_mut().unwrap().app.sessions[1].remote_id = Some("background".into());
+    });
+    secondary(&mut rt, "live-session-1");
+    assert!(crate::context::is_open(&rt.state));
+    assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(0));
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(!crate::context::is_open(&rt.state));
+    assert!(element(&rt, "session-actions-1").focused);
+    assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(0));
+
+    click(&mut rt, "session-actions-0");
+    assert!(crate::context::is_open(&rt.state));
+    rt.update(|s, _| s.live.as_mut().unwrap().app.select(1));
+    advance(&mut rt, 0.3);
+    assert!(!crate::context::is_open(&rt.state));
+    let l = rt.state.live.as_ref().unwrap();
+    assert_eq!(l.app.selected, Some(1));
+    assert!(!l.app.sessions[0].pinned);
+    assert!(!l.app.sessions[0].archived());
+}
+
+#[test]
+fn preview_session_scene_opens_the_shared_row_menu() {
+    let rt = design_runtime("session", (1280.0, 1000.0));
+    assert!(rt.find("session-menu").is_some());
+    let labels = session_menu_entries(&rt, "session-menu");
+    assert!(
+        labels.iter().any(|(label, _)| label == "Archive session"),
+        "{labels:?}"
+    );
+    assert!(rt.find("archive-session").is_some());
+}
+
+#[test]
+fn general_session_actions_offer_attach_from_both_entry_points() {
+    let mut rt = live_runtime_size((800.0, 620.0));
+    rt.update(|s, _| crate::live::new_general_session(s));
+    advance(&mut rt, 0.2);
+    let index = rt.state.live.as_ref().unwrap().app.selected.unwrap();
+    secondary(&mut rt, &format!("live-session-{index}"));
+    let context = session_menu_entries(&rt, "context-menu");
+    assert!(
+        context
+            .iter()
+            .any(|(label, enabled)| label == "Attach to project…" && *enabled),
+        "{context:?}"
+    );
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    click(&mut rt, &format!("session-actions-{index}"));
+    let button = session_menu_entries(&rt, "session-menu");
+    assert_eq!(context, button);
+}
+
 #[test]
 fn context_worktree_deletion_rechecks_locks_mutations_and_catalog_changes() {
     use caelum_core::application::{Command, Task};

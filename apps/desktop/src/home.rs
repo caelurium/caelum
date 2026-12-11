@@ -59,12 +59,12 @@ pub fn workspace(project: Option<String>) -> Workspace {
 }
 
 pub fn open(s: &mut Workspace) {
+    crate::context::close(s);
     let l = live_mut(s);
     l.panels.remember(&mut l.app);
     l.app.leave_conversation();
     l.panels.screen = Screen::Home;
     l.panels.set_overlay(None);
-    l.session_menu = None;
     l.models = Default::default();
     l.completion = Default::default();
     for draft in &mut l.drafts {

@@ -190,7 +190,7 @@ fn hovering_sessions_keeps_selection_and_switching_keeps_drafts() {
             rt.pointer_move(x, y);
             advance(&mut rt, 0.1);
             assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(0));
-            assert!(rt.state.live.as_ref().unwrap().session_menu.is_none());
+            assert!(!crate::context::is_open(&rt.state));
         }
     }
     assert!(rt.state.live.as_mut().unwrap().app.commands().is_empty());

@@ -11,7 +11,7 @@ pub(crate) fn button(s: &Workspace, k: &Kit) -> El {
             .context
             .opened
             .as_ref()
-            .is_some_and(|m| m.point.is_none());
+            .is_some_and(|m| m.anchor.workspace());
     quiet_button(&ui::MORE, "Workspace menu")
         .expanded(open)
         .on_press(|s: &mut Workspace| open_menu(s, None, TRIGGER.into(), None))

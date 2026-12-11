@@ -136,8 +136,8 @@ impl Entry {
 }
 
 pub fn open(s: &mut Workspace) {
+    crate::context::close(s);
     let l = live_mut(s);
-    l.session_menu = None;
     l.panels.open_palette(State::new());
 }
 

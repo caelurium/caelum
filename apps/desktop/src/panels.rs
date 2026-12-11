@@ -678,7 +678,9 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         return;
     }
     if screen == Screen::Session {
-        live_mut(s).session_menu = live(s).app.selected;
+        if let Some(index) = live(s).app.selected {
+            crate::context::session_button(s, index);
+        }
         return;
     }
     if matches!(screen, Screen::Files | Screen::Changes | Screen::Terminal) {

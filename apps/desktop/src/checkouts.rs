@@ -187,7 +187,7 @@ fn show_selected(l: &mut crate::live::Live) {
     l.panels.clear_routes();
     l.panels.set_overlay(None);
     l.panels.archived = false;
-    l.session_menu = None;
+    crate::context::close_live(l);
     l.app.task(Task::Git {
         project: l.app.active_project.clone().unwrap(),
     });

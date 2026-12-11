@@ -155,7 +155,7 @@ pub(crate) fn open_for_thread(
     l.panels.screen = Screen::Conversation;
     l.panels.set_overlay(None);
     l.panels.archived = false;
-    l.session_menu = None;
+    crate::context::close_live(l);
     l.sync_editors();
     l.focus();
     l.schedule();

@@ -246,6 +246,7 @@ pub(crate) fn shortcut(event: &KeyEvent) -> bool {
 }
 
 pub fn open(s: &mut Workspace, _tx: &mut Tx) {
+    crate::context::close(s);
     let l = live_mut(s);
     let in_secondary_split = l.split.is_visible(l.window_width.get())
         && l.split.active == crate::split::ActivePane::Secondary;
@@ -258,7 +259,6 @@ pub fn open(s: &mut Workspace, _tx: &mut Tx) {
         l.overview.search.focused = true;
         l.overview.usage_requested = false;
         l.panels.set_overlay(None);
-        l.session_menu = None;
         l.models = Default::default();
         l.completion = Default::default();
         for draft in &mut l.drafts {
@@ -287,7 +287,6 @@ pub fn open(s: &mut Workspace, _tx: &mut Tx) {
     l.overview.usage_requested = false;
     l.panels.screen = Screen::Overview;
     l.panels.set_overlay(None);
-    l.session_menu = None;
     l.models = Default::default();
     l.completion = Default::default();
     for draft in &mut l.drafts {

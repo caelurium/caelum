@@ -23,7 +23,7 @@ pub(crate) mod transcript;
 pub use composer::composer;
 pub(crate) use heading::{browse_button, heading, session_badges, session_heading};
 pub(crate) use menus::archive_disabled;
-pub use menus::{close_session_menu, delete_confirmation, new_general_session, overlays};
+pub use menus::{delete_confirmation, new_general_session, overlays};
 pub(crate) use reading::Bookmark;
 pub use runtime::setup;
 pub(crate) use sidebar::SESSION_ROW_HEIGHT;
@@ -92,7 +92,6 @@ pub struct Live {
     patch_inputs: patches::Inputs,
     pub(crate) caches: rows_cache::Caches,
     pub(crate) menu: Option<(&'static str, usize)>,
-    pub session_menu: Option<usize>,
     pub attach_menu: Option<usize>,
     rules_owner: Option<caelum_core::application::SessionKey>,
     delete_confirmation: Option<usize>,
@@ -167,7 +166,6 @@ impl Live {
             patch_inputs: Default::default(),
             caches: Default::default(),
             menu: None,
-            session_menu: None,
             attach_menu: None,
             rules_owner: None,
             delete_confirmation: None,
@@ -236,7 +234,7 @@ impl Live {
         self.sync_editors();
         self.menu = None;
         self.panels.set_overlay(None);
-        self.session_menu = None;
+        crate::context::close_live(self);
         if self.app.selected != selected || (!archived && !self.app.sessions[index].archived()) {
             self.panels.archived = false;
             self.panels.screen = crate::panels::Screen::Conversation;
@@ -249,7 +247,7 @@ impl Live {
             session.archived() && !session.forgotten() && !archive_disabled(self, index)
         }) {
             self.menu = None;
-            self.session_menu = None;
+            crate::context::close_live(self);
             self.delete_confirmation = Some(index);
         }
     }
@@ -286,7 +284,7 @@ impl Live {
                 .is_some_and(|(p, _)| self.app.group_path(p) == self.app.group_path(project));
         self.app.close_project(project);
         self.sync_editors();
-        self.session_menu = None;
+        crate::context::close_live(self);
         self.menu = None;
         if (selected != self.app.selected || review)
             && !matches!(

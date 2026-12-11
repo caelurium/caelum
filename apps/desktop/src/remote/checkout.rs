@@ -94,11 +94,11 @@ pub(crate) fn open_session_row(s: &mut Workspace, link: &VmLink) {
 }
 
 fn show(s: &mut Workspace, focus_draft: bool) {
+    crate::context::close(s);
     let l = live_mut(s);
     l.panels.clear_routes();
     l.panels.set_overlay(None);
     l.panels.screen = Screen::Remote;
-    l.session_menu = None;
     super::conversation::sync_editor(l);
     super::conversation::set_focus(l, focus_draft);
     l.schedule();
