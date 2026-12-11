@@ -65,8 +65,8 @@ fn default_submit_is_monochrome_and_contrast_moves_tokens_in_both_modes() {
     }
     for (density, body, line) in [
         (TranscriptDensity::Compact, 13.0, 19.0),
-        (TranscriptDensity::Comfortable, 14.0, 21.0),
-        (TranscriptDensity::Relaxed, 15.0, 23.0),
+        (TranscriptDensity::Comfortable, 15.0, 26.0),
+        (TranscriptDensity::Relaxed, 16.0, 28.0),
     ] {
         let kit = crate::theme::with_density(crate::theme::kit(true), density);
         assert_eq!(kit.ty.body.size, body);
@@ -399,6 +399,39 @@ fn ui_and_code_fonts_apply_live_and_fall_back_when_missing() {
     };
     assert_eq!(reset, defaults);
     assert_eq!(element(&rt, "ui-font-field").text.as_deref(), Some(""));
+}
+
+#[test]
+fn inline_patch_code_uses_the_code_font_at_every_density() {
+    use rune::text::{TextLayout, TextSystem, resolved_family_of};
+
+    let mut rt = design_runtime("patch-multi", (800.0, 620.0));
+    let code = "restore_owned_draft();";
+    let mut fonts = TextSystem::new(&[], rt.font_families());
+    let mono = rune::TextStyle::new(13.0, 400.0).mono().lh(20.0);
+    let layout = fonts.layout_rich(code, &[], mono, 1.0, None);
+    let expected = resolved_family_of(&TextLayout::Single(layout)).unwrap();
+
+    for density in [
+        TranscriptDensity::Comfortable,
+        TranscriptDensity::Compact,
+        TranscriptDensity::Relaxed,
+    ] {
+        rt.update(|s, _| live_mut(s).app.preferences.density = density);
+        advance(&mut rt, 0.4);
+        let style = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.text.as_deref() == Some(code))
+            .unwrap()
+            .text_style
+            .unwrap();
+        assert_eq!(style.family.as_ref(), Some(&expected), "{density:?}");
+        assert_eq!(
+            (style.size, style.line_height),
+            (mono.size, mono.line_height)
+        );
+    }
 }
 
 #[test]
