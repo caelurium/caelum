@@ -62,8 +62,8 @@ pub(crate) fn session_attention(s: &Workspace, k: &Kit) -> Option<El> {
                 .px(6.0)
                 .h(26.0)
                 .radius(6.0)
-                .child(icon(&ui::BRANCH, 13.0).color(k.c.text_accent))
-                .child(text(&label).font(k.ty.small_medium).color(k.c.text_accent)),
+                .child(icon(&ui::PULL_REQUEST, 14.0).color(k.c.warning.icon))
+                .child(text(&label).font(k.ty.small_medium).color(k.c.warning.fg)),
         )
         .key("session-title-review")
         .role("button")

@@ -46,7 +46,7 @@ pub(crate) fn group(k: &Kit, project: &str, ids: Vec<String>, focused: Option<&s
                 );
                 let owner = id.clone();
                 let pi = id.clone();
-                row()
+                let row = row()
                     .w_full()
                     .center_y()
                     .gap(4.)
@@ -62,6 +62,7 @@ pub(crate) fn group(k: &Kit, project: &str, ids: Vec<String>, focused: Option<&s
                         } else {
                             rune::Color::TRANSPARENT
                         })
+                        .h(48.0)
                         .grow(1.)
                         .min_w(0.)
                         .disabled(!ready)
@@ -77,7 +78,8 @@ pub(crate) fn group(k: &Kit, project: &str, ids: Vec<String>, focused: Option<&s
                             .build(&kit)
                             .label(format!("New Pi session on VM {}", machine.name))
                             .key(format!("launch-pi-{id}")),
-                    )
+                    );
+                crate::context::remote_checkout(row, id.clone(), format!("launch-vm-{id}"))
             },
         )
         .virtual_rows_version(version.finish());

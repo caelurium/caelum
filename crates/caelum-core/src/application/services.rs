@@ -310,11 +310,22 @@ impl Task {
                 project,
                 tree_oid,
                 expected_worktree,
-            } => crate::checkpoints::restore_reviewed(
-                project,
-                tree_oid,
-                expected_worktree.as_deref(),
-            )
+                paths,
+                edits,
+            } => match edits {
+                Some(edits) => crate::checkpoints::restore_turn(
+                    project,
+                    tree_oid,
+                    expected_worktree.as_deref(),
+                    edits,
+                ),
+                None => crate::checkpoints::restore_reviewed(
+                    project,
+                    tree_oid,
+                    expected_worktree.as_deref(),
+                    paths.as_deref(),
+                ),
+            }
             .map(TaskReply::CheckpointRestored),
             Self::Worktrees { project, directory } => {
                 reply!(worktrees.list(project, directory), Worktrees)
@@ -457,7 +468,7 @@ impl Task {
             Self::ImportSettings { path } => Preferences::import_tauri(
                 &std::fs::read_to_string(path).map_err(|e| e.to_string())?,
             )
-            .map(TaskReply::Preferences),
+            .map(|preferences| TaskReply::Preferences(Box::new(preferences))),
         }
     }
 }

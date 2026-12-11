@@ -2,7 +2,7 @@ use caelum_core::application::{
     ContextBreakdown, ContextCategory, ContextCategoryShare, ContextItem, ContextLevel, EntryKind,
     TokenUsage,
 };
-use rune::{Color, El, TextStyle, Tx, col, row, text};
+use rune::{Color, El, Tx, col, row, text};
 use rune_kit::{ButtonVariant, Kit, ProgressCircle, ScrollBar};
 
 use crate::live::{live, live_mut};
@@ -182,7 +182,7 @@ pub fn context_meter(s: &Workspace, k: &Kit, index: usize, wide: bool, interacti
         meter
             .h(24.0)
             .px(pad_x)
-            .radius(6.0)
+            .radius(12.0)
             .fill(fill)
             .border(border_w, border),
     )
@@ -422,15 +422,18 @@ fn category_row(share: &ContextCategoryShare, k: &Kit) -> El {
                 .min_w(0.0),
         )
         .child(
-            text(format!("~{}", compact_tokens(share.estimated_tokens)))
-                .font(k.ty.mono)
-                .color(k.c.text_muted),
+            row().w(52.0).justify_end().child(
+                text(format!("~{}", compact_tokens(share.estimated_tokens)))
+                    .font(k.ty.mono)
+                    .color(k.c.text_muted),
+            ),
         )
         .child(
-            text(format!("{pct}%"))
-                .font(k.ty.mono)
-                .color(k.c.text_faint)
-                .w(32.0),
+            row().w(32.0).justify_end().child(
+                text(format!("{pct}%"))
+                    .font(k.ty.mono)
+                    .color(k.c.text_faint),
+            ),
         )
 }
 
@@ -479,15 +482,17 @@ fn largest_items_section(index: usize, items: &[ContextItem], k: &Kit) -> El {
                             )
                             .child(
                                 text(subtitle)
-                                    .font(TextStyle::new(11.0, 400.0).lh(14.0))
+                                    .font(k.ty.small)
                                     .color(k.c.text_muted)
                                     .truncate(),
                             ),
                     )
                     .child(
-                        text(format!("~{}", compact_tokens(item.estimated_tokens)))
-                            .font(k.ty.mono)
-                            .color(k.c.text_muted),
+                        row().w(52.0).justify_end().child(
+                            text(format!("~{}", compact_tokens(item.estimated_tokens)))
+                                .font(k.ty.mono)
+                                .color(k.c.text_muted),
+                        ),
                     ),
             )
             .key(format!("context-item-{index}-{}", item.entry_id))

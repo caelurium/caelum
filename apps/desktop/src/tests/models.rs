@@ -601,15 +601,26 @@ fn settings_provider_and_composer_choices_apply_to_first_send() {
         );
     });
     fill(&mut rt, "live-draft-0", "Keep this Codex draft");
+    rt.update(|s, _| {
+        s.live.as_mut().unwrap().app.sessions[0].remote_id = Some("displayed-codex".into());
+    });
     choose_workspace_action(&mut rt, "Settings…");
     click(&mut rt, "settings-providers");
     click(&mut rt, "default-provider-trigger");
     click(&mut rt, "option1");
     key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
     click(&mut rt, "new-session");
     let index = rt.state.live.as_ref().unwrap().app.selected.unwrap();
     let draft = format!("live-draft-{index}");
     assert_ne!(index, 0);
+    assert_eq!(
+        rt.state.live.as_ref().unwrap().app.sessions[index]
+            .scope
+            .provider,
+        Provider::OpenCode,
+        "the project's New session action uses its configured default provider"
+    );
     assert_eq!(
         rt.state.live.as_ref().unwrap().drafts[0].text,
         "Keep this Codex draft"

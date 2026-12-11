@@ -1,7 +1,9 @@
 //! Caelum's shared visual vocabulary, used by live views and deterministic previews.
 mod composer;
-pub(crate) mod project_group;
+pub(crate) mod rail;
 pub(crate) mod slider;
+pub(crate) mod tabs;
+pub(crate) mod titlebar;
 
 pub(crate) use composer::composer;
 pub(crate) use composer::composer_card;
@@ -146,6 +148,9 @@ pub fn divider(k: &Kit) -> El {
 pub const POPUP_RADIUS: f32 = 10.0;
 pub const POPUP_OFFSET: f32 = 6.0;
 
+/// The one titlebar band across the window: tabs, history and session controls.
+pub const TITLEBAR_HEIGHT: f32 = 44.0;
+
 pub fn popup_scrim<S: 'static>(
     key: impl Into<String>,
     close: impl Fn(&mut S) + Clone + 'static,
@@ -212,8 +217,6 @@ pub fn popup<S: 'static>(
     let content = content
         .key(key)
         .padding(6.0)
-        .role("menu")
-        .focus_group()
         .modal(true, close)
         .focus_return(anchor);
     layers.push(
@@ -608,6 +611,11 @@ pub static PIN: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M9.5 2.5 13.5 6.5 12 8l-1.5-.5L8 10l.5 2-1.2 1.2L5.5 11.4 2.5 14l2.6-3-1.8-1.8L4.5 8l2 .5L9 6 8.5 4.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
+pub static FORK: Icon = Icon {
+    name: "fork",
+    view: 16.0,
+    body: r#"<circle cx="4.5" cy="3.5" r="1.4" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="11.5" cy="3.5" r="1.4" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="12.5" r="1.4" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4.5 4.9v1.8a2.8 2.8 0 0 0 2.8 2.8h1.4a2.8 2.8 0 0 0 2.8-2.8V4.9M8 9.5v1.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
+};
 pub static BOOKMARK: Icon = Icon {
     name: "bookmark",
     view: 16.0,
@@ -621,6 +629,32 @@ pub static PEACEFUL: Icon = Icon {
 
 pub fn provider_name(provider: caelum_core::application::Provider) -> &'static str {
     provider.name()
+}
+
+static ANTIGRAVITY_PROVIDER: Icon = Icon {
+    name: "provider-antigravity",
+    view: 24.0,
+    body: r#"<path d="M2 18c4 0 5-13 10-13s6 13 10 13" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>"#,
+};
+
+static PI_PROVIDER: Icon = Icon {
+    name: "provider-pi",
+    view: 24.0,
+    body: r#"<path d="M3 7h18M8 7v8c0 2-1 3-2 4m10-12v9c0 2 1 3 3 2" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>"#,
+};
+
+/// One quiet monochrome provider mark for rows, tabs and headings, including
+/// providers without a model catalog brand mark.
+pub fn provider_glyph(provider: caelum_core::application::Provider) -> &'static Icon {
+    provider_glyph_named(provider.name())
+}
+
+pub fn provider_glyph_named(name: &str) -> &'static Icon {
+    match name.to_ascii_lowercase().as_str() {
+        "antigravity" => &ANTIGRAVITY_PROVIDER,
+        "pi" => &PI_PROVIDER,
+        _ => crate::models::brand_glyph(name).unwrap_or(&crate::ORBIT),
+    }
 }
 
 pub fn sidebar_collapse(s: &crate::Workspace, k: &Kit) -> Option<El> {
@@ -694,6 +728,7 @@ pub fn user_bubble(message: &str, attachments: bool, k: &Kit) -> El {
         message,
         attachments,
         rune::memo::window_layout("main-pane").map(|r| r[2]),
+        crate::theme::density(caelum_core::application::TranscriptDensity::Comfortable),
         k,
     )
 }
@@ -702,6 +737,7 @@ pub fn user_bubble_in(
     message: &str,
     attachments: bool,
     container_width: Option<f32>,
+    density: crate::theme::Density,
     k: &Kit,
 ) -> El {
     let maximum = container_width.map_or(660.0, |w| (w - 96.0).clamp(140.0, 660.0));
@@ -717,9 +753,9 @@ pub fn user_bubble_in(
             .min(maximum))
         .max_w(maximum)
         .min_w(0.0)
-        .gap(10.0)
-        .px(14.0)
-        .py(10.0)
+        .gap(density.bubble_gap)
+        .px(density.bubble_px)
+        .py(density.bubble_py)
         .radius(14.0)
         .fill(k.c.layer_02.mix(k.c.bg_base, 0.25))
 }

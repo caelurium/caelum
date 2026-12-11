@@ -210,11 +210,7 @@ fn branch(name: &str, head: bool, k: &Kit) -> El {
     text(name)
         .key(if head { "review-head" } else { "review-base" })
         .font(TextStyle::new(11.0, 450.0).mono())
-        .color(if head {
-            k.c.text_accent
-        } else {
-            k.c.text_muted
-        })
+        .color(if head { k.c.text_base } else { k.c.text_muted })
         .truncate()
         .shrink()
         .min_w(0.0)
@@ -231,7 +227,7 @@ fn branch(name: &str, head: bool, k: &Kit) -> El {
 
 fn state(details: &GitHubPullRequestDetails, k: &Kit) -> El {
     let (name, color) = match details.state.as_str() {
-        "MERGED" => ("Merged", k.c.text_accent),
+        "MERGED" => ("Merged", crate::theme::merged_pull_request(k)),
         "CLOSED" => ("Closed", k.c.danger.fg),
         _ if details.pull_request.is_draft => ("Draft", k.c.text_muted),
         "OPEN" => ("Open", k.c.success.fg),

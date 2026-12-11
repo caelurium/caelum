@@ -8,7 +8,9 @@ use crate::{
 };
 use caelum_core::{
     application::VmDestination,
-    remote::{Lifetime, Picker, Size, Source, VmProvider, native::SessionIntent, valid_branch},
+    remote::{
+        Lifetime, Machine, Picker, Size, Source, VmProvider, native::SessionIntent, valid_branch,
+    },
 };
 use rune::{El, ScrollSpec, col, icon, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
@@ -319,6 +321,44 @@ fn has_machines(s: &Workspace, source: &Source) -> bool {
 }
 
 fn machines(s: &Workspace, k: &Kit, source: &Source, handoff: bool) -> El {
+    machine_list(s, k, source, handoff, None)
+}
+
+/// A targeted handoff shows exactly the chosen machine, or its blocked state.
+pub(super) fn target(s: &Workspace, k: &Kit, target: &Machine) -> El {
+    let l = live(s);
+    let source = match &l.app.remote.picker {
+        Some(Picker::Ready(source)) => source,
+        Some(Picker::Failed { project, error }) => {
+            let project = project.clone();
+            return col()
+                .w_full()
+                .gap(12.0)
+                .child(ui::notice("Couldn’t open this repository on Boat", error, k).role("alert"))
+                .child(
+                    row().w_full().justify_end().child(
+                        ui::Button::new("Retry")
+                            .icon(&ui::REFRESH)
+                            .on_press(move |s: &mut Workspace| {
+                                live_mut(s).app.remote_picker(project.clone())
+                            })
+                            .build(k)
+                            .key("retry-handoff-target"),
+                    ),
+                );
+        }
+        _ => return super::loading("Checking the VM setup…", k),
+    };
+    machine_list(s, k, source, true, Some(target))
+}
+
+fn machine_list(
+    s: &Workspace,
+    k: &Kit,
+    source: &Source,
+    handoff: bool,
+    only: Option<&Machine>,
+) -> El {
     let l = live(s);
     let app = &l.app;
     let intent = l.remote.form.intent;
@@ -337,19 +377,37 @@ fn machines(s: &Workspace, k: &Kit, source: &Source, handoff: bool) -> El {
             k,
         ));
     }
-    for machine in app
-        .remote
-        .inventory
-        .iter()
-        .flat_map(|i| &i.machines)
-        .filter(|m| m.key.account == source.account)
-    {
-        let blocker = if handoff {
-            app.handoff_machine_blocker(machine)
+    let rows: Vec<Machine> = if let Some(target) = only {
+        let current = app
+            .remote
+            .inventory
+            .as_ref()
+            .and_then(|inventory| {
+                inventory
+                    .machines
+                    .iter()
+                    .find(|item| item.key == target.key)
+            })
+            .cloned();
+        vec![current.unwrap_or_else(|| target.clone())]
+    } else {
+        app.remote
+            .inventory
+            .iter()
+            .flat_map(|inventory| &inventory.machines)
+            .filter(|machine| machine.key.account == source.account)
+            .cloned()
+            .collect()
+    };
+    for machine in rows {
+        let blocker = if only.is_some() {
+            app.handoff_target_blocker(&machine)
+        } else if handoff {
+            app.handoff_machine_blocker(&machine)
         } else if intent == SessionIntent::New {
-            app.vm_session_machine_blocker(machine)
+            app.vm_session_machine_blocker(&machine)
         } else {
-            app.reopen_machine_blocker(machine)
+            app.reopen_machine_blocker(&machine)
         };
         let detail = blocker
             .map(str::to_owned)
@@ -440,6 +498,14 @@ fn machines(s: &Workspace, k: &Kit, source: &Source, handoff: bool) -> El {
                     return;
                 }
                 if handoff {
+                    let target = l
+                        .app
+                        .vm_handoff()
+                        .and_then(|handoff| handoff.target())
+                        .map(|target| target.key.clone());
+                    if target.as_ref().is_some_and(|target| target != &owner.key) {
+                        return;
+                    }
                     l.app.confirm_vm_handoff(
                         VmDestination::Existing(owner.clone()),
                         l.remote.form.provider,

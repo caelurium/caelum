@@ -1,6 +1,9 @@
 //! Global command palette (`⌘K`) for jumping to sessions, projects, worktrees, settings, and actions.
+mod density;
 pub(crate) mod destinations;
+mod entry;
 mod execute;
+mod inspector;
 mod projects;
 
 use execute::execute;
@@ -19,18 +22,28 @@ use rune_kit::{Kit, ScrollBar};
 pub struct State {
     pub query: TextEdit,
     pub active: usize,
-    pub(crate) destinations: bool,
+    mode: Mode,
+}
+
+enum Mode {
+    Commands,
+    NewSession,
+    Projects(destinations::picker::Picker),
 }
 
 impl State {
-    pub fn new() -> Self {
+    fn new(mode: Mode) -> Self {
         let mut query = TextEdit::new("");
         query.focused = true;
         Self {
             query,
             active: 0,
-            destinations: false,
+            mode,
         }
+    }
+
+    pub(crate) fn shows_destinations(&self) -> bool {
+        !matches!(self.mode, Mode::Commands)
     }
 }
 
@@ -72,8 +85,10 @@ enum Action {
     ToggleSidebar,
     ToggleInspector,
     TogglePeacefulMode,
+    Density(caelum_core::application::TranscriptDensity),
     Files,
     Changes,
+    Terminal,
     Runner,
     SplitVertical,
     SplitHorizontal,
@@ -108,24 +123,6 @@ struct Entry {
 }
 
 impl Entry {
-    fn cmd(
-        title: &'static str,
-        detail: &'static str,
-        shortcut: Option<&'static str>,
-        keywords: &'static str,
-        action: Action,
-    ) -> Self {
-        Self::new(
-            Section::Commands,
-            title,
-            detail,
-            shortcut,
-            None,
-            keywords,
-            action,
-        )
-    }
-
     fn new(
         section: Section,
         title: impl Into<String>,
@@ -151,9 +148,9 @@ impl Entry {
 }
 
 pub fn open(s: &mut Workspace) {
+    crate::context::close(s);
     let l = live_mut(s);
-    l.session_menu = None;
-    l.panels.open_palette(State::new());
+    l.panels.open_palette(State::new(Mode::Commands));
 }
 
 fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
@@ -220,6 +217,9 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
             Action::OpenProject,
         ),
     ]);
+    if crate::panels::terminal_owner(l).is_some() {
+        inspector::append_terminal(&mut entries);
+    }
     if has_project {
         entries.extend([
             Entry::cmd(
@@ -256,7 +256,7 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
                 "Run checkout command",
                 "Run a shell command in this checkout and attach output",
                 None,
-                "shell terminal test build runner",
+                "shell test build runner",
                 Action::Runner,
             ));
         }
@@ -338,10 +338,10 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
         entries.push(Entry::new(
             Section::Commands,
             "Timeline",
-            "Jump to an earlier prompt in this conversation",
+            "Find a prompt or reply in this conversation",
             None,
             None,
-            "history prompts scroll",
+            "history turns prompts replies bookmarks scroll",
             Action::Timeline,
         ));
         entries.push(Entry::new(
@@ -409,19 +409,7 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
         "toggle sidebar navigation",
         Action::ToggleSidebar,
     ));
-    entries.push(Entry::new(
-        Section::Commands,
-        if s.inspector.is_open() {
-            "Hide inspector"
-        } else {
-            "Show inspector"
-        },
-        "Toggle the right files and changes inspector",
-        Some("⌥⌘I"),
-        None,
-        "toggle inspector panel",
-        Action::ToggleInspector,
-    ));
+    inspector::append_toggle(&mut entries, s.inspector.is_open());
     entries.push(Entry::new(
         Section::Commands,
         if l.app.preferences.peaceful_mode {
@@ -438,6 +426,7 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
         "peaceful quiet focus hide tool calls reasoning clean",
         Action::TogglePeacefulMode,
     ));
+    density::append(&mut entries, l.app.preferences.density);
     entries.push(Entry::new(
         Section::Commands,
         "Settings",
@@ -502,49 +491,36 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
 
     projects::append_entries(&l.app, &mut entries);
 
-    // Settings pages
-    let pages = [
-        (
-            SettingsPage::Appearance,
-            "Settings: Appearance",
-            "Theme, density, and visual preferences",
-            "theme dark light font ui",
-        ),
-        (
-            SettingsPage::Providers,
-            "Settings: Providers",
-            "Configure Codex, OpenCode, and Antigravity providers",
-            "codex opencode antigravity api",
-        ),
-        (
-            SettingsPage::Remote,
-            "Settings: Remote machines",
-            "Manage Boat VMs and remote SSH checkouts",
-            "boat vm ssh cloud",
-        ),
-        (
-            SettingsPage::Worktrees,
-            "Settings: Worktrees",
-            "Configure default worktree directory",
-            "git checkout folder path",
-        ),
-        (
-            SettingsPage::Notifications,
-            "Settings: Notifications",
-            "Desktop alerts when sessions finish or need input",
-            "alerts sound badges",
-        ),
-        (
-            SettingsPage::About,
-            "Settings: About",
-            "Version, updates, and build information",
-            "version update info",
-        ),
-    ];
-    for (page, title, detail, keywords) in pages {
+    for page in SettingsPage::ALL {
+        let (detail, keywords) = match page {
+            SettingsPage::Appearance => (
+                "Theme, density, and visual preferences",
+                "theme dark light font ui",
+            ),
+            SettingsPage::Providers => (
+                "Configure Codex, OpenCode, and Antigravity providers",
+                "codex opencode antigravity api",
+            ),
+            SettingsPage::Remote => (
+                "Manage Boat VMs and remote SSH checkouts",
+                "boat vm ssh cloud",
+            ),
+            SettingsPage::Worktrees => (
+                "Configure default worktree directory",
+                "git checkout folder path",
+            ),
+            SettingsPage::Notifications => (
+                "Desktop alerts when sessions finish or need input",
+                "alerts sound badges",
+            ),
+            SettingsPage::About => (
+                "Version, updates, and build information",
+                "version update info",
+            ),
+        };
         entries.push(Entry::new(
             Section::Settings,
-            title,
+            format!("Settings: {}", page.label()),
             detail,
             None,
             None,
@@ -578,7 +554,7 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(state) = live(s).panels.palette() else {
         return false;
     };
-    if state.destinations {
+    if state.shows_destinations() {
         return destinations::on_key(s, ev, tx);
     }
     let entries = build_entries(s, &state.query.text);
@@ -621,7 +597,7 @@ pub fn view(s: &Workspace, k: &Kit) -> El {
     let Some(state) = live(s).panels.palette() else {
         return col();
     };
-    if state.destinations {
+    if state.shows_destinations() {
         return destinations::view(s, k, state);
     }
     let entries = build_entries(s, &state.query.text);
@@ -729,7 +705,7 @@ pub fn view(s: &Workspace, k: &Kit) -> El {
         list = list.child(row_el);
     }
 
-    let mut body = col()
+    let body = col()
         .w_full()
         .h_full()
         .min_h(0.0)
@@ -755,7 +731,24 @@ pub fn view(s: &Workspace, k: &Kit) -> El {
             )
             .on_input_key(on_key),
         )
-        .child(
+        .child(if count == 0 {
+            col()
+                .key("palette-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .justify_center()
+                .child(
+                    ui::empty(
+                        "No matching results",
+                        "Try a different query or press Esc to close.",
+                        k,
+                    )
+                    .key("palette-empty")
+                    .role("status")
+                    .label("No matching results"),
+                )
+        } else {
             col()
                 .key("palette-scroll")
                 .w_full()
@@ -765,16 +758,8 @@ pub fn view(s: &Workspace, k: &Kit) -> El {
                     stick_bottom: false,
                 })
                 .child(list)
-                .scroll_bar(k),
-        );
-
-    if count == 0 {
-        body = body.child(ui::empty(
-            "No matching results",
-            "Try a different query or press Esc to close.",
-            k,
-        ));
-    }
+                .scroll_bar(k)
+        });
 
     body.child(ui::divider(k)).child(
         row()

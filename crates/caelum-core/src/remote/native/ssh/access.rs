@@ -124,6 +124,19 @@ impl Access {
         self.shutdown.send_replace(true);
     }
 
+    /// A terminal uses this already verified master instead of carrying an identity
+    /// or host key of its own.
+    pub(crate) fn terminal_launch(
+        &self,
+    ) -> Result<crate::remote::native::terminal::Launch, String> {
+        crate::remote::native::terminal::Launch::for_access(
+            &self.socket,
+            &self.host,
+            &self.root,
+            &self.live,
+        )
+    }
+
     pub(in crate::remote::native) async fn bounded<T>(
         &self,
         duration: Duration,

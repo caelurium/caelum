@@ -32,6 +32,7 @@ mod split;
 mod starters;
 mod state;
 mod subagents;
+mod terminal;
 mod theme;
 mod ui;
 mod updates;
@@ -40,6 +41,7 @@ mod worktree;
 #[cfg(test)]
 mod tests;
 
+use app::spec;
 use rune::{
     Cx, El, Icon, Key, KeyEvent, ScrollSpec, Spring, TextStyle, Tx, col, icon, row, text,
     text_input,
@@ -87,9 +89,9 @@ fn quiet_button(glyph: &'static Icon, label: &str) -> IconButton {
         .control_size(ControlSize::Regular)
 }
 
-fn sidebar(s: &Workspace, k: &Kit) -> El {
+fn sidebar(s: &Workspace, k: &Kit, translucent: bool) -> El {
     if s.live.is_some() {
-        return live::sidebar(s, k);
+        return live::sidebar(s, k, translucent);
     }
     let mut sidebar = Sidebar::new()
         .label("Sessions")
@@ -462,25 +464,23 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     };
     let k = s.live.as_ref().map_or_else(
         || theme::kit(dark),
-        |live| {
-            theme::appearance(
-                dark,
-                &live.app.preferences.theme_family,
-                &live.app.preferences.accent_color,
-            )
-        },
+        |live| theme::active(&live.app.preferences, dark),
     );
     let vercel = s
         .live
         .as_ref()
-        .is_some_and(|l| l.app.preferences.theme_family == "vercel");
+        .is_some_and(|l| l.app.preferences.theme_family_for(dark) == "vercel");
     let pane_border = if vercel {
         k.alpha(k.c.text_base, 0.12)
     } else {
         k.c.border_base
     };
     let mut layers = Vec::new();
-    let window_width = cx.layout("shell").map_or(1280.0, |r| r[2]);
+    if settings::is_open(s) {
+        return settings::window(s, &k, cx.titlebar_inset(), &mut layers);
+    }
+    // Both the split view and the activity rail use the outer window's breakpoint.
+    let window_width = cx.layout("workspace-root").map_or(1280.0, |r| r[2]);
 
     let mut sidebar_pane = s.sidebar;
     let mut inspector_pane = s.inspector;
@@ -649,35 +649,45 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             )
             .a11y_hidden()
     }));
-    let toolbar = Toolbar::new()
-        .leading(
-            panels::route_toolbar(s, &k)
-                .unwrap_or_else(|| split::toolbar_heading(s, &k, cx, window_width, pane_border)),
-        )
-        .trailing(if s.live.is_some() {
-            row()
-                .center_y()
-                .gap(4.0)
-                .children(peaceful_toggle(s, &k))
-                .child(context::workspace_button(s, &k))
+    // In the live workspace the single global titlebar above covers this band; the shell
+    // keeps it only as the reserved drag/traffic-light height. Fixture views keep the
+    // standalone header.
+    let toolbar =
+        if s.live.is_some() {
+            Toolbar::new()
         } else {
-            quiet_button(
-                &shell::INSPECTOR,
-                if s.inspector.is_open() {
-                    "Hide changes"
-                } else {
-                    "Show changes"
-                },
-            )
-            .expanded(s.inspector.is_open())
-            .on_press(|s: &mut Workspace| s.inspector.toggle())
-            .build(&k)
-            .key("inspector-toggle")
-        });
+            Toolbar::new()
+                .leading(panels::route_toolbar(s, &k).unwrap_or_else(|| {
+                    split::toolbar_heading(s, &k, cx, window_width, pane_border)
+                }))
+                .trailing(
+                    quiet_button(
+                        &shell::INSPECTOR,
+                        if s.inspector.is_open() {
+                            "Hide changes"
+                        } else {
+                            "Show changes"
+                        },
+                    )
+                    .expanded(s.inspector.is_open())
+                    .on_press(|s: &mut Workspace| s.inspector.toggle())
+                    .build(&k)
+                    .key("inspector-toggle"),
+                )
+        };
 
     let mut shell_kit = k.clone();
     shell_kit.radius.lg = 0.0;
     shell_kit.c.border_muted = k.c.bg_base;
+    let translucent = cfg!(target_os = "macos")
+        && sidebar_pane.is_open()
+        && s.live
+            .as_ref()
+            .is_some_and(|l| l.app.preferences.translucent_sidebar);
+    if translucent {
+        // The material is behind the Metal layer; an opaque SplitView would hide it.
+        shell_kit.c.bg_deep = rune::Color::TRANSPARENT;
+    }
     let main = if let Some(bar) = s.live.as_ref().and_then(|_| remote::native::banner(s, &k)) {
         col()
             .w_full()
@@ -688,12 +698,13 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     } else {
         main
     };
+    let inset = if s.live.is_some() { 0.0 } else { 12.0 };
     let shell = SplitView::new(main)
         .sidebar(
             &sidebar_pane,
             |s: &mut Workspace| &mut s.sidebar,
             if sidebar_pane.is_open() {
-                sidebar(s, &k)
+                sidebar(s, &k, translucent)
             } else {
                 rune::el()
             },
@@ -718,11 +729,11 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .frame_inset(0.0)
-        .sidebar_padding(12.0, 12.0)
+        .sidebar_padding(inset, inset)
         .sidebar_toggle(SidebarToggle::new())
         .pane_motion(PaneMotion::new().spring(Spring::new(0.22, 0.0)))
         .reduced_motion(cx.is_reduced_motion());
-    let shell = if s.sidebar.is_open() {
+    let shell = if s.live.is_some() || s.sidebar.is_open() {
         shell.hide_sidebar_toggle()
     } else {
         shell
@@ -735,17 +746,41 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         context::overlay(s, &k, &mut layers);
         live::delete_confirmation(s, &k, &mut layers);
     }
+    let titlebar = ui::titlebar::view(s, &k, cx, window_width, sidebar_pane.is_open(), pane_border);
+    let body = if let Some(rail) = ui::rail::visible(window_width)
+        .then(|| ui::rail::view(s, &k))
+        .flatten()
+    {
+        row()
+            .w_full()
+            .h_full()
+            .child(rail)
+            .child(shell.grow(1.0).min_w(0.0))
+    } else {
+        shell
+    };
     col()
+        .key("workspace-root")
         .w_full()
         .h_full()
         .on_key(on_key)
+        .on_paste(|s: &mut Workspace, text, tx| {
+            if tx.focus_within("terminal-screen") {
+                panels::terminal_paste(s, text);
+            }
+        })
         .on_secondary_press(context::workspace)
-        .child(shell)
+        .children(translucent.then(|| {
+            rune::el()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h(shell::TOOLBAR_HEIGHT)
+                .fill(k.c.bg_deep)
+                .a11y_hidden()
+        }))
+        .child(body)
+        .children(titlebar)
         .children(layers)
-}
-
-fn spec() -> rune::AppSpec<Workspace> {
-    app::spec()
 }
 
 fn main() {

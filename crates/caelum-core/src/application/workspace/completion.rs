@@ -89,8 +89,7 @@ impl Workspace {
         {
             let session = &mut self.sessions[index];
             session.attaching = session.attaching.saturating_sub(1);
-            if self.selected != Some(index)
-                || session.archived()
+            if session.archived()
                 || generation != session.completion_generation
                 || draft
                     != (if side {

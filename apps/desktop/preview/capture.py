@@ -6,12 +6,19 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import subprocess
+import sys
 import time
 from typing import NamedTuple
 
 root = Path(__file__).resolve().parents[3]
-scenes = ("", "inspector", "compact", "settings", "providers", "provider-error", "notifications", "storage", "about", "models", "models-empty", "launcher", "session", "timeline", "timeline-empty", "usage", "usage-loading", "stats", "stats-empty", "stats-loading", "stats-error", "commands", "shells", "working", "thinking", "retrying", "stopping", "empty", "error", "review-loading", "review-error", "discussion", "tools", "review", "checks", "mentions", "images", "image-preview", "files", "files-loading", "changes-empty", "approval", "questions", "crowded", "worktrees", "worktrees-loading", "worktrees-error")
+scenes = ("", "inspector", "compact", "settings", "providers", "provider-error", "notifications", "storage", "about", "models", "models-empty", "launcher", "session", "timeline", "timeline-empty", "usage", "usage-loading", "stats", "stats-empty", "stats-loading", "stats-error", "commands", "shells", "working", "thinking", "retrying", "stopping", "empty", "error", "review-loading", "review-error", "review-threads", "discussion", "tools", "review", "checks", "mentions", "images", "image-preview", "files", "files-tree", "files-loading", "changes-empty", "changes-statuses", "approval", "questions", "crowded", "worktrees", "worktrees-loading", "worktrees-error")
 interactions = {
+    "window-chrome": ("inspector", []),
+    "window-chrome-collapsed": ("inspector", [{"t": 0.25, "key": "sidebar-toggle"}]),
+    "project-switcher": ("sidebar-worktrees-projects", [{"t": 0.25, "key": "open-launcher"}]),
+    "project-switcher-search": ("sidebar-worktrees-projects", [
+        {"t": 0.25, "key": "open-launcher"}, {"t": 0.5, "paste": "fix/key-navigation"},
+    ]),
     "checkpoint-restore": ("checkpoints", [{"t": 0.25, "key": "checkpoint-restore"}]),
     "context-usage-details": ("messages", [{"t": 0.25, "key": "context-usage"}]),
     "vm-tool-output": ("remote-trace", []),
@@ -23,13 +30,32 @@ interactions = {
     "remote-provider": ("remote-machine", [{"t": 0.1, "type": "key", "name": "Escape"}, {"t": 0.35, "key": "agent-trigger"}]),
     "remote-sessions": ("remote-machine", [{"t": 0.1, "type": "key", "name": "Escape"}, {"t": 0.25, "key": "vm-threads"}, {"t": 0.45, "key": "new-vm-session"}, {"t": 0.7, "key": "vm-threads"}]),
     "remote-create-ready": ("remote-create", []),
-    "remote-remove": ("remote-working", [{"t": 0.25, "key": "remove-remote-checkout-example"}]),
+    "remote-remove": ("remote-working", [
+        {"t": 0.15, "type": "key", "name": "n", "cmd": True, "shift": True},
+        {"t": 0.35, "type": "secondary-click", "key": "launch-vm-checkout-example"},
+        {"t": 0.5, "type": "key", "name": "End"},
+        {"t": 0.65, "type": "key", "name": "Enter"},
+    ]),
     "home-continue-on-vm": ("home-draft", [{"t": 0.25, "key": "composer-target"}, {"t": 0.5, "key": "continue-on-vm"}]),
     "remote-handoff-new": ("remote-handoff", [{"t": 0.25, "key": "handoff-new-vm"}]),
     "question-invalid": ("questions", [{"t": 0.25, "key": "question-fixture-target-0"}, {"t": 0.5, "key": "question-submit-fixture"}]),
     "question-pending": ("questions", [{"t": 0.25, "key": "question-submit-fixture"}]),
     "conversation-overview-idle": ("session-feed", [{"t": 0.25, "key": "nav-overview"}]),
-    "session-feed-search": ("session-feed", [{"t": 0.25, "key": "session-search"}, {"t": 0.4, "paste": "focus"}]),
+    "overview-activity-usage": ("conversation-overview", [{"t": 0.25, "key": "overview-summary-toggle"}]),
+    "session-feed-search": ("session-feed", [
+        {"t": 0.2, "key": "search-sessions"},
+        {"t": 0.35, "paste": "focus"},
+        {"t": 0.5, "type": "move", "x": 0, "y": 0},
+    ]),
+    "session-feed-group-collapsed": ("session-feed", [
+        {"t": 0.2, "key": "live-session-3"},
+        {"t": 0.35, "type": "key", "name": "Left"},
+        {"t": 0.5, "type": "move", "x": 0, "y": 0},
+    ]),
+    "session-feed-pr": ("session-review-feedback", [
+        {"t": 0.25, "key": "session-pull-request-0"},
+        {"t": 0.4, "type": "move", "x": 0, "y": 0},
+    ]),
     "provider-history": ("session-feed", [{"t": 0.15, "key": "live-session-3"}, {"t": 0.3, "key": "live-draft-3"}, {"t": 0.4, "paste": "/sessions"}, {"t": 0.55, "type": "key", "name": "Enter"}]),
     "composer-focus": ("", [{"t": 0.25, "key": "live-draft-0"}]),
     "check-details": ("merge-ready", [{"t": 0.25, "key": "review-checks-toggle"}]),
@@ -48,10 +74,15 @@ interactions = {
     "models-favorites": ("models", [{"t": 0.25, "key": "model-filter-favorites"}]),
     "models-search": ("models", [{"t": 0.25, "key": "model-search"}, {"t": 0.4, "paste": "moonshot go"}]),
     "settings-hover": ("settings", [{"t": 0.25, "type": "move", "key": "settings-providers"}]),
+    "settings-search": ("vercel-settings", [{"t": 0.15, "type": "key", "name": "f", "cmd": True}, {"t": 0.35, "paste": "contrast"}]),
+    "settings-search-density": ("vercel-settings", [{"t": 0.15, "type": "key", "name": "f", "cmd": True}, {"t": 0.3, "paste": "relaxed"}, {"t": 0.5, "type": "key", "name": "Enter"}]),
+    "settings-search-fonts": ("vercel-settings", [{"t": 0.15, "type": "key", "name": "f", "cmd": True}, {"t": 0.3, "paste": "ui font"}, {"t": 0.5, "type": "key", "name": "Enter"}]),
+    "settings-search-family": ("vercel-settings", [{"t": 0.15, "type": "key", "name": "f", "cmd": True}, {"t": 0.3, "paste": "dark theme family"}, {"t": 0.5, "type": "key", "name": "Enter"}]),
+    "settings-search-import": ("vercel-settings", [{"t": 0.15, "type": "key", "name": "f", "cmd": True}, {"t": 0.3, "paste": "import theme"}, {"t": 0.5, "type": "key", "name": "Enter"}]),
     "worktrees-form": ("worktree-create", []),
     "worktree-prune-preview": ("worktrees", [{"t": 0.25, "key": "prune-worktrees"}]),
     "composer-add": ("composer-options", [{"t": 0.25, "key": "composer-add"}]),
-    "composer-branch": ("composer-options", [{"t": 0.25, "key": "composer-branch"}]),
+    "composer-target": ("composer-options", [{"t": 0.25, "key": "composer-target"}]),
     "composer-agent": ("composer-options", [{"t": 0.25, "key": "agent-trigger"}]),
     "composer-effort": ("composer-options", [{"t": 0.25, "key": "effort-trigger"}]),
     "composer-queue-expanded": ("composer-queued", [{"t": 0.25, "key": "toggle-queued-messages"}]),
@@ -61,6 +92,14 @@ interactions = {
         {"t": 0.25, "key": "turn-summary-toggle-0-reply"},
         {"t": 0.5, "key": "turn-summary-file-0-reply-0"},
     ]),
+    "turn-summary-review": ("turn-summary", [
+        {"t": 0.25, "key": "turn-summary-review-0-reply"},
+    ]),
+    "turn-summary-undo": ("turn-summary", [
+        {"t": 0.25, "key": "turn-summary-undo-0-reply"},
+    ]),
+    "message-actions-hover": ("message-actions", [{"t": 0.25, "type": "move", "key": "bookmark-response-0-opencode-action"}]),
+    "message-actions-pinned": ("message-actions", [{"t": 0.25, "key": "bookmark-response-0-opencode-action"}]),
     "subagents-expanded": ("subagents-mixed", [{"t": 0.25, "key": "subagents-composer-toggle"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
     "subagents-hover": ("subagents-mixed", [{"t": 0.25, "type": "move", "key": "subagents-composer-toggle"}]),
     "subagents-transcript-expanded": ("subagents-mixed", [{"t": 0.25, "key": "subagent-0-batch-opencode-tool-explore"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
@@ -79,8 +118,12 @@ interactions = {
     "session-hover": ("session", [{"t": 0.25, "type": "move", "key": "archive-session"}]),
     "stats-details": ("stats", [{"t": 0.25, "type": "scroll", "key": "command-results", "dy": -420, "dur": 0.2}]),
     "stats-projects": ("stats", [{"t": 0.25, "key": "stats-project-trigger"}]),
-    "timeline-search": ("timeline", [{"t": 0.25, "key": "timeline-search"}, {"t": 0.3, "paste": "draft"}]),
+    "timeline-search": ("timeline", [{"t": 0.25, "key": "timeline-search"}, {"t": 0.3, "paste": "tab strip"}]),
     "review-navigation": ("review", [{"t": 0.25, "key": "review-nav-toggle"}]),
+    "review-threads-overview": ("review-threads", [
+        {"t": 0.3, "key": "review-tab-0"},
+        {"t": 0.55, "type": "scroll", "key": "review-overview-scroll", "dy": -650, "dur": 0.2},
+    ]),
     "review-line-comment": ("review", [
         {"t": 0.16, "type": "move", "key": "df0.o2/gutter/plus"},
         {"t": 0.3, "key": "df0.o2/gutter/plus"},
@@ -98,21 +141,31 @@ interactions = {
     "shells-hide": ("shells-many", [{"t": 0.25, "key": "toggle-background-shells"}]),
     "shells-reopen": ("shells-collapsed", [{"t": 0.25, "key": "toggle-background-shells"}]),
     "composer-shell-commands": ("shells-many", [{"t": 0.15, "key": "live-draft-0"}, {"t": 0.25, "type": "key", "name": "a", "cmd": True}, {"t": 0.4, "paste": "/"}]),
-    "vercel-select": ("settings", [{"t": 0.25, "key": "family-vercel"}]),
+    "vercel-select": ("settings", [{"t": 0.25, "key": "family-dark-vercel"}]),
     "vercel-providers": ("vercel-settings", [{"t": 0.25, "key": "settings-providers"}]),
     "vercel-notifications": ("vercel-settings", [{"t": 0.25, "key": "settings-notifications"}]),
     "patch-collapsed": ("vercel-patch-multi", [{"t": 0.25, "key": "tool-0-opencode-tool-patch"}]),
     "patch-expanded": ("vercel-patch-long", [{"t": 0.8, "key": "expand-patch-0-opencode-tool-patch"}]),
     "compaction-summary": ("compaction", [{"t": 0.25, "key": "compaction-0-opencode-compact"}]),
     "tool-error-expanded": ("tool-failure", [{"t": 0.25, "key": "tool-0-opencode-tool-run"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
+    "work-fold-exit-peaceful": ("work-fold-exit", [{"t": 0.25, "key": "peaceful-mode-toggle"}]),
     "tool-output-full": ("tool-output-long", [{"t": 0.25, "key": "tool-output-0-opencode-tool-run-Output-expand"}]),
+    "approval-floating-approve": ("approval-floating", [{"t": 0.3, "key": "floating-approval-approve"}]),
+    "approval-floating-decided": ("approval-floating", [
+        {"t": 0.2, "key": "nav-overview"},
+        {"t": 0.4, "key": "overview-tab-prs"},
+        {"t": 0.6, "key": "floating-approval-approve"},
+        {"t": 0.8, "key": "floating-approval-deny"},
+    ]),
 }
 scenes += ("worktree-create", "shell-output", "shells-many", "messages", "archive", "overview", "overview-empty", "overview-blocked", "overview-long", "overview-stale")
-scenes += ("composer-options", "composer-split", "files-tabs", "tools-collapsed", "merge-ready", "merge-blocked", "merge-pending", "merge-conflicts", "merge-behind", "merge-draft", "merge-merged", "merge-closed")
+scenes += ("composer-options", "composer-commands", "composer-long-command", "composer-split", "files-tabs", "tools-collapsed", "merge-ready", "merge-blocked", "merge-pending", "merge-conflicts", "merge-behind", "merge-draft", "merge-merged", "merge-closed")
+scenes += ("terminal",)
 scenes += ("merge-auto-enabled", "merge-auto-error")
 scenes += ("overview-cached",)
 scenes += ("provider-timeout", "provider-rejection")
-scenes += ("turn-summary", "turn-summary-compact")
+scenes += ("turn-summary", "turn-summary-compact", "message-actions", "steering")
+scenes += ("work-fold", "work-fold-expanded", "work-fold-live", "work-fold-failed", "work-fold-exit")
 scenes += ("composer-skills",)
 scenes += ("shells-collapsed", "vercel", "vercel-settings", "sidebar-projects")
 scenes += ("shell-completed", "shell-output-completed")
@@ -140,10 +193,11 @@ scenes += ("remote-runner",)
 scenes += ("edit-branch", "rewind-checkpoint", "rename-session")
 scenes += ("remote-handoff",)
 scenes += ("home", "home-empty", "home-draft", "home-projects")
-scenes += ("approval-rules", "prompt-templates")
+scenes += ("approval-rules", "approval-floating", "prompt-templates")
 scenes += ("update-downloading", "update-verifying", "update-preparing", "update-cancelling", "update-failed", "update-success")
 scenes += ("mermaid", "mermaid-architecture", "mermaid-sequence", "mermaid-fallback", "markdown-preview")
 scenes += ("diagram-inspector",)
+scenes += ("density-comfortable", "density-compact", "density-relaxed")
 
 
 class Expect(NamedTuple):
@@ -151,17 +205,62 @@ class Expect(NamedTuple):
 
     roles: tuple[tuple[str, str], ...] = ()
     source: str | None = None
+    texts: tuple[str, ...] = ()
 
 
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 EXPECTATIONS = {
+    "approval-floating": Expect(
+        (("alertdialog", "Approval needed"), ("button", "Approve"), ("button", "Deny"))
+    ),
+    "approval-floating-approve": Expect(
+        (("alertdialog", "Approval needed"), ("button", "Approve"), ("button", "Deny")),
+        texts=("cargo clippy -p rune --lib -- -D warnings",),
+    ),
+    "approval-floating-decided": Expect(
+        (
+            ("region", "Overview"),
+            ("alertdialog", "Approval needed"),
+            ("button", "Approve"),
+            ("button", "Deny"),
+        ),
+        texts=(
+            "cargo test -p rune --lib keyboard_focus -- --nocapture",
+            "Waiting for the current decision.",
+            "No open pull requests",
+        ),
+    ),
+    "session-feed-search": Expect(
+        (("listitem", "Keep keyboard focus in the editor"),),
+        texts=("Keep keyboard focus in the editor",),
+    ),
+    "session-feed-group-collapsed": Expect(
+        (("button", "Recent threads"),),
+        texts=("Recent",),
+    ),
+    "session-feed-pr": Expect(
+        (("tab", "Overview"), ("tab", "Files changed (12)")),
+        texts=("Refine session navigation", "Changes requested"),
+    ),
+    "overview-activity-usage": Expect((("button", "Session statistics"),), texts=("Machines", "Allowances")),
+    "project-switcher": Expect(
+        (("dialog", "Projects"), ("button", "Open project caelum"), ("button", "Open project rune")),
+        texts=("Worktrees 2",),
+    ),
+    "project-switcher-search": Expect(
+        (("button", "Open worktree key-navigation"),), texts=("Worktrees", "fix/key-navigation")
+    ),
+    "timeline-search": Expect(texts=("The tab strip now restores the selected thread.", "continue")),
     "diagram-inspector": Expect((("region", "Mermaid diagram"), ("img", "Mermaid diagram"))),
     "mermaid": Expect(MERMAID),
     "mermaid-architecture": Expect(MERMAID),
     "mermaid-sequence": Expect(MERMAID),
     "mermaid-fallback": Expect(source=FALLBACK_SOURCE),
     "markdown-preview": Expect(MERMAID),
+    "work-fold": Expect((("button", "Worked for 1m 13s"),)),
+    "work-fold-expanded": Expect((("button", "Worked for 1m 13s"),)),
+    "work-fold-exit": Expect((("button", "Run cargo test retry"),)),
 }
 # A cold font cache can outlast the first snapshot even with Rune's layout settling.
 READINESS_AT = ("1.6", "3.2", "6.4")
@@ -169,12 +268,6 @@ READINESS_AT = ("1.6", "3.2", "6.4")
 
 class NotReady(ValueError):
     """The capture succeeded but the expected content was not visible."""
-
-
-def expectation(command):
-    if "--scene" not in command:
-        return None
-    return EXPECTATIONS.get(command[command.index("--scene") + 1])
 
 
 def capture_plan(binary, output, only=()):
@@ -193,6 +286,7 @@ def capture_plan(binary, output, only=()):
                 script = output / f"{name}-input.json"
                 command = [
                     str(binary), "--design-fixture", "--theme", theme,
+                    *(["--chrome"] if label in ("window-chrome", "window-chrome-collapsed") else []),
                     "--scale", "1", "--at", "1.8" if label == "patch-expanded" else "1", "--size",
                     "800x620" if compact or scene in ("compact", "crowded") else "1280x1000",
                     *(["--scene", scene] if scene else []),
@@ -200,11 +294,12 @@ def capture_plan(binary, output, only=()):
                     "--tree", str(output / f"{name}.json"),
                     *(["--script", str(script)] if events else []),
                 ]
-                if expectation(command):
-                    # Diagram rasters finish on the worker, so these need wall time.
+                expect = EXPECTATIONS.get(label, EXPECTATIONS.get(scene))
+                if expect:
+                    # Wait for the interaction or asynchronous content to settle.
                     command[command.index("--at") + 1] = READINESS_AT[0]
                     command += ["--realtime", "--settle"]
-                plan.append((name, command, events))
+                plan.append((name, command, events, expect))
     return plan
 
 
@@ -232,6 +327,12 @@ def check_expectations(tree, expect):
             for element in elements
         ):
             raise NotReady(f"native preview is not settled: no visible {role} {label!r}")
+    for text in expect.texts:
+        if not any(
+            text in (element.get("text") or "") and visible(element)
+            for element in elements
+        ):
+            raise NotReady(f"native preview is not settled: no visible text {text!r}")
     if expect.source and (
         not any(
             element.get("role") == "code" and visible(element)
@@ -242,12 +343,55 @@ def check_expectations(tree, expect):
         raise NotReady("native preview is not settled: raw source block is missing")
 
 
+def check_window_chrome(tree, collapsed, diagnostics):
+    """Check the rail itself: Rune's traffic-light report only covers text and controls."""
+    if sys.platform == "darwin" and "rune: chrome: traffic lights at " not in diagnostics:
+        raise ValueError("Missing native traffic-light geometry")
+    if " overlaps the traffic lights at " in diagnostics:
+        raise ValueError("Titlebar control overlaps the native traffic lights")
+    elements = [e for e in tree["elements"] if visible(e)]
+    titlebars = [e for e in elements if e.get("key") == "workspace-titlebar"]
+    if len(titlebars) != 1:
+        raise ValueError(f"Expected one workspace titlebar, found {len(titlebars)}")
+    toggles = [e for e in elements if e.get("key") == "sidebar-toggle" and not e.get("inert")]
+    if len(toggles) != 1 or toggles[0].get("expanded") != (not collapsed):
+        raise ValueError("Sidebar toggle did not reach the expected state")
+    _, y, _, height = titlebars[0]["rect"]
+    rail = [e for e in elements if e.get("key") in ("activity-rail", "activity-rail-divider")]
+    wide = tree["viewport"][0] >= 1040
+    if len(rail) != (2 if wide else 0):
+        raise ValueError("Activity rail and divider do not match the window width")
+    for e in rail:
+        if e["rect"][1] < y + height - 0.5:
+            raise ValueError(f"{e['key']} crosses the titlebar")
+    for destination in ("Home", "Overview"):
+        controls = [e for e in elements if e.get("label") == destination
+                    and e.get("role") in ("tab", "button", "link") and not e.get("inert")]
+        if len(controls) != 1:
+            raise ValueError(f"Expected a single {destination} destination, found {len(controls)}")
+
+
+def check_turn_summary(tree, events):
+    toggle_key = "turn-summary-toggle-0-reply"
+    file_key = "turn-summary-file-0-reply-0"
+    clicked = {event.get("key") for event in events or ()}
+    if not clicked.issubset({toggle_key, file_key}):
+        return  # Other actions can navigate away from the turn.
+    elements = {e["key"]: e for e in tree["elements"] if e.get("key") and visible(e)}
+    summary = elements.get("turn-summary-0-reply")
+    if not summary or summary.get("borderColor", "#00000000")[-2:] != "00":
+        raise ValueError("Expected a visible, borderless turn edit summary")
+    if (elements.get(toggle_key, {}).get("expanded") != (toggle_key in clicked)
+            or (file_key in elements) != (toggle_key in clicked)
+            or ("turn-summary-diff-0-reply-0" in elements) != (file_key in clicked)):
+        raise ValueError("Turn summary did not show the expected files or recorded diff")
+
+
 def capture_one(item, output, timeout):
-    name, command, events = item
+    name, command, events, expect = item
     started = time.perf_counter()
     logs = []
     error = None
-    expect = expectation(command)
     schedule = READINESS_AT if expect and expect.roles else (None,)
     try:
         for suffix in (".log", "-input.json"):
@@ -278,10 +422,12 @@ def capture_one(item, output, timeout):
                 if image.read(8) != b"\x89PNG\r\n\x1a\n":
                     raise ValueError("Missing or invalid PNG")
             try:
-                check_expectations(
-                    json.loads((output / f"{name}.json").read_text()),
-                    expect,
-                )
+                tree = json.loads((output / f"{name}.json").read_text())
+                check_expectations(tree, expect)
+                if "--chrome" in command:
+                    check_window_chrome(tree, "window-chrome-collapsed" in name, result.stderr)
+                if "--scene" in command and command[command.index("--scene") + 1] == "turn-summary":
+                    check_turn_summary(tree, events)
             except NotReady as failure:
                 if attempt == len(schedule):
                     raise
@@ -329,9 +475,16 @@ def main():
     parser.add_argument("--only", action="append", default=[], metavar="LABEL",
                         help="capture only this scene or interaction label (repeatable)")
     args = parser.parse_args()
-    subprocess.run(["cargo", "build", "--locked", "-p", "caelum-desktop"], check=True, cwd=root)
+    build = subprocess.run(
+        ["cargo", "build", "--locked", "-p", "caelum-desktop", "--message-format=json-render-diagnostics"],
+        cwd=root, text=True, stdout=subprocess.PIPE, check=True,
+    )
+    artifacts = (json.loads(line) for line in build.stdout.splitlines() if line.startswith("{"))
+    binary = next(Path(item["executable"]) for item in artifacts
+                  if item["reason"] == "compiler-artifact" and item.get("executable")
+                  and item["target"]["name"] == "caelum-desktop")
     output = args.output.resolve()
-    plan = capture_plan(root / "target/debug/caelum-desktop", output, args.only)
+    plan = capture_plan(binary, output, args.only)
     capture_all(plan, output, args.workers)
 
 

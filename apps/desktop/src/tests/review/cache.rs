@@ -27,8 +27,8 @@ fn cached_reviews_show_files_without_presenting_old_checks_as_current() {
             element(&rt, "review-cached").text.as_deref(),
             Some("Cached · refreshing")
         );
-        assert!(element(&rt, "review-cached-readiness").visible[3] > 0.0);
         for key in [
+            "review-merge-box",
             "merge-pull-request",
             "set-auto-merge",
             "review-check-summary",

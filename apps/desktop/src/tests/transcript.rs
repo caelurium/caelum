@@ -1,6 +1,7 @@
 use super::*;
 
 mod bookkeeping;
+mod fold;
 mod identity;
 mod relocation;
 mod scroll;
@@ -72,7 +73,7 @@ fn reminders_are_absent_from_transcript_copy_and_timeline_with_stable_jumps() {
     l.app.sessions[0].conversation = Default::default();
     let mut messages = vec![
         serde_json::json!({"id":"prompt","type":"user","text":"Visible café prompt"}),
-        serde_json::json!({"id":"answer","type":"assistant","content":[{"id":"text","type":"text","text":"Visible answer<system-reminder>internal secret</system-reminder>"}]}),
+        serde_json::json!({"id":"answer","type":"assistant","finish":"stop","content":[{"id":"text","type":"text","text":"Visible answer<system-reminder>internal secret</system-reminder>"}]}),
     ];
     messages.extend((0..30).map(|i| serde_json::json!({"id":format!("hidden-{i}"),"type":"synthetic","text":"<system-reminder>internal secret</system-reminder>"})));
     l.app.sessions[0].conversation.history(

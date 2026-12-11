@@ -86,6 +86,10 @@ impl Panels {
         self.navigation.stack.last()
     }
 
+    pub(crate) fn route_screen(&self) -> Option<Screen> {
+        self.route().map(|r| r.content.screen())
+    }
+
     fn stale_page(&self, l: &Live) -> bool {
         self.navigation
             .stack
@@ -316,7 +320,10 @@ pub(crate) fn route_toolbar(s: &Workspace, k: &Kit) -> Option<El> {
         return None;
     }
     let route = l.panels.route().filter(|_| !l.panels.stale_page(l))?;
-    let title = super::overlays::title(s, &route.content)?;
+    if route.content.screen() == Screen::Settings {
+        return None;
+    }
+    let title = route.content.title(s);
     let id = route.id;
     let close = move |s: &mut Workspace, tx: &mut Tx| {
         if live(s).panels.route_id() == Some(id) {
@@ -352,9 +359,8 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>, rule: run
     let Some(route) = l.panels.route().filter(|_| !l.panels.stale_page(l)) else {
         return col();
     };
-    let Some((title, body)) = super::overlays::body(s, k, &route.content, layers) else {
-        return col();
-    };
+    let title = route.content.title(s);
+    let body = route.content.body(s, k, layers);
     let id = route.id;
     let close = move |s: &mut Workspace, tx: &mut Tx| {
         if live(s).panels.route_id() == Some(id) {
@@ -364,7 +370,7 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>, rule: run
     let page = l.panels.placement(l.window_width.get()) == Some(Placement::Page);
     // Vercel docks routes flush on the shell like Files/Changes. Caelum and the
     // other families keep the raised layer that separates a temporary reader.
-    let vercel = l.app.preferences.theme_family == "vercel";
+    let vercel = l.app.preferences.theme_family_for(k.dark) == "vercel";
     let mut view = col()
         .key("workspace-route")
         .role("region")

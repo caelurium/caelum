@@ -2,6 +2,7 @@ use rune::{Env, Key, KeyEvent, Mods, Runtime, runtime::ElementInfo};
 
 use super::{Workspace, spec};
 
+mod appearance;
 mod approval_rules;
 mod attention;
 mod auto_resume;
@@ -17,8 +18,10 @@ mod files;
 mod home;
 mod layout;
 mod lifecycle;
+mod message_actions;
 mod models;
 mod navigation;
+mod new_thread;
 mod paste_hydration;
 mod provider_errors;
 mod providers;
@@ -33,7 +36,9 @@ mod settings;
 mod smoke;
 mod starters;
 mod subagents;
+mod tabs;
 mod task_rail;
+mod terminal;
 mod tools;
 mod transcript;
 mod turn_browser;
@@ -102,6 +107,30 @@ fn fill(rt: &mut Runtime<Workspace>, field: &str, value: &str) {
     );
     rt.paste(value);
     advance(rt, 0.1);
+}
+
+fn search_settings(rt: &mut Runtime<Workspace>, query: &str) {
+    key(
+        rt,
+        Key::Command('f'),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    advance(rt, 0.2);
+    assert!(element(rt, "settings-search").focused);
+    rt.paste(query);
+    advance(rt, 0.2);
+}
+
+fn show_launcher(rt: &mut Runtime<Workspace>) {
+    rt.update(|s, _| crate::panels::open_launcher(s));
+    advance(rt, 0.25);
+}
+
+fn launch_key(path: &str) -> String {
+    crate::code_view::source_key(path, "launch")
 }
 
 fn secondary(rt: &mut Runtime<Workspace>, target: &str) {

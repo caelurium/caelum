@@ -1,6 +1,8 @@
 //! Native preview registrations, shared by the app and interaction harness.
 use super::scene;
+use super::turns;
 use crate::{Workspace, panels};
+use caelum_core::application::TranscriptDensity;
 
 type Scene = (&'static str, fn(&mut Workspace));
 
@@ -110,13 +112,28 @@ pub(crate) const SCENES: &[Scene] = &[
         scene(s, "composer-image-preview")
     }),
     ("files-tabs", |s| scene(s, "files-tabs")),
+    ("files-tree", |s| scene(s, "files-tree")),
+    ("terminal", crate::panels::terminal_scene),
     ("tools-collapsed", |s| scene(s, "tools-collapsed")),
     ("tool-running", |s| scene(s, "tool-running")),
     ("turn-timing", timed_turn),
-    ("turn-summary", |s| turn_summary(s, "patch-multi", true)),
-    ("turn-summary-compact", |s| {
-        turn_summary(s, "patch-short", false)
+    ("turn-summary", |s| {
+        turns::turn_summary(s, "patch-multi", true)
     }),
+    ("turn-summary-compact", |s| {
+        turns::turn_summary(s, "patch-short", false)
+    }),
+    ("message-actions", |s| turns::message_actions(s)),
+    ("steering", |s| turns::steering(s)),
+    ("work-fold", |s| super::work::fold(s, "work-fold")),
+    ("work-fold-expanded", |s| {
+        super::work::fold(s, "work-fold-expanded")
+    }),
+    ("work-fold-live", |s| super::work::fold(s, "work-fold-live")),
+    ("work-fold-failed", |s| {
+        super::work::fold(s, "work-fold-failed")
+    }),
+    ("work-fold-exit", |s| super::work::fold(s, "work-fold-exit")),
     ("tool-failure", |s| scene(s, "tool-failure")),
     ("tool-output-long", |s| scene(s, "tool-output-long")),
     ("vercel-tool-output-long", |s| {
@@ -240,12 +257,15 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     ("files-loading", |s| scene(s, "files-loading")),
     ("changes-empty", |s| scene(s, "changes-empty")),
+    ("changes-statuses", |s| scene(s, "changes-statuses")),
     ("approval", |s| scene(s, "approval")),
     ("approval-rules", |s| scene(s, "approval-rules")),
+    ("approval-floating", |s| scene(s, "approval-floating")),
     ("prompt-templates", |s| scene(s, "prompt-templates")),
     ("questions", |s| scene(s, "questions")),
     ("image-preview", |s| scene(s, "image-preview")),
     ("review-error", |s| scene(s, "review-error")),
+    ("review-threads", |s| scene(s, "review-threads")),
     ("providers", |s| scene(s, "providers")),
     ("notifications", |s| scene(s, "notifications")),
     ("storage", |s| scene(s, "storage")),
@@ -262,6 +282,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("composer-skills", |s| {
         scene(s, "composer-empty");
         let l = crate::live::live_mut(s);
+        l.app.sessions[0].scope.provider = caelum_core::application::Provider::OpenCode;
         let scope = l.app.sessions[0].scope.clone();
         l.app.skills.insert(
             scope,
@@ -273,6 +294,47 @@ pub(crate) const SCENES: &[Scene] = &[
         );
         l.drafts[0].replace_text("Use $rev");
         l.drafts[0].set_caret("Use $rev".len());
+        l.drafts[0].focused = true;
+    }),
+    ("composer-commands", |s| {
+        use caelum_core::templates::{Catalog, Target, Template};
+        scene(s, "composer-empty");
+        let l = crate::live::live_mut(s);
+        let scope = l.app.sessions[0].scope.clone();
+        l.app.templates = Catalog::Ready {
+            target: Target::Checkout(scope.project.clone()),
+            items: vec![Template::parse(
+                "review".into(),
+                "---\ndescription: Review the current change\nargument_hint: <focus>\n---\nReview $ARGUMENTS".into(),
+            )
+            .unwrap()],
+        };
+        l.app.provider_commands.insert(
+            scope,
+            vec![caelum_protocol::OpenCodeCommandInfo {
+                name: "house-style".into(),
+                description: Some("Apply the project voice".into()),
+            }],
+        );
+        l.drafts[0].replace_text("/");
+        l.drafts[0].set_caret(1);
+        l.drafts[0].focused = true;
+    }),
+    ("composer-long-command", |s| {
+        scene(s, "composer-empty");
+        let l = crate::live::live_mut(s);
+        let scope = l.app.sessions[0].scope.clone();
+        let name = "long-command-name-without-breaks-".repeat(4);
+        l.app.provider_commands.insert(
+            scope,
+            vec![caelum_protocol::OpenCodeCommandInfo {
+                name: name.clone(),
+                description: Some("A long unbroken project command name".into()),
+            }],
+        );
+        let draft = format!("/{name}");
+        l.drafts[0].replace_text(&draft);
+        l.drafts[0].set_caret(draft.len());
         l.drafts[0].focused = true;
     }),
     ("composer-split", |s| {
@@ -329,10 +391,15 @@ pub(crate) const SCENES: &[Scene] = &[
         s.inspector.set_open(true);
         s.inspector.set_width(300.0);
     }),
-    ("settings", |s| {
-        if s.live.is_some() {
-            panels::show(s, panels::Screen::Settings);
-        }
+    ("settings", |s| super::scene(s, "settings")),
+    ("density-compact", |s| {
+        super::density_scene(s, TranscriptDensity::Compact)
+    }),
+    ("density-comfortable", |s| {
+        super::density_scene(s, TranscriptDensity::Comfortable)
+    }),
+    ("density-relaxed", |s| {
+        super::density_scene(s, TranscriptDensity::Relaxed)
     }),
 ];
 
@@ -553,23 +620,13 @@ pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
         }
         let session = &mut l.app.sessions[0];
         session.conversation = Default::default();
-        let prompts = [
-            "Restore the continuous PR workspace",
-            "Keep drafts independent when switching sessions",
-            "Make the model picker open above the composer",
-            "Review the patch and explain the tradeoffs",
-            "Run the workspace checks and address the failures",
-            "Polish keyboard focus and compact layouts",
-        ];
         let turns: Vec<_> = (0..48)
             .map(|n| {
+                let (prompt, reply) = super::turns::timeline_exchange(n);
                 let mut items = vec![json!({
                     "id": format!("prompt-{n}"),
                     "type": "userMessage",
-                    "content": [{"text": format!(
-                        "{}\nPlease preserve reading position and check the populated, empty and loading states.",
-                        prompts[n as usize % prompts.len()]
-                    )}]
+                    "content": [{"text": prompt}]
                 })];
                 if n % 2 == 0 {
                     items.push(json!({
@@ -590,7 +647,7 @@ pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
                 items.push(json!({
                     "id": format!("answer-{n}"),
                     "type": "agentMessage",
-                    "text": "The changes keep session ownership intact. Ready for review."
+                    "text": reply
                 }));
                 json!({
                     "id": format!("turn-{n}"),
@@ -719,31 +776,5 @@ pub(super) fn timed_turn(s: &mut Workspace) {
     );
     response.started_at = Some(12_000);
     response.metadata = json!({"outputStartedAt":1_000,"outputDurationMs":14_000,"ended":15_000});
-    c.entries.push(response);
-}
-
-pub(super) fn turn_summary(s: &mut Workspace, scene_name: &str, checks: bool) {
-    use caelum_core::application::{Entry, EntryKind};
-    use serde_json::json;
-    scene(s, scene_name);
-    let c = &mut s.live.as_mut().unwrap().app.sessions[0].conversation;
-    let mut response = Entry::new(
-        "reply".into(),
-        EntryKind::Assistant,
-        "The recorded patch stays scoped to this turn.".into(),
-        true,
-    );
-    response.started_at = Some(12_000);
-    response.metadata = json!({
-        "outputStartedAt": 1_000,
-        "outputDurationMs": 14_000,
-        "ended": 15_000
-    });
-    if checks {
-        response.metadata["checks"] = json!([
-            {"__typename": "CheckRun", "name": "Workspace tests", "status": "COMPLETED", "conclusion": "SUCCESS"},
-            {"__typename": "CheckRun", "name": "Formatting", "status": "COMPLETED", "conclusion": "SUCCESS"}
-        ]);
-    }
     c.entries.push(response);
 }

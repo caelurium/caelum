@@ -12,6 +12,10 @@ use uuid::Uuid;
 #[cfg(test)]
 #[path = "checkpoints_tests.rs"]
 mod tests;
+mod turn;
+
+pub(crate) use turn::restore_turn;
+pub use turn::{check_turn_patch_format, TurnEdit};
 
 pub const MAX_SESSION_CHECKPOINTS: usize = 32;
 const DIFF_LIMIT: usize = 256 * 1024;
@@ -66,22 +70,63 @@ pub fn capture(project: &str, prompt_excerpt: &str) -> Result<Option<TurnCheckpo
     if !pin.status.success() {
         return Err(stderr_or("pin checkpoint ref", &pin));
     }
-    let excerpt: String = prompt_excerpt
+    Ok(Some(TurnCheckpoint {
+        id,
+        tree_oid,
+        ref_name,
+        prompt_excerpt: excerpt(prompt_excerpt),
+        created_at: now(),
+        turn_id: None,
+    }))
+}
+
+/// The label stored on a checkpoint and compared with recorded turn prompts.
+pub fn excerpt(prompt: &str) -> String {
+    prompt
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or("Turn checkpoint")
         .chars()
         .take(140)
-        .collect();
-    Ok(Some(TurnCheckpoint {
-        id,
-        tree_oid,
-        ref_name,
-        prompt_excerpt: excerpt,
-        created_at: now(),
-        turn_id: None,
-    }))
+        .collect()
+}
+
+/// The checkpoint captured before the turn opened by `prompt`.
+///
+/// A recorded provider turn ID is authoritative. Old snapshots have no turn ID,
+/// and repeated prompts are ambiguous, so only a single exact excerpt match is
+/// accepted; an unrelated checkpoint can never become this turn's undo point.
+pub fn for_turn<'a>(
+    checkpoints: &'a [TurnCheckpoint],
+    prompt: &str,
+    turn_id: Option<&str>,
+) -> Option<&'a TurnCheckpoint> {
+    if let Some(turn_id) = turn_id {
+        let mut matches = checkpoints
+            .iter()
+            .filter(|checkpoint| checkpoint.turn_id.as_deref() == Some(turn_id));
+        if let Some(checkpoint) = matches.next() {
+            return matches.next().is_none().then_some(checkpoint);
+        }
+    }
+    if prompt.trim().is_empty() {
+        return None;
+    }
+    let excerpt = excerpt(prompt);
+    // A snapshot that names another turn is authoritative proof this excerpt
+    // belongs to a different prompt; do not guess past it.
+    if checkpoints
+        .iter()
+        .any(|checkpoint| checkpoint.turn_id.is_some() && checkpoint.prompt_excerpt == excerpt)
+    {
+        return None;
+    }
+    let mut matches = checkpoints
+        .iter()
+        .filter(|checkpoint| checkpoint.turn_id.is_none() && checkpoint.prompt_excerpt == excerpt);
+    let checkpoint = matches.next()?;
+    matches.next().is_none().then_some(checkpoint)
 }
 
 /// Computes changed paths and a bounded unified diff between `tree_oid` and the current working tree.
@@ -144,13 +189,18 @@ pub fn diff_since(project: &str, tree_oid: &str) -> Result<CheckpointDiff, Strin
 /// Restores working-tree files to match `tree_oid` without modifying the real Git index or HEAD.
 /// Files added since the checkpoint are removed; modified or deleted files are restored.
 pub fn restore(project: &str, tree_oid: &str) -> Result<Vec<String>, String> {
-    restore_reviewed(project, tree_oid, None)
+    restore_reviewed(project, tree_oid, None, None)
 }
 
+/// Restores the checkpoint tree, optionally limited to reviewed paths.
+///
+/// `paths = None` restores every changed path. `Some([...])` leaves every other
+/// working-tree change exactly as it was, which is what turn-scoped undo needs.
 pub(crate) fn restore_reviewed(
     project: &str,
     tree_oid: &str,
     expected: Option<&str>,
+    paths: Option<&[String]>,
 ) -> Result<Vec<String>, String> {
     validate_oid(tree_oid)?;
     let root = require_repo_root(Path::new(project))?;
@@ -190,6 +240,9 @@ pub(crate) fn restore_reviewed(
             .to_owned();
         if !safe_relative(&path) {
             return Err("Cannot restore an invalid checkpoint path".into());
+        }
+        if paths.is_some_and(|selection| !selection.iter().any(|selected| selected == &path)) {
+            continue;
         }
         if code.starts_with(b"A") {
             if root

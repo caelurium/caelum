@@ -545,7 +545,6 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .label("Start from")
             .current(form.base())
             .appearance(SelectAppearance::Field)
-            .width(360.0)
             .disabled(!editable)
             .open(menu_open)
             .on_toggle(|s: &mut Workspace| {
@@ -620,38 +619,23 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .project_config(&form.project)
             .filter(|c| !c.worktree.setup.is_empty())
         {
-            let trusted = l.app.is_worktree_setup_trusted(&form.project);
-            let mut setup = col()
-                .w_full()
-                .gap(4.0)
-                .padding(10.0)
-                .radius(8.0)
-                .fill(k.c.layer_01)
-                .border(1.0, k.c.border_base)
-                .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .justify_between()
-                        .child(
-                            text("Worktree setup (.caelum/config.toml)")
-                                .font(k.ty.small_medium)
-                                .color(k.c.text_base),
-                        )
-                        .child(
-                            text(if trusted {
-                                "Trusted · auto-runs"
-                            } else {
-                                "Prompts before running"
-                            })
-                            .font(k.ty.small)
-                            .color(if trusted {
-                                k.c.success.fg
-                            } else {
-                                k.c.text_muted
-                            }),
-                        ),
-                );
+            let (policy, ink) = if l.app.is_worktree_setup_trusted(&form.project) {
+                ("Trusted · auto-runs", k.c.success.fg)
+            } else {
+                ("Prompts before running", k.c.text_muted)
+            };
+            let mut setup = ui::card(k).gap(4.0).padding(10.0).child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .justify_between()
+                    .child(
+                        text("Worktree setup (.caelum/config.toml)")
+                            .font(k.ty.small_medium)
+                            .color(k.c.text_base),
+                    )
+                    .child(text(policy).font(k.ty.small).color(ink)),
+            );
             for cmd in &cfg.worktree.setup {
                 setup = setup.child(
                     text(format!("$ {cmd}"))
@@ -677,10 +661,26 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             );
     }
     if matches!(form.phase, Phase::Created { .. }) {
-        fields = fields.child(ui::caption(
-            "Worktree created. It's available in the sidebar worktree list.",
-            k,
-        ));
+        fields = fields.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(6.0)
+                .role("status")
+                .label("Worktree created")
+                .child(
+                    rune::el()
+                        .size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(k.c.success.fg)
+                        .a11y_hidden(),
+                )
+                .child(
+                    text("Worktree created")
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_base),
+                ),
+        );
     }
     fields.child(ui::divider(k)).child(
         row()
@@ -717,14 +717,11 @@ pub(crate) fn setup_banner(s: &Workspace, k: &Kit, project: &str) -> Option<El> 
     let worktree_dismiss = pending.worktree.clone();
     let commands = pending.commands.join(" && ");
     Some(
-        col()
+        ui::card(k)
             .key("worktree-setup-banner")
-            .w_full()
             .gap(6.0)
             .padding(10.0)
             .radius(8.0)
-            .fill(k.c.layer_01)
-            .border(1.0, k.c.border_base)
             .child(
                 row()
                     .w_full()

@@ -127,6 +127,16 @@ impl Workspace {
         self.request(Command::Approve(prompt, decision), owner);
     }
 
+    fn owns_pending(&self, session: &super::Session, prompt: &ApprovalPrompt) -> bool {
+        self.approvals.contains(prompt)
+            && prompt.project_path == session.scope.project
+            && prompt.provider == session.scope.provider.as_str()
+            && match &prompt.session_id {
+                Some(id) => Some(id) == session.remote_id.as_ref(),
+                None => session.working() || session.stopping() || !session.shells.is_empty(),
+            }
+    }
+
     /// Answer a request from a specific session only while that request is still
     /// current and the session can consume the reply. Decisions are one-shot and
     /// are marked before the provider catches up so a second click cannot send a
@@ -141,7 +151,7 @@ impl Workspace {
             return false;
         };
         if !session.can_answer_request()
-            || self.pending_approval_for(index) != Some(&prompt)
+            || !self.owns_pending(session, &prompt)
             || self.scoped_approval_pending(&prompt)
             || self.block_pruned_turn(&prompt.project_path)
         {

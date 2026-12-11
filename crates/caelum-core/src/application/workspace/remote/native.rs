@@ -12,6 +12,17 @@ use crate::{
 
 impl Workspace {
     pub fn open_runner_lead(&mut self, id: &str, intent: SessionIntent) -> Option<usize> {
+        self.open_runner_lead_for(id, intent, self.selected)
+    }
+
+    /// Opens a runner lead while keeping only the focused composer's draft. The
+    /// displayed slot may be the secondary split pane, not `selected`.
+    pub fn open_runner_lead_for(
+        &mut self,
+        id: &str,
+        intent: SessionIntent,
+        displayed: Option<usize>,
+    ) -> Option<usize> {
         let c = self.remote.saved.checkouts.get(id)?;
         if !c.opencode_runner || !self.can_open_vm_session(id) || self.remote.jobs.contains_key(id)
         {
@@ -39,7 +50,7 @@ impl Workspace {
             return Some(i);
         }
         if intent == SessionIntent::New {
-            return Some(self.project_draft(scope));
+            return Some(self.new_thread(scope, displayed));
         }
         if let Some(i) = self
             .sessions
@@ -64,15 +75,39 @@ impl Workspace {
 
     pub fn can_open_vm_session(&self, id: &str) -> bool {
         self.remote.saved.checkouts.get(id).is_some_and(|c| {
-            matches!(&c.phase, Phase::Ready { machine, .. } if matches!(machine.state.as_str(),"idle"|"ready"|"running"))
+            matches!(&c.phase, Phase::Ready { machine, .. } if machine.is_ready())
                 && c.root.is_some()
-                && !matches!(self.remote.jobs.get(id),Some(Job::Deleting(_)))
+                && !matches!(self.remote.jobs.get(id), Some(Job::Deleting(_)))
         })
     }
 
     /// A VM conversation is a normal stable session slot. The URI is local state;
     /// the provider receives the verified physical directory on its VM.
     pub fn open_vm_session(&mut self, id: &str, intent: SessionIntent) -> Option<usize> {
+        self.open_vm_session_for(id, Provider::Codex, intent)
+    }
+
+    /// New native sessions use the displayed provider when the checkout's lane supports it.
+    /// Reopening still follows the saved native thread; unsupported providers fall back to the
+    /// project's available native provider.
+    pub fn open_vm_session_for(
+        &mut self,
+        id: &str,
+        provider: Provider,
+        intent: SessionIntent,
+    ) -> Option<usize> {
+        self.open_vm_session_for_thread(id, provider, intent, None)
+    }
+
+    /// Opens a native VM session while keeping the focused composer's unsent draft. The
+    /// displayed slot may be the secondary split pane, not `selected`.
+    pub fn open_vm_session_for_thread(
+        &mut self,
+        id: &str,
+        provider: Provider,
+        intent: SessionIntent,
+        displayed: Option<usize>,
+    ) -> Option<usize> {
         let checkout = self.remote.saved.checkouts.get(id)?;
         if matches!(self.remote.jobs.get(id), Some(Job::Deleting(_)))
             || self.remote.branch_checks.contains_key(id)
@@ -81,6 +116,18 @@ impl Workspace {
         }
         let ready = self.can_open_vm_session(id);
         let project = project_key(id);
+        let available = Provider::for_project(Some(&project));
+        let provider = if available.contains(&provider) {
+            provider
+        } else {
+            available[0]
+        };
+        if intent == SessionIntent::New {
+            if !ready {
+                return None;
+            }
+            return Some(self.new_thread(Scope { project, provider }, displayed));
+        }
         if intent == SessionIntent::Reopen && checkout.thread.awaiting_native() {
             if !ready || self.remote.jobs.contains_key(id) {
                 return None;
@@ -104,18 +151,7 @@ impl Workspace {
         }
         let eligible = |index: usize| {
             let s = &self.sessions[index];
-            s.scope.project == project
-                && !s.forgotten()
-                && !s.archived()
-                && (intent == SessionIntent::Reopen
-                    || (ready
-                        && s.scope.provider == Provider::Codex
-                        && !s.has_context()
-                        && s.native_handoff.is_none()
-                        && s.failed_prompt.is_none()
-                        && !s.options_dirty
-                        && !s.working()
-                        && s.attaching == 0))
+            s.scope.project == project && !s.forgotten() && !s.archived()
         };
         let existing = self
             .remembered_checkouts
@@ -130,10 +166,31 @@ impl Workspace {
         if !ready {
             return None;
         }
-        Some(self.new_session(Scope {
-            project,
-            provider: Provider::Codex,
-        }))
+        Some(self.new_session(Scope { project, provider }))
+    }
+
+    /// The last remembered native session for this exact checkout lane and
+    /// provider. A newer session in the list must not replace the thread the
+    /// user was actually using.
+    pub fn remembered_native_session(&self, project: &str, provider: Provider) -> Option<usize> {
+        let usable = |index: usize| {
+            self.sessions.get(index).is_some_and(|session| {
+                session.scope.project == project
+                    && session.scope.provider == provider
+                    && !session.archived()
+                    && !session.forgotten()
+            })
+        };
+        self.remembered_checkouts
+            .get(project)
+            .copied()
+            .filter(|&index| usable(index))
+            .or_else(|| {
+                self.remembered
+                    .get(project)
+                    .copied()
+                    .filter(|&index| usable(index))
+            })
     }
 
     pub(super) fn inline_link(&self, link: &VmLink) -> Option<usize> {

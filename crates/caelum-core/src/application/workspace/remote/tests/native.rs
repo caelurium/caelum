@@ -349,6 +349,28 @@ fn former_vm_profile_is_imported_once_without_replacing_the_laptop_selection() {
 }
 
 #[test]
+fn native_new_sessions_use_the_displayed_provider_when_the_lane_supports_it() {
+    let mut app = Workspace::default();
+    let (id, req, _) = created(&mut app);
+    app.apply(Event::Completed(
+        req,
+        Ok(Reply::Remote(prepared_vm(machine("vm"), "main"))),
+    ));
+    let codex = app
+        .open_vm_session_for(&id, Provider::Codex, SessionIntent::New)
+        .unwrap();
+    assert_eq!(app.sessions[codex].scope.provider, Provider::Codex);
+    let fallback = app
+        .open_vm_session_for(&id, Provider::OpenCode, SessionIntent::New)
+        .unwrap();
+    assert_eq!(
+        app.sessions[fallback].scope.provider,
+        Provider::Codex,
+        "a provider outside the checkout's native lane falls back to an available one"
+    );
+}
+
+#[test]
 fn saved_opencode_handoff_keeps_its_owner_settings_and_draft_during_codex_discovery() {
     let mut app = Workspace::default();
     let (id, req, _) = created(&mut app);

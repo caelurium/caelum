@@ -17,7 +17,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let l = live(s);
     l.overview.frame.borrow_mut().reset();
     if let Some(owner) = l.overview.pending_bookmark.get()
-        && let Some(mark) = l.reading_bookmark_for(owner)
+        && let Some(mark) = l.reading_bookmark_for("live", owner)
     {
         l.overview.pending_bookmark.set(None);
         *l.overview.captured_bookmark.borrow_mut() = Some(mark);
@@ -78,7 +78,9 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             "overview-filter-settled",
             "Filter to settled sessions",
             k,
-        ));
+        ))
+        .child(el().min_w(0.0).grow(1.0))
+        .child(summary_toggle(l.overview.summary_open, k));
     let tabs = tab_bar(s, all_sessions.len(), pr_count, worktree_count, compact, k);
     let body = match l.overview.tab {
         Tab::Sessions => sessions::view(s, compact, k),
@@ -116,16 +118,20 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             }
         });
     }
-    let cards = col()
-        .w_full()
-        .gap(if compact { 8.0 } else { 10.0 })
-        .child(ui::divider(k))
-        .child(cards::view(s, pane_width, compact, k))
-        .child(ui::divider(k));
-    if pane_width < cards::SINGLE_ROW_WIDTH {
-        scroll = scroll.gap(gap).child(cards).child(tabs);
+    let summary = if l.overview.summary_open {
+        col()
+            .w_full()
+            .gap(if compact { 8.0 } else { 10.0 })
+            .child(ui::divider(k))
+            .child(cards::view(s, pane_width, compact, k))
+            .child(ui::divider(k))
     } else {
-        page = page.child(cards).child(tabs);
+        ui::divider(k)
+    };
+    if l.overview.summary_open && pane_width < cards::SINGLE_ROW_WIDTH {
+        scroll = scroll.gap(gap).child(summary).child(tabs);
+    } else {
+        page = page.child(summary).child(tabs);
     }
     col()
         .key("conversation-overview")
@@ -136,6 +142,29 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .min_h(0.0)
         .items_center()
         .child(page.child(scroll.child(body).scroll_bar(k)))
+}
+
+fn summary_toggle(open: bool, k: &Kit) -> El {
+    k.interactive(
+        row()
+            .center_y()
+            .h(26.0)
+            .px(7.0)
+            .gap(5.0)
+            .radius(6.0)
+            .child(ui::caption("Activity & usage", k))
+            .child(ui::disclosure(open, k)),
+    )
+    .key("overview-summary-toggle")
+    .role("button")
+    .label("Activity & usage")
+    .expanded(open)
+    .focusable(true)
+    .focus_ring(1.5, 0.0, k.c.border_focus)
+    .on_press(|s: &mut Workspace| {
+        let open = &mut live_mut(s).overview.summary_open;
+        *open = !*open;
+    })
 }
 
 fn status_counter(

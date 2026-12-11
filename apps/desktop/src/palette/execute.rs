@@ -12,7 +12,7 @@ use super::Action;
 pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
     live_mut(s).panels.set_overlay(None);
     match action {
-        Action::NewSession => live_mut(s).new_session(),
+        Action::NewSession => s.new_session(),
         Action::NewGeneralSession => crate::live::new_general_session(s),
         Action::AttachToProject => {
             if let Some(i) = live(s).app.selected {
@@ -40,8 +40,13 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
             l.app.preferences.peaceful_mode = !l.app.preferences.peaceful_mode;
             l.focus();
         }
+        Action::Density(density) => {
+            live_mut(s).app.preferences.density = density;
+            live_mut(s).focus();
+        }
         Action::Files => panels::show(s, Screen::Files),
         Action::Changes => panels::show(s, Screen::Changes),
+        Action::Terminal => panels::open_terminal(s, tx),
         Action::Runner => crate::runner::open(s),
         Action::SplitVertical => {
             if let Some(i) = live(s).app.selected {

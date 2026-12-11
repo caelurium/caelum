@@ -1,11 +1,13 @@
 //! App-owned context menus. Actions and editor selections belong to the clicked object.
 mod files;
 mod project;
+mod session;
 mod workspace;
 
 pub(crate) use files::path;
 pub(crate) use project::project;
 pub(crate) use project::remote_checkout;
+pub(crate) use session::{actions as session, button as session_button};
 pub(crate) use workspace::button as workspace_button;
 pub(crate) use workspace::workspace;
 
@@ -30,12 +32,39 @@ pub struct State {
 }
 
 struct Opened {
-    /// A secondary press anchors at the pointer; the workspace menu anchors to its button.
-    point: Option<PointerPress>,
+    anchor: Anchor,
     origin: String,
     scope: Scope,
     menu: Menu,
     choose: Choose,
+}
+
+enum Anchor {
+    /// A secondary press anchors at the pointer.
+    Point(PointerPress),
+    /// A row control opens the same menu directly below itself.
+    Trigger { key: String, menu: &'static str },
+    /// The workspace menu anchors to its own toolbar button.
+    Workspace,
+}
+
+impl Anchor {
+    fn workspace(&self) -> bool {
+        matches!(self, Self::Workspace)
+    }
+}
+
+impl From<PointerPress> for Anchor {
+    fn from(at: PointerPress) -> Self {
+        Self::Point(at)
+    }
+}
+
+impl From<Option<PointerPress>> for Anchor {
+    /// The workspace menu passes `None` when its toolbar button opens it.
+    fn from(at: Option<PointerPress>) -> Self {
+        at.map_or(Self::Workspace, Self::Point)
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -94,6 +123,7 @@ impl Scope {
 
 struct Item {
     id: &'static str,
+    key: Option<&'static str>,
     title: &'static str,
     enabled: bool,
     danger: bool,
@@ -105,12 +135,17 @@ impl Item {
     fn new(id: &'static str, title: &'static str) -> Self {
         Self {
             id,
+            key: None,
             title,
             enabled: true,
             danger: false,
             icon: None,
             shortcut: None,
         }
+    }
+    fn key(mut self, key: &'static str) -> Self {
+        self.key = Some(key);
+        self
     }
     fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
@@ -148,16 +183,17 @@ impl Menu {
 
 fn show(
     s: &mut Workspace,
-    point: impl Into<Option<PointerPress>>,
+    anchor: impl Into<Anchor>,
     origin: String,
     menu: Menu,
     choose: impl FnOnce(&mut Workspace, &str, &mut Tx) + 'static,
 ) {
+    let anchor = anchor.into();
     let l = live_mut(s);
     l.context.revision += 1;
     l.context.paste = None;
     l.context.opened = Some(Opened {
-        point: point.into(),
+        anchor,
         origin,
         scope: Scope::of(l),
         menu,
@@ -174,11 +210,23 @@ pub fn is_open(s: &Workspace) -> bool {
     })
 }
 
+pub fn is_open_for(s: &Workspace, origin: &str) -> bool {
+    s.live.as_ref().is_some_and(|l| {
+        l.context
+            .opened
+            .as_ref()
+            .is_some_and(|m| m.origin == origin)
+    })
+}
+
+pub(crate) fn close_live(l: &mut Live) {
+    l.context.opened = None;
+    l.context.paste = None;
+    l.context.revision += 1;
+}
+
 pub fn close(s: &mut Workspace) {
-    let state = &mut live_mut(s).context;
-    state.opened = None;
-    state.paste = None;
-    state.revision += 1;
+    close_live(live_mut(s));
 }
 
 pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
@@ -226,12 +274,22 @@ pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         .flatten()
         .any(|item| item.icon.is_some());
     layers.push(ui::popup_scrim("context-scrim", close));
-    let (mut menu, label) = match opened.point {
-        Some(at) => (
+    let (mut menu, label) = match &opened.anchor {
+        Anchor::Point(at) => (
             rune_kit::Menu::new("context").at(at.x, at.y),
             "Context menu",
         ),
-        None => (
+        Anchor::Trigger { key, menu } => {
+            let at = rune::memo::window_layout(key).map_or(
+                PointerPress { x: 16.0, y: 60.0 },
+                |[x, y, _, height]| PointerPress {
+                    x,
+                    y: y + height + 4.0,
+                },
+            );
+            (rune_kit::Menu::new(*menu).at(at.x, at.y), "Session actions")
+        }
+        Anchor::Workspace => (
             rune_kit::Menu::new("workspace").placement(rune_kit::Placement::BottomEnd),
             "Workspace menu",
         ),
@@ -254,6 +312,9 @@ pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 close(s);
                 (opened.choose)(s, id, tx);
             });
+        if let Some(key) = item.key {
+            row = row.key(key);
+        }
         if let Some(icon) = item.icon {
             row = row.icon(icon);
         } else if icons {
@@ -567,105 +628,6 @@ pub fn pull_request(el: El, project: String, url: String) -> El {
                     let _ = tx.open_url(&url);
                 }
                 "copy" => tx.copy(url),
-                _ => {}
-            },
-        );
-    })
-}
-
-pub fn session(el: El, index: usize, place: crate::commands::rename::Place) -> El {
-    el.on_secondary_press(move |s: &mut Workspace, at, _| {
-        let session = &live(s).app.sessions[index];
-        let archived = session.archived();
-        let pinned = session.pinned;
-        let title = session.title.clone();
-        let owner = session.key();
-        let id = session.remote_id.clone();
-        let mut menu = Menu::new();
-        if !archived {
-            menu = menu
-                .item(
-                    Item::new(
-                        "pin",
-                        if pinned {
-                            "Unpin session"
-                        } else {
-                            "Pin session"
-                        },
-                    )
-                    .icon(&ui::PIN),
-                )
-                .separator();
-        }
-        menu = menu
-            .item(Item::new("copy", "Copy session title").icon(&glyphs::COPY))
-            .item(Item::new("id", "Copy session ID").enabled(id.is_some()))
-            .item(Item::new("rename", "Rename session…").enabled(id.is_some()))
-            .item(Item::new("export-md", "Export Markdown…").enabled(id.is_some()))
-            .item(Item::new("export-json", "Export JSON…").enabled(id.is_some()))
-            .item(
-                Item::new("refresh", "Refresh session")
-                    .icon(&ui::REFRESH)
-                    .enabled(
-                        session.remote_id.is_some() && !session.loading() && !session.submitting(),
-                    ),
-            )
-            .separator()
-            .item(
-                Item::new(
-                    "archive",
-                    if archived {
-                        "Restore session"
-                    } else {
-                        "Archive session"
-                    },
-                )
-                .icon(&ui::ARCHIVE)
-                .enabled(!crate::live::archive_disabled(live(s), index)),
-            );
-        if archived {
-            menu = menu.separator().item(
-                Item::new("delete", "Delete session permanently")
-                    .icon(&glyphs::CLOSE)
-                    .danger(true)
-                    .enabled(!crate::live::archive_disabled(live(s), index)),
-            );
-        }
-
-        show(
-            s,
-            at,
-            format!("session-actions-{index}"),
-            menu,
-            move |s, pick, tx| match pick {
-                "pin" if !archived => {
-                    live_mut(s).app.toggle_pin(index);
-                }
-                "copy" => tx.copy(title.clone()),
-                "rename" if live(s).app.sessions[index].key() == owner => {
-                    crate::commands::rename::from_row(s, index, place, tx);
-                }
-                "export-md" | "export-json" if live(s).app.sessions[index].key() == owner => {
-                    use caelum_core::application::ExportFormat;
-                    crate::commands::export(
-                        s,
-                        index,
-                        if pick == "export-md" {
-                            ExportFormat::Markdown
-                        } else {
-                            ExportFormat::Json
-                        },
-                        tx,
-                    );
-                }
-                "id" => tx.copy(id.unwrap_or_default()),
-                "refresh" => live_mut(s).app.refresh_session(index),
-                "archive" if !crate::live::archive_disabled(live(s), index) => {
-                    live_mut(s).archive(index, !archived)
-                }
-                "delete" if archived && !crate::live::archive_disabled(live(s), index) => {
-                    live_mut(s).request_delete_session(index)
-                }
                 _ => {}
             },
         );

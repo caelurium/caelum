@@ -1,38 +1,42 @@
 //! Rune adapter: editors and disclosure state stay here; application requests,
 //! provider activity and history reconciliation live in caelum-core.
 
+mod appearance;
 mod approval_rules;
-pub(crate) use approval_rules::{open as open_rules, view as rules_view};
+pub(crate) use approval_rules::{approval_detail, open as open_rules, view as rules_view};
 mod attention;
 mod composer;
 mod events;
 mod heading;
 mod menus;
+mod navigation;
 mod patches;
+mod poll;
 #[cfg(test)]
 mod polling_tests;
 mod reading;
 pub(crate) mod rows_cache;
 mod runtime;
 mod sidebar;
-mod transcript;
+pub(crate) mod transcript;
 
 pub use composer::composer;
-pub(crate) use heading::{heading, session_heading};
+pub(crate) use heading::{browse_button, heading, session_badges, session_heading};
 pub(crate) use menus::archive_disabled;
-pub use menus::{close_session_menu, delete_confirmation, new_general_session, overlays};
+pub use menus::{delete_confirmation, new_general_session, overlays};
 pub(crate) use reading::Bookmark;
 pub use runtime::setup;
 pub(crate) use sidebar::SESSION_ROW_HEIGHT;
 pub use sidebar::on_key as sidebar_key;
 pub(crate) use sidebar::select as select_session;
+pub(crate) use sidebar::select_history;
 pub use sidebar::sidebar;
 pub use transcript::transcript;
 pub use transcript::transcript_for;
 
 use std::{cell::Cell, collections::HashSet};
 
-use caelum_core::application::{Event, Runtime, Scope, Workspace as Application};
+use caelum_core::application::{Event, Runtime, Workspace as Application};
 use rune::{FileDialogOptions, TextEdit, Tx, Waker};
 
 use crate::Workspace;
@@ -69,6 +73,7 @@ pub struct Live {
     provider_probe: Cell<ProviderProbe>,
     pub app: Application,
     pub drafts: Vec<TextEdit>,
+    pub tabs: crate::ui::tabs::State,
     pub panels: crate::panels::Panels,
     pub task_rail: crate::panels::TaskRailState,
     pub forms: crate::questions::Forms,
@@ -80,13 +85,12 @@ pub struct Live {
     pub(crate) expanded: HashSet<(usize, String)>,
     pub(crate) collapsed_patches: HashSet<(usize, String)>,
     visible_entries: HashSet<(usize, String)>,
+    secondary_visible_entries: HashSet<(usize, String)>,
     pub current_prompt: Option<String>,
     pub(crate) secondary_prompt: Option<(usize, String)>,
     pub(crate) patches: std::collections::HashMap<(usize, String), crate::code_view::Document>,
     patch_inputs: patches::Inputs,
     pub(crate) caches: rows_cache::Caches,
-    pub(crate) menu: Option<(&'static str, usize)>,
-    pub session_menu: Option<usize>,
     pub attach_menu: Option<usize>,
     rules_owner: Option<caelum_core::application::SessionKey>,
     delete_confirmation: Option<usize>,
@@ -96,6 +100,12 @@ pub struct Live {
     focus_observation: Cell<Option<(u64, bool)>>,
     pub archive_hovered: bool,
     reading: Vec<reading::Place>,
+    density_applied: caelum_core::application::TranscriptDensity,
+    density_reanchor: bool,
+    density_hidden: bool,
+    density_anchor: std::cell::RefCell<Vec<reading::Bookmark>>,
+    reading_anchor: std::cell::RefCell<Vec<reading::Bookmark>>,
+    fonts_applied: Option<(String, String)>,
     last_selected: Option<usize>,
     history_lengths: Vec<usize>,
     last_screen: crate::panels::Screen,
@@ -136,6 +146,7 @@ impl Live {
             provider_probe: Cell::new(ProviderProbe::Frame),
             app,
             drafts: Vec::new(),
+            tabs: Default::default(),
             panels: Default::default(),
             task_rail: Default::default(),
             forms: Default::default(),
@@ -147,13 +158,12 @@ impl Live {
             expanded: HashSet::new(),
             collapsed_patches: Default::default(),
             visible_entries: Default::default(),
+            secondary_visible_entries: Default::default(),
             current_prompt: None,
             secondary_prompt: None,
             patches: Default::default(),
             patch_inputs: Default::default(),
             caches: Default::default(),
-            menu: None,
-            session_menu: None,
             attach_menu: None,
             rules_owner: None,
             delete_confirmation: None,
@@ -163,6 +173,12 @@ impl Live {
             focus_observation: Cell::new(None),
             archive_hovered: false,
             reading: Vec::new(),
+            density_applied: caelum_core::application::TranscriptDensity::Comfortable,
+            density_reanchor: false,
+            density_hidden: false,
+            density_anchor: Default::default(),
+            reading_anchor: Default::default(),
+            fonts_applied: None,
             last_selected: None,
             history_lengths: Vec::new(),
             last_screen: crate::panels::Screen::Conversation,
@@ -184,25 +200,6 @@ impl Live {
                 .push(TextEdit::new(&session.draft));
             self.reading.push(reading::Place::new(session.reading));
         }
-    }
-
-    pub fn new_session(&mut self) {
-        self.schedule();
-        self.reveal_new_session();
-        let Some(project) = crate::checkouts::navigation_path(self).map(str::to_owned) else {
-            crate::palette::destinations::open(self);
-            return;
-        };
-        if let Some(id) = caelum_core::remote::native::lane(&project) {
-            crate::remote::native::open(self, id, caelum_core::remote::native::SessionIntent::New);
-            return;
-        }
-        let provider = self.app.preferences.default_provider;
-        let index = self.app.project_draft(Scope { project, provider });
-        self.sync_editors();
-        self.drafts[index].focused = true;
-        self.menu = None;
-        self.panels.screen = crate::panels::Screen::Conversation;
     }
 
     pub fn focus(&mut self) {
@@ -233,9 +230,8 @@ impl Live {
         self.app.archive(index, archived);
 
         self.sync_editors();
-        self.menu = None;
         self.panels.set_overlay(None);
-        self.session_menu = None;
+        crate::context::close_live(self);
         if self.app.selected != selected || (!archived && !self.app.sessions[index].archived()) {
             self.panels.archived = false;
             self.panels.screen = crate::panels::Screen::Conversation;
@@ -247,8 +243,7 @@ impl Live {
         if self.app.sessions.get(index).is_some_and(|session| {
             session.archived() && !session.forgotten() && !archive_disabled(self, index)
         }) {
-            self.menu = None;
-            self.session_menu = None;
+            crate::context::close_live(self);
             self.delete_confirmation = Some(index);
         }
     }
@@ -285,8 +280,7 @@ impl Live {
                 .is_some_and(|(p, _)| self.app.group_path(p) == self.app.group_path(project));
         self.app.close_project(project);
         self.sync_editors();
-        self.session_menu = None;
-        self.menu = None;
+        crate::context::close_live(self);
         if (selected != self.app.selected || review)
             && !matches!(
                 self.panels.screen,
@@ -443,271 +437,6 @@ impl Live {
             };
             tx.scroll_to_bottom(key);
         }
-    }
-
-    pub fn poll(&mut self, tx: &mut Tx) -> bool {
-        let stream = self.stream_snapshot();
-        let routes_changed = crate::panels::sync_routes(self, tx);
-        self.app.conversation_hidden =
-            self.panels.screen != crate::panels::Screen::Conversation || self.base_obscured();
-        let mut changed = self.media.poll() | self.diagrams.poll() | routes_changed;
-        changed |= crate::home::sync(self, tx);
-        let sync_text = |dst: &mut String, src: &str| {
-            if dst != src {
-                dst.clear();
-                dst.push_str(src);
-            }
-        };
-        sync_text(&mut self.app.home.draft.text, &self.home.editor.text);
-        changed |= self
-            .feed
-            .poll(&mut self.app, &self.panels, tx, !self.fixture);
-        changed |= crate::overview::sync(self, tx);
-        changed |= crate::panels::poll_task_rail(self, tx);
-        if self.panels.overlay() == Some(crate::panels::Screen::Shells)
-            && let Some(panel) = &mut self.shell_panel
-        {
-            panel.sync(&self.app);
-        }
-        let now = caelum_core::application::presentation::now();
-        changed |= self.tick_archive(now);
-        changed |= crate::panels::poll_auto_resume(self, now, tx);
-        changed |= crate::checkouts::poll_cleanup(self, now, tx);
-        if self.app.last_archived().is_some() {
-            tx.wake_after(std::time::Duration::from_millis(100));
-        }
-        if self.evaluation {
-            self.evaluation_ticks += 1;
-            if self.evaluation_ticks.is_multiple_of(3) {
-                crate::evaluation::tick(&mut self.app);
-                changed = true;
-            }
-            tx.wake_after(std::time::Duration::from_millis(16));
-        }
-        for (i, editor) in self.drafts.iter().enumerate() {
-            self.app.sessions[i].sync_draft_text(&editor.text);
-            let position = self.reading_position(i);
-            self.app.sessions[i].reading = if position.offset[1] >= position.max[1] - 1.0 {
-                -1.0
-            } else {
-                position.offset[1]
-            };
-        }
-        if let Some(index) = self.commands.side_owner {
-            if self.app.selected != Some(index) {
-                self.app.dismiss_side_question(index);
-                self.commands.side_owner = None;
-            } else {
-                sync_text(
-                    &mut self.app.sessions[index].side_draft,
-                    &self.commands.side_editor.text,
-                );
-            }
-        }
-        crate::completion::sync(self);
-        if let Some(index) = self.app.selected {
-            let completion = self
-                .commands
-                .side_owner
-                .map(|_| &self.commands.side_editor)
-                .or_else(|| self.drafts.get(index))
-                .filter(|draft| {
-                    draft.focused
-                        && draft.preedit().is_none()
-                        && !self.base_obscured()
-                        && !self.models.is_open()
-                })
-                .and_then(|draft| {
-                    caelum_core::application::Completion::at(&draft.text, draft.anchor, draft.focus)
-                })
-                .filter(|token| token.kind == caelum_core::application::CompletionKind::File)
-                .map(|token| (self.app.sessions[index].scope.project.clone(), token.query));
-            if completion != self.last_completion {
-                self.last_completion = completion.clone();
-                if let Some((project, query)) = completion {
-                    self.app
-                        .task(caelum_core::application::Task::Completions { project, query });
-                }
-            }
-        }
-        let mut events = self.runtime.as_ref().map_or_else(Vec::new, Runtime::drain);
-        let had_events = !events.is_empty();
-        for event in &mut events {
-            self.app.merge_broker_event(None, event);
-        }
-        changed |= self.apply_events(events);
-        if had_events {
-            crate::completion::sync(self);
-        }
-        changed |= crate::remote::sync(self, tx);
-        changed |= crate::remote::native::poll(self);
-        changed |= self.app.acknowledge();
-        changed |= self.sync_patches_for_poll(tx);
-        if self.last_selected != self.app.selected
-            && let Some(index) = self.app.selected
-        {
-            let scope = self.app.sessions[index].scope.clone();
-            if !self.app.choices.contains_key(&scope) {
-                self.app.refresh_choices_for(scope);
-            }
-        }
-        if self.runtime.is_some() {
-            if self.provider_probe.get() == ProviderProbe::Pending {
-                self.provider_probe.set(ProviderProbe::Requested);
-                self.app
-                    .task(caelum_core::application::Task::InstalledProviders);
-            }
-            changed |= crate::notifications::dispatch(self);
-            let connected = crate::remote::native::ready(self);
-            self.feed.discover(&mut self.app);
-            changed |= self
-                .checkouts
-                .sync_runtime(&mut self.app, self.runtime.as_mut().unwrap());
-            if let Some(index) = self
-                .shell_panel
-                .as_ref()
-                .filter(|_| self.panels.overlay() == Some(crate::panels::Screen::Shells))
-                .map(|p| p.index)
-                .or_else(|| crate::split::composer_target(self))
-                && connected
-                && !self.app.sessions[index].shells.is_empty()
-                && self
-                    .shell_refresh
-                    .is_none_or(|at| at.elapsed().as_secs() >= 2)
-            {
-                self.shell_refresh = Some(std::time::Instant::now());
-                let session = &self.app.sessions[index];
-                let tasks: Vec<_> = session
-                    .shells
-                    .iter()
-                    .filter_map(|shell| {
-                        Some(caelum_core::application::Task::Shell {
-                            project: session.scope.project.clone(),
-                            session: session.remote_id.clone()?,
-                            id: shell.id.clone(),
-                            stop: false,
-                        })
-                    })
-                    .collect();
-                for task in tasks {
-                    self.app.task(task);
-                }
-            }
-            if self.panels.screen == crate::panels::Screen::Review
-                && connected
-                && let Some(key) = self.panels.review.clone()
-            {
-                let now = std::time::Instant::now();
-                match &self.review_refresh {
-                    Some((previous, at))
-                        if previous == &key && now.duration_since(*at).as_secs() >= 30 =>
-                    {
-                        self.app.task(caelum_core::application::Task::Details {
-                            project: key.0.clone(),
-                            url: key.1.clone(),
-                        });
-                        self.review_refresh = Some((key, now));
-                    }
-                    Some((previous, _)) if previous == &key => {}
-                    _ => self.review_refresh = Some((key, now)),
-                }
-                tx.wake_after(std::time::Duration::from_secs(30));
-            } else {
-                self.review_refresh = None;
-            }
-            for (id, command) in self.app.commands() {
-                if let caelum_core::application::Command::Notify(notification) = command {
-                    if let Err(error) = self.notifications.send(id, notification) {
-                        eprintln!("Notification: {error}");
-                        self.apply(Event::Completed(id, Err(error)));
-                    }
-                    continue;
-                }
-                let wake = self.waker();
-                let app = &self.app;
-                let runtime = self.runtime.as_mut().unwrap();
-                if let Err(error) = self.native.submit(runtime, app, wake, id, command) {
-                    self.apply(Event::Completed(id, Err(error)));
-                    changed = true;
-                }
-            }
-        }
-        self.sync_editors();
-        self.forms.sync(&self.app.questions);
-        if crate::questions::sync(self, tx) {
-            self.menu = None;
-            changed = true;
-        }
-        changed |= crate::commands::rename::sync(self, tx);
-        changed |= crate::composer::sync(self, tx);
-        changed |= crate::models::sync(self);
-        self.panels.remember(&mut self.app);
-        crate::worktree::discard_stale(self);
-        changed |= self.panels.sync(&self.app);
-        if let Some((key, review)) = self
-            .panels
-            .restoring_review()
-            .and_then(|key| self.app.services.reviews.get(key).map(|r| (key.clone(), r)))
-            && review.files_loaded()
-            && !review.cached()
-            && let (Some(page), Some(head)) = (review.next_page(), review.head())
-        {
-            self.app.task(caelum_core::application::Task::ReviewFiles {
-                project: key.0,
-                url: key.1,
-                head: head.into(),
-                base: review.expected_base().unwrap_or_default().into(),
-                page,
-            });
-        }
-        self.panels.reveal_line(tx);
-        if let Some(index) = self.models.reveal.take() {
-            tx.scroll_center_in_instant("model-scroll", format!("option{index}"));
-        }
-        self.finish_stream_poll(&stream, tx);
-        if self.last_selected != self.app.selected
-            || (self.panels.screen == crate::panels::Screen::Conversation
-                && self.last_screen != self.panels.screen)
-        {
-            if self.last_selected.is_some()
-                && self.last_selected != self.app.selected
-                && let Some(project) = &self.app.active_project
-                && self.app.group_path(project) != project
-            {
-                let root = self.app.group_path(project).to_owned();
-                self.app
-                    .preferences
-                    .worktree_expanded
-                    .entry(root)
-                    .or_insert(true);
-            }
-            self.menu = None;
-            if let Some(previous) = self.last_selected
-                && self.last_selected != self.app.selected
-            {
-                self.app.sessions[previous].completion_generation += 1;
-            }
-            self.last_selected = self.app.selected;
-            if let Some(index) = self.app.selected {
-                self.enter_transcript(index, tx);
-            }
-            changed = true;
-        } else {
-            changed |= self.settle_reading(tx);
-        }
-        self.last_screen = self.panels.screen;
-        if !self.app.window_background
-            && crate::remote::native::ready(self)
-            && self
-                .app
-                .sessions
-                .iter()
-                .any(|s| s.working() || !s.shells.is_empty())
-        {
-            tx.wake_after(std::time::Duration::from_secs(1));
-        }
-        changed |= crate::updates::poll(self, tx);
-        changed
     }
 
     pub(crate) fn refresh_installed_providers(&mut self) {

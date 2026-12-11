@@ -3,7 +3,7 @@ use caelum_core::application::Workspace as Application;
 use caelum_protocol::{
     WorktreeLifecycle, WorktreeLifecycleFlag, WorktreeLifecycleSnapshot, WorktreePruneReport,
 };
-use rune::{El, TextStyle, Tx, col, icon, row, text};
+use rune::{El, Tx, col, icon, row, text};
 use rune_kit::{ButtonVariant, Kit, glyphs};
 
 use crate::{
@@ -91,116 +91,27 @@ pub(crate) fn lifecycle<'a>(
         .find(|worktree| worktree.path == path)
 }
 
-pub(crate) fn badge_flags(worktree: &WorktreeLifecycle) -> Vec<WorktreeLifecycleFlag> {
-    [
-        WorktreeLifecycleFlag::Merged,
-        WorktreeLifecycleFlag::Closed,
-        WorktreeLifecycleFlag::CleanIdle,
-    ]
-    .into_iter()
-    .filter(|flag| worktree.flags.contains(flag))
-    .collect()
-}
-
-pub(crate) fn badge_label(flag: WorktreeLifecycleFlag) -> &'static str {
-    match flag {
-        WorktreeLifecycleFlag::Merged => "Merged",
-        WorktreeLifecycleFlag::Closed => "Closed",
-        WorktreeLifecycleFlag::CleanIdle => "Stale",
-        WorktreeLifecycleFlag::Dirty => "Dirty",
-        WorktreeLifecycleFlag::Ignored => "Ignored files",
-        WorktreeLifecycleFlag::Unpushed => "Unpushed",
-        WorktreeLifecycleFlag::Running => "Running",
-        WorktreeLifecycleFlag::Queued => "Queued",
-        WorktreeLifecycleFlag::Runner => "Command",
-        WorktreeLifecycleFlag::Locked => "Locked",
-        WorktreeLifecycleFlag::Unavailable => "Unavailable",
-    }
-}
-
-fn tone(flag: WorktreeLifecycleFlag, k: &Kit) -> rune::Color {
-    match flag {
-        WorktreeLifecycleFlag::Merged => k.c.success.fg,
-        WorktreeLifecycleFlag::Closed
-        | WorktreeLifecycleFlag::Ignored
-        | WorktreeLifecycleFlag::Locked => k.c.text_muted,
-        WorktreeLifecycleFlag::CleanIdle
-        | WorktreeLifecycleFlag::Unpushed
-        | WorktreeLifecycleFlag::Running
-        | WorktreeLifecycleFlag::Queued
-        | WorktreeLifecycleFlag::Runner => k.c.warning.fg,
-        WorktreeLifecycleFlag::Dirty | WorktreeLifecycleFlag::Unavailable => k.c.danger.fg,
-    }
-}
-
-pub(crate) fn badges(worktree: &WorktreeLifecycle, key: &str, compact: bool, k: &Kit) -> El {
-    let flags = if compact {
-        badge_flags(worktree).into_iter().take(1).collect()
-    } else {
-        worktree.flags.clone()
-    };
-    let mut badges = row().gap(3.0).center_y();
-    for flag in flags {
-        let ink = tone(flag, k);
-        badges = badges.child(
-            text(badge_label(flag))
-                .font(TextStyle::new(9.5, 600.0).lh(12.0))
-                .color(ink)
-                .px(5.0)
-                .py(1.0)
-                .radius(8.0)
-                .fill(k.alpha(ink, 0.10))
-                .border(1.0, k.alpha(ink, 0.24))
-                .help(flag_help(worktree, flag))
-                .key(format!("{key}-{}", badge_label(flag).to_lowercase())),
-        );
-    }
-    badges
-}
-
-fn flag_help(worktree: &WorktreeLifecycle, flag: WorktreeLifecycleFlag) -> String {
-    match flag {
-        WorktreeLifecycleFlag::Merged => match worktree.pr_number {
-            Some(number) => format!("Pull request #{number} was merged."),
-            None => "The pull request was merged.".into(),
-        },
-        WorktreeLifecycleFlag::Closed => match worktree.pr_number {
-            Some(number) => format!("Pull request #{number} was closed without merging."),
-            None => "The pull request was closed without merging.".into(),
-        },
-        WorktreeLifecycleFlag::CleanIdle => {
-            "Clean, with no recent session activity beyond the stale threshold.".into()
-        }
-        WorktreeLifecycleFlag::Dirty => "The checkout has uncommitted changes.".into(),
-        WorktreeLifecycleFlag::Ignored => {
-            "Contains gitignored files (such as build artifacts).".into()
-        }
-        WorktreeLifecycleFlag::Unpushed => "The branch has commits that are not pushed.".into(),
-        WorktreeLifecycleFlag::Running => "An agent turn is currently running.".into(),
-        WorktreeLifecycleFlag::Queued => "Queued work is waiting for an agent turn.".into(),
-        WorktreeLifecycleFlag::Runner => "A checkout command is running.".into(),
-        WorktreeLifecycleFlag::Locked => "Git has locked this worktree.".into(),
-        WorktreeLifecycleFlag::Unavailable => "The checkout directory is missing.".into(),
-    }
-}
-
 pub(crate) fn branch(worktree: &WorktreeLifecycle) -> &str {
     worktree.branch.as_deref().unwrap_or("Detached HEAD")
 }
 
+pub(crate) fn finished_status(worktree: &WorktreeLifecycle) -> Option<String> {
+    let state = if worktree.flags.contains(&WorktreeLifecycleFlag::Merged) {
+        "Merged"
+    } else if worktree.flags.contains(&WorktreeLifecycleFlag::Closed) {
+        "Closed"
+    } else {
+        return None;
+    };
+    Some(match worktree.pr_number {
+        Some(number) => format!("{state} PR #{number}"),
+        None => state.into(),
+    })
+}
+
 pub(crate) fn note(worktree: &WorktreeLifecycle, idle_days: u32) -> Option<String> {
-    let merged = worktree.flags.contains(&WorktreeLifecycleFlag::Merged);
-    let closed = worktree.flags.contains(&WorktreeLifecycleFlag::Closed);
-    let stale = worktree.flags.contains(&WorktreeLifecycleFlag::CleanIdle);
-    let mut parts = Vec::new();
-    if merged || closed {
-        let state = if merged { "Merged" } else { "Closed" };
-        parts.push(match worktree.pr_number {
-            Some(number) => format!("{state} PR #{number}"),
-            None => state.into(),
-        });
-    }
-    if stale {
+    let mut parts: Vec<_> = finished_status(worktree).into_iter().collect();
+    if worktree.flags.contains(&WorktreeLifecycleFlag::CleanIdle) {
         parts.push(format!("Idle for {idle_days}+ days"));
     }
     if worktree.flags.contains(&WorktreeLifecycleFlag::Dirty) {
