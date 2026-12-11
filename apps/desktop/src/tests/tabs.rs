@@ -190,6 +190,121 @@ fn new_thread_ignores_configured_defaults_and_uses_the_displayed_conversation() 
     assert_eq!(l.app.sessions[opened].scope.project, "/project");
 }
 
+fn inspector_runtime(size: (f32, f32)) -> Runtime<Workspace> {
+    let app = spec();
+    let mut rt = Runtime::new(
+        crate::evaluation::design(),
+        app.view,
+        size,
+        Env::new(true, 1.0),
+    );
+    rt.poll = app.poll;
+    rt.on_key = app.on_key;
+    rt.set_font_families(app.families.0, app.families.1);
+    advance(&mut rt, 0.5);
+    rt
+}
+
+#[test]
+fn new_thread_from_the_inspector_fixture_does_not_steal_a_named_tab() {
+    for size in [(800.0, 620.0), (1280.0, 1000.0)] {
+        let mut rt = inspector_runtime(size);
+        let before = live(&rt.state).app.sessions.len();
+        assert_eq!(live(&rt.state).app.selected, Some(0));
+
+        click(&mut rt, "thread-tabs-new");
+        advance(&mut rt, 0.2);
+
+        let l = live(&rt.state);
+        let fresh = l.app.selected.unwrap();
+        assert_eq!(l.app.sessions.len(), before + 1);
+        assert_ne!(fresh, 2, "the named inspector tab is not a new thread");
+        assert_eq!(l.app.sessions[fresh].title, "New session");
+        assert_eq!(l.app.sessions[2].title, "Review the provider adapters");
+        assert!(tab(&rt, 0).is_some());
+        assert!(tab(&rt, 2).is_none(), "the named tab stays closed");
+        assert!(tab(&rt, fresh).is_some());
+    }
+}
+
+#[test]
+fn new_thread_never_takes_a_nonempty_draft_from_another_same_scope_tab() {
+    use caelum_core::application::Provider;
+
+    for size in [(800.0, 620.0), (1280.0, 1000.0)] {
+        let mut rt = live_runtime_size(size);
+        rt.update(|s, _| {
+            let l = live_mut(s);
+            l.app.sessions[0].remote_id = Some("displayed-thread".into());
+            l.app.sessions[1].scope.provider = Provider::Codex;
+            l.app.sessions[2].scope.provider = Provider::Codex;
+            l.app.sessions[2].title = "Review the provider adapters".into();
+            l.drafts[2].replace_text("Another tab's unsent work");
+            l.app.select(0);
+            l.sync_editors();
+        });
+        advance(&mut rt, 0.2);
+
+        click(&mut rt, "thread-tabs-new");
+        advance(&mut rt, 0.2);
+
+        let l = live(&rt.state);
+        let fresh = l.app.selected.unwrap();
+        assert_ne!(fresh, 2, "another tab's nonempty draft is not reused");
+        assert_eq!(l.app.sessions[2].title, "Review the provider adapters");
+        assert_eq!(l.app.sessions[2].draft, "Another tab's unsent work");
+        assert_eq!(l.app.sessions[fresh].title, "New session");
+        assert_eq!(l.app.sessions[fresh].scope, l.app.sessions[0].scope);
+        assert!(l.app.sessions[fresh].draft.is_empty());
+        assert!(tab(&rt, 2).is_none());
+    }
+}
+
+#[test]
+fn restored_conversation_new_thread_keeps_an_unsupported_provider_on_the_picker() {
+    use caelum_core::application::{Provider, Scope};
+
+    for (project, provider) in [
+        ("boat://checkout/checkout-example", Provider::OpenCode),
+        ("boat://checkout/checkout-example", Provider::Antigravity),
+        ("boat://checkout/checkout-example/opencode", Provider::Codex),
+    ] {
+        let mut rt = design_runtime("", (800., 620.));
+        rt.update(|s, _| {
+            crate::remote::scene(s, "remote-machine");
+            let l = live_mut(s);
+            let index = l.app.new_session(Scope {
+                project: project.into(),
+                provider: Provider::Codex,
+            });
+            l.app.sessions[index].scope.provider = provider;
+            l.app.sessions[index].title = "Restored conversation".into();
+            l.app.sessions[index].remote_id = Some("restored-thread".into());
+            l.app.select(index);
+            l.panels.clear_routes();
+            l.panels.set_overlay(None);
+            l.panels.screen = crate::panels::Screen::Conversation;
+            l.sync_editors();
+        });
+        advance(&mut rt, 0.2);
+        let before = live(&rt.state).app.sessions.len();
+
+        click(&mut rt, "thread-tabs-new");
+        advance(&mut rt, 0.2);
+
+        let l = live(&rt.state);
+        assert!(
+            crate::palette::destinations::shown(l),
+            "{provider:?} on {project} opens the destination picker"
+        );
+        assert_eq!(l.app.sessions.len(), before);
+        let selected = l.app.selected.unwrap();
+        assert_eq!(l.app.sessions[selected].scope.project, project);
+        assert_eq!(l.app.sessions[selected].scope.provider, provider);
+        assert_eq!(l.panels.screen, crate::panels::Screen::Conversation);
+    }
+}
+
 #[test]
 fn home_targets_decide_new_threads_instead_of_the_previous_conversation() {
     use caelum_core::application::{Provider, Scope};
@@ -521,45 +636,53 @@ fn new_tab_is_reachable_at_800_with_the_older_tab_and_draft_intact() {
 fn a_secondary_split_opens_the_new_thread_in_the_focused_primary_editor() {
     use caelum_core::application::Provider;
 
-    let mut rt = live_runtime_size((1280.0, 1000.0));
-    rt.update(|s, _| {
-        live_mut(s).app.sessions[1].remote_id = Some("split-opencode".into());
-    });
-    rt.update(|s, _| crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical));
-    advance(&mut rt, 0.2);
-    assert_eq!(
-        live(&rt.state).split.active,
-        crate::split::ActivePane::Secondary
-    );
+    for click_plus in [true, false] {
+        let mut rt = live_runtime_size((1280.0, 1000.0));
+        rt.update(|s, _| {
+            live_mut(s).app.sessions[1].remote_id = Some("split-opencode".into());
+        });
+        rt.update(|s, _| {
+            crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical)
+        });
+        advance(&mut rt, 0.2);
+        assert_eq!(
+            live(&rt.state).split.active,
+            crate::split::ActivePane::Secondary
+        );
 
-    key(
-        &mut rt,
-        Key::Command('n'),
-        Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    );
-    advance(&mut rt, 0.2);
-    let l = live(&rt.state);
-    let fresh = l.app.selected.unwrap();
-    assert_ne!(fresh, 1);
-    assert_eq!(
-        l.split.active,
-        crate::split::ActivePane::Primary,
-        "the newly opened primary editor takes focus"
-    );
-    assert_eq!(
-        l.split.visible_secondary(),
-        Some(&crate::split::SecondaryPane::Session(1)),
-        "the split keeps its old secondary pane"
-    );
-    assert_eq!(
-        l.app.sessions[fresh].scope.provider,
-        Provider::OpenCode,
-        "the focused secondary conversation's provider is used"
-    );
-    assert!(l.drafts[fresh].focused);
+        if click_plus {
+            click(&mut rt, "thread-tabs-new");
+        } else {
+            key(
+                &mut rt,
+                Key::Command('n'),
+                Mods {
+                    cmd: true,
+                    ..Default::default()
+                },
+            );
+        }
+        advance(&mut rt, 0.2);
+        let l = live(&rt.state);
+        let fresh = l.app.selected.unwrap();
+        assert_ne!(fresh, 1);
+        assert_eq!(
+            l.split.active,
+            crate::split::ActivePane::Primary,
+            "the newly opened primary editor takes focus"
+        );
+        assert_eq!(
+            l.split.visible_secondary(),
+            Some(&crate::split::SecondaryPane::Session(1)),
+            "the split keeps its old secondary pane"
+        );
+        assert_eq!(
+            l.app.sessions[fresh].scope.provider,
+            Provider::OpenCode,
+            "the focused secondary conversation's provider is used"
+        );
+        assert!(l.drafts[fresh].focused);
+    }
 }
 
 #[test]
