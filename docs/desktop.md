@@ -2,9 +2,10 @@
 
 ## Projects and sessions
 
-Open a project with **⌘O** or `caelum /path/to/project`. To switch, choose
-**[Projects](design/previews/rune-dark-project-switcher-small.png)** above the
-thread list. The list opens with one row per project.
+Open a project with **⌘O** or `caelum /path/to/project`. The
+[project switcher](design/previews/rune-dark-project-switcher-small.png) above
+the session list shows the selected project’s name, or **General** for a chat
+without a project. Click it to see one row per project.
 Choose the project name to resume its main checkout, or expand the count beside
 it to see its worktrees and VMs. Searching by name or branch also finds a
 checkout while its project is collapsed. The **…** menu holds folder, worktree and VM actions.
@@ -17,12 +18,18 @@ draft text there. Attachments stay on this device.
 Right-click a project in the picker to reorder or close it. Closing retains
 its sessions, drafts, attachments, queues and running work.
 
-The sidebar shows all open projects by default. Pinned sessions come first.
-When several projects are open, each project groups its sessions, including
-those on worktrees and VMs. The most recently active project comes first.
-Click a heading to toggle it, or press Left from a session to fold the group
-and Right to reopen it. Search includes sessions under folded headings.
-With one project, sessions are grouped by time.
+The sidebar shows all open projects by default. Pinned sessions come first
+and show their project names. Other sessions, including those on worktrees
+and VMs, sit under [project headings](design/previews/rune-light-session-feed.png)
+in activity order. With one project, sessions are grouped by time.
+
+A check marks the selected project, even when its
+[group is folded](design/previews/rune-dark-session-feed-group-collapsed-small.png).
+In a split, the selection follows the focused pane. Each project heading stays
+in view as you scroll through its sessions. Click it to toggle the group,
+or press Left from a session to fold the group and Right to reopen it.
+Search includes sessions under folded headings.
+
 Change **Settings → Appearance → Sidebar sessions** to **Current project** to
 follow the selected project and its worktrees. On Home the feed follows the
 draft destination. **⌘F** searches session titles, projects, providers, branches
@@ -420,7 +427,7 @@ in-flight refresh schedules another read. Linked-worktree Git metadata is watche
 Select lines and choose **Add selection** to attach them to the prompt. Files, local staged/unstaged/untracked
 changes and continuous PR review share the same native code/diff surfaces.
 
-Expand a project in **Projects** to see its worktrees, or search by branch.
+Expand a project in the project switcher to see its worktrees, or search by branch.
 Selecting a worktree restores its session, draft and reading position. In the
 worktree manager, **Merged**, **Closed** and **Idle** identify worktrees whose
 pull request has finished or which have been clean and idle beyond the configured threshold.

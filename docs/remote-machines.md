@@ -180,7 +180,7 @@ keeps remote edits and commits. The copies have independent Git configuration;
 to publish from the host, configure a remote there. A shallow clone needs its
 full history before it can seed a new checkout.
 
-**Projects** and the **New session** launcher also list saved hosts.
+The project switcher and the **New session** launcher also list saved hosts.
 In **Overview**, expand **Activity & usage** to find them under **Machines**.
 From a conversation, choosing a saved checkout reopens its session and leaves
 the previous conversation’s draft in place.

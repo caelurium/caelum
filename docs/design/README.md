@@ -32,9 +32,11 @@ show the previous designs. Native captures use the live views with offline data
 from [`workspace.json`](workspace.json).
 Screens are 1280 × 1000 at one pixel per point, except the 800 × 620 compact/crowded scenes.
 
-The [sidebar](previews/rune-light-session-feed.png) groups threads by project
-in activity order, with pinned threads first. Search shows a flat list, including
-matches in folded groups. The titlebar aligns with the sidebar and gives a lone
+The [sidebar](previews/rune-light-session-feed.png) names the selected project
+in the switcher and marks its heading with a check. Threads sit under sticky
+project headings in activity order, with pinned threads first. Pinned threads
+and search results show their project names. Search includes matches in
+folded groups. The titlebar aligns with the sidebar and gives a lone
 thread room for its title. If Files or Terminal would
 crowd the conversation, the sidebar opens as an overlay. With the sidebar hidden,
 Home and Overview move into the titlebar and background approvals move from
