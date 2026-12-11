@@ -23,7 +23,19 @@ pub(crate) struct Tab {
     /// follows the active checkout after it is created.
     pub owner: String,
     pub title: String,
+    /// Rows above the live screen, including partial wheel deltas.
+    pub scrollback_rows: f32,
     pub session: PtySession,
+}
+
+/// A checkout owns its terminals while its project or saved VM checkout exists.
+/// Disconnecting a saved VM keeps its tabs until the checkout is removed.
+pub(crate) fn owner_is_open(app: &Application, owner: &str) -> bool {
+    if let Some(id) = caelum_core::remote::native::checkout_id(owner) {
+        app.remote.saved.checkouts.contains_key(id)
+    } else {
+        app.project_is_open(owner)
+    }
 }
 
 #[derive(Default)]
@@ -74,6 +86,7 @@ impl Terminals {
             id,
             owner,
             title,
+            scrollback_rows: 0.0,
             session,
         });
         id
@@ -92,6 +105,10 @@ impl Terminals {
 
     pub(crate) fn get(&self, id: TerminalId) -> Option<&Tab> {
         self.tabs.iter().find(|tab| tab.id == id)
+    }
+
+    pub(crate) fn get_mut(&mut self, id: TerminalId) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|tab| tab.id == id)
     }
 
     pub(crate) fn remove(&mut self, id: TerminalId) -> bool {
@@ -120,13 +137,7 @@ impl Terminals {
     /// closes its tabs; a disconnected VM keeps the last screen until reconnect.
     pub(crate) fn retain_open(&mut self, app: &Application) -> bool {
         let before = self.tabs.len();
-        self.tabs.retain(|tab| {
-            if let Some(id) = caelum_core::remote::native::checkout_id(&tab.owner) {
-                app.remote.saved.checkouts.contains_key(id)
-            } else {
-                app.project_is_open(&tab.owner)
-            }
-        });
+        self.tabs.retain(|tab| owner_is_open(app, &tab.owner));
         self.tabs.len() != before
     }
 

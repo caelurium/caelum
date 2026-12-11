@@ -22,37 +22,41 @@ const MIN_ROWS: u16 = 4;
 pub(crate) struct State {
     active: HashMap<String, TerminalId>,
     focused: Option<(String, TerminalId)>,
-    scrollback: HashMap<TerminalId, f32>,
     /// A terminal requested from an explicit open action while its VM lane is
     /// still connecting. Only a visible, explicitly requested owner may use it.
     pending: Option<String>,
-    notice: Option<String>,
-    notice_owner: Option<String>,
+    notice: Option<Notice>,
 }
 
-fn note(l: &mut Live, owner: Option<&str>, message: impl Into<String>) {
-    l.panels.terminal.notice = Some(message.into());
-    l.panels.terminal.notice_owner = owner.map(str::to_owned);
+struct Notice {
+    owner: String,
+    message: String,
 }
 
-fn owner_is_open(app: &Application, owner: &str) -> bool {
-    if let Some(id) = caelum_core::remote::native::checkout_id(owner) {
-        app.remote.saved.checkouts.contains_key(id)
-    } else {
-        app.project_is_open(owner)
-    }
+fn note(l: &mut Live, owner: &str, message: impl Into<String>) {
+    l.panels.terminal.notice = Some(Notice {
+        owner: owner.to_owned(),
+        message: message.into(),
+    });
 }
 
 impl State {
-    pub(crate) fn retain(&mut self, app: &Application) {
-        self.active.retain(|owner, _| owner_is_open(app, owner));
-        if self
-            .pending
-            .as_deref()
-            .is_some_and(|owner| !owner_is_open(app, owner))
-        {
-            self.pending = None;
+    pub(super) fn retain_open(
+        &mut self,
+        app: &Application,
+        terminals: &mut terminal::Terminals,
+    ) -> bool {
+        let removed = terminals.retain_open(app);
+        if removed {
+            self.focused.take_if(|(_, id)| terminals.get(*id).is_none());
         }
+        self.active
+            .retain(|owner, _| terminal::owner_is_open(app, owner));
+        self.pending
+            .take_if(|owner| !terminal::owner_is_open(app, owner));
+        self.notice
+            .take_if(|notice| !terminal::owner_is_open(app, &notice.owner));
+        removed
     }
 
     #[cfg(test)]
@@ -98,6 +102,17 @@ pub(crate) fn terminal_panel_visible(l: &Live) -> bool {
 
 fn terminal_visible(l: &Live, owner: &str, id: TerminalId) -> bool {
     terminal_panel_visible(l) && current_owner(l, owner) && active_id(l, owner) == Some(id)
+}
+
+fn visible_tab_mut<'a>(
+    l: &'a mut Live,
+    owner: &str,
+    id: TerminalId,
+) -> Option<&'a mut terminal::Tab> {
+    if !terminal_visible(l, owner, id) {
+        return None;
+    }
+    l.panels.terminals.get_mut(id)
 }
 
 fn availability(l: &Live, owner: Option<&str>) -> Result<(), String> {
@@ -159,7 +174,6 @@ fn focus_terminal(l: &mut Live, owner: &str, id: TerminalId, tx: &mut Tx) {
     l.panels.terminal.focused = Some((owner.to_owned(), id));
     l.panels.terminal.pending = None;
     l.panels.terminal.notice = None;
-    l.panels.terminal.notice_owner = None;
     tx.focus_when_shown("terminal-screen", false);
 }
 
@@ -172,7 +186,7 @@ fn spawn_terminal(l: &mut Live, owner: String, spawn: Spawn, tx: &mut Tx) -> boo
         }
         Err(error) => {
             l.panels.terminal.pending = None;
-            note(l, Some(&owner), error);
+            note(l, &owner, error);
             false
         }
     }
@@ -230,10 +244,9 @@ pub(crate) fn open(s: &mut Workspace, tx: &mut Tx) {
             if connecting(l, &owner) {
                 l.panels.terminal.pending = Some(owner);
                 l.panels.terminal.notice = None;
-                l.panels.terminal.notice_owner = None;
             } else {
                 l.panels.terminal.pending = None;
-                note(l, Some(&owner), reason);
+                note(l, &owner, reason);
             }
         }
     }
@@ -262,7 +275,7 @@ pub(crate) fn poll_open(l: &mut Live, inspector_open: bool, tx: &mut Tx) -> bool
             } else {
                 l.panels.terminal.pending = None;
                 if current_owner(l, &owner) {
-                    note(l, Some(&owner), reason);
+                    note(l, &owner, reason);
                 }
                 false
             }
@@ -283,7 +296,7 @@ fn new_terminal(s: &mut Workspace, owner: String, tx: &mut Tx) {
     let spawn = match spawn_target(l, &owner) {
         Ok(spawn) => spawn,
         Err(reason) => {
-            note(l, Some(&owner), reason);
+            note(l, &owner, reason);
             return;
         }
     };
@@ -301,7 +314,6 @@ fn close_terminal(s: &mut Workspace, owner: String, id: TerminalId, tx: &mut Tx)
     if !l.panels.terminals.remove(id) {
         return;
     }
-    l.panels.terminal.scrollback.remove(&id);
     let next = l.panels.terminals.tabs_for(&owner).next().map(|tab| tab.id);
     match next {
         Some(next) => {
@@ -322,7 +334,6 @@ fn close_terminal(s: &mut Workspace, owner: String, id: TerminalId, tx: &mut Tx)
         }
     }
     l.panels.terminal.notice = None;
-    l.panels.terminal.notice_owner = None;
 }
 
 fn select_terminal(s: &mut Workspace, owner: String, id: TerminalId, tx: &mut Tx) {
@@ -342,7 +353,6 @@ fn select_terminal(s: &mut Workspace, owner: String, id: TerminalId, tx: &mut Tx
     l.panels.terminal.active.insert(owner.clone(), id);
     l.panels.terminal.focused = Some((owner, id));
     l.panels.terminal.notice = None;
-    l.panels.terminal.notice_owner = None;
     tx.focus_when_shown("terminal-screen", false);
 }
 
@@ -351,15 +361,11 @@ fn scroll_terminal(s: &mut Workspace, owner: &str, id: TerminalId, dy: f32) -> b
         return false;
     }
     let l = live_mut(s);
-    if !terminal_visible(l, owner, id) {
-        return false;
-    }
-    let Some(tab) = l.panels.terminals.get(id).filter(|tab| tab.owner == owner) else {
+    let Some(tab) = visible_tab_mut(l, owner, id) else {
         return false;
     };
     let max = tab.session.scrollback_len() as f32;
-    let scroll = l.panels.terminal.scrollback.entry(id).or_insert(0.0);
-    *scroll = (*scroll + dy / terminal::CELL_H).clamp(0.0, max);
+    tab.scrollback_rows = (tab.scrollback_rows + dy / terminal::CELL_H).clamp(0.0, max);
     true
 }
 
@@ -368,10 +374,7 @@ fn resize(s: &mut Workspace, owner: &str, id: TerminalId, [_, _, width, height]:
         return;
     }
     let l = live_mut(s);
-    if !terminal_visible(l, owner, id) {
-        return;
-    }
-    let Some(tab) = l.panels.terminals.get(id).filter(|tab| tab.owner == owner) else {
+    let Some(tab) = visible_tab_mut(l, owner, id) else {
         return;
     };
     let cols = (((width - SCREEN_PAD * 2.0) / terminal::CELL_W).floor() as i64)
@@ -392,10 +395,7 @@ fn terminal_key(
         return false;
     }
     let l = live_mut(s);
-    if !terminal_visible(l, owner, id) {
-        return false;
-    }
-    let Some(tab) = l.panels.terminals.get(id).filter(|tab| tab.owner == owner) else {
+    let Some(tab) = visible_tab_mut(l, owner, id) else {
         return false;
     };
     let application_cursor = tab.session.parser().screen().application_cursor();
@@ -403,12 +403,12 @@ fn terminal_key(
         return false;
     };
     if !tab.session.is_running() {
-        note(l, Some(owner), "This shell has exited.");
+        note(l, owner, "This shell has exited.");
         return true;
     }
-    l.panels.terminal.scrollback.remove(&id);
+    tab.scrollback_rows = 0.0;
     if !tab.session.write(bytes) {
-        note(l, Some(owner), "This shell has exited.");
+        note(l, owner, "This shell has exited.");
     }
     true
 }
@@ -422,19 +422,16 @@ pub(crate) fn paste(s: &mut Workspace, text: &str) {
     let Some((owner, id)) = l.panels.terminal.focused.clone() else {
         return;
     };
-    if !terminal_visible(l, &owner, id) {
-        return;
-    }
-    let Some(tab) = l.panels.terminals.get(id).filter(|tab| tab.owner == owner) else {
+    let Some(tab) = visible_tab_mut(l, &owner, id) else {
         return;
     };
     if !tab.session.is_running() {
-        note(l, Some(&owner), "This shell has exited.");
+        note(l, &owner, "This shell has exited.");
         return;
     }
-    l.panels.terminal.scrollback.remove(&id);
+    tab.scrollback_rows = 0.0;
     if !tab.session.paste(text) {
-        note(l, Some(&owner), "This shell has exited.");
+        note(l, &owner, "This shell has exited.");
     }
 }
 
@@ -545,10 +542,10 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         .as_deref()
         .is_some_and(|owner| l.panels.terminal.pending.as_deref() == Some(owner));
     if let Some(notice) = &l.panels.terminal.notice
-        && l.panels.terminal.notice_owner.as_deref() == owner.as_deref()
+        && owner.as_deref() == Some(notice.owner.as_str())
     {
         content = content.child(
-            ui::caption(notice, k)
+            ui::caption(&notice.message, k)
                 .color(k.c.danger.fg)
                 .padding(10.0)
                 .wrap(),
@@ -570,12 +567,8 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
     }
 
     let focused = l.focus_key.as_deref() == Some("terminal-screen");
-    let scroll = active
-        .and_then(|tab| l.panels.terminal.scrollback.get(&tab.id))
-        .copied()
-        .unwrap_or(0.0);
     let screen = if let Some(tab) = active {
-        terminal_screen(tab, &mono, focused, scroll, k)
+        terminal_screen(tab, &mono, focused, k)
     } else if available.is_ok() {
         col()
             .w_full()
@@ -589,16 +582,10 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
     content.child(screen)
 }
 
-fn terminal_screen(
-    tab: &terminal::Tab,
-    mono: &TextStyle,
-    focused: bool,
-    scroll: f32,
-    k: &Kit,
-) -> El {
+fn terminal_screen(tab: &terminal::Tab, mono: &TextStyle, focused: bool, k: &Kit) -> El {
     let mut parser = tab.session.parser();
     let max_scroll = parser.screen().scrollback_len();
-    let scroll = scroll.round().clamp(0.0, max_scroll as f32) as usize;
+    let scroll = tab.scrollback_rows.round().clamp(0.0, max_scroll as f32) as usize;
     parser.screen_mut().set_scrollback(scroll);
     let screen = parser.screen();
     let (rows, cols) = screen.size();
@@ -682,7 +669,6 @@ pub(crate) fn scene(s: &mut Workspace) {
         );
         l.panels.terminal.active.insert(owner, first);
         l.panels.terminal.notice = None;
-        l.panels.terminal.notice_owner = None;
     }
     super::show(s, Screen::Terminal);
 }
@@ -894,16 +880,15 @@ mod tests {
         };
         state.inspector.set_open(true);
         assert!(scroll_terminal(&mut state, "/projects/history", id, 120.0));
-        let scrolled = *state
-            .live
-            .as_ref()
-            .unwrap()
-            .panels
-            .terminal
-            .scrollback
-            .get(&id)
-            .unwrap();
-        assert!(scrolled > 0.0);
+        assert!(
+            live(&state)
+                .panels
+                .terminals
+                .get(id)
+                .unwrap()
+                .scrollback_rows
+                > 0.0
+        );
         assert!(scroll_terminal(
             &mut state,
             "/projects/history",
@@ -911,16 +896,72 @@ mod tests {
             -10_000.0
         ));
         assert_eq!(
-            state
-                .live
-                .as_ref()
-                .unwrap()
+            live(&state)
                 .panels
-                .terminal
-                .scrollback
-                .get(&id),
-            Some(&0.0)
+                .terminals
+                .get(id)
+                .unwrap()
+                .scrollback_rows,
+            0.0
         );
+    }
+
+    #[test]
+    fn terminal_view_state_survives_disconnect_but_not_checkout_removal() {
+        let mut state = crate::evaluation::design();
+        crate::remote::scene(&mut state, "remote-changes");
+        state.inspector.set_open(true);
+        let owner = "boat://checkout/checkout-example";
+        let l = live_mut(&mut state);
+        l.panels.screen = Screen::Remote;
+        l.panels.inspector = Screen::Terminal;
+        let id = l
+            .panels
+            .terminals
+            .fixture(owner, "Terminal 1", 40, 4, &b"history\r\n".repeat(16));
+        l.panels.terminal.focus_for_test(owner, id);
+        assert!(scroll_terminal(
+            &mut state,
+            owner,
+            id,
+            3.5 * terminal::CELL_H
+        ));
+
+        let l = live_mut(&mut state);
+        let target = l.app.remote.saved.checkouts["checkout-example"]
+            .native_target()
+            .unwrap();
+        l.native.fixture("checkout-example", target, true);
+        note(l, owner, "Connection closed");
+        l.panels.sync(&l.app);
+        assert_eq!(l.panels.terminals.get(id).unwrap().scrollback_rows, 3.5);
+        let notice = l.panels.terminal.notice.as_ref().unwrap();
+        assert_eq!(
+            (notice.owner.as_str(), notice.message.as_str()),
+            (owner, "Connection closed")
+        );
+        assert_eq!(l.panels.terminal.focused.as_ref().unwrap().1, id);
+
+        let checkout = l
+            .app
+            .remote
+            .saved
+            .checkouts
+            .remove("checkout-example")
+            .unwrap();
+        l.panels.sync(&l.app);
+        assert!(l.panels.terminals.get(id).is_none());
+        assert!(l.panels.terminal.notice.is_none());
+        assert!(l.panels.terminal.focused.is_none());
+
+        l.app
+            .remote
+            .saved
+            .checkouts
+            .insert("checkout-example".into(), checkout);
+        l.panels.sync(&l.app);
+        assert!(l.panels.terminals.tabs_for(owner).next().is_none());
+        assert!(l.panels.terminal.notice.is_none());
     }
 
     #[test]
