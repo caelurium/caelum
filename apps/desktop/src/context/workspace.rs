@@ -65,6 +65,7 @@ fn open_menu(
         .item(
             Item::new("terminal", "Open Terminal")
                 .icon(&ui::TERMINAL)
+                .shortcut(crate::keys::TERMINAL_SHORTCUT_LABEL)
                 .enabled(terminal),
         )
         .separator()

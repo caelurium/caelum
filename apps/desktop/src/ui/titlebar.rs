@@ -1,50 +1,6 @@
 use crate::{Workspace, context, live, panels, peaceful_toggle, quiet_button, split, ui};
-use rune::{Color, Cx, El, icon, row, text};
+use rune::{Color, Cx, El, row};
 use rune_kit::{Kit, glyphs, shell};
-
-/// The one cold-start entry for the terminal dock. While the dock is open its
-/// own Terminal tab is the same control, so this trigger leaves to avoid a
-/// duplicate. It stays visible at compact widths and carries a text label.
-fn open_terminal(s: &Workspace, k: &Kit) -> Option<El> {
-    let l = s.live.as_ref()?;
-    if s.inspector.is_open() || l.panels.route_id().is_some() {
-        return None;
-    }
-    let has_checkout = panels::terminal_owner(l).is_some();
-    Some(
-        k.interactive(
-            row()
-                .h(28.0)
-                .px(8.0)
-                .gap(5.0)
-                .center_y()
-                .radius(6.0)
-                .fill(k.alpha(k.c.text_base, if k.dark { 0.08 } else { 0.06 }))
-                .child(
-                    icon(&ui::TERMINAL, 14.0)
-                        .color(k.c.icon_muted)
-                        .a11y_hidden(),
-                )
-                .child(
-                    text("Terminal")
-                        .font(k.ty.small_medium)
-                        .color(k.c.text_muted),
-                ),
-        )
-        .role("button")
-        .label("Open Terminal")
-        .help(if has_checkout {
-            "Open the current checkout's shell"
-        } else {
-            "Choose a checkout to open Terminal"
-        })
-        .disabled(!has_checkout)
-        .focusable(has_checkout)
-        .focus_ring(1.5, 0.0, k.c.border_focus)
-        .key("open-terminal")
-        .on_press_tx(|s: &mut Workspace, tx| panels::open_terminal(s, tx)),
-    )
-}
 
 pub(crate) fn view(
     s: &Workspace,
@@ -131,7 +87,6 @@ pub(crate) fn view(
             .children(live::browse_button(s, k, index))
             .child(live::session_badges(s, k, index, false));
     }
-    trailing = trailing.children(open_terminal(s, k));
     let bar = shell::WindowTitlebar::from_insets(cx.chrome_insets())
         .key("workspace-titlebar")
         .height(ui::TITLEBAR_HEIGHT)

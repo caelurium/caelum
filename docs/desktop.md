@@ -352,12 +352,17 @@ Unpriced turns are marked and excluded from cost totals.
 
 ## Files, changes, Terminal and worktrees
 
-Choose **Terminal** at the right of the workspace, or **Open Terminal** in the
-command palette, to focus a shell in the current checkout. If none is running,
-Terminal opens one and keeps exited tabs for reading. **+** opens another shell.
-Each checkout has six tabs; if all six have exited, close one to open a fresh shell.
-Switching inspector tabs or hiding the inspector leaves shells running.
-VM checkouts use their SSH connection.
+Press **Control + backtick** or choose **… → Open Terminal** to focus a shell in
+the current checkout. **Open Terminal** is also in the command palette. The pane
+sits below the workspace; drag its top edge to resize. Press the shortcut again
+to hide it and return to your work. Hiding keeps the shell and its scrollback.
+In the shell, **Control+C** interrupts the foreground command and **Esc** goes
+to the running program. On Linux, **Ctrl+Shift+C/V** copies or pastes.
+
+If no shell is running, opening Terminal starts one. **+** opens another shell
+for the same checkout, up to six tabs. Closing the last tab hides the pane.
+VM shells use the checkout’s SSH connection. If it disconnects, you can still
+read the transcript; reconnect to open a new shell.
 **Run checkout command** remains the one-shot runner for attaching output.
 
 The toolbar’s **…** workspace menu offers **Find a file…** (**⌘P**) and
@@ -467,6 +472,7 @@ a project through the CLI brings it back. **⌘Q** quits and saves the latest dr
 | ⌘L | Focus composer |
 | ⌘\\ / ⇧⌘B | Toggle sidebar |
 | ⌥⌘I | Toggle inspector |
+| Control + backtick | Show or hide the checkout terminal |
 | ⌘P | Files/search |
 | ⇧⌘F | Content search |
 | ⌘F | Search the open source file |

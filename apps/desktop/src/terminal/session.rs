@@ -4,10 +4,10 @@
 //! ever locks that screen for a frame. Input is queued to a writer thread so a
 //! slow foreground job cannot block the frame loop.
 use std::{
-    ffi::OsString,
+    ffi::OsStr,
     io::{Read, Write},
     num::NonZeroU16,
-    path::PathBuf,
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -27,73 +27,50 @@ pub(crate) const MAX_ROWS: u16 = 80;
 const READ_BYTES: usize = 8 * 1024;
 const READER_WAIT: Duration = Duration::from_millis(250);
 
-/// Everything needed to start a local process in a PTY.
-///
-/// The program, arguments, working directory and environment are explicit, like
-/// [`std::process::Command`]. The local terminal passes [`Spawn::local_shell`].
-/// A remote terminal transport may instead pass an `ssh` program and arguments
-/// **only after** its peer has proved a trusted transport; this type never
-/// guesses a host or silently falls back to a local checkout.
-pub(crate) struct Spawn {
-    pub program: OsString,
-    pub args: Vec<OsString>,
-    /// A local working directory, or `None` for a transport such as SSH whose
-    /// checkout lives on the remote host.
-    pub cwd: Option<PathBuf>,
-    pub env: Vec<(OsString, OsString)>,
-}
+/// A local checkout shell or an explicit, verified SSH command.
+pub(crate) struct Spawn(CommandBuilder);
 
 impl Spawn {
-    pub(crate) fn new(
-        program: impl Into<OsString>,
-        args: impl IntoIterator<Item = impl Into<OsString>>,
-        cwd: impl Into<PathBuf>,
-    ) -> Self {
-        Self {
-            program: program.into(),
-            args: args.into_iter().map(Into::into).collect(),
-            cwd: Some(cwd.into()),
-            env: Vec::new(),
-        }
+    fn new(command: CommandBuilder) -> Self {
+        Self(command)
+            .env("TERM", "xterm-256color")
+            .env("COLORTERM", "truecolor")
     }
 
     /// A transport command with no local working directory. The caller must
     /// supply a verified remote checkout in the argv; nothing is inferred here.
     pub(crate) fn detached(
-        program: impl Into<OsString>,
-        args: impl IntoIterator<Item = impl Into<OsString>>,
+        program: impl AsRef<OsStr>,
+        args: impl IntoIterator<Item = impl AsRef<OsStr>>,
     ) -> Self {
-        Self {
-            program: program.into(),
-            args: args.into_iter().map(Into::into).collect(),
-            cwd: None,
-            env: vec![
-                ("TERM".into(), "xterm-256color".into()),
-                ("COLORTERM".into(), "truecolor".into()),
-            ],
-        }
+        let mut command = CommandBuilder::new(program);
+        command.args(args);
+        Self::new(command)
     }
 
-    /// The user's shell in the selected local checkout. No remote target is
-    /// inferred from the project path.
-    pub(crate) fn local_shell(cwd: impl Into<PathBuf>) -> Self {
-        let program = std::env::var_os("SHELL")
-            .filter(|shell| !shell.is_empty())
-            .unwrap_or_else(|| {
-                if cfg!(windows) {
-                    std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into())
-                } else {
-                    "/bin/sh".into()
-                }
-            });
-        Self::new(program, std::iter::empty::<OsString>(), cwd)
-            .env("TERM", "xterm-256color")
-            .env("COLORTERM", "truecolor")
-            .env("TERM_PROGRAM", "Caelum")
+    pub(crate) fn local_shell(cwd: impl AsRef<Path>) -> Self {
+        // macOS GUI apps start with launchd's PATH. Let portable-pty invoke
+        // the user's login shell (-argv0), so the shell reads its own profile.
+        #[cfg(target_os = "macos")]
+        let mut command = CommandBuilder::new_default_prog();
+        #[cfg(not(target_os = "macos"))]
+        let mut command = CommandBuilder::new(
+            std::env::var_os("SHELL")
+                .filter(|shell| !shell.is_empty())
+                .unwrap_or_else(|| {
+                    if cfg!(windows) {
+                        std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into())
+                    } else {
+                        "/bin/sh".into()
+                    }
+                }),
+        );
+        command.cwd(cwd.as_ref());
+        Self::new(command).env("TERM_PROGRAM", "Caelum")
     }
 
-    pub(crate) fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
-        self.env.push((key.into(), value.into()));
+    fn env(mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Self {
+        self.0.env(key, value);
         self
     }
 }
@@ -119,12 +96,19 @@ pub(crate) struct PtySession {
 }
 
 impl PtySession {
-    pub(crate) fn spawn(spawn: Spawn, cols: u16, rows: u16, wake: Waker) -> Result<Self, String> {
-        if spawn.program.is_empty() {
+    pub(crate) fn spawn(
+        Spawn(command): Spawn,
+        cols: u16,
+        rows: u16,
+        wake: Waker,
+    ) -> Result<Self, String> {
+        let program = command.get_argv().first();
+        if program.is_some_and(|p| p.is_empty()) {
             return Err("The terminal shell is empty.".into());
         }
-        if let Some(cwd) = &spawn.cwd
-            && !cwd.is_dir()
+        if command
+            .get_cwd()
+            .is_some_and(|cwd| !Path::new(cwd).is_dir())
         {
             return Err("The checkout directory is not available.".into());
         }
@@ -139,20 +123,14 @@ impl PtySession {
         let pair = native_pty_system()
             .openpty(size)
             .map_err(|error| format!("Could not open a terminal: {error}"))?;
-        let mut command = CommandBuilder::new(&spawn.program);
-        command.args(&spawn.args);
-        if let Some(cwd) = &spawn.cwd {
-            command.cwd(cwd);
-        }
-        for (key, value) in &spawn.env {
-            command.env(key, value);
-        }
-        let child = pair.slave.spawn_command(command).map_err(|error| {
-            format!(
-                "Could not start {}: {error}",
-                spawn.program.to_string_lossy()
-            )
-        })?;
+        let started = program.map_or_else(
+            || "the login shell".into(),
+            |p| p.to_string_lossy().into_owned(),
+        );
+        let child = pair
+            .slave
+            .spawn_command(command)
+            .map_err(|error| format!("Could not start {started}: {error}"))?;
         drop(pair.slave);
         let process_id = child.process_id();
         let mut reader = pair
@@ -239,8 +217,7 @@ impl PtySession {
         })
     }
 
-    /// A static, parsed screen with no child or threads. Preview scenes use this
-    /// so opening the Terminal tab never starts a process.
+    /// A static, parsed screen for previews, with no child process or threads.
     pub(crate) fn fixture(cols: u16, rows: u16, bytes: &[u8]) -> Self {
         let mut parser = vt100::Parser::new(
             NonZeroU16::new(rows.clamp(2, MAX_ROWS)).unwrap_or(NonZeroU16::MIN),
@@ -542,7 +519,6 @@ pub(crate) fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     fn wake() -> Waker {
         Arc::new(|| {})
@@ -571,26 +547,44 @@ mod tests {
             .find_map(|line| line.trim().parse::<u32>().ok())
     }
 
-    #[cfg(unix)]
-    fn shell() -> PtySession {
-        PtySession::spawn(
-            Spawn::new("/bin/sh", std::iter::empty::<&str>(), std::env::temp_dir()),
-            40,
-            12,
-            wake(),
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn login_shell_loads_its_profile_path_and_keeps_the_project_cwd() {
+        let root =
+            std::env::temp_dir().join(format!("caelum-terminal-login-{}", std::process::id()));
+        let home = root.join("home");
+        let checkout = root.join(format!("checkout-{}-login", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&checkout).unwrap();
+        std::fs::write(
+            home.join(".profile"),
+            "PATH=\"$HOME/profile-bin:$PATH\"\nexport PATH\n",
         )
-        .unwrap()
+        .unwrap();
+        let spawn = Spawn::local_shell(&checkout)
+            .env("HOME", &home)
+            .env("SHELL", "/bin/sh");
+        let mut session = PtySession::spawn(spawn, 40, 12, wake()).unwrap();
+        assert!(session.write(
+            b"printf 'CAELUM_PATH_%s\\n' \"$(basename \"${PATH%%:*}\")\"; printf 'CAELUM_CWD_%s\\n' \"$(basename \"$PWD\")\"\r".to_vec()
+        ));
+        wait_for(&session, "CAELUM_PATH_profile-bin");
+        wait_for(&session, checkout.file_name().unwrap().to_str().unwrap());
+        session.shutdown();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(unix)]
-    fn shell_at(cwd: &Path) -> PtySession {
-        PtySession::spawn(
-            Spawn::new("/bin/sh", std::iter::empty::<&str>(), cwd),
-            40,
-            12,
-            wake(),
-        )
-        .unwrap()
+    fn shell() -> PtySession {
+        shell_at(&std::env::temp_dir(), &[])
+    }
+
+    #[cfg(unix)]
+    fn shell_at(cwd: &Path, args: &[&str]) -> PtySession {
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args(args);
+        command.cwd(cwd);
+        PtySession::spawn(Spawn(command), 40, 12, wake()).unwrap()
     }
 
     #[cfg(unix)]
@@ -638,8 +632,8 @@ mod tests {
         let second = root.join("checkout-two-c3d4");
         std::fs::create_dir_all(&first).unwrap();
         std::fs::create_dir_all(&second).unwrap();
-        let one = shell_at(&first);
-        let two = shell_at(&second);
+        let one = shell_at(&first, &[]);
+        let two = shell_at(&second, &[]);
         assert!(one.write(b"pwd\r".to_vec()));
         assert!(two.write(b"pwd\r".to_vec()));
         wait_for(&one, first.to_str().unwrap());
@@ -739,17 +733,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn closing_a_tab_stops_the_shell_process_group() {
-        let session = PtySession::spawn(
-            Spawn::new(
-                "/bin/sh",
-                ["-c", "sleep 30 & echo $!; wait"],
-                std::env::temp_dir(),
-            ),
-            40,
-            12,
-            wake(),
-        )
-        .unwrap();
+        let session = shell_at(&std::env::temp_dir(), &["-c", "sleep 30 & echo $!; wait"]);
         let pid = loop {
             if let Some(pid) = sleep_pid(&session) {
                 break pid;

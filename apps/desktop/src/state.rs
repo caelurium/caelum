@@ -278,15 +278,14 @@ impl Workspace {
 pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     s.clock = now;
     let feedback_expired = s.copy_feedback.expire(now);
-    let inspector_open = s.inspector.is_open();
     if let Some(live) = &mut s.live {
         live.clock = now;
         if !s.sidebar.is_open() {
             live.feed.hidden();
         }
-        crate::remote::native::ensure_terminal(live, inspector_open);
+        crate::remote::native::ensure_terminal(live);
         let mut changed = live.poll(tx);
-        changed |= crate::panels::poll_terminal_open(live, inspector_open, tx);
+        changed |= crate::panels::poll_terminal_open(live, tx);
         if !live.app.remote.removed.is_empty() {
             return crate::remote::finish_removals(s);
         }

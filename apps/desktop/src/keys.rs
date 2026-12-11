@@ -1,6 +1,34 @@
 use super::*;
 
+pub(crate) const TERMINAL_SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") {
+    "⌃`"
+} else {
+    "Ctrl+`"
+};
+
+pub(super) fn terminal_shortcut(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    const CHORD: rune::Chord =
+        rune::Chord::new(rune::ChordKey::Char('`')).with(rune::ChordMod::Ctrl);
+    if !CHORD.matches_tx(ev, tx) {
+        return false;
+    }
+    let Some(l) = &s.live else { return false };
+    if !l.terminal_unobscured()
+        || (!l.panels.terminal.is_open() && panels::terminal_owner(l).is_none())
+    {
+        return false;
+    }
+    if !tx.key_repeat() {
+        panels::toggle_terminal(s, tx);
+    }
+    true
+}
+
 pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // With no focused element Rune skips the workspace's capture-phase handler.
+    if tx.focused().is_none() && terminal_shortcut(s, ev, tx) {
+        return true;
+    }
     if ev.key == Key::Escape && tx.key_repeat() {
         return true;
     }

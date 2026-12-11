@@ -29,8 +29,9 @@ mod review;
 mod task_rail;
 mod terminal;
 pub(crate) use terminal::{
-    open as open_terminal, paste as terminal_paste, poll_open as poll_terminal_open,
-    scene as terminal_scene, terminal_owner, terminal_panel_visible,
+    open as open_terminal, pane as terminal_pane, paste as terminal_paste,
+    poll_open as poll_terminal_open, scene as terminal_scene, terminal_owner,
+    terminal_panel_visible, toggle as toggle_terminal,
 };
 mod turn_latency;
 mod turn_summary;
@@ -82,7 +83,6 @@ pub enum Screen {
     Conversation,
     Files,
     Changes,
-    Terminal,
     Worktrees,
     Shells,
     Subagents,
@@ -651,8 +651,7 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         crate::settings::open(l);
         return;
     }
-    if live(s).panels.screen == Screen::Remote
-        && matches!(screen, Screen::Changes | Screen::Files | Screen::Terminal)
+    if live(s).panels.screen == Screen::Remote && matches!(screen, Screen::Changes | Screen::Files)
     {
         live_mut(s).panels.clear_routes();
         s.inspector.set_open(true);
@@ -660,9 +659,7 @@ pub fn show(s: &mut Workspace, screen: Screen) {
             crate::remote::select_changes(s);
         } else {
             live_mut(s).panels.inspector = screen;
-            if screen == Screen::Files {
-                files::prepare_boat(s);
-            }
+            files::prepare_boat(s);
         }
         return;
     }
@@ -682,13 +679,13 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         }
         return;
     }
-    if matches!(screen, Screen::Files | Screen::Changes | Screen::Terminal) {
+    if matches!(screen, Screen::Files | Screen::Changes) {
         live_mut(s).panels.clear_routes();
         s.inspector.set_open(true);
     }
     let live = live_mut(s);
     match screen {
-        Screen::Files | Screen::Changes | Screen::Terminal => live.panels.inspector = screen,
+        Screen::Files | Screen::Changes => live.panels.inspector = screen,
         Screen::Fork | Screen::Timeline => live.panels.set_overlay(Some(screen)),
         _ => live.panels.screen = screen,
     }

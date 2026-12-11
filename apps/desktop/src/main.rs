@@ -480,7 +480,8 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         return settings::window(s, &k, cx.titlebar_inset(), &mut layers);
     }
     // Both the split view and the activity rail use the outer window's breakpoint.
-    let window_width = cx.layout("workspace-root").map_or(1280.0, |r| r[2]);
+    let [window_width, window_height] =
+        cx.layout_size("workspace-root").unwrap_or([1280.0, 1000.0]);
 
     let mut sidebar_pane = s.sidebar;
     let mut inspector_pane = s.inspector;
@@ -763,6 +764,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .key("workspace-root")
         .w_full()
         .h_full()
+        .on_key_preview(keys::terminal_shortcut)
         .on_key(on_key)
         .on_paste(|s: &mut Workspace, text, tx| {
             if tx.focus_within("terminal-screen") {
@@ -778,7 +780,11 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .fill(k.c.bg_deep)
                 .a11y_hidden()
         }))
-        .child(body)
+        .child(body.h(0.).grow(1.).min_h(0.))
+        .children(s.live.as_ref().and_then(|l| {
+            (l.panels.terminal.is_open() && route.is_none())
+                .then(|| panels::terminal_pane(s, &k, window_height))
+        }))
         .children(titlebar)
         .children(layers)
 }

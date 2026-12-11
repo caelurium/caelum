@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, thread, time::Duration};
 
 use caelum_core::application::{Provider, Scope};
 use rune::{Key, Mods};
@@ -7,7 +7,11 @@ use super::*;
 use crate::{
     panels::Screen,
     split::{ActivePane, SecondaryPane, SplitOrientation},
+    terminal::{self, TerminalId},
 };
+
+mod clipboard;
+mod native;
 
 fn open_inspector(rt: &mut Runtime<Workspace>) {
     key(
@@ -22,10 +26,43 @@ fn open_inspector(rt: &mut Runtime<Workspace>) {
     advance(rt, 0.3);
 }
 
+fn ctrl_backtick(rt: &mut Runtime<Workspace>) {
+    key(
+        rt,
+        Key::Text("`".into()),
+        Mods {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    advance(rt, 0.3);
+}
+
+fn composer_focused(rt: &Runtime<Workspace>) -> bool {
+    rt.elements().into_iter().any(|element| {
+        !element.exiting
+            && element.focused
+            && element
+                .key
+                .as_deref()
+                .is_some_and(|key| key == "composer-editor" || key.starts_with("live-draft-"))
+    })
+}
+
 fn ui_text(rt: &Runtime<Workspace>) -> String {
     rt.elements()
         .into_iter()
         .filter(|element| !element.exiting)
+        .filter_map(|element| element.text)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn pane_text(rt: &Runtime<Workspace>) -> String {
+    let pane = element(rt, "terminal-pane").path;
+    rt.elements()
+        .into_iter()
+        .filter(|element| !element.exiting && element.path.starts_with(&pane))
         .filter_map(|element| element.text)
         .collect::<Vec<_>>()
         .join("\n")
@@ -47,17 +84,18 @@ fn terminal_text(rt: &Runtime<Workspace>) -> String {
 }
 
 fn wait_terminal(rt: &mut Runtime<Workspace>, needle: &str) {
-    for _ in 0..120 {
+    for _ in 0..600 {
         if terminal_text(rt).contains(needle) {
             return;
         }
+        thread::sleep(Duration::from_millis(2));
         advance(rt, 0.05);
     }
     panic!("missing {needle:?} in {:?}", terminal_text(rt));
 }
 
-fn wait_exited(rt: &mut Runtime<Workspace>, id: crate::terminal::TerminalId) {
-    for _ in 0..200 {
+fn wait_exited(rt: &mut Runtime<Workspace>, id: TerminalId) {
+    for _ in 0..600 {
         let exited = rt
             .state
             .live
@@ -67,9 +105,51 @@ fn wait_exited(rt: &mut Runtime<Workspace>, id: crate::terminal::TerminalId) {
         if exited {
             return;
         }
+        thread::sleep(Duration::from_millis(2));
         advance(rt, 0.05);
     }
     panic!("terminal {} did not exit", id.0);
+}
+
+fn wait_pane(rt: &mut Runtime<Workspace>) {
+    for _ in 0..60 {
+        if rt.state.live.as_ref().is_some_and(|live| {
+            live.panels.terminal.is_open() && rt.find("terminal-pane").is_some()
+        }) {
+            return;
+        }
+        advance(rt, 0.05);
+    }
+    panic!("terminal pane did not open");
+}
+
+fn wait_shell(rt: &mut Runtime<Workspace>, owner: &str) {
+    for _ in 0..600 {
+        let ready = rt.state.live.as_ref().is_some_and(|live| {
+            live.panels.terminals.tabs_for(owner).next().is_some()
+                && rt.find("terminal-screen").is_some()
+        });
+        if ready {
+            return;
+        }
+        thread::sleep(Duration::from_millis(2));
+        advance(rt, 0.05);
+    }
+    panic!("terminal shell did not start for {owner}");
+}
+
+fn open_terminal(rt: &mut Runtime<Workspace>, owner: &str) {
+    choose_workspace_action(rt, "Open Terminal");
+    wait_pane(rt);
+    wait_shell(rt, owner);
+    advance(rt, 0.3);
+}
+
+fn hide_terminal(rt: &mut Runtime<Workspace>) {
+    click(rt, "terminal-hide");
+    advance(rt, 0.3);
+    assert!(!rt.state.live.as_ref().unwrap().panels.terminal.is_open());
+    assert!(rt.find("terminal-pane").is_none());
 }
 
 fn pty_runtime_size(name: &str, size: (f32, f32)) -> (Runtime<Workspace>, PathBuf) {
@@ -97,9 +177,47 @@ fn pty_runtime_size(name: &str, size: (f32, f32)) -> (Runtime<Workspace>, PathBu
 }
 
 fn pty_runtime(name: &str) -> (Runtime<Workspace>, PathBuf) {
-    let (mut rt, root) = pty_runtime_size(name, (1280.0, 1000.0));
-    open_inspector(&mut rt);
-    (rt, root)
+    pty_runtime_size(name, (1280.0, 1000.0))
+}
+
+fn pty_two_checkouts(name: &str) -> (Runtime<Workspace>, PathBuf, String, String, usize, usize) {
+    let root = std::env::temp_dir().join(format!("caelum-pty-two-{}-{name}", std::process::id()));
+    let first = root.join("checkout-a");
+    let second = root.join("checkout-b");
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+    let mut state = Workspace::live(None);
+    let live = state.live.as_mut().unwrap();
+    for project in [&first, &second] {
+        live.app.projects.push(caelum_protocol::ProjectInfo {
+            name: project.file_name().unwrap().to_string_lossy().into_owned(),
+            path: project.to_string_lossy().into_owned(),
+        });
+    }
+    let first_index = live.app.new_session(Scope {
+        project: first.to_string_lossy().into_owned(),
+        provider: Provider::Codex,
+    });
+    let second_index = live.app.new_session(Scope {
+        project: second.to_string_lossy().into_owned(),
+        provider: Provider::Codex,
+    });
+    live.app.select(first_index);
+    live.poll(&mut rune::Tx::default());
+    let app = spec();
+    let mut rt = Runtime::new(state, app.view, (1280.0, 1000.0), Env::new(true, 1.0));
+    rt.poll = app.poll;
+    rt.on_key = app.on_key;
+    rt.set_font_families(app.families.0, app.families.1);
+    advance(&mut rt, 0.4);
+    (
+        rt,
+        root,
+        first.to_string_lossy().into_owned(),
+        second.to_string_lossy().into_owned(),
+        first_index,
+        second_index,
+    )
 }
 
 fn paste_line(rt: &mut Runtime<Workspace>, text: &str) {
@@ -108,7 +226,22 @@ fn paste_line(rt: &mut Runtime<Workspace>, text: &str) {
     key(rt, Key::Enter, Mods::default());
 }
 
-fn terminal_ids(rt: &Runtime<Workspace>, owner: &str) -> Vec<crate::terminal::TerminalId> {
+/// Print a marker as two quoted pieces so the echoed command never contains the
+/// whole marker; only the executed shell output can satisfy the wait.
+fn print_marker(rt: &mut Runtime<Workspace>, marker: &str) {
+    let split = marker.len() / 2;
+    paste_line(
+        rt,
+        &format!(
+            "printf '\\033[2J\\033[H%s%s\\n' '{}' '{}'",
+            &marker[..split],
+            &marker[split..]
+        ),
+    );
+    wait_terminal(rt, marker);
+}
+
+fn terminal_ids(rt: &Runtime<Workspace>, owner: &str) -> Vec<TerminalId> {
     rt.state
         .live
         .as_ref()
@@ -120,13 +253,60 @@ fn terminal_ids(rt: &Runtime<Workspace>, owner: &str) -> Vec<crate::terminal::Te
         .collect()
 }
 
+fn tab_size(rt: &Runtime<Workspace>, id: TerminalId) -> (u16, u16) {
+    let size = rt
+        .state
+        .live
+        .as_ref()
+        .unwrap()
+        .panels
+        .terminals
+        .get(id)
+        .unwrap()
+        .session
+        .parser()
+        .screen()
+        .size();
+    (size.0.get(), size.1.get())
+}
+
+fn assert_screen_fits(rt: &Runtime<Workspace>, id: TerminalId) {
+    let (rows, cols) = tab_size(rt, id);
+    let screen = element(rt, "terminal-screen").rect;
+    let usable_width = screen[2] - 16.0;
+    let usable_height = screen[3] - 16.0;
+    let fitted = (usable_width / terminal::CELL_W).floor() as i64;
+    assert!(
+        (fitted - i64::from(cols)).abs() <= 1,
+        "columns {cols} do not follow the visible screen {screen:?}"
+    );
+    let fitted = (usable_height / terminal::CELL_H).floor() as i64;
+    assert!(
+        (fitted - i64::from(rows)).abs() <= 1,
+        "rows {rows} do not follow the visible screen {screen:?}"
+    );
+}
+
+fn assert_inside(rt: &Runtime<Workspace>, key: &str, pane: [f32; 4]) {
+    let control = element(rt, key);
+    assert!(
+        control.rect[0] >= pane[0] - 1.0
+            && control.rect[1] >= pane[1] - 1.0
+            && control.rect[0] + control.rect[2] <= pane[0] + pane[2] + 1.0
+            && control.rect[1] + control.rect[3] <= pane[1] + pane[3] + 1.0,
+        "{key} leaves the terminal pane: {control:?} outside {pane:?}"
+    );
+}
+
 #[test]
-fn terminal_preview_reads_the_prompt_and_keeps_each_transcript() {
+fn terminal_pane_reads_the_prompt_and_coexists_with_files_and_changes() {
     let mut rt = design_runtime("terminal", (1280.0, 1000.0));
+    wait_pane(&mut rt);
+
     let screen = element(&rt, "terminal-screen");
     assert!(screen.focusable);
     assert!(screen.rect[2] > 0.0 && screen.rect[3] > 0.0);
-    assert!(screen.label.as_deref() == Some("Terminal output"));
+    assert_eq!(screen.label.as_deref(), Some("Terminal output"));
     assert!(
         element(&rt, "terminal-line-0")
             .text
@@ -141,6 +321,8 @@ fn terminal_preview_reads_the_prompt_and_keeps_each_transcript() {
             .unwrap()
             .contains("On branch main")
     );
+    assert!(rt.find("open-terminal").is_none());
+    assert!(rt.find("nav-terminal").is_none());
 
     click(&mut rt, "terminal-tab-1");
     advance(&mut rt, 0.2);
@@ -151,11 +333,20 @@ fn terminal_preview_reads_the_prompt_and_keeps_each_transcript() {
             .unwrap()
             .contains("cargo test")
     );
+    assert!(rt.state.live.as_ref().unwrap().panels.terminal.is_open());
+    assert!(crate::panels::terminal_panel_visible(
+        rt.state.live.as_ref().unwrap()
+    ));
 
+    open_inspector(&mut rt);
     click(&mut rt, "nav-files");
     advance(&mut rt, 0.2);
-    click(&mut rt, "nav-terminal");
-    advance(&mut rt, 0.2);
+    assert!(rt.find("terminal-pane").is_some());
+    assert!(rt.state.live.as_ref().unwrap().panels.terminal.is_open());
+    assert_eq!(
+        rt.state.live.as_ref().unwrap().panels.inspector,
+        Screen::Files
+    );
     assert!(
         element(&rt, "terminal-line-0")
             .text
@@ -163,12 +354,26 @@ fn terminal_preview_reads_the_prompt_and_keeps_each_transcript() {
             .unwrap()
             .contains("cargo test")
     );
-    let live = rt.state.live.as_ref().unwrap();
-    assert_eq!(live.panels.inspector, crate::panels::Screen::Terminal);
+
+    click(&mut rt, "nav-changes");
+    advance(&mut rt, 0.2);
+    assert!(rt.find("terminal-pane").is_some());
+    assert_eq!(
+        rt.state.live.as_ref().unwrap().panels.inspector,
+        Screen::Changes
+    );
+    assert!(
+        element(&rt, "terminal-line-0")
+            .text
+            .as_deref()
+            .unwrap()
+            .contains("cargo test")
+    );
+    assert!(rt.find("nav-terminal").is_none());
 }
 
 #[test]
-fn checkout_wide_login_error_stays_out_of_the_terminal_dock() {
+fn checkout_wide_login_error_stays_out_of_the_terminal_pane() {
     fn login_error(rt: &mut Runtime<Workspace>) {
         rt.update(|s, _| {
             let l = s.live.as_mut().unwrap();
@@ -184,15 +389,27 @@ fn checkout_wide_login_error_stays_out_of_the_terminal_dock() {
     }
 
     let mut rt = design_runtime("terminal", (1280.0, 1000.0));
+    wait_pane(&mut rt);
     assert!(rt.find("terminal-screen").is_some());
     login_error(&mut rt);
     assert!(
-        !ui_text(&rt).contains("GitHub request failed"),
+        !pane_text(&rt).contains("GitHub request failed"),
         "a checkout-wide login failure must not cover a working shell"
     );
 
+    open_inspector(&mut rt);
     click(&mut rt, "nav-files");
+    advance(&mut rt, 0.2);
     login_error(&mut rt);
+    assert!(
+        pane_text(&rt).contains("git status"),
+        "the shell survives the file surface"
+    );
+    assert!(
+        !pane_text(&rt).contains("GitHub request failed"),
+        "the login banner belongs to the file surface, not the pane: {:?}",
+        pane_text(&rt)
+    );
     assert!(
         ui_text(&rt).contains("GitHub request failed"),
         "the checkout banner still belongs on the file surfaces: {:?}",
@@ -201,240 +418,136 @@ fn checkout_wide_login_error_stays_out_of_the_terminal_dock() {
 }
 
 #[test]
-fn native_terminal_tabs_type_paste_isolate_and_close_real_shells() {
-    let (mut rt, root) = pty_runtime("tabs");
-    let owner = root.to_string_lossy().into_owned();
-    let checkout_name = root.file_name().unwrap().to_string_lossy().into_owned();
-    let first_marker = format!("CAELUM_PTY_FIRST_{}", std::process::id());
-    let second_marker = format!("CAELUM_PTY_SECOND_{}", std::process::id());
+fn terminal_pane_fills_the_bottom_work_area_at_compact_and_wide_sizes() {
+    for size in [(800.0, 620.0), (1280.0, 1000.0)] {
+        let mut rt = design_runtime("terminal", size);
+        wait_pane(&mut rt);
+        assert!(rt.find("open-terminal").is_none());
+        assert!(rt.find("nav-terminal").is_none());
 
-    click(&mut rt, "nav-terminal");
-    advance(&mut rt, 0.4);
-    click(&mut rt, "terminal-screen");
-    advance(&mut rt, 0.2);
-
-    paste_line(
-        &mut rt,
-        &format!("printf '\\033[2J\\033[H%s\\n' '{first_marker}'"),
-    );
-    wait_terminal(&mut rt, &first_marker);
-    key(
-        &mut rt,
-        Key::Text("basename \"$PWD\"".into()),
-        Mods::default(),
-    );
-    advance(&mut rt, 0.05);
-    key(&mut rt, Key::Enter, Mods::default());
-    wait_terminal(&mut rt, &checkout_name);
-
-    click(&mut rt, "terminal-new");
-    advance(&mut rt, 0.3);
-    click(&mut rt, "terminal-screen");
-    advance(&mut rt, 0.2);
-    paste_line(
-        &mut rt,
-        &format!("printf '\\033[2J\\033[H%s\\n' '{second_marker}'"),
-    );
-    wait_terminal(&mut rt, &second_marker);
-    assert!(!terminal_text(&rt).contains(&first_marker));
-
-    let ids = terminal_ids(&rt, &owner);
-    assert_eq!(ids.len(), 2);
-    click(&mut rt, &format!("terminal-tab-{}", ids[0].0));
-    advance(&mut rt, 0.2);
-    wait_terminal(&mut rt, &first_marker);
-    assert!(!terminal_text(&rt).contains(&second_marker));
-
-    // A delayed paste pinned to the hidden tab must not reach the visible one.
-    rt.state
-        .live
-        .as_mut()
-        .unwrap()
-        .panels
-        .terminal
-        .focus_for_test(&owner, ids[1]);
-    rt.paste("STALE_PASTE_MARKER");
-    advance(&mut rt, 0.2);
-    assert!(!terminal_text(&rt).contains("STALE_PASTE_MARKER"));
-
-    click(&mut rt, &format!("terminal-tab-{}", ids[1].0));
-    advance(&mut rt, 0.2);
-    wait_terminal(&mut rt, &second_marker);
-    assert!(!terminal_text(&rt).contains("STALE_PASTE_MARKER"));
-    assert!(!terminal_text(&rt).contains(&first_marker));
-
-    let pid = rt
-        .state
-        .live
-        .as_ref()
-        .unwrap()
-        .panels
-        .terminals
-        .get(ids[1])
-        .unwrap()
-        .session
-        .process_id()
-        .expect("shell pid");
-    click(&mut rt, "terminal-close");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    while unsafe { libc::kill(pid as i32, 0) } == 0 {
+        let pane = element(&rt, "terminal-pane").rect;
         assert!(
-            std::time::Instant::now() < deadline,
-            "shell {pid} survived close"
+            pane[2] >= size.0 - 48.0,
+            "{size:?}: pane must span the bottom work area, got {pane:?}"
         );
-        advance(&mut rt, 0.05);
+        assert!(
+            pane[2] >= 80.0 * terminal::CELL_W,
+            "{size:?}: pane is narrower than 80 columns: {pane:?}"
+        );
+        assert!(
+            pane[1] + pane[3] >= size.1 - 12.0,
+            "{size:?}: pane must reach the bottom edge, got {pane:?}"
+        );
+
+        let screen = element(&rt, "terminal-screen").rect;
+        assert!(
+            screen[1] >= pane[1] - 1.0 && screen[1] + screen[3] <= pane[1] + pane[3] + 1.0,
+            "{size:?}: terminal surface leaves the pane: {screen:?} in {pane:?}"
+        );
+        assert!(
+            screen[3] >= 6.0 * terminal::CELL_H,
+            "{size:?}: terminal surface is not usable: {screen:?}"
+        );
+        let ids = terminal_ids(&rt, "/projects/caelum");
+        let (rows, cols) = tab_size(&rt, ids[0]);
+        assert!(cols >= 80, "{size:?}: only {cols} real columns");
+        assert_screen_fits(&rt, ids[0]);
+        let last = format!("terminal-line-{}", rows - 1);
+        let line = element(&rt, &last);
+        assert!(
+            line.visible[3] > 0.0,
+            "{size:?}: last row clipped: {line:?}"
+        );
+
+        for key in [
+            format!("terminal-tab-{}", ids[0].0),
+            format!("terminal-tab-{}", ids[1].0),
+            "terminal-new".into(),
+            "terminal-close".into(),
+            "terminal-hide".into(),
+            "terminal-resize".into(),
+        ] {
+            assert_inside(&rt, &key, pane);
+        }
+
+        let before = terminal_ids(&rt, "/projects/caelum");
+        hide_terminal(&mut rt);
+        assert!(!crate::panels::terminal_panel_visible(
+            rt.state.live.as_ref().unwrap()
+        ));
+        assert_eq!(terminal_ids(&rt, "/projects/caelum"), before);
+        assert!(rt.find("terminal-screen").is_none());
+        ctrl_backtick(&mut rt);
+        wait_pane(&mut rt);
+        assert_eq!(terminal_ids(&rt, "/projects/caelum"), before);
+        assert!(element(&rt, "terminal-screen").focused);
     }
-    let ids = terminal_ids(&rt, &owner);
-    assert_eq!(ids.len(), 1);
-    wait_terminal(&mut rt, &first_marker);
-
-    drop(rt);
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
-fn opening_terminal_prefers_a_live_owner_shell_then_uses_a_new_shell_when_all_exited() {
-    let (mut rt, root) = pty_runtime("live-reopen");
-    let owner = root.to_string_lossy().into_owned();
-    let first_marker = format!("CAELUM_LIVE_FIRST_{}", std::process::id());
-    let second_marker = format!("CAELUM_LIVE_SECOND_{}", std::process::id());
+fn terminal_resize_drag_and_tab_switch_keep_the_visible_grid() {
+    let mut rt = design_runtime("terminal", (1280.0, 1000.0));
+    wait_pane(&mut rt);
+    let ids = terminal_ids(&rt, "/projects/caelum");
+    let (rows_before, _) = tab_size(&rt, ids[0]);
+    let height_before = element(&rt, "terminal-pane").rect[3];
 
-    click(&mut rt, "nav-terminal");
-    advance(&mut rt, 0.4);
-    let first = terminal_ids(&rt, &owner)[0];
-    click(&mut rt, "terminal-screen");
-    paste_line(
-        &mut rt,
-        &format!("printf '\\033[2J\\033[H%s\\n' '{first_marker}'"),
-    );
-    wait_terminal(&mut rt, &first_marker);
-
-    click(&mut rt, "terminal-new");
-    advance(&mut rt, 0.4);
-    let second = terminal_ids(&rt, &owner)[1];
-    click(&mut rt, "terminal-screen");
-    paste_line(
-        &mut rt,
-        &format!("printf '\\033[2J\\033[H%s\\n' '{second_marker}'"),
-    );
-    wait_terminal(&mut rt, &second_marker);
-
-    // The selected shell exits, but it remains as a transcript. An explicit
-    // open should enter the other live shell rather than the dead one.
-    paste_line(&mut rt, "exit");
-    wait_exited(&mut rt, second);
-    assert_eq!(terminal_ids(&rt, &owner), vec![first, second]);
-    click(&mut rt, "close-inspector");
+    let (x, y) = rt.find("terminal-resize").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, y - 110.0);
+    rt.pointer_up(x, y - 110.0);
     advance(&mut rt, 0.3);
-    click(&mut rt, "open-terminal");
-    advance(&mut rt, 0.3);
-    assert_eq!(terminal_ids(&rt, &owner), vec![first, second]);
+
+    let height_after = element(&rt, "terminal-pane").rect[3];
     assert!(
-        terminal_text(&rt).contains(&first_marker),
-        "Open Terminal focuses the checkout's remaining live shell"
+        height_after >= height_before + 60.0,
+        "drag should raise the pane: {height_before} -> {height_after}"
     );
-    assert!(
-        !terminal_text(&rt).contains(&second_marker),
-        "the exited tab is not selected for input"
-    );
+    let (rows_after, cols_after) = tab_size(&rt, ids[0]);
+    assert!(rows_after > rows_before);
+    assert_screen_fits(&rt, ids[0]);
 
-    // With every owned shell exited, open a new usable one and keep both dead
-    // transcripts at their previous ids.
-    click(&mut rt, &format!("terminal-tab-{}", first.0));
-    advance(&mut rt, 0.2);
-    paste_line(&mut rt, "exit");
-    wait_exited(&mut rt, first);
-    click(&mut rt, "close-inspector");
+    // Switching to a tab that was hidden during the resize fits it immediately.
+    click(&mut rt, &format!("terminal-tab-{}", ids[1].0));
     advance(&mut rt, 0.3);
-    click(&mut rt, "open-terminal");
+    assert_eq!(tab_size(&rt, ids[1]), (rows_after, cols_after));
+    assert_screen_fits(&rt, ids[1]);
+
+    hide_terminal(&mut rt);
+    rt.set_viewport((900.0, 700.0), 1.0);
     advance(&mut rt, 0.4);
-    let ids = terminal_ids(&rt, &owner);
-    assert_eq!(ids.len(), 3, "a new shell replaces the selected dead one");
-    assert_eq!(&ids[..2], &[first, second]);
+    ctrl_backtick(&mut rt);
+    wait_pane(&mut rt);
+    assert_eq!(terminal_ids(&rt, "/projects/caelum"), ids);
     assert!(element(&rt, "terminal-screen").focused);
-
-    click(&mut rt, &format!("terminal-tab-{}", first.0));
-    advance(&mut rt, 0.2);
+    let (rows, cols) = tab_size(&rt, ids[1]);
+    assert_screen_fits(&rt, ids[1]);
+    click(&mut rt, &format!("terminal-tab-{}", ids[0].0));
+    advance(&mut rt, 0.3);
+    assert_eq!(tab_size(&rt, ids[0]), (rows, cols));
     assert!(
-        terminal_text(&rt).contains(&first_marker),
-        "the first exited transcript is preserved"
+        terminal_text(&rt).contains("git status"),
+        "the hidden tab keeps its transcript"
     );
-    click(&mut rt, &format!("terminal-tab-{}", second.0));
-    advance(&mut rt, 0.2);
-    assert!(
-        terminal_text(&rt).contains(&second_marker),
-        "the second exited transcript is preserved"
-    );
-
-    drop(rt);
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
-fn local_to_home_vm_and_general_never_reuse_the_previous_local_terminal() {
-    let (mut rt, root) = pty_runtime("home");
-    let owner = root.to_string_lossy().into_owned();
-    let marker = format!("CAELUM_PTY_HOME_{}", std::process::id());
-
-    click(&mut rt, "nav-terminal");
-    advance(&mut rt, 0.4);
-    click(&mut rt, "terminal-screen");
-    advance(&mut rt, 0.2);
-    paste_line(
-        &mut rt,
-        &format!("printf '\\033[2J\\033[H%s\\n' '{marker}'"),
-    );
-    wait_terminal(&mut rt, &marker);
-    let tab = terminal_ids(&rt, &owner)[0];
-
-    let focus_owner = owner.clone();
-    rt.update(|s, _| {
-        let live = s.live.as_mut().unwrap();
-        live.panels.screen = Screen::Home;
-        live.app.home.draft.project = Some("boat://checkout/machine".into());
-        live.panels.terminal.focus_for_test(&focus_owner, tab);
-    });
-    advance(&mut rt, 0.3);
-    assert!(!terminal_text(&rt).contains(&marker));
-    assert!(
-        ui_text(&rt).contains("Reconnect to the VM"),
-        "{:?}",
-        ui_text(&rt)
-    );
-    rt.paste("STALE_HOME_PASTE");
-    advance(&mut rt, 0.2);
-
-    rt.update(|s, _| {
-        let live = s.live.as_mut().unwrap();
-        live.app.home_select_general();
-    });
-    advance(&mut rt, 0.3);
-    assert!(!terminal_text(&rt).contains(&marker));
-    assert!(
-        ui_text(&rt).contains("No checkout is selected."),
-        "{:?}",
-        ui_text(&rt)
-    );
-    rt.paste("STALE_GENERAL_PASTE");
-    advance(&mut rt, 0.2);
-
-    rt.update(|s, _| {
-        let live = s.live.as_mut().unwrap();
-        live.panels.screen = Screen::Conversation;
-        live.app.home_select_general();
-    });
-    advance(&mut rt, 0.3);
-    wait_terminal(&mut rt, &marker);
-    assert!(!terminal_text(&rt).contains("STALE_HOME_PASTE"));
-    assert!(!terminal_text(&rt).contains("STALE_GENERAL_PASTE"));
-
-    drop(rt);
-    std::fs::remove_dir_all(root).unwrap();
+fn hiding_terminal_after_switching_conversations_focuses_the_displayed_draft() {
+    let mut rt = design_runtime("terminal", (800.0, 620.0));
+    hide_terminal(&mut rt);
+    click(&mut rt, "live-draft-0");
+    ctrl_backtick(&mut rt);
+    click(&mut rt, "live-session-1");
+    hide_terminal(&mut rt);
+    assert!(element(&rt, "live-draft-1").focused);
 }
 
 #[test]
 fn workspace_terminal_command_matches_the_displayed_checkout_owner() {
     let mut rt = live_runtime_size((800.0, 620.0));
+    assert!(rt.find("open-terminal").is_none());
+    assert!(rt.find("terminal-pane").is_none());
 
     click(&mut rt, "workspace-trigger");
     advance(&mut rt, 0.2);
@@ -451,7 +564,7 @@ fn workspace_terminal_command_matches_the_displayed_checkout_owner() {
         l.app.home_select_general();
     });
     advance(&mut rt, 0.2);
-    assert!(!element(&rt, "open-terminal").focusable);
+    assert!(rt.find("open-terminal").is_none());
     click(&mut rt, "workspace-trigger");
     advance(&mut rt, 0.2);
     assert!(
@@ -470,100 +583,15 @@ fn workspace_terminal_command_matches_the_displayed_checkout_owner() {
     advance(&mut rt, 0.2);
     assert!(
         menu_item(&rt, "workspace-menu", "Open Terminal").focusable,
-        "Home VM targets expose the same Terminal command as the dock"
+        "Home VM targets expose the same Terminal command as the pane"
     );
 }
 
 #[test]
-fn titlebar_terminal_opens_reuses_and_leaves_no_duplicate_when_docked() {
-    let (mut rt, root) = pty_runtime_size("discover", (800.0, 620.0));
-    let owner = root.to_string_lossy().into_owned();
-
-    let control = element(&rt, "open-terminal");
-    assert_eq!(control.label.as_deref(), Some("Open Terminal"));
-    assert_eq!(control.role, "button");
-    assert!(control.focusable);
-    assert!(
-        control.visible[2] >= control.rect[2] - 1.0 && control.visible[3] >= control.rect[3] - 1.0,
-        "compact titlebar terminal is clipped: {control:?}"
-    );
-    assert!(
-        control.rect[0] >= 0.0 && control.rect[0] + control.rect[2] <= 800.0,
-        "compact titlebar terminal leaves the window: {control:?}"
-    );
-    let label = rt
-        .elements()
-        .into_iter()
-        .find(|element| {
-            !element.exiting
-                && element.path.starts_with(&control.path)
-                && element.text.as_deref() == Some("Terminal")
-        })
-        .expect("the compact terminal control keeps its visible label");
-    assert!(
-        label.visible[2] > 0.0 && label.visible[3] > 0.0,
-        "the compact terminal label is clipped: {label:?}"
-    );
-    assert!(rt.find("nav-terminal").is_none());
-
-    click(&mut rt, "open-terminal");
-    advance(&mut rt, 0.4);
-    assert!(rt.state.inspector.is_open());
-    let live = rt.state.live.as_ref().unwrap();
-    assert_eq!(live.panels.inspector, Screen::Terminal);
-    let ids = terminal_ids(&rt, &owner);
-    assert_eq!(ids.len(), 1, "first explicit open creates one shell");
-    let id = ids[0];
-    assert!(
-        element(&rt, "terminal-screen").focused,
-        "the opened shell takes keyboard focus"
-    );
-    assert!(
-        rt.find("open-terminal").is_none(),
-        "the dock's Terminal tab replaces the titlebar control"
-    );
-
-    click(&mut rt, "close-inspector");
-    advance(&mut rt, 0.4);
-    assert!(rt.find("open-terminal").is_some());
-    assert!(rt.find("nav-terminal").is_none());
-    click(&mut rt, "open-terminal");
-    advance(&mut rt, 0.4);
-    assert_eq!(
-        terminal_ids(&rt, &owner),
-        vec![id],
-        "reopening focuses the owner's existing shell instead of spawning"
-    );
-    assert!(element(&rt, "terminal-screen").focused);
-
-    click(&mut rt, "terminal-new");
-    advance(&mut rt, 0.4);
-    let ids = terminal_ids(&rt, &owner);
-    assert_eq!(ids.len(), 2, "+ adds a second instance");
-    for key in [
-        format!("terminal-tab-{}", ids[0].0),
-        format!("terminal-tab-{}", ids[1].0),
-        "terminal-new".into(),
-        "terminal-close".into(),
-    ] {
-        let control = element(&rt, &key);
-        assert!(
-            control.visible[2] >= control.rect[2] - 1.0
-                && control.visible[3] >= control.rect[3] - 1.0,
-            "compact terminal control is clipped: {control:?}"
-        );
-    }
-
-    drop(rt);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn palette_and_workspace_menu_open_the_same_terminal() {
+fn palette_and_workspace_menu_open_the_same_terminal_pane() {
     let (mut rt, root) = pty_runtime("palette-terminal");
     let owner = root.to_string_lossy().into_owned();
-    click(&mut rt, "close-inspector");
-    advance(&mut rt, 0.3);
+    assert!(rt.find("open-terminal").is_none());
 
     rt.update(|s, _| crate::palette::open(s));
     advance(&mut rt, 0.2);
@@ -574,19 +602,21 @@ fn palette_and_workspace_menu_open_the_same_terminal() {
         "searching terminal must lead with the PTY action, not the one-shot runner"
     );
     click(&mut rt, "palette-item-0");
-    advance(&mut rt, 0.4);
+    wait_pane(&mut rt);
+    wait_shell(&mut rt, &owner);
+    advance(&mut rt, 0.3);
     let ids = terminal_ids(&rt, &owner);
     assert_eq!(ids.len(), 1);
     let id = ids[0];
     assert_eq!(
-        rt.state.live.as_ref().unwrap().panels.inspector,
-        Screen::Terminal
+        rt.state.live.as_ref().unwrap().panels.screen,
+        Screen::Conversation,
+        "opening the pane never replaces the workspace screen"
     );
+    assert!(element(&rt, "terminal-screen").focused);
 
-    click(&mut rt, "close-inspector");
-    advance(&mut rt, 0.3);
-    choose_workspace_action(&mut rt, "Open Terminal");
-    advance(&mut rt, 0.4);
+    hide_terminal(&mut rt);
+    open_terminal(&mut rt, &owner);
     assert_eq!(
         terminal_ids(&rt, &owner),
         vec![id],
@@ -627,7 +657,10 @@ fn negative_runtime(secondary: Scope, unbound: bool) -> (Runtime<Workspace>, Pat
     rt.on_key = app.on_key;
     rt.set_font_families(app.families.0, app.families.1);
     advance(&mut rt, 0.4);
-    open_inspector(&mut rt);
+    rt.update(|s, _| {
+        s.live.as_mut().unwrap().panels.terminal.show_for_test();
+    });
+    advance(&mut rt, 0.3);
     (rt, root)
 }
 
@@ -652,16 +685,8 @@ fn focused_general_and_vm_split_panes_never_borrow_the_primary_checkout() {
         ),
     ] {
         let (mut rt, root) = negative_runtime(scope, unbound);
-        click(&mut rt, "nav-terminal");
-        advance(&mut rt, 0.3);
-        let text = rt
-            .elements()
-            .into_iter()
-            .filter_map(|element| element.text)
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(text.contains(expected), "{text:?}");
-        advance(&mut rt, 0.2);
+        wait_pane(&mut rt);
+        assert!(pane_text(&rt).contains(expected), "{:?}", pane_text(&rt));
         assert!(
             rt.state
                 .live
