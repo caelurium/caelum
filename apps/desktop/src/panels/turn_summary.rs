@@ -2,6 +2,7 @@ use std::{collections::HashMap, rc::Rc};
 
 use caelum_core::application::Entry;
 use caelum_core::application::presentation::{self, TurnFile, TurnSummary};
+use caelum_core::checkpoints::check_turn_patch_format;
 use rune::{El, col, icon, row, text};
 use rune_kit::{Kit, diff::DiffView};
 
@@ -308,7 +309,7 @@ fn recorded_actions(
         && summary
             .files
             .iter()
-            .all(|file| turn_edit_verifiable(&file.patch))
+            .all(|file| check_turn_patch_format(&file.patch).is_ok())
     {
         let checkpoint_id = checkpoint.id.clone();
         let summary = Rc::clone(summary);
@@ -346,16 +347,6 @@ fn recorded_actions(
         ));
     }
     actions
-}
-
-fn turn_edit_verifiable(patch: &str) -> bool {
-    !patch.trim().is_empty()
-        && !patch.contains("GIT binary patch")
-        && !patch.contains("Binary files ")
-        && !patch.contains("rename from ")
-        && !patch.contains("rename to ")
-        && !patch.contains("old mode ")
-        && !patch.contains("new mode ")
 }
 
 fn checkpoint_for_turn(

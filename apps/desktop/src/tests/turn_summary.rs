@@ -208,6 +208,29 @@ fn undo_never_reverts_paths_outside_the_captured_turn() {
 }
 
 #[test]
+fn a_turn_with_a_recorded_copy_can_be_reviewed_but_not_undone() {
+    use caelum_core::application::{Entry, EntryKind};
+
+    let mut rt = design_runtime("turn-summary-compact", (1280.0, 900.0));
+    assert!(rt.find("turn-summary-undo-0-reply").is_some());
+    rt.update(|s, _| {
+        let entries = &mut crate::live::live_mut(s).app.sessions[0]
+            .conversation
+            .entries;
+        let mut copy = Entry::new("copy".into(), EntryKind::Tool, String::new(), true);
+        copy.name = "fileChange".into();
+        copy.metadata["changes"] = serde_json::json!([{
+            "path": "copy.rs",
+            "diff": "similarity index 100%\ncopy from original.rs\ncopy to copy.rs"
+        }]);
+        entries.insert(entries.len() - 1, copy);
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find("turn-summary-review-0-reply").is_some());
+    assert!(rt.find("turn-summary-undo-0-reply").is_none());
+}
+
+#[test]
 fn undo_is_absent_without_a_captured_checkpoint() {
     let mut rt = design_runtime("turn-summary", (1280.0, 900.0));
     rt.update(|s, _| {

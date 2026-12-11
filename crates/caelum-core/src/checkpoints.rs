@@ -15,7 +15,7 @@ mod tests;
 mod turn;
 
 pub(crate) use turn::restore_turn;
-pub use turn::TurnEdit;
+pub use turn::{check_turn_patch_format, TurnEdit};
 
 pub const MAX_SESSION_CHECKPOINTS: usize = 32;
 const DIFF_LIMIT: usize = 256 * 1024;

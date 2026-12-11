@@ -146,14 +146,11 @@ fn executable(meta: &fs::Metadata) -> Result<bool, String> {
     }
 }
 
-fn expected_after_image(
-    root: &Path,
-    tree_oid: &str,
-    path: &str,
-    patch: &str,
-) -> Result<Option<FileState>, String> {
+/// Rejects recorded patch formats that turn Undo cannot verify. The restore
+/// still has to reconstruct the file from the checkpoint and check its contents.
+pub fn check_turn_patch_format(patch: &str) -> Result<(), &'static str> {
     if patch.trim().is_empty() {
-        return Err("the turn has no recorded patch for this file".into());
+        return Err("the turn has no recorded patch for this file");
     }
     if patch.contains("GIT binary patch")
         || patch.contains("Binary files ")
@@ -165,8 +162,18 @@ fn expected_after_image(
         || patch.contains("new mode ")
         || patch.contains("similarity index ")
     {
-        return Err("binary or renamed records cannot be verified".into());
+        return Err("binary or renamed records cannot be verified");
     }
+    Ok(())
+}
+
+fn expected_after_image(
+    root: &Path,
+    tree_oid: &str,
+    path: &str,
+    patch: &str,
+) -> Result<Option<FileState>, String> {
+    check_turn_patch_format(patch)?;
     if patch.contains("*** Update File: ")
         || patch.contains("*** Add File: ")
         || patch.contains("*** Delete File: ")
