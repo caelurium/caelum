@@ -5,8 +5,6 @@ use caelum_core::application::TranscriptDensity;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Density {
     pub preset: TranscriptDensity,
-    pub transcript_gap: f32,
-    pub transcript_py: f32,
     pub row_gap: f32,
     pub row_py: f32,
     pub item_gap: f32,
@@ -23,8 +21,6 @@ pub fn density(preset: TranscriptDensity) -> Density {
     match preset {
         TranscriptDensity::Compact => Density {
             preset,
-            transcript_gap: 14.0,
-            transcript_py: 14.0,
             row_gap: 10.0,
             row_py: 7.0,
             item_gap: 6.0,
@@ -38,8 +34,6 @@ pub fn density(preset: TranscriptDensity) -> Density {
         },
         TranscriptDensity::Comfortable => Density {
             preset,
-            transcript_gap: 20.0,
-            transcript_py: 20.0,
             row_gap: 14.0,
             row_py: 10.0,
             item_gap: 12.0,
@@ -53,8 +47,6 @@ pub fn density(preset: TranscriptDensity) -> Density {
         },
         TranscriptDensity::Relaxed => Density {
             preset,
-            transcript_gap: 28.0,
-            transcript_py: 30.0,
             row_gap: 20.0,
             row_py: 15.0,
             item_gap: 18.0,
@@ -85,7 +77,6 @@ mod tests {
         let comfortable = density(TranscriptDensity::Comfortable);
         let relaxed = density(TranscriptDensity::Relaxed);
         for value in [
-            |d: Density| d.transcript_gap,
             |d: Density| d.row_gap,
             |d: Density| d.row_py,
             |d: Density| d.item_gap,

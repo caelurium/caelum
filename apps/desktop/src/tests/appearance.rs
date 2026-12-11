@@ -235,6 +235,15 @@ fn density_settings_and_palette_keep_primary_and_split_reading_anchors() {
     advance(&mut rt, 0.5);
     let (primary_key, primary_before) = nearest_reading_entry(&rt, "live", 0);
     let (split_key, split_before) = nearest_reading_entry(&rt, "split", 1);
+    let primary_rows = |rt: &Runtime<Workspace>| {
+        let l = live(&rt.state);
+        l.caches
+            .rows
+            .borrow_mut()
+            .get_or_build(0, &l.app.sessions[0], l.app.preferences.peaceful_mode)
+            .0
+    };
+    let original_rows = primary_rows(&rt);
     assert!(live(&rt.state).reading_position(0).max[1] > 7000.0);
     assert!(live(&rt.state).reading_position(1).max[1] > 9000.0);
 
@@ -257,6 +266,7 @@ fn density_settings_and_palette_keep_primary_and_split_reading_anchors() {
         live(&rt.state).app.preferences.density,
         TranscriptDensity::Compact
     );
+    assert!(std::rc::Rc::ptr_eq(&original_rows, &primary_rows(&rt)));
     let primary_after = reading_entry_inset(&rt, "live", 0, &primary_key);
     let split_after = reading_entry_inset(&rt, "split", 1, &split_key);
     assert!(

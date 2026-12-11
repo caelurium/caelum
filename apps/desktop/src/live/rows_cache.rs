@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
 };
 
-use caelum_core::application::{EntryKind, Session, TranscriptDensity};
+use caelum_core::application::{EntryKind, Session};
 use rune::Span;
 use rune_kit::{Kit, syntax};
 
@@ -47,7 +47,6 @@ struct CachedRows {
 #[derive(PartialEq, Eq)]
 struct RowsKey {
     peaceful: bool,
-    density: TranscriptDensity,
     rows_generation: u64,
     entries_len: usize,
     entries_ptr: usize,
@@ -107,12 +106,10 @@ impl RowsCache {
         index: usize,
         session: &Session,
         peaceful: bool,
-        density: TranscriptDensity,
     ) -> (Rc<Vec<Range<usize>>>, u64) {
         let entries = &session.conversation.entries;
         let key = RowsKey {
             peaceful,
-            density,
             rows_generation: session.conversation.rows_generation(),
             entries_len: entries.len(),
             entries_ptr: entries.as_ptr() as usize,

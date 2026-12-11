@@ -78,11 +78,11 @@ pub fn transcript_for(
     let density = theme::density(live.app.preferences.density);
     let clearance = transcript_clearance(live);
     let session = &live.app.sessions[index];
-    let (raw_visible, rows_hash) =
-        live.caches
-            .rows
-            .borrow_mut()
-            .get_or_build(index, session, peaceful, density.preset);
+    let (raw_visible, rows_hash) = live
+        .caches
+        .rows
+        .borrow_mut()
+        .get_or_build(index, session, peaceful);
     let (visible, fold_version) = live.caches.folds.borrow_mut().get_or_build(
         index,
         session,
