@@ -432,7 +432,14 @@ fn a_saved_worktree_can_be_selected_before_discovery_and_replaced_after_closing_
     });
     click(&mut rt, DESTINATION);
     fill(&mut rt, "launch-search", "key-navigation");
-    click(&mut rt, &crate::code_view::source_key(path, "launch"));
+    let target = launch_key(path);
+    assert!(
+        element(&rt, &target)
+            .description
+            .unwrap()
+            .contains("Saved checkout")
+    );
+    click(&mut rt, &target);
     fill(&mut rt, "home-draft", "Save my work");
     assert_destination(&rt, "rune / key-navigation");
     click(&mut rt, DESTINATION);

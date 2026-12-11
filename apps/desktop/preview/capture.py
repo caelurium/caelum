@@ -17,7 +17,7 @@ interactions = {
     "window-chrome-collapsed": ("inspector", [{"t": 0.25, "key": "sidebar-toggle"}]),
     "project-switcher": ("sidebar-worktrees-projects", [{"t": 0.25, "key": "open-launcher"}]),
     "project-switcher-search": ("sidebar-worktrees-projects", [
-        {"t": 0.25, "key": "open-launcher"}, {"t": 0.5, "paste": "key-navigation"},
+        {"t": 0.25, "key": "open-launcher"}, {"t": 0.5, "paste": "fix/key-navigation"},
     ]),
     "checkpoint-restore": ("checkpoints", [{"t": 0.25, "key": "checkpoint-restore"}]),
     "context-usage-details": ("messages", [{"t": 0.25, "key": "context-usage"}]),
@@ -244,7 +244,13 @@ EXPECTATIONS = {
         texts=("Refine session navigation", "Changes requested"),
     ),
     "overview-activity-usage": Expect((("button", "Session statistics"),), texts=("Machines", "Allowances")),
-    "project-switcher-search": Expect((("button", "Open key-navigation"),), texts=("fix/key-navigation",)),
+    "project-switcher": Expect(
+        (("dialog", "Projects"), ("button", "Open project caelum"), ("button", "Open project rune")),
+        texts=("Worktrees 2",),
+    ),
+    "project-switcher-search": Expect(
+        (("button", "Open worktree key-navigation"),), texts=("Worktrees", "fix/key-navigation")
+    ),
     "timeline-search": Expect(texts=("The tab strip now restores the selected thread.", "continue")),
     "diagram-inspector": Expect((("region", "Mermaid diagram"), ("img", "Mermaid diagram"))),
     "mermaid": Expect(MERMAID),

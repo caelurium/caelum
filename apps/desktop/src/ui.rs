@@ -217,8 +217,6 @@ pub fn popup<S: 'static>(
     let content = content
         .key(key)
         .padding(6.0)
-        .role("menu")
-        .focus_group()
         .modal(true, close)
         .focus_return(anchor);
     layers.push(

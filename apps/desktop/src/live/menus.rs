@@ -193,7 +193,7 @@ fn attach_project_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     ui::popup(
         "attach-project-menu",
         "attach-project",
-        content,
+        content.role("menu").focus_group(),
         Placement::BottomStart,
         |s: &mut Workspace| live_mut(s).attach_menu = None,
         k,

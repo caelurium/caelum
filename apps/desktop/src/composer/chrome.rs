@@ -255,7 +255,7 @@ fn popup(s: &Workspace, k: &Kit, draft: &Draft, layers: &mut Vec<El>) {
     ui::popup(
         "composer-context-menu",
         anchor,
-        body,
+        body.role("menu").focus_group(),
         kind.placement(),
         close,
         k,

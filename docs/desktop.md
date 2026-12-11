@@ -3,9 +3,11 @@
 ## Projects and sessions
 
 Open a project with **⌘O** or `caelum /path/to/project`. To switch, choose
-**Projects** above the thread list. Select a checkout to resume its conversation.
-Recent worktrees appear under their project; expand it or search by branch to
-find another checkout. The picker’s **…** menu holds folder, worktree and VM actions.
+**[Projects](design/previews/rune-dark-project-switcher-small.png)** above the
+thread list. The list opens with one row per project.
+Choose the project name to resume its main checkout, or expand the count beside
+it to see its worktrees and VMs. Searching by name or branch also finds a
+checkout while its project is collapsed. The **…** menu holds folder, worktree and VM actions.
 
 On **Home**, the destination control above the draft opens the same picker.
 Choosing a local checkout or **General** keeps the text and attachments in place.

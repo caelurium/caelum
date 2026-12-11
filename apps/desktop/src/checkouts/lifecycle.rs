@@ -95,19 +95,23 @@ pub(crate) fn branch(worktree: &WorktreeLifecycle) -> &str {
     worktree.branch.as_deref().unwrap_or("Detached HEAD")
 }
 
+pub(crate) fn finished_status(worktree: &WorktreeLifecycle) -> Option<String> {
+    let state = if worktree.flags.contains(&WorktreeLifecycleFlag::Merged) {
+        "Merged"
+    } else if worktree.flags.contains(&WorktreeLifecycleFlag::Closed) {
+        "Closed"
+    } else {
+        return None;
+    };
+    Some(match worktree.pr_number {
+        Some(number) => format!("{state} PR #{number}"),
+        None => state.into(),
+    })
+}
+
 pub(crate) fn note(worktree: &WorktreeLifecycle, idle_days: u32) -> Option<String> {
-    let merged = worktree.flags.contains(&WorktreeLifecycleFlag::Merged);
-    let closed = worktree.flags.contains(&WorktreeLifecycleFlag::Closed);
-    let stale = worktree.flags.contains(&WorktreeLifecycleFlag::CleanIdle);
-    let mut parts = Vec::new();
-    if merged || closed {
-        let state = if merged { "Merged" } else { "Closed" };
-        parts.push(match worktree.pr_number {
-            Some(number) => format!("{state} PR #{number}"),
-            None => state.into(),
-        });
-    }
-    if stale {
+    let mut parts: Vec<_> = finished_status(worktree).into_iter().collect();
+    if worktree.flags.contains(&WorktreeLifecycleFlag::CleanIdle) {
         parts.push(format!("Idle for {idle_days}+ days"));
     }
     if worktree.flags.contains(&WorktreeLifecycleFlag::Dirty) {

@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{HashMap, HashSet};
 
 use caelum_core::application::Workspace as Application;
 use caelum_core::remote::Phase;
@@ -9,9 +9,7 @@ use crate::panels::Screen;
 use super::super::switch;
 use super::Picker;
 
-const RECENT_LIMIT: usize = 2;
-
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum Choice {
     General,
     Project(String),
@@ -32,24 +30,34 @@ impl Choice {
 pub(super) struct Group {
     pub(super) project: String,
     pub(super) name: String,
-    pub(super) detail: String,
+    pub(super) duplicate_name: bool,
     pub(super) available: bool,
     pub(super) selected: bool,
     pub(super) parent_matches: bool,
     pub(super) expanded: bool,
-    pub(super) disclosable: bool,
+    pub(super) disclosure: Option<String>,
+    pub(super) current_child: Option<String>,
+    pub(super) first_choice: usize,
     pub(super) children: Vec<Child>,
-    pub(super) shown: Vec<usize>,
 }
 
 pub(super) struct Child {
     pub(super) name: String,
     pub(super) detail: String,
+    pub(super) branch: Option<String>,
     pub(super) path: String,
     pub(super) vm: Option<String>,
     pub(super) available: bool,
     pub(super) selected: bool,
-    last_activity: Option<u64>,
+}
+
+impl Child {
+    pub(super) fn choice(&self) -> Choice {
+        match &self.vm {
+            Some(id) => Choice::Vm(id.clone()),
+            None => Choice::Local(self.path.clone()),
+        }
+    }
 }
 
 pub(super) struct Results {
@@ -62,7 +70,6 @@ impl Results {
     pub(super) fn new(l: &Live, picker: &Picker, query: &str) -> Self {
         let app = &l.app;
         let query = query.trim().to_lowercase();
-        let filtering = !query.is_empty();
         let matches = |value: &str| value.to_lowercase().contains(&query);
         let home = l.panels.screen == Screen::Home;
         let selected = crate::checkouts::displayed_checkout(l);
@@ -72,76 +79,90 @@ impl Results {
             choices.push(Choice::General);
         }
         let mut groups = Vec::new();
+        let mut seen = HashSet::new();
         let roots: Vec<_> = app
             .projects
             .iter()
-            .filter(|project| app.group_path(&project.path) == project.path)
+            .filter(|project| {
+                app.group_path(&project.path) == project.path && seen.insert(&project.path)
+            })
             .collect();
-        let mut root_names: HashMap<&str, usize> = HashMap::new();
+        let mut names = HashMap::new();
         for project in &roots {
-            *root_names.entry(project.name.as_str()).or_default() += 1;
+            *names.entry(project.name.as_str()).or_insert(0) += 1;
         }
-        let recent = recent_activity(app);
         for project in roots {
-            let duplicate = root_names
-                .get(project.name.as_str())
-                .is_some_and(|count| *count > 1);
-            let detail = project_detail(app, project, duplicate);
-            let project_match = !filtering || matches(&project.name) || matches(&project.path);
-            let parent_match = project_match || matches(&detail);
-            let all_children = children(l, project, selected.as_deref(), &recent);
-            let children: Vec<_> = if project_match {
-                all_children
-            } else {
-                all_children
-                    .into_iter()
-                    .filter(|child| {
-                        matches(&format!("{} {} {}", child.name, child.detail, child.path))
-                    })
-                    .collect()
+            let name_match = matches(&project.name);
+            let project_match = name_match || matches(&project.path);
+            let exact_project =
+                project.name.to_lowercase() == query || project.path.to_lowercase() == query;
+            let expanded = picker.expanded.contains(&project.path);
+            let mut children = children(l, project, selected.as_deref(), &query, expanded);
+            let current_child = children.iter().find(|child| child.selected).map(|child| {
+                let kind = if child.vm.is_some() { "VM" } else { "worktree" };
+                format!("Current {kind}: {}", child.name)
+            });
+            let child_matches = |child: &Child| {
+                if name_match || exact_project {
+                    return child.name.to_lowercase() == query
+                        || child
+                            .branch
+                            .as_deref()
+                            .is_some_and(|branch| branch.to_lowercase() == query);
+                }
+                matches(&child.name)
+                    || child.branch.as_deref().is_some_and(matches)
+                    || (!project_match && matches(&child.path))
             };
-            if filtering && !parent_match && children.is_empty() {
+            // A project/path hit alone shouldn't pull in every descendant. A worktree
+            // named "shell" still matches if the project's own directory contains "shell".
+            let browse = project_match && (query.is_empty() || !children.iter().any(child_matches));
+            let parent_match =
+                browse || exact_project || checkout_branch(app, &project.path).is_some_and(matches);
+            let disclosure = (browse && !children.is_empty()).then(|| {
+                let vms = children.iter().filter(|child| child.vm.is_some()).count();
+                let kind = if vms == 0 {
+                    "Worktrees"
+                } else if vms == children.len() {
+                    "VMs"
+                } else {
+                    "Checkouts"
+                };
+                format!("{kind} {}", children.len())
+            });
+            if browse {
+                if !expanded {
+                    children.clear();
+                }
+            } else {
+                children.retain(child_matches);
+            }
+            if !parent_match && children.is_empty() {
                 continue;
             }
             let available = app.checkout_available(&project.path);
+            let first_choice = choices.len();
             if available && parent_match {
                 choices.push(Choice::Project(project.path.clone()));
             }
-            let expanded = filtering || picker.expanded.contains(&project.path);
-            let shown: Vec<_> = if expanded {
-                (0..children.len()).collect()
-            } else {
+            choices.extend(
                 children
                     .iter()
-                    .enumerate()
-                    .filter(|(_, child)| child.last_activity.is_some())
-                    .take(RECENT_LIMIT)
-                    .map(|(index, _)| index)
-                    .collect()
-            };
-            choices.extend(
-                shown
-                    .iter()
-                    .map(|&index| &children[index])
                     .filter(|child| child.available)
-                    .map(|child| match &child.vm {
-                        Some(id) => Choice::Vm(id.clone()),
-                        None => Choice::Local(child.path.clone()),
-                    }),
+                    .map(Child::choice),
             );
-            let disclosable =
-                !filtering && !children.is_empty() && (expanded || shown.len() < children.len());
             groups.push(Group {
                 project: project.path.clone(),
                 name: project.name.clone(),
-                detail,
+                duplicate_name: names[project.name.as_str()] > 1,
                 available,
                 selected: selected.as_deref() == Some(project.path.as_str()),
                 parent_matches: parent_match,
                 expanded,
-                disclosable,
+                disclosure,
+                current_child,
+                first_choice,
                 children,
-                shown,
             });
         }
         Self {
@@ -156,47 +177,43 @@ fn children(
     l: &Live,
     project: &caelum_protocol::ProjectInfo,
     selected: Option<&str>,
-    recent: &HashMap<String, u64>,
+    query: &str,
+    expanded: bool,
 ) -> Vec<Child> {
     let app = &l.app;
     let mut locals = Vec::new();
-    let mut seen = BTreeSet::new();
-    for tree in app.managed_worktrees(&project.path) {
-        let path = tree.project.path.clone();
-        if !seen.insert(path.clone()) {
-            continue;
-        }
-        locals.push(Child {
-            name: crate::checkouts::name(tree).to_owned(),
-            detail: tree
-                .branch
-                .clone()
-                .unwrap_or_else(|| "Detached HEAD".into()),
-            selected: selected == Some(path.as_str()),
-            available: app.checkout_available(&path),
-            last_activity: recent.get(&path).copied(),
-            path,
-            vm: None,
-        });
-    }
+    let listing = app.services.worktrees(&project.path);
+    let mut seen = HashSet::new();
     for saved in app.projects.iter().filter(|saved| {
-        saved.path != project.path && app.project_roots.get(&saved.path) == Some(&project.path)
+        saved.path != project.path
+            && app.project_roots.get(&saved.path) == Some(&project.path)
+            && seen.insert(&saved.path)
+            && app.checkout_available(&saved.path)
     }) {
-        if !seen.insert(saved.path.clone()) {
-            continue;
-        }
-        let branch = app
-            .services
-            .checkouts
-            .get(&saved.path)
-            .and_then(|checkout| checkout.git.as_ref())
-            .and_then(|git| git.branch.clone());
+        let tree = listing.and_then(|listing| {
+            listing
+                .worktrees
+                .iter()
+                .find(|tree| tree.project.path == saved.path)
+        });
+        let branch = tree.map_or_else(
+            || checkout_branch(app, &saved.path),
+            |tree| tree.branch.as_deref(),
+        );
+        // Only read session activity for rows the user is browsing or searching.
+        let detail = if expanded || !query.is_empty() {
+            worktree_detail(app, &project.path, tree, query)
+        } else {
+            String::new()
+        };
         locals.push(Child {
-            name: crate::checkouts::project_name(app, &saved.path).to_owned(),
-            detail: branch.unwrap_or_else(|| short_parent(&saved.path)),
+            name: tree
+                .map_or(saved.name.as_str(), crate::checkouts::name)
+                .to_owned(),
+            detail,
+            branch: branch.map(str::to_owned),
             selected: selected == Some(saved.path.as_str()),
-            available: app.checkout_available(&saved.path),
-            last_activity: recent.get(&saved.path).copied(),
+            available: true,
             path: saved.path.clone(),
             vm: None,
         });
@@ -231,22 +248,21 @@ fn children(
         let selected = selected
             .and_then(caelum_core::remote::native::checkout_id)
             .is_some_and(|selected| selected == id);
-        let key = caelum_core::remote::native::project_key(id);
         vms.push(Child {
             name: machine.name.clone(),
             detail,
+            branch: Some(branch.clone()),
             path: checkout.source.project.clone(),
             vm: Some(id.clone()),
             available: blocker.is_none(),
             selected,
-            last_activity: checkout.thread.last_activity.max(recent.get(&key).copied()),
         });
     }
     disambiguate_vms(&mut vms);
     locals.extend(vms);
     locals.sort_by(|a, b| {
-        b.last_activity
-            .cmp(&a.last_activity)
+        a.vm.is_some()
+            .cmp(&b.vm.is_some())
             .then_with(|| a.name.cmp(&b.name))
             .then_with(|| a.path.cmp(&b.path))
             .then_with(|| a.vm.cmp(&b.vm))
@@ -254,23 +270,27 @@ fn children(
     locals
 }
 
-fn recent_activity(app: &Application) -> HashMap<String, u64> {
-    let mut recent: HashMap<String, u64> = HashMap::new();
-    for session in app
-        .sessions
-        .iter()
-        .filter(|session| !session.unbound && !session.archived() && !session.forgotten())
+fn worktree_detail(
+    app: &Application,
+    project: &str,
+    tree: Option<&caelum_protocol::GitWorktree>,
+    query: &str,
+) -> String {
+    let Some(tree) = tree else {
+        return "Saved checkout".to_owned();
+    };
+    let branch_hit = tree
+        .branch
+        .as_deref()
+        .filter(|branch| !query.is_empty() && branch.to_lowercase().contains(query));
+    let status = branch_hit.map_or_else(|| crate::checkouts::status(app, tree), str::to_owned);
+    match crate::checkouts::lifecycle::lifecycle(app, project, &tree.path)
+        .filter(|state| state.branch == tree.branch)
+        .and_then(crate::checkouts::lifecycle::finished_status)
     {
-        let value = session.last_activity.unwrap_or_default();
-        let path = &session.scope.project;
-        let owner = caelum_core::remote::native::checkout_id(path)
-            .map_or_else(|| path.clone(), caelum_core::remote::native::project_key);
-        recent
-            .entry(owner)
-            .and_modify(|existing| *existing = (*existing).max(value))
-            .or_insert(value);
+        Some(pr) => format!("{pr} · {status}"),
+        None => status,
     }
-    recent
 }
 
 fn disambiguate(children: &mut [Child]) {
@@ -279,8 +299,8 @@ fn disambiguate(children: &mut [Child]) {
         *names.entry(child.name.clone()).or_default() += 1;
     }
     for child in children.iter_mut() {
-        if names.get(&child.name).is_some_and(|count| *count > 1) {
-            child.detail = format!("{} · {}", child.detail, short_parent(&child.path));
+        if names.get(&child.name).is_some_and(|count| *count > 1) && child.detail != child.path {
+            child.detail = format!("{} · {}", child.detail, child.path);
         }
     }
 }
@@ -300,32 +320,12 @@ fn disambiguate_vms(children: &mut [Child]) {
     }
 }
 
-fn project_detail(
-    app: &Application,
-    project: &caelum_protocol::ProjectInfo,
-    duplicate: bool,
-) -> String {
-    let branch = app
-        .services
+fn checkout_branch<'a>(app: &'a Application, path: &str) -> Option<&'a str> {
+    app.services
         .checkouts
-        .get(&project.path)
+        .get(path)
         .and_then(|checkout| checkout.git.as_ref())
-        .and_then(|git| git.branch.as_deref());
-    match (branch, duplicate) {
-        (Some(branch), true) => format!("{branch} · {}", short_parent(&project.path)),
-        (Some(branch), false) => branch.to_owned(),
-        (None, true) => short_parent(&project.path),
-        (None, false) => String::new(),
-    }
-}
-
-fn short_parent(path: &str) -> String {
-    let mut parts = path.rsplit('/');
-    let _ = parts.next();
-    parts
-        .next()
-        .filter(|parent| !parent.is_empty())
-        .map_or_else(|| path.to_owned(), str::to_owned)
+        .and_then(|git| git.branch.as_deref())
 }
 
 #[cfg(test)]
@@ -333,7 +333,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_main_checkout_is_selectable_by_its_displayed_branch() {
+    fn the_main_checkout_is_selectable_by_its_branch() {
         let mut state = crate::evaluation::design();
         crate::evaluation::scene(&mut state, "sidebar-worktrees-projects");
         let l = crate::live::live_mut(&mut state);
@@ -348,37 +348,99 @@ mod tests {
             .as_mut()
             .unwrap();
         git.branch = Some("release/alder".into());
-        let results = Results::new(l, &Picker::new(l, None), "RELEASE/ALDER");
+        let results = Results::new(l, &Picker::default(), "RELEASE/ALDER");
         assert_eq!(results.choices.len(), 1);
         assert!(matches!(results.choices.first(), Some(Choice::Project(path)) if path == root));
     }
 
     #[test]
-    fn a_recent_managed_vm_ranks_among_local_worktree_shortcuts() {
+    fn overlapping_project_and_worktree_names_stay_discoverable_without_duplicate_rows() {
+        let mut state = crate::evaluation::design();
+        crate::evaluation::scene(&mut state, "sidebar-worktrees-projects");
+        let l = crate::live::live_mut(&mut state);
+        let project = l
+            .app
+            .projects
+            .iter_mut()
+            .find(|project| project.path == "/projects/caelum")
+            .unwrap();
+        project.name = "caelum-native-tools".into();
+        let child = l
+            .app
+            .projects
+            .iter()
+            .find(|project| project.path == "/projects/caelum-native")
+            .unwrap()
+            .clone();
+        l.app.projects.push(child);
+        let results = Results::new(l, &Picker::default(), "cael");
+        assert!(
+            matches!(&results.choices[..], [Choice::Project(path)] if path == "/projects/caelum")
+        );
+        let results = Results::new(l, &Picker::default(), "CAELUM-NATIVE");
+        assert!(
+            matches!(&results.choices[..], [Choice::Local(path)] if path == "/projects/caelum-native")
+        );
+    }
+
+    #[test]
+    fn the_current_vm_is_only_shown_inside_its_project() {
         let mut state = crate::evaluation::design();
         crate::evaluation::scene(&mut state, "sidebar-worktrees-projects");
         crate::remote::scene(&mut state, "remote-working");
         let l = crate::live::live_mut(&mut state);
-        l.app.active_project = Some("/projects/rune".into());
-        for session in &mut l.app.sessions {
-            session.last_activity = Some(1);
-        }
-        let mut picker = Picker::new(l, None);
-        assert!(picker.expanded.contains("/projects/caelum"));
-        picker.expanded.clear();
+        let mut picker = Picker::default();
         let results = Results::new(l, &picker, "");
         assert!(results.groups.iter().all(|group| !group.selected));
+        assert!(results.groups.iter().all(|group| group.children.is_empty()));
+        picker.expanded.insert("/projects/caelum".into());
+        let results = Results::new(l, &picker, "");
         let group = results
             .groups
             .iter()
             .find(|group| group.project == "/projects/caelum")
             .unwrap();
-        assert!(!group.expanded);
-        assert_eq!(group.shown.len(), RECENT_LIMIT);
-        assert_eq!(
-            group.children[group.shown[0]].vm.as_deref(),
-            Some("checkout-example")
+        assert!(
+            group
+                .children
+                .iter()
+                .any(|child| child.selected && child.vm.as_deref() == Some("checkout-example"))
         );
-        assert!(group.children[group.shown[0]].selected);
+    }
+
+    #[test]
+    fn missing_and_prunable_worktrees_are_not_destinations() {
+        let mut state = crate::evaluation::design();
+        crate::evaluation::scene(&mut state, "sidebar-worktrees-projects");
+        let l = crate::live::live_mut(&mut state);
+        let root = "/projects/caelum";
+        let listing = l
+            .app
+            .services
+            .checkouts
+            .get_mut(root)
+            .unwrap()
+            .worktrees
+            .as_mut()
+            .unwrap();
+        for tree in &mut listing.worktrees {
+            match tree.path.as_str() {
+                "/projects/caelum-native" => tree.available = false,
+                "/projects/caelum-providers" => tree.prunable = Some("directory removed".into()),
+                _ => (),
+            }
+        }
+        let mut picker = Picker::default();
+        picker.expanded.insert(root.into());
+        let results = Results::new(l, &picker, "");
+        let group = results
+            .groups
+            .iter()
+            .find(|group| group.project == root)
+            .unwrap();
+        assert!(group.disclosure.is_none() && group.children.is_empty());
+        for query in ["native-workspace", "caelum-providers"] {
+            assert!(Results::new(l, &picker, query).choices.is_empty());
+        }
     }
 }

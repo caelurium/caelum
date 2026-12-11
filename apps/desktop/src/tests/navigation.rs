@@ -328,7 +328,7 @@ fn launcher_keeps_uniform_rows_and_shows_hints_and_empty_state() {
 }
 
 #[test]
-fn project_picker_is_anchored_and_searches_collapsed_worktrees() {
+fn project_picker_shows_project_folders_and_searches_collapsed_worktrees() {
     let mut rt = design_runtime("sidebar-worktrees-projects", (800.0, 620.0));
     click(&mut rt, "open-launcher");
     assert_eq!(
@@ -338,7 +338,7 @@ fn project_picker_is_anchored_and_searches_collapsed_worktrees() {
     let picker = element(&rt, "project-picker");
     assert!(
         picker.rect[2] <= 432.0 && picker.visible[2] > 0.0,
-        "the picker stays a lightweight anchored surface: {picker:?}"
+        "Projects stays anchored to the sidebar: {picker:?}"
     );
     let list = element(&rt, "launcher-projects-scroll");
     let inside = |outer: [f32; 4], inner: [f32; 4]| {
@@ -349,12 +349,13 @@ fn project_picker_is_anchored_and_searches_collapsed_worktrees() {
     };
     assert!(
         inside(picker.rect, list.rect),
-        "the scroll viewport stays inside the popup: list={list:?} picker={picker:?}"
+        "the scroll viewport stays inside the picker: list={list:?} picker={picker:?}"
     );
     let selected = element(&rt, &launch_key("/projects/caelum"));
+    assert_eq!(selected.rect[3], 32.0);
     assert!(
         inside(picker.rect, selected.rect),
-        "the selected row stays inside the popup: row={selected:?} picker={picker:?}"
+        "the selected row stays inside the picker: row={selected:?} picker={picker:?}"
     );
     let check = rt
         .elements()
@@ -367,12 +368,20 @@ fn project_picker_is_anchored_and_searches_collapsed_worktrees() {
         .expect("selected destination check");
     assert!(
         inside(picker.rect, check.rect),
-        "the selected check stays inside the popup: check={check:?} picker={picker:?}"
+        "the selected check stays inside the picker: check={check:?} picker={picker:?}"
     );
     let target = launch_key("/worktrees/rune/key-navigation");
+    for path in ["/projects/caelum-native", "/worktrees/rune/key-navigation"] {
+        assert!(
+            rt.find(&launch_key(path)).is_none(),
+            "only root folders on open: {path}"
+        );
+    }
+    assert!(rt.find(&launch_key("/projects/rune")).is_some());
+    fill(&mut rt, "launch-search", "rune");
     assert!(
         rt.find(&target).is_none(),
-        "inactive worktrees stay behind their project disclosure"
+        "a project-name search does not unfold its worktrees"
     );
     fill(&mut rt, "launch-search", "key-navigation");
     assert!(
@@ -388,62 +397,99 @@ fn project_picker_is_anchored_and_searches_collapsed_worktrees() {
 }
 
 #[test]
-fn project_picker_opens_a_recent_exact_checkout_in_two_clicks_without_duplicates() {
+fn project_picker_resumes_the_exact_worktree_or_main_checkout() {
     use caelum_core::application::{Provider, Scope};
 
     let mut rt = design_runtime("sidebar-worktrees-projects", (800.0, 620.0));
     let path = "/worktrees/rune/key-navigation";
+    let root = "/projects/rune";
+    let mut main = 0;
+    let mut owner = 0;
     rt.update(|s, _| {
         let l = live_mut(s);
         let selected = l.app.selected;
         let active = l.app.active_project.clone();
-        let index = l.app.new_session(Scope {
+        main = l.app.new_session(Scope {
+            project: root.into(),
+            provider: Provider::Codex,
+        });
+        owner = l.app.new_session(Scope {
             project: path.into(),
             provider: Provider::Codex,
         });
-        l.app.sessions[index].last_activity = Some(1);
+        l.app.sessions[owner].last_activity = Some(1);
         l.app.selected = selected;
         l.app.active_project = active;
         l.sync_editors();
     });
+    let count = live(&rt.state).app.sessions.len();
     click(&mut rt, "open-launcher");
     let target = launch_key(path);
-    assert!(
-        rt.find(&target).is_some(),
-        "a recent checkout under a collapsed project is an inline shortcut"
+    assert!(rt.find(&target).is_none());
+    let disclosure = crate::code_view::source_key("/projects/rune", "disclosure");
+    click(&mut rt, &disclosure);
+    let group = element(
+        &rt,
+        &crate::code_view::source_key("/projects/rune", "picker-children"),
     );
-    assert_eq!(
-        rt.elements()
-            .iter()
-            .filter(|element| {
-                !element.exiting && element.key.as_deref() == Some(target.as_str())
-            })
-            .count(),
-        1,
-        "the shortcut is not duplicated"
-    );
+    assert!(element(&rt, &target).path.starts_with(&group.path));
     click(&mut rt, &target);
-    assert_eq!(
-        live(&rt.state).app.active_project.as_deref(),
-        Some(path),
-        "Projects -> recent checkout is enough to switch"
-    );
-
+    let app = &live(&rt.state).app;
+    assert_eq!(app.active_project.as_deref(), Some(path));
+    assert_eq!(app.selected, Some(owner));
+    assert_eq!(app.sessions.len(), count);
     click(&mut rt, "open-launcher");
-    click(
-        &mut rt,
-        &crate::code_view::source_key("/projects/rune", "disclosure"),
+    assert!(
+        rt.find(&target).is_none(),
+        "reopening starts from projects, even on a worktree"
     );
     assert_eq!(
-        rt.elements()
-            .iter()
-            .filter(|element| {
-                !element.exiting && element.key.as_deref() == Some(target.as_str())
-            })
-            .count(),
-        1,
-        "expanding the project does not duplicate its recent shortcut"
+        element(&rt, &disclosure).description.as_deref(),
+        Some("Current worktree: key-navigation")
     );
+    click(&mut rt, &launch_key(root));
+    let app = &live(&rt.state).app;
+    assert_eq!(app.active_project.as_deref(), Some(root));
+    assert_eq!(app.selected, Some(main));
+    assert_eq!(app.sessions.len(), count);
+}
+
+#[test]
+fn a_crowded_project_only_reveals_usable_worktrees_on_request() {
+    let root = "/projects/caelum";
+    let disclosure = crate::code_view::source_key(root, "disclosure");
+    for size in [(800.0, 620.0), (1280.0, 1000.0)] {
+        let mut rt = design_runtime("sidebar-worktrees-many", size);
+        click(&mut rt, "open-launcher");
+        let children = crate::code_view::source_key(root, "picker-children");
+        assert!(rt.find(&children).is_none());
+        for _ in 0..6 {
+            if element(&rt, &disclosure).focused {
+                break;
+            }
+            key(&mut rt, Key::Tab, Mods::default());
+        }
+        assert!(element(&rt, &disclosure).focused);
+        key(&mut rt, Key::Text(" ".into()), Mods::default());
+        advance(&mut rt, 0.2);
+        assert!(rt.find(&children).is_some());
+        assert!(element(&rt, "launcher-projects-scroll").scroll_axes[1]);
+        for (name, status) in [
+            ("caelum-native", "Merged PR #42"),
+            ("caelum-providers", "Closed PR #41"),
+        ] {
+            let item = element(&rt, &launch_key(&format!("/projects/{name}")));
+            assert!(
+                item.description
+                    .as_deref()
+                    .is_some_and(|text| text.contains(status))
+            );
+        }
+        let locked = launch_key("/projects/caelum-task-10");
+        reveal(&mut rt, &locked);
+        assert!(element(&rt, &locked).focusable);
+        assert!(rt.find(&launch_key("/projects/caelum-task-11")).is_none());
+    }
 }
 
 #[test]
