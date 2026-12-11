@@ -1,7 +1,7 @@
 //! Merge provider history snapshots with the conversation's live stream.
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use super::super::AttachmentKind;
+use super::super::{AttachmentKind, Provider};
 use super::{Conversation, Entry, EntryKind};
 
 pub(super) fn put_single(conversation: &mut Conversation, entry: Entry) {
@@ -40,7 +40,19 @@ pub(super) fn subagent_relevant(entry: &Entry) -> bool {
         || crate::application::subagents::child_id(entry).is_some()
 }
 
-pub(super) fn merge(conversation: &mut Conversation, mut history: Vec<Entry>, older: bool) {
+pub(super) fn merge_history(
+    conversation: &mut Conversation,
+    provider: Provider,
+    history: Vec<Entry>,
+    older: bool,
+) {
+    if provider == Provider::Codex && !older {
+        reconcile_codex_ids(&mut conversation.entries, &history);
+    }
+    merge(conversation, history, older);
+}
+
+fn merge(conversation: &mut Conversation, mut history: Vec<Entry>, older: bool) {
     let mut live = std::mem::take(&mut conversation.entries);
     let mut before = conversation.handoff_rows(&mut live, &mut history);
     let ids: HashSet<_> = history.iter().map(|entry| entry.id.as_str()).collect();
@@ -170,6 +182,72 @@ fn acp_live_matches(snapshot: &Entry, live: &Entry) -> bool {
     !live.complete()
         && !live.text.is_empty()
         && (snapshot.text.starts_with(&live.text) || live.text.starts_with(&snapshot.text))
+}
+
+/// Codex legacy history renumbers live provider item IDs as `item-N`. Adopt
+/// those IDs in turn order so the normal history merge keeps the live metadata.
+fn reconcile_codex_ids(live: &mut [Entry], history: &[Entry]) {
+    let numbered = |entry: &Entry| {
+        entry.id.strip_prefix("codex-item-").is_some_and(|suffix| {
+            !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+        })
+    };
+    if live.is_empty() || !history.iter().any(numbered) {
+        return;
+    }
+    let live_ids: HashSet<&str> = live.iter().map(|entry| entry.id.as_str()).collect();
+    let history_ids: HashSet<&str> = history.iter().map(|entry| entry.id.as_str()).collect();
+    let mut turns: HashMap<&str, VecDeque<usize>> = HashMap::new();
+    for (index, entry) in live.iter().enumerate() {
+        if entry.previous_thread.is_none()
+            && entry.complete()
+            && entry.id.starts_with("codex-")
+            && !numbered(entry)
+            && !history_ids.contains(entry.id.as_str())
+        {
+            if let Some(turn) = entry.metadata["turnId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+            {
+                turns.entry(turn).or_default().push_back(index);
+            }
+        }
+    }
+    let mut aliases = Vec::new();
+    for snapshot in history
+        .iter()
+        .filter(|e| numbered(e) && !live_ids.contains(e.id.as_str()))
+    {
+        let Some(candidates) = snapshot.metadata["turnId"]
+            .as_str()
+            .and_then(|id| turns.get_mut(id))
+        else {
+            continue;
+        };
+        if let Some(position) = candidates
+            .iter()
+            .position(|&i| same_codex_item(&live[i], snapshot))
+        {
+            aliases.push((candidates[position], &snapshot.id));
+            candidates.drain(..=position);
+        }
+    }
+    for (index, id) in aliases {
+        live[index].id.clone_from(id);
+    }
+}
+
+fn same_codex_item(live: &Entry, snapshot: &Entry) -> bool {
+    if snapshot.kind() != live.kind() {
+        return false;
+    }
+    match snapshot.kind() {
+        EntryKind::User | EntryKind::Assistant | EntryKind::Reasoning | EntryKind::Compaction => {
+            !snapshot.text.is_empty() && snapshot.text == live.text
+        }
+        EntryKind::Tool => snapshot.name == live.name && snapshot.input == live.input,
+        EntryKind::Status => false,
+    }
 }
 
 fn adoptions(live: &[Entry], history: &[Entry]) -> BTreeMap<usize, usize> {

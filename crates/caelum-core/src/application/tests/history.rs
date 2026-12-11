@@ -81,6 +81,153 @@ fn codex_turn_ids_stay_with_their_history_and_live_entries() {
 }
 
 #[test]
+fn codex_legacy_history_renumbers_items_without_duplicating_the_turn() {
+    let mut conversation = Conversation::default();
+    conversation.apply(
+        Provider::Codex,
+        "turn/started",
+        &json!({"turn":{"id":"turn-legacy"}}),
+    );
+    conversation.apply(
+        Provider::Codex,
+        "item/completed",
+        &json!({"item":{"id":"user-live","type":"userMessage","content":[{"type":"text","text":"Read note.txt from the remote checkout."}]}}),
+    );
+    for (id, command, output) in [
+        ("call-one", "cat note.txt", "remote only"),
+        ("call-two", "git status", "clean"),
+    ] {
+        conversation.apply(
+            Provider::Codex,
+            "item/completed",
+            &json!({"item":{"id":id,"type":"commandExecution","command":command,"aggregatedOutput":output,"status":"completed"}}),
+        );
+    }
+    conversation.apply(
+        Provider::Codex,
+        "item/completed",
+        &json!({"item":{"id":"msg_live","type":"agentMessage","text":"Confirmed in the VM checkout."}}),
+    );
+    conversation.history(
+        Provider::Codex,
+        &[json!({"id":"turn-legacy","status":"completed","items":[
+            {"id":"item-1","type":"userMessage","content":[{"type":"text","text":"Read note.txt from the remote checkout."}]},
+            {"id":"item-2","type":"commandExecution","command":"cat note.txt","aggregatedOutput":"remote only","status":"completed"},
+            {"id":"item-3","type":"commandExecution","command":"git status","aggregatedOutput":"clean","status":"completed"},
+            {"id":"item-4","type":"agentMessage","text":"Confirmed in the VM checkout."}
+        ]})],
+        false,
+    );
+    assert_eq!(
+        conversation
+            .entries
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "codex-item-1",
+            "codex-item-2",
+            "codex-item-3",
+            "codex-item-4"
+        ]
+    );
+    assert_eq!(
+        conversation
+            .entries
+            .iter()
+            .map(|entry| entry.kind())
+            .collect::<Vec<_>>(),
+        [
+            EntryKind::User,
+            EntryKind::Tool,
+            EntryKind::Tool,
+            EntryKind::Assistant,
+        ]
+    );
+    assert_eq!(conversation.entries[1].input, "cat note.txt");
+    assert_eq!(conversation.entries[1].output, "remote only");
+    assert_eq!(conversation.entries[2].input, "git status");
+    assert_eq!(conversation.entries[2].output, "clean");
+}
+
+#[test]
+fn codex_legacy_history_keeps_repeated_prompts_from_different_turns() {
+    let mut conversation = Conversation::default();
+    for (turn, reply) in [("turn-one", "First answer"), ("turn-two", "Second answer")] {
+        conversation.apply(
+            Provider::Codex,
+            "turn/started",
+            &json!({"turn":{"id":turn}}),
+        );
+        conversation.apply(
+            Provider::Codex,
+            "item/completed",
+            &json!({"item":{"id":format!("{turn}-user"),"type":"userMessage","content":[{"type":"text","text":"Run the checks"}]}}),
+        );
+        conversation.apply(
+            Provider::Codex,
+            "item/completed",
+            &json!({"item":{"id":format!("{turn}-reply"),"type":"agentMessage","text":reply}}),
+        );
+    }
+    conversation.history(
+        Provider::Codex,
+        &[
+            json!({"id":"turn-one","status":"completed","items":[
+                {"id":"item-1","type":"userMessage","content":[{"type":"text","text":"Run the checks"}]},
+                {"id":"item-2","type":"agentMessage","text":"First answer"}
+            ]}),
+            json!({"id":"turn-two","status":"completed","items":[
+                {"id":"item-3","type":"userMessage","content":[{"type":"text","text":"Run the checks"}]},
+                {"id":"item-4","type":"agentMessage","text":"Second answer"}
+            ]}),
+        ],
+        false,
+    );
+    assert_eq!(
+        conversation
+            .entries
+            .iter()
+            .map(|entry| (entry.id.as_str(), entry.text.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("codex-item-1", "Run the checks"),
+            ("codex-item-2", "First answer"),
+            ("codex-item-3", "Run the checks"),
+            ("codex-item-4", "Second answer"),
+        ]
+    );
+}
+
+#[test]
+fn codex_keeps_distinct_items_with_similar_text_in_the_same_turn() {
+    let mut conversation = Conversation::default();
+    conversation.apply(
+        Provider::Codex,
+        "turn/started",
+        &json!({"turn":{"id":"turn-one"}}),
+    );
+    conversation.apply(
+        Provider::Codex,
+        "item/completed",
+        &json!({"item":{"id":"msg-live","type":"agentMessage","text":"Done"}}),
+    );
+    conversation.history(
+        Provider::Codex,
+        &[json!({"id":"turn-one","status":"completed","items":[
+            {"id":"msg-distinct","type":"agentMessage","text":"Done"},
+            {"id":"item-3","type":"agentMessage","text":"Done with the next part."}
+        ]})],
+        false,
+    );
+    assert_eq!(conversation.entries.len(), 3);
+    assert!(conversation
+        .entries
+        .iter()
+        .any(|entry| entry.id == "codex-msg-live"));
+}
+
+#[test]
 fn repeated_prompts_and_older_pages_do_not_duplicate_or_adopt_the_wrong_message() {
     let mut conversation = Conversation::default();
     conversation.optimistic("local-1".into(), "again".into());
