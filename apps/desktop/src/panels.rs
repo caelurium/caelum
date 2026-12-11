@@ -25,7 +25,9 @@ mod queue;
 mod review;
 mod task_rail;
 mod terminal;
-pub(crate) use terminal::{paste as terminal_paste, scene as terminal_scene};
+pub(crate) use terminal::{
+    paste as terminal_paste, scene as terminal_scene, terminal_owner, terminal_panel_visible,
+};
 mod turn_latency;
 mod turn_summary;
 

@@ -76,7 +76,7 @@ pub(crate) fn local_cwd(app: &Application, project: Option<&str>) -> Result<Stri
 /// over the previous conversation's project; the remote screen may have no
 /// `active_project`, so its selected checkout is used instead. A runner lane is
 /// pinned to its base checkout; the launch still holds the exact checkout root.
-fn terminal_owner(l: &Live) -> Option<String> {
+pub(crate) fn terminal_owner(l: &Live) -> Option<String> {
     let project = match l.panels.screen {
         Screen::Remote => {
             return l
@@ -113,7 +113,7 @@ fn current_owner(l: &Live, owner: &str) -> bool {
     terminal_owner(l).as_deref() == Some(owner)
 }
 
-fn terminal_panel_visible(l: &Live) -> bool {
+pub(crate) fn terminal_panel_visible(l: &Live) -> bool {
     l.panels.route_id().is_none()
         && l.panels.inspector == Screen::Terminal
         && l.panels.overlay().is_none()
