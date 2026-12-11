@@ -15,6 +15,10 @@ scenes = ("", "inspector", "compact", "settings", "providers", "provider-error",
 interactions = {
     "window-chrome": ("inspector", []),
     "window-chrome-collapsed": ("inspector", [{"t": 0.25, "key": "sidebar-toggle"}]),
+    "project-switcher": ("sidebar-worktrees-projects", [{"t": 0.25, "key": "open-launcher"}]),
+    "project-switcher-search": ("sidebar-worktrees-projects", [
+        {"t": 0.25, "key": "open-launcher"}, {"t": 0.5, "paste": "key-navigation"},
+    ]),
     "checkpoint-restore": ("checkpoints", [{"t": 0.25, "key": "checkpoint-restore"}]),
     "context-usage-details": ("messages", [{"t": 0.25, "key": "context-usage"}]),
     "vm-tool-output": ("remote-trace", []),
@@ -27,7 +31,7 @@ interactions = {
     "remote-sessions": ("remote-machine", [{"t": 0.1, "type": "key", "name": "Escape"}, {"t": 0.25, "key": "vm-threads"}, {"t": 0.45, "key": "new-vm-session"}, {"t": 0.7, "key": "vm-threads"}]),
     "remote-create-ready": ("remote-create", []),
     "remote-remove": ("remote-working", [
-        {"t": 0.15, "key": "open-launcher"},
+        {"t": 0.15, "type": "key", "name": "n", "cmd": True, "shift": True},
         {"t": 0.35, "type": "secondary-click", "key": "launch-vm-checkout-example"},
         {"t": 0.5, "type": "key", "name": "End"},
         {"t": 0.65, "type": "key", "name": "Enter"},
@@ -37,6 +41,7 @@ interactions = {
     "question-invalid": ("questions", [{"t": 0.25, "key": "question-fixture-target-0"}, {"t": 0.5, "key": "question-submit-fixture"}]),
     "question-pending": ("questions", [{"t": 0.25, "key": "question-submit-fixture"}]),
     "conversation-overview-idle": ("session-feed", [{"t": 0.25, "key": "nav-overview"}]),
+    "overview-activity-usage": ("conversation-overview", [{"t": 0.25, "key": "overview-summary-toggle"}]),
     "session-feed-search": ("session-feed", [
         {"t": 0.2, "key": "search-sessions"},
         {"t": 0.35, "paste": "focus"},
@@ -113,7 +118,7 @@ interactions = {
     "session-hover": ("session", [{"t": 0.25, "type": "move", "key": "archive-session"}]),
     "stats-details": ("stats", [{"t": 0.25, "type": "scroll", "key": "command-results", "dy": -420, "dur": 0.2}]),
     "stats-projects": ("stats", [{"t": 0.25, "key": "stats-project-trigger"}]),
-    "timeline-search": ("timeline", [{"t": 0.25, "key": "timeline-search"}, {"t": 0.3, "paste": "draft"}]),
+    "timeline-search": ("timeline", [{"t": 0.25, "key": "timeline-search"}, {"t": 0.3, "paste": "tab strip"}]),
     "review-navigation": ("review", [{"t": 0.25, "key": "review-nav-toggle"}]),
     "review-threads-overview": ("review-threads", [
         {"t": 0.3, "key": "review-tab-0"},
@@ -238,6 +243,9 @@ EXPECTATIONS = {
         (("tab", "Overview"), ("tab", "Files changed (12)")),
         texts=("Refine session navigation", "Changes requested"),
     ),
+    "overview-activity-usage": Expect((("button", "Session statistics"),), texts=("Machines", "Allowances")),
+    "project-switcher-search": Expect((("button", "Open key-navigation"),), texts=("fix/key-navigation",)),
+    "timeline-search": Expect(texts=("The tab strip now restores the selected thread.", "continue")),
     "diagram-inspector": Expect((("region", "Mermaid diagram"), ("img", "Mermaid diagram"))),
     "mermaid": Expect(MERMAID),
     "mermaid-architecture": Expect(MERMAID),
