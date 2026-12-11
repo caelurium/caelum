@@ -5,6 +5,9 @@ mod context_breakdown;
 mod feedback;
 mod files;
 mod history;
+mod inspector_view;
+pub(crate) use inspector_view::surface as inspector_surface;
+pub(crate) use inspector_view::view as inspector;
 mod keys;
 pub(crate) use history::{
     back as history_back, forward as history_forward, is_open as history_is_open,
@@ -26,7 +29,8 @@ mod review;
 mod task_rail;
 mod terminal;
 pub(crate) use terminal::{
-    paste as terminal_paste, scene as terminal_scene, terminal_owner, terminal_panel_visible,
+    open as open_terminal, paste as terminal_paste, poll_open as poll_terminal_open,
+    scene as terminal_scene, terminal_owner, terminal_panel_visible,
 };
 mod turn_latency;
 mod turn_summary;
@@ -34,11 +38,9 @@ mod turn_summary;
 pub use crate::palette::destinations::open_launcher;
 pub(crate) use appearance::State as AppearanceState;
 pub(crate) use appearance::{appearance_settings, sync as sync_appearance};
-use changes::changes;
 pub use changes::select_change;
 pub use context_breakdown::context_meter;
 pub use context_breakdown::context_pill;
-use files::files;
 use files::find_next;
 pub use links::open_link;
 pub use overlays::overlays;
@@ -60,14 +62,12 @@ use crate::ui::Button;
 use crate::{
     Workspace,
     live::{live, live_mut},
-    quiet_button, ui,
 };
 use caelum_core::application::{Task, Workspace as Application};
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, text};
 use rune_kit::{
     ButtonVariant, Kit,
     diff::{self, DiffState},
-    glyphs,
 };
 use std::{
     collections::HashSet,
@@ -746,53 +746,4 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         surface = surface.child(label(error, k));
     }
     surface.child(review(s, k, layers))
-}
-
-/// The surface behind a docked Files/Changes inspector. Docked routes use the
-/// same fill so a Vercel detail pane sits on the shell instead of a raised card.
-pub(crate) fn inspector_surface(k: &Kit) -> rune::Color {
-    k.c.bg_base.mix(k.c.bg_deep, 0.55)
-}
-
-pub fn inspector(s: &Workspace, k: &Kit) -> El {
-    let remote = live(s).panels.screen == Screen::Remote;
-    let mut tabs = row().w_full().h(44.0).px(8.0).center_y().gap(4.0);
-    for (name, screen) in [
-        ("Files", Screen::Files),
-        ("Changes", Screen::Changes),
-        ("Terminal", Screen::Terminal),
-    ] {
-        let selected = live(s).panels.inspector == screen;
-        let tab = ui::tab(name, selected, k)
-            .on_press(move |s: &mut Workspace| show(s, screen))
-            .h(30.0)
-            .key(format!("nav-{}", name.to_lowercase()));
-        tabs = tabs.child(tab);
-    }
-    let mut content = col()
-        .key("inspector-panel")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .fill(inspector_surface(k))
-        .border(1.0, k.c.border_base)
-        .child(
-            tabs.child(rune::el().grow(1.0)).child(
-                quiet_button(&glyphs::CLOSE, "Hide inspector")
-                    .on_press(|s: &mut Workspace| s.inspector.set_open(false))
-                    .build(k)
-                    .key("close-inspector"),
-            ),
-        )
-        .child(rune::el().w_full().h(1.0).fill(k.c.border_base));
-    if !remote && let Some(error) = checkout_error(s) {
-        content = content.child(ui::caption(error, k).color(k.c.danger.fg).padding(12.0));
-    }
-    content.child(match (remote, live(s).panels.inspector) {
-        (true, Screen::Changes) => crate::remote::inspector(s, k),
-        (true, Screen::Files) => files::boat(s, k),
-        (_, Screen::Changes) => changes(s, k),
-        (_, Screen::Terminal) => terminal::view(s, k),
-        _ => files(s, k).padding(12.0),
-    })
 }

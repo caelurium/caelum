@@ -3,6 +3,7 @@ mod density;
 pub(crate) mod destinations;
 mod entry;
 mod execute;
+mod inspector;
 mod projects;
 
 use execute::execute;
@@ -77,6 +78,7 @@ enum Action {
     Density(caelum_core::application::TranscriptDensity),
     Files,
     Changes,
+    Terminal,
     Runner,
     SplitVertical,
     SplitHorizontal,
@@ -205,6 +207,7 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
             Action::OpenProject,
         ),
     ]);
+    inspector::append_terminal(&mut entries);
     if has_project {
         entries.extend([
             Entry::cmd(
@@ -394,19 +397,7 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
         "toggle sidebar navigation",
         Action::ToggleSidebar,
     ));
-    entries.push(Entry::new(
-        Section::Commands,
-        if s.inspector.is_open() {
-            "Hide inspector"
-        } else {
-            "Show inspector"
-        },
-        "Toggle the right files and changes inspector",
-        Some("⌥⌘I"),
-        None,
-        "toggle inspector panel",
-        Action::ToggleInspector,
-    ));
+    inspector::append_toggle(&mut entries, s.inspector.is_open());
     entries.push(Entry::new(
         Section::Commands,
         if l.app.preferences.peaceful_mode {

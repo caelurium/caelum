@@ -266,6 +266,20 @@ pub fn project_name<'a>(app: &'a Application, project: &'a str) -> &'a str {
         .unwrap_or_else(|| project.rsplit('/').next().unwrap_or(project))
 }
 
+/// The exact checkout shown in the Home destination and its Terminal.
+pub(crate) fn checkout_label(app: &Application, path: &str) -> String {
+    let root = app.group_path(path);
+    let project = project_name(app, root);
+    if root == path {
+        return if project.is_empty() { path } else { project }.to_owned();
+    }
+    let checkout = app
+        .managed_worktrees(root)
+        .find(|tree| tree.project.path == path);
+    let checkout = checkout.map_or_else(|| project_name(app, path), name);
+    format!("{project} / {checkout}")
+}
+
 pub fn error<'a>(app: &'a Application, project: &str) -> Option<&'a str> {
     app.services
         .error(&Task::CreateWorktree {

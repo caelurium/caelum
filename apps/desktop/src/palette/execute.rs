@@ -46,6 +46,7 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
         }
         Action::Files => panels::show(s, Screen::Files),
         Action::Changes => panels::show(s, Screen::Changes),
+        Action::Terminal => panels::open_terminal(s, tx),
         Action::Runner => crate::runner::open(s),
         Action::SplitVertical => {
             if let Some(i) = live(s).app.selected {

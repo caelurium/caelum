@@ -86,13 +86,14 @@ fn boat_inspector_tabs_keep_remote_controls_and_block_local_fallbacks() {
             click(&mut rt, "nav-terminal");
             assert!(rt.find("nav-terminal").is_some());
             assert!(
-                !element(&rt, "terminal-new").focusable,
-                "an unavailable Boat terminal still exposes its disabled tab"
+                rt.find("terminal-new").is_none(),
+                "additional-instance + only appears beside a live shell tab"
             );
-            assert!(has_text(
-                &rt,
-                "Reconnect to the VM before opening a terminal."
-            ));
+            assert!(
+                has_text(&rt, "Connecting to the VM…")
+                    || has_text(&rt, "Reconnect to the VM before opening a terminal."),
+                "an unavailable Boat terminal explains itself"
+            );
 
             for _ in 0..2 {
                 click(&mut rt, "nav-changes");

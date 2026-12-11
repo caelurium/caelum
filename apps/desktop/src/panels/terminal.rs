@@ -22,6 +22,9 @@ pub(crate) struct State {
     active: HashMap<String, TerminalId>,
     focused: Option<(String, TerminalId)>,
     scrollback: HashMap<TerminalId, f32>,
+    /// A terminal requested from an explicit open action while its VM lane is
+    /// still connecting. Only a visible, explicitly requested owner may use it.
+    pending: Option<String>,
     notice: Option<String>,
     notice_owner: Option<String>,
 }
@@ -31,15 +34,24 @@ fn note(l: &mut Live, owner: Option<&str>, message: impl Into<String>) {
     l.panels.terminal.notice_owner = owner.map(str::to_owned);
 }
 
+fn owner_is_open(app: &Application, owner: &str) -> bool {
+    if let Some(id) = caelum_core::remote::native::checkout_id(owner) {
+        app.remote.saved.checkouts.contains_key(id)
+    } else {
+        app.project_is_open(owner)
+    }
+}
+
 impl State {
     pub(crate) fn retain(&mut self, app: &Application) {
-        self.active.retain(|owner, _| {
-            if let Some(id) = caelum_core::remote::native::checkout_id(owner) {
-                app.remote.saved.checkouts.contains_key(id)
-            } else {
-                app.project_is_open(owner)
-            }
-        });
+        self.active.retain(|owner, _| owner_is_open(app, owner));
+        if self
+            .pending
+            .as_deref()
+            .is_some_and(|owner| !owner_is_open(app, owner))
+        {
+            self.pending = None;
+        }
     }
 
     #[cfg(test)]
@@ -162,6 +174,122 @@ fn active_id(l: &Live, owner: &str) -> Option<TerminalId> {
         .or_else(|| l.panels.terminals.tabs_for(owner).next().map(|tab| tab.id))
 }
 
+fn focus_terminal(l: &mut Live, owner: &str, id: TerminalId, tx: &mut Tx) {
+    l.panels.terminal.active.insert(owner.to_owned(), id);
+    l.panels.terminal.focused = Some((owner.to_owned(), id));
+    l.panels.terminal.pending = None;
+    l.panels.terminal.notice = None;
+    l.panels.terminal.notice_owner = None;
+    tx.focus_when_shown("terminal-screen", false);
+}
+
+fn spawn_terminal(l: &mut Live, owner: String, spawn: Spawn, tx: &mut Tx) -> bool {
+    let wake = l.waker().unwrap_or_else(|| Arc::new(|| {}));
+    match l.panels.terminals.spawn(&owner, spawn, 80, 24, wake) {
+        Ok(id) => {
+            focus_terminal(l, &owner, id, tx);
+            true
+        }
+        Err(error) => {
+            l.panels.terminal.pending = None;
+            note(l, Some(&owner), error);
+            false
+        }
+    }
+}
+
+/// Whether the owner can still produce a terminal if its VM lane finishes
+/// connecting. A disconnected or removed checkout must never leave a pending
+/// spawn behind, and a local checkout never waits.
+fn connecting(l: &Live, owner: &str) -> bool {
+    let Some(id) = caelum_core::remote::native::checkout_id(owner) else {
+        return false;
+    };
+    // Match the lane's own authenticated gate: a ready checkout from another
+    // account, or a signed-out app, must never wait behind a pending terminal.
+    if !crate::remote::native::project_ready(l, owner) {
+        return false;
+    }
+    match l.native.status(id) {
+        Some(caelum_core::remote::native::Status::Connecting) => true,
+        Some(_) => false,
+        None => l
+            .app
+            .remote
+            .saved
+            .checkouts
+            .get(id)
+            .is_some_and(|checkout| checkout.native_target().is_some()),
+    }
+}
+
+/// Explicit Terminal activation: show the dock, then focus the active shell for
+/// the displayed checkout or create its first one. This is the only path that
+/// may create a shell besides the instance `+`; rendering, hiding, reopening and
+/// owner switches merely keep or drop existing state.
+pub(crate) fn open(s: &mut Workspace, tx: &mut Tx) {
+    super::show(s, Screen::Terminal);
+    let l = live_mut(s);
+    let Some(owner) = terminal_owner(l) else {
+        l.panels.terminal.pending = None;
+        return;
+    };
+    // A queued activation from another Home/VM state must not spawn here.
+    if !terminal_panel_visible(l) || !current_owner(l, &owner) {
+        return;
+    }
+    if let Some(id) = active_id(l, &owner) {
+        focus_terminal(l, &owner, id, tx);
+        return;
+    }
+    match spawn_target(l, &owner) {
+        Ok(spawn) => {
+            spawn_terminal(l, owner, spawn, tx);
+        }
+        Err(reason) => {
+            if connecting(l, &owner) {
+                l.panels.terminal.pending = Some(owner);
+                l.panels.terminal.notice = None;
+                l.panels.terminal.notice_owner = None;
+            } else {
+                l.panels.terminal.pending = None;
+                note(l, Some(&owner), reason);
+            }
+        }
+    }
+}
+
+/// Resolve a pending explicit open after the VM lane reports Connected. The
+/// request is dropped if the dock closed, the owner changed, or the lane is
+/// disconnected; no render call can start a shell.
+pub(crate) fn poll_open(l: &mut Live, inspector_open: bool, tx: &mut Tx) -> bool {
+    let Some(owner) = l.panels.terminal.pending.clone() else {
+        return false;
+    };
+    if !inspector_open || !terminal_panel_visible(l) || !current_owner(l, &owner) {
+        l.panels.terminal.pending = None;
+        return false;
+    }
+    if let Some(id) = active_id(l, &owner) {
+        focus_terminal(l, &owner, id, tx);
+        return true;
+    }
+    match spawn_target(l, &owner) {
+        Ok(spawn) => spawn_terminal(l, owner, spawn, tx),
+        Err(reason) => {
+            if connecting(l, &owner) {
+                false
+            } else {
+                l.panels.terminal.pending = None;
+                if current_owner(l, &owner) {
+                    note(l, Some(&owner), reason);
+                }
+                false
+            }
+        }
+    }
+}
+
 fn new_terminal(s: &mut Workspace, owner: String, tx: &mut Tx) {
     if !s.inspector.is_open() {
         return;
@@ -179,17 +307,7 @@ fn new_terminal(s: &mut Workspace, owner: String, tx: &mut Tx) {
             return;
         }
     };
-    let wake = l.waker().unwrap_or_else(|| Arc::new(|| {}));
-    match l.panels.terminals.spawn(&owner, spawn, 80, 24, wake) {
-        Ok(id) => {
-            l.panels.terminal.active.insert(owner.clone(), id);
-            l.panels.terminal.focused = Some((owner, id));
-            l.panels.terminal.notice = None;
-            l.panels.terminal.notice_owner = None;
-            tx.focus_when_shown("terminal-screen", false);
-        }
-        Err(error) => note(l, Some(&owner), error),
-    }
+    spawn_terminal(l, owner, spawn, tx);
 }
 
 fn close_terminal(s: &mut Workspace, owner: String, id: TerminalId, tx: &mut Tx) {
@@ -353,7 +471,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                 .checkouts
                 .get(id)
                 .map_or_else(|| id.to_owned(), |checkout| checkout.title().to_owned()),
-            None => crate::checkouts::project_name(&l.app, l.app.group_path(owner)).to_owned(),
+            None => crate::checkouts::checkout_label(&l.app, owner),
         },
     );
     let available = availability(l, owner.as_deref());
@@ -370,7 +488,6 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         ..k.ty.mono
     };
 
-    let spawn_owner = owner.clone();
     let close = active.map(|tab| (tab.owner.clone(), tab.id));
     let header = row()
         .w_full()
@@ -383,28 +500,6 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
             active
                 .filter(|tab| tab.session.has_exited() && available.is_ok())
                 .map(|_| ui::caption("Exited", k).color(k.c.text_faint)),
-        )
-        .child(
-            quiet_button(&crate::PLUS, "New terminal")
-                .disabled(available.is_err() || tabs.len() >= terminal::MAX_TABS)
-                .on_press_tx(move |s: &mut Workspace, tx| {
-                    if let Some(owner) = spawn_owner.clone() {
-                        new_terminal(s, owner, tx);
-                    }
-                })
-                .build(k)
-                .key("terminal-new"),
-        )
-        .child(
-            quiet_button(&glyphs::CLOSE, "Close terminal")
-                .disabled(close.is_none())
-                .on_press_tx(move |s: &mut Workspace, tx| {
-                    if let Some((owner, id)) = close.clone() {
-                        close_terminal(s, owner, id, tx);
-                    }
-                })
-                .build(k)
-                .key("terminal-close"),
         );
 
     let mut content = col()
@@ -414,14 +509,17 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         .min_h(0.0)
         .child(header)
         .child(ui::divider(k));
-    if tabs.len() > 1 {
+    if !tabs.is_empty() {
+        let spawn_owner = owner.clone();
         let mut strip = row()
             .w_full()
             .px(8.0)
             .py(4.0)
             .gap(2.0)
+            .center_y()
             .flex_wrap()
-            .role("tablist");
+            .role("tablist")
+            .label("Terminal sessions");
         for tab in &tabs {
             let id = tab.id;
             let owner = tab.owner.clone();
@@ -435,14 +533,50 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                     .key(format!("terminal-tab-{}", id.0)),
             );
         }
+        strip = strip
+            .child(
+                quiet_button(&crate::PLUS, "New terminal")
+                    .disabled(available.is_err() || tabs.len() >= terminal::MAX_TABS)
+                    .on_press_tx(move |s: &mut Workspace, tx| {
+                        if let Some(owner) = spawn_owner.clone() {
+                            new_terminal(s, owner, tx);
+                        }
+                    })
+                    .build(k)
+                    .key("terminal-new")
+                    .help("Open another shell in this checkout"),
+            )
+            .child(rune::el().grow(1.0).min_w(0.0))
+            .child(
+                quiet_button(&glyphs::CLOSE, "Close terminal")
+                    .disabled(close.is_none())
+                    .on_press_tx(move |s: &mut Workspace, tx| {
+                        if let Some((owner, id)) = close.clone() {
+                            close_terminal(s, owner, id, tx);
+                        }
+                    })
+                    .build(k)
+                    .key("terminal-close")
+                    .help("Close this shell; the dock stays open"),
+            );
         content = content.child(strip).child(ui::divider(k));
     }
+    let pending = owner
+        .as_deref()
+        .is_some_and(|owner| l.panels.terminal.pending.as_deref() == Some(owner));
     if let Some(notice) = &l.panels.terminal.notice
         && l.panels.terminal.notice_owner.as_deref() == owner.as_deref()
     {
         content = content.child(
             ui::caption(notice, k)
                 .color(k.c.danger.fg)
+                .padding(10.0)
+                .wrap(),
+        );
+    } else if pending {
+        content = content.child(
+            ui::caption("Connecting to the VM…", k)
+                .color(k.c.text_muted)
                 .padding(10.0)
                 .wrap(),
         );
@@ -920,6 +1054,71 @@ mod tests {
         l.panels.screen = Screen::Conversation;
         assert_eq!(terminal_owner(l), None);
         assert!(availability(l, None).is_err());
+    }
+
+    #[test]
+    fn a_pending_open_is_dropped_when_the_displayed_owner_changes() {
+        let mut state = Workspace::live(None);
+        {
+            let l = state.live.as_mut().unwrap();
+            l.app.active_project = Some("/projects/local".into());
+            l.app.home.draft.project = Some("/projects/local".into());
+            l.panels.screen = Screen::Home;
+            l.panels.inspector = Screen::Terminal;
+            l.panels.terminal.pending = Some("boat://checkout/machine".into());
+        }
+        state.inspector.set_open(true);
+        let l = state.live.as_mut().unwrap();
+        assert!(!poll_open(l, true, &mut Tx::default()));
+        assert_eq!(l.panels.terminal.pending, None);
+        assert_eq!(l.panels.terminals.tabs_for("/projects/local").count(), 0);
+    }
+
+    #[test]
+    fn a_pending_vm_open_waits_only_for_the_signed_in_owners_ready_lane() {
+        let mut state = crate::evaluation::design();
+        crate::remote::scene(&mut state, "remote-changes");
+        state.inspector.set_open(true);
+        let owner = "boat://checkout/checkout-example";
+        {
+            let l = state.live.as_mut().unwrap();
+            l.panels.screen = Screen::Remote;
+            l.panels.inspector = Screen::Terminal;
+            assert!(
+                connecting(l, owner),
+                "a ready checkout from the signed-in account may wait for its lane"
+            );
+            l.app.remote.inventory.as_mut().unwrap().account = "another-account".into();
+            assert!(
+                !connecting(l, owner),
+                "a ready VM from another account must not show Connecting"
+            );
+            l.panels.terminal.pending = Some(owner.into());
+        }
+        let l = state.live.as_mut().unwrap();
+        assert!(!poll_open(l, true, &mut Tx::default()));
+        assert_eq!(
+            l.panels.terminal.pending, None,
+            "changing the account drops the stale pending request"
+        );
+        assert_eq!(l.panels.terminals.tabs_for(owner).count(), 0);
+    }
+
+    #[test]
+    fn a_pending_open_never_spawns_once_the_dock_is_hidden() {
+        let mut state = Workspace::live(None);
+        {
+            let l = state.live.as_mut().unwrap();
+            l.app.active_project = Some("/projects/local".into());
+            l.panels.screen = Screen::Files;
+            l.panels.inspector = Screen::Terminal;
+            l.panels.terminal.pending = Some("/projects/local".into());
+        }
+        state.inspector.set_open(false);
+        let l = state.live.as_mut().unwrap();
+        assert!(!poll_open(l, false, &mut Tx::default()));
+        assert_eq!(l.panels.terminal.pending, None);
+        assert_eq!(l.panels.terminals.tabs_for("/projects/local").count(), 0);
     }
 
     #[test]

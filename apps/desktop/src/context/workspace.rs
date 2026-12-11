@@ -36,6 +36,7 @@ fn open_menu(
 ) {
     let checkout = live(s).app.active_project.is_some();
     let remote = live(s).panels.screen == panels::Screen::Remote;
+    let terminal = panels::terminal_owner(live(s)).is_some();
     let mut menu = Menu::new();
     if selected.is_some() {
         menu = menu
@@ -61,6 +62,11 @@ fn open_menu(
             .icon(&ui::BRANCH)
             .enabled(checkout || remote),
         )
+        .item(
+            Item::new("terminal", "Open Terminal")
+                .icon(&ui::TERMINAL)
+                .enabled(terminal),
+        )
         .separator()
         .item(
             Item::new("new", "New session")
@@ -83,6 +89,7 @@ fn open_menu(
         "files" => panels::find_files(s, false),
         "changes" if remote => crate::remote::open_changes(s),
         "changes" => panels::show(s, panels::Screen::Changes),
+        "terminal" => panels::open_terminal(s, tx),
         "new" => s.new_session(),
         "open" => crate::live::open_project(s, tx),
         "settings" => panels::show(s, panels::Screen::Settings),
