@@ -4,6 +4,47 @@ use crate::split::{ActivePane, SecondaryPane, SplitOrientation};
 use caelum_core::application::{Provider, Scope};
 
 #[test]
+fn boat_new_thread_keeps_the_displayed_unsent_editor() {
+    use caelum_core::remote::VmProvider;
+
+    let id = "checkout-example";
+    for provider in [VmProvider::Pi, VmProvider::Codex] {
+        let mut rt = design_runtime("", (800., 620.));
+        rt.update(|s, _| {
+            crate::remote::scene(s, "remote-model-draft");
+            let checkout = live_mut(s).app.remote.saved.checkouts.get_mut(id).unwrap();
+            checkout.thread.provider = provider;
+            if provider == VmProvider::Pi {
+                checkout.thread.local_id = Some("pi-draft".into());
+            }
+        });
+        advance(&mut rt, 0.2);
+        let before = live(&rt.state).app.remote.saved.checkouts[id]
+            .thread
+            .clone();
+        let field = format!("remote-draft-{}", before.editor_key(id));
+        assert!(!before.draft.is_empty());
+
+        click(&mut rt, "thread-tabs-new");
+        key(
+            &mut rt,
+            Key::Command('n'),
+            Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        );
+        advance(&mut rt, 0.2);
+
+        let l = live(&rt.state);
+        assert_eq!(l.panels.screen, crate::panels::Screen::Remote);
+        assert_eq!(l.app.remote.saved.checkouts[id].thread, before);
+        assert!(l.app.remote.saved.checkouts[id].other_threads.is_empty());
+        assert!(element(&rt, &field).focused);
+    }
+}
+
+#[test]
 fn split_secondary_new_thread_keeps_the_focused_draft_and_hidden_primary() {
     let mut rt = live_runtime_size((1280.0, 1000.0));
     rt.update(|s, _| {

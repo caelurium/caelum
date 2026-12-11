@@ -36,38 +36,35 @@ pub(crate) fn start(s: &mut Workspace, id: &str) {
 }
 
 enum NewThread {
+    KeepDraft,
     Native(Provider),
     Boat,
     Picker,
 }
 
-/// The normal titlebar/shortcut entry: a displayed native thread starts another native
-/// editor with its own provider, a Boat thread starts another Boat thread with the same
-/// provider, and a lane that genuinely cannot support the displayed provider opens the
-/// existing destination picker instead of silently switching providers.
+/// The titlebar and shortcut keep the displayed Boat draft, or start another
+/// conversation on the displayed provider when the current one is established.
 pub(crate) fn start_displayed(s: &mut Workspace, id: &str) {
-    let details = {
-        let l = live(s);
-        l.app.remote.saved.checkouts.get(id).map(|checkout| {
-            (
-                checkout.thread.provider,
-                checkout.opencode_runner,
-                l.app.can_open_vm_session(id),
-                l.app.can_start_vm_session(id),
-            )
-        })
-    };
-    let Some((provider, runner, native, boat)) = details else {
+    let l = live(s);
+    let Some(checkout) = l.app.remote.saved.checkouts.get(id) else {
         return crate::palette::destinations::open(live_mut(s));
     };
-    let action = match provider {
+    let thread = &checkout.thread;
+    let native = l.app.can_open_vm_session(id);
+    let boat = l.app.can_start_vm_session(id);
+    let action = match thread.provider {
+        VmProvider::Codex | VmProvider::Pi if boat && thread.is_unsent() && !thread.is_blank() => {
+            NewThread::KeepDraft
+        }
         VmProvider::Codex if native => NewThread::Native(Provider::Codex),
-        VmProvider::Codex if boat => NewThread::Boat,
-        VmProvider::Pi if boat => NewThread::Boat,
-        VmProvider::OpenCode if runner && native => NewThread::Native(Provider::OpenCode),
+        VmProvider::Codex | VmProvider::Pi if boat => NewThread::Boat,
+        VmProvider::OpenCode if checkout.opencode_runner && native => {
+            NewThread::Native(Provider::OpenCode)
+        }
         _ => NewThread::Picker,
     };
     match action {
+        NewThread::KeepDraft => super::conversation::focus(live_mut(s)),
         NewThread::Native(provider) => super::checkout::session_for(
             s,
             id,
