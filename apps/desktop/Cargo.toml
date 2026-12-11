@@ -14,7 +14,7 @@ mermaid-svg = "0.8"
 portable-pty = "0.9"
 pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1"
-resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts"] }
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "9396dcb898b906c9b542fa28e728738f882cdfd7", default-features = false, features = ["accessibility", "metal-backend", "native-file-dialog", "tooling"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "9396dcb898b906c9b542fa28e728738f882cdfd7", features = ["markdown"] }
 serde.workspace = true
