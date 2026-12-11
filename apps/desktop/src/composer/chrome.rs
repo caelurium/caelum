@@ -341,8 +341,7 @@ pub(crate) fn toolbar(s: &Workspace, k: &Kit, actions: El, status: Option<El>) -
         .center_y()
         .justify_end()
         .gap(6.)
-        .children(status)
-        .child(crate::models::pill(s, k))
+        .child(crate::models::pill(s, k, status))
         .child(
             row()
                 .key("composer-submit-actions")
@@ -396,7 +395,7 @@ pub(crate) fn dock(
                 .key("composer-branch-error")
         }));
     if let Some(p) = padding {
-        stack.max_w(840.).px(p).pb(18.)
+        stack.max_w(crate::theme::READING_WIDTH).px(p).pb(18.)
     } else {
         stack
     }

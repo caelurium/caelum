@@ -45,6 +45,13 @@ impl State {
         self.open
     }
 
+    pub(crate) fn restore_visibility(&mut self, open: bool) {
+        self.open = open;
+        self.focused = None;
+        self.prior_focus = None;
+        self.pending = None;
+    }
+
     #[cfg(test)]
     pub(crate) fn show_for_test(&mut self) {
         self.open = true;

@@ -10,7 +10,7 @@ use crate::{
     quiet_button, ui,
 };
 
-pub(super) fn view(s: &Workspace, k: &Kit) -> El {
+pub(crate) fn navigation(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     let target = l.panels.review.as_ref();
     let details = target
@@ -100,11 +100,20 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
     } else {
         navigation = navigation.child(ui::caption("Pull requests", k));
     }
+    navigation
+}
+
+pub(super) fn view(s: &Workspace, k: &Kit) -> El {
+    let l = live(s);
+    let target = l.panels.review.as_ref();
+    let details = target
+        .and_then(|key| l.app.services.reviews.get(key))
+        .and_then(|review| review.details());
     let mut header = col()
         .key("review-header")
         .w_full()
-        .gap(4.0)
-        .child(navigation);
+        .gap(6.0)
+        .children((!l.dedicated_workspace()).then(|| navigation(s, k)));
     let Some(details) = details else {
         return header;
     };

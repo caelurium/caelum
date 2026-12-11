@@ -3,15 +3,6 @@ use caelum_core::application::{Provider, Scope};
 use rune::{Color, El, Icon, col, el, icon, row, text};
 use rune_kit::Kit;
 
-pub(super) const WIDTH: f32 = 44.0;
-const RAIL_WIDTH: f32 = 43.0;
-
-/// The activity rail shares the window's outer width with the titlebar, so callers compare
-/// the whole window, not the shell pane inside it.
-pub(crate) fn visible(window_width: f32) -> bool {
-    window_width >= 1040.0
-}
-
 const HOME_ICON: Icon = Icon {
     name: "rail-home",
     view: 16.0,
@@ -30,7 +21,7 @@ const SETTINGS_ICON: Icon = Icon {
     body: r#"<circle cx="8" cy="8" r="2.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>"#,
 };
 
-fn rail_button(
+fn button(
     glyph: &'static Icon,
     label: impl Into<String>,
     active: bool,
@@ -74,66 +65,20 @@ fn rail_button(
     .role("button")
     .label(label.clone())
     .help(label)
+    .hover_motion(k.motion.control, k.motion.control)
     .focusable(true)
     .focus_selected(active)
     .focus_ring(1.5, 0.0, k.c.border_focus)
     .on_press(on_press)
 }
 
-pub(crate) fn compact(l: &crate::live::Live, k: &Kit) -> El {
-    let home = l.panels.screen == Screen::Home;
-    let overview = matches!(l.panels.screen, Screen::Overview | Screen::Stats);
-    let destination = |glyph, name: &'static str, active, open: fn(&mut Workspace)| {
-        rail_button(glyph, name, active, None, 14.0, k, move |s| {
-            open(s);
-            s.finish_sidebar_navigation();
-        })
-        .w_fit()
-        .px(9.0)
-        .gap(6.0)
-        .child(
-            text(name)
-                .font(k.ty.ui_medium)
-                .color(if active {
-                    k.c.text_base
-                } else {
-                    k.c.text_muted
-                })
-                .group_color(k.c.text_base),
-        )
-    };
-    row()
-        .key("compact-navigation")
-        .role("navigation")
-        .label("Workspace navigation")
-        .focus_group()
-        .w_full()
-        .h(36.0)
-        .gap(2.0)
-        .center_y()
-        .child(destination(&HOME_ICON, "Home", home, crate::home::open).key("nav-home"))
-        .child(
-            destination(
-                &OVERVIEW_ICON,
-                "Overview",
-                overview,
-                crate::overview::open_from_nav,
-            )
-            .children((l.app.waiting_session_count() > 0).then(|| {
-                el().size(6.0, 6.0)
-                    .radius(3.0)
-                    .fill(k.c.warning.fg)
-                    .a11y_hidden()
-            }))
-            .key("nav-overview"),
-        )
-        .child(el().grow(1.0))
-        .child(
-            rail_button(&SETTINGS_ICON, "Settings", false, None, 14.0, k, |s| {
-                crate::settings::open(live_mut(s))
-            })
-            .key("nav-settings"),
-        )
+fn labelled(button: El, name: &str, k: &Kit) -> El {
+    button.w_full().px(9.0).gap(10.0).child(
+        text(name)
+            .font(k.ty.ui_medium)
+            .color(k.c.text_base)
+            .grow(1.0),
+    )
 }
 
 fn provider_status(
@@ -179,57 +124,69 @@ fn provider_status(
     (provider, scope, label, ink)
 }
 
-pub(super) fn destinations(l: &crate::live::Live, k: &Kit) -> [El; 2] {
+pub(super) fn destinations(l: &crate::live::Live, k: &Kit, in_sidebar: bool) -> [El; 2] {
     let screen = l.panels.screen;
-    [
-        rail_button(
+    let waiting = l.app.waiting_session_count() > 0;
+    let [home, overview] = [
+        button(
             &HOME_ICON,
             "Home",
             screen == Screen::Home,
             None,
             15.0,
             k,
-            crate::home::open,
+            |s| {
+                crate::home::open(s);
+                s.compact_sidebar.end_peek();
+            },
         )
         .key("nav-home"),
-        rail_button(
+        button(
             &OVERVIEW_ICON,
             "Overview",
             screen == Screen::Stats
                 || (screen == Screen::Overview
                     && l.overview.tab != crate::overview::Tab::PullRequests),
-            (l.app.waiting_session_count() > 0).then_some(k.c.warning.fg),
+            (waiting && !in_sidebar).then_some(k.c.warning.fg),
             15.0,
             k,
             |s| {
                 crate::overview::open_from_nav(s);
                 live_mut(s).overview.tab = crate::overview::Tab::Sessions;
+                s.compact_sidebar.end_peek();
             },
         )
         .key("nav-overview"),
-    ]
+    ];
+    if in_sidebar {
+        [
+            labelled(home, "Home", k),
+            labelled(overview, "Overview", k).children(waiting.then(|| {
+                el().size(6., 6.)
+                    .radius(3.)
+                    .fill(k.c.warning.fg)
+                    .a11y_hidden()
+            })),
+        ]
+    } else {
+        [home, overview]
+    }
 }
 
-pub(crate) fn view(s: &Workspace, k: &Kit) -> Option<El> {
-    let l = s.live.as_ref()?;
+pub(crate) fn sidebar(l: &crate::live::Live, k: &Kit) -> El {
     let screen = l.panels.screen;
-    let (provider, scope, status, status_ink) = provider_status(l, k);
-    let glyph = ui::provider_glyph(provider);
-    let settings_project = scope.as_ref().map(|scope| scope.project.clone());
-    let rail = col()
-        .key("activity-rail")
+    col()
+        .key("sidebar-navigation")
         .role("navigation")
         .label("Workspace navigation")
-        .w(RAIL_WIDTH)
-        .h_full()
+        .focus_group()
+        .w_full()
         .pt(4.0)
         .pb(10.0)
-        .px(6.5)
-        .gap(6.0)
-        .fill(k.c.bg_deep)
-        .children(destinations(l, k))
-        .child(
-            rail_button(
+        .gap(2.0)
+        .children(destinations(l, k, true))
+        .child(labelled(
+            button(
                 &ui::PULL_REQUEST,
                 "Pull requests",
                 screen == Screen::Review
@@ -240,17 +197,41 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> Option<El> {
                 k,
                 |s| {
                     crate::overview::open_from_nav(s);
+                    s.compact_sidebar.end_peek();
                     let l = live_mut(s);
                     l.overview.tab = crate::overview::Tab::PullRequests;
                     l.overview.search.focused = false;
                 },
             )
-            .key("rail-pull-requests"),
-        )
-        .child(el().grow(1.0))
+            .key("nav-pull-requests"),
+            "Pull requests",
+            k,
+        ))
+}
+
+pub(crate) fn footer(l: &crate::live::Live, k: &Kit) -> El {
+    let (provider, scope, status, status_ink) = provider_status(l, k);
+    let settings_project = scope.map(|scope| scope.project);
+    row()
+        .w_full()
+        .center_y()
+        .gap(4.0)
+        .py(10.0)
         .child(
-            rail_button(
-                glyph,
+            labelled(
+                button(&SETTINGS_ICON, "Settings", false, None, 15.0, k, |s| {
+                    crate::settings::open(live_mut(s))
+                })
+                .key("nav-settings"),
+                "Settings",
+                k,
+            )
+            .w(0.)
+            .grow(1.),
+        )
+        .child(
+            button(
+                ui::provider_glyph(provider),
                 format!("{} · {status}", provider.name()),
                 false,
                 Some(status_ink),
@@ -264,26 +245,6 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> Option<El> {
                     l.panels.settings_project = settings_project.clone();
                 },
             )
-            .key("rail-provider"),
+            .key("nav-provider"),
         )
-        .child(
-            rail_button(&SETTINGS_ICON, "Settings", false, None, 15.0, k, |s| {
-                crate::settings::open(live_mut(s))
-            })
-            .key("rail-settings"),
-        );
-    Some(
-        row()
-            .w(WIDTH)
-            .h_full()
-            .pt(ui::TITLEBAR_HEIGHT)
-            .child(rail)
-            .child(
-                el().key("activity-rail-divider")
-                    .w(1.0)
-                    .h_full()
-                    .fill(k.c.border_weak)
-                    .a11y_hidden(),
-            ),
-    )
 }

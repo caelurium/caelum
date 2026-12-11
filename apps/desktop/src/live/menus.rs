@@ -51,7 +51,6 @@ pub(crate) fn archive_disabled(live: &Live, index: usize) -> bool {
 }
 
 pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
-    super::approval_rules::floating_overlay(s, k, layers);
     let l = live(s);
     if let Some(index) = l.app.last_archived() {
         let session = &l.app.sessions[index];

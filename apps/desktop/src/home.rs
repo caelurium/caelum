@@ -8,6 +8,7 @@ mod view;
 pub(crate) use attachments::choose_file;
 pub(crate) use scenes::scene;
 pub use view::view;
+pub(crate) use view::wordmark;
 
 use crate::{
     Workspace,

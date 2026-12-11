@@ -95,10 +95,10 @@ impl Panels {
     }
 
     fn stale_page(&self, l: &Live) -> bool {
-        self.navigation
-            .stack
-            .iter()
-            .any(|r| r.placement == Placement::Page && !r.origin.matches(l))
+        self.navigation.stack.iter().any(|r| {
+            (r.placement == Placement::Page || r.content.screen() == Screen::Recorded)
+                && !r.origin.matches(l)
+        })
     }
 
     /// Capture when building a deferred action. Replacement (even the same
@@ -182,8 +182,9 @@ pub(crate) fn route_current(l: &mut Live, placement: Placement) {
     // Replace a temporary inspector in place; reopening a page preserves its
     // original return destination instead of pushing another copy.
     let replaced = l.panels.route().is_some_and(|r| {
-        r.placement == placement
-            && (placement == Placement::Detail || r.content.screen() == content.screen())
+        (r.placement == placement
+            && (placement == Placement::Detail || r.content.screen() == content.screen()))
+            || (content.screen() == Screen::Recorded && r.content.screen() == Screen::Recorded)
     });
     let mut return_modal = None;
     if replaced
@@ -234,24 +235,21 @@ pub(crate) fn sync_routes(l: &mut Live, tx: &mut Tx) -> bool {
         changed = true;
     }
     let page = l.panels.placement(l.window_width.get()) == Some(Placement::Page);
+    if page && !l.panels.navigation.was_page && l.panels.route_screen() == Some(Screen::Recorded) {
+        l.park_visible_reading();
+    }
     if std::mem::replace(&mut l.panels.navigation.was_page, page) && !page {
         if l.panels.screen == Screen::Conversation
             && let Some(i) = l.app.selected
             && i < l.drafts.len()
         {
-            l.restore_reading(i, tx);
+            l.enter_transcript("live", i, tx);
         }
         if l.split.is_visible(l.window_width.get())
             && let Some(SecondaryPane::Session(i)) = l.split.visible_secondary()
             && *i < l.drafts.len()
         {
-            let pos = l.reading_position(*i);
-            let key = format!("split-transcript-{i}");
-            if pos.offset[1] >= pos.max[1] - 1. {
-                tx.scroll_to_bottom_instant(key);
-            } else {
-                tx.scroll_to_instant(key, pos.offset[0], pos.offset[1]);
-            }
+            l.enter_transcript("split", *i, tx);
         }
         if let Some(key) = &l.panels.active_review
             && let Some(pos) = l.panels.review_positions.get(key).and_then(|p| p.get())

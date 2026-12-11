@@ -29,18 +29,20 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
     let input = text_input(draft, TextStyle::new(14.0, 400.0).lh(23.0))
         .label("Message")
         .placeholder(
+            if queued {
+                "Queue a follow-up…"
+            } else {
+                "Ask anything…"
+            },
+            k.c.text_muted,
+        )
+        .description(
             if session.scope.provider == caelum_core::application::Provider::OpenCode {
                 "Use / for commands, @ for files, # for PRs, $ for skills."
             } else {
                 "Use / for commands, @ for files, # for PRs."
             },
-            k.c.text_muted,
         )
-        .help(if queued {
-            "Enter to queue · Shift+Enter for a new line"
-        } else {
-            "Enter to send · Shift+Enter for a new line"
-        })
         .color(k.c.text_base)
         .selection_color(k.selection())
         .w_full()

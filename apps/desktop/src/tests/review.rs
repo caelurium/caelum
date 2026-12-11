@@ -201,8 +201,7 @@ fn compact_review_keeps_code_and_the_targeted_feedback_action_visible() {
     );
     let action = element(&rt, "address-comments");
     assert!(action.visible[3] >= 30.0);
-    click(&mut rt, "review-nav-toggle");
-    advance(&mut rt, 0.3);
+    assert!(element(&rt, "review-file-list").rect[2] >= 200.);
     fill(&mut rt, "review-file-search", "composer");
     click(&mut rt, "review-file-src/composer.rs");
     click(&mut rt, "review-nav-toggle");
@@ -433,8 +432,11 @@ fn review_threads_truncate_locations_and_render_hunks_on_a_code_surface() {
         .find(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.starts_with(path)))
         .unwrap();
     assert!(location.truncate, "thread location truncates");
-    assert!(location.text_cut, "thread location is cut, not widened");
     let row = element(&rt, "thread-location-thread-0");
+    assert!(
+        location.rect[2] <= row.rect[2] && location.visible[2] >= location.rect[2] - 1.,
+        "the path must fit its row or truncate: {location:?}"
+    );
     assert!(
         row.rect[2] <= 800.0 && row.visible[2] >= 1.0,
         "location stays inside the thread: {row:?}"

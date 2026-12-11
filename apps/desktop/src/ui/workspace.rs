@@ -15,6 +15,15 @@ pub(crate) struct Layout {
     terminal_space: Option<f32>,
 }
 
+impl crate::live::Live {
+    pub(crate) fn dedicated_workspace(&self) -> bool {
+        matches!(
+            self.panels.screen,
+            panels::Screen::Review | panels::Screen::Overview
+        ) && !self.split.is_visible(self.window_width.get())
+    }
+}
+
 impl Workspace {
     pub(crate) fn peeks_sidebar(&self) -> bool {
         self.live.as_ref().is_some_and(|l| {
@@ -57,11 +66,18 @@ impl Workspace {
 
 impl Layout {
     pub(crate) fn new(s: &Workspace, window: f32, route: Option<panels::Placement>) -> Self {
-        let room = if super::rail::visible(window) {
-            window - super::rail::WIDTH
-        } else {
-            window
-        };
+        let room = window;
+        // Review has its own file navigator; Overview is itself a list of sessions.
+        // Keep the dock and terminal settings for when the user returns to their draft.
+        let dedicated = s.live.as_ref().is_some_and(|l| {
+            (route == Some(panels::Placement::Page)
+                && l.panels.route_screen() == Some(panels::Screen::Recorded))
+                || matches!(
+                    l.panels.route_screen(),
+                    Some(panels::Screen::Stats | panels::Screen::Worktrees)
+                )
+                || l.dedicated_workspace()
+        });
         let workspace = s.live.as_ref().filter(|_| route.is_none());
         let terminal = workspace.filter(|l| l.panels.terminal.is_open());
         // Reserve room for the draft and, when present, the terminal. A vertical
@@ -91,9 +107,10 @@ impl Layout {
         } else {
             0.0
         };
-        let peek_sidebar = workspace.is_some()
-            && (terminal.is_some() || inspector.is_open())
-            && room - sidebar.width() - files_min < min_main;
+        let peek_sidebar = dedicated
+            || workspace.is_some()
+                && (terminal.is_some() || inspector.is_open())
+                && room - sidebar.width() - files_min < min_main;
         if peek_sidebar {
             sidebar = s.compact_sidebar.with_width(sidebar.width());
         }
@@ -117,15 +134,11 @@ impl Layout {
         }
     }
 
-    pub(crate) fn columns(self, s: &Workspace, k: &Kit, shell: El, window: f32) -> El {
-        let rail = super::rail::visible(window)
-            .then(|| super::rail::view(s, k))
-            .flatten();
+    pub(crate) fn columns(self, s: &Workspace, k: &Kit, shell: El) -> El {
         row()
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .children(rail)
             .child(shell.w(0.0).grow(1.0).min_w(0.0))
             .children(self.terminal_space.map(|space| {
                 col()

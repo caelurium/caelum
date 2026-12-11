@@ -111,6 +111,13 @@ pub(crate) fn setup_page(s: &Workspace, k: &Kit) -> El {
         .h_full()
         .min_w(0.)
         .min_h(0.)
+        .pt(
+            if live(s).window_width.get() >= crate::split::COMPACT_WIDTH {
+                24.
+            } else {
+                8.
+            },
+        )
         .child(body.max_w(680.).self_center())
 }
 
@@ -173,7 +180,7 @@ pub(crate) fn pinned_for_project(s: &Workspace, k: &Kit, project: &str) -> Optio
 pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
     let mut view = col()
         .w_full()
-        .gap(12.0)
+        .gap(16.0)
         .child(heading("Remote machines", "", k))
         .child(personal::settings(s, k))
         .child(ui::divider(k))
@@ -195,8 +202,9 @@ pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
                 machines = machines.child(
                     row()
                         .w_full()
-                        .min_h(44.0)
-                        .py(8.0)
+                        .min_h(56.0)
+                        .px(8.0)
+                        .py(10.0)
                         .gap(10.0)
                         .center_y()
                         .child(machine_identity(

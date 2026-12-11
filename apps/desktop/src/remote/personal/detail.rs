@@ -12,7 +12,11 @@ fn header(k: &Kit, id: &str, machine: &caelum_core::remote::SshMachine, picker: 
     let identity = super::super::machine_identity(
         &machine.name,
         &machine.display_address(),
-        crate::theme::section_title(),
+        if picker {
+            crate::theme::page_title()
+        } else {
+            crate::theme::section_title()
+        },
         k,
     );
     let header = row().w_full().center_y().gap(6.0);
@@ -66,7 +70,7 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
     };
     let mut view = col()
         .w_full()
-        .gap(10.0)
+        .gap(if super::in_picker(l) { 16.0 } else { 10.0 })
         .child(header(k, id, machine, super::in_picker(l)))
         .child(ui::divider(k))
         .child(super::harness(s, k, id))

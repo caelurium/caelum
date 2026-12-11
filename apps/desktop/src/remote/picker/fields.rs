@@ -43,16 +43,12 @@ pub(super) fn checkout(k: &Kit, source: &Source) -> El {
             row()
                 .center_y()
                 .gap(5.0)
-                .px(7.0)
-                .py(2.0)
-                .radius(5.0)
-                .fill(k.c.layer_02)
                 .min_w(0.0)
                 .shrink()
                 .child(icon(&ui::BRANCH, 12.0).color(k.c.icon_muted).a11y_hidden())
                 .child(
                     text(&source.base)
-                        .font(k.ty.small_medium)
+                        .font(k.ty.small_medium.mono())
                         .color(k.c.text_base)
                         .min_w(0.0)
                         .truncate()
@@ -60,7 +56,7 @@ pub(super) fn checkout(k: &Kit, source: &Source) -> El {
                         .key("handoff-base"),
                 ),
         )
-        .children(tip.get(..8).map(|short| ui::caption(short, k).help(tip)))
+        .children(tip.get(..8).map(|short| ui::metadata(short, k).help(tip)))
 }
 
 // Boat's standard size names and capacities: https://docs.boat.dev/machines.md

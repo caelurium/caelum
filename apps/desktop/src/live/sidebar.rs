@@ -45,7 +45,7 @@ pub struct State {
     badges: badge::State,
     discovered: std::collections::HashSet<caelum_core::application::Scope>,
     recency: Recency,
-    collapsed: [bool; 5],
+    collapsed: std::collections::HashSet<group::Group>,
     visible: Vec<FeedSession>,
     query: Option<(Feed, String, bool)>,
     refreshed_projects: std::collections::HashSet<String>,
@@ -61,7 +61,7 @@ impl Default for State {
             recency: Recency::Paused {
                 displayed_at: caelum_core::application::presentation::now(),
             },
-            collapsed: [false; 5],
+            collapsed: Default::default(),
             visible: Vec::new(),
             query: None,
             refreshed_projects: Default::default(),
@@ -88,17 +88,12 @@ impl State {
         self.recency = Recency::Paused { displayed_at };
     }
 
-    pub(super) fn is_collapsed(&self, group: group::Temporal) -> bool {
-        self.collapsed[group.index()]
-    }
-
-    pub(super) fn toggle_group(&mut self, group: group::Temporal) {
-        let collapsed = &mut self.collapsed[group.index()];
-        *collapsed = !*collapsed;
-    }
-
-    pub(super) fn set_group(&mut self, group: group::Temporal, collapsed: bool) {
-        self.collapsed[group.index()] = collapsed;
+    fn set_group(&mut self, group: group::Group, collapsed: bool) {
+        if collapsed {
+            self.collapsed.insert(group);
+        } else {
+            self.collapsed.remove(&group);
+        }
     }
 
     pub fn discover(&mut self, app: &mut Application) {
@@ -138,6 +133,18 @@ impl State {
         let query = search_query(panels);
         let archived = panels.archived;
         let selected = app.selected_feed_session();
+        if self.selected != selected
+            && let Some(target) = &selected
+        {
+            let owner = group::group_of(
+                app,
+                target,
+                archived,
+                self.displayed_at(),
+                feed.by_project(app, archived),
+            );
+            self.collapsed.remove(&owner);
+        }
         self.refreshed_projects
             .retain(|path| feed.includes_project(app, path));
         if self
@@ -268,7 +275,11 @@ fn age(at: Option<u64>, now: u64) -> (String, Option<u64>) {
 }
 
 pub fn sidebar(s: &Workspace, k: &Kit, translucent: bool) -> El {
-    let threads = threads(s, k).px(12.0);
+    let threads = threads(s, k)
+        .px(12.0)
+        .children(super::approval_rules::background(s, k, true))
+        .child(ui::divider(k))
+        .child(ui::navigation::footer(live(s), k));
     if translucent {
         col()
             .key("workspace-sidebar-material")
@@ -290,7 +301,8 @@ fn threads(s: &Workspace, k: &Kit) -> El {
         .min_h(0.0)
         .gap(4.0)
         .label("Threads")
-        .children((!ui::rail::visible(l.window_width.get())).then(|| ui::rail::compact(l, k)));
+        .child(ui::navigation::sidebar(l, k))
+        .child(ui::divider(k));
     if let Some(filter) = &l.commands.sessions {
         let rows = Rc::new(filter.rows(l));
         return scoped_sidebar(s, k, root, filter, rows);
@@ -298,13 +310,20 @@ fn threads(s: &Workspace, k: &Kit) -> El {
     let feed = Feed::for_screen(&l.app, l.panels.screen);
     let query = search_query(&l.panels);
     let rows = feed.rows(&l.app, query, l.panels.archived);
-    let items = Rc::new(group::build(
-        &l.app,
-        rows,
-        l.panels.archived,
-        l.feed.displayed_at(),
-        &l.feed.collapsed,
-    ));
+    let projects = query.is_empty() && feed.by_project(&l.app, l.panels.archived);
+    let items = Rc::new(if query.is_empty() {
+        group::build(
+            &l.app,
+            rows,
+            l.panels.archived,
+            l.feed.displayed_at(),
+            projects,
+            &l.feed.collapsed,
+        )
+    } else {
+        // Always show matches, even in a project the user explicitly folded.
+        rows.into_iter().map(Item::Thread).collect()
+    });
     let empty = if !query.is_empty() {
         "No matching sessions"
     } else if l.panels.archived {
@@ -323,7 +342,7 @@ fn threads(s: &Workspace, k: &Kit) -> El {
             if items.is_empty() {
                 empty_state(empty, k)
             } else {
-                thread_list(k, items, false)
+                thread_list(k, items, false, projects)
             },
             k,
         ))
@@ -350,44 +369,57 @@ fn scoped_sidebar(
             if items.is_empty() {
                 empty_state(empty, k)
             } else {
-                thread_list(k, items, true)
+                thread_list(k, items, true, false)
             },
             k,
         ))
 }
 
-fn thread_list(k: &Kit, items: Rc<Vec<Item>>, scoped: bool) -> El {
+fn thread_list(k: &Kit, items: Rc<Vec<Item>>, scoped: bool, projects: bool) -> El {
     let keys = items.clone();
     let builders = items.clone();
     let visible = items.clone();
     let count = items.len();
+    let grouped = matches!(items.first(), Some(Item::Header { .. }));
     let list = col()
         .w_full()
         .key("sidebar-list")
         .role("list")
         .label("Threads")
         .focus_group();
-    let list = if scoped { list } else { list.focus_follows() };
+    let list = if scoped || grouped {
+        list
+    } else {
+        list.focus_follows()
+    };
     let kit = k.clone();
     list.growth(rune::GrowthSpec::default())
         .virtual_rows(
             count,
             row::HEIGHT,
             move |_: &Workspace, i| group::key(&keys[i], scoped).into(),
-            move |s: &Workspace, i| match &builders[i] {
-                Item::Header { group, count } => {
-                    group::header(*group, *count, live(s).feed.is_collapsed(*group), &kit)
-                }
-                Item::Thread(target) => {
-                    let item = match target {
+            move |s: &Workspace, i| {
+                let item = match &builders[i] {
+                    Item::Header {
+                        group,
+                        count,
+                        resume,
+                    } => group::header(&live(s).app, group, *count, resume.is_some(), &kit),
+                    Item::Thread(target) => match target {
                         FeedSession::Local(index) => {
-                            session::view(s, &kit, *index, i, builders.len())
+                            session::view(s, &kit, *index, i, builders.len(), projects)
                         }
-                        FeedSession::Vm(link) => vm::view(s, &kit, link, i, builders.len()),
-                    };
-                    if !scoped {
-                        return item;
-                    }
+                        FeedSession::Vm(link) => {
+                            vm::view(s, &kit, link, i, builders.len(), projects)
+                        }
+                    },
+                };
+                if grouped {
+                    let rows = builders.clone();
+                    return item
+                        .on_key_preview(move |s, ev, tx| group::on_key(s, ev, tx, &rows, i));
+                }
+                if let Some(target) = builders[i].thread().filter(|_| scoped) {
                     let l = live(s);
                     let Some(filter) = &l.commands.sessions else {
                         return item;
@@ -398,9 +430,11 @@ fn thread_list(k: &Kit, items: Rc<Vec<Item>>, scoped: bool) -> El {
                     let chosen = filter.cursor.as_ref() == Some(target);
                     let item = if chosen { item.fill(kit.c.hover) } else { item };
                     let target = target.clone();
-                    item.focus_selected(chosen)
-                        .on_press_tx(move |s, tx| crate::commands::sessions::choose(s, &target, tx))
+                    return item.focus_selected(chosen).on_press_tx(move |s, tx| {
+                        crate::commands::sessions::choose(s, &target, tx)
+                    });
                 }
+                item
             },
         )
         .virtual_rows_version(items.as_ref())
@@ -621,11 +655,24 @@ fn close_search(s: &mut Workspace, tx: &mut Tx) {
     l.panels.searching_sessions = false;
     l.panels.sessions.focused = false;
     l.panels.sessions.clear();
-    l.feed.reveal_selected = true;
+    l.feed.reveal_selected = l
+        .feed
+        .query
+        .as_ref()
+        .is_some_and(|(_, text, _)| !text.is_empty());
     let focus = l
         .app
         .selected_feed_session()
         .map(|row| {
+            let feed = Feed::for_screen(&l.app, l.panels.screen);
+            let group = group::group_of(
+                &l.app,
+                &row,
+                l.panels.archived,
+                l.feed.displayed_at(),
+                feed.by_project(&l.app, l.panels.archived),
+            );
+            l.feed.set_group(group, false);
             let key = row::key(&row);
             tx.scroll_into_view(key.clone());
             key
@@ -679,26 +726,6 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let l = live(s);
     if l.commands.sessions.is_some() {
         return crate::commands::sessions::key(s, ev, tx);
-    }
-    if matches!(ev.key, Key::Left | Key::Right)
-        && !ev.mods.cmd
-        && !ev.mods.alt
-        && (tx.focus_within("sidebar-list")
-            || tx.focus_within("sidebar-scroll")
-            || tx.focus_within("scoped-sidebar-scroll"))
-        && let Some(selected) = l.app.selected_feed_session()
-    {
-        let group = group::group_of(&l.app, &selected, l.panels.archived, l.feed.displayed_at());
-        let collapse = ev.key == Key::Left;
-        if l.feed.is_collapsed(group) != collapse {
-            live_mut(s).feed.set_group(group, collapse);
-            if collapse {
-                tx.focus(format!("thread-group-{}", group.slug()), false);
-            } else {
-                tx.focus(row::key(&selected), false);
-            }
-        }
-        return true;
     }
     if ev.is_command('f')
         && !ev.mods.shift

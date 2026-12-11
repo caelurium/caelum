@@ -236,7 +236,7 @@ pub fn task_rail(s: &Workspace, k: &Kit, index: usize, padding: f32, split: bool
         }));
 
     let mut card = ui::card(k)
-        .max_w(840.0)
+        .max_w(crate::theme::READING_WIDTH)
         .gap(6.0)
         .padding(10.0)
         .child(header);

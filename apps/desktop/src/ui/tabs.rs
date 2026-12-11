@@ -389,6 +389,13 @@ pub(crate) fn strip(s: &Workspace, k: &Kit, viewport: Option<f32>) -> El {
         .collect();
     const MIN_WIDTH: f32 = 132.0;
     const GAP: f32 = 3.0;
+    // Leave the native close target intact, but use empty drag space for long titles.
+    let max_width = if let [tab] = l.tabs.open.as_slice() {
+        let (title, _) = identity(&l.app, tab);
+        (rune::text::measure(&title, &[], k.ty.ui_medium, None).0 + 64.).clamp(168., 520.)
+    } else {
+        224.
+    };
     let crowded = items.len() > 1
         && viewport.is_some_and(|w| items.len() as f32 * (MIN_WIDTH + GAP) + 28.0 > w);
     let trailing = if crowded {
@@ -439,7 +446,7 @@ pub(crate) fn strip(s: &Workspace, k: &Kit, viewport: Option<f32>) -> El {
         .gap(GAP)
         .overflow(TabOverflow::ShrinkThenScroll {
             min_width: MIN_WIDTH,
-            max_width: 224.0,
+            max_width,
             pinned_width: 36.0,
             fade_width: 12.0,
         })

@@ -45,7 +45,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
     }
     content.child(match (remote, panel) {
         (true, Screen::Changes) => crate::remote::inspector(s, k),
-        (true, Screen::Files) => files::boat(s, k),
+        (true, Screen::Files) => files::boat(s, k).padding(12.0),
         (_, Screen::Changes) => changes::changes(s, k),
         _ => files::files(s, k).padding(12.0),
     })

@@ -728,11 +728,7 @@ fn a_secondary_split_opens_the_new_thread_in_the_focused_primary_editor() {
 }
 
 #[test]
-fn titlebar_history_and_rail_visibility_follow_the_outer_window() {
-    assert!(!crate::ui::rail::visible(1039.0));
-    assert!(crate::ui::rail::visible(1040.0));
-    assert!(crate::ui::rail::visible(1060.0));
-
+fn titlebar_history_keeps_its_forward_branch_across_resizes() {
     let mut narrow = live_runtime_size((800.0, 620.0));
     assert!(narrow.find("activity-rail").is_none());
     for key in [
@@ -761,21 +757,8 @@ fn titlebar_history_and_rail_visibility_follow_the_outer_window() {
         "back kept the forward branch"
     );
 
-    let wide = live_runtime_size((1039.0, 800.0));
-    assert!(wide.find("activity-rail").is_none());
-    let mut wide = wide;
-    wide.set_viewport((1040.0, 800.0), 1.0);
-    for _ in 0..4 {
-        wide.frame(1.0 / 60.0);
-    }
-    let rail = element(&wide, "activity-rail");
-    let divider = element(&wide, "activity-rail-divider");
-    assert!(
-        rail.rect[2] >= 43.0,
-        "exactly 1040 outer points shows the rail"
-    );
-    assert!(
-        divider.rect[1] >= element(&wide, "workspace-titlebar").rect[3] - 1.0,
-        "rail divider starts below the titlebar and traffic lights"
-    );
+    narrow.set_viewport((1280.0, 800.0), 1.0);
+    advance(&mut narrow, 0.35);
+    click(&mut narrow, "rail-forward");
+    assert_eq!(live(&narrow.state).app.selected, Some(2));
 }

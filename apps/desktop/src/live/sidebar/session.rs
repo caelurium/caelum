@@ -5,7 +5,14 @@ use caelum_protocol::GitHubPullRequest;
 use rune::{El, icon, row};
 use rune_kit::{Kit, glyphs};
 
-pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count: usize) -> El {
+pub(super) fn view(
+    s: &Workspace,
+    k: &Kit,
+    index: usize,
+    position: usize,
+    count: usize,
+    projects: bool,
+) -> El {
     let l = live(s);
     if let Some(editor) =
         crate::commands::rename::view(s, index, crate::commands::rename::Place::Row, k)
@@ -92,7 +99,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
         k.c.text_muted
     };
     let mark = if session.working() && !pending && !waiting {
-        Some(ui::busy_icon(&ui::CLOCK, 10.0, k))
+        Some(ui::busy_icon(&ui::MATRIX, 12.0, k))
     } else if !status.is_empty() {
         Some(
             rune::el()
@@ -119,6 +126,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
             k.c.bg_deep
                 .mix(k.c.text_base, if selected { 0.10 } else { 0.05 }),
         )
+        .group_motion(k.motion.control, k.motion.control)
         .group_opacity(if action_visible { 1.0 } else { 0.0 }, 1.0)
         .child(
             quiet_button(&ui::MORE, "Session actions")
@@ -182,15 +190,15 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
     } else {
         None
     };
-    let glyph = Some(
+    let glyph = mark.is_none().then(|| {
         icon(ui::provider_glyph(session.scope.provider), 14.0)
             .color(k.c.icon_muted)
-            .a11y_hidden(),
-    );
+            .a11y_hidden()
+    });
     let age = super::age(session.last_activity, l.feed.displayed_at()).0;
     let item = super::row::Card {
         glyph,
-        project,
+        project: (!projects || session.pinned).then_some(project),
         pull_request,
         status: badge,
         detail: &branch,

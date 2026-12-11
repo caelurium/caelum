@@ -120,7 +120,7 @@ pub fn side_view(s: &Workspace, k: &Kit, padding: f32) -> El {
     let session = &l.app.sessions[index];
     let mut body = col()
         .w_full()
-        .max_w(840.0)
+        .max_w(crate::theme::READING_WIDTH)
         .gap(8.0)
         .padding(12.0)
         .radius(10.0)

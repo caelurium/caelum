@@ -176,9 +176,18 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
     true
 }
 
-/// Exercise the populated workspace with a request from a background tab.
-fn workspace(s: &mut Workspace) {
+pub(super) fn solo(s: &mut Workspace) {
+    s.sidebar.set_open(false);
     let l = crate::live::live_mut(s);
+    l.feed.set_display_clock(NOW);
+    conversation(
+        l,
+        "Each tab now owns its draft, selection and scroll position. Switching tabs restores all three together.\n\n### When a reply arrives\n\nThe transcript follows new messages only if you were already at the bottom.\n\n```rust\nif reading.at_end() {\n    transcript.follow_latest();\n} else {\n    transcript.restore(reading.anchor());\n}\n```\n\nAll **18 session tests** passed, including the case where a reply arrives in a background tab.",
+    );
+    l.sync_tabs();
+}
+
+fn conversation(l: &mut Live, reply: &str) {
     let current = &mut l.app.sessions[0];
     current.title = "Restore draft on tab switch".into();
     current.last_activity = Some(NOW - 120_000);
@@ -199,18 +208,22 @@ fn workspace(s: &mut Workspace) {
             {"id":"test","type":"tool","name":"bash","state":{"status":"completed","input":{"command":"cargo test session"},"metadata":{"exit":0},"content":[{"type":"text","text":"18 passed; 0 failed"}],"time":{"start":started+25_000,"end":started+73_000}}}
         ]}),
     ], false);
-    super::turns::finish_patch(
+    super::turns::finish_patch(l, true, true, reply);
+    l.sync_editors();
+    l.drafts[0].clear();
+}
+
+/// Exercise the populated workspace with a request from a background tab.
+fn workspace(s: &mut Workspace) {
+    let l = crate::live::live_mut(s);
+    conversation(
         l,
-        true,
-        true,
         "Switching tabs now restores the draft and scroll position for that conversation. A background reply only moves the view if you were already at the bottom.\n\nI also capped the composer at **180 px** so a long draft leaves the last reply in view.\n\nThe session tests pass, including switching tabs while a reply is streaming.",
     );
     for index in [0, 3, 4, 0] {
         l.app.select(index);
         l.sync_tabs();
     }
-    l.sync_editors();
-    l.drafts[0].clear();
     crate::panels::terminal_scene(s);
 }
 

@@ -1,16 +1,15 @@
 use super::*;
 
 #[test]
-fn resizing_across_the_activity_rail_breakpoint_keeps_one_navigation_surface() {
+fn resizing_with_an_inspector_keeps_one_navigation_surface() {
     let mut rt = design_runtime("messages", (1280., 900.));
     choose_workspace_action(&mut rt, "View local changes");
-    for (width, wide) in [(1039., false), (1040., true), (1060., true), (800., false)] {
+    for width in [1039., 1040., 1060., 800.] {
         rt.set_viewport((width, 900.), 1.);
         advance(&mut rt, 0.3);
         assert!(element(&rt, "main-pane").visible[2] >= 400.0, "{width}pt");
         for _ in 0..4 {
             rt.frame(1. / 60.);
-            assert_eq!(rt.find("activity-rail").is_some(), wide, "{width}pt");
             let elements = rt.elements();
             for destination in ["Home", "Overview"] {
                 let controls: Vec<_> = elements
@@ -36,7 +35,7 @@ fn resizing_across_the_activity_rail_breakpoint_keeps_one_navigation_surface() {
     click(&mut rt, "sidebar-toggle");
     advance(&mut rt, 0.3);
     assert!(rt.state.compact_sidebar.is_peeking());
-    assert!(element(&rt, "nav-home").path.contains("compact-navigation"));
+    assert!(element(&rt, "nav-home").path.contains("sidebar-navigation"));
     assert_eq!(
         element(&rt, "sidebar-toggle").label.as_deref(),
         Some("Hide sidebar")
@@ -47,7 +46,7 @@ fn resizing_across_the_activity_rail_breakpoint_keeps_one_navigation_surface() {
     assert!(element(&rt, "nav-home").path.contains("workspace-titlebar"));
     click(&mut rt, "close-inspector");
     advance(&mut rt, 0.3);
-    assert!(rt.find("compact-navigation").is_some());
+    assert!(rt.find("sidebar-navigation").is_some());
     click(&mut rt, "sidebar-toggle");
     advance(&mut rt, 0.3);
     for (key, screen) in [
@@ -60,6 +59,37 @@ fn resizing_across_the_activity_rail_breakpoint_keeps_one_navigation_surface() {
         assert_eq!(crate::live::live(&rt.state).panels.screen, screen);
         assert!(!rt.state.sidebar.is_open());
     }
+}
+
+#[test]
+fn overview_borrows_the_canvas_and_returns_the_saved_docks() {
+    use crate::{
+        live::live,
+        panels::{self, Screen},
+    };
+    let mut rt = design_runtime("vercel-workspace", (1440., 950.));
+    rt.update(|s, _| {
+        s.inspector.set_width(316.);
+        panels::show(s, Screen::Changes);
+    });
+    advance(&mut rt, 0.4);
+    assert!(live(&rt.state).panels.terminal.is_open());
+    click(&mut rt, "nav-overview");
+    advance(&mut rt, 0.4);
+    assert!(!rt.state.sidebar_visible());
+    assert!(rt.find("terminal-column").is_none());
+    assert!(rt.find("inspector-panel").is_none());
+    rt.update(|s, _| panels::show(s, Screen::Files));
+    advance(&mut rt, 0.4);
+    assert!(rt.find("file-search").is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.5);
+    assert_eq!(live(&rt.state).panels.screen, Screen::Conversation);
+    assert_eq!(live(&rt.state).panels.inspector, Screen::Changes);
+    assert!(rt.state.inspector.is_open());
+    assert_eq!(rt.state.inspector.width(), 316.);
+    assert!(rt.state.sidebar_visible());
+    assert!(rt.find("terminal-column").is_some());
 }
 
 #[test]
@@ -123,13 +153,12 @@ fn translucent_sidebar_follows_the_open_pane_only_on_macos() {
 }
 
 #[test]
-fn thread_rail_keeps_groups_and_on_demand_search_reachable_at_compact_and_wide() {
+fn project_sidebar_keeps_groups_and_on_demand_search_reachable_at_compact_and_wide() {
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("session-feed", size);
-        let rail = size.0 >= 1040.0;
-        assert_eq!(rt.find("compact-navigation").is_some(), !rail);
+        assert!(rt.find("sidebar-navigation").is_some());
         assert!(rt.find("nav-overview").is_some());
-        assert_eq!(rt.find("activity-rail").is_some(), rail);
+        assert!(rt.find("nav-pull-requests").is_some());
         assert!(element(&rt, "sidebar-scroll").visible[3] >= 80.0);
         assert!(rt.elements().iter().any(|e| {
             !e.exiting
@@ -167,16 +196,31 @@ fn thread_rail_keeps_groups_and_on_demand_search_reachable_at_compact_and_wide()
         assert!(element(&rt, "session-search").focused);
         key(&mut rt, Key::Escape, Mods::default());
         advance(&mut rt, 0.2);
-        let group = rt
-            .elements()
-            .into_iter()
-            .find_map(|element| element.key.filter(|key| key.starts_with("thread-group-")))
-            .expect("temporal group");
-        click(&mut rt, &group);
-        assert_eq!(element(&rt, &group).expanded, Some(false));
-        click(&mut rt, &group);
-        assert_eq!(element(&rt, &group).expanded, Some(true));
-        rt.update(|_, tx| tx.scroll_into_view("live-session-3"));
+        let group = "thread-group-project-/projects/rune";
+        click(&mut rt, group);
+        assert_eq!(element(&rt, group).expanded, Some(false));
+        assert!(rt.find("live-session-3").is_none());
+        click(&mut rt, "search-sessions");
+        fill(&mut rt, "session-search", "focus");
+        assert!(rt.find("live-session-3").is_some());
+        assert!(rt.find(group).is_none());
+        key(&mut rt, Key::Escape, Mods::default());
+        advance(&mut rt, 0.2);
+        assert_eq!(element(&rt, group).expanded, Some(false));
+        click(&mut rt, "live-session-4");
+        key(&mut rt, Key::Up, Mods::default());
+        advance(&mut rt, 0.2);
+        assert!(element(&rt, group).focused);
+        key(&mut rt, Key::Right, Mods::default());
+        advance(&mut rt, 0.2);
+        assert_eq!(element(&rt, group).expanded, Some(true));
+        assert!(element(&rt, "live-session-3").focused);
+        assert_eq!(crate::live::live(&rt.state).app.selected, Some(4));
+        key(&mut rt, Key::Left, Mods::default());
+        advance(&mut rt, 0.2);
+        assert_eq!(element(&rt, group).expanded, Some(false));
+        assert!(element(&rt, "live-session-4").item_selected);
+        key(&mut rt, Key::Right, Mods::default());
         advance(&mut rt, 0.2);
         click(&mut rt, "live-session-3");
         click(&mut rt, "search-sessions");
@@ -185,11 +229,11 @@ fn thread_rail_keeps_groups_and_on_demand_search_reachable_at_compact_and_wide()
         assert!(element(&rt, "live-session-3").focused);
         key(&mut rt, Key::Left, Mods::default());
         advance(&mut rt, 0.2);
-        assert_eq!(element(&rt, "thread-group-recent").expanded, Some(false));
-        assert!(element(&rt, "thread-group-recent").focused);
+        assert_eq!(element(&rt, group).expanded, Some(false));
+        assert!(element(&rt, group).focused);
         key(&mut rt, Key::Enter, Mods::default());
         advance(&mut rt, 0.2);
-        assert_eq!(element(&rt, "thread-group-recent").expanded, Some(true));
+        assert_eq!(element(&rt, group).expanded, Some(true));
     }
 }
 
@@ -373,29 +417,26 @@ fn two_thousand_entries_and_six_streams_keep_the_native_tree_bounded() {
 }
 
 #[test]
-fn outer_resize_switches_rail_and_compact_navigation_below_the_titlebar() {
+fn sidebar_owns_navigation_and_tabs_align_with_the_main_pane() {
     let mut rt = live_runtime_size((1039.0, 800.0));
-    for (width, rail) in [(1039.0, false), (1040.0, true), (1060.0, true)] {
+    for width in [800.0, 1040.0, 1280.0] {
         rt.set_viewport((width, 800.0), 1.0);
         advance(&mut rt, 0.4);
-        assert_eq!(rt.find("activity-rail").is_some(), rail, "{width}");
-        assert_eq!(rt.find("compact-navigation").is_some(), !rail, "{width}");
-        assert!(rt.find("nav-overview").is_some(), "{width}");
-        if rail {
-            let titlebar = element(&rt, "workspace-titlebar");
-            let rail = element(&rt, "activity-rail");
-            let divider = element(&rt, "activity-rail-divider");
-            assert!(rail.rect[1] >= titlebar.rect[3] - 1.0, "{width}");
-            assert!(divider.rect[1] >= titlebar.rect[3] - 1.0, "{width}");
-        }
+        let navigation = element(&rt, "sidebar-navigation");
+        let titlebar = element(&rt, "workspace-titlebar");
+        assert!(navigation.rect[1] >= titlebar.rect[3] - 1.0, "{width}");
+        let main = element(&rt, "main-pane");
+        let tabs = element(&rt, "workspace-titlebar-tabs");
+        assert!((tabs.rect[0] - main.rect[0]).abs() < 10., "{width}");
+        assert!(navigation.rect[0] + navigation.rect[2] <= main.rect[0]);
     }
     for screen in [crate::panels::Screen::Files, crate::panels::Screen::Changes] {
         rt.update(|s, _| crate::panels::show(s, screen));
         advance(&mut rt, 0.4);
-        assert!(element(&rt, "activity-rail").visible[2] >= 43.0);
+        assert!(element(&rt, "nav-overview").visible[2] >= 120.0);
         let titlebar = element(&rt, "workspace-titlebar");
         assert!(
-            element(&rt, "activity-rail-divider").rect[1] >= titlebar.rect[3] - 1.0,
+            element(&rt, "sidebar-navigation").rect[1] >= titlebar.rect[3] - 1.0,
             "{screen:?}"
         );
     }
@@ -409,7 +450,7 @@ fn outer_resize_switches_rail_and_compact_navigation_below_the_titlebar() {
     );
     click(&mut rt, "sidebar-toggle");
     advance(&mut rt, 0.4);
-    assert!(rt.find("compact-navigation").is_some());
+    assert!(rt.find("sidebar-navigation").is_some());
     assert!(rt.find("nav-home").is_some());
     assert!(rt.find("nav-overview").is_some());
     assert!(rt.find("nav-settings").is_some());

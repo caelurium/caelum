@@ -69,31 +69,17 @@ fn tab_switcher(s: &Workspace, k: &Kit) -> El {
     )
 }
 
-fn tab_name(name: &str, selected: bool, truncated: bool, k: &Kit) -> El {
-    let label = |s: &str| {
-        text(s)
-            .font(if selected { k.ty.ui_medium } else { k.ty.ui })
-            .color(if selected {
-                k.c.text_base
-            } else {
-                k.c.text_muted
-            })
-            .group_color(k.c.text_base)
-    };
-    // Only split a clipped filename, so normal text keeps its kerning.
-    let Some(dot) = name
-        .rfind('.')
-        .filter(|&i| truncated && i > 0 && name.len() - i <= 6)
-    else {
-        return label(name).min_w(0.0).grow(1.0).truncate();
-    };
-    let (stem, suffix) = name.split_at(dot);
-    row()
-        .min_w(0.0)
+fn tab_name(name: &str, selected: bool, k: &Kit) -> El {
+    text(name)
+        .font(if selected { k.ty.ui_medium } else { k.ty.ui })
+        .color(if selected {
+            k.c.text_base
+        } else {
+            k.c.text_muted
+        })
+        .group_color(k.c.text_base)
         .grow(1.0)
-        .center_y()
-        .child(label(stem).min_w(0.0).shrink().truncate())
-        .child(label(suffix))
+        .truncate_middle()
 }
 
 fn refresh_project(l: &mut Live, project: &str) {
@@ -208,50 +194,51 @@ pub(super) fn prepare_boat(s: &mut Workspace) {
 fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
     let live = live(s);
     let project = project.to_owned();
-    let mut browser = col().w_full().gap(4.0).key("file-browser").child(
-        row()
-            .gap(4.0)
-            .center_y()
-            .w_full()
-            .child(
-                ui::search_field(
-                    &live.panels.search,
-                    "Find files or text",
-                    "Search files or text…",
-                    k,
-                )
-                .grow(1.0)
-                .min_w(0.0)
-                .edit_menu("file-search", |s| Some(&mut live_mut(s).panels.search))
-                .on_submit(run_search),
+    let modes = ui::segmented_track()
+        .label("Search mode")
+        .child(
+            ui::segment("Paths", !live.panels.content_search, k)
+                .on_press(|s: &mut Workspace| live_mut(s).panels.content_search = false),
+        )
+        .child(
+            ui::segment("Content", live.panels.content_search, k)
+                .on_press(|s: &mut Workspace| live_mut(s).panels.content_search = true),
+        );
+    let search = row()
+        .gap(4.0)
+        .center_y()
+        .w_full()
+        .child(
+            ui::search_field(
+                &live.panels.search,
+                "Find files or text",
+                "Search files or text…",
+                k,
             )
-            .child(
-                quiet_button(&glyphs::SEARCH, "Find · Enter")
-                    .on_press_tx(run_search)
-                    .build(k)
-                    .key("find-files"),
-            )
-            .child({
-                let project = project.to_owned();
-                quiet_button(&ui::REFRESH, "Refresh files")
-                    .on_press(move |s: &mut Workspace| refresh_project(live_mut(s), &project))
-                    .build(k)
-            }),
-    );
-    browser = browser.child(
-        row().w_full().center_y().child(
-            ui::segmented_track()
-                .label("Search mode")
-                .child(
-                    ui::segment("Paths", !live.panels.content_search, k)
-                        .on_press(|s: &mut Workspace| live_mut(s).panels.content_search = false),
-                )
-                .child(
-                    ui::segment("Content", live.panels.content_search, k)
-                        .on_press(|s: &mut Workspace| live_mut(s).panels.content_search = true),
-                ),
-        ),
-    );
+            .grow(1.0)
+            .min_w(0.0)
+            .edit_menu("file-search", |s| Some(&mut live_mut(s).panels.search))
+            .on_submit(run_search),
+        )
+        .child(
+            quiet_button(&glyphs::SEARCH, "Find · Enter")
+                .on_press_tx(run_search)
+                .build(k)
+                .key("find-files"),
+        )
+        .child({
+            let project = project.to_owned();
+            quiet_button(&ui::REFRESH, "Refresh files")
+                .on_press(move |s: &mut Workspace| refresh_project(live_mut(s), &project))
+                .build(k)
+        });
+    let available = rune::memo::window_layout("file-list").map_or(376.0, |r| r[2]);
+    let mut browser = col().w_full().gap(6.0).key("file-browser");
+    browser = if available >= 396. {
+        browser.child(search.child(modes))
+    } else {
+        browser.child(search).child(modes.self_start())
+    };
     let Some(checkout) = live.app.services.checkouts.get(&project) else {
         return browser.child(ui::skeleton("Loading files", 4, k));
     };
@@ -323,19 +310,19 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
     // The tree keeps its content height but may use a share of the inspector,
     // so a tall pane browses without pinching the preview to a fixed strip.
     let panel_height = rune::memo::window_layout("inspector-panel").map_or(720.0, |rect| rect[3]);
-    let tree_height = (panel_height * 0.28).clamp(112.0, 320.0);
-    browser = browser.child(
-        col()
-            .w_full()
-            .min_h(0.0)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(listing)
-            .max_h(tree_height)
-            .key("file-list")
-            .scroll_bar(k),
-    );
+    let tree = col()
+        .w_full()
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(listing)
+        .key("file-list")
+        .scroll_bar(k);
+    if checkout.selected_file.is_none() && checkout.tabs.is_empty() {
+        return browser.child(tree.grow(1.)).grow(1.).min_h(0.);
+    }
+    browser = browser.child(tree.max_h((panel_height * 0.28).clamp(112.0, 320.0)));
     let mut tabs = row()
         .key("file-tabs")
         .role("tablist")
@@ -345,8 +332,6 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
         .min_w(0.0)
         .grow(1.0)
         .scroll_x();
-    // Measure the fixed sibling, never the scroller's (potentially unbounded) content.
-    let available = rune::memo::window_layout("file-list").map_or(376.0, |r| r[2]);
     let count = checkout.tabs.len().max(1) as f32;
     let mut names = std::collections::HashSet::new();
     let mut crowded = false;
@@ -355,7 +340,7 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
         .iter()
         .map(|path| {
             let name = path.rsplit('/').next().unwrap_or(path);
-            let width = (rune::text::measure(name, &[], k.ty.ui_medium, None).0 + 42.0).max(86.0);
+            let width = (rune::text::measure(name, &[], k.ty.ui_medium, None).0 + 36.0).max(86.0);
             crowded |= !names.insert(name) || width > (available / count).min(240.0);
             width
         })
@@ -413,15 +398,16 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
                 row()
                     .h(32.0)
                     .w(width)
-                    .px(8.0)
-                    .gap(4.0)
+                    .pl(8.0)
+                    .pr(4.0)
+                    .gap(2.0)
                     .center_y()
                     .fill(if selected {
                         k.c.layer_01
                     } else {
                         rune::Color::TRANSPARENT
                     })
-                    .child(tab_name(name, selected, natural > limit, k))
+                    .child(tab_name(name, selected, k))
                     .child(close)
                     .children(selected.then(|| {
                         // The underline mounts once per selection, including opens from
@@ -430,6 +416,9 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
                         rune::el()
                             .h(2.0)
                             .fill(k.c.text_accent)
+                            .matched("file-tab-underline")
+                            .matched_in_place()
+                            .matched_motion(k.motion.disclosure)
                             .pin(Some(0.0), None, Some(0.0), Some(0.0))
                             .on_mount(move |_: &mut Workspace, tx| tx.scroll_into_view(&tab))
                     })),
@@ -469,21 +458,7 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
         );
     }
     let Some(path) = &checkout.selected_file else {
-        if live.app.services.busy(&Task::Directory {
-            project: project.clone(),
-            path: String::new(),
-            offset: 0,
-        }) && !checkout.directories.contains_key("")
-        {
-            return browser.grow(1.0);
-        }
-        return browser
-            .child(ui::empty(
-                "Explore your project",
-                "Choose a file to read, search or attach.",
-                k,
-            ))
-            .grow(1.0);
+        return browser.grow(1.0);
     };
     let Some(file) = checkout.files.get(path) else {
         return browser
@@ -590,21 +565,11 @@ fn directory(s: &Workspace, k: &Kit, project: &str, path: &str, depth: usize) ->
                     .gap(7.0)
                     .radius(6.0)
                     .center_y()
-                    .child(
-                        rune::icon(
-                            if dir {
-                                if expanded {
-                                    &glyphs::CHEVRON_DOWN
-                                } else {
-                                    &glyphs::CARET_RIGHT
-                                }
-                            } else {
-                                &ui::FILE
-                            },
-                            13.0,
-                        )
-                        .color(k.c.icon_muted),
-                    )
+                    .child(if dir {
+                        ui::disclosure(expanded, k)
+                    } else {
+                        rune::icon(&ui::FILE, 13.0).color(k.c.icon_muted)
+                    })
                     .child(
                         text(&entry.name)
                             .font(k.ty.ui)

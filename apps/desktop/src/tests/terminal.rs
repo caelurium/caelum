@@ -492,14 +492,15 @@ fn terminal_pane_docks_beside_the_workspace_at_compact_and_wide_sizes() {
 }
 
 #[test]
-fn background_approval_fits_the_resized_terminal_below_its_controls() {
+fn background_approval_docks_outside_the_resized_terminal_and_composer() {
     let mut rt = design_runtime("vercel-workspace", (800., 620.));
     drag_terminal_divider(&mut rt, 150.);
     let (main, pane) = assert_terminal_dock(&rt);
     assert_inside(&rt, "message-composer", main);
-    assert_inside(&rt, "floating-approval-overlay", pane);
     let approval = element(&rt, "floating-approval-overlay").rect;
-    assert!(approval[1] > rect_bottom(element(&rt, "terminal-new").rect));
+    assert!(approval[1] >= rect_bottom(pane) - 1.);
+    assert!(approval[1] >= rect_bottom(main) - 1.);
+    assert_eq!(approval[2], 800.);
     for key in [
         "floating-approval-command",
         "floating-approval-deny",
@@ -507,6 +508,14 @@ fn background_approval_fits_the_resized_terminal_below_its_controls() {
     ] {
         assert_inside(&rt, key, approval);
     }
+    rt.set_viewport((1280., 1000.), 1.);
+    advance(&mut rt, 0.5);
+    let approval = element(&rt, "floating-approval-overlay").rect;
+    assert!(rect_right(approval) <= element(&rt, "main-pane").rect[0]);
+    assert_eq!(
+        element(&rt, "floating-approval-project").text.as_deref(),
+        Some("website")
+    );
 }
 
 #[test]

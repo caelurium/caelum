@@ -8,6 +8,7 @@ pub(super) use authoring::Owner;
 pub(crate) use authoring::close as close_editor;
 pub(super) use composer::comment_on_line;
 pub(super) use composer::inline_editor;
+pub(crate) use header::navigation as review_navigation;
 pub(super) use threads::thread_actions;
 
 use caelum_core::application::Task;
@@ -379,22 +380,23 @@ fn review_files_view(
         .child(files);
     let compact = rune::memo::window_layout("main-pane").is_some_and(|r| r[2] < 640.0);
     let show_nav = live(s).panels.review_nav.unwrap_or(!compact);
+    let search = || {
+        ui::search_field(
+            &live(s).panels.review_search,
+            "Find changed file",
+            "Find a file…",
+            k,
+        )
+        .edit_menu("review-file-search", |s| {
+            Some(&mut live_mut(s).panels.review_search)
+        })
+    };
     let nav = col()
         .key("review-file-list")
         .min_h(0.0)
         .h_full()
         .gap(8.0)
-        .child(
-            ui::search_field(
-                &live(s).panels.review_search,
-                "Find changed file",
-                "Find a file…",
-                k,
-            )
-            .edit_menu("review-file-search", |s| {
-                Some(&mut live_mut(s).panels.review_search)
-            }),
-        )
+        .children(compact.then(search))
         .child(
             col()
                 .w_full()
@@ -409,7 +411,7 @@ fn review_files_view(
     let nav = if compact {
         nav.w_full().h(126.0)
     } else {
-        nav.w(224.0)
+        nav.w(232.0)
     };
     let mut code = if !review.files_loaded() {
         ui::skeleton("Loading changed files", 6, k).grow(1.0)
@@ -458,22 +460,29 @@ fn review_files_view(
             );
         }
     }
+    let toggle = quiet_button(&rune_kit::shell::SIDEBAR, "Toggle changed files")
+        .expanded(show_nav)
+        .on_press_tx(move |s: &mut Workspace, tx| {
+            if show_nav
+                && (tx.focus_within("review-file-list") || tx.focus_within("review-file-search"))
+            {
+                tx.focus("review-nav-toggle", false);
+            }
+            live_mut(s).panels.review_nav = Some(!show_nav);
+        })
+        .build(k)
+        .key("review-nav-toggle");
+    // Keep the toggle on the same focus path when the search field comes and goes.
+    let files_control = row().center_y().gap(8.).child(toggle);
     let mut toolbar = row()
         .w_full()
         .center_y()
-        .gap(8.0)
-        .child(
-            quiet_button(&rune_kit::shell::SIDEBAR, "Toggle changed files")
-                .expanded(show_nav)
-                .on_press_tx(move |s: &mut Workspace, tx| {
-                    if show_nav && tx.focus_within("review-file-list") {
-                        tx.focus("review-nav-toggle", false);
-                    }
-                    live_mut(s).panels.review_nav = Some(!show_nav);
-                })
-                .build(k)
-                .key("review-nav-toggle"),
-        )
+        .gap(12.0)
+        .child(if show_nav && !compact {
+            files_control.w(232.).child(search().min_w(0.).grow(1.))
+        } else {
+            files_control
+        })
         .children(
             review
                 .files_loaded()
@@ -532,7 +541,7 @@ fn review_files_view(
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .gap(10.0)
+                .gap(12.0)
                 .children(show_nav.then_some(nav))
                 .child(code.grow(1.0).min_w(0.0)),
         );
@@ -614,26 +623,22 @@ fn review_file_row(
         .w_full()
         .center_y()
         .gap(6.0)
-        .child(ui::caption(&file.status, k))
-        .children((file.additions > 0).then(|| {
-            text(format!("+{}", file.additions))
-                .font(k.ty.mono)
-                .color(k.c.success.fg)
-        }))
-        .children((file.deletions > 0).then(|| {
-            text(format!("−{}", file.deletions))
-                .font(k.ty.mono)
-                .color(k.c.danger.fg)
-        }));
+        .children((file.status != "modified").then(|| ui::caption(&file.status, k)))
+        .children(
+            (file.additions > 0)
+                .then(|| ui::metadata(format!("+{}", file.additions), k).color(k.c.success.fg)),
+        )
+        .children(
+            (file.deletions > 0)
+                .then(|| ui::metadata(format!("−{}", file.deletions), k).color(k.c.danger.fg)),
+        );
     if comments > 0 {
+        let unit = if comments == 1 { "thread" } else { "threads" };
         meta = meta.child(
-            text(format!("{comments}"))
-                .font(k.ty.small)
-                .color(k.c.text_accent)
-                .px(5.0)
-                .py(1.0)
-                .radius(4.0)
-                .fill(k.alpha(k.c.text_accent, 0.14)),
+            ui::caption(format!("{comments} {unit}"), k)
+                .min_w(0.)
+                .shrink()
+                .truncate(),
         );
     }
     if file.patch.is_none() {
@@ -649,7 +654,7 @@ fn review_file_row(
             .justify_center()
             .radius(6.0)
             .fill(if selected {
-                k.c.hover
+                k.c.pressed
             } else {
                 rune::Color::TRANSPARENT
             })
@@ -660,5 +665,6 @@ fn review_file_row(
     .label(&file.path)
     .description(detail)
     .focusable(true)
+    .focus_selected(selected)
     .focus_ring(1.5, 0.0, k.c.border_focus)
 }

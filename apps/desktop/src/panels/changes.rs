@@ -48,34 +48,29 @@ pub(super) fn mode_toggle(s: &Workspace, k: &Kit, review: bool) -> El {
         &live(s).panels.change_diff
     })
     .mode();
-    ui::segmented_track()
-        .label("Diff layout")
-        .child(
-            ui::segment("Unified", mode == DiffMode::Unified, k)
-                .label("Unified diff")
-                .on_press(move |s: &mut Workspace| {
-                    let panels = &mut live_mut(s).panels;
-                    let diff = if review {
-                        &mut panels.diff
-                    } else {
-                        &mut panels.change_diff
-                    };
-                    diff.set_mode(DiffMode::Unified);
-                }),
-        )
-        .child(
-            ui::segment("Split", mode == DiffMode::Split, k)
-                .label("Split diff")
-                .on_press(move |s: &mut Workspace| {
-                    let panels = &mut live_mut(s).panels;
-                    let diff = if review {
-                        &mut panels.diff
-                    } else {
-                        &mut panels.change_diff
-                    };
-                    diff.set_mode(DiffMode::Split);
-                }),
-        )
+    layout(mode, k, move |s, selected| {
+        let p = &mut live_mut(s).panels;
+        let diff = if review {
+            &mut p.diff
+        } else {
+            &mut p.change_diff
+        };
+        diff.set_mode(selected);
+    })
+}
+
+pub(super) fn layout(
+    mode: DiffMode,
+    k: &Kit,
+    select: impl Fn(&mut Workspace, DiffMode) + Copy + 'static,
+) -> El {
+    ui::segmented_track().label("Diff layout").children(
+        [("Unified", DiffMode::Unified), ("Split", DiffMode::Split)].map(|(name, target)| {
+            ui::segment(name, mode == target, k)
+                .label(format!("{name} diff"))
+                .on_press(move |s: &mut Workspace| select(s, target))
+        }),
+    )
 }
 
 pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {

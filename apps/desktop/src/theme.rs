@@ -9,6 +9,8 @@ pub use density::{Density, density};
 pub use fonts::{families, font_families};
 
 const BODY_SIZE: f32 = 15.0;
+/// Includes the 32pt gutters on each side of a full-size reading column.
+pub(crate) const READING_WIDTH: f32 = 720.0;
 
 pub fn kit(dark: bool) -> Kit {
     appearance(dark, Preferences::DEFAULT_THEME_FAMILY, "theme")
@@ -22,7 +24,7 @@ pub(crate) fn row_title(k: &Kit) -> TextStyle {
 }
 
 pub(crate) fn page_title() -> TextStyle {
-    TextStyle::new(22.0, 600.0).lh(28.0)
+    TextStyle::new(24.0, 600.0).lh(30.0)
 }
 
 pub(crate) fn section_title() -> TextStyle {
@@ -65,12 +67,12 @@ pub fn appearance(dark: bool, family: &str, accent_name: &str) -> Kit {
 
     let values = match (family, dark) {
         ("vercel", true) => [
-            "#000000", "#000000", "#0a0a0a", "#141414", "#1f1f1f", "#1f1f1f", "#2e2e2e", "#404040",
-            "#ededed", "#a1a1a1", "#787878", "#ededed", "#ededed", "#46c983", "#ff6369",
+            "#000000", "#080808", "#101010", "#141414", "#1c1c1c", "#232323", "#323232", "#494949",
+            "#ededed", "#a8a8a8", "#898989", "#ededed", "#ededed", "#46c983", "#ff6369",
         ],
         ("vercel", false) => [
-            "#ffffff", "#fafafa", "#f5f5f5", "#efefef", "#e6e6e6", "#ebebeb", "#dcdcdc", "#c4c4c4",
-            "#171717", "#666666", "#8c8c8c", "#171717", "#171717", "#007a43", "#c92035",
+            "#ffffff", "#fafafa", "#f7f7f7", "#f2f2f2", "#ededed", "#e7e7e7", "#d9d9d9", "#bdbdbd",
+            "#171717", "#606060", "#747474", "#171717", "#171717", "#007a43", "#c92035",
         ],
         ("linear", true) => [
             "#0f1011", "#08090a", "#141517", "#1b1c1f", "#23252a", "#222326", "#2c2e33", "#3e4047",
@@ -151,8 +153,8 @@ pub fn appearance(dark: bool, family: &str, accent_name: &str) -> Kit {
     k.c.layer_02 = layer_02;
     k.c.layer_03 = hover;
     k.c.layer_04 = border;
-    k.c.hover = k.alpha(text, 0.05);
-    k.c.pressed = k.alpha(text, 0.10);
+    k.c.hover = k.alpha(text, if dark { 0.08 } else { 0.055 });
+    k.c.pressed = k.alpha(text, if dark { 0.12 } else { 0.095 });
     k.c.bg_button_neutral = layer_02;
     k.c.bg_accent = solid;
     k.c.bg_icon_button_contrast = k.c.bg_accent;
@@ -206,14 +208,17 @@ pub fn appearance(dark: bool, family: &str, accent_name: &str) -> Kit {
     k.c.warning.bg = k.alpha(k.c.warning.fg, tint_alpha);
     k.radius.md = 6.0;
     k.radius.lg = 10.0;
-    k.ty.body = TextStyle::new(BODY_SIZE, 400.0).lh(26.0);
-    k.ty.body_medium = TextStyle::new(BODY_SIZE, 550.0).lh(26.0);
-    k.ty.ui = TextStyle::new(12.0, 400.0).lh(20.0);
-    k.ty.ui_medium = TextStyle::new(12.0, 500.0).lh(20.0);
+    k.motion.control = rune::Spring::new(0.10, 0.0);
+    k.motion.overlay = rune::Spring::new(0.12, 0.0);
+    k.motion.disclosure = rune::Spring::new(0.18, 0.0);
+    k.ty.body = TextStyle::new(BODY_SIZE, 400.0).lh(24.0);
+    k.ty.body_medium = TextStyle::new(BODY_SIZE, 550.0).lh(24.0);
+    k.ty.ui = TextStyle::new(13.0, 400.0).lh(20.0);
+    k.ty.ui_medium = TextStyle::new(13.0, 500.0).lh(20.0);
     k.ty.ui_compact = TextStyle::new(12.0, 400.0).lh(16.0);
     k.ty.mono = TextStyle::new(13.0, 400.0).lh(20.0).mono();
-    k.ty.small = TextStyle::new(11.0, 400.0).lh(16.0);
-    k.ty.small_medium = TextStyle::new(11.0, 550.0).lh(16.0);
+    k.ty.small = TextStyle::new(12.0, 400.0).lh(16.0);
+    k.ty.small_medium = TextStyle::new(12.0, 500.0).lh(16.0);
     k.ty.text_xsmall_medium = k.ty.small_medium;
     k.ty.text_small = k.ty.ui;
     k.ty.text_small_medium = k.ty.ui_medium;
@@ -234,9 +239,9 @@ pub fn with_density(mut k: Kit, density: TranscriptDensity) -> Kit {
         ),
         TranscriptDensity::Relaxed => (
             (16.0, 28.0),
-            (12.5, 21.0),
+            (13.5, 21.0),
             (12.5, 17.0),
-            (11.5, 17.0),
+            (12.5, 17.0),
             (13.5, 21.0),
         ),
     };
@@ -296,14 +301,14 @@ pub fn markdown(k: &Kit) -> MarkdownStyle {
             TextStyle::new(12.5, 600.0).lh(17.0),
         ),
         TranscriptDensity::Comfortable => (
-            TextStyle::new(20.0, 620.0).lh(28.0),
-            TextStyle::new(17.0, 600.0).lh(25.0),
-            TextStyle::new(15.0, 600.0).lh(23.0),
+            TextStyle::new(22.0, 620.0).lh(30.0),
+            TextStyle::new(19.0, 600.0).lh(26.0),
+            TextStyle::new(16.0, 600.0).lh(24.0),
             TextStyle::new(13.5, 600.0).lh(20.0),
         ),
         TranscriptDensity::Relaxed => (
-            TextStyle::new(21.0, 620.0).lh(30.0),
-            TextStyle::new(18.0, 600.0).lh(27.0),
+            TextStyle::new(24.0, 620.0).lh(32.0),
+            TextStyle::new(20.0, 600.0).lh(28.0),
             TextStyle::new(16.0, 600.0).lh(25.0),
             TextStyle::new(14.5, 600.0).lh(22.0),
         ),
@@ -315,7 +320,7 @@ pub fn markdown(k: &Kit) -> MarkdownStyle {
     };
     let (para, code_gap, list_gap) = match density {
         TranscriptDensity::Compact => (8.0, (8.0, 16.0), list_gap),
-        TranscriptDensity::Comfortable => (10.0, (10.0, 20.0), list_gap),
+        TranscriptDensity::Comfortable => (12.0, (12.0, 18.0), list_gap),
         TranscriptDensity::Relaxed => (14.0, (14.0, 26.0), list_gap),
     };
     MarkdownStyle::from_kit(k)

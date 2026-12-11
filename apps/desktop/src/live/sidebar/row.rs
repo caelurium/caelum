@@ -14,7 +14,7 @@ pub(super) fn key(session: &FeedSession) -> String {
 
 pub(super) struct Card<'a> {
     pub glyph: Option<El>,
-    pub project: &'a str,
+    pub project: Option<&'a str>,
     pub pull_request: Option<El>,
     pub status: Option<(&'a str, &'a str, Color, Option<String>)>,
     pub detail: &'a str,
@@ -32,11 +32,6 @@ impl Card<'_> {
             .map(str::trim)
             .find(|line| !line.is_empty())
             .unwrap_or_else(|| self.title.trim());
-        let description = if self.detail.is_empty() {
-            format!("{} · {}", self.project, self.age)
-        } else {
-            format!("{} · {} · {}", self.project, self.detail, self.age)
-        };
         let show_branch = !self.detail.is_empty()
             && self.pull_request.is_none()
             && self
@@ -57,23 +52,31 @@ impl Card<'_> {
                 None => status,
             }
         });
+        let separator = || text("·").font(k.ty.small).color(k.c.text_faint);
+        let separate_branch = show_branch && (self.project.is_some() || status.is_some());
         let meta = row()
             .w_full()
             .h(16.0)
             .gap(4.0)
             .center_y()
-            .child(
-                text(self.project)
+            .pl(20.)
+            .children(self.project.map(|project| {
+                text(project)
                     .font(k.ty.small)
                     .color(k.c.text_muted)
                     .max_w(100.0)
-                    .help_when_truncated(self.project)
+                    .help_when_truncated(project)
                     .truncate()
-                    .min_w(0.0),
+                    .min_w(0.0)
+                    .shrink()
+            }))
+            .children(
+                (self.project.is_some() && self.pull_request.is_none() && status.is_some())
+                    .then(separator),
             )
             .children(self.pull_request)
             .children(status)
-            .children(show_branch.then(|| text("·").font(k.ty.small).color(k.c.text_faint)))
+            .children(separate_branch.then(separator))
             .child(
                 if show_branch {
                     ui::metadata(self.detail, k)
@@ -104,8 +107,13 @@ impl Card<'_> {
                         .w_full()
                         .gap(6.0)
                         .center_y()
-                        .children(self.mark)
-                        .children(self.glyph)
+                        .child(
+                            row()
+                                .size(14., 20.)
+                                .center()
+                                .children(self.mark)
+                                .children(self.glyph),
+                        )
                         .child(
                             text(title)
                                 .font(rune::TextStyle {
@@ -131,7 +139,6 @@ impl Card<'_> {
         )
         .role("listitem")
         .label(title)
-        .description(description)
         .focusable(true)
         .focus_selected(selected)
         .focus_group()

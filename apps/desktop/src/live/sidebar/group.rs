@@ -1,8 +1,9 @@
-use super::{live_mut, row as thread_row};
+use super::{Feed, live, live_mut, row as thread_row};
 use crate::Workspace;
-use caelum_core::application::{FeedSession, Workspace as Application};
-use rune::{El, icon, row, text};
-use rune_kit::{Kit, glyphs};
+use caelum_core::application::{FeedSession, SessionScope, Workspace as Application};
+use rune::{El, Key, KeyEvent, Tx, row, text};
+use rune_kit::Kit;
+use std::collections::{HashMap, HashSet};
 
 const DAY_MS: u64 = 86_400_000;
 /// Sessions active within the last hour stay in Recent; older activity falls to
@@ -58,9 +59,61 @@ impl Temporal {
     }
 }
 
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub(super) enum Group {
+    Time(Temporal),
+    Project(String),
+}
+
+impl Group {
+    pub(super) fn key(&self) -> String {
+        match self {
+            Self::Time(time) => format!("thread-group-{}", time.slug()),
+            Self::Project(path) => format!("thread-group-project-{path}"),
+        }
+    }
+}
+
+impl Feed {
+    pub(super) fn by_project(&self, app: &Application, archived: bool) -> bool {
+        !archived
+            && matches!(
+                self,
+                Self::Workspace {
+                    scope: SessionScope::AllProjects,
+                    ..
+                }
+            )
+            && app.projects.first().is_some_and(|first| {
+                app.projects
+                    .iter()
+                    .skip(1)
+                    .any(|p| app.group_path(&p.path) != app.group_path(&first.path))
+            })
+    }
+}
+
+fn project<'a>(app: &'a Application, session: &FeedSession) -> &'a str {
+    match session {
+        FeedSession::Local(i) => app
+            .sessions
+            .get(*i)
+            .filter(|s| !s.unbound)
+            .map(|s| app.group_path(&s.scope.project)),
+        FeedSession::Vm(link) => link
+            .resolve(&app.remote.saved)
+            .map(|(c, _)| app.group_path(&c.source.project)),
+    }
+    .unwrap_or_default()
+}
+
 #[derive(Clone, Hash, PartialEq, Eq)]
 pub(super) enum Item {
-    Header { group: Temporal, count: usize },
+    Header {
+        group: Group,
+        count: usize,
+        resume: Option<FeedSession>,
+    },
     Thread(FeedSession),
 }
 
@@ -78,10 +131,15 @@ pub(super) fn group_of(
     session: &FeedSession,
     archived: bool,
     now: u64,
-) -> Temporal {
+    projects: bool,
+) -> Group {
     let pinned = !archived
         && matches!(session, FeedSession::Local(index) if app.sessions.get(*index).is_some_and(|s| s.pinned));
-    temporal(pinned, session.last_activity(app), now)
+    if projects && !pinned {
+        Group::Project(project(app, session).into())
+    } else {
+        Group::Time(temporal(pinned, session.last_activity(app), now))
+    }
 }
 
 fn temporal(pinned: bool, at: Option<u64>, now: u64) -> Temporal {
@@ -110,34 +168,130 @@ pub(super) fn build(
     rows: Vec<FeedSession>,
     archived: bool,
     now: u64,
-    collapsed: &[bool; 5],
+    projects: bool,
+    collapsed: &HashSet<Group>,
 ) -> Vec<Item> {
-    let mut buckets: [Vec<FeedSession>; 5] = Default::default();
+    // Keep pinned work first. Project order follows the first (most active)
+    // thread of each checkout family, not the order its directory was opened.
+    let mut buckets: Vec<_> = Temporal::ALL
+        .into_iter()
+        .map(|time| (Group::Time(time), Vec::new()))
+        .collect();
+    let mut indices = HashMap::new();
     for session in rows {
-        buckets[group_of(app, &session, archived, now).index()].push(session);
+        let i = match group_of(app, &session, archived, now, projects) {
+            Group::Time(time) => time.index(),
+            Group::Project(path) => *indices.entry(path.clone()).or_insert_with(|| {
+                buckets.push((Group::Project(path), Vec::new()));
+                buckets.len() - 1
+            }),
+        };
+        buckets[i].1.push(session);
     }
+    let selected = app.selected_feed_session();
     let mut items = Vec::new();
-    for (group, sessions) in Temporal::ALL.into_iter().zip(buckets) {
+    for (group, sessions) in buckets {
         if sessions.is_empty() {
             continue;
         }
+        let open = !collapsed.contains(&group);
+        let resume = (!open).then(|| {
+            selected
+                .as_ref()
+                .filter(|id| sessions.contains(id))
+                .unwrap_or(&sessions[0])
+                .clone()
+        });
         items.push(Item::Header {
             group,
             count: sessions.len(),
+            resume,
         });
-        if !collapsed[group.index()] {
+        if open {
             items.extend(sessions.into_iter().map(Item::Thread));
         }
     }
     items
 }
 
-pub(super) fn header(group: Temporal, count: usize, collapsed: bool, k: &Kit) -> El {
-    let chevron = if collapsed {
-        &glyphs::CARET_RIGHT
-    } else {
-        &glyphs::CHEVRON_DOWN
+// Rune's focus_follows would press folded headings while arrowing past them,
+// then pull focus back to the selected session. Only activate session rows.
+pub(super) fn on_key(
+    s: &mut Workspace,
+    ev: &KeyEvent,
+    tx: &mut Tx,
+    rows: &[Item],
+    i: usize,
+) -> bool {
+    let l = live(s);
+    if ev.mods != Default::default() || tx.focused() != Some(&key(&rows[i], false)) {
+        return false;
+    }
+    match (&ev.key, &rows[i]) {
+        (Key::Left, Item::Thread(_)) => {
+            let group = rows[..i].iter().rev().find_map(|item| match item {
+                Item::Header { group, .. } => Some(group),
+                _ => None,
+            });
+            let Some(group) = group else { return false };
+            tx.scroll_into_view(group.key());
+            tx.focus_when_shown(group.key(), true);
+            live_mut(s).feed.set_group(group.clone(), true);
+        }
+        (
+            Key::Right | Key::Enter,
+            Item::Header {
+                group,
+                resume: Some(target),
+                ..
+            },
+        ) => {
+            live_mut(s).feed.set_group(group.clone(), false);
+            tx.scroll_into_view(thread_row::key(target));
+            tx.focus_when_shown(thread_row::key(target), true);
+        }
+        (Key::Up | Key::Down, _) => {
+            let available = |item: &&Item| match item {
+                Item::Header { resume, .. } => resume.is_some(),
+                Item::Thread(FeedSession::Vm(link)) => l.app.can_open_vm_thread(link),
+                Item::Thread(_) => true,
+            };
+            let next = if ev.key == Key::Down {
+                rows[i + 1..].iter().find(available)
+            } else {
+                rows[..i].iter().rev().find(available)
+            };
+            let Some(next) = next else { return true };
+            tx.scroll_into_view(key(next, false));
+            tx.focus_when_shown(key(next, false), true);
+            match next {
+                Item::Thread(FeedSession::Local(index)) => super::select(s, *index),
+                Item::Thread(FeedSession::Vm(link)) => {
+                    crate::remote::open_session_row(s, link);
+                    s.finish_sidebar_navigation();
+                }
+                Item::Header { .. } => {}
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+pub(super) fn header(
+    app: &Application,
+    group: &Group,
+    count: usize,
+    collapsed: bool,
+    k: &Kit,
+) -> El {
+    let name = match group {
+        Group::Time(time) => time.title(),
+        Group::Project(path) if path.is_empty() => "General",
+        Group::Project(path) => crate::checkouts::project_name(app, path),
     };
+    let key = group.key();
+    let group = group.clone();
     let title = row()
         .w_full()
         .h(28.0)
@@ -145,34 +299,40 @@ pub(super) fn header(group: Temporal, count: usize, collapsed: bool, k: &Kit) ->
         .gap(5.0)
         .center_y()
         .radius(6.0)
-        .child(icon(chevron, 11.0).color(k.c.icon_faint).a11y_hidden())
+        .child(crate::ui::disclosure(!collapsed, k))
         .child(
-            text(group.title())
-                .font(k.ty.small_medium)
+            text(name)
+                .font(if matches!(group, Group::Project(_)) {
+                    k.ty.ui_medium
+                } else {
+                    k.ty.small_medium
+                })
+                .truncate()
+                .min_w(0.)
+                .grow(1.)
                 .color(k.c.text_muted),
         )
-        .child(
-            text(count.to_string())
-                .font(k.ty.small)
-                .color(k.c.text_faint),
-        );
+        .children(collapsed.then(|| crate::ui::metadata(count.to_string(), k)));
     k.interactive(title)
         .role("button")
-        .label(format!("{} threads", group.title()))
+        .label(format!("{name} threads"))
         .description(format!("{count} threads"))
-        .help("Click to toggle · Left/Right toggles the selected thread's group")
+        .help(match &group {
+            Group::Project(path) if !path.is_empty() => path.as_str(),
+            _ => "Click to toggle · Left/Right toggles the selected thread's group",
+        })
         .expanded(!collapsed)
         .focusable(collapsed)
-        .focus_ring(1.5, 0.0, k.c.border_focus)
+        .focus_ring(1.5, -1.5, k.c.border_focus)
         .on_press(move |s: &mut Workspace| {
-            live_mut(s).feed.toggle_group(group);
+            live_mut(s).feed.set_group(group.clone(), !collapsed);
         })
-        .key(format!("thread-group-{}", group.slug()))
+        .key(key)
 }
 
 pub(super) fn key(item: &Item, scoped: bool) -> String {
     match item {
-        Item::Header { group, .. } => format!("thread-group-{}", group.slug()),
+        Item::Header { group, .. } => group.key(),
         Item::Thread(id) if scoped => match id {
             FeedSession::Vm(link) => format!("vm-thread-{}", link.thread),
             FeedSession::Local(index) => format!("provider-session-{index}"),
@@ -235,12 +395,16 @@ mod tests {
             .map(FeedSession::Local)
             .to_vec();
 
-        let items = build(&app, rows.clone(), false, now, &[false; 5]);
+        let items = build(&app, rows.clone(), false, now, false, &HashSet::new());
         let groups: Vec<_> = items
             .iter()
             .filter_map(|item| match item {
-                Item::Header { group, count } => Some((*group, *count)),
-                Item::Thread(_) => None,
+                Item::Header {
+                    group: Group::Time(group),
+                    count,
+                    ..
+                } => Some((*group, *count)),
+                _ => None,
             })
             .collect();
         assert_eq!(
@@ -262,11 +426,18 @@ mod tests {
             rows
         );
 
-        let collapsed = build(&app, rows, false, now, &[false, false, true, false, false]);
+        let collapsed = build(
+            &app,
+            rows,
+            false,
+            now,
+            false,
+            &HashSet::from([Group::Time(Temporal::Today)]),
+        );
         assert!(collapsed.iter().any(|item| matches!(
             item,
             Item::Header {
-                group: Temporal::Today,
+                group: Group::Time(Temporal::Today),
                 ..
             }
         )));
@@ -280,12 +451,13 @@ mod tests {
             vec![FeedSession::Local(pinned)],
             true,
             now,
-            &[false; 5],
+            false,
+            &HashSet::new(),
         );
         assert!(!archived.iter().any(|item| matches!(
             item,
             Item::Header {
-                group: Temporal::Pinned,
+                group: Group::Time(Temporal::Pinned),
                 ..
             }
         )));

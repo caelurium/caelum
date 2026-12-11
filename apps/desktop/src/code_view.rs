@@ -303,6 +303,38 @@ pub fn tool_files(path: &str, patch: &str) -> Vec<FileDiff> {
     files
 }
 
+/// Preserve a recorded edit even when a provider supplied only a directive
+/// (e.g. `*** Delete File:`) or a fragment the diff parser cannot interpret.
+/// Show the raw patch as context, with line numbers belonging to the snapshot.
+pub(crate) fn recorded_files(path: &str, patch: &str) -> Vec<FileDiff> {
+    // A scoped old/new fragment gets file headers but no hunk header.
+    // Don't count those headers as the first two changed lines.
+    let fragment = patch
+        .strip_prefix(&format!("--- a/{path}\n+++ b/{path}\n"))
+        .filter(|body| !body.starts_with("@@ "))
+        .unwrap_or(patch);
+    let files = tool_files(path, fragment);
+    if files.iter().any(|file| {
+        !file.hunks.is_empty()
+            || file.binary
+            || file.status != diff::FileStatus::Modified
+            || file.old_mode != file.new_mode
+    }) {
+        return files;
+    }
+    let snapshot = format!("{path}.patch");
+    let count = patch.lines().count();
+    let lines = patch
+        .lines()
+        .map(|line| format!(" {line}\n"))
+        .collect::<String>();
+    diff::parse(&format!(
+        "--- {}\n+++ {}\n@@ -1,{count} +1,{count} @@\n{lines}",
+        quoted("a", &snapshot),
+        quoted("b", &snapshot),
+    ))
+}
+
 fn quoted(prefix: &str, path: &str) -> String {
     serde_json::to_string(&format!("{prefix}/{path}")).expect("string")
 }

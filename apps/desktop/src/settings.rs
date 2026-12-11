@@ -426,7 +426,7 @@ fn content(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .min_w(0.0)
         .min_h(0.0)
         .h_full()
-        .items_start()
+        .items_center()
         .scroll(ScrollSpec {
             stick_bottom: false,
         })

@@ -3,8 +3,8 @@ use caelum_core::application::presentation::Outcome;
 use caelum_core::remote::{
     Checkout, Job, Line, Message, Phase, Speaker, Thread, ToolState, Turn, TurnEnd,
 };
-use rune::{El, ScrollSpec, col, icon, row, text};
-use rune_kit::{Kit, ScrollBar, glyphs};
+use rune::{El, ScrollSpec, col, icon, row};
+use rune_kit::{Kit, ScrollBar};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
@@ -156,20 +156,12 @@ pub(super) fn view(
         return viewport.child(
             col()
                 .w_full()
-                .max_w(840.0)
+                .max_w(crate::theme::READING_WIDTH)
+                .grow(1.)
+                .justify_center()
+                .pb(clearance)
                 .px(padding)
-                .py(36.0)
-                .gap(10.0)
-                .child(icon(&ui::SERVER, 22.0).color(k.c.icon_accent))
-                .child(
-                    text("Your remote workspace")
-                        .font(rune::TextStyle::new(20.0, 550.0))
-                        .color(k.c.text_base),
-                )
-                .child(ui::caption(
-                    format!("Choose a model or keep Boat default, then send your first message to {} on {}.", c.thread.provider.name(), c.title()),
-                    k,
-                )),
+                .child(ui::empty(c.title(), c.thread.provider.name(), k).py(0.)),
         );
     }
     let kit = k.clone();
@@ -194,7 +186,7 @@ pub(super) fn view(
         .child(
             col()
                 .w_full()
-                .max_w(840.0)
+                .max_w(crate::theme::READING_WIDTH)
                 .growth(rune::GrowthSpec::default())
                 .virtual_rows(
                     tail + 1,
@@ -251,7 +243,7 @@ pub(super) fn view(
                                 s,
                                 &kit,
                                 &l.text,
-                                who,
+                                (who != c.thread.provider.name()).then_some(who),
                                 l.partial && following,
                                 reduced,
                                 line_owner(&builders, &rows_owner, l, line_index),
@@ -266,7 +258,7 @@ pub(super) fn view(
                                 s,
                                 &kit,
                                 v,
-                                who,
+                                Some(who),
                                 partial,
                                 reduced,
                                 history_owner(&builders, &rows_owner, i),
@@ -339,14 +331,7 @@ pub(super) fn view(
 }
 
 fn user(s: &Workspace, k: &Kit, message: &str, owner: impl Hash) -> El {
-    row()
-        .w_full()
-        .justify_end()
-        .child(ui::user_message_markdown(
-            message,
-            crate::diagrams::markdown(s, k, owner, message),
-            k,
-        ))
+    ui::user_message_markdown(crate::diagrams::markdown(s, k, owner, message), k)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -354,7 +339,7 @@ fn reply(
     s: &Workspace,
     k: &Kit,
     message: &str,
-    who: &str,
+    who: Option<&str>,
     partial: bool,
     reduced: bool,
     owner: impl Hash,
@@ -362,24 +347,24 @@ fn reply(
 ) -> El {
     let copy = message.to_owned();
     let feedback_key = copy_key.clone();
+    let reveal = s.copy_feedback.is_active(&copy_key, s.clock)
+        || live(s)
+            .focus_key
+            .as_ref()
+            .is_some_and(|key| key.ends_with(&copy_key));
     col()
         .w_full()
+        .hover_group()
         .gap(6.0)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(7.0)
-                .child(icon(&glyphs::SPARKLE, 13.0).color(k.c.icon_muted))
-                .child(ui::caption(if partial { "Responding…" } else { who }, k).grow(1.0))
-                .child(
-                    crate::copy_feedback::button(s, &copy_key, "Copy response")
-                        .on_press_tx(move |s: &mut Workspace, tx| {
-                            crate::copy_feedback::text(s, tx, feedback_key.clone(), copy.clone());
-                        })
-                        .build(k)
-                        .key(copy_key),
-                ),
+        .children(
+            if partial { Some("Responding…") } else { who }.map(|label| {
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(7.0)
+                    .child(icon(&ui::MATRIX, 12.0).color(k.c.icon_muted).a11y_hidden())
+                    .child(ui::caption(label, k))
+            }),
         )
         .child(
             crate::diagrams::markdown(s, k, owner, message)
@@ -387,6 +372,17 @@ fn reply(
                 .streaming(partial)
                 .reveal(if reduced { 0.0 } else { 0.12 })
                 .render(&theme::markdown(k)),
+        )
+        .child(
+            crate::copy_feedback::button(s, &copy_key, "Copy response")
+                .on_press_tx(move |s: &mut Workspace, tx| {
+                    crate::copy_feedback::text(s, tx, feedback_key.clone(), copy.clone());
+                })
+                .build(k)
+                .key(copy_key)
+                .self_start()
+                .group_motion(k.motion.control, k.motion.control)
+                .group_opacity(if reveal { 1.0 } else { 0.0 }, 1.0),
         )
 }
 

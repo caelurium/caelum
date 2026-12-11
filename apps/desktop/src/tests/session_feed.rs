@@ -50,6 +50,9 @@ fn sidebar_pr_opens_the_review_without_selecting_its_session() {
             "https://github.com/example/caelum/pull/95".into()
         ))
     );
+    assert!(!rt.state.sidebar_visible());
+    click(&mut rt, "sidebar-toggle");
+    advance(&mut rt, 0.4);
     click_row(&mut rt, "live-session-0");
     assert_eq!(
         crate::live::live(&rt.state).panels.screen,
@@ -410,13 +413,10 @@ fn thousands_of_sessions_mount_only_a_window_and_keyboard_reaches_later_rows() {
         })
         .count();
     assert!(mounted < 40, "mounted {mounted} session rows");
-    let order = rt
-        .state
-        .live
-        .as_ref()
-        .unwrap()
-        .app
-        .session_feed(None, "", false);
+    let app = &rt.state.live.as_ref().unwrap().app;
+    let mut order = app.session_feed(None, "", false);
+    let first_project = &app.sessions[order[0]].scope.project;
+    order.retain(|&i| app.sessions[i].scope.project == *first_project);
     reveal(&mut rt, &format!("live-session-{}", order[0]));
     click_row(&mut rt, &format!("live-session-{}", order[0]));
     for _ in 0..35 {

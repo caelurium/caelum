@@ -304,8 +304,7 @@ struct Candidate<'a> {
 }
 
 fn candidates(l: &Live) -> Vec<Candidate<'_>> {
-    // The overlay renders every frame. Do not walk a large Overview dashboard
-    // unless there is an approval that might actually need a card.
+    // Avoid walking a large Overview dashboard without a pending approval.
     if l.app.approvals.is_empty() {
         return Vec::new();
     }
@@ -384,21 +383,20 @@ fn respond(
     l.app.respond_to_approval(index, prompt, decision);
 }
 
-pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
+/// Pending work in another thread belongs with the session list. When the
+/// list is tucked away, span the whole window below the panes.
+pub(crate) fn background(s: &Workspace, k: &Kit, docked: bool) -> Option<El> {
     let l = live(s);
     if l.panels.modal().is_some() {
-        return;
+        return None;
     }
     let candidates = candidates(l);
     let total = candidates.len();
-    if candidates.is_empty() {
-        return;
-    }
     let position = candidates
         .iter()
         .position(|candidate| candidate.blocked.is_none())
         .unwrap_or(0);
-    let candidate = &candidates[position];
+    let candidate = candidates.get(position)?;
     let index = candidate.owner;
     let prompt = candidate.prompt;
     let session = &l.app.sessions[index];
@@ -424,34 +422,9 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     let deny = prompt.clone();
     let allow_owner = owner.clone();
     let deny_owner = owner.clone();
-    // Keep the terminal controls and Overview filters reachable.
-    let terminal = l.panels.terminal.is_open() && l.panels.route_id().is_none();
-    let (top, bottom) = if terminal || (!page_obscured(l) && shows_overview(l)) {
-        (None, Some(16.0))
-    } else {
-        (Some(crate::ui::TITLEBAR_HEIGHT + 16.0), None)
-    };
-    let available = if terminal {
-        rune::memo::window_layout("terminal-pane").map_or(360., |r| r[2])
-    } else {
-        l.window_width.get()
-    };
-    let card = col()
-        .key("floating-approval-overlay")
-        .role("alertdialog")
-        .label("Approval needed")
-        .pin(None, top, Some(16.0), bottom)
-        .w((available - 32.0).clamp(268.0, 360.0))
-        .padding(16.0)
-        .gap(10.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_02)
-        .border(1.0, k.c.border_strong)
-        .shadow(
-            8.0,
-            28.0,
-            k.alpha(rune::Color::BLACK, if k.dark { 0.45 } else { 0.14 }),
-        )
+    let identity = col()
+        .gap(3.0)
+        .min_w(0.)
         .child(
             row()
                 .w_full()
@@ -459,25 +432,38 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 .justify_between()
                 .gap(8.0)
                 .child(
-                    rune::text("Approval needed")
+                    rune::text(project)
+                        .key("floating-approval-project")
                         .font(k.ty.ui_medium)
-                        .color(k.c.warning.fg),
+                        .color(k.c.text_base)
+                        .grow(1.0)
+                        .min_w(0.)
+                        .truncate()
+                        .help_when_truncated(project),
                 )
                 .child(
-                    ui::caption(project, k)
-                        .key("floating-approval-project")
-                        .truncate()
-                        .max_w(132.0),
+                    rune::text("Approval needed")
+                        .font(k.ty.small_medium)
+                        .color(k.c.warning.fg),
                 ),
         )
         .child(
             rune::text(format!("{provider} · {thread}"))
                 .key("floating-approval-owner")
-                .font(k.ty.ui)
+                .font(k.ty.small)
                 .color(k.c.text_muted)
+                .help_when_truncated(format!("{provider} · {thread}"))
                 .truncate()
                 .w_full(),
-        )
+        );
+    let details = col()
+        .max_h(if docked { 120. } else { 84. })
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .scroll_bar(k)
+        .key("approval-details")
+        .gap(4.)
         .children(show_summary.then(|| {
             rune::text(summary)
                 .font(crate::theme::row_title(k))
@@ -486,14 +472,13 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         }))
         .children(command.map(|command| {
             let help = command.clone();
-            rune::text(command)
+            ui::metadata(command, k)
                 .key("floating-approval-command")
-                .font(k.ty.mono)
                 .color(k.c.text_base)
-                .max_lines(4)
+                .wrap()
                 .help(help)
                 .w_full()
-                .padding(10.0)
+                .padding(6.0)
                 .radius(k.radius.md)
                 .fill(k.c.bg_base)
         }))
@@ -502,60 +487,78 @@ pub(crate) fn floating_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 .key("floating-approval-blocked")
                 .color(k.c.text_muted)
                 .wrap()
-        }))
+        }));
+    let actions = row()
+        .center_y()
+        .flex_wrap()
+        .justify_between()
+        .gap(4.0)
+        .child(if total > 1 {
+            ui::caption(format!("{} of {total}", position + 1), k).key("floating-approval-count")
+        } else {
+            rune::el()
+        })
         .child(
             row()
-                .w_full()
-                .center_y()
-                .justify_between()
-                .gap(8.0)
-                .child(if total > 1 {
-                    ui::caption(format!("{} of {total}", position + 1), k)
-                        .key("floating-approval-count")
-                } else {
-                    rune::el()
-                })
+                .gap(6.0)
                 .child(
-                    row()
-                        .gap(6.0)
-                        .child(
-                            Button::new("Deny")
-                                .variant(ButtonVariant::GhostMuted)
-                                .disabled(blocked.is_some())
-                                .on_press(move |s: &mut Workspace| {
-                                    respond(
-                                        s,
-                                        &deny_owner,
-                                        index,
-                                        deny.clone(),
-                                        ApprovalDecision::Deny,
-                                    );
-                                })
-                                .build(k)
-                                .h(32.0)
-                                .px(12.0)
-                                .key("floating-approval-deny"),
-                        )
-                        .child(
-                            Button::new("Approve")
-                                .variant(ButtonVariant::Contrast)
-                                .disabled(blocked.is_some())
-                                .on_press(move |s: &mut Workspace| {
-                                    respond(
-                                        s,
-                                        &allow_owner,
-                                        index,
-                                        allow.clone(),
-                                        ApprovalDecision::AllowOnce,
-                                    );
-                                })
-                                .build(k)
-                                .h(32.0)
-                                .px(12.0)
-                                .key("floating-approval-approve"),
-                        ),
+                    Button::new("Deny")
+                        .variant(ButtonVariant::GhostMuted)
+                        .disabled(blocked.is_some())
+                        .on_press(move |s: &mut Workspace| {
+                            respond(s, &deny_owner, index, deny.clone(), ApprovalDecision::Deny);
+                        })
+                        .build(k)
+                        .h(32.0)
+                        .px(8.0)
+                        .key("floating-approval-deny"),
+                )
+                .child(
+                    Button::new("Approve")
+                        .variant(ButtonVariant::Neutral)
+                        .disabled(blocked.is_some())
+                        .on_press(move |s: &mut Workspace| {
+                            respond(
+                                s,
+                                &allow_owner,
+                                index,
+                                allow.clone(),
+                                ApprovalDecision::AllowOnce,
+                            );
+                        })
+                        .build(k)
+                        .h(32.0)
+                        .px(8.0)
+                        .key("floating-approval-approve"),
                 ),
-        )
-        .on_press(|_: &mut Workspace| {});
-    layers.push(card);
+        );
+    let card = col()
+        .key("floating-approval-overlay")
+        .role("alertdialog")
+        .label("Approval needed")
+        .w_full()
+        .child(ui::divider(k));
+    if docked {
+        return Some(
+            card.gap(6.)
+                .px(4.)
+                .pb(6.)
+                .child(identity.w_full().mt(6.))
+                .child(details.w_full())
+                .child(actions.w_full()),
+        );
+    }
+    Some(
+        card.fill(k.c.layer_01).child(
+            row()
+                .w_full()
+                .px(16.)
+                .py(8.)
+                .center_y()
+                .gap(16.)
+                .child(identity.w(232.))
+                .child(details.w(0.).grow(1.).min_w(0.))
+                .child(actions),
+        ),
+    )
 }

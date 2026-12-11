@@ -1,6 +1,6 @@
 use super::{Menu, Owner, Source, brand::Brand, effort, open};
 use crate::{Workspace, live::live};
-use rune::{El, Icon, el, icon, row, text};
+use rune::{El, Icon, el, row, text};
 use rune_kit::Kit;
 
 pub(super) fn glyph(source: &Source) -> &'static Icon {
@@ -20,10 +20,10 @@ pub(super) fn glyph(source: &Source) -> &'static Icon {
     }
 }
 
-pub(crate) fn pill(s: &Workspace, k: &Kit) -> El {
+pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
     let l = live(s);
     let Some(owner) = Owner::composer(l) else {
-        return el();
+        return context.unwrap_or_else(el);
     };
     let source = owner.source();
     let options = owner.options(l);
@@ -61,7 +61,6 @@ pub(crate) fn pill(s: &Workspace, k: &Kit) -> El {
         .px(8.)
         .gap(6.)
         .radius(k.radius.md)
-        .child(icon(glyph(&source), 15.).color(k.c.icon_base).a11y_hidden())
         .child(
             text(name)
                 .font(k.ty.small_medium)
@@ -76,7 +75,8 @@ pub(crate) fn pill(s: &Workspace, k: &Kit) -> El {
         .shrink()
         .center_y()
         .radius(k.radius.md)
-        .fill(k.c.layer_02)
+        .fill(crate::ui::tonal_fill(k))
+        .children(context)
         .child(
             segment(
                 "Model",

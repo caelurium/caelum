@@ -67,7 +67,10 @@ interactions = {
     "composer-focus": ("", [{"t": 0.25, "key": "live-draft-0"}]),
     "check-details": ("merge-ready", [{"t": 0.25, "key": "review-checks-toggle"}]),
     "worktree-base": ("worktree-create", [{"t": 0.25, "key": "worktree-base-trigger"}]),
-    "user-copy": ("messages", [{"t": 0.25, "type": "move", "key": "copy-user-0-opencode-formatted"}]),
+    "user-copy": ("messages", [
+        {"t": 0.15, "type": "scroll", "key": "live-transcript-0", "dy": 180, "dur": 0.15},
+        {"t": 0.6, "type": "move", "key": "copy-user-0-opencode-formatted"},
+    ]),
     "merge-method": ("checks", [{"t": 0.25, "key": "merge-method-trigger"}]),
     "auto-merge-enabling": ("merge-blocked", [{"t": 0.25, "key": "set-auto-merge"}]),
     "auto-merge-disabling": ("merge-auto-enabled", [{"t": 0.25, "key": "set-auto-merge"}]),
@@ -171,7 +174,7 @@ interactions = {
 }
 scenes += ("worktree-create", "shell-output", "shells-many", "messages", "archive", "overview", "overview-empty", "overview-blocked", "overview-long", "overview-stale")
 scenes += ("composer-options", "composer-commands", "composer-long-command", "composer-split", "files-tabs", "tools-collapsed", "merge-ready", "merge-blocked", "merge-pending", "merge-conflicts", "merge-behind", "merge-draft", "merge-merged", "merge-closed")
-scenes += ("terminal", "vercel-workspace")
+scenes += ("terminal", "vercel-solo", "vercel-workspace")
 scenes += ("merge-auto-enabled", "merge-auto-error")
 scenes += ("overview-cached",)
 scenes += ("provider-timeout", "provider-rejection")
@@ -218,6 +221,7 @@ class Expect(NamedTuple):
     roles: tuple[tuple[str, str], ...] = ()
     source: str | None = None
     texts: tuple[str, ...] = ()
+    collapsed: str | None = None
 
 
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
@@ -261,8 +265,8 @@ EXPECTATIONS = {
         texts=("Keep keyboard focus in the editor",),
     ),
     "session-feed-group-collapsed": Expect(
-        (("button", "Recent threads"),),
-        texts=("Recent",),
+        (("button", "rune threads"),),
+        collapsed="thread-group-project-/projects/rune",
     ),
     "session-feed-pr": Expect(
         (("tab", "Overview"), ("tab", "Files changed (12)")),
@@ -361,6 +365,11 @@ def check_expectations(tree, expect):
             for element in elements
         ):
             raise NotReady(f"native preview is not settled: no visible text {text!r}")
+    if expect.collapsed and not any(
+        e.get("key") == expect.collapsed and e.get("expanded") is False and visible(e)
+        for e in elements
+    ):
+        raise NotReady(f"native preview is not settled: {expect.collapsed!r} is not folded")
     if expect.source and (
         not any(
             element.get("role") == "code" and visible(element)
@@ -372,7 +381,7 @@ def check_expectations(tree, expect):
 
 
 def check_window_chrome(tree, collapsed, diagnostics):
-    """Check the rail itself: Rune's traffic-light report only covers text and controls."""
+    """Check the whole navigator: Rune's traffic-light report only covers controls."""
     if sys.platform == "darwin" and "rune: chrome: traffic lights at " not in diagnostics:
         raise ValueError("Missing native traffic-light geometry")
     if " overlaps the traffic lights at " in diagnostics:
@@ -385,11 +394,10 @@ def check_window_chrome(tree, collapsed, diagnostics):
     if len(toggles) != 1 or toggles[0].get("expanded") != (not collapsed):
         raise ValueError("Sidebar toggle did not reach the expected state")
     _, y, _, height = titlebars[0]["rect"]
-    rail = [e for e in elements if e.get("key") in ("activity-rail", "activity-rail-divider")]
-    wide = tree["viewport"][0] >= 1040
-    if len(rail) != (2 if wide else 0):
-        raise ValueError("Activity rail and divider do not match the window width")
-    for e in rail:
+    nav = [e for e in elements if e.get("key") == "sidebar-navigation"]
+    if len(nav) != int(not collapsed):
+        raise ValueError("Workspace navigation does not match the sidebar visibility")
+    for e in nav:
         if e["rect"][1] < y + height - 0.5:
             raise ValueError(f"{e['key']} crosses the titlebar")
     for destination in ("Home", "Overview"):
@@ -403,15 +411,25 @@ def check_turn_summary(tree, events):
     toggle_key = "turn-summary-toggle-0-reply"
     file_key = "turn-summary-file-0-reply-0"
     clicked = {event.get("key") for event in events or ()}
+    elements = {e["key"]: e for e in tree["elements"] if e.get("key") and visible(e)}
+    if file_key in clicked or "turn-summary-review-0-reply" in clicked:
+        diff = elements.get("recorded-diff")
+        if not diff or "workspace-back" not in elements or "changes-diff" in elements:
+            raise ValueError("Recorded edits should open in their own review surface")
+        if file_key in clicked:
+            if "recorded-attach" not in elements or "recorded-expand" not in elements:
+                raise ValueError("A recorded file must offer attachment and full review")
+        elif not all(f"recorded-file-{i}" in elements for i in range(3)):
+            raise ValueError("Turn review must contain all three files")
+        return
     if not clicked.issubset({toggle_key, file_key}):
         return  # Other actions can navigate away from the turn.
-    elements = {e["key"]: e for e in tree["elements"] if e.get("key") and visible(e)}
     summary = elements.get("turn-summary-0-reply")
     if not summary or summary.get("borderColor", "#00000000")[-2:] != "00":
         raise ValueError("Expected a visible, borderless turn edit summary")
     if (elements.get(toggle_key, {}).get("expanded") != (toggle_key in clicked)
             or (file_key in elements) != (toggle_key in clicked)
-            or ("turn-summary-diff-0-reply-0" in elements) != (file_key in clicked)):
+            or "recorded-diff" in elements):
         raise ValueError("Turn summary did not show the expected files or recorded diff")
 
 

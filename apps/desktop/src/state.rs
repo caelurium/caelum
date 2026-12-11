@@ -115,6 +115,7 @@ pub struct Workspace {
     /// Temporarily floats over the conversation when the docked panes don't fit.
     pub(crate) compact_sidebar: PaneState,
     pub inspector: PaneState,
+    parked_docks: Option<(PaneState, crate::panels::Screen, bool)>,
     pub detail_inspector: PaneState,
     pub diff: DiffState,
 }
@@ -145,6 +146,7 @@ impl Workspace {
             sidebar,
             compact_sidebar: sidebar.collapsed(),
             inspector: PaneState::new(460.0).range(280.0, 560.0).collapsed(),
+            parked_docks: None,
             detail_inspector: PaneState::new(460.0).range(280.0, 560.0),
             diff,
         }
@@ -282,6 +284,31 @@ impl Workspace {
 pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     s.clock = now;
     let feedback_expired = s.copy_feedback.expire(now);
+    // Overview and PR review start with the full canvas. Explicit Files or
+    // Terminal actions still work there, independently of the thread's docks.
+    let mut docks_changed = false;
+    if let Some(l) = &mut s.live {
+        if l.dedicated_workspace() {
+            if s.parked_docks.is_none() {
+                s.parked_docks =
+                    Some((s.inspector, l.panels.inspector, l.panels.terminal.is_open()));
+                s.inspector.set_open(false);
+                l.panels.terminal.restore_visibility(false);
+                docks_changed = true;
+            }
+        } else if let Some((pane, tab, terminal)) = s.parked_docks.take() {
+            // Home and remote checkout entry choose their own inspector.
+            if !matches!(
+                l.panels.screen,
+                crate::panels::Screen::Home | crate::panels::Screen::Remote
+            ) {
+                s.inspector = pane;
+                l.panels.inspector = tab;
+            }
+            l.panels.terminal.restore_visibility(terminal);
+            docks_changed = true;
+        }
+    }
     // Closing a pane or widening the window ends the temporary sidebar.
     if s.compact_sidebar.is_peeking() && !s.peeks_sidebar() {
         s.compact_sidebar.end_peek();
@@ -305,7 +332,7 @@ pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
             crate::remote::enter_new(s);
             return true;
         }
-        return feedback_expired || crate::context::sync(live, tx) || changed;
+        return feedback_expired || crate::context::sync(live, tx) || changed || docks_changed;
     }
     let mut changed = feedback_expired;
     for session in &mut s.sessions {

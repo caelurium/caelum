@@ -9,7 +9,7 @@ use caelum_core::{
 };
 use caelum_protocol::{ApprovalDecision, ApprovalPrompt, GitHubPullRequest};
 use rune::{Color, El, Icon, col, el, icon, row, text};
-use rune_kit::{Kit, glyphs};
+use rune_kit::Kit;
 
 use super::{PULL_REQUEST, SETTLED, WAITING, choose, row_key, running_spinner};
 use crate::{
@@ -237,11 +237,6 @@ fn bucket_icon(bucket: SessionBucket, size: f32, tone: Color) -> El {
 
 fn group_header(bucket: SessionBucket, count: usize, collapsed: bool, k: &Kit) -> El {
     let (title, tone) = group_meta(bucket, k);
-    let chevron = if collapsed {
-        &glyphs::CARET_RIGHT
-    } else {
-        &glyphs::CHEVRON_DOWN
-    };
     col()
         .w_full()
         .pt(8.0)
@@ -256,18 +251,14 @@ fn group_header(bucket: SessionBucket, count: usize, collapsed: bool, k: &Kit) -
                     .gap(8.0)
                     .center_y()
                     .radius(6.0)
-                    .child(icon(chevron, 11.0).color(k.c.icon_muted).a11y_hidden())
+                    .child(ui::disclosure(!collapsed, k))
                     .child(bucket_icon(bucket, 13.0, tone))
                     .child(
                         text(title)
                             .font(crate::theme::section_title())
                             .color(k.c.text_base),
                     )
-                    .child(
-                        text(count.to_string())
-                            .font(k.ty.small)
-                            .color(k.c.text_muted),
-                    ),
+                    .child(ui::metadata(count.to_string(), k)),
             )
             .role("button")
             .label(format!("{title} {count}"))
@@ -694,9 +685,15 @@ fn session_row(
             (bucket == SessionBucket::Running).then(|| running_spinner(12., k.c.text_muted, true)),
         )
         .children(pr_badge.map(|(project, pr)| pr_pill(project, pr, k)))
-        .children((!compact).then(|| text(provider).font(k.ty.small).color(k.c.text_muted)))
+        .children((!compact).then(|| {
+            text(provider)
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .w(78.)
+                .truncate()
+        }))
         .children(
-            (!age.is_empty()).then(|| ui::metadata(&age, k).color(k.c.text_faint).min_w(26.0)),
+            (!age.is_empty()).then(|| ui::metadata(&age, k).color(k.c.text_faint).min_w(30.0)),
         );
 
     let mut content = col()

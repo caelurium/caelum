@@ -88,7 +88,6 @@ pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 }),
         );
     }
-    let ranges = row().w_full().flex_wrap().gap(8.0).center_y().child(track);
     let project_name = checkout
         .and_then(|c| {
             c.stats_projects
@@ -126,8 +125,9 @@ pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .iter()
         .find(|p| p.1 == l.commands.stats_project)
         .map(|p| p.0.as_str());
-    let ranges = ranges
-        .child(rune::el().grow(1.0))
+    let projects = row()
+        .center_y()
+        .gap(8.)
         .child(
             crate::select::Select::new("stats-project", &options)
                 .current(current)
@@ -190,12 +190,29 @@ pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 }),
         );
     }
+    let filters = row().w_full().center_y().flex_wrap().gap(12.).child(track);
+    // Move the provider track as a unit rather than stranding its last
+    // option on a second line at compact widths.
+    let filters = if l.window_width.get() >= 960. {
+        filters
+            .child(rune::el().w(1.).h(16.).fill(k.c.border_base))
+            .child(providers)
+            .child(rune::el().grow(1.))
+            .child(projects)
+    } else {
+        col()
+            .w_full()
+            .gap(4.)
+            .child(filters.child(rune::el().grow(1.)).child(projects))
+            .child(providers)
+    };
     let mut body = col()
         .w_full()
-        .max_w(844.0)
+        .max_w(944.0)
         .px(12.0)
-        .gap(16.0)
-        .child(col().w_full().gap(4.0).child(ranges).child(providers));
+        .pt(12.0)
+        .gap(20.0)
+        .child(filters);
     let stats = checkout.and_then(|c| c.stats.as_ref());
     if let Some(stats) = stats {
         for section in [
@@ -235,10 +252,11 @@ fn summary(stats: &OpenCodeStats, k: &Kit) -> El {
     ];
     // Wrap into two balanced pairs rather than leaving the cost on its own.
     for pair in metrics.chunks_exact(2) {
-        let mut group = row().min_w(210.0).grow(1.0).gap(12.0);
+        let mut group = row().w(0.).min_w(210.0).grow(1.0).gap(12.0);
         for (name, value) in pair {
             group = group.child(
                 col()
+                    .w(0.)
                     .grow(1.0)
                     .min_w(0.0)
                     .gap(4.0)
@@ -335,7 +353,8 @@ fn activity(stats: &OpenCodeStats, focus: Option<&str>, k: &Kit) -> El {
         for day in days {
             let key = format!("stats-day-{}", day.date);
             let description = format!("{} · {}", day.date, count(day.steps));
-            if focus == Some(&key) {
+            let focused = focus == Some(&key);
+            if focused {
                 readout.clone_from(&description);
             }
             bars = bars.child(
@@ -357,7 +376,7 @@ fn activity(stats: &OpenCodeStats, focus: Option<&str>, k: &Kit) -> El {
                             .group_opacity(
                                 if day.steps == 0 {
                                     0.12
-                                } else if day.steps == peak {
+                                } else if day.steps == peak || focused {
                                     1.0
                                 } else {
                                     0.54

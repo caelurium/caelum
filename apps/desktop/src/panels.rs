@@ -25,6 +25,7 @@ use overlays::Overlay;
 pub(crate) use overlays::Removal;
 
 mod queue;
+mod recorded;
 mod review;
 mod task_rail;
 mod terminal;
@@ -52,6 +53,7 @@ pub use queue::queue_summary;
 pub(crate) use queue::queued_preview;
 pub use review::open_review;
 use review::review;
+pub(crate) use review::review_navigation;
 pub use task_rail::State as TaskRailState;
 pub use task_rail::poll as poll_task_rail;
 pub use task_rail::task_rail;
@@ -83,6 +85,7 @@ pub enum Screen {
     Conversation,
     Files,
     Changes,
+    Recorded,
     Worktrees,
     Shells,
     Subagents,
@@ -188,8 +191,6 @@ pub struct Panels {
     change_diff: DiffState,
     change_hash: u64,
     change_positions: std::collections::HashMap<Target, crate::code_view::Position>,
-    turn_summary_diffs:
-        std::collections::HashMap<(usize, String, String), crate::code_view::Document>,
     selection: Option<Selection>,
     preview_page: usize,
     pub rename_worktree: Option<crate::worktree::RenameForm>,
@@ -263,7 +264,6 @@ impl Default for Panels {
             change_diff: DiffState::new(diff::parse("")),
             change_hash: 0,
             change_positions: Default::default(),
-            turn_summary_diffs: Default::default(),
             selection: None,
             preview_page: 0,
             rename_worktree: None,

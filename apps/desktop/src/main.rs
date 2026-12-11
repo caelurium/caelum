@@ -43,8 +43,7 @@ mod tests;
 
 use app::spec;
 use rune::{
-    Cx, El, Icon, Key, KeyEvent, ScrollSpec, Spring, TextStyle, Tx, col, icon, row, text,
-    text_input,
+    Cx, El, Icon, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, icon, row, text, text_input,
 };
 use rune_kit::diff::{DiffMode, DiffView};
 use rune_kit::shell::{
@@ -187,7 +186,7 @@ fn transcript(
     }
     let mut content = col()
         .w_full()
-        .max_w(840.0)
+        .max_w(theme::READING_WIDTH)
         .px(padding)
         .pt(28.0)
         .pb(28.0 + composer::clearance())
@@ -479,7 +478,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     if settings::is_open(s) {
         return settings::window(s, &k, cx.titlebar_inset(), &mut layers);
     }
-    // Both the split view and the activity rail use the outer window's breakpoint.
+    // Pane placement uses the outer window, independent of the current dock widths.
     let window_width = cx
         .layout_size("workspace-root")
         .map_or(1280.0, |size| size[0]);
@@ -726,7 +725,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .frame_inset(0.0)
         .sidebar_padding(inset, inset)
         .sidebar_toggle(SidebarToggle::new())
-        .pane_motion(PaneMotion::new().spring(Spring::new(0.22, 0.0)))
+        .pane_motion(PaneMotion::new().spring(k.motion.disclosure))
         .reduced_motion(cx.is_reduced_motion());
     let shell = if layout.peek_sidebar {
         shell.sidebar_peek(shell::SidebarPeek::new().edge(0.0, std::time::Duration::ZERO))
@@ -747,7 +746,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         live::delete_confirmation(s, &k, &mut layers);
     }
     let titlebar = ui::titlebar::view(s, &k, cx, window_width, sidebar_pane, pane_border);
-    let body = layout.columns(s, &k, shell, window_width);
+    let body = layout.columns(s, &k, shell);
     col()
         .key("workspace-root")
         .w_full()
@@ -769,6 +768,12 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .a11y_hidden()
         }))
         .child(body)
+        .children(
+            s.live
+                .as_ref()
+                .filter(|_| !s.sidebar_visible())
+                .and_then(|_| live::background_approval(s, &k, false)),
+        )
         .children(titlebar)
         .children(layers)
 }

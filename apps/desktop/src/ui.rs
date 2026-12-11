@@ -1,6 +1,6 @@
 //! Caelum's shared visual vocabulary, used by live views and deterministic previews.
 mod composer;
-pub(crate) mod rail;
+pub(crate) mod navigation;
 pub(crate) mod slider;
 pub(crate) mod tabs;
 pub(crate) mod titlebar;
@@ -13,6 +13,13 @@ pub(crate) use composer::composer_editor;
 pub(crate) use composer::composer_surface;
 use rune::{El, Icon, TextStyle, col, icon, row, text};
 use rune_kit::{Kit, shell::SidebarRow};
+
+// The stepped C from the wordmark on a four-cell grid.
+pub(crate) const MATRIX: Icon = Icon {
+    name: "caelum-matrix",
+    view: 15.0,
+    body: r#"<path fill="currentColor" d="M4 0h3v3H4zM8 0h3v3H8zM12 0h3v3h-3zM0 4h3v3H0zM0 8h3v3H0zM4 12h3v3H4zM8 12h3v3H8zM12 12h3v3h-3z"/>"#,
+};
 
 pub fn shortcut(label: &str) -> std::borrow::Cow<'_, str> {
     if cfg!(target_os = "macos") || !label.contains('⌘') {
@@ -228,9 +235,9 @@ pub fn popup<S: 'static>(
             placement,
             POPUP_OFFSET,
         )
-        .transition(rune::Transition::offset(0.0, 4.0).combined(rune::Transition::opacity()))
+        .transition(rune::Transition::scale(0.985).combined(rune::Transition::opacity()))
         .transition_motion(
-            rune::Curve::tween(0.13, rune::Easing::EASE_OUT),
+            rune::Curve::tween(0.12, rune::Easing::EASE_OUT),
             rune::Curve::tween(0.09, rune::Easing::EASE_IN),
         ),
     );
@@ -329,6 +336,7 @@ pub fn inline_choice(title: &str, selected: bool, font: TextStyle, k: &Kit) -> E
     )
     .role("tab")
     .label(title)
+    .hover_motion(k.motion.control, k.motion.control)
     .focusable(true)
     .focus_selected(selected)
     .focus_ring(1.5, -1.5, k.c.border_focus)
@@ -440,6 +448,7 @@ pub fn disclosure(open: bool, k: &Kit) -> El {
         } else {
             -std::f32::consts::FRAC_PI_2
         })
+        .rotate_motion(k.motion.disclosure)
         .a11y_hidden()
 }
 
@@ -696,59 +705,36 @@ pub fn selected_row(element: El, selected: bool, k: &Kit) -> El {
 }
 
 pub fn user_message(message: &str, k: &Kit) -> El {
-    user_message_markdown(message, rune_kit::Markdown::new(message), k)
+    user_message_markdown(rune_kit::Markdown::new(message), k)
 }
 
-pub fn user_message_markdown(message: &str, markdown: rune_kit::Markdown, k: &Kit) -> El {
-    user_bubble(message, false, k).child(markdown.selectable(true).render(&user_markdown(k)))
+pub fn user_message_markdown(markdown: rune_kit::Markdown, k: &Kit) -> El {
+    prompt(
+        crate::theme::density(caelum_core::application::TranscriptDensity::Comfortable),
+        k,
+    )
+    .child(markdown.selectable(true).render(&user_markdown(k)))
 }
 
 pub fn user_markdown(k: &Kit) -> rune_kit::MarkdownStyle {
     crate::theme::markdown(k)
-        .body_font(TextStyle::new(14.0, 400.0).lh(23.0))
+        .body_font(TextStyle {
+            weight: 500.0,
+            ..k.ty.body
+        })
         .code_block_padding(10.0, 12.0)
         .list(18.0, 3.0)
 }
 
-pub fn user_bubble(message: &str, attachments: bool, k: &Kit) -> El {
-    user_bubble_in(
-        message,
-        attachments,
-        rune::memo::window_layout("main-pane").map(|r| r[2]),
-        crate::theme::density(caelum_core::application::TranscriptDensity::Comfortable),
-        k,
-    )
-}
-
-pub fn user_bubble_in(
-    message: &str,
-    attachments: bool,
-    container_width: Option<f32>,
-    density: crate::theme::Density,
-    k: &Kit,
-) -> El {
-    let maximum = container_width.map_or(660.0, |w| (w - 96.0).clamp(140.0, 660.0));
-    let width = if message.len() < 180 && !message.contains('\n') {
-        rune::text::measure(message, &[], TextStyle::new(14.0, 400.0).lh(23.0), None).0 + 30.0
-    } else {
-        maximum
-    };
+pub fn prompt(density: crate::theme::Density, k: &Kit) -> El {
     col()
-        .self_end()
-        .w(width
-            .max(if attachments { 320.0 } else { 48.0 })
-            .min(maximum))
-        .max_w(maximum)
+        .w_full()
         .min_w(0.0)
         .gap(density.bubble_gap)
         .px(density.bubble_px)
         .py(density.bubble_py)
-        .radius(k.radius.lg)
-        .fill(if k.c.layer_02 == k.c.bg_base {
-            k.c.layer_01
-        } else {
-            k.c.layer_02.mix(k.c.bg_base, 0.25)
-        })
+        .border_sides([0.0, 0.0, 0.0, 2.0], k.c.border_strong)
+        .fill(k.c.layer_01)
 }
 
 pub fn activity_color(
@@ -770,10 +756,16 @@ pub fn empty(title: &str, detail: &str, k: &Kit) -> El {
         .gap(6.0)
         .items_center()
         .child(
+            icon(&MATRIX, 24.)
+                .color(k.c.icon_faint)
+                .mb(10.)
+                .a11y_hidden(),
+        )
+        .child(
             text(title)
                 .font(crate::theme::section_title())
                 .color(k.c.text_base)
                 .wrap(),
         )
-        .child(caption(detail, k))
+        .children((!detail.is_empty()).then(|| caption(detail, k)))
 }

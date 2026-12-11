@@ -152,7 +152,7 @@ fn remote_message_and_tool_output_copy_controls_acknowledge_in_place() {
             ..Line::new(Speaker::OpenCode, "Remote answer")
         });
     });
-    advance(&mut rt, 0.3);
+    advance(&mut rt, 0.5);
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
     let message = "copy-remote-checkout-example-line-remote-answer";

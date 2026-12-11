@@ -12,7 +12,7 @@ use caelum_core::{
         Lifetime, Machine, Picker, Size, Source, VmProvider, native::SessionIntent, valid_branch,
     },
 };
-use rune::{El, ScrollSpec, col, icon, row, text};
+use rune::{El, ScrollSpec, col, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
 #[derive(Default)]
@@ -230,7 +230,7 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
     }
     let mut settings = col()
         .w_full()
-        .gap(12.0)
+        .gap(if standalone { 18.0 } else { 12.0 })
         .child(repository(source, standalone, existing, k))
         .child(ui::divider(k));
     if existing {
@@ -356,7 +356,6 @@ fn repository(source: &Source, standalone: bool, existing: bool, k: &Kit) -> El 
         .w_full()
         .center_y()
         .gap(10.0)
-        .child(icon(&ui::FOLDER, 14.0).color(k.c.icon_muted))
         .child(
             col()
                 .grow(1.0)
@@ -364,7 +363,11 @@ fn repository(source: &Source, standalone: bool, existing: bool, k: &Kit) -> El 
                 .gap(2.0)
                 .child(
                     text(&source.repository)
-                        .font(crate::theme::row_title(k))
+                        .font(if standalone {
+                            crate::theme::page_title()
+                        } else {
+                            crate::theme::section_title()
+                        })
                         .color(k.c.text_base)
                         .truncate()
                         .help(&source.project),

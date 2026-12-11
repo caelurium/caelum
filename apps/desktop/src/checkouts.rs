@@ -407,7 +407,7 @@ pub(crate) fn section(
                         .center_y()
                         .gap(8.)
                         .child(live(s).feed.project_badge(app, project, k))
-                        .child(text(parent).font(crate::theme::section_title()).color(k.c.text_base).truncate().min_w(0.0).shrink()),
+                        .child(text(parent).font(if scoped { crate::theme::page_title() } else { crate::theme::section_title() }).color(k.c.text_base).truncate().min_w(0.0).shrink()),
                 )
                 .role("button")
                 .label(format!("Open project {parent}"))

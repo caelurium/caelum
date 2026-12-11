@@ -65,7 +65,7 @@ fn default_submit_is_monochrome_and_contrast_moves_tokens_in_both_modes() {
     }
     for (density, body, line) in [
         (TranscriptDensity::Compact, 13.0, 19.0),
-        (TranscriptDensity::Comfortable, 15.0, 26.0),
+        (TranscriptDensity::Comfortable, 15.0, 24.0),
         (TranscriptDensity::Relaxed, 16.0, 28.0),
     ] {
         let kit = crate::theme::with_density(crate::theme::kit(true), density);

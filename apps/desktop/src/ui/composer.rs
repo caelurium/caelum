@@ -3,26 +3,26 @@ use rune_kit::{Kit, ScrollBar};
 
 impl super::Button {
     pub(crate) fn build_composer_action(mut self, k: &Kit) -> El {
-        if rune::memo::window_layout("composer-controls").is_some_and(|r| r[2] < 340.) {
-            self.0 = self.0.label_with(|_, _| rune::el().size(0., 0.));
-            self.build(k).size(32., 32.).gap(0.).px(0.)
-        } else {
-            self.build(k)
-        }
+        self.0 = self.0.label_with(|_, _| rune::el().size(0., 0.));
+        self.build(k).size(32., 32.).gap(0.).px(0.)
     }
 }
 
 pub(crate) fn composer_editor(input: El, minimum: f32, maximum: f32) -> El {
     rune::auto_grow(input, 2, 24)
         .key("composer-editor")
-        .px(4.)
-        .py(4.)
+        .px(6.)
+        .py(5.)
         .min_h(minimum)
         .max_h(maximum)
 }
 
 fn dock(padding: f32) -> El {
-    col().w_full().max_w(840.).px(padding).pb(18.)
+    col()
+        .w_full()
+        .max_w(crate::theme::READING_WIDTH)
+        .px(padding)
+        .pb(18.)
 }
 
 pub(crate) fn composer(input: El, controls: El, context: El, padding: f32, k: &Kit) -> El {
@@ -58,8 +58,14 @@ pub(crate) fn composer_surface(content: El, k: &Kit) -> El {
     content
         .w_full()
         .padding(12.)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
+        .radius(k.radius.lg + 5.)
+        .gradient(k.c.layer_02, k.c.layer_01)
         .border(1., k.c.border_base)
+        .focus_within_ring(1., 0., k.c.border_strong)
+        .focus_within_flat()
+        .matched("draft-surface")
+        .matched_motion(k.motion.disclosure)
+        .matched_crop()
+        .matched_in_place()
         .on_press(|_: &mut crate::Workspace| {})
 }

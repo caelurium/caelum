@@ -11,7 +11,7 @@ use crate::{
 use rune::{Color, El, Shape, SurfaceFit, TextStyle, canvas, col, el, text_input};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
-fn wordmark(k: &Kit, compact: bool) -> El {
+pub(crate) fn wordmark(k: &Kit, scale: f32) -> El {
     // One outline per letter on a nine-unit grid, with reverse contours for the counters.
     const CAELUM: &str = "
         M9 18H47V29H11V54H47V65H9V56H0V27H9Z
@@ -20,12 +20,10 @@ fn wordmark(k: &Kit, compact: bool) -> El {
         M171 0H191V54H200V65H189V56H180V11H171Z
         M210 18H221V54H246V18H257V65H219V56H210Z
         M267 18H296V27H303V18H323V27H332V65H321V29H305V65H294V29H278V65H267Z";
-    let scale = if compact { 0.4 } else { 0.5 };
     let shape = Shape::new()
         .view_box(332.0, 65.0)
         .fill_svg(CAELUM, k.c.text_base);
     canvas(shape)
-        .key("home-wordmark")
         .size(332.0 * scale, 65.0 * scale)
         .label("Caelum")
 }
@@ -65,7 +63,7 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
         .px(if size[2] < 540.0 { 20.0 } else { 24.0 })
         .gap(if compact { 14.0 } else { 18.0 })
         .items_center()
-        .child(wordmark(k, compact))
+        .child(wordmark(k, if compact { 0.4 } else { 0.5 }).key("home-wordmark"))
         .child(composer(s, k, layers))
         .children(crate::starters::home(s, k))
         .children(
@@ -153,13 +151,13 @@ fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .label("Home message")
         .placeholder(
             if l.app.home_provider() == caelum_core::application::Provider::OpenCode {
-                "Describe a task, ask a question, or use $ for skills…"
+                "Ask anything or use $ for skills…"
             } else {
-                "Describe a task or ask a question…"
+                "Ask anything…"
             },
             k.c.text_muted,
         )
-        .help("Enter to start a new session · Shift+Enter for a new line")
+        .description("Enter to start a new session · Shift+Enter for a new line")
         .color(k.c.text_base)
         .selection_color(k.selection())
         .w_full()
@@ -220,7 +218,8 @@ fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .on_press_tx(super::send)
                 .build_composer_action(k)
                 .key("home-send")
-                .label("Start session"),
+                .label("Start session")
+                .help("Start session · Enter\nShift+Enter for a new line"),
             None,
         ));
     chrome::dock(s, k, ui::composer_surface(card, k), None, layers)

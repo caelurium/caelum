@@ -290,7 +290,6 @@ pub fn open(s: &mut Workspace, _tx: &mut Tx) {
         draft.focused = false;
     }
     l.home.editor.focused = false;
-    s.inspector.set_open(false);
 }
 
 pub fn open_from_nav(s: &mut Workspace) {

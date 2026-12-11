@@ -70,6 +70,8 @@ pub fn indicator(
         .help(format!("{} · {}", agent.unwrap_or("Agent"), activity.label))
         .child(if activity.kind == ActivityKind::Thinking {
             icon(&ui::BRAIN, 14.0).color(color)
+        } else if !waiting {
+            ui::busy_icon(&ui::MATRIX, 12.0, k).a11y_hidden()
         } else {
             rune::el()
                 .size(5.0, 5.0)

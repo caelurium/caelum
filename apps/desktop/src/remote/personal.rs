@@ -190,8 +190,8 @@ fn list(s: &Workspace, k: &Kit) -> El {
                 k.interactive(
                     row()
                         .w_full()
-                        .min_h(44.0)
-                        .py(8.0)
+                        .min_h(56.0)
+                        .py(10.0)
                         .px(8.0)
                         .radius(k.radius.md)
                         .hover_group()

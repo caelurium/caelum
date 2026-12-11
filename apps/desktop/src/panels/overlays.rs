@@ -10,6 +10,7 @@ pub(super) enum Overlay {
     Standard(StandardOverlay),
     Allowances(caelum_core::application::Scope, Option<usize>),
     Attachment(Box<crate::composer::Preview>),
+    Recorded(Box<super::recorded::Edits>),
     Diagram(crate::diagrams::Preview),
     Image(crate::media::Preview),
     ExpandedMedia(crate::media::Picture),
@@ -69,6 +70,7 @@ impl Overlay {
             Self::Standard(screen) => screen.screen(),
             Self::Allowances(..) => Screen::Usage,
             Self::Attachment(_) => Screen::Attachment,
+            Self::Recorded(_) => Screen::Recorded,
             Self::Diagram(_) => Screen::Diagram,
             Self::Image(_) => Screen::Image,
             Self::ExpandedMedia(_) => Screen::ExpandedMedia,
@@ -264,6 +266,7 @@ impl Overlay {
             Self::Diagram(_) => "Mermaid diagram",
             Self::Image(preview) => &preview.media.name,
             Self::Attachment(preview) => crate::composer::preview_title(preview),
+            Self::Recorded(edits) => edits.title(),
             Self::Palette(_) if crate::palette::destinations::shown(live(s)) => {
                 if crate::home::is_home(s) {
                     "Choose a destination"
@@ -307,6 +310,7 @@ impl Overlay {
                 &preview.viewport,
             ),
             Self::Attachment(preview) => crate::composer::preview_view(preview, s, k),
+            Self::Recorded(edits) => edits.view(s, k),
             Self::Palette(_) => crate::palette::view(s, k),
         }
     }

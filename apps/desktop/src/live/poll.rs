@@ -234,7 +234,7 @@ impl Live {
             }
             self.last_selected = self.app.selected;
             if let Some(index) = self.app.selected {
-                self.enter_transcript(index, tx);
+                self.enter_transcript("live", index, tx);
             }
             changed = true;
         } else {

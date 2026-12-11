@@ -21,41 +21,53 @@ pub(crate) fn view(
     );
     let can_back = l.panels.history.can_go_back();
     let can_forward = l.panels.history.can_go_forward();
-    let mut leading = row()
-        .center_y()
-        .gap(2.0)
-        .child(
-            quiet_button(
-                &shell::SIDEBAR,
-                if sidebar_open {
-                    "Hide sidebar"
-                } else {
-                    "Show sidebar"
-                },
+    let mut leading = row().center_y().gap(2.0).child(
+        quiet_button(
+            &shell::SIDEBAR,
+            if sidebar_open {
+                "Hide sidebar"
+            } else {
+                "Show sidebar"
+            },
+        )
+        .expanded(sidebar_open)
+        .on_press(Workspace::toggle_sidebar)
+        .build(k)
+        .key("sidebar-toggle"),
+    );
+    if !page && !l.dedicated_workspace() {
+        leading = leading
+            .child(
+                quiet_button(&ui::BACK, "Back")
+                    .disabled(!can_back)
+                    .on_press(panels::history_back)
+                    .build(k)
+                    .key("rail-back")
+                    .opacity(if can_back { 1.0 } else { 0.35 }),
             )
-            .expanded(sidebar_open)
-            .on_press(Workspace::toggle_sidebar)
-            .build(k)
-            .key("sidebar-toggle"),
-        )
-        .child(
-            quiet_button(&ui::BACK, "Back")
-                .disabled(!can_back)
-                .on_press(panels::history_back)
-                .build(k)
-                .key("rail-back")
-                .opacity(if can_back { 1.0 } else { 0.35 }),
-        )
-        .child(
-            quiet_button(&glyphs::CARET_RIGHT, "Forward")
-                .disabled(!can_forward)
-                .on_press(panels::history_forward)
-                .build(k)
-                .key("rail-forward")
-                .opacity(if can_forward { 1.0 } else { 0.35 }),
-        );
-    if !sidebar_open && !ui::rail::visible(window_width) {
-        leading = leading.children(ui::rail::destinations(l, k));
+            .child(
+                quiet_button(&glyphs::CARET_RIGHT, "Forward")
+                    .disabled(!can_forward)
+                    .on_press(panels::history_forward)
+                    .build(k)
+                    .key("rail-forward")
+                    .opacity(if can_forward { 1.0 } else { 0.35 }),
+            );
+    }
+    if !sidebar_open {
+        leading = leading.children(ui::navigation::destinations(l, k, false));
+    } else {
+        let room = sidebar.width() - cx.chrome_insets().leading - 14.0;
+        leading = row()
+            .w(room.max(80.0))
+            .center_y()
+            .pr(12.0)
+            .children(
+                (room >= 174.0 && screen != panels::Screen::Home)
+                    .then(|| crate::home::wordmark(k, 0.21).key("sidebar-wordmark")),
+            )
+            .child(rune::el().grow(1.0))
+            .child(leading);
     }
     let center = if page {
         panels::route_toolbar(s, k)
@@ -68,6 +80,25 @@ pub(crate) fn view(
             cx.layout_size("workspace-titlebar-tabs")
                 .map(|size| size[0]),
         ))
+    } else if screen == panels::Screen::Overview {
+        Some(
+            row()
+                .center_y()
+                .gap(6.0)
+                .child(
+                    quiet_button(&ui::BACK, "Leave Overview")
+                        .on_press_tx(crate::overview::close)
+                        .build(k)
+                        .key("overview-back"),
+                )
+                .child(
+                    rune::text("Overview")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base),
+                ),
+        )
+    } else if screen == panels::Screen::Review {
+        Some(panels::review_navigation(s, k))
     } else {
         None
     };

@@ -6,7 +6,7 @@ use std::{
 
 use caelum_core::application::EntryKind;
 use rune::{El, ScrollSpec, TextEdit, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, glyphs};
+use rune_kit::{ButtonVariant, Kit};
 
 use crate::ui::Button;
 use crate::{Workspace, theme, ui};
@@ -24,7 +24,12 @@ pub fn transcript(s: &Workspace, k: &Kit, reduced: bool, padding: f32, layers: &
         return crate::panels::view(s, k, layers);
     }
     let live = live(s);
-    let mut content = col().w_full().max_w(840.0).px(padding).py(24.0).gap(24.0);
+    let mut content = col()
+        .w_full()
+        .max_w(theme::READING_WIDTH)
+        .px(padding)
+        .py(24.0)
+        .gap(24.0);
     if let Some(error) = live.app.persistence_error() {
         content = content.child(text(error).font(k.ty.ui).color(k.c.text_accent).wrap());
     }
@@ -39,16 +44,15 @@ pub fn transcript(s: &Workspace, k: &Kit, reduced: bool, padding: f32, layers: &
     }
     let Some(index) = live.app.selected else {
         return content
-            .child(ui::empty(
-                "A little room to think",
-                "Open a project to work with Codex or OpenCode.",
-                k,
-            ))
+            .self_center()
+            .justify_center()
+            .child(ui::empty("No project open", "", k).py(0.))
             .child(
                 Button::new("Open project")
-                    .variant(ButtonVariant::Neutral)
+                    .variant(ButtonVariant::Contrast)
                     .on_press_tx(open_project)
                     .build(k)
+                    .self_center()
                     .key("welcome-open"),
             )
             .grow(1.0);
@@ -124,7 +128,7 @@ pub fn transcript_for(
         col()
             .key(format!("{prefix}-rows-{index}"))
             .w_full()
-            .max_w(840.0)
+            .max_w(theme::READING_WIDTH)
             .growth(rune::GrowthSpec::default())
             .virtual_rows(
                 count + 2,

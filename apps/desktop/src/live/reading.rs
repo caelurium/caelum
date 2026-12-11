@@ -170,6 +170,12 @@ impl Live {
         }
     }
 
+    pub(crate) fn park_visible_reading(&mut self) {
+        for mark in self.reading_anchor.take() {
+            self.park_reading(mark);
+        }
+    }
+
     pub(crate) fn clear_visible_entries(&mut self) {
         self.visible_entries.clear();
         self.secondary_visible_entries.clear();
@@ -179,7 +185,7 @@ impl Live {
         self.restore_reading_for("live", index, tx);
     }
 
-    pub(crate) fn restore_reading_for(&self, prefix: &'static str, index: usize, tx: &mut Tx) {
+    fn restore_reading_for(&self, prefix: &'static str, index: usize, tx: &mut Tx) {
         if let Some(mark) = self.reading[index]
             .bookmark
             .as_ref()
@@ -205,9 +211,11 @@ impl Live {
         }
     }
 
-    pub(super) fn enter_transcript(&mut self, index: usize, tx: &mut Tx) {
-        self.restore_reading(index, tx);
-        if let Some(mark) = &mut self.reading[index].bookmark {
+    pub(crate) fn enter_transcript(&mut self, prefix: &'static str, index: usize, tx: &mut Tx) {
+        self.restore_reading_for(prefix, index, tx);
+        if let Some(mark) = &mut self.reading[index].bookmark
+            && mark.prefix == prefix
+        {
             mark.settled = true;
         }
     }

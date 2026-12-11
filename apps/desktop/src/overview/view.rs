@@ -90,7 +90,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let gap = if compact { 12.0 } else { 18.0 };
     let mut page = col()
         .w_full()
-        .max_w(1120.0)
+        .max_w(1040.0)
         .h_full()
         .min_h(0.0)
         .px(if compact { 16.0 } else { 28.0 })

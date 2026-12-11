@@ -3,7 +3,9 @@
 
 mod appearance;
 mod approval_rules;
-pub(crate) use approval_rules::{approval_detail, open as open_rules, view as rules_view};
+pub(crate) use approval_rules::{
+    approval_detail, background as background_approval, open as open_rules, view as rules_view,
+};
 mod attention;
 mod composer;
 mod events;
