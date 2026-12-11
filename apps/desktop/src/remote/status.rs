@@ -69,7 +69,30 @@ fn dot(color: Color) -> El {
 }
 
 pub(super) fn status(r: &State, id: &str, c: &Checkout) -> Status {
+    status_with(r, id, c, None)
+}
+
+pub(super) fn status_with(
+    r: &State,
+    id: &str,
+    c: &Checkout,
+    connection: Option<&caelum_core::remote::native::Status>,
+) -> Status {
     use Tone::*;
+    if c.ssh_machine_id().is_some() {
+        return match connection {
+            Some(caelum_core::remote::native::Status::Connecting) => {
+                Status::new(Busy, "Connecting over SSH…")
+            }
+            Some(caelum_core::remote::native::Status::Connected) => {
+                Status::new(Ready, "SSH connected")
+            }
+            Some(caelum_core::remote::native::Status::Disconnected(_)) => {
+                Status::new(Attention, "SSH disconnected")
+            }
+            None => Status::new(Quiet, "Ready"),
+        };
+    }
     if matches!(r.jobs.get(id), Some(Job::Deleting(_))) {
         return Status::new(Busy, "Deleting VM on Boat…");
     }

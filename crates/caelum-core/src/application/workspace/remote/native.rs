@@ -73,9 +73,19 @@ impl Workspace {
         self.remote.saved.checkouts.get(checkout_id(project)?)
     }
 
+    /// Personal SSH checkouts bypass every Boat lifecycle and managed-chat API.
+    pub fn personal_checkout(&self, id: &str) -> bool {
+        self.remote
+            .saved
+            .checkouts
+            .get(id)
+            .is_some_and(|c| c.is_personal(id))
+    }
+
     pub fn can_open_vm_session(&self, id: &str) -> bool {
         self.remote.saved.checkouts.get(id).is_some_and(|c| {
-            matches!(&c.phase, Phase::Ready { machine, .. } if machine.is_ready())
+            let personal = c.is_personal(id);
+            matches!(&c.phase, Phase::Ready { machine, .. } if personal || machine.is_ready())
                 && c.root.is_some()
                 && !matches!(self.remote.jobs.get(id), Some(Job::Deleting(_)))
         })
@@ -209,6 +219,17 @@ impl Workspace {
         i: usize,
         attempt: super::super::submission::Attempt,
     ) {
+        if self
+            .native_checkout(&self.sessions[i].scope.project)
+            .is_some_and(|c| c.ssh_machine_id().is_some())
+        {
+            self.fail_submission(
+                i,
+                attempt,
+                "Handing off to a personal SSH checkout is not supported.".into(),
+            );
+            return;
+        }
         let s = &self.sessions[i];
         let target = self
             .native_checkout(&s.scope.project)
@@ -360,6 +381,7 @@ impl Workspace {
     }
 
     fn forget_native_project(&mut self, project: String) {
+        self.home.forget_project(&project);
         self.forget_approval_checkout(&project);
         for s in self
             .sessions

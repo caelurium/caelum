@@ -9,6 +9,13 @@ import socketserver
 import struct
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+LOG = os.environ.get("CAELUM_CODEX_FIXTURE_LOG")
+
+
+def record(method):
+    if LOG:
+        with open(LOG, "a", encoding="utf-8") as log:
+            log.write(method + "\n")
 
 
 def read_exact(stream, size):
@@ -91,6 +98,8 @@ class Handler(socketserver.BaseRequestHandler):
                     continue
                 message = json.loads(payload)
                 method = message.get("method")
+                if method:
+                    record(method)
                 request_id = message.get("id")
                 params = message.get("params") or {}
                 if request_id is None:

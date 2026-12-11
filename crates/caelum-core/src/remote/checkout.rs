@@ -116,6 +116,26 @@ pub struct ProviderDefaults {
 }
 
 impl Checkout {
+    /// A personal checkout never belongs to Boat, even if an incomplete saved
+    /// record retains only its checkout ID or its project URI.
+    pub fn is_personal(&self, id: &str) -> bool {
+        self.ssh_machine_id().is_some()
+            || id.starts_with("ssh-")
+            || self.source.project.starts_with("ssh://checkout/")
+    }
+
+    /// The saved endpoint ID when this checkout has an SSH machine.
+    pub fn ssh_machine_id(&self) -> Option<&str> {
+        let machine = self.machine()?;
+        (machine.key.host == super::Host::Ssh).then_some(machine.key.id.as_str())
+    }
+
+    /// The human folder name of a personal checkout's exact physical root.
+    pub fn personal_folder(&self) -> Option<&str> {
+        self.ssh_machine_id()?;
+        self.root.as_deref()?.rsplit('/').next()
+    }
+
     pub fn shows_runner_setup(&self) -> bool {
         self.opencode_runner
             && self.thread.provider == super::VmProvider::OpenCode
@@ -157,7 +177,8 @@ impl Checkout {
         match &self.phase {
             Phase::Create(p) => Some(&p.branch),
             Phase::Prepare { new_branch, .. } => new_branch.as_deref(),
-            Phase::Ready { branch, .. } => Some(branch),
+            // A personal checkout learns its branch from the verified SSH session.
+            Phase::Ready { branch, .. } => (!branch.is_empty()).then_some(branch.as_str()),
         }
     }
     pub fn target(&self) -> Option<Target> {
@@ -194,7 +215,7 @@ pub struct Target {
     pub required_base: Option<PublishedBase>,
 }
 
-pub(super) fn valid_root(path: &str) -> bool {
+pub(crate) fn valid_root(path: &str) -> bool {
     path.len() <= 4096
         && !path.chars().any(char::is_control)
         && path
@@ -214,7 +235,7 @@ impl PublishedBase {
     }
 }
 
-fn valid_tip(tip: &str) -> bool {
+pub(super) fn valid_tip(tip: &str) -> bool {
     matches!(tip.len(), 40 | 64) && tip.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -238,6 +259,13 @@ impl VmLink {
 pub struct Saved {
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub(crate) imported_profiles: std::collections::BTreeSet<String>,
+    /// Stable opaque machine IDs, independent of their editable destination.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ssh_machines: BTreeMap<String, super::SshMachine>,
+    /// Last explicitly selected provider for a personal checkout. This is
+    /// separate from `opencode_runner`, which only records lane eligibility.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ssh_providers: BTreeMap<String, super::VmProvider>,
     pub checkouts: BTreeMap<String, Checkout>,
     pub selected: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

@@ -1,7 +1,10 @@
-# Run Codex or Pi on Boat
+# Run Codex or Pi on Boat, or Codex or OpenCode over SSH
 
 A Boat VM has its own Git checkout and disk. Choose it as the destination for
 a native Codex session or a Boat-managed Pi conversation. Both run on the VM.
+You can also create or open a checkout on a machine you already reach with SSH;
+see [Use your own SSH machine](#use-your-own-ssh-machine).
+
 Configure credentials for the harness and model in [Boat → Agents & Proxying](https://boat.dev/dashboard?tab=agents).
 
 ## Create or attach a checkout
@@ -122,6 +125,74 @@ checkout’s saved lifetime. Closing Caelum or leaving a VM idle lets that timer
 expire.
 
 ![A disconnected Codex VM session with its unsent draft still visible](design/previews/rune-light-native-offline-small.png)
+
+## Use your own SSH machine
+
+Caelum creates Git checkouts under `~/.caelum/checkouts` in the SSH account’s
+home directory. You can also open an existing repository elsewhere on the host.
+Codex or OpenCode runs there; Caelum keeps the editor, drafts and session links
+on this computer. No Boat account, local clone or GitHub origin is required.
+
+### Before you connect
+
+- Use an alias from `~/.ssh/config` or a `[user@]host` address. IPv6 addresses
+  work with or without brackets, for example `dev@[fd7a:115c:a1e0::1]`.
+  Enter the port separately. Caelum uses your existing SSH configuration,
+  `known_hosts`, key and agent.
+- Trust the host key first. Caelum verifies it with strict host checking and
+  never accepts an unknown key or replaces a changed one. Run the `ssh` command
+  shown in the error in Terminal, compare the host key fingerprint with the
+  machine owner, and fix the `known_hosts` entry yourself before retrying.
+- Install Git on the host. Sign in to Codex there, or run a compatible OpenCode
+  service there under the SSH account. Caelum uses that account’s provider
+  credentials. The provider need not be installed on this computer.
+- Use ordinary LAN or SSH reachability. A Tailscale address works when your SSH
+  configuration and key already do; Caelum has no Tailscale account integration.
+
+### Add and open a machine
+
+1. Open **Settings → Remote machines**. SSH machines are stored locally and stay
+   listed while signed out, offline or without a project open.
+2. Click **Add SSH machine…**.
+3. Enter a name, the host or SSH alias and an optional port, then click
+   **Save machine**. This only saves the endpoint; Caelum does not connect.
+4. Choose **Codex** or **OpenCode** and click **Create checkout**. From Settings,
+   this initializes `~/.caelum/checkouts/workspace` on the host. To use an
+   existing repository, click **Browse…** or enter its absolute top-level path
+   (for example, `/srv/project`), then click **Open checkout**.
+5. Select a folder under **Saved checkouts**, browse to it, or enter the same
+   path to reopen its remembered session and draft. Choosing a different
+   harness opens that provider’s session for the same checkout.
+
+To use the machine from **Home**, click **Local**, choose the machine, then
+**Create checkout** or select a saved checkout. With no project selected,
+Caelum uses the host’s `workspace` checkout. Your message and attachments stay
+in the composer; **Send** starts the session.
+
+From a local Git project’s composer or **Open on remote machine…** action,
+**Create checkout** copies that worktree’s committed `HEAD` and its history
+over SSH into a separate checkout. Unpublished commits are included; staged,
+unstaged and untracked files stay local. Each local worktree gets its own
+remote checkout, even when two worktrees share a repository. Opening it again
+keeps remote edits and commits. The copies have independent Git configuration;
+to publish from the host, configure a remote there. A shallow clone needs its
+full history before it can seed a new checkout.
+
+**Projects** and the **New session** launcher also list saved hosts.
+In **Overview**, expand **Activity & usage** to find them under **Machines**.
+From a conversation, choosing a saved checkout reopens its session and leaves
+the previous conversation’s draft in place.
+
+Editing the name or endpoint keeps the saved checkout IDs, so sessions and
+drafts continue to open at the same paths. Changing the endpoint does not move
+anything on either machine.
+
+### Forget a machine
+
+Open the machine and click **Forget…**, then confirm. Caelum removes the saved
+endpoint, its checkout paths, and the drafts and session links for those
+checkouts on this computer. The host’s files, Git history, provider sessions and
+credentials are untouched, and Caelum sends no remote command.
 
 ## Connected, but Create VM returns 403
 

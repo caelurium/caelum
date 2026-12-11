@@ -40,7 +40,7 @@ fn prompt_bounds_history_strips_attachments_and_rejects_oversized_question() {
 
 #[cfg(unix)]
 #[test]
-fn codex_side_turn_runs_read_only_ephemeral_and_streams_answer() {
+fn codex_side_turns_and_titles_use_a_read_only_ephemeral_thread() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_str().unwrap().to_owned();
     let script = r#"
@@ -106,6 +106,17 @@ for line in sys.stdin:
     assert!(events.iter().any(
         |e| matches!(e, Event::SideAnswer(k, 7, text) if k == &key && text.contains("Hello"))
     ));
+
+    let title = run_codex_prompt(
+        &registry,
+        python_script(script),
+        dir.path(),
+        &key.id,
+        "Title this conversation".into(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(title, "Hello world");
 }
 
 #[cfg(unix)]

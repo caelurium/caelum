@@ -260,7 +260,7 @@ pub(super) fn view(
             context = context.child(ui::caption(e, k).wrap().color(k.c.danger.fg));
         }
     }
-    if matches!(l.app.remote.jobs.get(id), Some(Job::Failed(_))) {
+    if matches!(l.app.remote.jobs.get(id), Some(Job::Failed(_))) && c.ssh_machine_id().is_none() {
         let owner = id.to_owned();
         context = context.child(
             ui::Button::new("Refresh checkout")
@@ -331,10 +331,16 @@ pub(super) fn view(
     let input = text_input(&editors.draft, TextStyle::new(14.0, 400.0).lh(23.0))
         .label(format!("Message remote {provider}"))
         .placeholder(
-            if c.thread.can_prompt_provider() {
-                format!("Message {provider} on this VM…")
+            if !c.thread.can_prompt_provider() {
+                if c.ssh_machine_id().is_some() {
+                    "Choose Codex or OpenCode to start this machine conversation.".into()
+                } else {
+                    "Choose Pi or Codex to start this VM conversation.".into()
+                }
+            } else if c.ssh_machine_id().is_some() {
+                format!("Message {provider} on this machine…")
             } else {
-                "Choose Pi or Codex to start this VM conversation.".into()
+                format!("Message {provider} on this VM…")
             },
             k.c.text_muted,
         )
@@ -365,9 +371,9 @@ pub(super) fn view(
             }
         })
         .on_submit(move |s, tx| send(s, tx, &submit_owner));
-    let stopped = c
-        .machine()
-        .is_some_and(|m| matches!(m.state.as_str(), "archived" | "stopped"));
+    let stopped = c.ssh_machine_id().is_none()
+        && c.machine()
+            .is_some_and(|m| matches!(m.state.as_str(), "archived" | "stopped"));
     let mut controls = row().center_y();
     if stopped {
         let owner = id.to_owned();

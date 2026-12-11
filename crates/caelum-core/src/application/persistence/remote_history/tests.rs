@@ -36,6 +36,20 @@ fn preview_turns_become_saved_history_and_boat_receipts_are_untouched() {
 }
 
 #[test]
+fn personal_checkout_threads_are_never_retired_as_boat_previews() {
+    let managed = json!({"draft":"native","lines":[],"native_session":"ses_personal"});
+    let mut snapshot = json!({"remote":{"checkouts":{
+        "ssh-6c9e6d3c-71f6-4d31-9c3c-52e4f4d3aa71":{
+            "source":{"project":"ssh://checkout/ssh-6c9e6d3c-71f6-4d31-9c3c-52e4f4d3aa71"},
+            "thread":managed
+        }
+    }}});
+    let before = snapshot.clone();
+    retire_vm_sessions(&mut snapshot);
+    assert_eq!(snapshot, before);
+}
+
+#[test]
 fn an_inconsistent_saved_run_requires_reconciliation_before_following() {
     let saved = json!({
         "draft": "next prompt",

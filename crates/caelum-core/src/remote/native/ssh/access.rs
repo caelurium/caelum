@@ -1,4 +1,5 @@
-use crate::remote::boat::checkout_quote as quote;
+use super::{diagnostic_text, read_diagnostic};
+use crate::remote::{boat::checkout_quote as quote, Host};
 use crate::{database::WorkspaceDatabase, github::cache::Cache, remote::native::NativeTarget};
 use std::{
     collections::HashMap,
@@ -103,6 +104,11 @@ impl Access {
             live,
             shutdown,
         }
+    }
+    pub(in crate::remote::native) fn personal_destination(&self) -> Option<&str> {
+        self.metadata.as_ref().and_then(|metadata| {
+            (metadata.target.machine.host == Host::Ssh).then_some(self.host.as_str())
+        })
     }
     pub(in crate::remote::native) fn channel(&self, options: &[&str]) -> Command {
         let mut cmd = Command::new("ssh");
@@ -225,7 +231,7 @@ impl Access {
                     }
                 };
                 if !status.code().is_some_and(|c| codes.contains(&c)) {
-                    let detail = diagnostic(&diagnostics);
+                    let detail = diagnostic_text(&diagnostics);
                     return Err(if detail.is_empty() {
                         format!("VM command failed ({status}).")
                     } else {
@@ -454,29 +460,4 @@ fn spawn_forward_listener(
         retired.send_replace(true);
         let _ = forwards.send(ForwardMsg::Release { remote, local }).await;
     });
-}
-
-fn diagnostic(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes)
-        .chars()
-        .filter(|c| !c.is_control() || *c == ' ')
-        .take(512)
-        .collect::<String>()
-        .trim()
-        .to_owned()
-}
-
-async fn read_diagnostic(
-    mut reader: impl tokio::io::AsyncRead + Unpin,
-) -> std::io::Result<Vec<u8>> {
-    let mut saved = Vec::new();
-    let mut buffer = [0; 1024];
-    loop {
-        let read = reader.read(&mut buffer).await?;
-        if read == 0 {
-            return Ok(saved);
-        }
-        let remaining = 8192usize.saturating_sub(saved.len());
-        saved.extend_from_slice(&buffer[..read.min(remaining)]);
-    }
 }

@@ -1,13 +1,18 @@
 use super::NativeTarget;
 mod access;
+mod browse;
+mod create;
 mod exec;
+mod request;
 use crate::remote::{
     boat::{api, Boat},
-    credentials,
+    credentials, SshMachine,
 };
 pub(crate) use access::Access;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use boat_sdk::access::models::{SshKeyRequest, SshKeyResponse};
+pub use browse::{browse_ssh_directory, SshDirectory, SshDirectoryRequest};
+pub use create::{create_ssh_checkout, SshCheckoutRequest};
 use std::{
     fs,
     net::{IpAddr, SocketAddr},
@@ -26,9 +31,8 @@ pub(super) struct Tunnel {
     // Child::wait closes its stdin; keep the master session's lifetime distinct
     // from its exit observer.
     _keepalive: tokio::process::ChildStdin,
-    _stderr: tokio::task::JoinHandle<Vec<u8>>,
     pub access: std::sync::Arc<Access>,
-    _pin: tempfile::TempDir,
+    _control_dir: tempfile::TempDir,
 }
 
 impl Drop for Tunnel {
@@ -216,6 +220,206 @@ pub(super) async fn open(target: &NativeTarget, parent_store: &Path) -> Result<T
     Ok(tunnel)
 }
 
+/// A personal machine trusts the user's own OpenSSH configuration, agent and
+/// known_hosts. Caelum never supplies a private key or weakens host checking.
+pub(super) async fn personal(
+    target: &NativeTarget,
+    machine: &SshMachine,
+    parent_store: &Path,
+) -> Result<Tunnel, String> {
+    // Client::start_ssh validated this immutable target and destination.
+    let root = &target.checkout_root;
+    let owner = target.clone();
+    let parent = parent_store.to_owned();
+    let metadata = tokio::task::spawn_blocking(move || {
+        owner.with_live_profile(&parent, || {
+            let store = owner.store_path(&parent);
+            access::Metadata::open(&owner, &parent, &store)
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let mut tunnel = start_master(Login::Personal(machine), root).await?;
+    verify_personal(&tunnel.access, &machine.destination, root).await?;
+    std::sync::Arc::get_mut(&mut tunnel.access)
+        .expect("new personal SSH attempt")
+        .metadata = Some(std::sync::Arc::new(metadata));
+    Ok(tunnel)
+}
+
+enum Login<'a> {
+    Boat { key: PathBuf, endpoint: Endpoint },
+    Personal(&'a SshMachine),
+}
+
+async fn start_master(login: Login<'_>, root: &str) -> Result<Tunnel, String> {
+    let control_dir = tempfile::Builder::new()
+        .prefix("caelum-")
+        .tempdir_in("/tmp")
+        .map_err(|e| e.to_string())?;
+    let socket = control_dir.path().join("control");
+    let mut command = Command::new("ssh");
+    let destination = match &login {
+        Login::Boat { key, endpoint } => {
+            let known = control_dir.path().join("known_hosts");
+            fs::write(&known, &endpoint.pin).map_err(|e| e.to_string())?;
+            command
+                .args([
+                    "-F",
+                    "/dev/null",
+                    "-o",
+                    "HostKeyAlias=caelum-boat",
+                    "-o",
+                    "GlobalKnownHostsFile=/dev/null",
+                    "-o",
+                    "IdentitiesOnly=yes",
+                    "-o",
+                    "IdentityAgent=none",
+                ])
+                .arg("-o")
+                .arg(format!("UserKnownHostsFile=\"{}\"", known.display()))
+                .arg("-i")
+                .arg(key)
+                .arg("-p")
+                .arg(endpoint.port.to_string())
+                .arg("-l")
+                .arg(&endpoint.user);
+            endpoint.host.clone()
+        }
+        Login::Personal(machine) => {
+            // The smoke fixture supplies an isolated user configuration.
+            #[cfg(test)]
+            if let Some(config) = std::env::var_os("CAELUM_NATIVE_SSH_CONFIG") {
+                command.arg("-F").arg(config);
+            }
+            if let Some(port) = machine.port {
+                command.arg("-p").arg(port.to_string());
+            }
+            machine.openssh_destination()
+        }
+    };
+    let mut child = command
+        .args([
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            "ForwardAgent=no",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "ServerAliveInterval=10",
+            "-o",
+            "ServerAliveCountMax=2",
+            "-M",
+            "-S",
+        ])
+        .arg(&socket)
+        .arg("--")
+        .arg(&destination)
+        .arg("cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("Start OpenSSH: {e}"))?;
+    #[cfg(test)]
+    if let (Login::Personal(_), Some(path), Some(pid)) = (
+        &login,
+        std::env::var_os("CAELUM_NATIVE_SSH_MASTER_PID_FILE"),
+        child.id(),
+    ) {
+        let _ = fs::write(path, pid.to_string());
+    }
+    let stderr = child.stderr.take().expect("piped stderr");
+    let stderr_task =
+        tokio::spawn(async move { read_diagnostic(stderr).await.unwrap_or_default() });
+    if exec::handshake(&mut child).await.is_err() {
+        let _ = child.kill().await;
+        let (_, stderr_bytes) = tokio::join!(child.wait(), stderr_task);
+        let detail = diagnostic_text(&stderr_bytes.unwrap_or_default());
+        let message = match login {
+            Login::Boat { .. } => "Could not establish the verified SSH master.".into(),
+            Login::Personal(machine) => personal_failure(&destination, machine.port, &detail),
+        };
+        return Err(if detail.is_empty() {
+            message
+        } else {
+            format!("{message} {detail}")
+        });
+    }
+    // Dropping the JoinHandle leaves the stderr drain running until the child exits.
+    Ok(Tunnel {
+        _keepalive: child.stdin.take().expect("piped stdin"),
+        child,
+        access: std::sync::Arc::new(Access::new(socket, destination, root.to_owned())),
+        _control_dir: control_dir,
+    })
+}
+
+async fn verify_personal(access: &Access, destination: &str, root: &str) -> Result<(), String> {
+    let reply = access
+        .exec("git", &["-C", root, "rev-parse", "--show-toplevel"])
+        .await
+        .map_err(|e| {
+            format!("Could not inspect the Git checkout at {root} on {destination}: {e}")
+        })?;
+    if reply.code == 127 {
+        return Err(format!(
+            "Git is not available to a non-interactive SSH session on {destination}. Install Git for that account or add it to the non-interactive PATH, then reconnect."
+        ));
+    }
+    if reply.code != 0 {
+        return Err(format!(
+            "{root} is not a Git checkout on {destination}. Open the checkout’s absolute top-level directory and reconnect."
+        ));
+    }
+    let top = reply.text()?.trim_end_matches('\n');
+    if top != root || !top.starts_with('/') {
+        return Err(format!(
+            "{root} is not the verified Git top-level on {destination} (Git reports {top}). Use the absolute top-level directory and reconnect."
+        ));
+    }
+    Ok(())
+}
+
+fn personal_failure(destination: &str, port: Option<u16>, detail: &str) -> String {
+    let lower = detail.to_ascii_lowercase();
+    let command = match port {
+        Some(port) => format!("ssh -p {port} -- {destination}"),
+        None => format!("ssh -- {destination}"),
+    };
+    if lower.contains("remote host identification has changed")
+        || (lower.contains("host key") && lower.contains("changed"))
+    {
+        format!(
+            "The host key for {destination} has changed. Verify the new fingerprint with the machine owner and remove only the stale known_hosts entry yourself; Caelum will not accept a changed key. Run `{command}` to inspect it."
+        )
+    } else if lower.contains("host key verification failed")
+        || (lower.contains("no ") && lower.contains(" host key is known"))
+    {
+        format!(
+            "SSH does not trust {destination} yet. In Terminal, run `{command}` once, compare the host key fingerprint with the machine owner, then reconnect. Caelum will not accept an unknown host key automatically."
+        )
+    } else if lower.contains("permission denied")
+        || lower.contains("authentication failed")
+        || lower.contains("no such identity")
+    {
+        format!(
+            "SSH could not sign in to {destination}. Check the user, key and agent in your OpenSSH config with `{command}`."
+        )
+    } else {
+        format!(
+            "Could not open the verified SSH master to {destination}. Check the host, port and OpenSSH config with `{command}`."
+        )
+    }
+}
+
 pub(super) async fn runner_tunnel(
     boat: &Boat,
     target: &NativeTarget,
@@ -254,78 +458,7 @@ async fn connect(
     repository: &str,
     root: &str,
 ) -> Result<Tunnel, String> {
-    let pin = tempfile::Builder::new()
-        .prefix("caelum-")
-        .tempdir_in("/tmp")
-        .map_err(|e| e.to_string())?;
-    let known = pin.path().join("known_hosts");
-    fs::write(&known, endpoint.pin).map_err(|e| e.to_string())?;
-    let socket = pin.path().join("control");
-    let mut child = Command::new("ssh")
-        .args([
-            "-F",
-            "/dev/null",
-            "-T",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "HostKeyAlias=caelum-boat",
-            "-o",
-            "GlobalKnownHostsFile=/dev/null",
-            "-o",
-            "IdentitiesOnly=yes",
-            "-o",
-            "IdentityAgent=none",
-            "-o",
-            "ForwardAgent=no",
-            "-o",
-            "ExitOnForwardFailure=yes",
-            "-o",
-            "ConnectTimeout=10",
-            "-o",
-            "ServerAliveInterval=10",
-            "-o",
-            "ServerAliveCountMax=2",
-        ])
-        .args(["-M", "-S"])
-        .arg(&socket)
-        .arg("-o")
-        .arg(format!("UserKnownHostsFile=\"{}\"", known.display()))
-        .arg("-i")
-        .arg(key)
-        .arg("-p")
-        .arg(endpoint.port.to_string())
-        .arg("-l")
-        .arg(endpoint.user)
-        .arg("--")
-        .arg(&endpoint.host)
-        .arg("cat")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| format!("Start OpenSSH: {e}"))?;
-    let stderr = child.stderr.take().expect("piped stderr");
-    let stderr_task =
-        tokio::spawn(async move { read_diagnostic(stderr).await.unwrap_or_default() });
-    if exec::handshake(&mut child).await.is_err() {
-        let _ = child.kill().await;
-        let (_, stderr_bytes) = tokio::join!(child.wait(), stderr_task);
-        return Err(with_diagnostic(
-            "Could not establish the verified SSH master.".into(),
-            stderr_bytes.unwrap_or_default(),
-        ));
-    }
-    let tunnel = Tunnel {
-        _keepalive: child.stdin.take().expect("piped stdin"),
-        _stderr: stderr_task,
-        child,
-        access: std::sync::Arc::new(Access::new(socket, endpoint.host, root.to_owned())),
-        _pin: pin,
-    };
+    let tunnel = start_master(Login::Boat { key, endpoint }, root).await?;
     let toplevel = ["-C", root, "rev-parse", "--show-toplevel"];
     let upstream = ["-C", root, "remote", "get-url", "origin"];
     let (top, origin) = tokio::try_join!(
@@ -357,19 +490,14 @@ async fn read_diagnostic(
     }
 }
 
-fn with_diagnostic(message: String, bytes: Vec<u8>) -> String {
-    let detail = String::from_utf8_lossy(&bytes)
+fn diagnostic_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
         .chars()
-        .filter(|c| !c.is_control() || *c == ' ')
+        .filter(|c| !c.is_control())
         .take(512)
         .collect::<String>()
         .trim()
-        .to_owned();
-    if detail.is_empty() {
-        message
-    } else {
-        format!("{message} {detail}")
-    }
+        .to_owned()
 }
 
 #[cfg(test)]

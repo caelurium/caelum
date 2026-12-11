@@ -31,6 +31,9 @@ pub(super) fn sync(l: &mut Live, tx: &mut Tx, now: Instant) {
         .checkouts
         .iter()
         .filter_map(|(id, checkout)| {
+            if checkout.ssh_machine_id().is_some() {
+                return None;
+            }
             let Phase::Ready { machine, .. } = &checkout.phase else {
                 return None;
             };
@@ -101,6 +104,10 @@ pub(super) fn sync(l: &mut Live, tx: &mut Tx, now: Instant) {
         l.app.monitor_remote(None, now);
         return;
     };
+    if checkout.ssh_machine_id().is_some() {
+        l.app.monitor_remote(None, now);
+        return;
+    }
     let visible = (inspected.is_some() || (wide() && checkout.pinned_stats)).then(|| id.clone());
     if let Some(at) = l.app.monitor_remote(visible.as_deref(), now) {
         tx.wake_after(at.saturating_duration_since(now));
@@ -112,7 +119,11 @@ fn process(p: &Process) -> String {
 }
 
 pub(super) fn pinned(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> Option<El> {
-    if !c.pinned_stats || !wide() || super::inspection::owner(live(s)) == Some(id) {
+    if c.ssh_machine_id().is_some()
+        || !c.pinned_stats
+        || !wide()
+        || super::inspection::owner(live(s)) == Some(id)
+    {
         return None;
     }
     let sample = live(s).app.remote.monitor.sample(id)?;
@@ -146,24 +157,7 @@ fn info(label: &str, value: impl Into<String>, k: &Kit) -> El {
         )
 }
 
-pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
-    let r = &live(s).app.remote;
-    let machine = c.machine().unwrap();
-    let state_pill = row()
-        .center_y()
-        .gap(5.0)
-        .px(7.0)
-        .py(2.0)
-        .radius(5.0)
-        .fill(k.c.layer_02)
-        .child(
-            rune::el()
-                .size(6.0, 6.0)
-                .radius(3.0)
-                .fill(super::machine_dot_color(&machine.state, k))
-                .a11y_hidden(),
-        )
-        .child(ui::caption(&machine.state, k));
+fn machine_panel(name: &str, detail: &str, state: Option<El>, k: &Kit) -> El {
     let header = row()
         .w_full()
         .center_y()
@@ -182,20 +176,69 @@ pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                 .grow(1.0)
                 .gap(2.0)
                 .child(
-                    text(&machine.name)
+                    text(name)
                         .font(k.ty.ui_medium)
                         .color(k.c.text_base)
                         .truncate(),
                 )
-                .child(ui::caption(&c.source.repository, k).truncate()),
+                .child(ui::caption(detail, k).truncate()),
         )
-        .child(state_pill);
-    let mut box_ = col()
+        .children(state);
+    col()
         .w_full()
         .gap(10.0)
         .pb(4.0)
         .key("remote-machine-details")
-        .child(header);
+        .child(header)
+}
+
+fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
+    let l = live(s);
+    let app = &l.app;
+    let endpoint = c
+        .ssh_machine_id()
+        .and_then(|machine| app.remote.saved.ssh_machines.get(machine))
+        .map(|machine| machine.display_address())
+        .unwrap_or_default();
+    let lane = super::native::personal_lane(app, id, None);
+    let status = super::status::status_with(&app.remote, id, c, l.native.status(&lane));
+    machine_panel(c.title(), &endpoint, None, k)
+        .child(ui::divider(k))
+        .child(status.view(k))
+        .child(ui::divider(k))
+        .child(
+            row().w_full().justify_end().child(
+                ui::Button::new("Reconnect")
+                    .variant(ButtonVariant::GhostMuted)
+                    .on_press(move |s: &mut Workspace| live_mut(s).native.retry(&lane))
+                    .build(k)
+                    .key("ssh-reconnect"),
+            ),
+        )
+}
+
+pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
+    if c.ssh_machine_id().is_some() {
+        return ssh_details(s, k, id, c);
+    }
+    let r = &live(s).app.remote;
+    let machine = c.machine().unwrap();
+    let state_pill = row()
+        .center_y()
+        .gap(5.0)
+        .px(7.0)
+        .py(2.0)
+        .radius(5.0)
+        .fill(k.c.layer_02)
+        .child(
+            rune::el()
+                .size(6.0, 6.0)
+                .radius(3.0)
+                .fill(super::machine_dot_color(&machine.state, k))
+                .a11y_hidden(),
+        )
+        .child(ui::caption(&machine.state, k));
+    let mut box_ = machine_panel(&machine.name, &c.source.repository, Some(state_pill), k);
     let resume = matches!(machine.state.as_str(), "stopped" | "archived");
     let ttl = if resume {
         "Stopped".into()

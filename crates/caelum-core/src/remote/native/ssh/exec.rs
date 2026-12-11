@@ -6,6 +6,40 @@ use tokio::{
     process::{Child, Command},
 };
 
+/// Run a checkout preparation command. Git can stream a bundle directly to a
+/// file; only piped stdout is collected. Dropping the future kills the child.
+pub(super) async fn capped_output(
+    mut command: Command,
+    limit: usize,
+) -> std::io::Result<std::process::Output> {
+    let mut child = command.stderr(Stdio::piped()).kill_on_drop(true).spawn()?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take().expect("piped stderr");
+    let mut bytes = Vec::new();
+    let read = async {
+        if let Some(stdout) = stdout {
+            stdout
+                .take(limit as u64 + 1)
+                .read_to_end(&mut bytes)
+                .await?;
+            if bytes.len() > limit {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "command output exceeded the limit",
+                ));
+            }
+        }
+        Ok(())
+    };
+    let (status, (), stderr) =
+        tokio::try_join!(child.wait(), read, super::read_diagnostic(stderr))?;
+    Ok(std::process::Output {
+        status,
+        stdout: bytes,
+        stderr,
+    })
+}
+
 pub(in crate::remote::native) struct Output {
     pub code: i32,
     stdout: Vec<u8>,

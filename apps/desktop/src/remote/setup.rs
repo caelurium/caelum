@@ -16,7 +16,7 @@ pub(super) enum Dock {
 
 impl Dock {
     pub(super) fn for_checkout(l: &Live, id: &str, c: &Checkout) -> Self {
-        if c.shows_runner_setup() {
+        if c.is_personal(id) || c.shows_runner_setup() {
             return Self::Setup;
         }
         if l.remote
@@ -46,6 +46,10 @@ pub(super) fn view(s: &Workspace, k: &Kit, id: &str, c: &Checkout, padding: f32)
     } else {
         ui::caption(
             match &c.phase {
+                _ if c.is_personal(id) && c.native_target().is_none() => {
+                    "Choose a Git checkout on the SSH machine."
+                }
+                _ if c.is_personal(id) => "Opening a native session over SSH.",
                 Phase::Create(_) if c.opencode_runner => {
                     "Boat is creating the machine for your OpenCode runner."
                 }
@@ -133,6 +137,29 @@ pub(super) fn view(s: &Workspace, k: &Kit, id: &str, c: &Checkout, padding: f32)
 
 fn actions(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
     let app = &live(s).app;
+    if c.is_personal(id) {
+        let host = c
+            .ssh_machine_id()
+            .filter(|id| app.remote.saved.ssh_machines.contains_key(*id))
+            .map(str::to_owned);
+        return row().w_full().center_y().flex_wrap().gap(6.0).child(
+            ui::Button::new(if host.is_some() {
+                "Choose checkout…"
+            } else {
+                "Remote machine settings…"
+            })
+            .on_press(move |s: &mut Workspace| {
+                if let Some(host) = &host {
+                    super::open_ssh_machine(s, host);
+                } else {
+                    live_mut(s).panels.settings_page = crate::settings::Page::Remote;
+                    crate::settings::open(live_mut(s));
+                }
+            })
+            .build(k)
+            .key("ssh-choose-checkout"),
+        );
+    }
     let retry = id.to_owned();
     let mut actions = row().w_full().center_y().flex_wrap().gap(6.0).child(
         ui::Button::new("Refresh checkout")

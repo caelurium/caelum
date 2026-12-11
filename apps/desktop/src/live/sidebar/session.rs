@@ -26,8 +26,23 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
             .notice()
             .map(|n| n.message.as_str())
     });
+    let personal = app
+        .native_checkout(&session.scope.project)
+        .filter(|checkout| checkout.ssh_machine_id().is_some());
     let (project, branch) = if session.unbound {
         ("General", "No project".to_owned())
+    } else if let Some(checkout) = personal {
+        let endpoint = checkout
+            .ssh_machine_id()
+            .and_then(|machine| app.remote.saved.ssh_machines.get(machine))
+            .map(|machine| format!("SSH · {}", machine.display_address()))
+            .unwrap_or_else(|| "SSH".to_owned());
+        (
+            checkout
+                .machine()
+                .map_or("SSH machine", |machine| machine.name.as_str()),
+            endpoint,
+        )
     } else {
         let project = crate::checkouts::project_name(app, app.group_path(&session.scope.project));
         let branch = app

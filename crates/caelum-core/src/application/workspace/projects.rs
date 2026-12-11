@@ -313,7 +313,14 @@ impl Workspace {
     }
 
     /// An exact open checkout is usable before discovery, or when listed as available.
+    /// Personal SSH checkouts have no local project group, so their saved identity is enough.
     pub fn checkout_available(&self, path: &str) -> bool {
+        if self
+            .native_checkout(path)
+            .is_some_and(|c| c.ssh_machine_id().is_some())
+        {
+            return true;
+        }
         self.projects.iter().any(|p| p.path == path)
             && self
                 .services
@@ -327,6 +334,12 @@ impl Workspace {
     }
 
     pub fn project_is_open(&self, path: &str) -> bool {
+        if self
+            .native_checkout(path)
+            .is_some_and(|c| c.ssh_machine_id().is_some())
+        {
+            return true;
+        }
         let root = self.group_path(path);
         self.projects
             .iter()

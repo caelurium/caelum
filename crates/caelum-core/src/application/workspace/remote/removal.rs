@@ -1,7 +1,7 @@
 use super::{Lane, Pending, Workspace};
 use crate::{
     application::Command,
-    remote::{Job, MachineId, Monitor, Operation, Outcome, Turn},
+    remote::{Host, Job, MachineId, Monitor, Operation, Outcome, Turn},
 };
 
 impl Workspace {
@@ -26,7 +26,7 @@ impl Workspace {
             return false;
         }
         self.remote.delete_errors.remove(id);
-        if let Some(key) = confirmed {
+        if let Some(key) = confirmed.filter(|key| key.host == Host::Boat) {
             let req = self.request(
                 Command::Remote(Operation::Delete(key.clone())),
                 Pending::Remote(Lane::Delete(id.into(), key.clone())),
@@ -36,6 +36,8 @@ impl Workspace {
                 self.remote.monitor = Monitor::Off;
             }
         } else {
+            // Personal SSH machines are local registrations. A confirmed
+            // personal checkout is only forgotten here; its disk is untouched.
             self.forget_remote(id);
         }
         true
@@ -86,10 +88,11 @@ impl Workspace {
         }
     }
 
-    fn forget_remote(&mut self, id: &str) {
+    pub(super) fn forget_remote(&mut self, id: &str) {
         let Some(checkout) = self.remote.saved.checkouts.remove(id) else {
             return;
         };
+        self.remote.saved.ssh_providers.remove(id);
         let selected_inline = self
             .active_project
             .as_deref()

@@ -1,5 +1,5 @@
 use super::{Snapshot, Store};
-use crate::remote::native::{project_key, NativeTarget};
+use crate::remote::native::NativeTarget;
 
 impl Store {
     /// Import the former per-VM window's drafts into regular stable session slots.
@@ -11,6 +11,10 @@ impl Store {
         };
         let mut changed = false;
         for (id, c) in &mut state.remote.checkouts {
+            // Personal checkouts never had a nearby Boat VM window profile.
+            if c.is_personal(id) {
+                continue;
+            }
             let imported = state.remote.imported_profiles.contains(id);
             if imported && c.defaults.is_some() {
                 continue;
@@ -43,7 +47,7 @@ impl Store {
             else {
                 continue;
             };
-            let project = project_key(id);
+            let project = crate::remote::native::project_key(id);
             if c.defaults.is_none() {
                 c.defaults = Some(crate::remote::ProviderDefaults {
                     provider: old.preferences.default_provider,

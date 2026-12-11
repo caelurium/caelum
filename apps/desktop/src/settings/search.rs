@@ -325,7 +325,7 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
     SearchEntry {
         page: Page::Remote,
         title: "Remote machines",
-        terms: "remote machines vm boat checkout connected",
+        terms: "remote machines ssh host folder checkout vm boat connected",
         target: Target::Section,
         available: None,
     },
@@ -530,7 +530,7 @@ fn choose_result(s: &mut Workspace, entry: &SearchEntry, tx: &mut Tx) {
     l.panels.settings_search.clear();
     l.panels.settings_search.focused = false;
     l.panels.settings_search_cursor = 0;
-    if entry.page == Page::Remote && !l.fixture {
+    if entry.page == Page::Remote && !matches!(entry.target, Target::Section) && !l.fixture {
         l.app.list_machines();
         l.schedule();
     }

@@ -6,7 +6,8 @@ impl Workspace {
     /// The desktop supplies visibility; all request and deadline ownership stays in core.
     pub fn monitor_remote(&mut self, visible: Option<&str>, now: Instant) -> Option<Instant> {
         let owner = visible.filter(|id| {
-            !self.remote.jobs.contains_key(*id)
+            !self.personal_checkout(id)
+                && !self.remote.jobs.contains_key(*id)
                 && !matches!(self.remote.lifetimes.get(*id), Some(Job::Busy(_)))
                 && self
                     .remote

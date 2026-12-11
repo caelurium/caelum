@@ -2,7 +2,9 @@ mod handoff;
 mod inspector;
 mod models;
 mod native;
+mod personal;
 mod picker;
+mod ssh;
 mod transcript;
 mod workspace;
 

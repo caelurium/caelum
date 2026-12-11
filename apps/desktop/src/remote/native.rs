@@ -21,6 +21,7 @@ enum Blocked {
     Removed,
     Account,
     Stopped,
+    SshRemoved,
 }
 
 impl Blocked {
@@ -29,6 +30,7 @@ impl Blocked {
             Self::Removed => "VM checkout removed.",
             Self::Account => "Connect the Boat account that owns this session in Settings.",
             Self::Stopped => "VM stopped. Your draft is saved.",
+            Self::SshRemoved => "Saved SSH machine removed.",
         }
     }
 }
@@ -37,6 +39,12 @@ fn unavailable(app: &caelum_core::application::Workspace, id: &str) -> Option<Bl
     let Some(c) = app.remote.saved.checkouts.get(id) else {
         return Some(Blocked::Removed);
     };
+    if c.is_personal(id) {
+        let saved = c
+            .ssh_machine_id()
+            .is_some_and(|machine| app.remote.saved.ssh_machines.contains_key(machine));
+        return (!saved).then_some(Blocked::SshRemoved);
+    }
     if matches!(
         app.remote.connection,
         caelum_core::remote::Connection::SignedOut
@@ -54,6 +62,26 @@ fn unavailable(app: &caelum_core::application::Workspace, id: &str) -> Option<Bl
         return Some(Blocked::Stopped);
     }
     None
+}
+
+/// The last explicitly selected provider for a personal checkout. This must not
+/// use `opencode_runner`: that only records whether the OpenCode lane is eligible.
+pub(crate) fn personal_provider(app: &caelum_core::application::Workspace, id: &str) -> Provider {
+    match app.personal_provider(id) {
+        Some(caelum_core::remote::VmProvider::OpenCode) => Provider::OpenCode,
+        _ => Provider::Codex,
+    }
+}
+
+pub(super) fn personal_lane(
+    app: &caelum_core::application::Workspace,
+    id: &str,
+    provider: Option<Provider>,
+) -> String {
+    match provider.unwrap_or_else(|| personal_provider(app, id)) {
+        Provider::OpenCode => format!("{id}/opencode"),
+        _ => id.to_owned(),
+    }
 }
 
 pub(crate) fn selected(l: &Live) -> Option<&str> {
@@ -93,6 +121,21 @@ pub(crate) fn open(l: &mut Live, id: &str, intent: SessionIntent) -> bool {
     open_for(l, id, intent, None)
 }
 
+/// Open an explicit Codex or OpenCode session on a saved personal checkout.
+pub(crate) fn open_ssh_checkout(
+    l: &mut Live,
+    checkout_id: &str,
+    provider: Provider,
+    intent: SessionIntent,
+) -> bool {
+    if !l.app.personal_checkout(checkout_id)
+        || !matches!(provider, Provider::Codex | Provider::OpenCode)
+    {
+        return false;
+    }
+    open_for(l, checkout_id, intent, Some(provider))
+}
+
 /// Whether the displayed provider can start a native thread on this checkout. A new-thread
 /// action must not let core fall back to another provider underneath the user.
 pub(crate) fn supports(project: &str, provider: Provider) -> bool {
@@ -124,27 +167,50 @@ pub(crate) fn open_for_thread(
     provider: Option<Provider>,
     displayed: Option<usize>,
 ) -> Option<usize> {
-    let (checkout, opened) = if let Some(machine) = id.strip_suffix("/opencode") {
-        (
-            machine,
-            l.app.open_runner_lead_for(machine, intent, displayed),
-        )
+    let checkout = id.split('/').next().unwrap_or(id);
+    let personal = l.app.personal_checkout(checkout);
+    let provider = if id.ends_with("/opencode") {
+        Some(Provider::OpenCode)
+    } else if personal {
+        Some(provider.unwrap_or_else(|| personal_provider(&l.app, checkout)))
     } else {
-        (
-            id,
-            l.app.open_vm_session_for_thread(
-                id,
-                provider.unwrap_or(Provider::Codex),
-                intent,
-                displayed,
-            ),
-        )
+        provider
     };
-    let index = opened?;
+    let lane = if personal {
+        personal_lane(&l.app, checkout, provider)
+    } else {
+        id.to_owned()
+    };
+    let remembered = if personal && intent == SessionIntent::Reopen {
+        let vm = match provider.unwrap_or(Provider::Codex) {
+            Provider::OpenCode => caelum_core::remote::VmProvider::OpenCode,
+            _ => caelum_core::remote::VmProvider::Codex,
+        };
+        if let Some(index) = l.app.personal_session(checkout, vm) {
+            l.app.select(index);
+            Some(index)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let index = if let Some(index) = remembered {
+        index
+    } else if lane.ends_with("/opencode") {
+        l.app.open_runner_lead_for(checkout, intent, displayed)?
+    } else {
+        l.app.open_vm_session_for_thread(
+            checkout,
+            provider.unwrap_or(Provider::Codex),
+            intent,
+            displayed,
+        )?
+    };
     l.panels.clear_routes();
-    if l.fixture && l.native.status(id).is_none() {
+    if l.fixture && l.native.status(&lane).is_none() {
         l.native.fixture(
-            id,
+            &lane,
             l.app.remote.saved.checkouts[checkout]
                 .native_target()
                 .unwrap(),
@@ -157,7 +223,7 @@ pub(crate) fn open_for_thread(
     l.panels.archived = false;
     crate::context::close_live(l);
     l.sync_editors();
-    l.focus();
+    l.focus_session(index);
     l.schedule();
     Some(index)
 }
@@ -192,10 +258,7 @@ fn terminal_project(l: &Live) -> Option<String> {
 
 /// Both the session lane and the Terminal's owner come through the same
 /// authenticated-checkout gate; local or missing projects never start SSH.
-fn ensure_target<'a>(
-    l: &Live,
-    project: &'a str,
-) -> Option<(&'a str, caelum_core::remote::native::NativeTarget)> {
+fn lane_to_connect<'a>(l: &Live, project: &'a str) -> Option<&'a str> {
     let id = checkout_id(project)?;
     let key = lane(project)?;
     if l.native.status(key).is_some()
@@ -204,23 +267,17 @@ fn ensure_target<'a>(
     {
         return None;
     }
-    let target = l
-        .app
-        .remote
-        .saved
-        .checkouts
-        .get(id)
-        .filter(|c| key == id || c.opencode_runner)
-        .and_then(|c| c.native_target())?;
-    Some((key, target))
+    (key == id || l.app.remote.saved.checkouts.get(id)?.opencode_runner).then_some(key)
 }
 
 fn ensure_lane(l: &mut Live, project: &str) {
-    if let Some((key, target)) = ensure_target(l, project)
-        && let Some(wake) = l.waker()
-    {
-        l.native.ensure(key, target, wake);
-    }
+    let Some(id) = lane_to_connect(l, project) else {
+        return;
+    };
+    let Some(wake) = l.waker() else {
+        return;
+    };
+    l.native.ensure(&l.app, id, wake);
 }
 
 /// Workspace-level hook: the Terminal adds a lane only while its pane is
@@ -250,7 +307,8 @@ pub(crate) fn poll(l: &mut Live) -> bool {
                     Status::Disconnected(_) => {
                         let retired = l.app.native_connection_lost(&project);
                         l.apply_events(retired);
-                        if unavailable(&l.app, id).is_none()
+                        if !l.app.personal_checkout(id)
+                            && unavailable(&l.app, id).is_none()
                             && !l.app.remote.jobs.contains_key(id)
                             && l.app.can_open_vm_session(id)
                         {
@@ -268,10 +326,12 @@ pub(crate) fn poll(l: &mut Live) -> bool {
 
 pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
     let l = live(s);
-    if l.panels.screen != Screen::Conversation {
-        return None;
-    }
-    let id = selected(l)?;
+    let project = match l.panels.screen {
+        Screen::Conversation => l.app.active_project.as_deref()?,
+        Screen::Home if !l.base_obscured() => l.app.home.draft.project.as_deref()?,
+        _ => return None,
+    };
+    let id = checkout_id(project)?;
     let checkout = l.app.remote.saved.checkouts.get(id)?;
     let job = l.app.remote.jobs.get(id);
     enum Action {
@@ -280,43 +340,62 @@ pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
         Reconnect,
         NewCodex,
     }
-    let stopped = checkout
-        .machine()
-        .is_some_and(|m| matches!(m.state.as_str(), "stopped" | "archived"));
-    let key = lane(l.app.active_project.as_deref()?)?.to_owned();
+    let personal = checkout.ssh_machine_id().is_some();
+    let stopped = !personal
+        && checkout
+            .machine()
+            .is_some_and(|m| matches!(m.state.as_str(), "stopped" | "archived"));
+    let key = lane(project)?.to_owned();
     let (message, action, warning) = match (unavailable(&l.app, id), job, l.native.status(&key)) {
+        (_, Some(Job::Deleting(_)), _) if personal => ("Removing machine…", None, true),
         (_, Some(Job::Deleting(_)), _) => ("Deleting VM on Boat…", None, true),
         (Some(block), _, _) => (
             block.reason(),
             (stopped && matches!(block, Blocked::Stopped)).then_some(Action::Resume),
             true,
         ),
-        _ if l
-            .app
-            .selected
-            .is_some_and(|i| !l.app.sessions[i].scope.provider_available()) =>
+        _ if l.panels.screen == Screen::Conversation
+            && l.app
+                .selected
+                .is_some_and(|i| !l.app.sessions[i].scope.provider_available()) =>
         {
             (
-                "OpenCode is unavailable for native VM sessions. Your draft is saved.",
+                if personal {
+                    "OpenCode is unavailable for this SSH machine. Your draft is saved."
+                } else {
+                    "OpenCode is unavailable for native VM sessions. Your draft is saved."
+                },
                 l.app.can_open_vm_session(id).then_some(Action::NewCodex),
                 true,
             )
         }
         (_, _, Some(Status::Connected)) => return None,
         (_, _, Some(Status::Disconnected(e))) => (e.as_str(), Some(Action::Reconnect), true),
+        (_, Some(Job::Failed(e)), _) if personal => (e.as_str(), Some(Action::Reconnect), true),
         (_, Some(Job::Failed(e)), _) => (e.as_str(), Some(Action::Refresh), true),
         _ if !l.app.can_open_vm_session(id) => (
-            "Preparing VM checkout…",
-            job.is_none().then_some(Action::Refresh),
+            if personal {
+                "SSH checkout needs a folder."
+            } else {
+                "Preparing VM checkout…"
+            },
+            (!personal && job.is_none()).then_some(Action::Refresh),
+            personal,
+        ),
+        _ => (
+            if personal {
+                "Connecting over SSH…"
+            } else {
+                "Connecting to VM…"
+            },
+            None,
             false,
         ),
-        _ => ("Connecting to VM…", None, false),
     };
     let title = format!("{} · {message}", checkout.title());
     let id = id.to_owned();
     Some(
         row()
-            .w_full()
             .min_h(34.)
             .mx(12.)
             .mt(6.)
@@ -456,7 +535,7 @@ mod tests {
         );
         assert_eq!(terminal_project(l), None);
         assert_eq!(
-            ensure_target(l, "boat://checkout/checkout-example/opencode").map(|(key, _)| key),
+            lane_to_connect(l, "boat://checkout/checkout-example/opencode"),
             Some("checkout-example/opencode")
         );
 
@@ -466,7 +545,7 @@ mod tests {
             Some("boat://checkout/checkout-example")
         );
         assert_eq!(
-            ensure_target(l, "boat://checkout/checkout-example").map(|(key, _)| key),
+            lane_to_connect(l, "boat://checkout/checkout-example"),
             Some("checkout-example")
         );
     }
@@ -484,7 +563,7 @@ mod tests {
         );
         assert_eq!(session_project(l).as_deref(), Some("/projects/caelum"));
         assert_eq!(terminal_project(l), None);
-        assert!(ensure_target(l, "/projects/caelum").is_none());
+        assert!(lane_to_connect(l, "/projects/caelum").is_none());
 
         show_terminal(l);
         assert_eq!(
@@ -492,7 +571,7 @@ mod tests {
             Some("boat://checkout/checkout-example")
         );
         assert_eq!(
-            ensure_target(l, "boat://checkout/checkout-example").map(|(key, _)| key),
+            lane_to_connect(l, "boat://checkout/checkout-example"),
             Some("checkout-example")
         );
     }
@@ -519,7 +598,7 @@ mod tests {
         );
         assert_eq!(session_project(l).as_deref(), Some("/projects/caelum"));
         assert_eq!(terminal_project(l), None);
-        assert!(ensure_target(l, "/projects/caelum").is_none());
+        assert!(lane_to_connect(l, "/projects/caelum").is_none());
 
         show_terminal(l);
         assert_eq!(
@@ -527,7 +606,7 @@ mod tests {
             Some("boat://checkout/checkout-example")
         );
         assert_eq!(
-            ensure_target(l, "boat://checkout/checkout-example").map(|(key, _)| key),
+            lane_to_connect(l, "boat://checkout/checkout-example"),
             Some("checkout-example")
         );
     }
@@ -597,16 +676,16 @@ mod tests {
         l.panels.screen = Screen::Remote;
         show_terminal(l);
         assert_eq!(terminal_project(l).as_deref(), Some(project));
-        assert!(ensure_target(l, project).is_some());
+        assert!(lane_to_connect(l, project).is_some());
 
         l.app.remote.inventory.as_mut().unwrap().account = "another-account".into();
-        assert!(ensure_target(l, project).is_none());
+        assert!(lane_to_connect(l, project).is_none());
         l.app.remote.inventory.as_mut().unwrap().account = "example-account".into();
 
         l.app.remote.connection = Connection::SignedOut;
-        assert!(ensure_target(l, project).is_none());
+        assert!(lane_to_connect(l, project).is_none());
         l.app.remote.connection = Connection::Idle;
-        assert!(ensure_target(l, project).is_some());
+        assert!(lane_to_connect(l, project).is_some());
 
         let target = l.app.remote.saved.checkouts["checkout-example"]
             .native_target()
@@ -616,6 +695,6 @@ mod tests {
             l.native.status("checkout-example"),
             Some(Status::Disconnected(_))
         ));
-        assert!(ensure_target(l, project).is_none());
+        assert!(lane_to_connect(l, project).is_none());
     }
 }

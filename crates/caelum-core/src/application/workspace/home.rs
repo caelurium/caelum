@@ -45,6 +45,15 @@ impl Home {
         matches!(self.target, Target::Opening(_))
     }
 
+    pub(super) fn forget_project(&mut self, project: &str) {
+        if self.draft.project.as_deref() == Some(project) {
+            *self = Self {
+                generation: self.generation + 1,
+                ..Self::default()
+            };
+        }
+    }
+
     pub(super) fn restore(&mut self, draft: HomeDraft) {
         if self.draft == HomeDraft::default()
             && self.generation == 0

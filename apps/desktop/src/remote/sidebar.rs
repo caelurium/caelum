@@ -10,6 +10,15 @@ use rune_kit::{ButtonVariant, Kit};
 
 pub(crate) fn request_removal(s: &mut Workspace, id: &str) {
     let l = live_mut(s);
+    if l.app
+        .remote
+        .saved
+        .checkouts
+        .get(id)
+        .is_some_and(|c| c.ssh_machine_id().is_some())
+    {
+        return;
+    }
     if l.app.can_remove_remote(id) {
         l.panels.open_removal(crate::panels::Removal {
             checkout: id.into(),
@@ -28,7 +37,10 @@ pub(crate) fn removal(s: &Workspace, k: &Kit) -> El {
             .saved
             .checkouts
             .get_key_value(&removal.checkout)
-            .filter(|(_, c)| c.machine().map(|m| &m.key) == removal.machine.as_ref())
+            .filter(|(_, c)| {
+                c.ssh_machine_id().is_none()
+                    && c.machine().map(|m| &m.key) == removal.machine.as_ref()
+            })
     }) else {
         return col();
     };

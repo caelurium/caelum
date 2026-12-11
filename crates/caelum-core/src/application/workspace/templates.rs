@@ -20,6 +20,9 @@ impl Workspace {
                 project: project.clone(),
             }),
             Target::Boat(id) => {
+                if self.personal_checkout(id) {
+                    return;
+                }
                 let Some(checkout) = self.remote.saved.checkouts.get(id).and_then(|c| c.target())
                 else {
                     return;

@@ -121,7 +121,7 @@ pub fn send(s: &mut Workspace, tx: &mut Tx) {
         l.sync_editors();
         l.panels.screen = Screen::Conversation;
         l.app.conversation_hidden = false;
-        l.focus();
+        l.focus_session(index);
         tx.scroll_to_bottom_instant(format!("live-transcript-{index}"));
     }
 }

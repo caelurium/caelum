@@ -432,6 +432,7 @@ fn native_fake_codex_over_openssh() {
 }
 
 mod parity;
+mod personal;
 
 #[test]
 #[ignore = "run scripts/dev/smoke_native_workspace.py --real-codex BINARY --approval"]
