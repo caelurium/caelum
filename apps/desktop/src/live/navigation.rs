@@ -1,6 +1,6 @@
 use super::Live;
 use crate::panels::Screen;
-use crate::split::{ActivePane, SecondaryPane};
+use crate::split::ActivePane;
 use caelum_core::application::{Provider, Scope};
 
 impl Live {
@@ -62,8 +62,6 @@ impl Live {
             crate::palette::destinations::open(self);
             return;
         }
-        let from_secondary =
-            self.split.effective_active(self.window_width.get()) == ActivePane::Secondary;
         self.reveal_new_session();
         let index = match project {
             Some(ref project) if let Some(id) = caelum_core::remote::native::lane(project) => {
@@ -82,13 +80,16 @@ impl Live {
             None => self.app.new_general_thread(provider, displayed),
         };
         self.sync_editors();
-        if from_secondary && self.split.visible_secondary() != Some(&SecondaryPane::Session(index))
-        {
-            self.split.active = ActivePane::Primary;
-        }
         self.attach_menu = None;
         self.panels.screen = Screen::Conversation;
-        self.focus();
+        self.focus_session(index);
         self.sync_tabs();
+    }
+
+    pub(crate) fn focus_session(&mut self, index: usize) {
+        if crate::split::composer_target(self) != Some(index) {
+            self.split.active = ActivePane::Primary;
+        }
+        self.focus();
     }
 }

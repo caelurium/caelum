@@ -65,11 +65,13 @@ pub(crate) struct State {
     checked_deadlines: std::collections::HashSet<(caelum_core::remote::MachineId, i64)>,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Setup {
     Create,
     #[default]
     Pick,
+    Choose,
+    Ssh,
     Handoff,
 }
 
@@ -77,7 +79,8 @@ impl Setup {
     pub(crate) fn title(self) -> &'static str {
         match self {
             Self::Create => "Create VM",
-            Self::Pick => "Open on remote machine",
+            Self::Pick | Self::Choose => "Open on remote machine",
+            Self::Ssh => "Open SSH checkout",
             Self::Handoff => "Continue on VM",
         }
     }
@@ -97,6 +100,8 @@ pub(crate) fn setup_page(s: &Workspace, k: &Kit) -> El {
     let body = match live(s).remote.setup {
         Setup::Create => create::view(s, k),
         Setup::Pick => picker(s, k),
+        Setup::Choose => picker::choose_view(s, k),
+        Setup::Ssh => personal::folder_picker(s, k),
         Setup::Handoff => handoff::view(s, k),
     };
     col()

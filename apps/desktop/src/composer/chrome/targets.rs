@@ -47,8 +47,15 @@ fn navigate(s: &mut Workspace, draft: &Draft, path: &str) {
 pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
     let l = live(s);
     let checkout = owner.checkout(l);
-    let local_source = checkout.map(|v| v.source.project.as_str());
-    let local_detail = local_source.or(owner.project(l)).unwrap_or("General");
+    let ssh = checkout.and_then(|c| c.ssh_machine_id());
+    let local_source = checkout
+        .filter(|v| v.ssh_machine_id().is_none())
+        .map(|v| v.source.project.as_str());
+    let home_ssh = ssh.is_some() && matches!(owner, Draft::Home(_));
+    let local_detail = match ssh {
+        Some(_) => "General",
+        None => local_source.or(owner.project(l)).unwrap_or("General"),
+    };
     let local = local_source.map(str::to_owned);
     let draft = owner.clone();
     let mut items = vec![
@@ -59,12 +66,33 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
             move |s, _| {
                 if let Some(p) = &local {
                     navigate(s, &draft, p);
+                } else if home_ssh {
+                    crate::home::select_destination(live_mut(s), None);
                 }
             },
         )
         .current(checkout.is_none())
-        .enabled(checkout.is_none_or(|v| l.app.project_is_open(&v.source.project))),
+        .enabled(
+            checkout.is_none()
+                || home_ssh
+                || local_source.is_some_and(|p| l.app.project_is_open(p)),
+        ),
     ];
+    for (id, machine) in &l.app.remote.saved.ssh_machines {
+        let host = id.clone();
+        items.push(
+            Item::new(
+                format!("target-ssh-{id}"),
+                &machine.name,
+                format!("Open SSH checkout · {}", machine.display_address()),
+                move |s, _| crate::remote::open_ssh_machine(s, &host),
+            )
+            .current(ssh == Some(id.as_str())),
+        );
+    }
+    if home_ssh {
+        return items;
+    }
     if let Some(vm) = checkout {
         let id = match owner {
             Draft::Boat(id, _) => Some(id.as_str()),
@@ -83,16 +111,16 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
                 ));
             }
             let id = id.to_owned();
-            let detail = if vm.ssh_machine_id().is_some() {
-                "SSH · connection"
+            let (label, detail) = if ssh.is_some() {
+                ("Connection details…", vm.title())
             } else {
-                "Remote VM · machine stats"
+                (vm.title(), "Remote VM · machine stats")
             };
             items.push(
-                Item::new("target-machine-stats", vm.title(), detail, move |s, _| {
+                Item::new("target-machine-stats", label, detail, move |s, _| {
                     crate::remote::inspect_machine(live_mut(s), &id)
                 })
-                .current(true),
+                .current(ssh.is_none()),
             );
         }
     } else {
@@ -125,7 +153,7 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
             .enabled(blocker.is_none()),
         );
     }
-    if !matches!(owner, Draft::Boat(..)) && owner.project(l).is_some() {
+    if ssh.is_none() && !matches!(owner, Draft::Boat(..)) && owner.project(l).is_some() {
         items.extend(branches(s, owner));
     }
     items

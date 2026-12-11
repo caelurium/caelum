@@ -381,6 +381,7 @@ impl Workspace {
     }
 
     fn forget_native_project(&mut self, project: String) {
+        self.home.forget_project(&project);
         self.forget_approval_checkout(&project);
         for s in self
             .sessions

@@ -142,9 +142,9 @@ locally and does not need a GitHub origin.
   never accepts an unknown key or replaces a changed one. Run the `ssh` command
   shown in the error in Terminal, compare the host key fingerprint with the
   machine owner, and fix the `known_hosts` entry yourself before retrying.
-- Install and configure Codex or OpenCode for that account on the host. Caelum
-  does not install the provider, copy local provider credentials or manage host
-  packages.
+- Install and sign in to Codex on the host, or run a compatible OpenCode
+  service there under the SSH account. Caelum uses that account’s provider
+  credentials. The provider need not be installed on this computer.
 - Use ordinary LAN or SSH reachability. A Tailscale address works when your SSH
   configuration and key already do; Caelum has no Tailscale account integration.
 
@@ -155,12 +155,21 @@ locally and does not need a GitHub origin.
 2. Click **Add SSH machine…**.
 3. Enter a name, the host or SSH alias and an optional port, then click
    **Save machine**. This only saves the endpoint; Caelum does not connect.
-4. Select the machine and enter the checkout’s absolute Git root on the host,
-   such as `/srv/project`. Choose **Codex** or **OpenCode**, then click
-   **Open checkout**. Caelum verifies that the path is the Git top-level
-   directory over SSH before starting the provider.
-5. A checkout used before appears under **Saved checkouts**. Select it to open
-   the same session and draft again instead of typing the path.
+4. Click **Browse…** to choose a directory on the SSH host, starting in your
+   remote home, or enter an absolute path such as `/srv/project`. Choose the
+   repository’s top-level folder and **Codex** or **OpenCode**, then click
+   **Open checkout**. Caelum verifies the Git root over SSH before starting
+   the provider.
+5. To return from Settings, select a folder under **Saved checkouts** to reopen
+   its remembered provider, session and draft.
+
+To use the machine from **Home**, click **Local** in the composer, choose the
+machine by name, then browse for a Git root or select a saved checkout. Your
+message and attachments stay in the composer; **Send** starts the session on
+that host. **Projects** and the **New session** launcher also list saved hosts.
+In **Overview**, expand **Activity & usage** to find them under **Machines**.
+From a conversation, choosing a saved checkout reopens its session and leaves
+the previous conversation’s draft in place.
 
 Editing the name or endpoint keeps the saved checkout IDs, so sessions and
 drafts continue to open at the same paths. Changing the endpoint does not move

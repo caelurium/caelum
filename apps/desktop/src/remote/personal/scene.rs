@@ -37,16 +37,21 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
         l.panels.settings_page = Page::Remote;
         first
     };
+    if name == "ssh-checkout-picker" {
+        crate::home::open(s);
+        super::open_machine(s, &first);
+        return;
+    }
+    crate::panels::show(s, Screen::Settings);
     match name {
         "ssh-machine-form" => {
-            crate::panels::show(s, Screen::Settings);
             super::start_add(s);
         }
-        "ssh-machine-detail" => super::open_machine(s, &first),
+        "ssh-machine-detail" => super::select(s, &first),
         "ssh-machine-forget" => {
-            super::open_machine(s, &first);
+            super::select(s, &first);
             super::start_forget(s, &first);
         }
-        _ => crate::panels::show(s, Screen::Settings),
+        _ => {}
     }
 }

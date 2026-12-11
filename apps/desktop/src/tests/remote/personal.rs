@@ -66,6 +66,13 @@ fn ssh_only_settings_does_not_read_boat_and_explicit_refresh_still_works() {
     advance(&mut rt, 0.2);
     assert_no_boat_inventory(&mut rt);
 
+    search_settings(&mut rt, "ssh");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(rt.find("add-ssh-machine").is_some());
+    assert_no_boat_inventory(&mut rt);
+
+    click(&mut rt, "settings-appearance");
     click(&mut rt, "settings-remote machines");
     advance(&mut rt, 0.2);
     assert_no_boat_inventory(&mut rt);

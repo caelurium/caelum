@@ -152,7 +152,7 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
         .w_full()
         .gap(4.0)
         .role("list")
-        .label("Projects, worktrees and VMs");
+        .label("Projects, worktrees and remote machines");
     if results.general {
         list = list.child(
             ui::choice(
@@ -191,8 +191,8 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
 
 fn view(s: &Workspace, k: &Kit, state: &State, picker: &Picker, outer: f32, height: f32) -> El {
     let width = (outer - 12.0).max(1.0);
-    let search = super::search_field(state, "Find a project, worktree or VM", k).autofocus();
-    let manage = quiet_button(&ui::MORE, "Manage projects, worktrees and VMs")
+    let search = super::search_field(state, "Find a project, worktree or machine", k).autofocus();
+    let manage = quiet_button(&ui::MORE, "Manage projects, worktrees and remote machines")
         .expanded(picker.menu)
         .on_press_tx(|s: &mut Workspace, tx| {
             if let Some(picker) = picker_mut(s) {

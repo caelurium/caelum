@@ -1,11 +1,15 @@
 use super::{LAPTOP, usage};
-use crate::{Workspace, live::live, ui};
+use crate::{
+    Workspace,
+    live::{Live, live},
+    ui,
+};
 use caelum_core::{
     application::Task,
-    remote::{Activity, Checkout, Monitor},
+    remote::{Activity, Checkout, Monitor, SshMachine},
 };
-use rune::{El, TextStyle, col, el, icon, row, text};
-use rune_kit::Kit;
+use rune::{El, ScrollSpec, TextStyle, col, el, icon, row, text};
+use rune_kit::{Kit, ScrollBar};
 
 #[cfg(test)]
 mod tests;
@@ -166,62 +170,32 @@ fn machines_card(s: &Workspace, compact: bool, k: &Kit) -> El {
             k,
         ));
     }
-    let mut vms: Vec<(&String, &Checkout)> = l.app.remote.saved.checkouts.iter().collect();
-    vms.sort_by(|a, b| a.1.title().cmp(b.1.title()));
-    let shown = vms.len().min(2);
-    for (id, checkout) in vms.into_iter().take(shown) {
-        let sample = l.app.remote.monitor.sample(id);
-        let state = checkout
-            .machine()
-            .map(|m| m.state.as_str())
-            .unwrap_or("setup");
-        let capacity = sample
-            .and_then(|s| s.memory_gb)
-            .map(|gb| format!("{gb} GB"));
-        let reading = sample.and_then(|s| match (&l.app.remote.monitor, &s.activity) {
-            (Monitor::Showing { .. }, Activity::Live(Some(p))) => Some(("Now", p)),
-            (_, Activity::Live(Some(p)) | Activity::LastSample(Some(p))) => Some(("Last", p)),
-            _ => None,
-        });
-        let right = reading.map_or_else(
-            || state.to_owned(),
-            |(when, p)| format!("{when} {:.0}%", p.cpu_percent),
-        );
-        let mut help = format!("{} · {state}", checkout.title());
-        if let Some(capacity) = &capacity {
-            help.push_str(&format!(" · {capacity} RAM"));
-        }
-        if let Some((when, p)) = reading {
-            help.push_str(&format!("\n{when}: {} · {:.0}% CPU", p.name, p.cpu_percent));
-            if let Some(mb) = p.memory_mb {
-                help.push_str(&format!(" · {mb:.0} MB RAM"));
-            }
-        }
-        let target = id.clone();
-        rows = rows.child(
-            k.interactive(
-                machine_row(
-                    &ui::SERVER,
-                    checkout.title(),
-                    capacity.as_deref().filter(|_| !compact),
-                    None,
-                    &right,
-                    k,
-                )
-                .radius(6.0)
-                .py(2.0),
-            )
-            .role("button")
-            .label(format!("Open VM {}", checkout.title()))
-            .help(help)
-            .focusable(true)
-            .focus_ring(1.5, 0.0, k.c.border_focus)
-            .on_press(move |s: &mut Workspace| {
-                crate::remote::select(s, &target);
-            }),
-        );
-    }
-    if shown == 0 {
+    let mut remotes: Vec<RemoteMachine> = l
+        .app
+        .remote
+        .saved
+        .checkouts
+        .iter()
+        .filter(|(id, checkout)| !checkout.is_personal(id))
+        .map(|(id, checkout)| RemoteMachine::Boat(id.as_str(), checkout))
+        .chain(
+            l.app
+                .remote
+                .saved
+                .ssh_machines
+                .iter()
+                .map(|(id, machine)| RemoteMachine::Ssh(id.as_str(), machine)),
+        )
+        .collect();
+    remotes.sort_by(|a, b| a.label().cmp(b.label()));
+    let remote_rows: Vec<El> = remotes
+        .into_iter()
+        .map(|remote| match remote {
+            RemoteMachine::Boat(id, checkout) => boat_row(l, id, checkout, compact, k),
+            RemoteMachine::Ssh(id, machine) => ssh_row(id, machine, compact, k),
+        })
+        .collect();
+    if remote_rows.is_empty() {
         rows = rows.child(
             k.interactive(
                 row()
@@ -244,14 +218,128 @@ fn machines_card(s: &Workspace, compact: bool, k: &Kit) -> El {
             .focus_ring(1.5, 0.0, k.c.border_focus)
             .on_press(crate::remote::open_create),
         );
+    } else if remote_rows.len() <= 2 {
+        rows = rows.children(remote_rows);
+    } else {
+        rows = rows.child(
+            col()
+                .key("overview-machines-remotes")
+                .w_full()
+                .min_h(0.0)
+                .gap(if compact { 6.0 } else { 10.0 })
+                .max_h(if compact { 56.0 } else { 60.0 })
+                .children(remote_rows)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .scroll_bar(k),
+        );
     }
     rows
+}
+
+enum RemoteMachine<'a> {
+    Boat(&'a str, &'a Checkout),
+    Ssh(&'a str, &'a SshMachine),
+}
+
+impl RemoteMachine<'_> {
+    fn label(&self) -> &str {
+        match self {
+            Self::Boat(_, checkout) => checkout.title(),
+            Self::Ssh(_, machine) => &machine.name,
+        }
+    }
+}
+
+fn boat_row(l: &Live, id: &str, checkout: &Checkout, compact: bool, k: &Kit) -> El {
+    let sample = l.app.remote.monitor.sample(id);
+    let state = checkout
+        .machine()
+        .map(|m| m.state.as_str())
+        .unwrap_or("setup");
+    let capacity = sample
+        .and_then(|s| s.memory_gb)
+        .map(|gb| format!("{gb} GB"));
+    let reading = sample.and_then(|s| match (&l.app.remote.monitor, &s.activity) {
+        (Monitor::Showing { .. }, Activity::Live(Some(p))) => Some(("Now", p)),
+        (_, Activity::Live(Some(p)) | Activity::LastSample(Some(p))) => Some(("Last", p)),
+        _ => None,
+    });
+    let right = reading.map_or_else(
+        || state.to_owned(),
+        |(when, p)| format!("{when} {:.0}%", p.cpu_percent),
+    );
+    let mut help = format!("{} · {state}", checkout.title());
+    if let Some(capacity) = &capacity {
+        help.push_str(&format!(" · {capacity} RAM"));
+    }
+    if let Some((when, p)) = reading {
+        help.push_str(&format!("\n{when}: {} · {:.0}% CPU", p.name, p.cpu_percent));
+        if let Some(mb) = p.memory_mb {
+            help.push_str(&format!(" · {mb:.0} MB RAM"));
+        }
+    }
+    let target = id.to_owned();
+    remote_button(
+        machine_row(
+            &ui::SERVER,
+            checkout.title(),
+            capacity.as_deref().filter(|_| !compact),
+            None,
+            &right,
+            k,
+        ),
+        format!("overview-boat-{id}"),
+        format!("Open VM {}", checkout.title()),
+        help,
+        k,
+        move |s: &mut Workspace| crate::remote::select(s, &target),
+    )
+}
+
+fn ssh_row(id: &str, machine: &SshMachine, compact: bool, k: &Kit) -> El {
+    let address = machine.display_address();
+    let owner = id.to_owned();
+    remote_button(
+        machine_row(
+            &ui::SERVER,
+            &machine.name,
+            (!compact).then_some(address.as_str()),
+            None,
+            "SSH",
+            k,
+        ),
+        format!("overview-ssh-{id}"),
+        format!("Open SSH machine {}", machine.name),
+        format!("{} · SSH · {address}", machine.name),
+        k,
+        move |s: &mut Workspace| crate::remote::open_ssh_machine(s, &owner),
+    )
+}
+
+fn remote_button(
+    row: El,
+    key: String,
+    label: String,
+    help: String,
+    k: &Kit,
+    press: impl Fn(&mut Workspace) + 'static,
+) -> El {
+    k.interactive(row.radius(6.0).py(2.0))
+        .key(key)
+        .role("button")
+        .label(label)
+        .help(help)
+        .focusable(true)
+        .focus_ring(1.5, 0.0, k.c.border_focus)
+        .on_press(press)
 }
 
 fn machine_row(
     glyph: &'static rune::Icon,
     name: &str,
-    memory: Option<&str>,
+    detail: Option<&str>,
     history: Option<El>,
     right: &str,
     k: &Kit,
@@ -269,7 +357,14 @@ fn machine_row(
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .children(memory.map(|memory| text(memory).font(k.ty.small).color(k.c.text_muted)))
+        .children(detail.map(|value| {
+            text(value)
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .max_w(120.0)
+                .min_w(0.0)
+                .truncate()
+        }))
         .children(history)
         .child(
             row()

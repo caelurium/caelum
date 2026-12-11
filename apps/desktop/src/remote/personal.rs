@@ -11,9 +11,10 @@ use caelum_core::{
     application::Provider,
     remote::{SshMachine, native::SessionIntent},
 };
-use rune::{El, Key, KeyEvent, TextEdit, Tx, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, glyphs};
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
+use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 
+mod browse;
 mod scene;
 
 pub(crate) use scene::scene;
@@ -24,6 +25,7 @@ pub(crate) struct State {
     error: Option<String>,
     path: TextEdit,
     provider: Provider,
+    browse: browse::State,
 }
 
 #[derive(Default)]
@@ -76,16 +78,30 @@ pub(crate) fn open_machine(s: &mut Workspace, id: &str) {
     if !live(s).app.remote.saved.ssh_machines.contains_key(id) {
         return;
     }
-    let already = {
-        let l = live_mut(s);
+    select(s, id);
+    let l = live_mut(s);
+    if l.panels.overlay() == Some(Screen::Settings) {
         l.panels.settings_page = Page::Remote;
         l.panels.settings_menu = None;
-        l.panels.overlay() == Some(Screen::Settings)
-    };
-    select(s, id);
-    if !already {
-        crate::panels::show(s, Screen::Settings);
+    } else {
+        super::Setup::Ssh.open(l);
     }
+    l.panels.focus_route("ssh-checkout-path");
+}
+
+pub(super) fn folder_picker(s: &Workspace, k: &Kit) -> El {
+    let Some(id) = live(s).remote.personal.view.machine_id() else {
+        return col();
+    };
+    col()
+        .w_full()
+        .min_h(0.)
+        .shrink()
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(folders(s, k, id))
+        .scroll_bar(k)
 }
 
 pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
@@ -93,8 +109,10 @@ pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
     match &p.view {
         View::Form(draft) => form(s, k, draft),
         View::Forget(id) => forget(s, k, id),
-        View::Detail(id) => detail(s, k, id),
-        View::List => list(s, k),
+        View::Detail(id) if live(s).app.remote.saved.ssh_machines.contains_key(id) => {
+            detail(s, k, id)
+        }
+        View::Detail(_) | View::List => list(s, k),
     }
 }
 
@@ -183,16 +201,9 @@ fn list(s: &Workspace, k: &Kit) -> El {
 }
 
 fn detail(s: &Workspace, k: &Kit, id: &str) -> El {
-    let l = live(s);
-    let Some(machine) = l.app.remote.saved.ssh_machines.get(id) else {
-        return list(s, k);
-    };
-    let endpoint = endpoint(machine);
-    let owner = id.to_owned();
-    let enter_owner = owner.clone();
-    let edit_owner = owner.clone();
-    let forget_owner = owner.clone();
-    let mut view = col()
+    let edit_owner = id.to_owned();
+    let forget_owner = id.to_owned();
+    col()
         .w_full()
         .gap(10.0)
         .child(
@@ -223,6 +234,23 @@ fn detail(s: &Workspace, k: &Kit, id: &str) -> El {
                         .key("ssh-forget-machine"),
                 ),
         )
+        .child(folders(s, k, id))
+}
+
+fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
+    let l = live(s);
+    let Some(machine) = l.app.remote.saved.ssh_machines.get(id) else {
+        return ui::caption("Saved SSH machine removed.", k);
+    };
+    let endpoint = endpoint(machine);
+    let owner = id.to_owned();
+    let enter_owner = owner.clone();
+    let browse_owner = owner.clone();
+    let browsing = l.remote.personal.browse.is_open(id);
+    let pending = l.remote.personal.browse.pending(id);
+    let mut view = col()
+        .w_full()
+        .gap(10.0)
         .child(
             col()
                 .w_full()
@@ -255,9 +283,11 @@ fn detail(s: &Workspace, k: &Kit, id: &str) -> El {
                                 k,
                             )
                             .grow(1.0)
-                            .min_w(0.0)
+                            .min_w(160.0)
                             .key("ssh-checkout-path")
+                            .help(l.remote.personal.path.text.clone())
                             .on_edit(|s: &mut Workspace| &mut live_mut(s).remote.personal.path)
+                            .on_input_change(|s: &mut Workspace, _| browse::path_edited(s))
                             .on_input_key(
                                 move |s: &mut Workspace, event, _| {
                                     if event.key == Key::Enter {
@@ -270,15 +300,23 @@ fn detail(s: &Workspace, k: &Kit, id: &str) -> El {
                             ),
                         )
                         .child(
+                            ui::Button::new(if browsing { "Close" } else { "Browse…" })
+                                .variant(ButtonVariant::Neutral)
+                                .on_press(move |s: &mut Workspace| browse::toggle(s, &browse_owner))
+                                .build(k)
+                                .key("ssh-browse"),
+                        )
+                        .child(
                             ui::Button::new("Open checkout")
                                 .variant(ButtonVariant::Contrast)
-                                .disabled(l.remote.personal.path.text.trim().is_empty())
+                                .disabled(pending || l.remote.personal.path.text.trim().is_empty())
                                 .on_press(move |s: &mut Workspace| open_current(s, &owner))
                                 .build(k)
                                 .key("ssh-open-checkout"),
                         ),
                 ),
-        );
+        )
+        .children(browse::view(s, k, id));
     view = view.children(
         l.remote
             .personal
@@ -598,22 +636,34 @@ fn save(s: &mut Workspace) {
         .app
         .save_ssh_machine(form.id.as_deref(), name, destination, port)
     {
-        Ok(id) => l.remote.personal.show(View::Detail(id)),
+        Ok(id) => {
+            l.remote.personal.show(View::Detail(id));
+            l.panels.focus_route("ssh-checkout-path");
+        }
         Err(error) => l.remote.personal.error = Some(error),
     }
 }
 
 fn forget_machine(s: &mut Workspace, id: &str) {
     let l = live_mut(s);
+    let home = l.app.home.generation();
     match l.app.forget_ssh_machine(id) {
-        Ok(()) => l.remote.personal.show(View::List),
+        Ok(()) => {
+            if l.app.home.generation() != home {
+                l.home.editor = TextEdit::new("");
+            }
+            l.remote.personal.show(View::List);
+        }
         Err(error) => l.remote.personal.error = Some(error),
     }
 }
 
 fn open_current(s: &mut Workspace, machine_id: &str) {
     let l = live(s);
-    let root = l.remote.personal.path.text.trim().to_owned();
+    if l.remote.personal.browse.pending(machine_id) {
+        return;
+    }
+    let root = l.remote.personal.path.text.trim_start().to_owned();
     let provider = l.remote.personal.provider;
     if root.is_empty() {
         live_mut(s).remote.personal.error =
@@ -631,7 +681,11 @@ fn open_saved(s: &mut Workspace, checkout_id: &str) {
     let Some(machine_id) = checkout.ssh_machine_id().map(str::to_owned) else {
         return;
     };
-    let root = checkout.root.clone().unwrap_or_default();
+    let root = checkout
+        .root
+        .as_ref()
+        .unwrap_or(&checkout.source.repository)
+        .clone();
     let provider = crate::remote::native::personal_provider(&l.app, checkout_id);
     open_checkout(s, &machine_id, &root, provider, SessionIntent::Reopen);
 }
@@ -647,6 +701,16 @@ fn open_checkout(
         .app
         .register_ssh_checkout(machine_id, root, provider);
     match registered {
+        Ok(checkout)
+            if live(s).panels.overlay() == Some(Screen::VmSetup)
+                && live(s).remote.setup == super::Setup::Ssh
+                && live(s).panels.screen == Screen::Home =>
+        {
+            let l = live_mut(s);
+            let lane = super::native::personal_lane(&l.app, &checkout, Some(provider));
+            let project = caelum_core::remote::native::project_key(&lane);
+            crate::home::select_destination(l, Some(&project));
+        }
         Ok(checkout) => {
             if !crate::remote::native::open_ssh_checkout(s, &checkout, provider, intent) {
                 live_mut(s).remote.personal.error =
@@ -661,6 +725,7 @@ fn open_checkout(
 
 impl State {
     fn show(&mut self, view: View) {
+        self.browse.close();
         if self.view.machine_id() != view.machine_id() {
             self.path.clear();
         }
@@ -674,4 +739,8 @@ impl State {
             _ => unreachable!("SSH machine form is mounted"),
         }
     }
+}
+
+pub(super) fn poll(l: &mut crate::live::Live) -> bool {
+    browse::poll(l)
 }

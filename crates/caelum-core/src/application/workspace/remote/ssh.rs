@@ -1,4 +1,4 @@
-use super::Workspace;
+use super::{super::persistence::State, Workspace};
 use crate::{
     application::Provider,
     remote::{
@@ -18,6 +18,15 @@ impl Workspace {
         destination: &str,
         port: Option<u16>,
     ) -> Result<String, String> {
+        // Loading replaces the saved registry. Keep the form editable until it
+        // can be saved alongside the user's existing machines.
+        match &self.persistence {
+            State::Loading { .. } => {
+                return Err("Your workspace is still loading. Try saving again.".into())
+            }
+            State::Unavailable(error) | State::LoadFailed(error) => return Err(error.clone()),
+            _ => {}
+        }
         let machine = SshMachine {
             name: name.trim().to_owned(),
             destination: destination.trim().to_owned(),
@@ -167,6 +176,7 @@ impl Workspace {
             .ssh_machines
             .get(machine_id)
             .ok_or("Unknown personal SSH machine.")?;
+        let root = root.trim_end_matches('/');
         if !valid_root(root) {
             return Err("Enter an absolute Git checkout directory on the SSH machine.".into());
         }
@@ -177,9 +187,14 @@ impl Workspace {
                 .iter_mut()
                 .find(|(_, checkout)| {
                     checkout.ssh_machine_id() == Some(machine_id)
-                        && checkout.root.as_deref() == Some(root)
+                        && checkout
+                            .root
+                            .as_deref()
+                            .unwrap_or(&checkout.source.repository)
+                            == root
                 })
         {
+            checkout.root.get_or_insert_with(|| root.to_owned());
             if provider == Provider::OpenCode {
                 checkout.opencode_runner = true;
             }

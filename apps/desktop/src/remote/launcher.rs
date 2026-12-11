@@ -154,7 +154,7 @@ pub(crate) fn ssh_group<'a>(
                         })
                         .grow(1.)
                         .min_w(0.)
-                        .label(format!("New session on {}", machine.name))
+                        .label(format!("Choose a checkout on {}", machine.name))
                         .on_press(move |s: &mut Workspace| {
                             crate::remote::open_ssh_machine(s, &owner)
                         })

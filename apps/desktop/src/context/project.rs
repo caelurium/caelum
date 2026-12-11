@@ -119,7 +119,7 @@ pub(crate) fn project(el: El, project: String, origin: String) -> El {
                 tx.scroll_into_view(&focus);
             }
             "copy" => tx.copy(project.clone()),
-            "remote" => crate::remote::open(s, project.clone()),
+            "remote" => crate::remote::open(s, Some(project.clone())),
             "close" => live_mut(s).close_project(&project),
             "reveal" => live_mut(s).app.task(Task::Reveal {
                 project: project.clone(),

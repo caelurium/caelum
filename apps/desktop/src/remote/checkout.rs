@@ -218,17 +218,18 @@ pub(crate) fn sync(l: &mut Live, tx: &mut Tx) -> bool {
         l.remote.restored = true;
         if !l.app.opening_project()
             && l.app.selected.is_none()
-            && let Some(id) = l.app.remote.saved.selected.clone()
+            && let Some(id) = l
+                .app
+                .remote
+                .saved
+                .selected
+                .take()
+                .filter(|id| l.app.remote.saved.checkouts.contains_key(id))
         {
-            let personal = l.app.remote.saved.checkouts[&id].ssh_machine_id().is_some();
-            if personal {
-                l.app.leave_conversation();
-                l.app.active_project = None;
-            } else {
-                l.app.select_remote(&id);
-            }
+            l.app.select_remote(&id);
             l.panels.screen = Screen::Remote;
             let checkout = &l.app.remote.saved.checkouts[&id];
+            let personal = checkout.is_personal(&id);
             let thread = &checkout.thread;
             if personal
                 || (thread.is_blank()
@@ -289,6 +290,7 @@ pub(crate) fn sync(l: &mut Live, tx: &mut Tx) -> bool {
         tx.wake_after(at.saturating_duration_since(now));
     }
     changed |= super::changes::sync(l);
+    changed |= super::personal::poll(l);
     changed
 }
 

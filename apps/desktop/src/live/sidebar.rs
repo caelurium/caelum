@@ -497,7 +497,7 @@ fn action_bar(l: &super::Live, k: &Kit) -> El {
             .key("open-launcher")
             .role("button")
             .label("Projects")
-            .help("Projects, worktrees and VMs")
+            .help("Projects, worktrees and remote machines")
             .expanded(picker_open)
             .focus_ring(1.5, 0.0, k.c.border_focus)
             .on_press(|s: &mut Workspace| {

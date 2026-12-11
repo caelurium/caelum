@@ -51,6 +51,9 @@ pub(crate) const SCENES: &[Scene] = &[
         crate::remote::scene(s, "remote-settings")
     }),
     ("ssh-machines", |s| crate::remote::scene(s, "ssh-machines")),
+    ("ssh-checkout-picker", |s| {
+        crate::remote::scene(s, "ssh-checkout-picker")
+    }),
     ("ssh-machine-form", |s| {
         crate::remote::scene(s, "ssh-machine-form")
     }),

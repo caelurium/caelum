@@ -1,5 +1,24 @@
 use crate::evaluation;
+use caelum_core::application::Provider;
 use rune::{Env, Runtime};
+
+fn frames(rt: &mut Runtime<crate::Workspace>, count: usize) {
+    for _ in 0..count {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn remote_rows(rt: &Runtime<crate::Workspace>) -> usize {
+    rt.elements()
+        .iter()
+        .filter(|element| {
+            !element.exiting
+                && element.key.as_deref().is_some_and(|key| {
+                    key.starts_with("overview-boat-") || key.starts_with("overview-ssh-")
+                })
+        })
+        .count()
+}
 
 #[test]
 fn populated_machine_and_usage_rows_fit_inside_their_cards() {
@@ -68,4 +87,131 @@ fn populated_machine_and_usage_rows_fit_inside_their_cards() {
                 .any(|e| e.text.as_deref() == Some("Last 36%"))
         );
     }
+}
+
+#[test]
+fn saved_ssh_host_is_listed_once_and_opens_its_folder_chooser() {
+    let mut state = evaluation::design();
+    evaluation::scene(&mut state, "conversation-overview");
+    crate::live::live_mut(&mut state)
+        .app
+        .remote
+        .saved
+        .checkouts
+        .clear();
+    let mut rt = Runtime::new(
+        state,
+        crate::spec().view,
+        (1280.0, 1000.0),
+        Env::new(true, 1.0),
+    );
+    frames(&mut rt, 30);
+    let (x, y) = rt.find("overview-summary-toggle").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    frames(&mut rt, 10);
+    let mut id = String::new();
+    rt.update(|s, _| {
+        id = crate::live::live_mut(s)
+            .app
+            .save_ssh_machine(None, "dev-box", "dev@10.0.0.8", Some(2222))
+            .unwrap();
+    });
+    frames(&mut rt, 10);
+
+    let row = format!("overview-ssh-{id}");
+    assert!(rt.find(&row).is_some());
+    assert_eq!(remote_rows(&rt), 1);
+    let elements = rt.elements();
+    assert!(!elements.iter().any(|element| {
+        !element.exiting && element.text.as_deref() == Some("Add remote VM…")
+    }));
+    assert!(elements.iter().any(|element| {
+        !element.exiting && element.text.as_deref() == Some("dev@10.0.0.8:2222")
+    }));
+    assert!(
+        elements
+            .iter()
+            .any(|element| { !element.exiting && element.text.as_deref() == Some("SSH") })
+    );
+
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        l.app
+            .register_ssh_checkout(&id, "/srv/project", Provider::Codex)
+            .unwrap();
+        l.app
+            .register_ssh_checkout(&id, "/srv/other", Provider::Codex)
+            .unwrap();
+    });
+    frames(&mut rt, 10);
+    assert_eq!(remote_rows(&rt), 1);
+
+    let (x, y) = rt.find(&row).unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    frames(&mut rt, 15);
+    assert!(rt.find("ssh-checkout-path").is_some());
+    assert!(rt.find("ssh-open-checkout").is_some());
+}
+
+#[test]
+fn host_beyond_the_two_row_limit_can_be_focused_scrolled_to_and_clicked() {
+    let mut state = evaluation::design();
+    evaluation::scene(&mut state, "conversation-overview");
+    let mut rt = Runtime::new(
+        state,
+        crate::spec().view,
+        (1280.0, 1000.0),
+        Env::new(true, 1.0),
+    );
+    frames(&mut rt, 30);
+    let (x, y) = rt.find("overview-summary-toggle").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    frames(&mut rt, 10);
+    let mut id = String::new();
+    rt.update(|s, _| {
+        id = crate::live::live_mut(s)
+            .app
+            .save_ssh_machine(None, "zz-host", "dev@zz-host.example", None)
+            .unwrap();
+    });
+    frames(&mut rt, 10);
+
+    let row = format!("overview-ssh-{id}");
+    assert!(rt.find(&row).is_some());
+    assert_eq!(remote_rows(&rt), 3);
+    let viewport = rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting && element.key.as_deref() == Some("overview-machines-remotes")
+        })
+        .unwrap();
+    assert!(viewport.rect[3] <= 60.0 + 1.0, "{viewport:?}");
+
+    rt.update(|_, tx| {
+        tx.focus(&row, true);
+        tx.scroll_into_view(&row);
+    });
+    frames(&mut rt, 15);
+    let host = rt
+        .elements()
+        .into_iter()
+        .find(|element| !element.exiting && element.key.as_deref() == Some(&row))
+        .unwrap();
+    assert!(host.focused, "{host:?}");
+    assert!(host.visible[3] >= host.rect[3] - 1.0, "{host:?}");
+
+    let (x, y) = rt.find(&row).unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    frames(&mut rt, 15);
+    assert!(rt.find("ssh-checkout-path").is_some());
+    assert!(rt.find("ssh-open-checkout").is_some());
 }

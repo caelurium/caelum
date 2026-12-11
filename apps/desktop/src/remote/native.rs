@@ -66,7 +66,7 @@ fn unavailable(app: &caelum_core::application::Workspace, id: &str) -> Option<Bl
 
 /// The last explicitly selected provider for a personal checkout. This must not
 /// use `opencode_runner`: that only records whether the OpenCode lane is eligible.
-pub(super) fn personal_provider(app: &caelum_core::application::Workspace, id: &str) -> Provider {
+pub(crate) fn personal_provider(app: &caelum_core::application::Workspace, id: &str) -> Provider {
     match app.personal_provider(id) {
         Some(caelum_core::remote::VmProvider::OpenCode) => Provider::OpenCode,
         _ => Provider::Codex,
@@ -224,7 +224,7 @@ pub(crate) fn open_for_thread(
     l.panels.archived = false;
     crate::context::close_live(l);
     l.sync_editors();
-    l.focus();
+    l.focus_session(index);
     l.schedule();
     Some(index)
 }
@@ -327,10 +327,12 @@ pub(crate) fn poll(l: &mut Live) -> bool {
 
 pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
     let l = live(s);
-    if l.panels.screen != Screen::Conversation {
-        return None;
-    }
-    let id = selected(l)?;
+    let project = match l.panels.screen {
+        Screen::Conversation => l.app.active_project.as_deref()?,
+        Screen::Home if !l.base_obscured() => l.app.home.draft.project.as_deref()?,
+        _ => return None,
+    };
+    let id = checkout_id(project)?;
     let checkout = l.app.remote.saved.checkouts.get(id)?;
     let job = l.app.remote.jobs.get(id);
     enum Action {
@@ -344,7 +346,7 @@ pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
         && checkout
             .machine()
             .is_some_and(|m| matches!(m.state.as_str(), "stopped" | "archived"));
-    let key = lane(l.app.active_project.as_deref()?)?.to_owned();
+    let key = lane(project)?.to_owned();
     let (message, action, warning) = match (unavailable(&l.app, id), job, l.native.status(&key)) {
         (_, Some(Job::Deleting(_)), _) if personal => ("Removing machine…", None, true),
         (_, Some(Job::Deleting(_)), _) => ("Deleting VM on Boat…", None, true),
@@ -353,10 +355,10 @@ pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
             (stopped && matches!(block, Blocked::Stopped)).then_some(Action::Resume),
             true,
         ),
-        _ if l
-            .app
-            .selected
-            .is_some_and(|i| !l.app.sessions[i].scope.provider_available()) =>
+        _ if l.panels.screen == Screen::Conversation
+            && l.app
+                .selected
+                .is_some_and(|i| !l.app.sessions[i].scope.provider_available()) =>
         {
             (
                 if personal {
@@ -395,7 +397,6 @@ pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
     let id = id.to_owned();
     Some(
         row()
-            .w_full()
             .min_h(34.)
             .mx(12.)
             .mt(6.)

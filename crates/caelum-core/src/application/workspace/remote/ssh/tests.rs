@@ -44,7 +44,7 @@ fn machines_can_be_added_and_edited_without_changing_checkout_identity() {
     assert_eq!(checkout(&app, &id).source.project, project);
     assert_eq!(checkout(&app, &id).machine().unwrap().name, "Renamed");
     assert_eq!(
-        app.register_ssh_checkout(&machine, "/srv/project", Provider::Codex)
+        app.register_ssh_checkout(&machine, "/srv/project/", Provider::Codex)
             .unwrap(),
         id
     );
@@ -56,6 +56,28 @@ fn machines_can_be_added_and_edited_without_changing_checkout_identity() {
     );
     assert_eq!(restored.checkouts[&id].source.project, project);
     assert!(app.commands().is_empty());
+}
+
+#[test]
+fn saving_while_the_workspace_loads_does_not_lose_either_host() {
+    use crate::application::{Event, Reply};
+
+    let mut saved = Workspace::default();
+    let first = save(&mut saved, "First", "first");
+    let mut app = Workspace::default();
+    app.enable_store("unused-in-reducer-test".into());
+    let (load, _) = app.commands().pop().unwrap();
+    assert!(app
+        .save_ssh_machine(None, "Second", "second", None)
+        .is_err());
+    app.apply(Event::Completed(
+        load,
+        Ok(Reply::Snapshot(Some(Box::new(saved.snapshot())))),
+    ));
+    let second = save(&mut app, "Second", "second");
+    let machines = app.snapshot().remote.ssh_machines;
+    assert_eq!(machines[&first].destination, "first");
+    assert_eq!(machines[&second].destination, "second");
 }
 
 #[test]
@@ -169,6 +191,9 @@ fn forgetting_a_personal_machine_is_local_and_scoped() {
         provider: Provider::Codex,
     });
     app.sessions[session].draft = "local draft".into();
+    app.home_select_project(project_key(&format!("{first_b}/opencode")));
+    app.home.draft.text = "Unsent Home draft".into();
+    let home = app.home.generation();
     let _ = app.commands();
 
     let key = checkout(&app, &first_a).machine().unwrap().key.clone();
@@ -178,6 +203,7 @@ fn forgetting_a_personal_machine_is_local_and_scoped() {
     assert!(!app.remote.saved.checkouts.contains_key(&first_a));
     assert!(app.remote.saved.checkouts.contains_key(&first_b));
     assert!(app.remote.saved.checkouts.contains_key(&second_checkout));
+    assert_eq!(app.home.draft.text, "Unsent Home draft");
 
     app.forget_ssh_machine(&first).unwrap();
     assert!(app.commands().is_empty());
@@ -185,6 +211,9 @@ fn forgetting_a_personal_machine_is_local_and_scoped() {
     assert!(!app.remote.saved.checkouts.contains_key(&first_b));
     assert!(app.remote.saved.checkouts.contains_key(&second_checkout));
     assert!(app.remote.saved.ssh_machines.contains_key(&second));
+    assert!(app.home.draft.project.is_none());
+    assert!(app.home.draft.text.is_empty());
+    assert!(app.home.generation() > home);
     assert!(app.sessions[session].forgotten());
     assert_eq!(app.sessions[session].scope.project, project);
     assert_eq!(app.sessions[session].draft, "local draft");

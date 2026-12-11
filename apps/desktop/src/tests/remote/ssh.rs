@@ -4,7 +4,7 @@ use crate::{
     panels::Screen,
 };
 use caelum_core::{
-    application::{Command, Provider, Scope},
+    application::{Attachment, Command, Provider, Scope},
     remote::Host,
 };
 
@@ -58,6 +58,65 @@ fn assert_no_boat_work(rt: &mut Runtime<Workspace>) {
 }
 
 #[test]
+fn home_can_target_a_newly_saved_ssh_machine_and_send_its_draft() {
+    let app = spec();
+    let mut rt = Runtime::new(
+        crate::home::workspace(None),
+        app.view,
+        (800., 620.),
+        Env::new(true, 1.0),
+    );
+    rt.poll = app.poll;
+    rt.on_key = app.on_key;
+    advance(&mut rt, 0.3);
+    fill(&mut rt, "home-draft", "Read the remote checkout");
+    let attachment = Attachment::new("notes.md".into(), "Saved context".into(), None, false);
+    live_mut(&mut rt.state)
+        .app
+        .home
+        .draft
+        .attachments
+        .push(attachment.clone());
+    click(&mut rt, "nav-settings");
+    click(&mut rt, "settings-remote machines");
+    click(&mut rt, "add-ssh-machine");
+    fill(&mut rt, "ssh-machine-name", "Workbench");
+    fill(&mut rt, "ssh-machine-host", "dev@workbench");
+    click(&mut rt, "ssh-save-machine");
+    let machine = machine_for(&rt, "Workbench");
+    click(&mut rt, "workspace-back");
+
+    click(&mut rt, "composer-target");
+    click(&mut rt, &format!("target-ssh-{machine}"));
+    fill(&mut rt, "ssh-checkout-path", "/srv/work");
+    click(&mut rt, "ssh-open-checkout");
+    let id = checkout_for(&rt, "Workbench");
+    let project = caelum_core::remote::native::project_key(&id);
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, Screen::Home);
+    assert!(l.panels.overlay().is_none());
+    assert_eq!(l.home.editor.text, "Read the remote checkout");
+    assert_eq!(l.app.home.draft.attachments, [attachment]);
+    assert_eq!(l.app.home.draft.project.as_deref(), Some(project.as_str()));
+    assert!(l.app.sessions.is_empty());
+    assert!(l.app.projects.is_empty());
+    let pending = live_mut(&mut rt.state).app.commands();
+    assert!(pending.iter().all(|(_, command)| !matches!(
+        command,
+        Command::Start(..) | Command::Send(..) | Command::Remote(_)
+    )));
+
+    click(&mut rt, "home-send");
+    let l = live_mut(&mut rt.state);
+    let index = l.app.selected.expect("Send opens the SSH session");
+    assert_eq!(l.app.sessions[index].scope.project, project);
+    assert_eq!(l.panels.screen, Screen::Conversation);
+    assert!(l.app.commands().iter().any(|(_, command)| matches!(
+        command, Command::Start(scope, _) if scope.project == project && scope.provider == Provider::Codex
+    )));
+}
+
+#[test]
 fn new_session_lists_a_saved_host_without_a_checkout_and_opens_its_folder_picker() {
     let mut rt = design_runtime("", (800., 620.));
     ssh_scene(&mut rt);
@@ -92,7 +151,7 @@ fn new_session_lists_a_saved_host_without_a_checkout_and_opens_its_folder_picker
     key(&mut rt, Key::Enter, Mods::default());
     advance(&mut rt, 0.2);
     let l = live(&rt.state);
-    assert_eq!(l.panels.overlay(), Some(Screen::Settings));
+    assert_eq!(l.panels.overlay(), Some(Screen::VmSetup));
     assert!(rt.find("ssh-checkout-path").is_some());
     assert!(rt.find("ssh-open-checkout").is_some());
 
@@ -140,6 +199,51 @@ fn projects_picker_opens_the_host_found_by_its_checkout() {
 }
 
 #[test]
+fn home_can_select_an_offline_opencode_folder_and_switch_back_to_local() {
+    let mut rt = design_runtime("", (800., 620.));
+    ssh_scene(&mut rt);
+    let host = machine_for(&rt, "laptop");
+    let checkout = checkout_for(&rt, "laptop");
+    let lane = format!("{checkout}/opencode");
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        let target = l.app.remote.saved.checkouts[&checkout]
+            .native_target()
+            .unwrap();
+        l.native.fixture(&lane, target, true);
+        l.app.set_installed_providers(vec![]);
+    });
+    click(&mut rt, "workspace-back");
+    click(&mut rt, "nav-home");
+    fill(&mut rt, "home-draft", "Keep working offline");
+    click(&mut rt, "home-destination-trigger");
+    click(&mut rt, &format!("launch-ssh-{host}"));
+    click(&mut rt, &format!("ssh-checkout-{checkout}"));
+
+    let l = live(&rt.state);
+    assert_eq!(
+        l.app.home_scope().unwrap(),
+        Scope {
+            project: caelum_core::remote::native::project_key(&lane),
+            provider: Provider::OpenCode,
+        }
+    );
+    assert!(rt.find("native-workspace-reconnect").is_some());
+    click(&mut rt, "home-send");
+    assert_eq!(live(&rt.state).panels.screen, Screen::Home);
+    assert_eq!(live(&rt.state).home.editor.text, "Keep working offline");
+
+    click(&mut rt, "composer-target");
+    click(&mut rt, "target-local");
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, Screen::Home);
+    assert!(l.app.home.draft.project.is_none());
+    assert_eq!(l.home.editor.text, "Keep working offline");
+    assert!(rt.find("native-workspace-reconnect").is_none());
+    assert_no_boat_work(&mut rt);
+}
+
+#[test]
 fn saved_host_with_folders_still_opens_the_folder_picker_without_duplicate_rows() {
     let mut rt = design_runtime("", (800., 620.));
     ssh_scene(&mut rt);
@@ -154,7 +258,7 @@ fn saved_host_with_folders_still_opens_the_folder_picker_without_duplicate_rows(
     reveal(&mut rt, &row);
     click(&mut rt, &row);
     advance(&mut rt, 0.2);
-    assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::Settings));
+    assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::VmSetup));
     assert!(rt.find("ssh-checkout-path").is_some());
     assert!(rt.find(&format!("ssh-checkout-{checkout}")).is_some());
 
@@ -234,6 +338,16 @@ fn offline_personal_drafts_reopen_in_the_native_editor_and_never_fall_back() {
         command,
         Command::Start(..) | Command::Send(..) | Command::Remote(_) | Command::Open(_)
     )));
+
+    let host = machine_for(&rt, "build-box");
+    click(&mut rt, "composer-target");
+    click(&mut rt, &format!("target-ssh-{host}"));
+    assert!(rt.find(&format!("ssh-checkout-{id}")).is_some());
+    fill(&mut rt, "ssh-checkout-path", "/srv/another");
+    click(&mut rt, "ssh-open-checkout");
+    let app = &live(&rt.state).app;
+    assert_ne!(app.selected, Some(index));
+    assert_eq!(app.sessions[index].draft, "Keep this offline draft");
 }
 
 #[test]
@@ -287,6 +401,85 @@ fn personal_reopen_uses_the_last_selected_provider_and_draft() {
     let index = l.app.selected.expect("reopened personal session");
     assert_eq!(l.app.sessions[index].scope.provider, Provider::OpenCode);
     assert_eq!(l.app.sessions[index].draft, "opencode draft");
+}
+
+#[test]
+fn restoring_a_selected_ssh_checkout_reopens_the_native_draft() {
+    let mut saved = caelum_core::application::Workspace::default();
+    let host = saved
+        .save_ssh_machine(None, "Builder", "builder", None)
+        .unwrap();
+    let id = saved
+        .register_ssh_checkout(&host, "/srv/build", Provider::OpenCode)
+        .unwrap();
+    let project = caelum_core::remote::native::project_key(&format!("{id}/opencode"));
+    let slot = saved.new_session(Scope {
+        project: project.clone(),
+        provider: Provider::OpenCode,
+    });
+    saved.sessions[slot].draft = "Resume here".into();
+    saved.select_remote(&id);
+
+    let mut state = crate::home::workspace(None);
+    let l = live_mut(&mut state);
+    l.fixture = true;
+    l.app = saved;
+    let spec = spec();
+    let mut rt = Runtime::new(state, spec.view, (800., 620.), Env::new(true, 1.0));
+    rt.poll = spec.poll;
+    advance(&mut rt, 0.3);
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, Screen::Conversation);
+    assert_eq!(l.app.selected, Some(slot));
+    assert_eq!(l.app.sessions[slot].scope.project, project);
+    assert_eq!(l.drafts[slot].text, "Resume here");
+    assert_no_boat_work(&mut rt);
+}
+
+#[test]
+fn choosing_a_saved_host_focuses_the_new_checkout_with_a_split_open() {
+    let mut rt = design_runtime("", (1280., 1000.));
+    ssh_scene(&mut rt);
+    click(&mut rt, "workspace-back");
+    rt.update(|s, _| crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical));
+    let host = machine_for(&rt, "laptop");
+    let id = checkout_for(&rt, "laptop");
+    advance(&mut rt, 0.2);
+    assert_eq!(crate::split::composer_target(live(&rt.state)), Some(1));
+    rt.update(|s, _| crate::panels::show(s, Screen::Settings));
+    advance(&mut rt, 0.2);
+    click(&mut rt, &format!("ssh-machine-{host}"));
+    click(&mut rt, &format!("ssh-checkout-{id}"));
+    let l = live(&rt.state);
+    let opened = l.app.selected.expect("selected SSH session");
+    assert_eq!(crate::split::composer_target(l), Some(opened));
+    assert!(l.app.sessions[opened].scope.project.starts_with("ssh://"));
+    assert!(l.drafts[opened].focused);
+}
+
+#[test]
+fn an_incomplete_saved_checkout_recovers_its_root_without_a_managed_chat() {
+    let mut rt = design_runtime("", (800., 620.));
+    ssh_scene(&mut rt);
+    let id = checkout_for(&rt, "build-box");
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.remote.saved.checkouts.get_mut(&id).unwrap().root = None;
+        crate::remote::select(s, &id);
+    });
+    advance(&mut rt, 0.2);
+    let count = live(&rt.state).app.remote.saved.checkouts.len();
+    assert!(rt.find("send").is_none());
+    click(&mut rt, "ssh-choose-checkout");
+    click(&mut rt, &format!("ssh-checkout-{id}"));
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, Screen::Conversation);
+    assert_eq!(l.app.remote.saved.checkouts.len(), count);
+    assert_eq!(
+        l.app.remote.saved.checkouts[&id].root.as_deref(),
+        Some("/srv/caelum")
+    );
+    assert_no_boat_work(&mut rt);
 }
 
 #[test]
