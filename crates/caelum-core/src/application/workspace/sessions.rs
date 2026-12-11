@@ -292,14 +292,45 @@ impl Workspace {
         })
     }
 
+    /// Whether the displayed General composer is still an unsent draft. The
+    /// scratch project is unique per session, so ownership follows the unbound
+    /// flag and provider instead of a scope match.
+    fn reusable_general_draft(&self, index: usize, provider: Provider) -> bool {
+        self.sessions.get(index).is_some_and(|s| {
+            s.unbound
+                && s.scope.provider == provider
+                && s.remote_id.is_none()
+                && s.provider_switch.threads.is_empty()
+                && s.conversation.entries.is_empty()
+                && !s.archived()
+                && !s.forgotten()
+                && !s.working()
+        })
+    }
+
+    fn unused_general_draft(&self, index: usize, provider: Provider) -> bool {
+        self.sessions.get(index).is_some_and(|s| {
+            s.unbound
+                && s.scope.provider == provider
+                && !s.has_context()
+                && s.provider_switch.threads.is_empty()
+                && s.native_handoff.is_none()
+                && s.failed_prompt.is_none()
+                && !s.options_dirty
+                && s.attaching == 0
+                && !s.working()
+                && !s.archived()
+                && !s.forgotten()
+        })
+    }
+
     /// Starts a thread from the titlebar or shortcut. The displayed local draft
     /// keeps its slot while it is still unsent; otherwise claim an unused
-    /// placeholder or open a fresh slot. Explicit launcher and project-resume
-    /// paths keep using [`Self::project_draft`].
+    /// placeholder or open a fresh slot. The displayed slot may live in a split
+    /// pane, so reusing it must not select it in the hidden primary.
     pub fn new_thread(&mut self, scope: Scope, displayed: Option<usize>) -> usize {
         let scope = scope.for_new_session();
         if let Some(index) = displayed.filter(|&index| self.reusable_draft(index, &scope)) {
-            self.select(index);
             return index;
         }
         if let Some(index) = (0..self.sessions.len())
@@ -310,6 +341,23 @@ impl Workspace {
             return index;
         }
         self.new_session(scope)
+    }
+
+    /// The General equivalent of [`Self::new_thread`]. A displayed nonempty
+    /// General draft keeps its slot instead of spawning another scratch session.
+    pub fn new_general_thread(&mut self, provider: Provider, displayed: Option<usize>) -> usize {
+        if let Some(index) = displayed.filter(|&index| self.reusable_general_draft(index, provider))
+        {
+            return index;
+        }
+        if let Some(index) = (0..self.sessions.len())
+            .rev()
+            .find(|&index| self.unused_general_draft(index, provider))
+        {
+            self.select(index);
+            return index;
+        }
+        self.new_general_session(provider)
     }
 
     pub fn acknowledge(&mut self) -> bool {

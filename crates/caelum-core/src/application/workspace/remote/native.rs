@@ -12,6 +12,17 @@ use crate::{
 
 impl Workspace {
     pub fn open_runner_lead(&mut self, id: &str, intent: SessionIntent) -> Option<usize> {
+        self.open_runner_lead_for(id, intent, self.selected)
+    }
+
+    /// Opens a runner lead while keeping only the focused composer's draft. The
+    /// displayed slot may be the secondary split pane, not `selected`.
+    pub fn open_runner_lead_for(
+        &mut self,
+        id: &str,
+        intent: SessionIntent,
+        displayed: Option<usize>,
+    ) -> Option<usize> {
         let c = self.remote.saved.checkouts.get(id)?;
         if !c.opencode_runner || !self.can_open_vm_session(id) || self.remote.jobs.contains_key(id)
         {
@@ -39,7 +50,7 @@ impl Workspace {
             return Some(i);
         }
         if intent == SessionIntent::New {
-            return Some(self.new_thread(scope, self.selected));
+            return Some(self.new_thread(scope, displayed));
         }
         if let Some(i) = self
             .sessions
