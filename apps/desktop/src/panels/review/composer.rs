@@ -116,54 +116,52 @@ pub(in crate::panels) fn inline_editor(
             .w_full()
             .min_w(0.)
             .my(6.)
-            .padding(10.)
-            .gap(8.)
             .radius(8.)
             .fill(k.c.layer_01)
             .border(1.0, k.c.border_base)
+            .clip_rounded(8.0)
+            .child(ui::popup_header(
+                &label,
+                None,
+                Some(close_button(editor, k)),
+                k,
+            ))
             .child(
-                row()
+                col()
                     .w_full()
-                    .center_y()
-                    .gap(6.)
+                    .min_w(0.)
+                    .padding(10.)
+                    .gap(8.)
+                    .child(editor.input("review-line-input", "Comment on this line…", k))
                     .child(
-                        ui::caption(&label, k)
-                            .grow(1.)
-                            .min_w(0.)
-                            .truncate()
-                            .help(&label),
-                    )
-                    .child(close_button(editor, k)),
-            )
-            .child(editor.input("review-line-input", "Comment on this line…", k))
-            .child(
-                Button::new("Add to review")
-                    .variant(ButtonVariant::Neutral)
-                    .disabled(editor.text.text.trim().is_empty())
-                    .on_press_tx(move |s: &mut Workspace, tx| {
-                        let Some(e) = Editor::active_for(s, &owner, &field) else {
-                            return;
-                        };
-                        let Field::Line { path, side, line } = &field else {
-                            return;
-                        };
-                        if e.text.text.trim().is_empty() {
-                            return;
-                        }
-                        let comment = GitHubPendingReviewComment {
-                            path: path.clone(),
-                            side: *side,
-                            line: *line,
-                            body: e.text.text.clone(),
-                        };
-                        if let Some(r) = owner.editable(live_mut(s)) {
-                            r.draft.comments.push(comment);
-                            close(s, tx);
-                        }
-                    })
-                    .build(k)
-                    .self_end()
-                    .key("review-queue-line"),
+                        Button::new("Add to review")
+                            .variant(ButtonVariant::Neutral)
+                            .disabled(editor.text.text.trim().is_empty())
+                            .on_press_tx(move |s: &mut Workspace, tx| {
+                                let Some(e) = Editor::active_for(s, &owner, &field) else {
+                                    return;
+                                };
+                                let Field::Line { path, side, line } = &field else {
+                                    return;
+                                };
+                                if e.text.text.trim().is_empty() {
+                                    return;
+                                }
+                                let comment = GitHubPendingReviewComment {
+                                    path: path.clone(),
+                                    side: *side,
+                                    line: *line,
+                                    body: e.text.text.clone(),
+                                };
+                                if let Some(r) = owner.editable(live_mut(s)) {
+                                    r.draft.comments.push(comment);
+                                    close(s, tx);
+                                }
+                            })
+                            .build(k)
+                            .self_end()
+                            .key("review-queue-line"),
+                    ),
             ),
     )
 }

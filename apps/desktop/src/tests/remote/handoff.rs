@@ -118,7 +118,7 @@ fn composer_handoff_can_be_cancelled_then_continued_on_a_vm_without_sending() {
     fill(&mut rt, "live-draft-0", "Edit this on the VM");
     let button = element(&rt, "composer-target");
     assert_eq!(button.label.as_deref(), Some("Execution target"));
-    assert!(button.visible[3] >= 28. && button.path.contains("composer-bottom-rail"));
+    assert!(button.visible[3] >= 28. && button.path.contains("composer-controls"));
     handoff(&mut rt);
     click(&mut rt, "workspace-back");
     assert!(live(&rt.state).panels.overlay().is_none());
@@ -220,7 +220,8 @@ fn composer_handoff_can_be_cancelled_then_continued_on_a_vm_without_sending() {
             ))
     );
     advance(&mut rt, 0.2);
-    click(&mut rt, &format!("remove-remote-{id}"));
+    rt.update(|s, _| crate::remote::request_removal(s, &id));
+    advance(&mut rt, 0.2);
     click(&mut rt, "confirm-remove-vm");
     rt.update(|s, _| {
         let l = live_mut(s);
@@ -411,7 +412,7 @@ fn home_handoff_uses_the_selected_drafts_project_after_connecting_and_creates_on
             path: "/other".into(),
         });
     });
-    click(&mut rt, "nav-worktrees");
+    show_launcher(&mut rt);
     click(&mut rt, &crate::code_view::source_key("/other", "launch"));
     assert_eq!(
         live(&rt.state).app.active_project.as_deref(),
@@ -495,10 +496,8 @@ fn choosing_a_recent_session_on_home_loads_its_chat_and_its_own_editor() {
     });
     fill(&mut rt, "live-draft-0", "Session draft");
     click(&mut rt, "nav-home");
-    click(
-        &mut rt,
-        &crate::code_view::source_key("/project", "project"),
-    );
+    show_launcher(&mut rt);
+    click(&mut rt, &launch_key("/project"));
     rt.update(|s, _| live_mut(s).app.select(1));
     fill(&mut rt, "home-draft", "Home draft");
     handoff(&mut rt);
@@ -560,4 +559,72 @@ fn switching_threads_on_the_same_vm_restores_the_native_draft_and_undo_owner() {
     assert_eq!(c.thread.conversation(), Some("thread-example"));
     assert!(c.thread.draft.is_empty());
     assert_eq!(c.other_threads[0].draft, "New edit");
+}
+
+#[test]
+fn back_to_a_remembered_boat_link_opens_the_inline_native_conversation() {
+    use caelum_core::application::FeedSession;
+
+    let mut rt = live_runtime_size((800., 620.));
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.sessions[0].remote_id = Some("session-a".into());
+        l.app.remote.inventory = Some(inventory());
+    });
+    fill(&mut rt, "live-draft-0", "Edit this on the VM");
+    handoff(&mut rt);
+    prepare(&mut rt, "/project", true);
+    click(&mut rt, "attach-vm-vm-fixture");
+    confirm(&mut rt);
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        let cmds = l.app.commands();
+        let [(req, Command::Remote(Operation::Prepare(_, _, None)))] = cmds.as_slice() else {
+            panic!("{cmds:?}")
+        };
+        l.apply(Event::Completed(
+            *req,
+            Ok(Reply::Remote(prepared_vm("feat/existing"))),
+        ));
+    });
+    advance(&mut rt, 0.5);
+
+    let l = live(&rt.state);
+    let slot = l.app.selected.unwrap();
+    let link = l.app.linked_vm(0).unwrap().clone();
+    assert_eq!(l.app.local_for_vm_thread(&link), Some(slot));
+    assert!(
+        !l.app.remote.saved.checkouts[&link.checkout]
+            .thread
+            .awaiting_native(),
+        "the native conversation already owns the remembered link"
+    );
+    assert_eq!(l.panels.screen, Screen::Conversation);
+
+    // Remember the Boat link, then leave it for the source conversation.
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.panels.history.record(FeedSession::Vm(link.clone()));
+        l.app.select(0);
+    });
+    advance(&mut rt, 0.2);
+    assert_eq!(live(&rt.state).app.selected, Some(0));
+
+    click(&mut rt, "rail-back");
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, Screen::Conversation);
+    assert_eq!(l.app.selected, Some(slot));
+    assert_eq!(l.drafts[slot].text, "Edit this on the VM");
+    assert!(
+        l.panels.history.can_go_forward(),
+        "the inline slot replaces the remembered link in place"
+    );
+
+    click(&mut rt, "rail-forward");
+    assert_eq!(live(&rt.state).app.selected, Some(0));
+    assert_eq!(live(&rt.state).panels.screen, Screen::Conversation);
+    click(&mut rt, "rail-back");
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, Screen::Conversation);
+    assert_eq!(l.app.selected, Some(slot));
 }

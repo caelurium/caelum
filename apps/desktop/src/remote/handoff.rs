@@ -25,7 +25,26 @@ pub(crate) fn open(s: &mut Workspace, source: HandoffSource) {
     }
 }
 
+/// Starts the normal Home draft handoff for the exact VM the caller chose.
+pub(crate) fn begin_home(s: &mut Workspace, target: caelum_core::remote::Machine) {
+    if live(s)
+        .app
+        .handoff_blocker(HandoffSource::HomeDraft)
+        .is_none()
+    {
+        begin_to(s, HandoffSource::HomeDraft, Some(target));
+    }
+}
+
 pub(super) fn begin(s: &mut Workspace, source: HandoffSource) {
+    begin_to(s, source, None);
+}
+
+fn begin_to(
+    s: &mut Workspace,
+    source: HandoffSource,
+    target: Option<caelum_core::remote::Machine>,
+) {
     let l = live_mut(s);
     if let Some(i) = source.session() {
         if let Some(editor) = l.drafts.get(i) {
@@ -38,7 +57,11 @@ pub(super) fn begin(s: &mut Workspace, source: HandoffSource) {
     if l.panels.overlay() != Some(Screen::VmSetup) || l.remote.setup != super::Setup::Handoff {
         super::Setup::Handoff.open(l);
     }
-    l.app.begin_vm_handoff(source);
+    if let Some(target) = target {
+        l.app.begin_vm_handoff_to(source, target);
+    } else {
+        l.app.begin_vm_handoff(source);
+    }
     l.schedule();
 }
 
@@ -55,6 +78,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
             .wrap()
         };
     };
+    let target = h.target().cloned();
     let header_row = row()
         .w_full()
         .center_y()
@@ -67,12 +91,14 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                 .min_w(0.0)
                 .grow(1.0),
         )
-        .children((l.panels.screen == Screen::Home).then(|| {
-            ui::Button::new("Change source…")
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(|s: &mut Workspace| live_mut(s).app.dismiss_vm_handoff())
-                .build(k)
-        }));
+        .children(
+            (l.panels.screen == Screen::Home && target.is_none()).then(|| {
+                ui::Button::new("Change source…")
+                    .variant(ButtonVariant::GhostMuted)
+                    .on_press(|s: &mut Workspace| live_mut(s).app.dismiss_vm_handoff())
+                    .build(k)
+            }),
+        );
     let mut body = col().w_full().h_full().min_h(0.0).gap(10.0);
     match &h.phase {
         HandoffPhase::Reading(_) => {
@@ -87,6 +113,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
         }
         HandoffPhase::Failed(error) => {
             let source = h.source();
+            let retry = target.clone();
             return body
                 .child(header_row)
                 .child(ui::notice("Couldn’t prepare the handoff", error, k).role("alert"))
@@ -94,7 +121,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                     row().w_full().justify_end().child(
                         ui::Button::new("Reload VM setup")
                             .icon(&ui::REFRESH)
-                            .on_press(move |s: &mut Workspace| begin(s, source))
+                            .on_press(move |s: &mut Workspace| begin_to(s, source, retry.clone()))
                             .build(k),
                     ),
                 );
@@ -111,15 +138,29 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                     if n == 1 { "message" } else { "messages" }
                 )
             };
+            let local_only = if matches!(h.source(), HandoffSource::HomeDraft)
+                && !l.app.home.draft.attachments.is_empty()
+            {
+                "Attachments and unpublished Git work stay local."
+            } else {
+                "Unpublished Git work stays local."
+            };
             body = body
-                .child(col().w_full().gap(4.0).pb(2.0).child(header_row).child(
-                    ui::caption(format!("{summary} Unpublished Git work stays local."), k).wrap(),
-                ))
+                .child(
+                    col()
+                        .w_full()
+                        .gap(4.0)
+                        .pb(2.0)
+                        .child(header_row)
+                        .child(ui::caption(format!("{summary} {local_only}"), k).wrap()),
+                )
                 .child(ui::divider(k));
         }
     }
     if l.app.remote.inventory.is_none() {
         body.child(super::connection(s, k))
+    } else if let Some(target) = &target {
+        body.child(super::picker::target(s, k, target).grow(1.0).min_h(0.0))
     } else {
         body.child(super::picker(s, k).grow(1.0).min_h(0.0))
     }

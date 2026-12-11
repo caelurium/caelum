@@ -6,14 +6,42 @@ use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Kit, ScrollBar, diff, glyphs};
 
 use crate::context::EditMenu;
-use crate::live::{live, live_mut};
+use crate::live::{Live, live, live_mut};
 use crate::{Workspace, quiet_button, ui};
 
 use super::{action, label};
 
+fn context_project(l: &Live) -> Option<String> {
+    if l.panels.screen == super::Screen::Remote {
+        let id = l.app.remote.saved.selected.as_deref()?;
+        return Some(caelum_core::remote::native::project_key(id));
+    }
+    l.app.active_project.clone()
+}
+
+fn refresh_project(l: &mut Live, project: &str) {
+    if let Some(path) = l
+        .app
+        .services
+        .checkouts
+        .get(project)
+        .and_then(|checkout| checkout.selected_file.clone())
+    {
+        l.app.task(Task::File {
+            project: project.into(),
+            path,
+        });
+    }
+    l.app.task(Task::Directory {
+        project: project.into(),
+        path: String::new(),
+        offset: 0,
+    });
+}
+
 fn run_search(s: &mut Workspace, _: &mut Tx) {
     let live = live_mut(s);
-    let Some(project) = live.app.active_project.clone() else {
+    let Some(project) = context_project(live) else {
         return;
     };
     live.app.task(Task::Search {
@@ -28,11 +56,82 @@ fn run_search(s: &mut Workspace, _: &mut Tx) {
 }
 
 pub(super) fn files(s: &Workspace, k: &Kit) -> El {
-    let live = live(s);
-    let Some(project) = &live.app.active_project else {
-        return label("Open a project first", k);
+    let project = live(s).app.active_project.clone();
+    match project {
+        Some(project) => files_at(s, k, &project),
+        None => ui::empty(
+            "No project open",
+            "Open a project to browse, search and read its files.",
+            k,
+        ),
+    }
+}
+
+pub(super) fn boat(s: &Workspace, k: &Kit) -> El {
+    let l = live(s);
+    let Some(id) = l.app.remote.saved.selected.as_deref() else {
+        return ui::empty(
+            "No VM selected",
+            "Choose a remote checkout to browse its files.",
+            k,
+        );
     };
-    let mut browser = col().w_full().gap(4.0).child(
+    let Some(checkout) = l.app.remote.saved.checkouts.get(id) else {
+        return ui::empty(
+            "VM unavailable",
+            "Refresh the remote checkout and try again.",
+            k,
+        );
+    };
+    if checkout.native_target().is_none() {
+        return ui::empty(
+            "Files unavailable",
+            "Boat does not expose a project file browser for this checkout.",
+            k,
+        );
+    }
+    let project = caelum_core::remote::native::project_key(id);
+    let cached =
+        l.app.services.checkouts.get(&project).is_some_and(|c| {
+            !c.directories.is_empty() || !c.files.is_empty() || c.search.is_some()
+        });
+    let connected = caelum_core::remote::native::lane(&project)
+        .and_then(|lane| l.native.status(lane))
+        .is_some_and(|status| matches!(status, caelum_core::remote::native::Status::Connected));
+    if !cached && !connected {
+        return ui::empty(
+            "Files unavailable",
+            "Reconnect to the VM to browse this checkout.",
+            k,
+        );
+    }
+    files_at(s, k, &project)
+}
+
+pub(super) fn prepare_boat(s: &mut Workspace) {
+    let l = live_mut(s);
+    let Some(id) = l.app.remote.saved.selected.clone() else {
+        return;
+    };
+    let Some(checkout) = l.app.remote.saved.checkouts.get(&id) else {
+        return;
+    };
+    if checkout.native_target().is_none() {
+        return;
+    }
+    let project = caelum_core::remote::native::project_key(&id);
+    let connected = caelum_core::remote::native::lane(&project)
+        .and_then(|lane| l.native.status(lane))
+        .is_some_and(|status| matches!(status, caelum_core::remote::native::Status::Connected));
+    if connected {
+        refresh_project(l, &project);
+    }
+}
+
+fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
+    let live = live(s);
+    let project = project.to_owned();
+    let mut browser = col().w_full().gap(4.0).key("file-browser").child(
         row()
             .gap(4.0)
             .center_y()
@@ -55,11 +154,12 @@ pub(super) fn files(s: &Workspace, k: &Kit) -> El {
                     .build(k)
                     .key("find-files"),
             )
-            .child(
+            .child({
+                let project = project.to_owned();
                 quiet_button(&ui::REFRESH, "Refresh files")
-                    .on_press(|s: &mut Workspace| live_mut(s).app.refresh_files())
-                    .build(k),
-            ),
+                    .on_press(move |s: &mut Workspace| refresh_project(live_mut(s), &project))
+                    .build(k)
+            }),
     );
     browser = browser.child(
         row().w_full().center_y().child(
@@ -67,22 +167,27 @@ pub(super) fn files(s: &Workspace, k: &Kit) -> El {
                 .label("Search mode")
                 .child(
                     ui::segment("Paths", !live.panels.content_search, k)
-                        .h(22.0)
                         .on_press(|s: &mut Workspace| live_mut(s).panels.content_search = false),
                 )
                 .child(
                     ui::segment("Content", live.panels.content_search, k)
-                        .h(22.0)
                         .on_press(|s: &mut Workspace| live_mut(s).panels.content_search = true),
                 ),
         ),
     );
-    let Some(checkout) = live.app.services.checkouts.get(project) else {
+    let Some(checkout) = live.app.services.checkouts.get(&project) else {
         return browser.child(ui::skeleton("Loading files", 4, k));
     };
     let mut listing = col().w_full().gap(2.0);
     if !live.panels.search.text.is_empty() {
         if let Some(results) = &checkout.search {
+            if results.matches.is_empty() {
+                listing = listing.child(ui::empty(
+                    "No matches",
+                    "Try a different file or content search.",
+                    k,
+                ));
+            }
             for hit in &results.matches {
                 let project = project.clone();
                 let path = hit.path.clone();
@@ -118,18 +223,39 @@ pub(super) fn files(s: &Workspace, k: &Kit) -> El {
                     k,
                 ));
             }
+        } else if live.app.services.busy(&Task::Search {
+            project: project.clone(),
+            query: live.panels.search.text.clone(),
+            mode: if live.panels.content_search {
+                ProjectSearchMode::Content
+            } else {
+                ProjectSearchMode::Files
+            },
+        }) {
+            listing = listing.child(ui::skeleton("Searching files", 2, k));
+        } else {
+            listing = listing.child(ui::empty(
+                "No matches",
+                "Try a different file or content search.",
+                k,
+            ));
         }
     } else {
-        listing = listing.child(directory(s, k, project, "", 0));
+        listing = listing.child(directory(s, k, &project, "", 0));
     }
+    // The tree keeps its content height but may use a share of the inspector,
+    // so a tall pane browses without pinching the preview to a fixed strip.
+    let panel_height = rune::memo::window_layout("inspector-panel").map_or(720.0, |rect| rect[3]);
+    let tree_height = (panel_height * 0.28).clamp(112.0, 320.0);
     browser = browser.child(
         col()
             .w_full()
+            .min_h(0.0)
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
             .child(listing)
-            .max_h(140.0)
+            .max_h(tree_height)
             .key("file-list")
             .scroll_bar(k),
     );
@@ -282,13 +408,13 @@ pub(super) fn files(s: &Workspace, k: &Kit) -> El {
             .child(ui::skeleton("Loading preview", 4, k))
             .grow(1.0);
     };
-    let viewer = preview::file(s, k, project, path, file);
+    let viewer = preview::file(s, k, &project, path, file);
     browser.child(viewer).grow(1.0).min_h(0.0)
 }
 
 pub(super) fn find_next(s: &mut Workspace, backwards: bool, tx: &mut Tx) {
     let l = live_mut(s);
-    let Some(project) = l.app.active_project.clone() else {
+    let Some(project) = context_project(l) else {
         return;
     };
     let Some(checkout) = l.app.services.checkouts.get(&project) else {
@@ -348,9 +474,20 @@ fn directory(s: &Workspace, k: &Kit, project: &str, path: &str, depth: usize) ->
         }) {
             tree.child(ui::skeleton("Loading files", 2, k))
         } else {
-            tree
+            tree.child(ui::caption("Files unavailable", k).padding(4.0))
         };
     };
+    if listing.entries.is_empty() {
+        return if path.is_empty() {
+            tree.child(ui::empty(
+                "No files found",
+                "This checkout does not list any project files.",
+                k,
+            ))
+        } else {
+            tree.child(ui::caption("No files in this folder", k).padding(4.0))
+        };
+    }
     for entry in &listing.entries {
         let dir = entry.kind == ProjectEntryKind::Directory;
         let p = project.to_owned();
@@ -391,6 +528,7 @@ fn directory(s: &Workspace, k: &Kit, project: &str, path: &str, depth: usize) ->
                             .font(k.ty.ui)
                             .color(k.c.text_base)
                             .truncate()
+                            .min_w(0.0)
                             .grow(1.0),
                     ),
             )

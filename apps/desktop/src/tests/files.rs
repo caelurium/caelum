@@ -3,6 +3,82 @@ use super::*;
 mod markdown;
 
 #[test]
+fn file_tree_uses_the_inspector_height_without_pinching_the_source_view() {
+    let tall = design_runtime("files-tree", (1280.0, 1000.0));
+    let short = design_runtime("files-tree", (800.0, 620.0));
+    let tall_tree = element(&tall, "file-list");
+    let short_tree = element(&short, "file-list");
+    assert!(
+        tall_tree.rect[3] > 150.0,
+        "a tall inspector should browse more than the old 140pt strip: {tall_tree:?}"
+    );
+    assert!(
+        tall_tree.rect[3] > short_tree.rect[3] + 32.0,
+        "the tree should follow the available height: {:?} vs {:?}",
+        tall_tree.rect,
+        short_tree.rect
+    );
+    for (name, rt) in [("tall", &tall), ("short", &short)] {
+        let tree = element(rt, "file-list");
+        assert!(
+            tree.visible[3] >= tree.rect[3] - 1.0,
+            "{name} tree is clipped: {tree:?}"
+        );
+        let viewer = crate::code_view::source_key("/projects/caelum", "src/main.rs");
+        let source = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.path.contains(&viewer) && e.path.ends_with("/scroll") && !e.exiting)
+            .unwrap_or_else(|| panic!("{name} source viewport missing"));
+        assert!(
+            source.visible[3] >= 180.0,
+            "{name} source should stay usable below the tree: {source:?}"
+        );
+    }
+}
+
+#[test]
+fn changes_status_badges_are_semantic_and_long_paths_truncate() {
+    let rt = design_runtime("changes-statuses", (800.0, 620.0));
+    let k = crate::theme::kit(true);
+    for (path, badge, ink) in [
+        (
+            "crates/caelum-core/src/application/presentation/a_deeply_nested_module_that_needs_truncation.rs",
+            "A",
+            k.c.success.fg,
+        ),
+        ("apps/desktop/src/panels/changes.rs", "M", k.c.warning.fg),
+        (
+            "apps/desktop/src/panels/legacy_changes_surface.rs",
+            "D",
+            k.c.danger.fg,
+        ),
+        (
+            "docs/design/notes/fresh-untracked-review-notes-with-a-long-name.md",
+            "??",
+            k.c.text_muted,
+        ),
+    ] {
+        let status = element(&rt, &format!("change-status-{path}"));
+        assert_eq!(status.text.as_deref(), Some(badge), "{path}");
+        assert_eq!(status.text_color, Some(ink), "{path} colour");
+        assert!(
+            status.visible[2] >= status.rect[2] - 1.0,
+            "{path} badge is clipped: {status:?}"
+        );
+        let text = element(&rt, &format!("change-path-{path}"));
+        assert!(text.truncate, "{path} should truncate");
+        if path.contains("deeply") || path.contains("fresh-untracked") {
+            assert!(text.text_cut, "{path} should cut at the narrow width");
+        }
+        assert!(
+            text.visible[2] >= 1.0 && text.rect[0] + text.rect[2] <= 800.0,
+            "{path} escape the inspector: {text:?}"
+        );
+    }
+}
+
+#[test]
 fn file_tabs_reveal_keyboard_selection_and_restore_focus_after_closing() {
     let mut rt = design_runtime("files-tabs", (800.0, 620.0));
     let project = "/projects/caelum";

@@ -1,5 +1,5 @@
 use crate::{Workspace, checkouts, panels::Screen, ui};
-use rune::{El, TextStyle, col, el, icon, row, text};
+use rune::{El, TextStyle, el, icon, row, text};
 use rune_kit::{Kit, glyphs};
 
 pub(crate) fn heading(s: &Workspace, k: &Kit) -> El {
@@ -71,25 +71,19 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
         return base;
     };
     let path = &session.scope.project;
-    let (project, branch, ink) = if session.unbound {
-        ("General".to_owned(), None, k.c.border_strong)
+    let (project, ink) = if session.unbound {
+        ("General".to_owned(), k.c.border_strong)
     } else {
         let name = checkouts::project_name(&l.app, l.app.group_path(path));
         let project = l
             .app
             .session_worktree(session)
             .map_or_else(|| name.to_owned(), |tree| format!("{name} / {tree}"));
-        let branch = l.app.session_branch(session);
         let ink = l.feed.project_ink(&l.app, path, k);
-        (project, branch, ink)
+        (project, ink)
     };
-    let vm_permissions = (session.scope.provider == caelum_core::application::Provider::Codex
-        && caelum_core::remote::native::checkout_id(path).is_some())
-    .then_some(session.options.permissions)
-    .flatten()
-    .filter(|p| *p != caelum_core::application::CodexPermissions::Ask);
     let parent_index = crate::subagents::parent_target(s, index);
-    let eyebrow_label = parent_index
+    let project = parent_index
         .and_then(|p| l.app.sessions.get(p))
         .map(|parent| {
             let parent_title = parent
@@ -105,80 +99,45 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
             }
         })
         .unwrap_or(project);
-    let eyebrow = row()
-        .center_y()
-        .min_w(0.0)
-        .gap(6.0)
-        .child(
-            text(eyebrow_label)
-                .font(k.ty.small)
-                .color(k.c.text_muted)
-                .truncate(),
-        )
-        .children(branch.map(|branch| {
-            row()
-                .center_y()
-                .gap(3.0)
-                .px(5.0)
-                .py(1.0)
-                .radius(4.0)
-                .fill(k.c.layer_02)
-                .child(icon(&ui::BRANCH, 10.0).color(k.c.icon_muted).a11y_hidden())
-                .child(
-                    text(branch)
-                        .font(rune::TextStyle::new(10.5, 450.0))
-                        .color(k.c.text_muted)
-                        .truncate(),
-                )
-        }))
-        .children(vm_permissions.map(|permissions| {
-            let full = permissions == caelum_core::application::CodexPermissions::FullAccess;
-            row()
-                .key("session-vm-permissions")
-                .center_y()
-                .px(5.0)
-                .py(1.0)
-                .radius(4.0)
-                .fill(if full {
-                    k.alpha(k.c.warning.fg, 0.14)
-                } else {
-                    k.c.layer_02
-                })
-                .child(
-                    text(permissions.short_label())
-                        .font(rune::TextStyle::new(10.5, 500.0))
-                        .color(if full { k.c.warning.fg } else { k.c.text_muted }),
-                )
-        }));
     let session_title = session
         .title
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or_else(|| session.title.trim());
-    let title_body = col()
+    let provider_glyph = Some(
+        icon(ui::provider_glyph(session.scope.provider), 14.0)
+            .color(k.c.icon_muted)
+            .a11y_hidden(),
+    );
+    let title_body = row()
+        .center_y()
         .min_w(0.0)
         .shrink()
+        .gap(6.0)
         .px(5.0)
+        .py(3.0)
         .radius(5.0)
-        .child(eyebrow)
+        .children(provider_glyph)
         .child(
-            row()
-                .center_y()
+            text(project)
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .max_w(140.0)
                 .min_w(0.0)
-                .gap(6.0)
-                .child(
-                    text(session_title)
-                        .font(TextStyle::new(15.0, 570.0).lh(20.0))
-                        .color(k.c.text_base)
-                        .min_w(0.0)
-                        .shrink()
-                        .truncate(),
-                )
-                .children(
-                    (!split).then(|| icon(&glyphs::CHEVRON_DOWN, 11.0).color(k.c.icon_muted)),
-                ),
-        );
+                .truncate()
+                .shrink(),
+        )
+        .child(text("/").font(k.ty.ui).color(k.c.text_faint))
+        .child(
+            text(session_title)
+                .font(TextStyle::new(13.5, 550.0).lh(18.0))
+                .color(k.c.text_base)
+                .min_w(0.0)
+                .shrink()
+                .truncate(),
+        )
+        .children((!split).then(|| icon(&glyphs::CHEVRON_DOWN, 11.0).color(k.c.icon_muted)));
     let title = if let Some(editor) =
         crate::commands::rename::view(s, index, crate::commands::rename::Place::Heading, k)
     {
@@ -191,14 +150,52 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
                 "conversation-heading".to_owned()
             })
             .role("button")
-            .label(format!("{session_title} · Browse prompts"))
-            .help("Browse the prompts in this conversation")
+            .label(format!("{session_title} · Timeline"))
+            .help("Find a prompt or reply in this conversation")
             .focusable(true)
             .focus_ring(1.5, 0.0, k.c.border_focus)
             .on_press(move |s: &mut Workspace| {
                 crate::commands::browse_turns(super::live_mut(s), index, None)
             })
     };
+    base.children(crate::subagents::parent_back_button(s, k, index))
+        .child(el().size(6.0, 6.0).radius(3.0).fill(ink))
+        .child(title)
+        .child(session_badges(s, k, index, split))
+}
+
+/// The heading's session actions and status, without the title the tab strip already shows.
+pub(crate) fn session_badges(s: &Workspace, k: &Kit, index: usize, split: bool) -> El {
+    let Some(l) = &s.live else {
+        return row();
+    };
+    let Some(session) = l.app.sessions.get(index) else {
+        return row();
+    };
+    let vm_permissions = (session.scope.provider == caelum_core::application::Provider::Codex
+        && caelum_core::remote::native::checkout_id(&session.scope.project).is_some())
+    .then_some(session.options.permissions)
+    .flatten()
+    .filter(|p| *p != caelum_core::application::CodexPermissions::Ask);
+    let vm_badge = vm_permissions.map(|permissions| {
+        let full = permissions == caelum_core::application::CodexPermissions::FullAccess;
+        row()
+            .key("session-vm-permissions")
+            .center_y()
+            .px(5.0)
+            .py(1.0)
+            .radius(4.0)
+            .fill(if full {
+                k.alpha(k.c.warning.fg, 0.14)
+            } else {
+                k.c.layer_02
+            })
+            .child(
+                text(permissions.short_label())
+                    .font(rune::TextStyle::new(10.5, 500.0))
+                    .color(if full { k.c.warning.fg } else { k.c.text_muted }),
+            )
+    });
     let attach_btn = (!split && session.unbound).then(|| {
         let enabled = l.app.can_attach_to_project(index);
         ui::Button::new("Attach to project")
@@ -220,9 +217,10 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
             .key("attach-project")
             .help("Attach this general chat to a project or worktree")
     });
-    base.children(crate::subagents::parent_back_button(s, k, index))
-        .child(el().size(3.0, 26.0).radius(1.5).fill(ink))
-        .child(title)
+    row()
+        .center_y()
+        .gap(4.0)
+        .children(vm_badge)
         .children(attach_btn)
         .children(super::approval_rules::trigger(l, index, k))
         .children(
@@ -230,4 +228,35 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
                 .then(|| super::attention::session_attention(s, k))
                 .flatten(),
         )
+}
+
+/// A quiet chevron beside the open tabs: browse the selected conversation's turns without
+/// repeating its title in a second header row.
+pub(crate) fn browse_button(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
+    let l = s.live.as_ref()?;
+    let session = l.app.sessions.get(index)?;
+    let title = session
+        .title
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_else(|| session.title.trim());
+    Some(
+        k.interactive(
+            row()
+                .size(24.0, 24.0)
+                .center()
+                .radius(6.0)
+                .child(icon(&glyphs::CHEVRON_DOWN, 12.0).color(k.c.icon_muted)),
+        )
+        .key("conversation-heading")
+        .role("button")
+        .label(format!("{title} · Timeline"))
+        .help("Find a prompt or reply in this conversation")
+        .focusable(true)
+        .focus_ring(1.5, 0.0, k.c.border_focus)
+        .on_press(move |s: &mut Workspace| {
+            crate::commands::browse_turns(super::live_mut(s), index, None)
+        }),
+    )
 }

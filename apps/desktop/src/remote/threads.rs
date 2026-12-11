@@ -1,4 +1,10 @@
-use crate::{Workspace, live::live_mut, panels::Screen, ui};
+use crate::{
+    Workspace,
+    live::{live, live_mut},
+    panels::Screen,
+    ui,
+};
+use caelum_core::{application::Provider, remote::VmProvider};
 use rune::El;
 use rune_kit::{ButtonVariant, Kit};
 
@@ -27,6 +33,51 @@ pub(crate) fn start(s: &mut Workspace, id: &str) {
         l.app.check_vm_destination(id, project);
     }
     super::checkout::session(s, id, caelum_core::remote::native::SessionIntent::New);
+}
+
+enum NewThread {
+    KeepDraft,
+    Native(Provider),
+    Boat,
+    Picker,
+}
+
+/// The titlebar and shortcut keep the displayed Boat draft, or start another
+/// conversation on the displayed provider when the current one is established.
+pub(crate) fn start_displayed(s: &mut Workspace, id: &str) {
+    let l = live(s);
+    let Some(checkout) = l.app.remote.saved.checkouts.get(id) else {
+        return crate::palette::destinations::open(live_mut(s));
+    };
+    let thread = &checkout.thread;
+    let native = l.app.can_open_vm_session(id);
+    let boat = l.app.can_start_vm_session(id);
+    let action = match thread.provider {
+        VmProvider::Codex | VmProvider::Pi if boat && thread.is_unsent() && !thread.is_blank() => {
+            NewThread::KeepDraft
+        }
+        VmProvider::Codex if native => NewThread::Native(Provider::Codex),
+        VmProvider::Codex | VmProvider::Pi if boat => NewThread::Boat,
+        VmProvider::OpenCode if checkout.opencode_runner && native => {
+            NewThread::Native(Provider::OpenCode)
+        }
+        _ => NewThread::Picker,
+    };
+    match action {
+        NewThread::KeepDraft => super::conversation::focus(live_mut(s)),
+        NewThread::Native(provider) => super::checkout::session_for(
+            s,
+            id,
+            caelum_core::remote::native::SessionIntent::New,
+            Some(provider),
+        ),
+        NewThread::Boat => {
+            if !new_boat_conversation(s, id) {
+                crate::palette::destinations::open(live_mut(s));
+            }
+        }
+        NewThread::Picker => crate::palette::destinations::open(live_mut(s)),
+    }
 }
 
 pub(crate) fn new_boat_conversation(s: &mut Workspace, id: &str) -> bool {

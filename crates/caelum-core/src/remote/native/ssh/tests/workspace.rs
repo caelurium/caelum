@@ -10,7 +10,9 @@ use caelum_protocol::ApprovalPrompt;
 use std::{
     collections::VecDeque,
     fs,
-    path::PathBuf,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    process::{Child, ExitStatus, Stdio},
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -161,6 +163,207 @@ fn attach() -> (Desktop, PathBuf) {
     desktop.client.reconnect();
     desktop.connected();
     (desktop, project)
+}
+
+fn wait_bounded(mut child: Child, timeout: Duration, name: &str) -> (ExitStatus, String, String) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            let mut stdout = String::new();
+            child
+                .stdout
+                .take()
+                .unwrap()
+                .read_to_string(&mut stdout)
+                .unwrap();
+            let mut stderr = String::new();
+            child
+                .stderr
+                .take()
+                .unwrap()
+                .read_to_string(&mut stderr)
+                .unwrap();
+            let _ = child.wait();
+            return (status, stdout, stderr);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{name} did not exit within {timeout:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// PTY line endings include carriage returns and prompts may add arbitrary escapes.
+/// Claims below only use exact, non-empty, standalone lines; echoed input is written
+/// as separate shell arguments so it cannot contain the complete claim token.
+fn shell_lines(output: &str) -> Vec<String> {
+    output
+        .split(['\r', '\n'])
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+#[ignore = "run scripts/dev/smoke_native_workspace.py with the loopback SSH fixture"]
+fn native_terminal_over_openssh() {
+    let (desktop, project) = attach();
+    let launch = desktop.client.terminal().unwrap();
+    let socket = launch
+        .args()
+        .windows(2)
+        .find(|pair| pair[0] == "-S")
+        .unwrap()[1]
+        .clone();
+    let root = project.to_string_lossy();
+    let cwd = format!("CAELUM_{}_{}", "CWD", root);
+    let second = format!("CAELUM_{}_{}", "SECOND", "COMMAND_OK");
+    let pty = format!("CAELUM_{}_{}", "PTY", "YES");
+    let live_ready = format!("CAELUM_{}_{}", "LIVE", "READY");
+    let fallback = format!("CAELUM_{}_{}", "LOCAL", "FALLBACK");
+
+    let mut child = launch
+        .command()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let _ = stdin.write_all(b"PS1= PROMPT= RPS1= RPROMPT= 2>/dev/null\n");
+    let _ = stdin.write_all(b"printf '%s%s\\n' 'CAELUM_CWD_' \"$PWD\"\n");
+    let _ = stdin.write_all(b"printf '%s%s\\n' 'CAELUM_' 'SECOND_COMMAND_OK'\n");
+    let _ = stdin.write_all(
+        b"if test -t 0; then printf '%s%s\\n' 'CAELUM_' 'PTY_YES'; else printf '%s%s\\n' 'CAELUM_' 'PTY_NO'; fi\n",
+    );
+    let _ = stdin.write_all(b"exit\n");
+    drop(stdin);
+    let (status, stdout, stderr) = wait_bounded(child, Duration::from_secs(10), "terminal");
+    assert!(status.success(), "terminal failed: {stderr}");
+    let lines = shell_lines(&stdout);
+    assert!(
+        lines.iter().any(|line| line == &cwd),
+        "terminal did not start in the checkout: {lines:?}"
+    );
+    assert!(
+        lines.iter().any(|line| line == &second),
+        "terminal did not read the second command: {lines:?}"
+    );
+    // The asyncssh smoke fixture pipes the child. A real OpenSSH sshd run with
+    // CAELUM_NATIVE_SSH_REQUIRE_PTY=1 proves the -tt request reached a PTY too.
+    if std::env::var_os("CAELUM_NATIVE_SSH_REQUIRE_PTY").is_some() {
+        assert!(
+            lines.iter().any(|line| line == &pty),
+            "terminal did not receive a PTY: {lines:?}"
+        );
+    }
+    let evidence: Vec<_> = lines
+        .iter()
+        .filter(|line| line.starts_with("CAELUM_"))
+        .collect();
+    println!("terminal standalone lines: {evidence:?}");
+    assert!(
+        Path::new(&socket).exists(),
+        "master socket closed too early"
+    );
+
+    // Keep a second shell live through master shutdown. The first shell proved
+    // interaction; this one proves the terminal channel cannot outlive its Client.
+    let mut live = launch
+        .command()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut live_stdin = live.stdin.take().unwrap();
+    let _ = live_stdin.write_all(
+        b"PS1= PROMPT= RPS1= RPROMPT= 2>/dev/null\nprintf '%s%s\\n' 'CAELUM_' 'LIVE_READY'\n",
+    );
+    let mut live_stdout = live.stdout.take().unwrap();
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let marker = live_ready.clone();
+    std::thread::spawn(move || {
+        let mut seen = String::new();
+        let mut buf = [0; 1024];
+        loop {
+            match live_stdout.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+                    if seen.contains(&marker) {
+                        let _ = ready_tx.send(());
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    ready_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("live terminal never answered");
+
+    let started = Instant::now();
+    drop(desktop);
+    let deadline = started + Duration::from_secs(5);
+    let mut exited = false;
+    while Instant::now() < deadline {
+        if live.try_wait().unwrap().is_some() {
+            exited = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !exited {
+        let _ = live.kill();
+    }
+    let _ = live.wait();
+    assert!(exited, "live terminal survived its SSH master");
+    println!(
+        "live terminal exited after master close in {:?}",
+        started.elapsed()
+    );
+    let _ = live_stdin.write_all(b"exit\n");
+
+    for _ in 0..40 {
+        if !Path::new(&socket).exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        !Path::new(&socket).exists(),
+        "master socket survived its owner"
+    );
+
+    let mut stale = launch
+        .command()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    if let Some(mut stdin) = stale.stdin.take() {
+        // A fast failure closes the pipe while we are writing; that is expected.
+        let _ = stdin.write_all(b"printf '%s%s\\n' 'CAELUM_' 'LOCAL_FALLBACK'\nexit\n");
+    }
+    let (status, stdout, stderr) = wait_bounded(stale, Duration::from_secs(10), "stale launch");
+    assert!(
+        !status.success(),
+        "stale launch fell back to a live connection: {stdout}{stderr}"
+    );
+    assert!(
+        !stdout.contains(&fallback),
+        "stale launch started a local fallback shell: {stdout}"
+    );
+    println!(
+        "stale launch exit {:?}: {}",
+        status.code(),
+        stderr.lines().next().unwrap_or_default()
+    );
 }
 
 #[test]

@@ -1,59 +1,27 @@
 use super::*;
 
 #[test]
-fn closing_projects_by_keyboard_preserves_drafts_and_keeps_navigation_usable() {
+fn closing_projects_preserves_drafts_and_keeps_navigation_usable() {
     use caelum_core::application::{Command, Event, Reply};
     let mut rt = design_runtime("sidebar-projects", (800.0, 620.0));
     fill(&mut rt, "live-draft-0", "Retain this project draft café");
-    let project = crate::code_view::source_key("/projects/rune", "project");
-    reveal(&mut rt, &project);
-    click(&mut rt, &project);
-    reveal(
-        &mut rt,
-        &crate::code_view::source_key("/projects/caelum", "project"),
-    );
-    click(
-        &mut rt,
-        &crate::code_view::source_key("/projects/caelum", "project"),
-    );
-    let close = crate::code_view::source_key("/projects/rune", "close-project");
-    reveal(&mut rt, &close);
-    click(&mut rt, &close);
-    assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(0));
-    let first = crate::code_view::source_key("/projects/caelum", "project");
-    assert!(rt.accessibility_action(&first, rune::accesskit::Action::Focus, None));
-    key(&mut rt, Key::Tab, Mods::default());
-    key(&mut rt, Key::Right, Mods::default());
-    advance(&mut rt, 0.2);
-    assert!(
-        element(
-            &rt,
-            &crate::code_view::source_key("/projects/caelum", "close-project")
-        )
-        .focused,
-        "focused: {:?}",
-        rt.elements()
-            .iter()
-            .filter(|e| e.focused)
-            .map(|e| &e.key)
-            .collect::<Vec<_>>()
-    );
-    key(&mut rt, Key::Text(" ".into()), Mods::default());
-    advance(&mut rt, 0.4);
-    assert!(
-        !rt.state
-            .live
-            .as_ref()
-            .unwrap()
-            .app
-            .project_is_open("/projects/caelum")
-    );
-    assert_eq!(
-        rt.state.live.as_ref().unwrap().drafts[0].text,
-        "Retain this project draft café"
-    );
-    fill(&mut rt, "session-search", "Refine");
-    assert!(rt.find("live-session-0").is_none());
+    for path in ["/projects/rune", "/projects/caelum"] {
+        show_launcher(&mut rt);
+        click(&mut rt, &launch_key(path));
+    }
+    let close = |rt: &mut Runtime<Workspace>, path: &str| {
+        show_launcher(rt);
+        let project = launch_key(path);
+        reveal(rt, &project);
+        secondary(rt, &project);
+        choose_context(rt, "Close project");
+        key(rt, Key::Escape, Mods::default());
+        advance(rt, 0.4);
+    };
+    let selected = rt.state.live.as_ref().unwrap().app.selected;
+    close(&mut rt, "/projects/rune");
+    assert_eq!(rt.state.live.as_ref().unwrap().app.selected, selected);
+    close(&mut rt, "/projects/caelum");
     rt.update(|s, _| {
         let l = s.live.as_mut().unwrap();
         l.app.open_project("/projects/caelum".into());
@@ -73,24 +41,20 @@ fn closing_projects_by_keyboard_preserves_drafts_and_keeps_navigation_usable() {
         ));
     });
     advance(&mut rt, 0.4);
-    assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(0));
+    assert!(rt.state.live.as_ref().unwrap().app.selected.is_some());
     assert_eq!(
         rt.state.live.as_ref().unwrap().drafts[0].text,
         "Retain this project draft café"
     );
+    click(&mut rt, "search-sessions");
+    fill(&mut rt, "session-search", "no-such-session-xyz");
+    assert!(rt.find("live-session-0").is_none());
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
     for path in ["/projects/website", "/projects/tools", "/projects/caelum"] {
-        reveal(
-            &mut rt,
-            &crate::code_view::source_key(path, "close-project"),
-        );
-        click(
-            &mut rt,
-            &crate::code_view::source_key(path, "close-project"),
-        );
-        advance(&mut rt, 0.4);
+        close(&mut rt, path);
     }
     assert!(rt.state.live.as_ref().unwrap().app.selected.is_none());
-    assert!(element(&rt, "open-project").focused);
     assert!(rt.find("welcome-open").is_some());
     assert!(rt.find("message-composer").is_none());
 }

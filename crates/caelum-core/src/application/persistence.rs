@@ -8,9 +8,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod appearance;
 mod migration;
 mod native_profiles;
 mod remote_history;
+
+pub use appearance::TranscriptDensity;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ModeThemes {
+    pub light_theme_family: Option<String>,
+    pub dark_theme_family: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -18,7 +28,14 @@ pub struct Preferences {
     pub files: BTreeMap<String, FileWorkspace>,
     pub theme: String,
     pub theme_family: String,
+    #[serde(flatten)]
+    pub mode_themes: Box<ModeThemes>,
     pub accent_color: String,
+    pub density: TranscriptDensity,
+    pub contrast: i8,
+    pub translucent_sidebar: bool,
+    pub ui_font: String,
+    pub code_font: String,
     pub home_background: String,
     pub peaceful_mode: bool,
     pub dim_inactive_split: bool,
@@ -47,7 +64,13 @@ impl Default for Preferences {
             files: BTreeMap::new(),
             theme: "system".into(),
             theme_family: "caelum".into(),
-            accent_color: "violet".into(),
+            mode_themes: Box::default(),
+            accent_color: "theme".into(),
+            density: TranscriptDensity::Comfortable,
+            contrast: 0,
+            translucent_sidebar: false,
+            ui_font: String::new(),
+            code_font: String::new(),
             home_background: "default".into(),
             peaceful_mode: false,
             dim_inactive_split: true,
@@ -126,6 +149,24 @@ impl Preferences {
             value["accentColor"].as_str()
         {
             settings.accent_color = accent.into();
+        }
+        if let Some(density) = value["density"].as_str().and_then(TranscriptDensity::parse) {
+            settings.density = density;
+        }
+        if let Some(contrast) = value["contrast"].as_i64() {
+            settings.contrast = contrast.clamp(-2, 2) as i8;
+        }
+        if let Some(font) = value["uiFont"]
+            .as_str()
+            .filter(|font| !font.trim().is_empty())
+        {
+            settings.ui_font = font.trim().into();
+        }
+        if let Some(font) = value["codeFont"]
+            .as_str()
+            .filter(|font| !font.trim().is_empty())
+        {
+            settings.code_font = font.trim().into();
         }
         if value["defaultProvider"] == "opencode" {
             settings.default_provider = Provider::OpenCode;

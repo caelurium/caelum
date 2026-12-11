@@ -487,10 +487,13 @@ fn splitting_projects_keeps_primary_syncs_active_project_and_creates_draft_when_
         Some(project_a.as_str())
     );
 
-    // Click the sidebar split button on project_b.
-    let split_b = crate::code_view::source_key(&project_b, "split-project");
-    reveal(&mut rt, &split_b);
-    click(&mut rt, &split_b);
+    // Open beta in the split pane from its project context menu.
+    show_launcher(&mut rt);
+    let beta = launch_key(&project_b);
+    reveal(&mut rt, &beta);
+    secondary(&mut rt, &beta);
+    choose_context(&mut rt, "Open in split right");
+    key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.2);
 
     let l = rt.state.live.as_ref().unwrap();

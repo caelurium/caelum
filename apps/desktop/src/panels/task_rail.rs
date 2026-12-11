@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use caelum_core::application::{TaskRail, TaskStep, TaskStepStatus};
-use rune::{El, TextEdit, TextStyle, col, icon, row, text, text_input};
+use rune::{El, TextEdit, col, icon, row, text};
 use rune_kit::{ButtonVariant, Kit, glyphs};
 
 use crate::context::EditMenu;
@@ -96,73 +96,99 @@ pub fn task_rail(s: &Workspace, k: &Kit, index: usize, padding: f32, split: bool
         0.0
     };
 
+    let status = status_indicator(
+        if finished {
+            TaskStepStatus::Done
+        } else if rail.has_running_step() {
+            TaskStepStatus::InProgress
+        } else {
+            TaskStepStatus::Pending
+        },
+        k,
+    );
+    let done_badge = text(format!("{done}/{total} done"))
+        .font(k.ty.mono)
+        .color(if finished {
+            k.c.success.fg
+        } else {
+            k.c.text_muted
+        })
+        .px(5.0)
+        .py(1.0)
+        .radius(4.0)
+        .fill(k.c.layer_03);
+    let title = text(summary_title)
+        .font(k.ty.small_medium)
+        .color(k.c.text_base)
+        .truncate()
+        .grow(1.0)
+        .min_w(0.0);
+    let elapsed = active_elapsed.map(|value| text(value).font(k.ty.mono).color(k.c.text_faint));
+    let progress = row()
+        .w(40.0)
+        .h(4.0)
+        .radius(2.0)
+        .fill(k.c.layer_03)
+        .clip_rounded(2.0)
+        .a11y_hidden()
+        .children((progress_fraction > 0.0).then(|| {
+            rune::el()
+                .w_frac(progress_fraction)
+                .min_w(2.0)
+                .h_full()
+                .fill(if finished {
+                    k.c.success.fg
+                } else {
+                    k.c.text_accent
+                })
+        }));
+    let disclosure = ui::disclosure(expanded, k);
+    let pane_width = rune::memo::window_layout(&format!("{prefix}-transcript-{index}"))
+        .or_else(|| rune::memo::window_layout("main-pane"))
+        .map_or(l.window_width.get(), |rect| rect[2]);
+    let header = if pane_width < 560.0 {
+        col()
+            .w_full()
+            .px(8.0)
+            .py(5.0)
+            .gap(3.0)
+            .radius(6.0)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(8.0)
+                    .child(status)
+                    .child(title)
+                    .children(elapsed)
+                    .child(disclosure),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(8.0)
+                    .child(done_badge)
+                    .child(progress),
+            )
+    } else {
+        row()
+            .grow(1.0)
+            .min_w(0.0)
+            .center_y()
+            .gap(8.0)
+            .px(8.0)
+            .py(5.0)
+            .radius(6.0)
+            .child(status)
+            .child(done_badge)
+            .child(title)
+            .children(elapsed)
+            .child(progress)
+            .child(disclosure)
+    };
     let header_trigger = k
-        .interactive(
-            row()
-                .grow(1.0)
-                .min_w(0.0)
-                .center_y()
-                .gap(8.0)
-                .px(8.0)
-                .py(5.0)
-                .radius(6.0)
-                .child(status_indicator(
-                    if finished {
-                        TaskStepStatus::Done
-                    } else if rail.has_running_step() {
-                        TaskStepStatus::InProgress
-                    } else {
-                        TaskStepStatus::Pending
-                    },
-                    k,
-                ))
-                .child(
-                    text(format!("{done}/{total} done"))
-                        .font(k.ty.mono)
-                        .color(if finished {
-                            k.c.success.fg
-                        } else {
-                            k.c.text_muted
-                        })
-                        .px(5.0)
-                        .py(1.0)
-                        .radius(4.0)
-                        .fill(k.c.layer_03),
-                )
-                .child(
-                    text(summary_title)
-                        .font(k.ty.small_medium)
-                        .color(k.c.text_base)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
-                .children(
-                    active_elapsed
-                        .map(|elapsed| text(elapsed).font(k.ty.mono).color(k.c.text_faint)),
-                )
-                .child(
-                    row()
-                        .w(40.0)
-                        .h(4.0)
-                        .radius(2.0)
-                        .fill(k.c.layer_03)
-                        .clip_rounded(2.0)
-                        .a11y_hidden()
-                        .children((progress_fraction > 0.0).then(|| {
-                            rune::el()
-                                .w_frac(progress_fraction)
-                                .min_w(2.0)
-                                .h_full()
-                                .fill(if finished {
-                                    k.c.success.fg
-                                } else {
-                                    k.c.text_accent
-                                })
-                        })),
-                )
-                .child(ui::disclosure(expanded, k)),
-        )
+        .interactive(header)
         .key(format!("{prefix}-task-rail-toggle-{index}"))
         .role("button")
         .label(format!("Task rail: {done} of {total} done"))
@@ -209,19 +235,14 @@ pub fn task_rail(s: &Workspace, k: &Kit, index: usize, padding: f32, split: bool
                 .key(format!("{prefix}-task-rail-dismiss-{index}"))
         }));
 
-    let mut card = col()
-        .w_full()
+    let mut card = ui::card(k)
         .max_w(840.0)
-        .px(4.0)
-        .py(3.0)
-        .gap(4.0)
-        .radius(8.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
+        .gap(6.0)
+        .padding(10.0)
         .child(header);
 
     if expanded {
-        let mut list = col().w_full().px(4.0).pb(4.0).gap(2.0);
+        let mut list = col().w_full().px(2.0).pb(2.0).gap(2.0);
         for step in &rail.steps {
             list = list.child(step_row(s, k, index, prefix, step, working, now));
         }
@@ -269,10 +290,11 @@ fn step_row(
 
     let base_row = row()
         .w_full()
+        .min_h(28.0)
         .center_y()
         .gap(8.0)
         .px(6.0)
-        .py(4.0)
+        .py(3.0)
         .radius(6.0)
         .child(status_indicator(step.status, k))
         .child(
@@ -287,41 +309,27 @@ fn step_row(
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .children(can_steer.then(|| {
-            text(if steering_open {
-                "Steer"
-            } else {
-                "Edit / skip"
-            })
-            .font(TextStyle::new(10.5, 450.0))
-            .color(k.c.text_faint)
-        }))
         .children(elapsed.map(|dur| text(dur).font(k.ty.mono).color(k.c.text_faint)));
 
     let step_id = step.id.clone();
     let row_el = if can_steer {
-        k.interactive(base_row)
-            .key(format!("{prefix}-task-step-{index}-{}", step.id))
-            .role("button")
-            .label(format!("Steer pending step: {}", step.title))
-            .expanded(steering_open)
-            .focusable(true)
-            .focus_ring(1.5, 0.0, k.c.border_focus)
-            .on_press(move |s: &mut Workspace| {
-                let l = live_mut(s);
-                let already = l
-                    .task_rail
-                    .steering
-                    .as_ref()
-                    .is_some_and(|(i, id, _)| *i == index && id == &step_id);
-                if already {
-                    l.task_rail.steering = None;
-                } else {
-                    let mut edit = TextEdit::new("");
-                    edit.focused = true;
-                    l.task_rail.steering = Some((index, step_id.clone(), edit));
-                }
+        let action_step = step_id.clone();
+        base_row.child(
+            Button::new(if steering_open {
+                "Steer"
+            } else {
+                "Edit / skip"
             })
+            .variant(ButtonVariant::GhostMuted)
+            .on_press(move |s: &mut Workspace| {
+                toggle_steering(s, index, action_step.clone());
+            })
+            .build(k)
+            .h(26.0)
+            .px(8.0)
+            .help("Steer or skip this pending step")
+            .key(format!("{prefix}-task-step-{index}-{}", step.id)),
+        )
     } else {
         base_row.key(format!("{prefix}-task-step-{index}-{}", step.id))
     };
@@ -337,75 +345,81 @@ fn step_row(
     let step_for_note = step.clone();
     let step_for_skip = step.clone();
 
-    let steer_bar = row()
+    let steer_bar = col()
         .w_full()
         .pl(22.0)
         .pr(6.0)
         .py(4.0)
         .gap(6.0)
-        .center_y()
         .child(
-            text_input(edit, k.ty.small)
-                .single_line()
-                .label("Steering note")
-                .placeholder("Add note for this step…", k.c.text_muted)
-                .color(k.c.text_base)
-                .selection_color(k.selection())
+            ui::field(edit, "Steering note", "Add note for this step…", k)
                 .grow(1.0)
                 .min_w(0.0)
-                .h(26.0)
-                .px(8.0)
-                .py(4.0)
-                .radius(6.0)
-                .fill(k.c.bg_base)
-                .border(1.0, k.c.border_base)
                 .edit_menu(
                     format!("{prefix}-task-steer-input-{index}-{}", step.id),
                     |s| live_mut(s).task_rail.steering.as_mut().map(|(_, _, e)| e),
                 ),
         )
         .child(
-            Button::new("Queue note")
-                .variant(ButtonVariant::Neutral)
-                .disabled(!can_send_note)
-                .on_press(move |s: &mut Workspace| {
-                    let l = live_mut(s);
-                    let note = l
-                        .task_rail
-                        .steering
-                        .as_ref()
-                        .map(|(_, _, e)| e.text.trim().to_owned())
-                        .unwrap_or_default();
-                    if note.is_empty() {
-                        return;
-                    }
-                    let prompt = TaskRail::steering_note_prompt(&step_for_note, &note);
-                    l.task_rail.steering = None;
-                    l.schedule();
-                    l.app.send(index, prompt);
-                })
-                .build(k)
-                .h(26.0)
-                .px(8.0)
-                .key(format!("{prefix}-task-steer-note-{index}-{}", step.id)),
-        )
-        .child(
-            Button::new("Skip step")
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(move |s: &mut Workspace| {
-                    let l = live_mut(s);
-                    let prompt = TaskRail::steering_skip_prompt(&step_for_skip);
-                    l.task_rail.steering = None;
-                    l.schedule();
-                    l.app.send(index, prompt);
-                })
-                .build(k)
-                .h(26.0)
-                .px(8.0)
-                .key(format!("{prefix}-task-steer-skip-{index}-{}", step.id)),
+            row()
+                .w_full()
+                .justify_end()
+                .gap(6.0)
+                .child(
+                    Button::new("Queue note")
+                        .variant(ButtonVariant::Neutral)
+                        .disabled(!can_send_note)
+                        .on_press(move |s: &mut Workspace| {
+                            let l = live_mut(s);
+                            let note = l
+                                .task_rail
+                                .steering
+                                .as_ref()
+                                .map(|(_, _, e)| e.text.trim().to_owned())
+                                .unwrap_or_default();
+                            if note.is_empty() {
+                                return;
+                            }
+                            let prompt = TaskRail::steering_note_prompt(&step_for_note, &note);
+                            l.task_rail.steering = None;
+                            l.schedule();
+                            l.app.send(index, prompt);
+                        })
+                        .build(k)
+                        .key(format!("{prefix}-task-steer-note-{index}-{}", step.id)),
+                )
+                .child(
+                    Button::new("Skip step")
+                        .variant(ButtonVariant::GhostMuted)
+                        .on_press(move |s: &mut Workspace| {
+                            let l = live_mut(s);
+                            let prompt = TaskRail::steering_skip_prompt(&step_for_skip);
+                            l.task_rail.steering = None;
+                            l.schedule();
+                            l.app.send(index, prompt);
+                        })
+                        .build(k)
+                        .key(format!("{prefix}-task-steer-skip-{index}-{}", step.id)),
+                ),
         );
 
     col().w_full().gap(2.0).child(row_el).child(steer_bar)
+}
+
+fn toggle_steering(s: &mut Workspace, index: usize, step_id: String) {
+    let l = live_mut(s);
+    let already = l
+        .task_rail
+        .steering
+        .as_ref()
+        .is_some_and(|(i, id, _)| *i == index && id == &step_id);
+    if already {
+        l.task_rail.steering = None;
+    } else {
+        let mut edit = TextEdit::new("");
+        edit.focused = true;
+        l.task_rail.steering = Some((index, step_id, edit));
+    }
 }
 
 fn status_indicator(status: TaskStepStatus, k: &Kit) -> El {

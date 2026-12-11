@@ -431,7 +431,7 @@ pub(super) fn view(
                 draft_scroll.set(p);
             }
         }),
-        crate::composer::chrome::toolbar(s, k, controls),
+        crate::composer::chrome::toolbar(s, k, controls, None),
         context,
         k,
     );
@@ -440,7 +440,6 @@ pub(super) fn view(
         k,
         card,
         Some(padding),
-        None,
         layers,
     )))
 }

@@ -1,6 +1,33 @@
 use super::*;
 use caelum_core::application::SessionScope;
 
+fn click_row(rt: &mut Runtime<Workspace>, key: &str) {
+    let row = element(rt, key);
+    let (x, y) = (row.rect[0] + 12.0, row.rect[1] + 10.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    advance(rt, 0.1);
+}
+
+#[test]
+fn session_row_center_does_not_open_the_nested_pull_request_button() {
+    let rt = design_runtime("session-feed", (800.0, 620.0));
+    let row = element(&rt, "live-session-3");
+    let (x, y) = (
+        row.rect[0] + row.rect[2] / 2.0,
+        row.rect[1] + row.rect[3] / 2.0,
+    );
+    let hit = rt
+        .element_at_with(x, y, rune::Pick::new().interactive(true))
+        .expect("interactive row surface");
+    assert_eq!(
+        hit.key(),
+        Some("live-session-3"),
+        "row centre landed on {hit:?}"
+    );
+}
+
 #[test]
 fn sidebar_pr_opens_the_review_without_selecting_its_session() {
     let mut rt = design_runtime("session-review-feedback", (800.0, 620.0));
@@ -23,7 +50,7 @@ fn sidebar_pr_opens_the_review_without_selecting_its_session() {
             "https://github.com/example/caelum/pull/95".into()
         ))
     );
-    click(&mut rt, "live-session-0");
+    click_row(&mut rt, "live-session-0");
     assert_eq!(
         crate::live::live(&rt.state).panels.screen,
         crate::panels::Screen::Conversation
@@ -314,7 +341,7 @@ fn feed_filters_and_scope_keep_session_identity_drafts_and_saved_preferences() {
         let mut rt = design_runtime("session-feed", size);
         fill(&mut rt, "live-draft-0", "Keep café draft");
         reveal(&mut rt, "live-session-3");
-        click(&mut rt, "live-session-3");
+        click_row(&mut rt, "live-session-3");
         assert_eq!(
             rt.state
                 .live
@@ -343,6 +370,7 @@ fn feed_filters_and_scope_keep_session_identity_drafts_and_saved_preferences() {
                 .session_scope,
             SessionScope::AllProjects
         );
+        click(&mut rt, "search-sessions");
         fill(&mut rt, "session-search", "no result");
         assert!(
             rt.elements()
@@ -390,7 +418,7 @@ fn thousands_of_sessions_mount_only_a_window_and_keyboard_reaches_later_rows() {
         .app
         .session_feed(None, "", false);
     reveal(&mut rt, &format!("live-session-{}", order[0]));
-    click(&mut rt, &format!("live-session-{}", order[0]));
+    click_row(&mut rt, &format!("live-session-{}", order[0]));
     for _ in 0..35 {
         key(&mut rt, Key::Down, Mods::default());
         advance(&mut rt, 0.05);
@@ -399,7 +427,10 @@ fn thousands_of_sessions_mount_only_a_window_and_keyboard_reaches_later_rows() {
         rt.state.live.as_ref().unwrap().app.selected,
         Some(order[35])
     );
-    assert!(element(&rt, &format!("live-session-{}", order[35])).visible[3] > 72.0);
+    assert!(
+        element(&rt, &format!("live-session-{}", order[35])).visible[3]
+            > crate::live::SESSION_ROW_HEIGHT - 12.0
+    );
     eprintln!("2,006 sessions at 800×620: {mounted} mounted rows; keyboard reached row 36");
 }
 
@@ -572,4 +603,111 @@ fn sidebar_cards_keep_multiline_session_titles_within_their_row() {
         actions[1] + actions[3] <= card[1] + card[3] + 1.0,
         "sidebar card bottom row overflowed onto following rows: card={card:?} actions={actions:?}"
     );
+}
+
+#[test]
+fn merged_worktree_pull_requests_render_only_from_the_exact_lifecycle_record() {
+    let rt = design_runtime("sidebar-worktrees", (800.0, 620.0));
+    let live = crate::live::live(&rt.state);
+    let index = live
+        .app
+        .sessions
+        .iter()
+        .position(|session| session.scope.project == "/projects/caelum-native")
+        .expect("worktree session");
+    let badge = element(&rt, &format!("session-merged-{index}"));
+    assert_eq!(
+        badge.label.as_deref(),
+        Some("Merged pull request #42"),
+        "{badge:?}"
+    );
+    assert!(badge.visible[2] > 0.0);
+}
+
+#[test]
+fn stale_discovered_pull_request_keeps_cached_lifecycle_in_the_sidebar() {
+    use caelum_core::application::Review;
+    use serde_json::json;
+
+    for (state, prefix) in [("MERGED", "Merged"), ("CLOSED", "Closed")] {
+        for size in [(800.0, 620.0), (1280.0, 1000.0)] {
+            for dark in [false, true] {
+                let app = spec();
+                let mut workspace = crate::evaluation::design();
+                crate::evaluation::scene(&mut workspace, "session-review-feedback");
+                let mut rt = Runtime::new(workspace, app.view, size, Env::new(dark, 1.0));
+                rt.poll = app.poll;
+                rt.on_key = app.on_key;
+                rt.set_font_families(app.families.0, app.families.1);
+                advance(&mut rt, 0.4);
+                let (project, url) = {
+                    let l = crate::live::live(&rt.state);
+                    let session = &l.app.sessions[0];
+                    let pr = l.app.session_pull_request(session).unwrap();
+                    (session.scope.project.clone(), pr.url.clone())
+                };
+                rt.update(|s, _| {
+                    let l = crate::live::live_mut(s);
+                    let details = serde_json::from_value(json!({
+                        "number": 95,
+                        "title": "Refine session navigation",
+                        "url": url,
+                        "isDraft": false,
+                        "body": "",
+                        "state": state,
+                        "author": {"login": "fixture"},
+                        "baseRefName": "main",
+                        "headRefName": "feat/session-navigation",
+                        "headRefOid": "a".repeat(40),
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "CLEAN",
+                        "additions": 1,
+                        "deletions": 1,
+                        "changedFiles": 1,
+                        "reviewDecision": "APPROVED",
+                        "statusCheckRollup": [],
+                    }))
+                    .unwrap();
+                    let mut review = Review::default();
+                    review.set_details(details);
+                    l.app
+                        .services
+                        .reviews
+                        .insert((project.clone(), url.clone()), review);
+                    l.app.services.revision += 1;
+                });
+                advance(&mut rt, 0.25);
+                let button = element(&rt, "session-pull-request-0");
+                assert_eq!(
+                    button.label.as_deref(),
+                    Some(&format!("{prefix} pull request #95: Refine session navigation")[..]),
+                    "stale discovery must not paint {state} as open ({size:?}, dark={dark})"
+                );
+                let number = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| {
+                        !e.exiting
+                            && e.text.as_deref() == Some("#95")
+                            && e.path.contains("session-pull-request-0")
+                    })
+                    .expect("pull request number");
+                let k = crate::theme::kit(dark);
+                let expected = if state == "MERGED" {
+                    crate::theme::merged_pull_request(&k)
+                } else {
+                    k.c.danger.fg
+                };
+                assert_eq!(
+                    number.text_color,
+                    Some(expected),
+                    "lifecycle ink ({state}, {size:?}, dark={dark})"
+                );
+                click(&mut rt, "session-pull-request-0");
+                let l = crate::live::live(&rt.state);
+                assert_eq!(l.panels.screen, crate::panels::Screen::Review);
+                assert_eq!(l.panels.review, Some((project, url)));
+            }
+        }
+    }
 }
