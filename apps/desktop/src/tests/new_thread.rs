@@ -4,6 +4,47 @@ use crate::split::{ActivePane, SecondaryPane, SplitOrientation};
 use caelum_core::application::{Provider, Scope};
 
 #[test]
+fn boat_new_thread_keeps_the_displayed_unsent_editor() {
+    use caelum_core::remote::VmProvider;
+
+    let id = "checkout-example";
+    for provider in [VmProvider::Pi, VmProvider::Codex] {
+        let mut rt = design_runtime("", (800., 620.));
+        rt.update(|s, _| {
+            crate::remote::scene(s, "remote-model-draft");
+            let checkout = live_mut(s).app.remote.saved.checkouts.get_mut(id).unwrap();
+            checkout.thread.provider = provider;
+            if provider == VmProvider::Pi {
+                checkout.thread.local_id = Some("pi-draft".into());
+            }
+        });
+        advance(&mut rt, 0.2);
+        let before = live(&rt.state).app.remote.saved.checkouts[id]
+            .thread
+            .clone();
+        let field = format!("remote-draft-{}", before.editor_key(id));
+        assert!(!before.draft.is_empty());
+
+        click(&mut rt, "thread-tabs-new");
+        key(
+            &mut rt,
+            Key::Command('n'),
+            Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        );
+        advance(&mut rt, 0.2);
+
+        let l = live(&rt.state);
+        assert_eq!(l.panels.screen, crate::panels::Screen::Remote);
+        assert_eq!(l.app.remote.saved.checkouts[id].thread, before);
+        assert!(l.app.remote.saved.checkouts[id].other_threads.is_empty());
+        assert!(element(&rt, &field).focused);
+    }
+}
+
+#[test]
 fn split_secondary_new_thread_keeps_the_focused_draft_and_hidden_primary() {
     let mut rt = live_runtime_size((1280.0, 1000.0));
     rt.update(|s, _| {
@@ -119,6 +160,61 @@ fn sidebar_project_new_session_does_not_reuse_the_displayed_draft() {
     assert_eq!(l.app.sessions[0].draft, "Displayed project draft");
     assert_eq!(l.app.sessions[fresh].title, "New session");
     assert!(l.app.sessions[fresh].draft.is_empty());
+}
+
+#[test]
+fn native_new_thread_from_secondary_keeps_the_focused_unsent_draft() {
+    let mut rt = design_runtime("", (1280.0, 1000.0));
+    rt.update(|s, _| crate::remote::scene(s, "native-connected"));
+    advance(&mut rt, 0.2);
+    let primary = live(&rt.state).app.selected.unwrap();
+    click(&mut rt, "thread-tabs-new");
+    advance(&mut rt, 0.2);
+    let secondary = live(&rt.state).app.selected.unwrap();
+    assert_ne!(secondary, primary, "the new native draft gets its own slot");
+    fill(
+        &mut rt,
+        &format!("live-draft-{secondary}"),
+        "Focused native draft",
+    );
+    rt.update(|s, _| live_mut(s).app.select(primary));
+    rt.update(|s, _| crate::split::open_session(s, secondary, SplitOrientation::Vertical));
+    advance(&mut rt, 0.2);
+    assert_eq!(live(&rt.state).split.active, ActivePane::Secondary);
+    let before = live(&rt.state).app.sessions.len();
+
+    key(
+        &mut rt,
+        Key::Command('n'),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    advance(&mut rt, 0.2);
+
+    let l = live(&rt.state);
+    assert_eq!(
+        l.app.selected,
+        Some(primary),
+        "the hidden primary stays selected"
+    );
+    assert_eq!(
+        l.app.sessions.len(),
+        before,
+        "the focused native draft is reused"
+    );
+    assert_eq!(
+        l.app.sessions[primary].draft,
+        "Check the tests for this change."
+    );
+    assert_eq!(l.app.sessions[secondary].draft, "Focused native draft");
+    assert_eq!(l.drafts[secondary].text, "Focused native draft");
+    assert_eq!(l.split.active, ActivePane::Secondary);
+    assert_eq!(
+        l.split.visible_secondary(),
+        Some(&SecondaryPane::Session(secondary))
+    );
 }
 
 #[test]

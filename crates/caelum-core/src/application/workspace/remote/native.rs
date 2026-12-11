@@ -96,6 +96,18 @@ impl Workspace {
         provider: Provider,
         intent: SessionIntent,
     ) -> Option<usize> {
+        self.open_vm_session_for_thread(id, provider, intent, None)
+    }
+
+    /// Opens a native VM session while keeping the focused composer's unsent draft. The
+    /// displayed slot may be the secondary split pane, not `selected`.
+    pub fn open_vm_session_for_thread(
+        &mut self,
+        id: &str,
+        provider: Provider,
+        intent: SessionIntent,
+        displayed: Option<usize>,
+    ) -> Option<usize> {
         let checkout = self.remote.saved.checkouts.get(id)?;
         if matches!(self.remote.jobs.get(id), Some(Job::Deleting(_)))
             || self.remote.branch_checks.contains_key(id)
@@ -110,6 +122,12 @@ impl Workspace {
         } else {
             available[0]
         };
+        if intent == SessionIntent::New {
+            if !ready {
+                return None;
+            }
+            return Some(self.new_thread(Scope { project, provider }, displayed));
+        }
         if intent == SessionIntent::Reopen && checkout.thread.awaiting_native() {
             if !ready || self.remote.jobs.contains_key(id) {
                 return None;
@@ -133,11 +151,7 @@ impl Workspace {
         }
         let eligible = |index: usize| {
             let s = &self.sessions[index];
-            s.scope.project == project
-                && !s.forgotten()
-                && !s.archived()
-                && (intent == SessionIntent::Reopen
-                    || (ready && s.scope.provider == provider && s.unused_thread_draft()))
+            s.scope.project == project && !s.forgotten() && !s.archived()
         };
         let existing = self
             .remembered_checkouts
