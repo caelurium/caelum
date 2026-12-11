@@ -272,6 +272,7 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
         l.app.remote.changes.insert(id,Changes::Ready(Review{revision:Revision{branch:"feat/remote-checkout".into(),head:"a".repeat(40),index:"b".repeat(40),tree:"c".repeat(40)},
             status:"## feat/remote-checkout\n M src/server.rs".into(),patch:"diff --git a/src/server.rs b/src/server.rs\n--- a/src/server.rs\n+++ b/src/server.rs\n@@ -1,3 +1,4 @@\n fn routes() {\n+    add_health_check();\n     start_server();\n }\n".into()}));
         super::changes::sync(l);
+        l.panels.inspector = Screen::Changes;
         s.inspector.set_open(true);
     }
 }

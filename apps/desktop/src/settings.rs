@@ -1,5 +1,9 @@
 //! Settings navigation and native controls. Preferences and async work live in core.
 mod providers;
+mod search;
+mod sections;
+
+pub(crate) use search::key;
 
 use crate::context::EditMenu;
 use crate::{
@@ -8,14 +12,11 @@ use crate::{
     panels, ui,
 };
 use crate::{select::Select, ui::Button};
-use caelum_core::{
-    application::{Provider, Task},
-    updates,
-};
-use rune::{El, FileDialogOptions, ScrollSpec, TextStyle, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, ScrollBar, SelectAppearance, Switch, glyphs};
+use caelum_core::application::{Preferences, Provider};
+use rune::{El, ScrollSpec, col, el, icon, row, text, text_input};
+use rune_kit::{Kit, ScrollBar, SelectAppearance, glyphs, shell::Page as WindowPage};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Page {
     #[default]
     Appearance,
@@ -24,6 +25,43 @@ pub enum Page {
     Worktrees,
     Notifications,
     About,
+}
+
+impl Page {
+    pub(crate) const ALL: [Page; 6] = [
+        Page::Appearance,
+        Page::Providers,
+        Page::Remote,
+        Page::Worktrees,
+        Page::Notifications,
+        Page::About,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Appearance => "Appearance",
+            Self::Providers => "Providers",
+            Self::Remote => "Remote machines",
+            Self::Worktrees => "Worktrees",
+            Self::Notifications => "Notifications",
+            Self::About => "About",
+        }
+    }
+
+    pub(crate) fn glyph(self) -> &'static rune::Icon {
+        match self {
+            Self::Appearance => &crate::APPEARANCE,
+            Self::Providers => &ui::SLIDERS,
+            Self::Remote => &ui::SERVER,
+            Self::Worktrees => &ui::BRANCH,
+            Self::Notifications => &ui::BELL,
+            Self::About => &crate::ORBIT,
+        }
+    }
+
+    pub(crate) fn key(self) -> String {
+        format!("settings-{}", self.label().to_lowercase())
+    }
 }
 
 fn settings_provider(s: &Workspace) -> Provider {
@@ -69,12 +107,36 @@ pub(crate) fn open(l: &mut crate::live::Live) {
                 .map(|s| s.scope.project.clone())
                 .or_else(|| l.app.active_project.clone()),
         };
+        l.panels.settings_search.clear();
+        l.panels.settings_search.focused = false;
+        l.panels.settings_search_cursor = 0;
         panels::open_page(l, panels::Screen::Settings);
     }
 }
 
+pub(crate) fn is_open(s: &Workspace) -> bool {
+    s.live
+        .as_ref()
+        .is_some_and(|l| l.panels.route_screen() == Some(panels::Screen::Settings))
+}
+
 pub(crate) fn heading(title: &str, detail: &str, k: &Kit) -> El {
     ui::section(title, detail, k).pb(8.0)
+}
+
+pub(crate) fn row_key(title: &str) -> String {
+    let mut key = String::from("settings-row-");
+    for ch in title.chars() {
+        if ch.is_ascii_alphanumeric() {
+            key.push(ch.to_ascii_lowercase());
+        } else if !key.ends_with('-') {
+            key.push('-');
+        }
+    }
+    while key.ends_with('-') {
+        key.pop();
+    }
+    key
 }
 
 pub(crate) fn setting_row(title: &str, detail: &str, control: El, k: &Kit) -> El {
@@ -95,32 +157,136 @@ pub(crate) fn setting_row(title: &str, detail: &str, control: El, k: &Kit) -> El
         .center_y()
         .child(label)
         .child(control.min_w(232.0))
+        .role("group")
+        .label(title)
+        .key(row_key(title))
+}
+
+pub(crate) fn window(s: &Workspace, k: &Kit, titlebar_inset: f32, layers: &mut Vec<El>) -> El {
+    let page = WindowPage::new(surface(s, k, layers))
+        .titlebar_inset(titlebar_inset)
+        .flat_main(true)
+        .build(k);
+    crate::live::overlays(s, k, layers);
+    panels::overlays(s, k, layers);
+    crate::models::overlay(s, k, layers);
+    crate::context::overlay(s, k, layers);
+    crate::live::delete_confirmation(s, k, layers);
+    col()
+        .w_full()
+        .h_full()
+        .on_key(crate::keys::on_key)
+        .on_secondary_press(crate::context::workspace)
+        .child(page)
+        .children(std::mem::take(layers))
 }
 
 pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
-    let page = live(s).panels.settings_page;
-    let compact = rune::memo::window_layout("main-pane").is_some_and(|r| r[2] < 680.);
-    let mut nav = if compact {
-        row().w_full().flex_wrap()
-    } else {
-        col().w(154.)
-    }
-    .gap(4.0)
-    .role("tablist")
-    .label("Settings sections")
-    .focus_group()
-    .key("settings-navigation");
-    for (name, target, glyph) in [
-        ("Appearance", Page::Appearance, &crate::APPEARANCE),
-        ("Providers", Page::Providers, &ui::SLIDERS),
-        ("Remote machines", Page::Remote, &ui::SERVER),
-        ("Worktrees", Page::Worktrees, &ui::BRANCH),
-        ("Notifications", Page::Notifications, &ui::BELL),
-        ("About", Page::About, &crate::ORBIT),
-    ] {
-        nav = nav.child(
+    surface(s, k, layers)
+}
+
+fn surface(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
+    row()
+        .key("settings-page")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(navigation(s, k))
+        .child(el().w(1.0).h_full().fill(k.c.border_weak).a11y_hidden())
+        .child(content(s, k, layers))
+}
+
+fn navigation(s: &Workspace, k: &Kit) -> El {
+    let l = live(s);
+    let page = l.panels.settings_page;
+    let query = &l.panels.settings_search;
+    let route = l.panels.route_id();
+    let compact = rune::memo::window_layout("shell").is_some_and(|r| r[2] < 960.0);
+    let width = if compact { 196.0 } else { 232.0 };
+    let back = k
+        .interactive(
+            row()
+                .w_full()
+                .h(30.0)
+                .px(8.0)
+                .gap(7.0)
+                .center_y()
+                .radius(6.0)
+                .child(icon(&ui::BACK, 14.0).color(k.c.icon_muted).a11y_hidden())
+                .child(
+                    text("Back to app")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_muted)
+                        .truncate(),
+                ),
+        )
+        .role("button")
+        .label("Back to app")
+        .help("Return to the workspace")
+        .focusable(true)
+        .focus_ring(1.5, 0.0, k.c.border_focus)
+        .on_press_tx(move |s: &mut Workspace, tx| {
+            if live(s).panels.route_id() == route {
+                panels::back(s, tx);
+            }
+        })
+        .key("workspace-back");
+    let search = row()
+        .key("settings-search-field")
+        .w_full()
+        .h(32.0)
+        .px(9.0)
+        .gap(7.0)
+        .center_y()
+        .radius(6.0)
+        .fill(if query.focused {
+            k.c.bg_base
+        } else {
+            ui::tonal_fill(k)
+        })
+        .border(
+            1.0,
+            if query.focused {
+                k.c.border_focus
+            } else {
+                rune::Color::TRANSPARENT
+            },
+        )
+        .child(
+            icon(&glyphs::SEARCH, 13.0)
+                .color(k.c.icon_muted)
+                .a11y_hidden(),
+        )
+        .child(
+            text_input(query, k.ty.ui)
+                .single_line()
+                .label("Search settings")
+                .placeholder("Search settings…", k.c.text_faint)
+                .color(k.c.text_base)
+                .selection_color(k.selection())
+                .grow(1.0)
+                .min_w(0.0)
+                .h(30.0)
+                .py(5.0)
+                .key("settings-search")
+                .edit_menu("settings-search", |s| {
+                    Some(&mut live_mut(s).panels.settings_search)
+                })
+                .on_input_key(search::input_key),
+        );
+    let mut sections = col()
+        .w_full()
+        .gap(2.0)
+        .role("tablist")
+        .label("Settings sections")
+        .focus_group()
+        .key("settings-navigation");
+    for target in Page::ALL {
+        let name = target.label();
+        sections = sections.child(
             k.interactive(
                 row()
+                    .w_full()
                     .h(34.0)
                     .px(8.0)
                     .gap(8.0)
@@ -131,12 +297,12 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                     } else {
                         rune::Color::TRANSPARENT
                     })
-                    .child(icon(glyph, 14.0).color(if page == target {
+                    .child(icon(target.glyph(), 14.0).color(if page == target {
                         k.c.icon_base
                     } else {
                         k.c.icon_muted
                     }))
-                    .children((!compact || page == target).then(|| {
+                    .child(
                         text(name)
                             .font(k.ty.ui_medium)
                             .color(if page == target {
@@ -144,8 +310,8 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                             } else {
                                 k.c.text_muted
                             })
-                            .truncate()
-                    })),
+                            .truncate(),
+                    ),
             )
             .role("tab")
             .label(name)
@@ -154,25 +320,67 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .focus_selected(page == target)
             .focus_ring(1.5, 0.0, k.c.border_focus)
             .on_press_tx(move |s: &mut Workspace, tx| {
-                let p = &mut live_mut(s).panels;
-                p.settings_page = target;
-                p.settings_menu = None;
+                let l = live_mut(s);
+                l.panels.settings_page = target;
+                l.panels.settings_menu = None;
+                l.panels.settings_search.clear();
+                l.panels.settings_search.focused = false;
+                l.panels.settings_search_cursor = 0;
                 tx.scroll_to_y("settings-scroll", 0.0);
             })
-            .key(format!("settings-{}", name.to_lowercase())),
+            .key(target.key()),
         );
     }
-    let body = match page {
-        Page::Appearance => panels::appearance_settings(s, k),
-        Page::Providers => providers(s, k, layers),
-        Page::Remote => crate::remote::settings(s, k),
-        Page::Worktrees => worktrees(s, k),
-        Page::Notifications => notifications(s, k),
-        Page::About => about(s, k),
+    col()
+        .w(width)
+        .min_w(width)
+        .h_full()
+        .min_h(0.0)
+        .px(12.0)
+        .pt(12.0)
+        .pb(12.0)
+        .gap(6.0)
+        .fill(k.c.bg_deep)
+        .child(back)
+        .child(search)
+        .child(sections.pt(6.0))
+        .child(el().grow(1.0))
+        .child(ui::divider(k))
+        .child(
+            k.interactive(
+                row().w_full().h(30.0).px(8.0).center_y().radius(6.0).child(
+                    text("Restore defaults")
+                        .font(k.ty.ui)
+                        .color(k.c.text_muted)
+                        .truncate(),
+                ),
+            )
+            .role("button")
+            .label("Restore defaults")
+            .help("Reset settings without removing provider credentials or worktrees")
+            .focusable(true)
+            .focus_ring(1.5, 0.0, k.c.border_focus)
+            .on_press(restore_defaults)
+            .key("settings-restore-defaults"),
+        )
+}
+
+fn content(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
+    let query = live(s).panels.settings_search.text.trim().to_owned();
+    let body = if query.is_empty() {
+        page_body(s, k, layers)
+    } else {
+        search::results(s, k, &query)
     };
-    let mut content = col().w_full().max_w(680.0).gap(12.0).pr(6.0).child(body);
+    let mut column = col()
+        .w_full()
+        .max_w(680.0)
+        .px(24.0)
+        .py(20.0)
+        .gap(12.0)
+        .child(body);
     if let Some(error) = live(s).app.persistence_error() {
-        content = content.child(
+        column = column.child(
             ui::notice("Couldn’t save settings", error, k)
                 .key("settings-save-error")
                 .role("alert")
@@ -185,32 +393,51 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 ),
         );
     }
-    let surface = if compact { col() } else { row() };
-    surface
-        .key("settings-page")
-        .w_full()
-        .h_full()
+    col()
+        .grow(1.0)
+        .min_w(0.0)
         .min_h(0.0)
-        .gap(12.0)
-        .child(nav)
-        .child(if compact {
-            ui::divider(k)
-        } else {
-            rune::el().w(1.0).self_stretch().fill(k.c.border_muted)
+        .h_full()
+        .items_center()
+        .scroll(ScrollSpec {
+            stick_bottom: false,
         })
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .min_h(0.0)
-                .self_stretch()
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(content)
-                .key("settings-scroll")
-                .scroll_bar(k),
-        )
+        .on_key_preview(|s: &mut Workspace, ev, tx| {
+            (ev.key == rune::Key::Escape || ev.is_command('f'))
+                && live(s).panels.settings_menu.is_none()
+                && crate::on_key(s, ev, tx)
+        })
+        .child(column)
+        .key("settings-scroll")
+        .scroll_bar(k)
+}
+
+fn page_body(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
+    match live(s).panels.settings_page {
+        Page::Appearance => panels::appearance_settings(s, k),
+        Page::Providers => providers(s, k, layers),
+        Page::Remote => crate::remote::settings(s, k),
+        Page::Worktrees => sections::worktrees(s, k),
+        Page::Notifications => sections::notifications(s, k),
+        Page::About => sections::about(s, k),
+    }
+}
+
+fn restore_defaults(s: &mut Workspace) {
+    let defaults = Preferences::default();
+    let l = live_mut(s);
+    let p = &mut l.app.preferences;
+    p.reset_appearance();
+    p.session_scope = defaults.session_scope;
+    p.notifications = defaults.notifications;
+    p.notification_mode = defaults.notification_mode;
+    p.sound_volume = defaults.sound_volume;
+    p.background_shells = defaults.background_shells;
+    p.input_needed = defaults.input_needed;
+    p.worktree_idle_days = defaults.worktree_idle_days;
+    p.weekly_worktree_cleanup = defaults.weekly_worktree_cleanup;
+    p.context_warning_percent = defaults.context_warning_percent;
+    p.context_critical_percent = defaults.context_critical_percent;
 }
 
 fn picker(
@@ -248,379 +475,4 @@ fn picker(
 
 fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     providers::providers(s, k, layers)
-}
-
-fn worktrees(s: &Workspace, k: &Kit) -> El {
-    let idle_days = live(s).app.worktree_idle_days();
-    let weekly = live(s).app.weekly_worktree_cleanup();
-    let mut thresholds = ui::segmented_track();
-    for days in [7u32, 14, 30] {
-        thresholds = thresholds.child(
-            ui::segment(&format!("{days} days"), idle_days == days, k)
-                .on_press(move |s: &mut Workspace| {
-                    live_mut(s).app.set_worktree_idle_days(days);
-                })
-                .key(format!("worktree-idle-{days}")),
-        );
-    }
-    col()
-        .w_full()
-        .gap(12.0)
-        .child(heading("Worktrees", "", k))
-        .child(ui::caption("Storage directory", k))
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    ui::field(
-                        &live(s).panels.directory,
-                        "Worktree storage directory",
-                        "~/.caelum/worktrees",
-                        k,
-                    )
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .edit_menu("worktree-directory", |s| {
-                        Some(&mut live_mut(s).panels.directory)
-                    }),
-                )
-                .child(
-                    Button::new("Browse…")
-                        .variant(ButtonVariant::Neutral)
-                        .on_press_tx(|s: &mut Workspace, tx| {
-                            let route = live(s).panels.route_id();
-                            tx.open_folder(
-                                FileDialogOptions::default(),
-                                move |s: &mut Workspace, result, _| {
-                                    if !picker_owner(s, route, Page::Worktrees) {
-                                        return;
-                                    }
-                                    match result {
-                                        Ok(Some(path)) => live_mut(s)
-                                            .panels
-                                            .directory
-                                            .replace_text(path.to_string_lossy().into_owned()),
-                                        Err(error) => live_mut(s).app.error = Some(error.to_string()),
-                                        _ => {}
-                                    }
-                                },
-                            )
-                        })
-                        .build(k)
-                        .self_center(),
-                ),
-        )
-        .children({
-            let dirty =
-                live(s).panels.directory.text != live(s).app.preferences.worktree_directory;
-            let custom = !live(s).app.preferences.worktree_directory.is_empty()
-                || !live(s).panels.directory.text.is_empty();
-            (dirty || custom).then(|| {
-                row()
-                    .w_full()
-                    .flex_wrap()
-                    .gap(8.0)
-                    .center_y()
-                    .children(custom.then(|| {
-                        Button::new("Use default location")
-                            .variant(ButtonVariant::Neutral)
-                            .on_press(|s: &mut Workspace| {
-                                let l = live_mut(s);
-                                l.panels.directory.clear();
-                                l.app.preferences.worktree_directory.clear();
-                            })
-                            .build(k)
-                    }))
-                    .child(rune::el().grow(1.0))
-                    .children(dirty.then(|| {
-                        Button::new("Save directory")
-                            .variant(ButtonVariant::Contrast)
-                            .on_press(|s: &mut Workspace| {
-                                let l = live_mut(s);
-                                l.app.preferences.worktree_directory =
-                                    l.panels.directory.text.clone();
-                            })
-                            .build(k)
-                    }))
-            })
-        })
-        .child(ui::divider(k))
-        .child(setting_row(
-            "Stale threshold",
-            "Clean worktrees with no recent session activity are badged as stale after this many days.",
-            thresholds,
-            k,
-        ))
-        .child(ui::divider(k))
-        .child(setting_row(
-            "Weekly cleanup",
-            "While Caelum is open, remove clean worktrees whose pull request was merged. Branches and commits are kept; dirty, unpushed, ignored or busy worktrees are skipped.",
-            row().justify_end().child(
-                Switch::new(weekly)
-                    .label("Weekly worktree cleanup")
-                    .hide_label()
-                    .on_toggle(|s: &mut Workspace| {
-                        let l = live_mut(s);
-                        let enabled = l.app.weekly_worktree_cleanup();
-                        l.app.set_weekly_worktree_cleanup(!enabled);
-                    })
-                    .build(k)
-                    .key("weekly-worktree-cleanup"),
-            ),
-            k,
-        ))
-}
-
-fn notifications(s: &Workspace, k: &Kit) -> El {
-    let p = &live(s).app.preferences;
-    let mut body = col().w_full().child(heading("Notifications", "", k));
-    let mut modes = ui::segmented_track();
-    for (name, detail, mode) in [
-        ("Off", "Keep the workspace quiet", "off"),
-        (
-            "Background",
-            "Notify when the response isn’t visible",
-            "background",
-        ),
-        ("Always", "Notify whenever work finishes", "always"),
-    ] {
-        modes = modes.child(
-            ui::segment(
-                name,
-                (p.notifications && p.notification_mode == mode)
-                    || (!p.notifications && mode == "off"),
-                k,
-            )
-            .help(detail)
-            .grow(1.0)
-            .on_press(move |s: &mut Workspace| {
-                let p = &mut live_mut(s).app.preferences;
-                p.notification_mode = mode.into();
-                p.notifications = mode != "off";
-            })
-            .key(format!("notification-{mode}")),
-        );
-    }
-    body = body
-        .child(setting_row(
-            "When to notify",
-            "Background: only when the response isn't visible.",
-            modes,
-            k,
-        ))
-        .child(ui::divider(k));
-    const VOLUME_STOPS: [(u8, &str); 5] = [
-        (0, "Mute"),
-        (25, "25%"),
-        (50, "50%"),
-        (75, "75%"),
-        (100, "100%"),
-    ];
-    let stops: Vec<ui::slider::Stop> = VOLUME_STOPS
-        .iter()
-        .map(|(v, label)| ui::slider::Stop {
-            key: format!("notification-volume-{v}"),
-            label,
-            description: None,
-        })
-        .collect();
-    let position = ui::slider::Position::Explicit(((p.sound_volume as usize + 12) / 25).min(4));
-    let volume_slider = ui::slider::stepped_slider(
-        "Volume",
-        &format!("{}%", p.sound_volume),
-        "notification-volume-slider",
-        &stops,
-        position,
-        |s, idx| {
-            if let Some(&(value, _)) = idx.and_then(|i| VOLUME_STOPS.get(i)) {
-                live_mut(s).app.preferences.sound_volume = value;
-            }
-        },
-        k,
-    );
-    body = body
-        .child(
-            col()
-                .w_full()
-                .py(12.0)
-                .gap(10.0)
-                .child(volume_slider)
-                .child(
-                    row().w_full().justify_end().child(
-                        Button::new("Test sound")
-                            .variant(ButtonVariant::Neutral)
-                            .disabled(p.sound_volume == 0)
-                            .on_press(|s: &mut Workspace| live_mut(s).app.test_sound())
-                            .build(k),
-                    ),
-                ),
-        )
-        .child(ui::divider(k));
-    for (name, shell) in [
-        ("Background shell completions", true),
-        ("Approvals and questions needing input", false),
-    ] {
-        let enabled = if shell {
-            p.background_shells
-        } else {
-            p.input_needed
-        };
-        body = body.child(setting_row(
-            name,
-            "",
-            row().justify_end().child(
-                Switch::new(enabled)
-                    .label(name)
-                    .hide_label()
-                    .on_toggle(move |s: &mut Workspace| {
-                        let p = &mut live_mut(s).app.preferences;
-                        if shell {
-                            p.background_shells = !p.background_shells;
-                        } else {
-                            p.input_needed = !p.input_needed;
-                        }
-                    })
-                    .build(k),
-            ),
-            k,
-        ));
-    }
-    body
-}
-
-fn about(s: &Workspace, k: &Kit) -> El {
-    let details = format!(
-        "Caelum {}\n{} · {}\nMIT licence\n{}",
-        env!("CARGO_PKG_VERSION"),
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        updates::REPOSITORY_URL
-    );
-    let platform = match std::env::consts::OS {
-        "macos" => "macOS",
-        "windows" => "Windows",
-        "linux" => "Linux",
-        other => other,
-    };
-    let architecture = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => "Apple silicon",
-        ("macos", "x86_64") => "Intel",
-        (_, "aarch64") => "ARM64",
-        (_, "x86_64") => "x64",
-        (_, other) => other,
-    };
-    let mut body = col().w_full().gap(16.0).child(
-        row()
-            .w_full()
-            .gap(16.0)
-            .center_y()
-            .py(8.0)
-            .child(
-                row()
-                    .size(64.0, 64.0)
-                    .center()
-                    .radius(14.0)
-                    .fill(k.c.layer_01)
-                    .border(1.0, k.c.border_base)
-                    .child(icon(&crate::ORBIT, 34.0).color(k.c.text_accent)),
-            )
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .gap(3.0)
-                    .child(
-                        text("Caelum")
-                            .font(TextStyle::new(24.0, 600.0).lh(30.0))
-                            .color(k.c.text_base),
-                    )
-                    .child(ui::caption("A native home for AI coding agents.", k))
-                    .child(
-                        row()
-                            .gap(8.0)
-                            .center_y()
-                            .child(
-                                ui::caption(format!("Version {}", env!("CARGO_PKG_VERSION")), k)
-                                    .selectable(true),
-                            )
-                            .child(ui::caption("·", k))
-                            .child(ui::caption(format!("{platform} · {architecture}"), k)),
-                    ),
-            )
-            .child(
-                crate::quiet_button(&glyphs::COPY, "Copy app details")
-                    .on_press_tx(move |_: &mut Workspace, tx| tx.copy(details.clone()))
-                    .build(k)
-                    .key("copy-app-details"),
-            ),
-    );
-    body = body.child(crate::updates::view(s, k));
-    let mut links = row().w_full().gap(8.0);
-    for (name, url, key) in [
-        ("Source code", updates::REPOSITORY_URL, "about-repository"),
-        ("Release notes", updates::RELEASES_URL, "about-releases"),
-        ("MIT licence", updates::LICENSE_URL, "about-licence"),
-    ] {
-        links = links.child(
-            k.interactive(
-                row()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .h(32.0)
-                    .px(8.0)
-                    .gap(8.0)
-                    .center_y()
-                    .radius(6.0)
-                    .child(text(name).font(k.ty.ui).color(k.c.text_base).grow(1.0))
-                    .child(icon(&ui::EXTERNAL, 13.0).color(k.c.icon_muted)),
-            )
-            .role("link")
-            .label(name)
-            .help("Open in browser")
-            .focusable(true)
-            .focus_ring(1.0, 0.0, k.c.border_focus)
-            .on_press_tx(move |_: &mut Workspace, tx| {
-                let _ = tx.open_url(url);
-            })
-            .key(key),
-        );
-    }
-    body = body.child(links).child(ui::divider(k));
-    body = body.child(setting_row(
-        "Import preferences",
-        "From a legacy Caelum settings file.",
-        row().justify_end().child(
-            Button::new("Import JSON…")
-                .variant(ButtonVariant::Neutral)
-                .on_press_tx(|s: &mut Workspace, tx| {
-                    let route = live(s).panels.route_id();
-                    tx.open_file(
-                        FileDialogOptions::default(),
-                        move |s: &mut Workspace, result, _| {
-                            if !picker_owner(s, route, Page::About) {
-                                return;
-                            }
-                            match result {
-                                Ok(Some(path)) => live_mut(s).app.task(Task::ImportSettings {
-                                    path: path.to_string_lossy().into_owned(),
-                                }),
-                                Err(error) => live_mut(s).app.error = Some(error.to_string()),
-                                _ => {}
-                            }
-                        },
-                    )
-                })
-                .build(k)
-                .key("import-settings"),
-        ),
-        k,
-    ));
-    if let Some(error) = live(s).app.services.error(&Task::ImportSettings {
-        path: String::new(),
-    }) {
-        body = body.child(ui::caption(error, k).color(k.c.danger.fg).selectable(true));
-    }
-    body
 }

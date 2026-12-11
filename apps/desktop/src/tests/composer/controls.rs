@@ -23,7 +23,6 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
                 "model-trigger",
                 "effort-trigger",
                 "composer-target",
-                "composer-branch",
                 "send",
             ] {
                 let e = element(&rt, name);
@@ -40,22 +39,34 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
             assert!(element(&rt, "composer-editor").visible[3] >= 46.0);
             let composer = element(&rt, "message-composer").rect;
             let send = element(&rt, "send").rect;
-            let bottom = element(&rt, "composer-bottom-rail").rect;
             assert!(
-                rt.find("composer-project").is_none() && rt.find("composer-checkout").is_none()
+                rt.find("composer-project").is_none()
+                    && rt.find("composer-checkout").is_none()
+                    && rt.find("composer-bottom-rail").is_none()
+                    && rt.find("composer-branch").is_none()
             );
-            assert!(bottom[1] >= composer[1] + composer[3]);
             let add = element(&rt, "composer-add").rect;
             let agent = element(&rt, "agent-trigger").rect;
             assert!((add[0] + add[2] - agent[0]).abs() <= 5. && (add[1] - agent[1]).abs() <= 3.);
-            let branch = element(&rt, "composer-branch").rect;
-            let target = element(&rt, "composer-target").rect;
-            let usage = element(&rt, "context-usage").rect;
-            assert!((branch[0] - bottom[0] - 4.).abs() <= 1.);
-            assert!(branch[0] + branch[2] < target[0]);
-            assert!((target[0] + target[2] - usage[0]).abs() <= 6.);
-            assert!((usage[0] + usage[2] - (bottom[0] + bottom[2] - 4.)).abs() <= 1.);
-            assert!((usage[3] - 28.).abs() <= 0.5);
+            let target = element(&rt, "composer-target");
+            assert!(target.path.contains("composer-controls"), "{target:?}");
+            assert!(
+                agent[0] + agent[2] <= target.rect[0] + 1.0,
+                "target follows agent: {agent:?} vs {:?}",
+                target.rect
+            );
+            assert!(
+                target.rect[1] >= composer[1]
+                    && target.rect[1] + target.rect[3] <= composer[1] + composer[3] + 1.0,
+                "target belongs to the composer bar: {target:?}, composer={composer:?}"
+            );
+            let usage = element(&rt, "context-usage");
+            assert!(usage.path.contains("composer-controls"), "{usage:?}");
+            assert!((usage.rect[3] - 28.).abs() <= 0.5);
+            assert!(
+                usage.rect[0] + usage.rect[2] <= send[0] + 1.0,
+                "context ring sits before Send: {usage:?}, send={send:?}"
+            );
             let model = element(&rt, "model-trigger").rect;
             let effort = element(&rt, "effort-trigger").rect;
             assert!(
@@ -260,8 +271,8 @@ fn composer_submission_matches_enter_and_stop_keeps_the_next_draft() {
                         commands
                             .iter()
                             .find_map(|(_, command)| match command {
-                                Command::Enqueue(_, _, text) if working => Some(text.clone()),
-                                Command::Send(_, text, _) if !working => Some(text.clone()),
+                                Command::Enqueue(_, _, text, ..) if working => Some(text.clone()),
+                                Command::Send(_, text, ..) if !working => Some(text.clone()),
                                 _ => None,
                             })
                             .expect("the primary action must submit rather than cancel")
@@ -280,7 +291,7 @@ fn composer_submission_matches_enter_and_stop_keeps_the_next_draft() {
                         click(&mut rt, "stop");
                         let l = rt.state.live.as_mut().unwrap();
                         assert_eq!(l.drafts[0].text, "Keep this newer draft");
-                        assert!(l.app.sessions[0].queue_paused);
+                        assert!(l.app.sessions[0].queue_paused());
                         assert!(
                             l.app
                                 .commands()
@@ -378,7 +389,7 @@ fn composer_inbox_errors_stay_visible_when_collapsed_and_retry_the_same_message(
         .commands()
         .into_iter()
         .find_map(|(request, command)| match command {
-            Command::Enqueue(_, id, _) => Some((request, id)),
+            Command::Enqueue(_, id, ..) => Some((request, id)),
             _ => None,
         })
         .unwrap();
@@ -411,7 +422,7 @@ fn composer_inbox_errors_stay_visible_when_collapsed_and_retry_the_same_message(
         .into_iter()
         .find(|(_, c)| matches!(c, Command::Enqueue(..)))
         .unwrap();
-    assert!(matches!(command, Command::Enqueue(_, current, _) if current == id));
+    assert!(matches!(command, Command::Enqueue(_, current, ..) if current == id));
     assert!(!element(&rt, &format!("remove-queued-{id}")).focusable);
     rt.update(|s, _| {
         s.live

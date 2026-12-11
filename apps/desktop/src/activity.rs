@@ -9,17 +9,18 @@ use caelum_core::application::{
     presentation::{Outcome, Tool, now},
 };
 use rune::{El, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs, syntax};
+use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 
 pub fn session_activity(
     s: &Workspace,
     index: usize,
 ) -> Option<caelum_core::application::presentation::Activity> {
-    let app = &live(s).app;
+    let l = live(s);
+    let app = &l.app;
     let session = &app.sessions[index];
     let input = app.needs_input(session);
     let activity = caelum_core::application::presentation::activity(session, input);
-    let running = caelum_core::application::subagents::running(&session.conversation.entries);
+    let running = l.caches.rows.borrow_mut().running_subagents(index, session);
     use caelum_core::application::presentation::{Activity, ActivityKind};
     if running > 0
         && !session.submitting()
@@ -93,6 +94,7 @@ pub fn shells(s: &Workspace, k: &Kit, index: usize) -> El {
     crate::shells::view(s, k, index)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn tool(
     s: &Workspace,
     k: &Kit,
@@ -100,6 +102,7 @@ pub fn tool(
     index: usize,
     entries: &[Entry],
     prefix: &str,
+    density: theme::Density,
 ) -> El {
     let entry = &entries[0];
     if let Some(task) = caelum_core::application::subagents::Subagent::from_entry(entry) {
@@ -202,9 +205,9 @@ pub fn tool(
         header = header.child(ui::disclosure(open, k));
     }
     let header = header
-        .py(7.0)
+        .py(density.tool_py)
         .px(6.0)
-        .radius(7.0)
+        .radius(if density.compact() { 6.0 } else { 7.0 })
         .grow(1.0)
         .min_w(0.0)
         .label(format!("{} {}", presentation.name, presentation.summary))
@@ -263,7 +266,7 @@ pub fn tool(
             .key(format!("tool-details-{index}-{row_id}")),
         );
     }
-    let mut content = col().w_full().gap(6.0).child(heading);
+    let mut content = col().w_full().gap(density.tool_gap).child(heading);
     if !presentation.details.is_empty()
         && (expanded
             || matches!(
@@ -551,7 +554,7 @@ fn tool_output(
     let language = (!error && tool.name == "Read" && tool.paths.len() == 1)
         .then(|| std::path::Path::new(&tool.paths[0]).extension()?.to_str())
         .flatten();
-    let spans = syntax::SyntaxTheme::from_kit(k).spans(&syntax::highlight(language, displayed), 0);
+    let spans = crate::live::rows_cache::highlight(k, language, displayed);
     let entry_id = entry.id.clone();
     let copy_key = format!("{key}-copy");
     let feedback_key = copy_key.clone();

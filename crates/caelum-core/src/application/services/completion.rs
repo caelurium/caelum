@@ -136,7 +136,10 @@ impl Services {
                 checkout.search = Some(results);
                 checkout.search_query = query.clone();
             }
-            (Task::Git { project }, TaskReply::Git(status, _)) => {
+            (
+                Task::Git { project } | Task::SwitchBranch { project, .. },
+                TaskReply::Git(status, _),
+            ) => {
                 checkout
                     .diffs
                     .retain(|path, _| status.changes.iter().any(|c| &c.path == path));
@@ -148,6 +151,12 @@ impl Services {
                     next.push(Task::Discover {
                         project: project.clone(),
                         branch: branch.clone(),
+                    });
+                }
+                if matches!(task, Task::SwitchBranch { .. }) {
+                    next.push(Task::Worktrees {
+                        project: project.clone(),
+                        directory: String::new(),
                     });
                 }
                 checkout.git = Some(status);
@@ -165,15 +174,26 @@ impl Services {
             }
             (
                 Task::RestoreCheckpoint {
-                    project, tree_oid, ..
+                    project,
+                    tree_oid,
+                    paths: selected,
+                    ..
                 },
                 TaskReply::CheckpointRestored(paths),
             ) => {
                 checkout.checkpoint_restored = Some((tree_oid.clone(), paths));
-                checkout.checkpoint_diff = Some((
-                    tree_oid.clone(),
-                    crate::checkpoints::CheckpointDiff::default(),
-                ));
+                if selected.is_some() {
+                    checkout.checkpoint_diff = None;
+                    next.push(Task::CheckpointDiff {
+                        project: project.clone(),
+                        tree_oid: tree_oid.clone(),
+                    });
+                } else {
+                    checkout.checkpoint_diff = Some((
+                        tree_oid.clone(),
+                        crate::checkpoints::CheckpointDiff::default(),
+                    ));
+                }
                 next.push(Task::Git {
                     project: project.clone(),
                 });

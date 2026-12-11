@@ -3,6 +3,42 @@ use crate::Workspace;
 use serde_json::json;
 
 pub(super) fn scene(state: &mut Workspace, name: &str) {
+    if name == "review-threads" {
+        scene(state, "review");
+        let l = state.live.as_mut().unwrap();
+        let key = l.panels.review.clone().unwrap();
+        let review = l.app.services.reviews.get_mut(&key).unwrap();
+        let path = "apps/desktop/src/panels/review/threads/a_very_long_nested_module_name_for_file_list_truncation.rs";
+        let hunk = "@@ -18,7 +18,9 @@\n pub fn restore(session: &mut Session) {\n-    session.reset();\n+    session.restore_draft();\n+    session.restore_reading_position();\n     session.focus();\n }";
+        let mut files = review.files().to_vec();
+        files[0].path = path.into();
+        files[0].patch = Some(hunk.into());
+        files[0].additions = 3;
+        files[0].deletions = 1;
+        review.threads = (0..3)
+            .map(|n| {
+                serde_json::from_value(json!({
+                    "id":format!("thread-{n}"), "path":path, "line":20+n,
+                    "originalLine":20+n, "diffSide":"RIGHT", "isResolved":false,
+                    "isOutdated":n==2, "viewerCanReply":true,
+                    "viewerCanResolve":true, "viewerCanUnresolve":false,
+                    "comments":[{
+                        "id":format!("thread-comment-{n}"),
+                        "body":"Keep the review context beside the changed line.",
+                        "url":key.1, "author":{"login":if n==0 {"reviewer-with-a-long-handle"} else {"maintainer"}},
+                        "createdAt":"2026-11-07T10:00:00Z", "diffHunk":hunk
+                    }]
+                }))
+                .unwrap()
+            })
+            .collect();
+        review.selected_comments.clear();
+        let next = review.next_page();
+        seed_review_files(review, files, next);
+        l.panels.review_tab = 1;
+        l.app.services.revision += 1;
+        return;
+    }
     if name == "overview-cached" {
         scene(state, "overview");
         let l = state.live.as_mut().unwrap();
@@ -76,45 +112,12 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
     }
     let l = state.live.as_mut().unwrap();
     let project = "/projects/caelum";
-    let url = "https://github.com/caelurium/caelum/pull/95";
-    if name == "session-review-feedback" {
-        use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
-        let branch = "feat/session-navigation";
-        l.app.sessions[0].remote_id = Some("fixture".into());
-        l.app.sessions[0].details = Some(caelum_protocol::SessionDetails {
-            branch: Some(branch.into()),
-            branches: vec![],
-            branch_is_current: false,
-            changes: None,
-        });
-        l.app.task(Task::Discover {
-            project: project.into(),
-            branch: branch.into(),
-        });
-        let (request, _) = l
-            .app
-            .commands()
-            .into_iter()
-            .find(|(_, c)| {
-                matches!(c,
-            Command::Task(Task::Discover { branch: b, .. }) if b == branch)
-            })
-            .unwrap();
-        l.apply(Event::Completed(
-            request,
-            Ok(Reply::Task(TaskReply::Discovered(Some(
-                caelum_protocol::GitHubPullRequest {
-                    number: 95,
-                    title: "Refine session navigation".into(),
-                    url: "https://github.com/example/caelum/pull/95".into(),
-                    is_draft: false,
-                    base_ref_name: "main".into(),
-                    review_decision: Some("CHANGES_REQUESTED".into()),
-                },
-            )))),
-        ));
-        return;
-    }
+    let feedback = name == "session-review-feedback";
+    let url = if feedback {
+        "https://github.com/example/caelum/pull/95"
+    } else {
+        "https://github.com/caelurium/caelum/pull/95"
+    };
     let review = l
         .app
         .services
@@ -216,6 +219,13 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
             _ => {}
         }
     }
+    if feedback {
+        details.pull_request.title = "Refine session navigation".into();
+        details.pull_request.base_ref_name = "main".into();
+        details.pull_request.review_decision = Some("CHANGES_REQUESTED".into());
+        details.head_ref_name = "feat/session-navigation".into();
+        details.merge_state_status = "BLOCKED".into();
+    }
     review.set_details(details);
     seed_review_files(review, files, None);
     for kind in ["Discussion", "Reviews", "Threads"] {
@@ -229,7 +239,30 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
         .unwrap()
         .pull_requests = vec![review.details().unwrap().pull_request.clone()];
     l.app.services.revision += 1;
-    if name == "mentions" {
+    if feedback {
+        use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
+        let details = review.details().unwrap();
+        let pr = details.pull_request.clone();
+        let branch = details.head_ref_name.clone();
+        l.app.sessions[0].details = Some(caelum_protocol::SessionDetails {
+            branch: Some(branch.clone()),
+            branches: vec![],
+            branch_is_current: false,
+            changes: None,
+        });
+        l.app.task(Task::Discover {
+            project: project.into(),
+            branch: branch.clone(),
+        });
+        let request = l.app.commands().into_iter().find_map(|(id, command)| {
+            matches!(command, Command::Task(Task::Discover { branch: value, .. }) if value == branch)
+                .then_some(id)
+        }).unwrap();
+        l.apply(Event::Completed(
+            request,
+            Ok(Reply::Task(TaskReply::Discovered(Some(pr)))),
+        ));
+    } else if name == "mentions" {
         l.sync_editors();
         l.drafts[0].replace_text("Review #9 before sending this draft");
         l.drafts[0].set_caret(9);

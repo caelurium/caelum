@@ -2,63 +2,46 @@
 
 ## Projects and sessions
 
-Open a project with **⌘O**, the **+** beside **Projects**, or
-`caelum /path/to/project`. The sidebar keeps separate, independently scrollable
-**Projects** and **Sessions** sections. Compact project rows hold project and
-worktree navigation, creation and management. Right-click a project (or focus it
-and press **⇧F10**) and choose **Move project up** or **Move project down**.
-The order is saved across restarts, with each worktree under its own project.
-Use a project's **×** or
-right-click → **Close project** to close its checkout group. Sessions, drafts,
-attachments, queues and running work are retained; reopening the folder returns to
-the remembered session. Closing the final project returns to the welcome screen.
-Clicking a project restores its remembered conversation across its worktrees.
-If that session is unavailable or blank, existing conversations and unsent drafts
-take precedence over creating a new session.
-Arrow keys navigate each list; Tab enters a project's actions and Left/Right
-moves between Create worktree and Close.
-Project and session rows share initial badges. Colours are assigned from a varied
-palette, avoiding colours already used by open projects and keeping each project's
-colour stable while it stays open.
+Open a project with **⌘O** or `caelum /path/to/project`. To switch, choose
+**[Projects](design/previews/rune-dark-project-switcher-small.png)** above the
+thread list. The list opens with one row per project.
+Choose the project name to resume its main checkout, or expand the count beside
+it to see its worktrees and VMs. Searching by name or branch also finds a
+checkout while its project is collapsed. The **…** menu holds folder, worktree and VM actions.
+
+On **Home**, the destination control above the draft opens the same picker.
+Choosing a local checkout or **General** keeps the text and attachments in place.
+**Continue draft on VM…** asks you to confirm the machine before copying the
+draft text there. Attachments stay on this device.
+
+Right-click a project to reorder or close it. Closing retains its sessions,
+drafts, attachments, queues and running work.
 
 The session feed shows all open projects by default, with project identity, session
 title, branch/worktree, provider, status and relative activity time. Change
 **Settings → Appearance → Sidebar → Session scope** to **Current project** to
-follow the selected project and its worktrees. This preference survives restarts.
-The project filter above the feed temporarily narrows its scope. **⌘K** focuses
-search, which matches titles, projects, providers, branches and worktrees within
-that scope; Escape clears it. Closed projects and archived sessions stay out of
-the active feed. Sessions with running or queued work, pending questions or
-approvals appear above idle sessions. Within each group, the most recently
-active session appears first. Recent activity is saved, and streaming tokens or
-selecting a session do not change its recency. Pull requests below the feed
-follow the same project scope, including **All projects**, and refresh when the
-project filter changes. Switching projects or sessions refreshes that project's
-scoped PRs too.
-Search text filters sessions only. Active session rows and branch searches follow
-the current Git branch of each session's checkout, including external switches.
-Archived rows use their recorded session branch.
+follow the selected project and its worktrees. On Home the feed follows the
+draft destination. **⌘F** searches session titles, projects, providers, branches
+and worktrees within the feed; **⌘K** opens the command palette. Closed
+projects and archived sessions stay out of the active feed. Recent activity is
+saved, and streaming tokens or selecting a session do not change its recency.
+Active sessions follow the checkout’s current Git branch, including external
+switches; archived sessions keep their recorded branch.
 
 **Sessions** also lists chats on [Boat VMs](remote-machines.md). The server icon
 and machine name identify the checkout. A new VM chat appears as soon as you
 create it, even before its first message. Select any of the VM’s chats to
 return to its transcript and draft.
 
-**⌘J** (**Ctrl+J** on Linux) or the tiled **Conversation overview** button in
-the toolbar shows only active conversations across open projects, including VMs.
-A conversation appears while work is running or queued, or while a question or
-approval is waiting for you. Once it’s idle, its tile disappears; you can still
-find it and its draft in **Sessions**. A running card shows the latest update
-from the current turn: an assistant message, a tool or subagent task, or the
-prompt while the first reply is on its way. The status shows elapsed time when
-the start is known. Questions and approvals take priority. Filter by title,
-project or branch, or click **needs input** to highlight the next request.
-Use the arrows and Return, or click a tile, to resume a conversation at its
-reading position. Escape or the same shortcut returns to the previous view.
-The sidebar filter and each session's draft stay independent.
+**Overview** (**⌘J**, **Ctrl+J** on Linux) groups sessions across checkouts,
+including VMs. **Waiting for you** puts questions and approvals first. Click
+the waiting count to highlight the next request, or use the running and settled
+counts to filter the list. Expand **Activity & usage** for the 14-day activity
+chart, machines and provider allowances. Select a session to return to its
+reading position, or press Escape to go back without changing your draft.
 
-The conversation heading carries its project's colour. Click the title to browse
-and jump between prompts without typing a command or replacing the draft.
+Open **Timeline** from the conversation heading to find a prompt or reply
+without replacing your draft.
 
 **Needs input** appears on a session row when its agent has a question or approval
 waiting. In the open conversation, the same label appears beside the session title.
@@ -66,21 +49,21 @@ When there is no pending input, **PR #… · Changes requested** links directly 
 review feedback on a branch that session worked on. Use **Back to session** to
 return to the conversation and its draft.
 
-**⇧⌘N** opens the launcher for local projects, worktrees and ready [Boat VMs](remote-machines.md).
-Choose the provider and destination for the new session. **⌘N** reuses a local
-project’s draft for the default provider chosen in Settings; on an idle VM it
-starts a fresh chat on that checkout with the current provider. Each session retains an
-independent draft and reading position. Hover a
-local session to close it with **×**. A temporary notice names the archived session and
+In a conversation, **⇧⌘N** opens the new-session launcher for local projects,
+worktrees and ready [Boat VMs](remote-machines.md). Choose a provider and
+destination there. **⌘N** and the titlebar **+** use the displayed checkout
+and provider, keeping an unsent draft in its tab. Each session retains its own
+draft and reading position. Hover a local session to archive it with **×**.
+A temporary notice names the archived session and
 offers **Undo**; it expires after eight unengaged seconds and pauses while hovered,
-keyboard-focused or restoring. Undo preserves newer navigation. Session actions and
-custom context menus also offer archive/reconnect. Hover a local session row for its
-**…** popover; actions belong to that row, including background sessions. Escape
-returns focus to its button. Use the archive icon beside
-**Sessions** to switch between active and archived sessions. The **+** beside
-**Sessions**, just before the archive icon, does the same as **⌘N**.
-**Refresh sessions** reloads active
-session history and model, effort and agent catalogues across all open
+keyboard-focused or restoring. Undo preserves newer navigation. A local session’s
+**…** button and its right-click menu offer the same actions, including split,
+export and archive. Actions belong to the clicked row, including background
+sessions. Escape returns focus to the control that opened the menu. Use the
+archive icon above the thread list to switch between active and archived
+sessions. The sidebar **+** uses the local project’s default provider or the
+current VM. **Refresh sessions** reloads active session history and model,
+effort and agent catalogues across all open
 projects and their worktrees, including catalogues for drafts and busy sessions.
 
 Right-click projects, sessions, messages, files, tabs and pull requests for themed
@@ -351,8 +334,8 @@ disposable read-only thread; Antigravity uses a sandboxed plan-mode session in
 a temporary project and profile. Both receive at most 12 recent user/assistant
 excerpts plus the question and its own attachments. Escape closes the question.
 OpenCode uses its existing session-context generation API. Timeline groups
-prompts by date, shows excerpts and highlights search matches. Use ↑/↓ and Enter to
-jump back to a prompt; loading older history preserves its identity.
+turns by date. Search the loaded prompts and replies, or filter to bookmarked
+messages. Use ↑/↓ and Enter to jump to a match. **Earlier turns** loads more history.
 
 Use `/stats` or **Statistics** in the command palette to filter by date, project
 and provider, including Boat. OpenCode server history takes precedence over
@@ -367,7 +350,15 @@ token per four visible message bytes. Costs use reported USD when available,
 otherwise a known model’s standard API rates; they are not subscription charges.
 Unpriced turns are marked and excluded from cost totals.
 
-## Files, changes and worktrees
+## Files, changes, Terminal and worktrees
+
+Choose **Terminal** at the right of the workspace, or **Open Terminal** in the
+command palette, to focus a shell in the current checkout. If none is running,
+Terminal opens one and keeps exited tabs for reading. **+** opens another shell.
+Each checkout has six tabs; if all six have exited, close one to open a fresh shell.
+Switching inspector tabs or hiding the inspector leaves shells running.
+VM checkouts use their SSH connection.
+**Run checkout command** remains the one-shot runner for attaching output.
 
 The toolbar’s **…** workspace menu offers **Find a file…** (**⌘P**) and
 **View local changes** (`/changes`). Both open the resizable side inspector for
@@ -387,17 +378,11 @@ in-flight refresh schedules another read. Linked-worktree Git metadata is watche
 Select lines and choose **Add selection** to attach them to the prompt. Files, local staged/unstaged/untracked
 changes and continuous PR review share the same native code/diff surfaces.
 
-Expand **Worktrees** beneath a project to see the worktrees created
-through Caelum. The section is hidden when that project has no Caelum worktrees.
-Indented folder names and a connecting line show which project
-owns each worktree. Rows show the current worktree and working, queued or unread
-activity; hover for the branch and full path. **Merged**, **Closed** and **Stale**
-badges identify worktrees whose pull request has finished or which have been
-clean and idle beyond the configured threshold. Click a worktree to restore its
-session, draft and reading position. The project row recalls the project's last
-conversation; **Open project folder** in its worktree manager selects the original checkout.
-Arrow keys and Enter also navigate the list. Disclosure choices persist.
-Right-click a worktree in the sidebar, manager or new-session launcher and choose
+Expand a project in **Projects** to see its worktrees, or search by branch.
+Selecting a worktree restores its session, draft and reading position. In the
+worktree manager, **Merged**, **Closed** and **Stale** identify worktrees whose
+pull request has finished or which have been clean and idle beyond the configured threshold.
+Right-click a worktree in the picker, manager or new-session launcher and choose
 **Delete worktree** to remove it.
 Caelum remembers created worktrees across restarts and storage-directory changes,
 and recognises older worktrees in that project's Caelum storage folder.

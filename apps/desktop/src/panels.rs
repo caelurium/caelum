@@ -4,7 +4,14 @@ mod changes;
 mod context_breakdown;
 mod feedback;
 mod files;
+mod history;
+mod inspector_view;
+pub(crate) use inspector_view::surface as inspector_surface;
+pub(crate) use inspector_view::view as inspector;
 mod keys;
+pub(crate) use history::{
+    back as history_back, forward as history_forward, is_open as history_is_open,
+};
 pub(crate) use keys::{on_key, route_key};
 pub(crate) use review::close_editor as close_review_editor;
 mod links;
@@ -20,16 +27,20 @@ pub(crate) use overlays::Removal;
 mod queue;
 mod review;
 mod task_rail;
+mod terminal;
+pub(crate) use terminal::{
+    open as open_terminal, paste as terminal_paste, poll_open as poll_terminal_open,
+    scene as terminal_scene, terminal_owner, terminal_panel_visible,
+};
 mod turn_latency;
 mod turn_summary;
 
 pub use crate::palette::destinations::open_launcher;
-pub(crate) use appearance::appearance_settings;
-use changes::changes;
+pub(crate) use appearance::State as AppearanceState;
+pub(crate) use appearance::{appearance_settings, sync as sync_appearance};
 pub use changes::select_change;
 pub use context_breakdown::context_meter;
 pub use context_breakdown::context_pill;
-use files::files;
 use files::find_next;
 pub use links::open_link;
 pub use overlays::overlays;
@@ -44,21 +55,19 @@ pub use task_rail::State as TaskRailState;
 pub use task_rail::poll as poll_task_rail;
 pub use task_rail::task_rail;
 pub use turn_latency::disclosure as turn_latency;
-pub(crate) use turn_summary::footer as assistant_footer;
+pub(crate) use turn_summary::{SummaryCache, footer as assistant_footer};
 
 use crate::code_view::FileView;
 use crate::ui::Button;
 use crate::{
     Workspace,
     live::{live, live_mut},
-    quiet_button, ui,
 };
 use caelum_core::application::{Task, Workspace as Application};
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, text};
 use rune_kit::{
     ButtonVariant, Kit,
     diff::{self, DiffState},
-    glyphs,
 };
 use std::{
     collections::HashSet,
@@ -73,6 +82,7 @@ pub enum Screen {
     Conversation,
     Files,
     Changes,
+    Terminal,
     Worktrees,
     Shells,
     Subagents,
@@ -128,7 +138,10 @@ pub struct Panels {
     pub settings_page: crate::settings::Page,
     pub settings_provider: caelum_core::application::Provider,
     pub settings_menu: Option<String>,
+    pub settings_search: TextEdit,
+    pub settings_search_cursor: usize,
     pub(crate) settings_project: Option<String>,
+    pub(crate) appearance: AppearanceState,
     pub screen: Screen,
     pub inspector: Screen,
     overlay: Option<Overlay>,
@@ -183,6 +196,9 @@ pub struct Panels {
     pub(crate) worktree_form: Option<Box<crate::worktree::Form>>,
     pub(crate) directory: TextEdit,
     directory_loaded: bool,
+    pub(crate) terminal: terminal::State,
+    pub(crate) history: history::SessionHistory,
+    pub(crate) terminals: crate::terminal::Terminals,
 }
 
 struct Selection {
@@ -198,7 +214,10 @@ impl Default for Panels {
             settings_page: Default::default(),
             settings_provider: Default::default(),
             settings_menu: None,
+            settings_search: TextEdit::new(""),
+            settings_search_cursor: 0,
             settings_project: None,
+            appearance: Default::default(),
             screen: Screen::Conversation,
             inspector: Screen::Files,
             overlay: None,
@@ -251,6 +270,9 @@ impl Default for Panels {
             worktree_form: None,
             directory: TextEdit::new(""),
             directory_loaded: false,
+            terminal: Default::default(),
+            terminals: Default::default(),
+            history: Default::default(),
         }
     }
 }
@@ -331,6 +353,8 @@ impl Panels {
     }
     pub fn sync(&mut self, app: &Application) -> bool {
         let mut form_changed = self.worktree_mut().is_some_and(|form| form.sync(app));
+        form_changed |= self.terminal.retain_open(app, &mut self.terminals);
+        form_changed |= self.terminals.poll();
         if self
             .worktree()
             .is_some_and(crate::worktree::Form::selected_home_checkout)
@@ -562,6 +586,16 @@ impl Panels {
         let (key, _) = self.review_restore.as_ref()?;
         (self.screen == Screen::Review && self.review.as_ref() == Some(key)).then_some(key)
     }
+
+    pub(crate) fn clear_change_selection(&mut self) {
+        self.change_file = None;
+    }
+}
+
+impl Drop for Panels {
+    fn drop(&mut self) {
+        self.terminals.shutdown();
+    }
 }
 
 fn update_diff(diff: &mut DiffState, revision: &mut u64, patch: &str) -> bool {
@@ -617,9 +651,19 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         crate::settings::open(l);
         return;
     }
-    if live(s).panels.screen == Screen::Remote && matches!(screen, Screen::Changes | Screen::Files)
+    if live(s).panels.screen == Screen::Remote
+        && matches!(screen, Screen::Changes | Screen::Files | Screen::Terminal)
     {
-        crate::remote::open_changes(s);
+        live_mut(s).panels.clear_routes();
+        s.inspector.set_open(true);
+        if screen == Screen::Changes {
+            crate::remote::select_changes(s);
+        } else {
+            live_mut(s).panels.inspector = screen;
+            if screen == Screen::Files {
+                files::prepare_boat(s);
+            }
+        }
         return;
     }
     if screen == Screen::Worktrees {
@@ -633,16 +677,18 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         return;
     }
     if screen == Screen::Session {
-        live_mut(s).session_menu = live(s).app.selected;
+        if let Some(index) = live(s).app.selected {
+            crate::context::session_button(s, index);
+        }
         return;
     }
-    if matches!(screen, Screen::Files | Screen::Changes) {
+    if matches!(screen, Screen::Files | Screen::Changes | Screen::Terminal) {
         live_mut(s).panels.clear_routes();
         s.inspector.set_open(true);
     }
     let live = live_mut(s);
     match screen {
-        Screen::Files | Screen::Changes => live.panels.inspector = screen,
+        Screen::Files | Screen::Changes | Screen::Terminal => live.panels.inspector = screen,
         Screen::Fork | Screen::Timeline => live.panels.set_overlay(Some(screen)),
         _ => live.panels.screen = screen,
     }
@@ -674,16 +720,6 @@ pub fn show(s: &mut Workspace, screen: Screen) {
     }
 }
 
-pub fn navigation(_: &Workspace, k: &Kit) -> El {
-    quiet_button(
-        &ui::BRANCH,
-        "New session in a project, worktree or VM · ⇧⌘N",
-    )
-    .on_press(open_launcher)
-    .build(k)
-    .key("nav-worktrees")
-}
-
 pub(crate) fn find_files(s: &mut Workspace, content: bool) {
     show(s, Screen::Files);
     let panels = &mut live_mut(s).panels;
@@ -691,71 +727,22 @@ pub(crate) fn find_files(s: &mut Workspace, content: bool) {
     panels.search.focused = true;
 }
 
+fn checkout_error(s: &Workspace) -> Option<&str> {
+    let app = &live(s).app;
+    app.services
+        .checkouts
+        .get(app.active_project.as_ref()?)?
+        .error
+        .as_deref()
+}
+
 pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let mut surface = col().w_full().grow(1.0).min_h(0.0).gap(10.0).padding(16.0);
     if let Some(error) = live(s).app.persistence_error() {
         surface = surface.child(label(error, k));
     }
-    if let Some(project) = &live(s).app.active_project
-        && let Some(error) = live(s)
-            .app
-            .services
-            .checkouts
-            .get(project)
-            .and_then(|c| c.error.as_ref())
-    {
+    if let Some(error) = checkout_error(s) {
         surface = surface.child(label(error, k));
     }
     surface.child(review(s, k, layers))
-}
-
-/// The surface behind a docked Files/Changes inspector. Docked routes use the
-/// same fill so a Vercel detail pane sits on the shell instead of a raised card.
-pub(crate) fn inspector_surface(k: &Kit) -> rune::Color {
-    k.c.bg_base.mix(k.c.bg_deep, 0.55)
-}
-
-pub fn inspector(s: &Workspace, k: &Kit) -> El {
-    if live(s).panels.screen == Screen::Remote {
-        return crate::remote::inspector(s, k);
-    }
-    let mut tabs = row().w_full().h(44.0).px(8.0).center_y().gap(4.0);
-    for (name, screen) in [("Files", Screen::Files), ("Changes", Screen::Changes)] {
-        let selected = live(s).panels.inspector == screen;
-        let tab = ui::tab(name, selected, k)
-            .on_press(move |s: &mut Workspace| show(s, screen))
-            .h(30.0)
-            .key(format!("nav-{}", name.to_lowercase()));
-        tabs = tabs.child(tab);
-    }
-    let mut content = col()
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .fill(inspector_surface(k))
-        .border(1.0, k.c.border_base)
-        .child(
-            tabs.child(rune::el().grow(1.0)).child(
-                quiet_button(&glyphs::CLOSE, "Hide inspector")
-                    .on_press(|s: &mut Workspace| s.inspector.set_open(false))
-                    .build(k)
-                    .key("close-inspector"),
-            ),
-        )
-        .child(rune::el().w_full().h(1.0).fill(k.c.border_base));
-    if let Some(project) = &live(s).app.active_project
-        && let Some(error) = live(s)
-            .app
-            .services
-            .checkouts
-            .get(project)
-            .and_then(|c| c.error.as_ref())
-    {
-        content = content.child(ui::caption(error, k).color(k.c.danger.fg).padding(12.0));
-    }
-    content.child(if live(s).panels.inspector == Screen::Changes {
-        changes(s, k)
-    } else {
-        files(s, k).padding(12.0)
-    })
 }

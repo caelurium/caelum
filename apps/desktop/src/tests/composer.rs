@@ -24,6 +24,7 @@ fn growing_composer_leaves_transcript_space_and_all_controls_reachable() {
                 l.app.sessions[0].conversation.set_working(true);
                 l.app.sessions[0].queue = (0..3)
                     .map(|i| caelum_core::application::QueuedPrompt {
+                        skills: Vec::new(),
                         provider_command: false,
                         text: format!("Follow-up {i}"),
                         options: Default::default(),
@@ -51,6 +52,7 @@ fn growing_composer_leaves_transcript_space_and_all_controls_reachable() {
                 "model-trigger",
                 "effort-trigger",
                 "composer-add",
+                "composer-target",
             ] {
                 let e = element(&rt, name);
                 assert!(
@@ -89,6 +91,44 @@ fn growing_composer_leaves_transcript_space_and_all_controls_reachable() {
             }
         }
     }
+}
+
+#[test]
+fn idle_composer_keeps_one_bar_and_a_smaller_transcript_reservation() {
+    let mut rt = design_runtime("composer-empty", (1280.0, 1000.0));
+    advance(&mut rt, 0.3);
+    let composer = element(&rt, "message-composer").rect;
+    let editor = element(&rt, "composer-editor").rect;
+    assert!(rt.find("composer-bottom-rail").is_none());
+    assert!(rt.find("composer-branch").is_none());
+    assert!(rt.find("composer-target").is_some());
+    assert!(
+        editor[3] <= 56.1,
+        "idle editor stays compact: editor={editor:?}"
+    );
+    assert!(
+        composer[3] < 140.0,
+        "one compact bar replaces the extra rail: composer={composer:?}"
+    );
+    assert!(
+        crate::composer::clearance() < 165.0,
+        "idle transcript reservation should shrink below the old 188px: {}",
+        crate::composer::clearance()
+    );
+}
+
+#[test]
+fn target_menu_keeps_branch_and_worktree_paths_without_a_branch_pill() {
+    let mut rt = design_runtime("composer-options", (1280.0, 900.0));
+    assert!(rt.find("composer-branch").is_none());
+    click(&mut rt, "composer-target");
+    assert!(rt.find("target-local").is_some());
+    assert!(rt.find("branch-current").is_some());
+    assert!(rt.find("checkout-new").is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(rt.find("composer-context-menu").is_none());
+    assert!(element(&rt, "live-draft-0").focused);
 }
 
 #[test]

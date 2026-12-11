@@ -2,7 +2,7 @@ use caelum_core::{
     application::{Command, Event, Runtime, Store, Task, Workspace},
     remote::{
         Host, SshMachine,
-        native::{Binding, Client, NativeTarget, Notice, Status, lane},
+        native::{Binding, Client, NativeTarget, Notice, Status, lane, terminal::Launch},
     },
 };
 use rune::Waker;
@@ -162,6 +162,26 @@ impl Connections {
 
     pub(crate) fn status(&self, id: &str) -> Option<&Status> {
         Some(self.lanes.get(id)?.status())
+    }
+
+    /// A PTY launch for the exact checkout is only available through its live,
+    /// verified SSH master. A local path or disconnected VM must never fall back
+    /// to a laptop shell. The inspector terminal calls this when it mounts.
+    #[allow(dead_code)]
+    pub(crate) fn terminal(&self, project: &str) -> Result<Launch, String> {
+        let id = lane(project).ok_or("This checkout does not run on a VM.")?;
+        let Some(Connection {
+            phase:
+                Phase::Live(LiveConnection {
+                    client,
+                    state: LiveState::Connected,
+                }),
+            ..
+        }) = self.lanes.get(id)
+        else {
+            return Err("Reconnect to the VM before opening a terminal.".into());
+        };
+        client.terminal()
     }
 
     pub(crate) fn retry(&mut self, id: &str) {

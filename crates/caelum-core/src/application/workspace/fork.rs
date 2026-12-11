@@ -295,6 +295,11 @@ impl Workspace {
         Ok(key)
     }
 
+    /// Whether a history action can start now, and what is blocking it.
+    pub fn history_blocker(&self, index: usize) -> Option<&'static str> {
+        self.fork_source(index).err()
+    }
+
     pub fn open_history_action(
         &mut self,
         index: usize,

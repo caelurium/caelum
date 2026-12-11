@@ -258,7 +258,7 @@ impl Workspace {
         });
         self.note_worktree_completion(&task, &result);
         if let Ok(TaskReply::Preferences(settings)) = &result {
-            self.preferences = settings.clone();
+            self.preferences = settings.as_ref().clone();
         }
         if let (
             Task::Shell {
@@ -413,9 +413,14 @@ impl Workspace {
             }
         }
         for mut next in self.services.complete(request, &task, result) {
-            if matches!(task, Task::RemoveWorktree { .. }) {
+            if matches!(
+                task,
+                Task::RemoveWorktree { .. } | Task::SwitchBranch { .. }
+            ) {
                 if let Task::Worktrees { project, directory } = &mut next {
-                    if !self.projects.iter().any(|p| p.path == *project) {
+                    if matches!(task, Task::SwitchBranch { .. }) {
+                        *project = self.group_path(project).to_owned();
+                    } else if !self.projects.iter().any(|p| p.path == *project) {
                         if let Some(root) = self
                             .project_roots
                             .get(project)

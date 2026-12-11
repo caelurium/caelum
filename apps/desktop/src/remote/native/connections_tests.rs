@@ -9,6 +9,21 @@ use caelum_core::{
 use std::collections::BTreeMap;
 
 #[test]
+fn terminal_launches_never_fall_back_to_a_local_checkout() {
+    let connections = Connections::default();
+    assert_eq!(
+        connections.terminal("/projects/local").unwrap_err(),
+        "This checkout does not run on a VM."
+    );
+    assert_eq!(
+        connections
+            .terminal("boat://checkout/checkout")
+            .unwrap_err(),
+        "Reconnect to the VM before opening a terminal."
+    );
+}
+
+#[test]
 fn codex_reads_wait_for_the_vm_connection_and_keep_the_verified_checkout_owner() {
     let target = NativeTarget {
         machine: MachineId {

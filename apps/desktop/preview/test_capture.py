@@ -7,7 +7,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from capture import EXPECTATIONS, READINESS_AT, Expect, capture_all, capture_plan, check_expectations
+from capture import EXPECTATIONS, READINESS_AT, Expect, capture_all, capture_plan, check_expectations, check_window_chrome
 
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
@@ -18,7 +18,7 @@ def fixture_plan(output, scene="mermaid"):
         "fixture", "--scene", scene, "--at", READINESS_AT[0],
         "--snap", str(output / f"{scene}.png"),
         "--tree", str(output / f"{scene}.json"),
-    ], None)]
+    ], None, EXPECTATIONS[scene])]
 
 
 class CaptureTests(unittest.TestCase):
@@ -42,7 +42,7 @@ class CaptureTests(unittest.TestCase):
                     active -= 1
                 return subprocess.CompletedProcess(command, 0, name, "")
 
-            plan = [(f"capture-{index}", [f"capture-{index}"], None) for index in range(8)]
+            plan = [(f"capture-{index}", [f"capture-{index}"], None, None) for index in range(8)]
             with patch("capture.subprocess.run", side_effect=child):
                 capture_all(plan, output, workers=2)
             manifest = json.loads((output / "manifest.json").read_text())
@@ -55,9 +55,9 @@ class CaptureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             plan = [
-                ("failed", [sys.executable, "-c", "print('child failure'); raise SystemExit(3)"], None),
-                ("timeout", [sys.executable, "-c", "import time; print('waiting', flush=True); time.sleep(30)"], None),
-                ("missing", [sys.executable, "-c", "pass"], None),
+                ("failed", [sys.executable, "-c", "print('child failure'); raise SystemExit(3)"], None, None),
+                ("timeout", [sys.executable, "-c", "import time; print('waiting', flush=True); time.sleep(30)"], None, None),
+                ("missing", [sys.executable, "-c", "pass"], None, None),
             ]
             for name, *_ in plan:
                 (output / f"{name}.png").write_bytes(b"\x89PNG\r\n\x1a\nold")
@@ -80,7 +80,7 @@ class CaptureTests(unittest.TestCase):
             "session-project-filter-trigger",
             {
                 event["key"]
-                for _, _, events in plan
+                for _, _, events, _ in plan
                 if events
                 for event in events
                 if "key" in event
@@ -89,14 +89,24 @@ class CaptureTests(unittest.TestCase):
         for theme in ("dark", "light"):
             for suffix in ("", "-small"):
                 name = f"rune-{theme}-patch-expanded{suffix}"
-                _, command, events = next(item for item in plan if item[0] == name)
+                _, command, events, _ = next(item for item in plan if item[0] == name)
                 self.assertEqual(command[command.index("--at") + 1], "1.8")
                 self.assertEqual(command[command.index("--script") + 1], str(output / f"{name}-input.json"))
                 self.assertTrue(events)
-        _, command, _ = next(item for item in plan if item[0] == "rune-dark-files")
+        _, command, _, _ = next(item for item in plan if item[0] == "rune-dark-files")
         self.assertEqual(command[command.index("--at") + 1], "1")
         self.assertNotIn("--realtime", command)
         for label, expect in (
+            (
+                "approval-floating",
+                Expect(
+                    (
+                        ("alertdialog", "Approval needed"),
+                        ("button", "Approve"),
+                        ("button", "Deny"),
+                    )
+                ),
+            ),
             ("mermaid", Expect(MERMAID)),
             ("mermaid-architecture", Expect(MERMAID)),
             ("mermaid-sequence", Expect(MERMAID)),
@@ -107,10 +117,50 @@ class CaptureTests(unittest.TestCase):
             for theme in ("dark", "light"):
                 for suffix in ("", "-small"):
                     name = f"rune-{theme}-{label}{suffix}"
-                    _, command, _ = next(item for item in plan if item[0] == name)
+                    _, command, _, actual = next(item for item in plan if item[0] == name)
+                    self.assertEqual(actual, expect)
                     self.assertIn("--realtime", command)
                     self.assertIn("--settle", command)
                     self.assertEqual(command[command.index("--at") + 1], "1.6")
+
+    def test_floating_approval_queue_runs_in_both_themes_and_sizes(self):
+        output = Path("preview-results")
+        plan = capture_plan(
+            Path("caelum-desktop"),
+            output,
+            only=("approval-floating-approve", "approval-floating-decided"),
+        )
+        self.assertEqual(len(plan), 8)
+        for label, expected in (
+            (
+                "approval-floating-approve",
+                ("cargo clippy -p rune --lib -- -D warnings",),
+            ),
+            (
+                "approval-floating-decided",
+                (
+                    "cargo test -p rune --lib keyboard_focus -- --nocapture",
+                    "Waiting for the current decision.",
+                    "No open pull requests",
+                ),
+            ),
+        ):
+            items = [
+                item
+                for item in plan
+                if item[0].startswith("rune-") and f"-{label}" in item[0]
+            ]
+            self.assertEqual(len(items), 4)
+            self.assertEqual(EXPECTATIONS[label].texts, expected)
+            for _, command, events, expect in items:
+                self.assertTrue(events)
+                self.assertEqual(expect.texts, expected)
+                self.assertIn("--scene", command)
+                self.assertEqual(command[command.index("--scene") + 1], "approval-floating")
+                self.assertIn(
+                    command[command.index("--size") + 1],
+                    ("1280x1000", "800x620"),
+                )
 
     def test_only_captures_named_labels_or_rejects_unknown_ones(self):
         output = Path("preview-results")
@@ -119,6 +169,26 @@ class CaptureTests(unittest.TestCase):
         self.assertTrue(all("-mermaid" in item[0] or "-markdown-preview" in item[0] for item in plan))
         with self.assertRaisesRegex(ValueError, "Unknown preview labels: missing"):
             capture_plan(Path("caelum-desktop"), output, only=("missing",))
+
+    def test_window_chrome_includes_the_native_controls_and_checks_the_divider(self):
+        plan = capture_plan(Path("caelum-desktop"), Path("previews"),
+                            only=("window-chrome", "window-chrome-collapsed"))
+        self.assertEqual(len(plan), 8)
+        self.assertTrue(all("--chrome" in command for _, command, _, _ in plan))
+        titlebar = {"key": "workspace-titlebar", "rect": [0, 0, 1280, 44]}
+        toggle = {"key": "sidebar-toggle", "rect": [90, 4, 28, 32], "expanded": True}
+        rail = {"key": "activity-rail", "rect": [0, 44, 43, 956]}
+        divider = {"key": "activity-rail-divider", "rect": [43, 44, 1, 956]}
+        home = {"role": "button", "label": "Home", "rect": [6, 50, 30, 30]}
+        overview = {"role": "button", "label": "Overview", "rect": [6, 86, 30, 30]}
+        tree = {"elements": [titlebar, toggle, rail, divider, home, overview], "viewport": [1280, 1000]}
+        diagnostic = "rune: chrome: traffic lights at [16.0, 17.0, 14.0, 14.0], 0 overlapping elements"
+        check_window_chrome(tree, False, diagnostic)
+        with self.assertRaisesRegex(ValueError, "single Home destination"):
+            check_window_chrome({**tree, "elements": [*tree["elements"], home]}, False, diagnostic)
+        divider["rect"][1] = 0
+        with self.assertRaisesRegex(ValueError, "divider crosses the titlebar"):
+            check_window_chrome(tree, False, diagnostic)
 
     def test_mermaid_expectations_need_a_visible_image(self):
         elements = [
@@ -251,7 +321,7 @@ class CaptureTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     capture_all([], Path(directory), workers)
             with self.assertRaisesRegex(ValueError, "unique"):
-                capture_all([("same", [], None)] * 2, Path(directory), 1)
+                capture_all([("same", [], None, None)] * 2, Path(directory), 1)
             run.assert_not_called()
 
 

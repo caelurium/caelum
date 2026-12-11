@@ -1,5 +1,6 @@
 //! Deterministic demanding workload, explicitly opt-in and isolated from user data.
 mod feed;
+mod files;
 mod mermaid;
 mod models;
 mod requests;
@@ -7,6 +8,8 @@ mod review;
 #[cfg(test)]
 pub(crate) use review::seed_review_files;
 mod scenes;
+mod turns;
+mod work;
 mod worktrees;
 
 use crate::Workspace;
@@ -48,6 +51,9 @@ pub fn tick(app: &mut caelum_core::application::Workspace) {
 }
 
 fn polish_scene(state: &mut Workspace, name: &str) -> bool {
+    if files::scene(state, name) {
+        return true;
+    }
     let Some(l) = state.live.as_mut().filter(|l| l.fixture) else {
         return false;
     };
@@ -510,45 +516,6 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         }
         return true;
     }
-    if matches!(
-        name,
-        "files" | "files-tabs" | "files-loading" | "changes-empty"
-    ) {
-        let checkout = l.app.services.checkouts.get_mut(project).unwrap();
-        if name == "changes-empty" {
-            checkout.git.as_mut().unwrap().changes.clear();
-            checkout.diffs.clear();
-            state.inspector.set_open(true);
-            return true;
-        }
-        if matches!(name, "files" | "files-tabs") {
-            checkout.directories.insert(String::new(), serde_json::from_value(json!({
-                "path":"","entries":[{"name":"src","path":"src","kind":"directory","sizeBytes":null},{"name":"Cargo.toml","path":"Cargo.toml","kind":"file","sizeBytes":245}],"total":2,"nextOffset":null
-            })).unwrap());
-            checkout.files.insert("Cargo.toml".into(), caelum_protocol::ProjectFileContent {
-                path:"Cargo.toml".into(),content:"[package]\nname = \"caelum-desktop\"\nversion = \"0.1.13\"\nedition = \"2024\"\n\n[dependencies]\ncaelum-core = { path = \"../../crates/caelum-core\" }\n".into(),size_bytes:245,truncated:false
-            });
-            checkout.tabs = vec!["Cargo.toml".into()];
-            checkout.selected_file = Some("Cargo.toml".into());
-            if name == "files-tabs" {
-                for path in [
-                    "src/application/independent_session_workspace.rs",
-                    "README.md",
-                ] {
-                    checkout.files.insert(path.into(), caelum_protocol::ProjectFileContent {
-                        path: path.into(), content: "// Each checkout retains its own draft.\nlet owner = session.key();\n".into(), size_bytes: 70, truncated: false,
-                    });
-                    checkout.tabs.push(path.into());
-                }
-            }
-        }
-        l.app.services.revision += 1;
-        crate::panels::show(state, crate::panels::Screen::Files);
-        if matches!(name, "files" | "files-tabs") {
-            finish_fixture_reads(state.live.as_mut().unwrap());
-        }
-        return true;
-    }
     if requests::scene(l, project, name) {
         return true;
     }
@@ -618,7 +585,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         session.conversation = Default::default();
         session.conversation.history(Provider::OpenCode, &[
             json!({"id":"short", "type":"user", "text":"Looks good — go ahead."}),
-            json!({"id":"reply", "type":"assistant", "content":[{"id":"text", "type":"text", "text":"I'll keep the draft and reading position intact."}]}),
+            json!({"id":"reply", "type":"assistant", "finish":"stop", "content":[{"id":"text", "type":"text", "text":"I'll keep the draft and reading position intact."}]}),
             json!({"id":"formatted", "type":"user", "text":"Please keep the **session owner** captured.\n\n- Preserve the independent draft\n- Restore the exact reading position\n\n```rust\nlet owner = session.key();\n```"}),
             json!({"id":"attachment", "type":"user", "text":context, "files":[{"mime":"image/png", "uri":attachment.content, "name":"Caelum.png"}]})
         ], false);
@@ -702,10 +669,27 @@ pub fn design() -> Workspace {
     state
 }
 
+pub(crate) fn density_scene(
+    state: &mut Workspace,
+    density: caelum_core::application::TranscriptDensity,
+) {
+    scene(state, "messages");
+    if let Some(live) = state.live.as_mut() {
+        live.app.preferences.density = density;
+    }
+}
+
 /// Populated regression scenes share the production renderer and use no services.
 pub fn scene(state: &mut Workspace, name: &str) {
     if name == "checkpoints" {
         return scenes::checkpoints(state);
+    }
+    if name == "terminal" {
+        return crate::panels::terminal_scene(state);
+    }
+    if name == "settings" {
+        crate::panels::show(state, crate::panels::Screen::Settings);
+        return;
     }
     if feed::scene(state, name) {
         return;
@@ -713,16 +697,11 @@ pub fn scene(state: &mut Workspace, name: &str) {
     if name == "turn-timing" {
         return scenes::timed_turn(state);
     }
-    if matches!(name, "turn-summary" | "turn-summary-compact") {
-        return scenes::turn_summary(
-            state,
-            if name == "turn-summary" {
-                "patch-multi"
-            } else {
-                "patch-short"
-            },
-            name == "turn-summary",
-        );
+    if turns::show(state, name) {
+        return;
+    }
+    if name.starts_with("work-fold") && state.live.as_ref().is_some_and(|live| live.fixture) {
+        return work::fold(state, name);
     }
     if mermaid::scene(state, name) {
         return;

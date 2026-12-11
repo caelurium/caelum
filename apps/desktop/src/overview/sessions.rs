@@ -51,21 +51,16 @@ fn waiting_priority(l: &Live, id: &FeedSession) -> u8 {
         })
 }
 
-fn sort_waiting(l: &Live, waiting: &mut [FeedSession]) {
-    waiting.sort_by_key(|id| waiting_priority(l, id));
-}
-
-pub(super) fn ordered_sessions(l: &Live) -> Vec<FeedSession> {
-    let filter = l.overview.bucket_filter;
-    let all = l
-        .app
-        .dashboard_sessions(&l.overview.search.text, l.overview.archived);
+fn session_groups(l: &Live) -> [(SessionBucket, Vec<FeedSession>); 3] {
     let mut waiting = Vec::new();
     let mut running = Vec::new();
     let mut settled = Vec::new();
-    for id in all {
+    for id in l
+        .app
+        .dashboard_sessions(&l.overview.search.text, l.overview.archived)
+    {
         let bucket = l.app.session_bucket(&id);
-        if filter.is_some_and(|only| only != bucket) {
+        if l.overview.bucket_filter.is_some_and(|only| only != bucket) {
             continue;
         }
         match bucket {
@@ -74,31 +69,27 @@ pub(super) fn ordered_sessions(l: &Live) -> Vec<FeedSession> {
             SessionBucket::Settled => settled.push(id),
         }
     }
-    sort_waiting(l, &mut waiting);
-    let mut ordered = Vec::with_capacity(waiting.len() + running.len() + settled.len());
-    if !l.overview.is_collapsed(SessionBucket::Waiting) {
-        ordered.extend(waiting);
-    }
-    if !l.overview.is_collapsed(SessionBucket::Running) {
-        ordered.extend(running);
-    }
-    if !l.overview.is_collapsed(SessionBucket::Settled) {
-        ordered.extend(settled);
-    }
-    ordered
+    waiting.sort_by_key(|id| waiting_priority(l, id));
+    [
+        (SessionBucket::Waiting, waiting),
+        (SessionBucket::Running, running),
+        (SessionBucket::Settled, settled),
+    ]
+}
+
+pub(super) fn ordered_sessions(l: &Live) -> Vec<FeedSession> {
+    session_groups(l)
+        .into_iter()
+        .filter(|(bucket, _)| !l.overview.is_collapsed(*bucket))
+        .flat_map(|(_, group)| group)
+        .collect()
 }
 
 pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
     let l = live(s);
-    let filter = l.overview.bucket_filter;
-    let all: Vec<_> = l
-        .app
-        .dashboard_sessions(&l.overview.search.text, l.overview.archived)
-        .into_iter()
-        .filter(|id| filter.is_none_or(|only| l.app.session_bucket(id) == only))
-        .collect();
-    if all.is_empty() {
-        let (title, detail) = if let Some(bucket) = filter {
+    let groups = session_groups(l);
+    if groups.iter().all(|(_, group)| group.is_empty()) {
+        let (title, detail) = if let Some(bucket) = l.overview.bucket_filter {
             match bucket {
                 SessionBucket::Running => (
                     "No running sessions",
@@ -136,22 +127,9 @@ pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
         };
         return ui::empty(title, detail, k);
     }
-    let (mut waiting, mut running, mut settled) = (Vec::new(), Vec::new(), Vec::new());
-    for id in all {
-        match l.app.session_bucket(&id) {
-            SessionBucket::Waiting => waiting.push(id),
-            SessionBucket::Running => running.push(id),
-            SessionBucket::Settled => settled.push(id),
-        }
-    }
-    sort_waiting(l, &mut waiting);
     let mut flat = Vec::new();
     let mut estimated_height = 0.0;
-    for (bucket, group) in [
-        (SessionBucket::Waiting, waiting),
-        (SessionBucket::Running, running),
-        (SessionBucket::Settled, settled),
-    ] {
+    for (bucket, group) in groups {
         if group.is_empty() {
             continue;
         }
@@ -279,7 +257,7 @@ fn local_excerpt(s: &Workspace, index: usize, k: &Kit) -> Option<(String, Color)
                 let detail = l
                     .app
                     .pending_approval_for(index)
-                    .map(approval_detail)
+                    .map(crate::live::approval_detail)
                     .unwrap_or_else(|| summary.to_owned());
                 Some((
                     format!("Approval needed · {}", excerpt(&detail)),
@@ -316,7 +294,7 @@ fn local_excerpt(s: &Workspace, index: usize, k: &Kit) -> Option<(String, Color)
             k.c.warning.fg,
         ));
     }
-    if session.queue_paused && !session.queue.is_empty() {
+    if session.queue_paused() && !session.queue.is_empty() {
         return Some((
             format!("{} queued (paused)", session.queue.len()),
             k.c.warning.fg,
@@ -346,38 +324,6 @@ fn format_turn_preview(l: &Live, preview: &TurnPreview) -> String {
         Some(snippet) => format!("{head} · {snippet}"),
         None => head,
     }
-}
-
-fn approval_detail(prompt: &ApprovalPrompt) -> String {
-    let description = prompt.description.trim();
-    if let Some(command) = description.lines().find_map(|line| {
-        let line = line.trim();
-        line.strip_prefix("Command:")
-            .or_else(|| line.strip_prefix("command:"))
-            .map(str::trim)
-            .filter(|command| !command.is_empty())
-    }) {
-        return command.to_owned();
-    }
-    let summary = prompt.summary.to_ascii_lowercase();
-    let generic = [
-        "requests approval",
-        "needs your permission",
-        "permission required",
-    ]
-    .iter()
-    .any(|phrase| summary.contains(phrase));
-    if generic
-        && let Some(detail) = description.lines().map(str::trim).find(|line| {
-            !line.is_empty()
-                && !line.starts_with("Working directory:")
-                && !line.starts_with("Requested ")
-                && !line.starts_with(['{', '"', '['])
-        })
-    {
-        return detail.to_owned();
-    }
-    prompt.summary.clone()
 }
 
 fn approval_blocker(l: &Live, index: usize, prompt: &ApprovalPrompt) -> Option<&'static str> {
@@ -469,7 +415,7 @@ fn action_pill(
 }
 
 fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> El {
-    let detail = excerpt(&approval_detail(&prompt));
+    let detail = excerpt(&crate::live::approval_detail(&prompt));
     let blocker = approval_blocker(l, index, &prompt);
     let help = blocker.map_or_else(
         || format!("Allow once: {detail}"),
@@ -479,8 +425,22 @@ fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> 
         || format!("Deny: {detail}"),
         |reason| format!("Cannot deny: {reason}"),
     );
-    let allow = prompt.clone();
-    let deny = prompt;
+    let answer = move |prompt: ApprovalPrompt, decision| {
+        move |s: &mut Workspace| {
+            let l = live_mut(s);
+            let Some(session) = l.app.sessions.get(index) else {
+                return;
+            };
+            if !session.can_answer_request()
+                || !crate::remote::native::project_ready(l, &prompt.project_path)
+            {
+                return;
+            }
+            if l.app.respond_to_approval(index, prompt.clone(), decision) {
+                l.overview.hold_approval_position.set(true);
+            }
+        }
+    };
     row()
         .center_y()
         .gap(5.0)
@@ -490,13 +450,7 @@ fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> 
             k.c.success.fg,
             format!("overview-approve-{index}"),
             blocker.is_some(),
-            move |s: &mut Workspace| {
-                live_mut(s).app.respond_to_approval(
-                    index,
-                    allow.clone(),
-                    ApprovalDecision::AllowOnce,
-                );
-            },
+            answer(prompt.clone(), ApprovalDecision::AllowOnce),
             k,
         ))
         .child(action_pill(
@@ -505,11 +459,7 @@ fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> 
             k.c.danger.fg,
             format!("overview-deny-{index}"),
             blocker.is_some(),
-            move |s: &mut Workspace| {
-                live_mut(s)
-                    .app
-                    .respond_to_approval(index, deny.clone(), ApprovalDecision::Deny);
-            },
+            answer(prompt, ApprovalDecision::Deny),
             k,
         ))
 }
@@ -564,9 +514,7 @@ fn session_row(
             } else {
                 None
             };
-            let quick = if let Some(prompt) = app.pending_approval_for(*index) {
-                Some(approval_actions(l, *index, prompt.clone(), k))
-            } else if app.has_question(session) {
+            let quick = if app.has_question(session) {
                 let target = id.clone();
                 Some(
                     inline_control("Answer", None, k.c.warning.fg, k)
@@ -575,6 +523,8 @@ fn session_row(
                         .help("Open session to answer the pending question")
                         .on_press_tx(move |s: &mut Workspace, tx| choose(s, &target, tx)),
                 )
+            } else if let Some(prompt) = app.pending_approval_for(*index) {
+                Some(approval_actions(l, *index, prompt.clone(), k))
             } else if session.working() && !session.stopping() {
                 let idx = *index;
                 Some(action_pill(

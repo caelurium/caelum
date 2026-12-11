@@ -29,7 +29,11 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
     let input = text_input(draft, TextStyle::new(14.0, 400.0).lh(23.0))
         .label("Message")
         .placeholder(
-            "Use / for commands, @ for files, # for PRs.",
+            if session.scope.provider == caelum_core::application::Provider::OpenCode {
+                "Use / for commands, @ for files, # for PRs, $ for skills."
+            } else {
+                "Use / for commands, @ for files, # for PRs."
+            },
             k.c.text_muted,
         )
         .help(if queued {
@@ -161,19 +165,19 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         .children(crate::panels::queue_details(s, k, index))
         .children((!session.shells.is_empty()).then(|| crate::activity::shells(s, k, index)))
         .child(crate::panels::composer_context(s, k, index));
+    let pinned = crate::remote::pinned_for_project(s, k, &session.scope.project);
+    let meter = crate::panels::context_pill(s, k, index, wide);
+    let usage = (pinned.is_some() || meter.is_some())
+        .then(|| row().center_y().gap(5.).children(pinned).children(meter));
     let card = ui::composer_card(
         col()
             .w_full()
             .gap(strip_gap)
             .children(strip)
             .child(crate::composer::editor(s, index, input, strip_space)),
-        chrome::toolbar(s, k, actions),
+        chrome::toolbar(s, k, actions, usage),
         context,
         k,
     );
-    let pinned = crate::remote::pinned_for_project(s, k, &session.scope.project);
-    let meter = crate::panels::context_pill(s, k, index, wide);
-    let usage = (pinned.is_some() || meter.is_some())
-        .then(|| row().center_y().gap(5.).children(pinned).children(meter));
-    chrome::dock(s, k, card, Some(padding), usage, layers)
+    chrome::dock(s, k, card, Some(padding), layers)
 }

@@ -15,7 +15,7 @@ pub(super) const SINGLE_ROW_WIDTH: f32 = 520.0;
 pub(super) fn view(s: &Workspace, pane_width: f32, compact: bool, k: &Kit) -> El {
     let narrow_card = pane_width < 900.0;
     let activity = k
-        .interactive(section_card("Sessions", activity_card(s, compact, k), k))
+        .interactive(section_card("Activity", activity_card(s, compact, k), k))
         .key("overview-statistics")
         .role("button")
         .label("Session statistics")

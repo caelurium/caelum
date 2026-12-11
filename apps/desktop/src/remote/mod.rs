@@ -16,7 +16,7 @@ mod status;
 mod threads;
 mod transcript;
 
-pub(crate) use changes::{inspector, open as open_changes};
+pub(crate) use changes::{inspector, open as open_changes, select as select_changes};
 pub(crate) use checkout::enter_new;
 pub(crate) use checkout::launch_source_for;
 pub(crate) use checkout::open_session_row;
@@ -25,6 +25,7 @@ pub(crate) use conversation::focus;
 pub(crate) use conversation::{draft_editor, draft_editor_mut, send as send_draft};
 pub(crate) use create::button as create_button;
 pub(crate) use create::open as open_create;
+pub(crate) use handoff::begin_home;
 pub(crate) use handoff::open as handoff;
 pub(crate) use inspection::Inspection;
 pub(crate) use inspection::clear as close_inspection;
@@ -34,9 +35,10 @@ pub(crate) use launcher::group as launcher_group;
 pub(crate) use personal::open_machine as open_ssh_machine;
 pub(crate) use picker::{open, picker};
 pub(crate) use scene::scene;
-pub(crate) use sidebar::{finish_removals, removal, request_removal, section as sidebar};
+pub(crate) use sidebar::{finish_removals, removal, request_removal};
 pub(crate) use threads::new_boat_conversation;
 pub(crate) use threads::start as new_session;
+pub(crate) use threads::start_displayed as new_thread;
 
 use crate::{
     Workspace,

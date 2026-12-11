@@ -4,7 +4,7 @@ use crate::{
     Workspace,
     context::EditMenu,
     live::{live, live_mut},
-    on_key, panels,
+    on_key,
     select::Select,
     ui,
 };
@@ -122,30 +122,7 @@ fn destination(s: &Workspace, k: &Kit) -> El {
     let path = app.home.draft.project.as_deref();
     let mut name = "General".to_owned();
     if let Some(path) = path {
-        let root = app.group_path(path);
-        let project = crate::checkouts::project_name(app, root);
-        name = if app
-            .native_checkout(path)
-            .is_some_and(|checkout| checkout.ssh_machine_id().is_some())
-        {
-            let folder = app
-                .native_checkout(path)
-                .and_then(|checkout| checkout.personal_folder())
-                .filter(|folder| !folder.is_empty() && *folder != project);
-            folder.map_or_else(
-                || project.to_owned(),
-                |folder| format!("{project} / {folder}"),
-            )
-        } else if root == path {
-            if project.is_empty() { path } else { project }.to_owned()
-        } else {
-            let checkout = app.managed_worktrees(root).find(|t| t.project.path == path);
-            let checkout = checkout.map_or_else(
-                || crate::checkouts::project_name(app, path),
-                crate::checkouts::name,
-            );
-            format!("{project} / {checkout}")
-        };
+        name = crate::checkouts::checkout_label(app, path);
         if !app.checkout_available(path) {
             name = format!("Unavailable: {name}");
         }
@@ -153,8 +130,8 @@ fn destination(s: &Workspace, k: &Kit) -> El {
     Select::new::<&str>("home-destination", &[])
         .label("Session destination")
         .current(Some(&name))
-        .open(crate::palette::destinations::shown(l))
-        .on_toggle(panels::open_launcher)
+        .open(crate::palette::destinations::picker_shown(l))
+        .on_toggle(super::destination_picker)
         .trigger(k)
         .self_start()
         .help(path.unwrap_or("General (no project)"))
@@ -167,7 +144,14 @@ fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let mounted = l.home.mounted;
     let input = text_input(&l.home.editor, TextStyle::new(14.0, 400.0).lh(23.0))
         .label("Home message")
-        .placeholder("Describe a task or ask a question…", k.c.text_muted)
+        .placeholder(
+            if l.app.home_provider() == caelum_core::application::Provider::OpenCode {
+                "Describe a task, ask a question, or use $ for skills…"
+            } else {
+                "Describe a task or ask a question…"
+            },
+            k.c.text_muted,
+        )
         .help("Enter to start a new session · Shift+Enter for a new line")
         .color(k.c.text_base)
         .selection_color(k.selection())
@@ -230,6 +214,7 @@ fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .build_composer_action(k)
                 .key("home-send")
                 .label("Start session"),
+            None,
         ));
-    chrome::dock(s, k, ui::composer_surface(card, k), None, None, layers)
+    chrome::dock(s, k, ui::composer_surface(card, k), None, layers)
 }

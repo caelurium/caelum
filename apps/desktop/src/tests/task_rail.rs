@@ -41,6 +41,50 @@ fn restored_step_waits_for_a_dated_update_before_ticking() {
 }
 
 #[test]
+fn task_rail_header_keeps_the_active_step_readable_in_a_narrow_split() {
+    let mut rt = design_runtime("composer-long", (1280.0, 900.0));
+    rt.update(|s, _| {
+        let session = &mut s.live.as_mut().unwrap().app.sessions[1];
+        session.conversation.set_working(true);
+        session.conversation.apply(
+            Provider::Codex,
+            "turn/plan/updated",
+            &json!({
+                "_created": 1_000,
+                "plan": [
+                    { "step": "Read core state", "status": "completed" },
+                    { "step": "Implement streaming rail across narrow split panes", "status": "in_progress" },
+                ]
+            }),
+        );
+        crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical);
+    });
+    advance(&mut rt, 0.4);
+    let header = element(&rt, "split-task-rail-toggle-1");
+    let title = rt
+        .elements()
+        .into_iter()
+        .find(|e| {
+            !e.exiting
+                && e.path.starts_with(&header.path)
+                && e.text.as_deref() == Some("Implement streaming rail across narrow split panes")
+        })
+        .expect("active step title");
+    assert!(
+        title.visible[2] > 100.0,
+        "narrow header squeezed the step title: header={header:?} title={title:?}"
+    );
+    assert!(
+        title
+            .rect
+            .into_iter()
+            .zip(title.visible)
+            .all(|(a, b)| (a - b).abs() < 1.0),
+        "step title clipped: {title:?}"
+    );
+}
+
+#[test]
 fn task_rail_renders_collapsed_expands_steers_pending_step_and_dismisses_when_finished() {
     let mut rt = design_runtime("composer-long", (1280.0, 900.0));
     rt.update(|s, _| {

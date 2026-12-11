@@ -270,7 +270,7 @@ impl Workspace {
                 }
                 session.revision += 1;
                 session.conversation.set_working(false);
-                session.queue_paused = true;
+                session.pause_queue();
                 session.disconnected = true;
                 session.error = Some(
                     "Provider disconnected. Refresh this session to reconnect and recover history."
@@ -316,12 +316,13 @@ impl Workspace {
                     data["shell"]["command"].as_str(),
                     data["shell"]["time"]["started"].as_u64(),
                 ) {
+                    let shell_id = format!("opencode-shell-{id}");
                     if !session.shells.iter().any(|s| s.id == id)
                         && !session
                             .conversation
                             .entries
                             .iter()
-                            .any(|e| e.id == format!("opencode-shell-{id}") && e.complete())
+                            .any(|e| e.id == shell_id && e.complete())
                     {
                         session
                             .shells
@@ -432,7 +433,7 @@ impl Workspace {
             ) || (method == "turn/completed" && !data["turn"]["error"].is_null())
                 || (method == "antigravity/turnCompleted" && !data["error"].is_null())
             {
-                session.queue_paused = true;
+                session.pause_queue();
             }
             if was_working && !session.working() && session.loaded() && !awaiting_question {
                 completed.push(index);

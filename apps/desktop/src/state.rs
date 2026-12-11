@@ -216,9 +216,9 @@ impl Workspace {
             if live.panels.screen == crate::panels::Screen::Remote {
                 if let Some(id) = live.app.remote.saved.selected.clone()
                     && live.panels.overlay().is_none()
-                    && live.app.can_open_vm_session(&id)
+                    && (live.app.can_open_vm_session(&id) || live.app.can_start_vm_session(&id))
                 {
-                    crate::remote::new_session(self, &id);
+                    crate::remote::new_thread(self, &id);
                 } else {
                     crate::panels::open_launcher(self);
                 }
@@ -278,12 +278,15 @@ impl Workspace {
 pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     s.clock = now;
     let feedback_expired = s.copy_feedback.expire(now);
+    let inspector_open = s.inspector.is_open();
     if let Some(live) = &mut s.live {
         live.clock = now;
         if !s.sidebar.is_open() {
             live.feed.hidden();
         }
-        let changed = live.poll(tx);
+        crate::remote::native::ensure_terminal(live, inspector_open);
+        let mut changed = live.poll(tx);
+        changed |= crate::panels::poll_terminal_open(live, inspector_open, tx);
         if !live.app.remote.removed.is_empty() {
             return crate::remote::finish_removals(s);
         }

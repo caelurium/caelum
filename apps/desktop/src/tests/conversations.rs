@@ -31,6 +31,7 @@ fn overview_allowance_uses_the_clicked_provider_scope_and_returns_to_its_filter(
     use caelum_core::application::{Provider, Task};
     let mut rt = design_runtime("conversation-overview", (800., 620.));
     fill(&mut rt, "overview-search", "unchanged");
+    click(&mut rt, "overview-summary-toggle");
     click(&mut rt, "overview-allowance-antigravity-Gemini-5h");
     let l = live_mut(&mut rt.state);
     assert_eq!(l.panels.overlay(), Some(Screen::Usage));
@@ -139,9 +140,9 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("conversation-overview", size);
         assert_eq!(live(&rt.state).panels.screen, Screen::Overview);
-        assert!(rt.find("overview-card-activity").is_some());
-        assert!(rt.find("overview-card-machines").is_some());
-        assert!(rt.find("overview-card-usage").is_some());
+        assert!(rt.find("overview-cards").is_none());
+        let first_request = element(&rt, "overview-session-1");
+        assert!(first_request.visible[3] >= first_request.rect[3] - 1.0);
         assert!(rt.find("overview-group-Waiting").is_some());
         assert!(rt.find("overview-group-Running").is_some());
         assert!(rt.find("overview-group-Settled").is_some());
@@ -296,6 +297,46 @@ fn overview_approval_shows_the_pending_command_and_answers_once() {
     advance(&mut rt, 0.2);
     assert!(rt.find("overview-approve-4").is_none());
     assert!(rt.find("overview-deny-4").is_none());
+}
+
+#[test]
+fn overview_keeps_the_next_approval_in_reach_when_a_session_changes_groups() {
+    let mut rt = design_runtime("conversation-overview", (800.0, 620.0));
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        app.questions.clear();
+        let scope = app.sessions[4].scope.clone();
+        for i in 0..24 {
+            let index = app.new_session(scope.clone());
+            app.sessions[index].title = format!("Running session {i}");
+            app.sessions[index].conversation.set_working(true);
+            app.sessions[index].last_activity = Some(u64::MAX);
+        }
+        app.sessions[4].conversation.set_working(true);
+    });
+    advance(&mut rt, 0.4);
+    rt.update(|_, tx| tx.scroll_key_to("overview-session-4", 0.0));
+    advance(&mut rt, 0.3);
+    let before = element(&rt, "overview-rows").rect[1];
+    let mut next = live(&rt.state).app.approvals[0].clone();
+    next.attempt = "follow-up".into();
+    next.request_id = "follow-up".into();
+    click(&mut rt, "overview-approve-4");
+    rt.update(|s, _| live_mut(s).app.apply(Event::Approvals(vec![])));
+    advance(&mut rt, 0.4);
+    let after = element(&rt, "overview-rows").rect[1];
+    assert!(
+        (before - after).abs() < 1.0,
+        "list moved: {before} → {after}"
+    );
+
+    rt.update(|s, _| live_mut(s).app.apply(Event::Approvals(vec![next])));
+    advance(&mut rt, 0.4);
+    click(&mut rt, "overview-approve-4");
+    assert!(live_mut(&mut rt.state).app.commands().iter().any(|(_, command)| {
+        matches!(command, Command::Approve(prompt, caelum_protocol::ApprovalDecision::AllowOnce)
+            if prompt.request_id == "follow-up")
+    }));
 }
 
 #[test]

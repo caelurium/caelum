@@ -81,7 +81,13 @@ impl Workspace {
             files,
             theme,
             theme_family,
+            mode_themes,
             accent_color,
+            density,
+            contrast,
+            translucent_sidebar,
+            ui_font,
+            code_font,
             home_background,
             peaceful_mode,
             dim_inactive_split,
@@ -105,7 +111,13 @@ impl Workspace {
         } = &self.preferences;
         if *theme != saved.theme
             || *theme_family != saved.theme_family
+            || *mode_themes != saved.mode_themes
             || *accent_color != saved.accent_color
+            || *density != saved.density
+            || *contrast != saved.contrast
+            || *translucent_sidebar != saved.translucent_sidebar
+            || *ui_font != saved.ui_font
+            || *code_font != saved.code_font
             || *home_background != saved.home_background
             || *peaceful_mode != saved.peaceful_mode
             || *dim_inactive_split != saved.dim_inactive_split
@@ -213,7 +225,7 @@ impl Session {
             && self.failed_prompt == *failed_prompt
             && self.restorable_prompt() == pending_submission.as_ref()
             && self.queue == *queue
-            && self.auto_resume == *auto_resume
+            && self.auto_resume() == *auto_resume
             && self.inbox.matches_saved(inbox)
             && self.archived() == *archived
             && self.reading == *reading

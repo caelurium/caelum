@@ -8,6 +8,7 @@ mod context;
 mod context_tests;
 mod entry;
 mod failure;
+mod generation;
 mod handoff;
 mod latency;
 #[cfg(test)]
@@ -24,20 +25,13 @@ mod timing;
 mod timing_tests;
 mod turn;
 
-pub use context::ContextBreakdown;
-pub use context::ContextCategory;
-pub use context::ContextCategoryShare;
-pub use context::ContextItem;
-pub use context::ContextLevel;
-pub use context::ContextThresholds;
-pub use context::TokenUsage;
-pub use entry::Entry;
-pub use entry::EntryKind;
-pub use latency::ToolLatency;
-pub use latency::TurnLatencyBreakdown;
-pub use tasks::TaskRail;
-pub use tasks::TaskStep;
-pub use tasks::TaskStepStatus;
+pub use context::{
+    ContextBreakdown, ContextCategory, ContextCategoryShare, ContextItem, ContextLevel,
+    ContextThresholds, TokenUsage,
+};
+pub use entry::{Entry, EntryKind};
+pub use latency::{ToolLatency, TurnLatencyBreakdown};
+pub use tasks::{TaskRail, TaskStep, TaskStepStatus};
 
 #[derive(Debug, Default)]
 pub struct Conversation {
@@ -53,8 +47,11 @@ pub struct Conversation {
     usage_at: u64,
     step: Option<opencode::Step>,
     turn: Option<turn::Turn>,
+    codex_turn: Option<String>,
     output_history: timing::History,
     pub failure: failure::State,
+    generation: u64,
+    rows_generation: u64,
 }
 
 #[derive(Debug, Default)]
@@ -94,14 +91,20 @@ impl Conversation {
         let mut entry = Entry::pending_user(id, prompt);
         entry.started_at = Some(super::presentation::now());
         self.entries.push(entry);
+        self.touch_rows();
         self.set_working(true);
     }
 
     pub fn remove_optimistic(&mut self) {
+        let before = self.entries.len();
         self.entries.retain(|entry| !entry.optimistic());
+        if self.entries.len() != before {
+            self.touch_rows();
+        }
     }
 
     pub fn history(&mut self, provider: Provider, data: &[Value], older: bool) {
+        self.touch_rows();
         if provider == Provider::OpenCode && (!older || self.usage_at == 0) {
             for message in data.iter().rev() {
                 let at = message["time"]["created"].as_u64().unwrap_or(0);
@@ -147,6 +150,7 @@ impl Conversation {
                             )
                             .map(|mut entry| {
                                 entry.started_at = entry.started_at.or(turn_started);
+                                turn::tag_turn(&mut entry, turn["id"].as_str());
                                 if entry.kind() == EntryKind::Assistant {
                                     if let Some(agent) = agent_name(&item["agent"])
                                         .or_else(|| agent_name(&item["metadata"]["agent"]))
@@ -255,6 +259,7 @@ impl Conversation {
         if entry.complete() {
             return;
         }
+        let was_visible = output || super::presentation::entry_visible(entry);
         self.activity += 1;
         if output {
             let prev_len = entry.stream_output.len();
@@ -277,6 +282,11 @@ impl Conversation {
                 reconciliation::reconcile_into(&mut entry.text, &entry.history, &entry.stream);
             }
         }
+        if !was_visible && super::presentation::entry_visible(entry) {
+            self.touch_rows();
+        } else {
+            self.touch();
+        }
         self.set_working(true);
     }
 
@@ -288,10 +298,12 @@ impl Conversation {
         self.finish_turn(ended_at);
         self.tasks.settle(ended_at);
         self.step = None;
+        self.codex_turn = None;
         self.set_working(false);
         for entry in &mut self.entries {
             entry.settle();
         }
+        self.touch_rows();
     }
 
     pub(super) fn settle_streaming(&mut self) {
@@ -300,29 +312,28 @@ impl Conversation {
                 entry.settle();
             }
         }
+        self.touch_rows();
     }
 
     pub fn apply(&mut self, provider: Provider, method: &str, data: &Value) {
+        let prev_len = self.entries.len();
+        let pure_delta = Self::is_pure_delta(method);
         if method == "session.retry.scheduled"
             || (method == "session.status" && data["status"]["type"] == "retry")
         {
             self.set_retrying(true);
-        } else if method.ends_with("delta")
-            || method.ends_with("Delta")
-            || method.ends_with(".started")
-            || method == "item/started"
-            || method == "turn/started"
-            || method == "antigravity/turnStarted"
-            || method == "agent_message_chunk"
-            || method == "agent_thought_chunk"
-            || (method == "session.status" && data["status"]["type"] == "busy")
-        {
+        } else if Self::clears_retry(method, data) {
             self.set_retrying(false);
         }
         match provider {
             Provider::Codex => self.codex(method, data),
             Provider::OpenCode => self.opencode(method, data),
             Provider::Antigravity => antigravity::apply_event(self, method, data),
+        }
+        if !pure_delta || self.entries.len() != prev_len {
+            self.touch_rows();
+        } else {
+            self.touch();
         }
     }
 
@@ -337,6 +348,7 @@ impl Conversation {
             }
             "item/started" | "item/completed" => {
                 if let Some(mut entry) = codex_item(&data["item"], method == "item/completed") {
+                    turn::tag_turn(&mut entry, self.codex_turn.as_deref());
                     let at = data["_created"]
                         .as_u64()
                         .unwrap_or_else(super::presentation::now);
@@ -457,6 +469,7 @@ impl Conversation {
                 }
             }
             "turn/started" => {
+                self.codex_turn = data["turn"]["id"].as_str().map(str::to_owned);
                 self.provider_started(data);
                 self.set_working(true);
             }

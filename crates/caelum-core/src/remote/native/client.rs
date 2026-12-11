@@ -21,7 +21,7 @@ pub enum Notice {
 type Link = mpsc::Sender<(u64, Command)>;
 enum Message {
     Connecting,
-    Connected(Link),
+    Connected(Link, Option<crate::remote::native::terminal::Launch>),
     Disconnected(String),
     Event(Box<Event>),
 }
@@ -90,6 +90,7 @@ pub struct Client {
     root: String,
     /// Only the connection whose Connected notice the desktop has observed can accept commands.
     link: Option<Link>,
+    terminal: Option<crate::remote::native::terminal::Launch>,
     rx: mpsc::Receiver<Message>,
     retry: mpsc::Sender<()>,
     stop: watch::Sender<bool>,
@@ -192,11 +193,23 @@ impl Client {
             runner: false,
             root,
             link: None,
+            terminal: None,
             rx,
             retry,
             stop,
             wake,
             ssh: Some(ssh),
+        })
+    }
+
+    /// Return the PTY launch spec for the live, verified checkout. The spec reuses
+    /// this connection's SSH master; close the terminal when the tab closes.
+    pub fn terminal(&self) -> Result<crate::remote::native::terminal::Launch, String> {
+        if self.link.is_none() {
+            return Err("The VM is disconnected. Reconnect before opening a terminal.".into());
+        }
+        self.terminal.clone().ok_or_else(|| {
+            "The VM terminal transport is unavailable. Reconnect and try again.".into()
         })
     }
 
@@ -217,16 +230,19 @@ impl Client {
         let notices: Vec<_> = std::iter::from_fn(|| self.rx.try_recv().ok())
             .take(256)
             .map(|m| match m {
-                Message::Connected(link) => {
+                Message::Connected(link, terminal) => {
                     self.link = Some(link);
+                    self.terminal = terminal;
                     Notice::Status(Status::Connected)
                 }
                 Message::Connecting => {
                     self.link = None;
+                    self.terminal = None;
                     Notice::Status(Status::Connecting)
                 }
                 Message::Disconnected(error) => {
                     self.link = None;
+                    self.terminal = None;
                     Notice::Status(Status::Disconnected(error))
                 }
                 Message::Event(event) => Notice::Event(event),
@@ -310,8 +326,9 @@ async fn session(access: Arc<super::Access>, attempt: &mut Attempt, out: &Output
     );
     let rt = workers.0.as_mut().unwrap();
     let mut brokers = BrokerSync::Pending;
+    let terminal = access.terminal_launch().ok();
     let (active, writer) = attempt.activate();
-    out.publish(Message::Connected(writer)).await;
+    out.publish(Message::Connected(writer, terminal)).await;
     loop {
         tokio::select! {
             _ = wake.notified() => for event in rt.drain() {

@@ -13,6 +13,7 @@ pub use view::view;
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -134,9 +135,11 @@ pub struct State {
     pub tab: Tab,
     pub search: TextEdit,
     pub archived: bool,
+    summary_open: bool,
     pub(super) bucket_filter: Option<SessionBucket>,
     pub cursor: Option<FeedSession>,
     pub collapsed: [bool; 3],
+    hold_approval_position: Rc<Cell<bool>>,
     return_to: Option<Screen>,
     pub(super) pending_bookmark: Cell<Option<usize>>,
     pub(super) captured_bookmark: RefCell<Option<crate::live::Bookmark>>,
@@ -152,9 +155,11 @@ impl Default for State {
             tab: Tab::Sessions,
             search: TextEdit::new(""),
             archived: false,
+            summary_open: false,
             bucket_filter: None,
             cursor: None,
             collapsed: [false; 3],
+            hold_approval_position: Default::default(),
             return_to: None,
             pending_bookmark: Cell::new(None),
             captured_bookmark: RefCell::new(None),
@@ -220,6 +225,16 @@ pub fn is_overview(s: &Workspace) -> bool {
         .is_some_and(|l| l.panels.screen == Screen::Overview)
 }
 
+pub(crate) fn visible_session_indices(l: &Live) -> HashSet<usize> {
+    sessions::ordered_sessions(l)
+        .into_iter()
+        .filter_map(|id| match id {
+            FeedSession::Local(index) => Some(index),
+            FeedSession::Vm(_) => None,
+        })
+        .collect()
+}
+
 pub fn needs_bookmark(s: &Workspace) -> bool {
     s.live.as_ref().is_some_and(|l| {
         l.panels.screen == Screen::Overview && l.overview.pending_bookmark.get().is_some()
@@ -231,6 +246,7 @@ pub(crate) fn shortcut(event: &KeyEvent) -> bool {
 }
 
 pub fn open(s: &mut Workspace, _tx: &mut Tx) {
+    crate::context::close(s);
     let l = live_mut(s);
     let in_secondary_split = l.split.is_visible(l.window_width.get())
         && l.split.active == crate::split::ActivePane::Secondary;
@@ -243,7 +259,6 @@ pub fn open(s: &mut Workspace, _tx: &mut Tx) {
         l.overview.search.focused = true;
         l.overview.usage_requested = false;
         l.panels.set_overlay(None);
-        l.session_menu = None;
         l.models = Default::default();
         l.completion = Default::default();
         for draft in &mut l.drafts {
@@ -272,7 +287,6 @@ pub fn open(s: &mut Workspace, _tx: &mut Tx) {
     l.overview.usage_requested = false;
     l.panels.screen = Screen::Overview;
     l.panels.set_overlay(None);
-    l.session_menu = None;
     l.models = Default::default();
     l.completion = Default::default();
     for draft in &mut l.drafts {
@@ -336,6 +350,7 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
         || l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Overview))
         && !l.base_obscured();
     if !shown {
+        l.overview.hold_approval_position.set(false);
         l.overview.host_poll_at = None;
         l.overview.frame.get_mut().reset();
         return false;
@@ -343,6 +358,9 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
     let mut changed = false;
     if !l.fixture && !l.app.window_background {
         changed |= l.overview.tick(l.feed.displayed_at(), tx);
+        if !l.overview.summary_open {
+            return changed;
+        }
         let now = Instant::now();
         let should_poll_host = l
             .overview

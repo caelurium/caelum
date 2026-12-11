@@ -17,13 +17,6 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return false;
     }
-    if s.live.as_ref().is_some_and(|l| l.session_menu.is_some()) {
-        if ev.key == Key::Escape {
-            live::close_session_menu(s);
-            return true;
-        }
-        return false;
-    }
     if s.live.as_ref().is_some_and(|l| l.models.is_open()) {
         return models::key(s, ev, tx);
     }
@@ -47,7 +40,10 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 tx.focus_when_shown("stats-project-trigger", true);
                 return true;
             }
-            if !l.base_obscured() && !tx.focus_within("workspace-route") {
+            if l.panels.overlay() != Some(panels::Screen::Timeline)
+                && !l.base_obscured()
+                && !tx.focus_within("workspace-route")
+            {
                 if completion::on_key(s, ev, tx) {
                     return true;
                 }

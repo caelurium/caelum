@@ -169,6 +169,7 @@ fn native_personal_provider_turn() {
                 session.key.clone(),
                 "Run over the personal SSH transport.".into(),
                 Options::default(),
+                Vec::new(),
             ),
         )
         .unwrap();

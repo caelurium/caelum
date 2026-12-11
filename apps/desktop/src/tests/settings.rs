@@ -98,34 +98,43 @@ fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() 
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("vercel-settings", size);
         click(&mut rt, "accent-violet");
-        click(&mut rt, "family-caelum");
+        reveal(&mut rt, "family-dark-caelum");
+        click(&mut rt, "family-dark-caelum");
         key(&mut rt, Key::Tab, Mods::default());
         advance(&mut rt, 0.1);
-        assert!(element(&rt, "family-vercel").focused);
+        assert!(element(&rt, "family-dark-vercel").focused);
         key(&mut rt, Key::Text(" ".into()), Mods::default());
         advance(&mut rt, 0.2);
         assert_eq!(
             rt.state.live.as_ref().unwrap().app.preferences.accent_color,
             "theme"
         );
-        for (family, _) in crate::theme::FAMILIES {
-            let card = element(&rt, &format!("family-{family}"));
-            assert!(
-                card.rect
-                    .iter()
-                    .zip(card.visible)
-                    .all(|(a, b)| (*a - b).abs() < 1.0),
-                "{card:?}"
-            );
+        for mode in ["light", "dark"] {
+            for (family, _) in crate::theme::FAMILIES {
+                let key = format!("family-{mode}-{family}");
+                reveal(&mut rt, &key);
+                let card = element(&rt, &key);
+                assert!(
+                    card.rect
+                        .iter()
+                        .zip(card.visible)
+                        .all(|(a, b)| (*a - b).abs() < 1.0),
+                    "{card:?}"
+                );
+            }
         }
+        reveal(&mut rt, "accent-teal");
         click(&mut rt, "accent-teal");
-        click(&mut rt, "family-vercel");
+        reveal(&mut rt, "family-dark-vercel");
+        click(&mut rt, "family-dark-vercel");
+        rt.update(|_, tx| tx.scroll_to_y("settings-scroll", 0.0));
+        advance(&mut rt, 0.3);
         for mode in ["light", "dark", "system"] {
             click(&mut rt, &format!("theme-{mode}"));
             advance(&mut rt, 0.3);
             let p = &rt.state.live.as_ref().unwrap().app.preferences;
             assert_eq!(p.theme, mode);
-            assert_eq!(p.theme_family, "vercel");
+            assert_eq!(p.theme_family_for(true), "vercel");
             assert_eq!(p.accent_color, "teal");
         }
         let snapshot: Snapshot = serde_json::from_slice(
@@ -153,16 +162,41 @@ fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() 
         0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
     };
     for dark in [false, true] {
-        for accent in crate::theme::ACCENTS {
-            let k = crate::theme::appearance(dark, "vercel", accent);
-            let foreground = luminance(k.c.submit_fg);
-            let background = luminance(k.c.bg_icon_button_contrast);
-            assert!(
-                (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05) >= 4.5,
-                "unreadable Vercel submit control: {dark}, {accent}"
-            );
+        for family in ["caelum", "vercel"] {
+            for accent in crate::theme::ACCENTS {
+                let k = crate::theme::appearance(dark, family, accent);
+                let foreground = luminance(k.c.submit_fg);
+                let background = luminance(k.c.bg_icon_button_contrast);
+                assert!(
+                    (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05)
+                        >= 4.5,
+                    "unreadable {family} submit control: {dark}, {accent}"
+                );
+            }
         }
     }
+    let default_k = crate::theme::with_density(
+        crate::theme::kit(true),
+        caelum_core::application::TranscriptDensity::Comfortable,
+    );
+    let compact_k = crate::theme::with_density(
+        crate::theme::kit(true),
+        caelum_core::application::TranscriptDensity::Compact,
+    );
+    assert!(compact_k.ty.body.size < default_k.ty.body.size);
+    assert!(compact_k.ty.body.line_height < default_k.ty.body.line_height);
+    let high_k = crate::theme::with_contrast(crate::theme::kit(true), 1);
+    assert_ne!(high_k.c.border_base, default_k.c.border_base);
+    let mut prefs = caelum_core::application::Preferences::default();
+    prefs.set_theme_family_for(true, "vercel");
+    prefs.set_theme_family_for(false, "linear");
+    assert_eq!(prefs.theme_family_for(true), "vercel");
+    assert_eq!(prefs.theme_family_for(false), "linear");
+    assert!(prefs.export_appearance_json().contains("\"vercel\""));
+    prefs.reset_appearance();
+    assert_eq!(prefs.theme_family_for(true), "caelum");
+    assert_eq!(prefs.theme_family_for(false), "caelum");
+    assert_eq!(prefs.contrast, 0);
 }
 
 #[test]
@@ -542,4 +576,320 @@ fn reopening_settings_after_external_dismissal_leaves_the_picker_closed() {
     advance(&mut rt, 0.3);
     assert!(element(&rt, "Default effort-trigger").visible[3] > 0.0);
     assert!(rt.find("option1").is_none());
+}
+
+#[test]
+fn settings_is_one_full_window_page_with_search_and_keyboard_results() {
+    for size in [(800.0, 620.0), (1280.0, 1000.0)] {
+        let mut rt = design_runtime("", size);
+        key(
+            &mut rt,
+            Key::Command(','),
+            Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        );
+        advance(&mut rt, 0.3);
+        assert_eq!(
+            crate::live::live(&rt.state).panels.overlay(),
+            Some(crate::panels::Screen::Settings)
+        );
+        assert!(rt.find("settings-navigation").is_some());
+        assert!(rt.find("workspace-back").is_some());
+        assert!(rt.find("workspace-route-title").is_none());
+        assert!(rt.find("activity-rail").is_none());
+        assert!(rt.find("sidebar-toggle").is_none());
+        let page = element(&rt, "settings-page");
+        assert!(page.rect[2] <= size.0 && page.rect[3] <= size.1);
+
+        key(
+            &mut rt,
+            Key::Command('f'),
+            Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        );
+        advance(&mut rt, 0.2);
+        assert!(element(&rt, "settings-search").focused);
+        fill(&mut rt, "settings-search", "contrast");
+        advance(&mut rt, 0.2);
+        let result = element(&rt, "settings-result-0");
+        assert_eq!(result.label.as_deref(), Some("Contrast in Appearance"));
+        assert!(result.item_selected);
+        key(&mut rt, Key::Enter, Mods::default());
+        advance(&mut rt, 0.3);
+        assert_eq!(
+            crate::live::live(&rt.state).panels.settings_page,
+            crate::settings::Page::Appearance
+        );
+        assert!(
+            crate::live::live(&rt.state)
+                .panels
+                .settings_search
+                .text
+                .is_empty()
+        );
+        key(&mut rt, Key::Escape, Mods::default());
+        advance(&mut rt, 0.3);
+        assert!(crate::live::live(&rt.state).panels.overlay().is_none());
+    }
+}
+
+#[test]
+fn settings_search_matches_control_names_and_moves_through_results() {
+    let mut rt = design_runtime("vercel-settings", (800.0, 620.0));
+    search_settings(&mut rt, "copy");
+    assert_eq!(
+        element(&rt, "settings-result-0").label.as_deref(),
+        Some("Copy JSON in Appearance")
+    );
+    key(&mut rt, Key::Down, Mods::default());
+    advance(&mut rt, 0.2);
+    let second = element(&rt, "settings-result-1");
+    assert_eq!(second.label.as_deref(), Some("Copy app details in About"));
+    assert!(second.item_selected);
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.3);
+    let l = crate::live::live(&rt.state);
+    assert_eq!(l.panels.settings_page, crate::settings::Page::About);
+    assert!(l.panels.settings_search.text.is_empty());
+}
+
+#[test]
+fn settings_restore_defaults_preserves_credentials_and_worktrees() {
+    use caelum_core::application::Preferences;
+
+    let mut rt = design_runtime("vercel-settings", (800.0, 620.0));
+    rt.update(|s, _| {
+        let p = &mut crate::live::live_mut(s).app.preferences;
+        p.theme = "dark".into();
+        p.accent_color = "rose".into();
+        p.density = caelum_core::application::TranscriptDensity::Compact;
+        p.contrast = 1;
+        p.translucent_sidebar = true;
+        p.notifications = false;
+        p.notification_mode = "off".into();
+        p.sound_volume = 0;
+        p.background_shells = false;
+        p.input_needed = false;
+        p.worktree_idle_days = 30;
+        p.weekly_worktree_cleanup = true;
+        p.worktree_directory = "/tmp/keep-worktrees".into();
+        p.trusted_worktree_setup
+            .insert("/project".into(), "setup".into());
+        p.providers.entry("codex".into()).or_default().model = Some("secret-model".into());
+        p.favorite_models
+            .entry("codex".into())
+            .or_default()
+            .push("secret-model".into());
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "settings-restore-defaults");
+    advance(&mut rt, 0.3);
+    let defaults = Preferences::default();
+    let p = &crate::live::live(&rt.state).app.preferences;
+    assert_eq!(p.theme, "system");
+    assert_eq!(p.accent_color, "theme");
+    assert_eq!(
+        p.density,
+        caelum_core::application::TranscriptDensity::Comfortable
+    );
+    assert_eq!(p.contrast, 0);
+    assert!(!p.translucent_sidebar);
+    assert!(p.notifications);
+    assert_eq!(p.notification_mode, defaults.notification_mode);
+    assert_eq!(p.sound_volume, defaults.sound_volume);
+    assert!(p.background_shells);
+    assert!(p.input_needed);
+    assert_eq!(p.worktree_idle_days, defaults.worktree_idle_days);
+    assert!(!p.weekly_worktree_cleanup);
+    assert_eq!(p.worktree_directory, "/tmp/keep-worktrees");
+    assert_eq!(
+        p.trusted_worktree_setup.get("/project").map(String::as_str),
+        Some("setup")
+    );
+    assert_eq!(p.providers["codex"].model.as_deref(), Some("secret-model"));
+    assert_eq!(p.favorite_models["codex"], vec!["secret-model".to_string()]);
+}
+
+#[test]
+fn settings_section_resets_only_touch_their_own_controls() {
+    let mut rt = design_runtime("vercel-settings", (800.0, 620.0));
+    click(&mut rt, "settings-worktrees");
+    advance(&mut rt, 0.2);
+    rt.update(|s, _| {
+        let p = &mut crate::live::live_mut(s).app.preferences;
+        p.worktree_idle_days = 30;
+        p.weekly_worktree_cleanup = true;
+        p.worktree_directory = "/tmp/keep-worktrees".into();
+        p.accent_color = "rose".into();
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "reset-worktrees");
+    advance(&mut rt, 0.2);
+    let p = &crate::live::live(&rt.state).app.preferences;
+    assert_eq!(p.worktree_idle_days, 7);
+    assert!(!p.weekly_worktree_cleanup);
+    assert_eq!(p.worktree_directory, "/tmp/keep-worktrees");
+    assert_eq!(p.accent_color, "rose");
+
+    click(&mut rt, "settings-notifications");
+    advance(&mut rt, 0.2);
+    rt.update(|s, _| {
+        let p = &mut crate::live::live_mut(s).app.preferences;
+        p.notifications = false;
+        p.notification_mode = "off".into();
+        p.sound_volume = 0;
+        p.input_needed = false;
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "reset-notifications");
+    advance(&mut rt, 0.2);
+    let p = &crate::live::live(&rt.state).app.preferences;
+    assert!(p.notifications);
+    assert_eq!(p.notification_mode, "background");
+    assert_eq!(p.sound_volume, 50);
+    assert!(p.input_needed);
+    assert_eq!(p.accent_color, "rose");
+}
+
+#[test]
+fn settings_back_and_escape_restore_the_previous_focus() {
+    for escape in [false, true] {
+        let mut rt = design_runtime("", (1280.0, 1000.0));
+        rt.update(|s, _| {
+            crate::live::live_mut(s).focus_key = Some("workspace-trigger".into());
+        });
+        rt.update(|s, _| crate::settings::open(crate::live::live_mut(s)));
+        advance(&mut rt, 0.3);
+        assert_eq!(
+            crate::live::live(&rt.state).panels.overlay(),
+            Some(crate::panels::Screen::Settings)
+        );
+        if escape {
+            key(&mut rt, Key::Escape, Mods::default());
+        } else {
+            click(&mut rt, "workspace-back");
+        }
+        advance(&mut rt, 0.3);
+        let l = crate::live::live(&rt.state);
+        assert!(l.panels.route_id().is_none());
+        assert!(l.panels.overlay().is_none());
+        assert!(element(&rt, "workspace-trigger").focused);
+    }
+}
+
+#[test]
+fn settings_search_reveals_a_below_fold_control_and_escape_restores_the_workflow() {
+    let mut rt = design_runtime("", (800.0, 620.0));
+    rt.update(|s, _| {
+        crate::live::live_mut(s).focus_key = Some("workspace-trigger".into());
+    });
+    key(
+        &mut rt,
+        Key::Command(','),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    advance(&mut rt, 0.3);
+    let before = element(&rt, "settings-row-peaceful-mode");
+    assert!(
+        before.visible[3] < before.rect[3] - 1.0,
+        "Peaceful mode should start below the fold: {before:?}"
+    );
+
+    search_settings(&mut rt, "peaceful");
+    assert_eq!(
+        element(&rt, "settings-result-0").label.as_deref(),
+        Some("Peaceful mode in Appearance")
+    );
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.6);
+    let row = element(&rt, "settings-row-peaceful-mode");
+    assert!(
+        row.rect
+            .iter()
+            .zip(row.visible)
+            .all(|(a, b)| (*a - b).abs() < 1.0),
+        "the searched row is not revealed: {row:?}"
+    );
+    let switch = element(&rt, "peaceful-mode-switch");
+    assert!(switch.focused, "the searched control did not take focus");
+    assert!(switch.visible[3] >= switch.rect[3] - 1.0);
+    assert!(
+        crate::live::live(&rt.state)
+            .panels
+            .settings_search
+            .text
+            .is_empty()
+    );
+
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.4);
+    assert!(crate::live::live(&rt.state).panels.route_id().is_none());
+    assert!(element(&rt, "workspace-trigger").focused);
+}
+
+#[test]
+fn settings_search_arrow_keys_keep_the_highlighted_result_visible() {
+    let mut rt = design_runtime("vercel-settings", (800.0, 620.0));
+    search_settings(&mut rt, "appearance");
+    for _ in 0..8 {
+        key(&mut rt, Key::Down, Mods::default());
+    }
+    advance(&mut rt, 0.5);
+    let result = element(&rt, "settings-result-8");
+    assert!(result.item_selected);
+    assert!(
+        result
+            .rect
+            .iter()
+            .zip(result.visible)
+            .all(|(a, b)| (*a - b).abs() < 1.0),
+        "the keyboard-highlighted result is out of view: {result:?}"
+    );
+}
+
+#[test]
+fn settings_search_focuses_a_group_for_a_setting_without_its_own_control() {
+    let mut rt = design_runtime("vercel-settings", (800.0, 620.0));
+    search_settings(&mut rt, "version");
+    assert_eq!(
+        element(&rt, "settings-result-0").label.as_deref(),
+        Some("Version in About")
+    );
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.5);
+    let summary = element(&rt, "about-summary");
+    assert!(summary.focused);
+    assert!(summary.visible[3] >= summary.rect[3] - 1.0);
+}
+
+#[test]
+fn settings_search_omits_controls_that_are_not_available_in_this_context() {
+    let mut rt = design_runtime("vercel-settings", (800.0, 620.0));
+    search_settings(&mut rt, "permissions");
+    assert!(rt.find("settings-result-0").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("No matching settings"))
+    );
+}
+
+#[test]
+fn settings_search_reaches_the_active_theme_family() {
+    let mut rt = design_runtime("vercel-settings", (800.0, 620.0));
+    search_settings(&mut rt, "dark theme family");
+    assert_eq!(
+        element(&rt, "settings-result-0").label.as_deref(),
+        Some("Dark theme family in Appearance")
+    );
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.5);
+    assert!(element(&rt, "family-dark-vercel").focused);
 }

@@ -1,20 +1,24 @@
-//! Caret-aware native command/file/PR completion. Requests and captured context are core-owned.
+//! Caret-aware command, skill, file and PR completion.
 mod commands;
+mod menu;
 mod owner;
 use crate::{
     Workspace,
     live::{live, live_mut},
     ui,
 };
-use caelum_core::application::{Completion, CompletionKind, Task};
+use caelum_core::application::{Completion, CompletionKind};
+use menu::Section;
 use owner::EditorOwner;
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
-use rune_kit::{Kit, Placement, ScrollBar, popover};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col};
+use rune_kit::{Kit, Placement, popover};
 
 #[derive(Default)]
 pub struct Menu {
     pub active: usize,
     phase: Phase,
+    skill_scope: Option<caelum_core::application::Scope>,
+    owner: Option<EditorOwner>,
 }
 
 #[derive(Default)]
@@ -59,6 +63,30 @@ impl Capture {
 
 pub fn sync(l: &mut crate::live::Live) {
     sync_templates(l);
+    let owner = EditorOwner::current(l);
+    if owner.as_ref() != l.completion.owner.as_ref() {
+        if let Some(previous) = l.completion.owner.as_ref().and_then(EditorOwner::index)
+            && let Some(session) = l.app.sessions.get_mut(previous)
+        {
+            session.completion_generation += 1;
+        }
+        l.completion.owner = owner;
+    }
+    let skill_scope = EditorOwner::current(l).and_then(|owner| {
+        let editor = owner.editor(l)?;
+        (editor.focused
+            && caelum_core::application::skill_mentions(&editor.text)
+                .next()
+                .is_some())
+        .then(|| owner.skill_scope(l))
+        .flatten()
+    });
+    if skill_scope != l.completion.skill_scope {
+        if let Some(scope) = &skill_scope {
+            l.app.load_skills(scope.clone());
+        }
+        l.completion.skill_scope = skill_scope;
+    }
     if let Phase::Applying { request, capture } = &l.completion.phase {
         if !l.app.mention_pending(*request) {
             l.completion.phase = Phase::Available;
@@ -92,16 +120,33 @@ pub fn cancel(l: &mut crate::live::Live) {
 #[derive(Clone)]
 struct Choice {
     title: String,
-    args: String,
     detail: String,
     value: String,
     project: String,
-    badge: Option<&'static str>,
+    section: Section,
+    hint: String,
 }
 
 pub fn editor(s: &Workspace) -> Option<&TextEdit> {
     let l = live(s);
     EditorOwner::current(l)?.editor(l)
+}
+
+pub(crate) fn file_query(l: &crate::live::Live) -> Option<(String, String)> {
+    let owner = EditorOwner::current(l)?;
+    let index = owner.index()?;
+    let editor = owner.editor(l)?;
+    if !editor.focused || editor.preedit().is_some() || l.base_obscured() || l.models.is_open() {
+        return None;
+    }
+    let token = Completion::at(&editor.text, editor.anchor, editor.focus)?;
+    if token.kind != CompletionKind::File {
+        return None;
+    }
+    Some((
+        l.app.sessions.get(index)?.scope.project.clone(),
+        token.query,
+    ))
 }
 
 pub fn token(s: &Workspace) -> Option<Completion> {
@@ -114,8 +159,13 @@ pub fn token(s: &Workspace) -> Option<Completion> {
     if matches!(&l.completion.phase, Phase::Dismissed(capture) if capture.matches(l)) {
         return None;
     }
-    Completion::at(&editor.text, editor.anchor, editor.focus)
-        .filter(|t| owner.index().is_some() || t.kind == CompletionKind::Command)
+    Completion::at(&editor.text, editor.anchor, editor.focus).filter(|t| match t.kind {
+        CompletionKind::Skill => {
+            !editor.text.trim_start().starts_with('/') && owner.skill_scope(l).is_some()
+        }
+        CompletionKind::Command => owner.index().is_some() || owner.target(l).is_some(),
+        _ => owner.index().is_some(),
+    })
 }
 
 fn choices(s: &Workspace, token: &Completion) -> Vec<Choice> {
@@ -127,13 +177,41 @@ fn choices(s: &Workspace, token: &Completion) -> Vec<Choice> {
     if token.kind == CompletionKind::Command {
         return commands::choices(l, &owner, &query);
     }
-    let Some(index) = l.app.selected else {
+    if token.kind == CompletionKind::Skill {
+        let Some(scope) = owner.skill_scope(l) else {
+            return Vec::new();
+        };
+        let mut items: Vec<_> = l
+            .app
+            .skills
+            .get(&scope)
+            .and_then(|r| r.as_ref().ok())
+            .into_iter()
+            .flatten()
+            .filter(|s| {
+                s.id.to_lowercase().contains(&query) || s.name.to_lowercase().contains(&query)
+            })
+            .map(|s| Choice {
+                title: format!("${}", s.id),
+                detail: s.description.clone(),
+                value: s.id.clone(),
+                project: scope.project.clone(),
+                section: Section::Skills,
+                hint: "Insert".into(),
+            })
+            .collect();
+        items.sort_by(|a, b| {
+            (a.value != token.query, &a.value).cmp(&(b.value != token.query, &b.value))
+        });
+        return items;
+    }
+    let Some(index) = owner.index() else {
         return Vec::new();
     };
     let session = &l.app.sessions[index];
     let project = session.scope.project.clone();
     match token.kind {
-        CompletionKind::Command => unreachable!(),
+        CompletionKind::Command | CompletionKind::Skill => unreachable!(),
         CompletionKind::File => l
             .app
             .services
@@ -146,11 +224,11 @@ fn choices(s: &Workspace, token: &Completion) -> Vec<Choice> {
                     .iter()
                     .map(|hit| Choice {
                         title: hit.path.clone(),
-                        args: String::new(),
                         detail: "Attach file snapshot".into(),
                         value: hit.path.clone(),
                         project: project.clone(),
-                        badge: None,
+                        section: Section::Files,
+                        hint: "Attach".into(),
                     })
                     .collect()
             })
@@ -176,11 +254,11 @@ fn choices(s: &Workspace, token: &Completion) -> Vec<Choice> {
                 .into_iter()
                 .map(|(p, pr)| Choice {
                     title: format!("#{}", pr.number),
-                    args: String::new(),
                     detail: pr.title.clone(),
                     value: pr.url.clone(),
                     project: p.clone(),
-                    badge: None,
+                    section: Section::PullRequests,
+                    hint: "Attach".into(),
                 })
                 .collect()
         }
@@ -243,15 +321,19 @@ fn choose(s: &mut Workspace, choice: Choice, token: Completion, execute: bool, t
     {
         return;
     }
-    if token.kind == CompletionKind::Command {
+    if matches!(token.kind, CompletionKind::Command | CompletionKind::Skill) {
         let l = live_mut(s);
-        let (text, caret) = token.replace(
-            &owner.editor(l).unwrap().text,
-            &format!("/{}", choice.value),
-        );
+        if token.kind == CompletionKind::Skill
+            && owner
+                .skill_scope(l)
+                .is_none_or(|s| s.project != choice.project)
+        {
+            return;
+        }
+        let (text, caret) = token.replace(&owner.editor(l).unwrap().text, &choice.title);
         owner.replace(l, text, caret);
         dismiss(s);
-        if execute {
+        if execute && token.kind == CompletionKind::Command {
             if let EditorOwner::Boat { thread, .. } = owner {
                 crate::remote::send_draft(s, tx, &thread);
             } else {
@@ -313,26 +395,31 @@ pub fn on_key(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
     {
         return true;
     }
+    if event.mods.shift
+        || event.mods.cmd
+        || event.mods.ctrl
+        || event.mods.alt
+        || !matches!(
+            event.key,
+            Key::Escape | Key::Up | Key::Down | Key::Enter | Key::Tab
+        )
+    {
+        return false;
+    }
     let Some(editor) = editor(s) else {
         return false;
     };
     if !editor.focused || editor.preedit().is_some() || live(s).base_obscured() {
         return false;
     }
-    let active = token(s);
-    if let Some(token) = active
-        && !event.mods.shift
-        && !event.mods.cmd
-        && !event.mods.ctrl
-        && !event.mods.alt
-    {
+    if let Some(token) = token(s) {
+        if event.key == Key::Escape {
+            dismiss(s);
+            return true;
+        }
         let items = choices(s, &token);
         let selected = live(s).completion.active.min(items.len().saturating_sub(1));
         match event.key {
-            Key::Escape => {
-                dismiss(s);
-                return true;
-            }
             Key::Down => {
                 live_mut(s).completion.active = (selected + 1).min(items.len().saturating_sub(1));
                 tx.scroll_into_view(format!("completion-{}", live(s).completion.active));
@@ -348,7 +435,7 @@ pub fn on_key(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
                     choose(s, choice.clone(), token, event.key == Key::Enter, tx);
                     return true;
                 }
-                return token.kind != CompletionKind::Command;
+                return !matches!(token.kind, CompletionKind::Command | CompletionKind::Skill);
             }
             _ => {}
         }
@@ -356,13 +443,7 @@ pub fn on_key(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(EditorOwner::Composer(index)) = EditorOwner::current(live(s)) else {
         return false;
     };
-    if !event.mods.cmd
-        && !event.mods.ctrl
-        && !event.mods.alt
-        && event.key == Key::Up
-        && !event.mods.shift
-        && live(s).drafts[index].text.is_empty()
-    {
+    if event.key == Key::Up && live(s).drafts[index].text.is_empty() {
         let last = live(s).app.sessions[index]
             .conversation
             .entries
@@ -381,14 +462,13 @@ pub fn on_key(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    let _ = live_mut(s);
     false
 }
 
 pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
-    if token(s).is_none() {
+    let Some(token) = token(s) else {
         return;
-    }
+    };
     let anchor = if crate::home::is_home(s) {
         "home-editor"
     } else {
@@ -400,7 +480,7 @@ pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
 
     layers.push(popover::anchored(
         k,
-        popover::raised(k, panel(s, k).w(width), ui::POPUP_RADIUS),
+        popover::raised(k, menu::panel(s, k, token).w(width), ui::POPUP_RADIUS),
         anchor,
         Placement::TopStart,
         ui::POPUP_OFFSET,
@@ -408,284 +488,11 @@ pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
 }
 
 pub fn view(s: &Workspace, k: &Kit) -> El {
-    if token(s).is_none() {
-        return col();
-    }
-    panel(s, k)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
-        .radius(ui::POPUP_RADIUS)
-}
-
-fn panel(s: &Workspace, k: &Kit) -> El {
     let Some(token) = token(s) else {
         return col();
     };
-    let items = choices(s, &token);
-    let count = items.len();
-    let selected = live(s).completion.active.min(count.saturating_sub(1));
-    let (heading, hint) = match token.kind {
-        CompletionKind::Command => ("Slash commands", "↑↓ Navigate · Tab Complete · ↵ Run"),
-        CompletionKind::File => ("Attach file", "↑↓ Navigate · Tab / ↵ Attach"),
-        CompletionKind::PullRequest => ("Attach pull request", "↑↓ Navigate · Tab / ↵ Attach"),
-    };
-    let count_label = match (token.kind, count) {
-        (_, 0) => None,
-        (CompletionKind::Command, 1) => Some("1 command".into()),
-        (CompletionKind::Command, n) => Some(format!("{n} commands")),
-        (_, 1) => Some("1 match".into()),
-        (_, n) => Some(format!("{n} matches")),
-    };
-    let mut content = col().w_full().min_h(0.0).gap(4.0).child(ui::popup_header(
-        heading,
-        None,
-        count_label.map(|label| ui::caption(label, k)),
-        k,
-    ));
-    let l = live(s);
-    let owner = EditorOwner::current(l).unwrap();
-    let session = owner.index().map(|i| &l.app.sessions[i]);
-    let busy = session.is_some_and(|s| s.attaching > 0)
-        || token.kind == CompletionKind::File
-            && l.app.services.busy(&Task::Completions {
-                project: session.unwrap().scope.project.clone(),
-                query: token.query.clone(),
-            });
-    if busy {
-        content = content.child(ui::skeleton("Loading context", 1, k).px(8.0));
-    }
-    if token.kind == CompletionKind::Command
-        && matches!(
-            l.app.templates,
-            caelum_core::templates::Catalog::Loading { .. }
-        )
-    {
-        content = content.child(ui::caption("Loading prompt templates…", k).px(8.0));
-    }
-    if let Some(error) = session
-        .and_then(|s| {
-            s.error.as_ref().or_else(|| {
-                l.app
-                    .services
-                    .checkouts
-                    .get(&s.scope.project)?
-                    .error
-                    .as_ref()
-            })
-        })
-        .or_else(|| match &l.app.templates {
-            caelum_core::templates::Catalog::Failed { error, .. }
-                if token.kind == CompletionKind::Command =>
-            {
-                Some(error)
-            }
-            _ => None,
-        })
-    {
-        content = content.child(ui::caption(error, k).color(k.c.danger.fg).px(8.0));
-    }
-    if items.is_empty() && !busy {
-        let empty_title = match token.kind {
-            CompletionKind::Command => "No matching commands",
-            CompletionKind::File => "No matching files",
-            CompletionKind::PullRequest => "No matching pull requests",
-        };
-        content = content.child(
-            col()
-                .w_full()
-                .gap(2.0)
-                .px(8.0)
-                .py(10.0)
-                .child(text(empty_title).font(k.ty.ui_medium).color(k.c.text_base))
-                .child(ui::caption(
-                    "Try a shorter query or press Esc to dismiss.",
-                    k,
-                )),
-        );
-    }
-    let kit = k.clone();
-    let options = col()
-        .w_full()
-        .growth(rune::GrowthSpec::default())
-        .virtual_rows(
-            count,
-            36.0,
-            |_: &Workspace, i| format!("completion-{i}").into(),
-            move |_: &Workspace, i| {
-                let choice = items[i].clone();
-                let t = token.clone();
-                let captured = owner.clone();
-                completion_row(&choice, token.kind, i == selected, &kit)
-                    .disabled(busy)
-                    .on_press_tx(move |s: &mut Workspace, tx| {
-                        if EditorOwner::current(live(s)).as_ref() == Some(&captured) {
-                            choose(s, choice.clone(), t.clone(), false, tx)
-                        }
-                    })
-                    .w_full()
-                    .h(36.0)
-            },
-        );
-    content
-        .child(
-            col()
-                .w_full()
-                .shrink()
-                .min_h(0.0)
-                .max_h(210.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(options)
-                .scroll_bar(k),
-        )
-        .child(ui::divider(k))
-        .child(
-            row()
-                .w_full()
-                .px(8.0)
-                .pt(3.0)
-                .pb(1.0)
-                .gap(8.0)
-                .center_y()
-                .justify_between()
-                .child(ui::caption(hint, k).truncate().grow(1.0).min_w(0.0))
-                .child(ui::caption("Esc", k)),
-        )
-        .padding(6.0)
-        .keeps_text_selection()
-        .on_press(|_: &mut Workspace| {})
-        .key("completion-menu")
-}
-
-fn command_args(command: caelum_core::application::commands::LocalCommand) -> &'static str {
-    use caelum_core::application::commands::LocalCommand;
-    match command {
-        LocalCommand::Effort => "[level]",
-        LocalCommand::Rename => "[title]",
-        LocalCommand::Export => "[md|json]",
-        LocalCommand::SideQuestion => "[question]",
-        _ => "",
-    }
-}
-
-fn completion_row(item: &Choice, kind: CompletionKind, selected: bool, k: &Kit) -> El {
-    let leading = match kind {
-        CompletionKind::Command => None,
-        CompletionKind::File => Some(&ui::FILE),
-        CompletionKind::PullRequest => Some(&ui::BRANCH),
-    };
-    let icon_color = if selected {
-        k.c.text_accent
-    } else {
-        k.c.icon_muted
-    };
-    let body = match kind {
-        CompletionKind::Command => row()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(10.0)
-            .center_y()
-            .child(
-                row()
-                    .min_w(136.0)
-                    .gap(5.0)
-                    .center_y()
-                    .child(text(&item.title).font(k.ty.mono).color(if selected {
-                        k.c.text_accent
-                    } else {
-                        k.c.text_base
-                    }))
-                    .children(
-                        (!item.args.is_empty())
-                            .then(|| text(&item.args).font(k.ty.mono).color(k.c.text_faint)),
-                    ),
-            )
-            .children(
-                (!item.detail.is_empty())
-                    .then(|| ui::caption(&item.detail, k).truncate().grow(1.0).min_w(0.0)),
-            )
-            .children(item.badge.map(|badge| {
-                text(badge)
-                    .font(k.ty.small)
-                    .color(k.c.text_muted)
-                    .px(6.0)
-                    .py(2.0)
-                    .radius(4.0)
-                    .fill(k.c.layer_02)
-            })),
-        CompletionKind::File => {
-            let (parent, name) = item
-                .title
-                .rsplit_once('/')
-                .unwrap_or(("", item.title.as_str()));
-            row()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(8.0)
-                .center_y()
-                .child(
-                    text(name)
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_base)
-                        .truncate(),
-                )
-                .children(
-                    (!parent.is_empty())
-                        .then(|| ui::caption(parent, k).truncate().grow(1.0).min_w(0.0)),
-                )
-        }
-        CompletionKind::PullRequest => row()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(8.0)
-            .center_y()
-            .child(text(&item.title).font(k.ty.mono).color(if selected {
-                k.c.text_accent
-            } else {
-                k.c.text_muted
-            }))
-            .child(
-                text(&item.detail)
-                    .font(k.ty.ui_medium)
-                    .color(k.c.text_base)
-                    .truncate()
-                    .grow(1.0)
-                    .min_w(0.0),
-            ),
-    };
-    let description = if item.detail.is_empty() {
-        item.title.as_str()
-    } else {
-        item.detail.as_str()
-    };
-    k.interactive(
-        row()
-            .w_full()
-            .min_h(34.0)
-            .px(8.0)
-            .py(6.0)
-            .gap(8.0)
-            .center_y()
-            .radius(6.0)
-            .fill(if selected {
-                k.c.hover
-            } else {
-                rune::Color::TRANSPARENT
-            })
-            .children(leading.map(|glyph| icon(glyph, 13.0).color(icon_color).a11y_hidden()))
-            .child(body)
-            .child(
-                text("↵")
-                    .font(k.ty.small)
-                    .color(k.c.text_muted)
-                    .opacity(if selected { 1.0 } else { 0.0 })
-                    .a11y_hidden(),
-            ),
-    )
-    .role("button")
-    .label(&item.title)
-    .description(description)
-    .focusable(true)
-    .focus_ring(1.5, 0.0, k.c.border_focus)
+    menu::panel(s, k, token)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_base)
+        .radius(ui::POPUP_RADIUS)
 }

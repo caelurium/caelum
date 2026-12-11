@@ -226,7 +226,7 @@ fn disconnect_while_saving_does_not_release_an_old_turn_on_the_next_attachment()
         Some("One explicit turn")
     );
     assert_eq!(app.sessions[i].draft, "Keep editing offline");
-    assert!(app.sessions[i].queue_paused);
+    assert!(app.sessions[i].queue_paused());
 }
 
 #[test]
@@ -349,6 +349,28 @@ fn former_vm_profile_is_imported_once_without_replacing_the_laptop_selection() {
 }
 
 #[test]
+fn native_new_sessions_use_the_displayed_provider_when_the_lane_supports_it() {
+    let mut app = Workspace::default();
+    let (id, req, _) = created(&mut app);
+    app.apply(Event::Completed(
+        req,
+        Ok(Reply::Remote(prepared_vm(machine("vm"), "main"))),
+    ));
+    let codex = app
+        .open_vm_session_for(&id, Provider::Codex, SessionIntent::New)
+        .unwrap();
+    assert_eq!(app.sessions[codex].scope.provider, Provider::Codex);
+    let fallback = app
+        .open_vm_session_for(&id, Provider::OpenCode, SessionIntent::New)
+        .unwrap();
+    assert_eq!(
+        app.sessions[fallback].scope.provider,
+        Provider::Codex,
+        "a provider outside the checkout's native lane falls back to an available one"
+    );
+}
+
+#[test]
 fn saved_opencode_handoff_keeps_its_owner_settings_and_draft_during_codex_discovery() {
     let mut app = Workspace::default();
     let (id, req, _) = created(&mut app);
@@ -455,10 +477,11 @@ fn vm_routing_refuses_opencode_operations_even_with_a_codex_session_key() {
             },
             "draft".into(),
             Options::default(),
+            Vec::new(),
         ),
         Command::Commands(key.scope.clone()),
         Command::Shells(key.clone()),
-        Command::Enqueue(key.clone(), "queued".into(), "text".into()),
+        Command::Enqueue(key.clone(), "queued".into(), "text".into(), Vec::new()),
         Command::Generate(key, "side question".into()),
         Command::Task(Task::Usage {
             project: project.clone(),

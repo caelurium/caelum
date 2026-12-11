@@ -4,21 +4,25 @@ use caelum_protocol::{GitHubPullRequestDetails, GitHubStatusCheck};
 use serde_json::Value;
 
 mod activity;
+mod entry;
 mod excerpt;
 mod progress;
 #[cfg(test)]
 mod progress_tests;
 mod tool_hint;
+mod turn_context;
 mod turn_summary;
 
 pub use activity::activity;
 pub use activity::Activity;
 pub use activity::ActivityKind;
+pub use entry::{entry_duration, entry_outcome};
 pub use excerpt::excerpt;
 pub use excerpt::latest_assistant_message;
 pub use excerpt::latest_message;
 pub use progress::TurnPreview;
 pub(crate) use tool_hint::tool_detail;
+pub use turn_context::{completed_at, relative, steering, turn_prompt, turn_start};
 pub use turn_summary::{turn_summary, TurnCheck, TurnFile, TurnSummary};
 
 #[derive(Clone, Debug)]
@@ -54,14 +58,24 @@ pub fn entry_text(entry: &Entry) -> String {
 pub fn entry_visible(entry: &Entry) -> bool {
     matches!(entry.kind(), EntryKind::Tool | EntryKind::Compaction)
         || (entry.kind() == EntryKind::Reasoning && !entry.complete())
-        || (!entry.text.contains('<') && !entry.text.trim().is_empty())
+        || (!entry.text.contains("<system-reminder>")
+            && !entry.text.contains("![")
+            && (entry.complete() || !entry.text.contains('<'))
+            && (entry.kind() != EntryKind::User || !entry.text.contains("\n\n<caelum-"))
+            && !entry.text.trim().is_empty())
         || !entry_text(entry).trim().is_empty()
         || !entry.media.is_empty()
         || (entry.kind() == EntryKind::User && !super::split_context(&entry.text).1.is_empty())
 }
 
 pub fn entry_visible_in_mode(entry: &Entry, peaceful: bool) -> bool {
-    if peaceful && matches!(entry.kind(), EntryKind::Tool | EntryKind::Reasoning) {
+    if peaceful
+        && matches!(entry.kind(), EntryKind::Tool | EntryKind::Reasoning)
+        && !matches!(
+            entry_outcome(entry),
+            Outcome::Failure | Outcome::Interrupted
+        )
+    {
         return false;
     }
     entry_visible(entry)
@@ -69,20 +83,35 @@ pub fn entry_visible_in_mode(entry: &Entry, peaceful: bool) -> bool {
 
 /// Byte ranges on the original text, including case-folded Unicode matches.
 pub fn search_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
-    if query.trim().is_empty() {
-        return Vec::new();
-    }
-    regex::RegexBuilder::new(&regex::escape(query))
-        .case_insensitive(true)
-        .build()
+    search_pattern(query)
         .map(|re| re.find_iter(text).map(|m| m.range()).collect())
         .unwrap_or_default()
 }
 
+/// Compile a literal, case-insensitive query once for filtering and highlighting a list.
+pub fn search_pattern(query: &str) -> Option<regex::Regex> {
+    if query.trim().is_empty() {
+        return None;
+    }
+    regex::RegexBuilder::new(&regex::escape(query))
+        .case_insensitive(true)
+        .build()
+        .ok()
+}
+
 fn markdown_parts(text: &str, streaming: bool) -> (String, Vec<Media>) {
+    let has_streaming_prefix = streaming
+        && text
+            .rsplit('\n')
+            .next()
+            .and_then(|tail| tail.rfind('<').map(|pos| &tail[pos..]))
+            .is_some_and(|suffix| !suffix.is_empty() && "<system-reminder>".starts_with(suffix));
+    if !has_streaming_prefix && !text.contains("<system-reminder>") && !text.contains("![") {
+        return (text.to_owned(), Vec::new());
+    }
     let mut fence: Option<(char, usize)> = None;
     let mut reminder = false;
-    let mut output = String::new();
+    let mut output = String::with_capacity(text.len());
     let mut media = Vec::new();
     for line in text.split_inclusive('\n') {
         if !reminder && (line.starts_with("    ") || line.starts_with('\t')) {
@@ -149,8 +178,11 @@ fn markdown_parts(text: &str, streaming: bool) -> (String, Vec<Media>) {
                 continue;
             }
             let c = rest.chars().next().unwrap();
-            output.push(c);
-            rest = &rest[c.len_utf8()..];
+            let next = rest[c.len_utf8()..]
+                .find(['<', '`', '!'])
+                .map_or(rest.len(), |offset| c.len_utf8() + offset);
+            output.push_str(&rest[..next]);
+            rest = &rest[next..];
         }
     }
     (output, media)
@@ -267,29 +299,32 @@ pub struct Tool {
     pub timing: String,
 }
 
+pub(super) fn tool_label(entry: &Entry) -> &str {
+    match entry.kind() {
+        EntryKind::Reasoning => {
+            if entry.complete() {
+                "Thought"
+            } else {
+                "Thinking"
+            }
+        }
+        EntryKind::Compaction => "Context compaction",
+        _ => match entry.name.as_str() {
+            "commandExecution" | "shell" | "bash" | "execute" | "Background shell" => "Run",
+            "fileChange" | "apply_patch" | "edit" | "patch" | "write" => "Patch",
+            "read" | "read_file" => "Read",
+            "grep" | "glob" | "search" | "webSearch" | "websearch" => "Search",
+            "" => "Tool",
+            other => other,
+        },
+    }
+}
+
 impl Tool {
     pub fn from_entry(entry: &Entry, now: u64) -> Self {
         let mut input: Value =
             serde_json::from_str(&entry.input).unwrap_or(Value::String(entry.input.clone()));
-        let name = match entry.kind() {
-            EntryKind::Reasoning => {
-                if entry.complete() {
-                    "Thought"
-                } else {
-                    "Thinking"
-                }
-            }
-            EntryKind::Compaction => "Context compaction",
-            _ => match entry.name.as_str() {
-                "commandExecution" | "shell" | "bash" | "execute" | "Background shell" => "Run",
-                "fileChange" | "apply_patch" | "edit" | "patch" | "write" => "Patch",
-                "read" | "read_file" => "Read",
-                "grep" | "glob" | "search" | "webSearch" | "websearch" => "Search",
-                "" => "Tool",
-                other => other,
-            },
-        }
-        .to_owned();
+        let name = tool_label(entry).to_owned();
         if name == "Run" {
             match &mut input {
                 Value::Object(fields) => {
@@ -349,15 +384,11 @@ impl Tool {
         if let Some(signal) = entry.metadata["signal"].as_str() {
             details.push(signal.into());
         }
-        let elapsed = entry.metadata["durationMs"].as_u64().or_else(|| {
+        let elapsed = entry_duration(entry).or_else(|| {
             entry
                 .started_at
-                .zip(
-                    entry.metadata["ended"]
-                        .as_u64()
-                        .or_else(|| (!entry.complete()).then_some(now)),
-                )
-                .map(|(start, end)| end.saturating_sub(start))
+                .filter(|_| !entry.complete())
+                .map(|start| now.saturating_sub(start))
         });
         let timing = elapsed.map(duration).unwrap_or_default();
         let patch = if name == "Patch" {
@@ -381,16 +412,7 @@ impl Tool {
             Value::String(text) => text,
             value => serde_json::to_string_pretty(&value).unwrap_or_default(),
         };
-        let state = if !entry.error.is_empty()
-            || entry.metadata["exitCode"]
-                .as_i64()
-                .or(entry.metadata["exit"].as_i64())
-                .is_some_and(|exit| exit != 0)
-        {
-            Outcome::Failure
-        } else {
-            outcome(entry.status(), entry.complete())
-        };
+        let state = entry_outcome(entry);
         let output = if name == "Run" {
             hide_shell_ids(&entry.output)
         } else {
@@ -797,5 +819,100 @@ mod tests {
         assert!(!entry_visible_in_mode(&reasoning, true));
         assert!(entry_visible_in_mode(&compaction, true));
         assert!(entry_visible_in_mode(&status, true));
+    }
+
+    #[test]
+    fn completion_time_requires_a_recorded_end_not_a_synthetic_now() {
+        let mut entry = Entry::new("a".into(), EntryKind::Assistant, "Done".into(), true);
+        entry.started_at = Some(1_000);
+        assert_eq!(completed_at(&entry), None);
+        entry.metadata = serde_json::json!({"ended": 12_000});
+        assert_eq!(completed_at(&entry), Some(12_000));
+        entry.metadata = serde_json::json!({"outputEndedAt": 15_000});
+        assert_eq!(completed_at(&entry), Some(15_000));
+        entry.metadata = serde_json::json!({"ended": 0});
+        assert_eq!(completed_at(&entry), None);
+    }
+
+    #[test]
+    fn relative_time_stays_quiet_and_never_reports_a_future_clock() {
+        assert_eq!(relative(10_000, 9_000), "now");
+        assert_eq!(relative(0, 30_000), "now");
+        assert_eq!(relative(0, 120_000), "2m ago");
+        assert_eq!(relative(0, 7_200_000), "2h ago");
+        assert_eq!(relative(0, 172_800_000), "2d ago");
+        assert_eq!(relative(0, 1_209_600_000), "2w ago");
+    }
+
+    #[test]
+    fn steering_requires_matching_recorded_turn_windows() {
+        let mut first = Entry::new("first".into(), EntryKind::Assistant, "Work".into(), true);
+        first.metadata = serde_json::json!({"outputStartedAt": 1_000, "outputEndedAt": 119_000});
+        let mut answer = Entry::new("answer".into(), EntryKind::Assistant, "Done".into(), true);
+        answer.metadata = serde_json::json!({"outputStartedAt": 1_000, "outputEndedAt": 130_000});
+        let mut follow_up = Entry::new("steer".into(), EntryKind::User, "Also lint".into(), true);
+        follow_up.started_at = Some(119_500);
+        let entries = vec![
+            Entry::new("u1".into(), EntryKind::User, "Build".into(), true),
+            first.clone(),
+            follow_up.clone(),
+            answer,
+        ];
+        assert!(steering(&entries, 2));
+        assert_eq!(turn_start(&entries, 3), Some(0));
+
+        // A normal next turn starts after the previous response window closed.
+        follow_up.started_at = Some(140_000);
+        let mut next = Entry::new("next".into(), EntryKind::Assistant, "Next".into(), true);
+        next.metadata = serde_json::json!({"outputStartedAt": 140_000, "outputEndedAt": 160_000});
+        let entries = vec![
+            Entry::new("u1".into(), EntryKind::User, "Build".into(), true),
+            first,
+            follow_up,
+            next,
+        ];
+        assert!(!steering(&entries, 2));
+        assert_eq!(turn_start(&entries, 3), Some(2));
+
+        // Old histories without the repeated timing stay unlabelled.
+        let mut old = Entry::new("old".into(), EntryKind::User, "Next".into(), true);
+        old.started_at = Some(140_000);
+        let entries = vec![
+            Entry::new("u1".into(), EntryKind::User, "Build".into(), true),
+            Entry::new("a2".into(), EntryKind::Assistant, "Done".into(), true),
+            old,
+        ];
+        assert!(!steering(&entries, 2));
+    }
+
+    #[test]
+    fn peaceful_mode_keeps_failed_exit_only_and_interrupted_tools_visible() {
+        let mut exit_only = Entry::new("exit".into(), EntryKind::Tool, String::new(), true);
+        exit_only.name = "bash".into();
+        exit_only.metadata = serde_json::json!({"exit": 1});
+        assert_eq!(entry_outcome(&exit_only), Outcome::Failure);
+        assert!(entry_visible_in_mode(&exit_only, false));
+        assert!(entry_visible_in_mode(&exit_only, true));
+
+        let mut failed_reasoning =
+            Entry::new("think".into(), EntryKind::Reasoning, "Check".into(), true);
+        failed_reasoning.error = "The provider stopped mid-thought".into();
+        assert!(entry_visible_in_mode(&failed_reasoning, true));
+
+        let mut conversation = crate::application::Conversation::default();
+        conversation.history(
+            crate::application::Provider::Codex,
+            &[serde_json::json!({"status":"completed","items":[
+                {"id":"run","type":"commandExecution","command":"cargo test","status":"cancelled"}
+            ]})],
+            false,
+        );
+        let interrupted = conversation
+            .entries
+            .iter()
+            .find(|entry| entry.kind() == EntryKind::Tool)
+            .unwrap();
+        assert_eq!(entry_outcome(interrupted), Outcome::Interrupted);
+        assert!(entry_visible_in_mode(interrupted, true));
     }
 }

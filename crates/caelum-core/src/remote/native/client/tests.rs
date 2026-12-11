@@ -2,7 +2,10 @@ use super::*;
 use crate::application::{ExportFormat, Options, Provider, Scope, SessionKey};
 use crate::remote::native::{Binding, NativeTarget};
 use crate::remote::{Host, MachineId, SshMachine};
-use std::sync::mpsc as blocking;
+use std::{
+    path::Path,
+    sync::{atomic::AtomicBool, mpsc as blocking},
+};
 
 #[test]
 fn runner_dispatch_rejects_codex_commands_on_opencode_runner() {
@@ -112,7 +115,7 @@ fn losing_a_link_retires_the_send_and_only_admits_new_work_after_its_connected_n
             if attempt.send((lost, observed)).is_err() {
                 return "test receiver dropped".into();
             }
-            out.publish(Message::Connected(writer)).await;
+            out.publish(Message::Connected(writer, None)).await;
             tokio::pin!(signal);
             loop {
                 tokio::select! {
@@ -147,7 +150,7 @@ fn losing_a_link_retires_the_send_and_only_admits_new_work_after_its_connected_n
     client
         .submit(
             1,
-            Command::Send(key.clone(), "Once".into(), Options::default()),
+            Command::Send(key.clone(), "Once".into(), Options::default(), Vec::new()),
         )
         .unwrap();
     assert!(matches!(first.recv().unwrap(), (1, Command::Send(..))));
@@ -161,6 +164,63 @@ fn losing_a_link_retires_the_send_and_only_admits_new_work_after_its_connected_n
     wait(&mut client, connected);
     client.submit(2, Command::Resume(key)).unwrap();
     assert!(matches!(second.recv().unwrap(), (2, Command::Resume(_))));
+}
+
+#[test]
+fn a_terminal_launch_is_available_only_while_the_verified_link_is_active() {
+    let (wake, notices) = blocking::channel();
+    let (close, closed) = tokio::sync::watch::channel(false);
+    let launch = std::sync::Arc::new(
+        crate::remote::native::terminal::Launch::for_access(
+            Path::new("/tmp/caelum-control"),
+            "vm.example.test",
+            "/vm/project",
+            &AtomicBool::new(true),
+        )
+        .unwrap(),
+    );
+    let expected = (*launch).clone();
+    let mut client = Client::with_connection(
+        "/vm/project".into(),
+        move || {
+            let _ = wake.send(());
+        },
+        async move |attempt_state, out| {
+            let (_active, writer) = attempt_state.activate();
+            out.publish(Message::Connected(writer, Some((*launch).clone())))
+                .await;
+            let mut closed = closed.clone();
+            while !*closed.borrow_and_update() {
+                let _ = closed.changed().await;
+            }
+            "tunnel closed".into()
+        },
+    )
+    .unwrap();
+    loop {
+        if client
+            .drain()
+            .iter()
+            .any(|n| matches!(n, Notice::Status(Status::Connected)))
+        {
+            break;
+        }
+        notices.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+    assert_eq!(client.terminal().unwrap(), expected);
+    close.send(true).unwrap();
+    loop {
+        if client
+            .drain()
+            .iter()
+            .any(|n| matches!(n, Notice::Status(Status::Disconnected(_))))
+        {
+            break;
+        }
+        notices.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+    let error = client.terminal().unwrap_err();
+    assert!(error.contains("disconnected"), "{error}");
 }
 
 #[test]

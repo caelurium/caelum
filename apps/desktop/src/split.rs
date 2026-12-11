@@ -342,6 +342,7 @@ pub fn focus_pane(s: &mut Workspace, pane: ActivePane) {
     if pane == ActivePane::Secondary && !l.split.is_open() {
         return;
     }
+    let previous = composer_target(l);
     l.split.active = pane;
     for draft in &mut l.drafts {
         draft.focused = false;
@@ -375,6 +376,11 @@ pub fn focus_pane(s: &mut Workspace, pane: ActivePane) {
                 }
             }
         }
+    }
+    if let Some(previous) = previous.filter(|previous| composer_target(l) != Some(*previous))
+        && let Some(session) = l.app.sessions.get_mut(previous)
+    {
+        session.completion_generation += 1;
     }
 }
 

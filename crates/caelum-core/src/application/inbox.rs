@@ -6,6 +6,7 @@ use serde_json::Value;
 pub struct InboxPrompt {
     pub id: String,
     pub text: String,
+    pub(super) skills: Vec<String>,
     phase: Phase,
 }
 
@@ -27,6 +28,8 @@ pub(super) enum Mutation {
 pub struct SavedInboxPrompt {
     id: String,
     text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skills: Vec<String>,
     #[serde(default)]
     pending: bool,
     #[serde(default)]
@@ -55,6 +58,7 @@ impl InboxPrompt {
         SavedInboxPrompt {
             id: self.id.clone(),
             text: self.text.clone(),
+            skills: self.skills.clone(),
             pending: self.pending(),
             removing: self.removing(),
             error: self.error().map(str::to_owned),
@@ -64,6 +68,7 @@ impl InboxPrompt {
     pub(super) fn matches_saved(&self, saved: &SavedInboxPrompt) -> bool {
         self.id == saved.id
             && self.text == saved.text
+            && self.skills == saved.skills
             && self.pending() == saved.pending
             && self.removing() == saved.removing
             && self.error() == saved.error.as_deref()
@@ -85,6 +90,7 @@ impl SavedInboxPrompt {
         InboxPrompt {
             id: self.id,
             text: self.text,
+            skills: self.skills,
             phase,
         }
     }
@@ -105,10 +111,11 @@ impl Inbox {
             .map(|item| item.text.as_str())
     }
 
-    pub(super) fn enqueue(&mut self, id: String, text: String, request: u64) {
+    pub(super) fn enqueue(&mut self, id: String, text: String, skills: Vec<String>, request: u64) {
         self.items.push(InboxPrompt {
             id,
             text,
+            skills,
             phase: Phase::Enqueuing(request),
         });
         self.revision += 1;
@@ -245,6 +252,12 @@ fn parse(value: &Value) -> Option<InboxPrompt> {
     Some(InboxPrompt {
         id: value["id"].as_str()?.into(),
         text: super::composer::with_context(text, &attachments),
+        skills: value["payload"]["skills"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s["id"].as_str().map(str::to_owned))
+            .collect(),
         phase: Phase::Queued,
     })
 }

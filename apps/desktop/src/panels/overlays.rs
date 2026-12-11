@@ -227,189 +227,101 @@ pub(super) fn dismiss(l: &mut crate::live::Live, overlay: Option<Screen>) {
     }
 }
 
-pub(super) fn title<'a>(s: &'a Workspace, payload: &'a Overlay) -> Option<&'a str> {
-    Some(match payload.screen() {
-        Screen::VmStats => "Machine stats",
-        Screen::Settings => "Settings",
-        Screen::VmSetup => live(s).remote.setup.title(),
-        Screen::RemoveVm => {
-            if live(s)
-                .panels
-                .removal()
-                .is_some_and(|removal| removal.machine.is_some())
+impl Overlay {
+    pub(super) fn title<'a>(&'a self, s: &'a Workspace) -> &'a str {
+        match self {
+            Self::Standard(screen) => match screen {
+                StandardOverlay::Settings => "Settings",
+                StandardOverlay::VmSetup => live(s).remote.setup.title(),
+                StandardOverlay::Worktrees => "Worktrees",
+                StandardOverlay::Shells => "Background commands",
+                StandardOverlay::Subagents => "Subagents",
+                StandardOverlay::Runner => "Run checkout command",
+                StandardOverlay::Timeline => crate::commands::timeline_title(live(s)),
+                StandardOverlay::Checkpoints => "Git checkpoints",
+                StandardOverlay::Context => "Context usage",
+                StandardOverlay::ApprovalRules => "Session approval rules",
+                StandardOverlay::RestoreCheckpoint => "Restore checkpoint files?",
+                StandardOverlay::Fork => "Confirm rewind",
+                StandardOverlay::Stats => "Overview / Statistics",
+            },
+            Self::VmStats(crate::remote::Inspection::Remote { checkout, .. })
+                if live(s)
+                    .app
+                    .remote
+                    .saved
+                    .checkouts
+                    .get(checkout)
+                    .is_some_and(|c| c.ssh_machine_id().is_some()) =>
             {
-                "Delete VM on Boat?"
-            } else {
-                "Remove VM setup?"
+                "SSH machine"
             }
-        }
-        Screen::Worktrees => "Worktrees",
-        Screen::Shells => "Background commands",
-        Screen::Subagents => "Subagents",
-        Screen::Runner => "Run checkout command",
-        Screen::Timeline => crate::commands::timeline_title(live(s)),
-        Screen::Checkpoints => "Git checkpoints",
-        Screen::Context => "Context usage",
-        Screen::ApprovalRules => "Session approval rules",
-        Screen::RestoreCheckpoint => "Restore checkpoint files?",
-        Screen::Fork => "Confirm rewind",
-        Screen::Usage => "Overview / Allowances",
-        Screen::Stats => "Overview / Statistics",
-        Screen::ExpandedMedia => match payload {
-            Overlay::ExpandedMedia(picture) => &picture.name,
-            _ => return None,
-        },
-        Screen::Diagram => "Mermaid diagram",
-        Screen::Image => match payload {
-            Overlay::Image(preview) => preview.media.name.as_str(),
-            _ => return None,
-        },
-        Screen::Attachment => match payload {
-            Overlay::Attachment(preview) => crate::composer::preview_title(preview),
-            _ => return None,
-        },
-        Screen::Palette if crate::palette::destinations::shown(live(s)) => {
-            if crate::home::is_home(s) {
-                "Choose a destination"
-            } else {
-                "New session"
+            Self::VmStats(_) => "Machine stats",
+            Self::RemoveVm(removal) if removal.machine.is_some() => "Delete VM on Boat?",
+            Self::RemoveVm(_) => "Remove VM setup?",
+            Self::Allowances(..) => "Overview / Allowances",
+            Self::ExpandedMedia(picture) => &picture.name,
+            Self::Diagram(_) => "Mermaid diagram",
+            Self::Image(preview) => &preview.media.name,
+            Self::Attachment(preview) => crate::composer::preview_title(preview),
+            Self::Palette(_) if crate::palette::destinations::shown(live(s)) => {
+                if crate::home::is_home(s) {
+                    "Choose a destination"
+                } else {
+                    "New session"
+                }
             }
+            Self::Palette(_) => "Command palette",
         }
-        Screen::Palette => "Command palette",
-        _ => return None,
-    })
-}
+    }
 
-pub(super) fn body<'a>(
-    s: &'a Workspace,
-    k: &Kit,
-    payload: &'a Overlay,
-    menus: &mut Vec<El>,
-) -> Option<(&'a str, El)> {
-    let screen = payload.screen();
-    Some(match screen {
-        Screen::VmStats => {
-            let ssh = matches!(
-                live(s).panels.vm_stats(),
-                Some(crate::remote::Inspection::Remote { checkout, .. })
-                    if live(s)
-                        .app
-                        .remote
-                        .saved
-                        .checkouts
-                        .get(checkout)
-                        .is_some_and(|c| c.ssh_machine_id().is_some())
-            );
-            (
-                if ssh { "SSH machine" } else { "Machine stats" },
-                crate::remote::machine(s, k),
-            )
-        }
-        Screen::Settings => ("Settings", crate::settings::view(s, k, menus)),
-        Screen::VmSetup => (
-            live(s).remote.setup.title(),
-            crate::remote::setup_page(s, k),
-        ),
-        Screen::RemoveVm => (
-            if live(s)
-                .panels
-                .removal()
-                .is_some_and(|removal| removal.machine.is_some())
-            {
-                "Delete VM on Boat?"
-            } else {
-                "Remove VM setup?"
+    pub(super) fn body(&self, s: &Workspace, k: &Kit, menus: &mut Vec<El>) -> El {
+        match self {
+            Self::Standard(screen) => match screen {
+                StandardOverlay::Settings => crate::settings::view(s, k, menus),
+                StandardOverlay::VmSetup => crate::remote::setup_page(s, k),
+                StandardOverlay::Worktrees => crate::overview::worktrees::scoped(s, k, menus),
+                StandardOverlay::Shells => crate::shells::panel(s, k),
+                StandardOverlay::Subagents => crate::subagents::panel(s, k),
+                StandardOverlay::Runner => crate::runner::panel(s, k),
+                StandardOverlay::Timeline | StandardOverlay::Stats => {
+                    crate::commands::view(s, k, screen.screen(), menus)
+                }
+                StandardOverlay::Checkpoints => crate::commands::checkpoints_view(s, k),
+                StandardOverlay::Context => super::context_breakdown::view(s, k),
+                StandardOverlay::ApprovalRules => crate::live::rules_view(s, k),
+                StandardOverlay::RestoreCheckpoint => crate::commands::restore_confirmation(s, k),
+                StandardOverlay::Fork => crate::commands::rewind_confirmation(s, k),
             },
-            crate::remote::removal(s, k),
-        ),
-        Screen::Worktrees => ("Worktrees", crate::overview::worktrees::scoped(s, k, menus)),
-        Screen::Shells => ("Background commands", crate::shells::panel(s, k)),
-        Screen::Subagents => ("Subagents", crate::subagents::panel(s, k)),
-        Screen::Runner => ("Run checkout command", crate::runner::panel(s, k)),
-        Screen::Timeline => (
-            crate::commands::timeline_title(live(s)),
-            crate::commands::view(s, k, screen, menus),
-        ),
-        Screen::Checkpoints => ("Git checkpoints", crate::commands::checkpoints_view(s, k)),
-        Screen::Context => ("Context usage", super::context_breakdown::view(s, k)),
-        Screen::ApprovalRules => ("Session approval rules", crate::live::rules_view(s, k)),
-        Screen::RestoreCheckpoint => (
-            "Restore checkpoint files?",
-            crate::commands::restore_confirmation(s, k),
-        ),
-        Screen::Fork => ("Confirm rewind", crate::commands::rewind_confirmation(s, k)),
-        Screen::Usage => {
-            let Overlay::Allowances(scope, index) = payload else {
-                return None;
-            };
-            (
-                "Overview / Allowances",
-                crate::commands::usage_view(s, k, scope, *index),
-            )
+            Self::VmStats(_) => crate::remote::machine(s, k),
+            Self::RemoveVm(_) => crate::remote::removal(s, k),
+            Self::Allowances(scope, index) => crate::commands::usage_view(s, k, scope, *index),
+            Self::ExpandedMedia(picture) => picture.view(k, true),
+            Self::Diagram(preview) => preview.view(s, k),
+            Self::Image(preview) => crate::media::view(
+                s,
+                k,
+                &preview.project,
+                &preview.media.name,
+                &preview.media.source,
+                &preview.viewport,
+            ),
+            Self::Attachment(preview) => crate::composer::preview_view(preview, s, k),
+            Self::Palette(_) => crate::palette::view(s, k),
         }
-        Screen::Stats => (
-            "Overview / Statistics",
-            crate::commands::view(s, k, screen, menus),
-        ),
-        Screen::ExpandedMedia => {
-            let Overlay::ExpandedMedia(picture) = payload else {
-                return None;
-            };
-            (&picture.name, picture.view(k, true))
-        }
-        Screen::Diagram => {
-            let Overlay::Diagram(preview) = payload else {
-                return None;
-            };
-            ("Mermaid diagram", preview.view(s, k))
-        }
-        Screen::Image => {
-            let Overlay::Image(preview) = payload else {
-                return None;
-            };
-            (
-                preview.media.name.as_str(),
-                crate::media::view(
-                    s,
-                    k,
-                    &preview.project,
-                    &preview.media.name,
-                    &preview.media.source,
-                    &preview.viewport,
-                ),
-            )
-        }
-        Screen::Attachment => {
-            let Overlay::Attachment(preview) = payload else {
-                return None;
-            };
-            (
-                crate::composer::preview_title(preview),
-                crate::composer::preview_view(preview, s, k),
-            )
-        }
-        Screen::Palette if crate::palette::destinations::shown(live(s)) => (
-            if crate::home::is_home(s) {
-                "Choose a destination"
-            } else {
-                "New session"
-            },
-            crate::palette::view(s, k),
-        ),
-        Screen::Palette => ("Command palette", crate::palette::view(s, k)),
-        _ => return None,
-    })
+    }
 }
 
 pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
+    if crate::palette::destinations::picker_overlay(s, k, layers) {
+        return;
+    }
     let Some(payload) = &live(s).panels.overlay else {
         return;
     };
     let screen = payload.screen();
     let mut menus = Vec::new();
-    let Some((title, body)) = body(s, k, payload, &mut menus) else {
-        return;
-    };
+    let body = payload.body(s, k, &mut menus);
     let padding = 24.0;
     let frame = col()
         .w_full()
@@ -432,15 +344,8 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         let available = shell.map_or(height, |r| (r[3] - 170.0).max(220.0));
         (width, frame.h(height.min(available)))
     };
-    let width = if matches!(
-        screen,
-        Screen::RestoreCheckpoint | Screen::RemoveVm | Screen::Palette
-    ) {
-        shell.map_or(width, |r| width.min((r[2] - 24.).max(1.0)))
-    } else {
-        width
-    };
-    Dialog::new("workspace", title)
+    let width = shell.map_or(width, |r| width.min((r[2] - 24.).max(1.0)));
+    Dialog::new("workspace", payload.title(s))
         .open(true)
         .click_outside(screen == Screen::Palette)
         .width(width)
@@ -469,6 +374,7 @@ fn fixed_dialog_size(s: &Workspace, screen: Screen) -> (f32, f32) {
             },
         ),
         Screen::Fork => (580.0, 420.0),
+        Screen::Worktrees => (660.0, 560.0),
         _ => (660.0, 420.0),
     }
 }

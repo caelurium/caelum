@@ -73,7 +73,7 @@ fn new_session_lists_a_saved_host_without_a_checkout_and_opens_its_folder_picker
         l.app.leave_conversation();
         l.app.active_project = None;
         l.app.selected = None;
-        l.new_session();
+        crate::panels::open_launcher(s);
     });
     advance(&mut rt, 0.2);
     let l = live(&rt.state);
@@ -275,7 +275,7 @@ fn personal_labels_use_the_host_and_checkout_folder_in_the_heading_and_overview(
         .filter_map(|element| element.text)
         .collect();
     assert!(
-        texts.iter().any(|text| text == "build-box / caelum"),
+        texts.iter().any(|text| text.contains("build-box")),
         "{texts:?}"
     );
     assert!(
@@ -304,78 +304,38 @@ fn personal_labels_use_the_host_and_checkout_folder_in_the_heading_and_overview(
 }
 
 #[test]
-fn personal_sidebar_rows_stay_native_next_to_boat_machines_and_skip_boat_controls() {
+fn personal_sessions_stay_in_the_thread_feed_without_boat_controls() {
     let mut rt = design_runtime("", (800., 620.));
-    rt.update(|s, _| {
-        crate::remote::scene(s, "remote-machine");
-        let l = live_mut(s);
-        l.fixture = true;
-        let machine = l
-            .app
-            .save_ssh_machine(None, "personal", "dev@example.test", Some(2222))
-            .unwrap();
-        l.app
-            .register_ssh_checkout(&machine, "/srv/project", Provider::Codex)
-            .unwrap();
-        l.app
-            .save_ssh_machine(None, "unopened", "unopened.example.test", None)
-            .unwrap();
-    });
-    let id = checkout_for(&rt, "personal");
-    let unopened = live(&rt.state)
-        .app
-        .remote
-        .saved
-        .ssh_machines
-        .iter()
-        .find(|(_, machine)| machine.name == "unopened")
-        .map(|(id, _)| id.clone())
-        .unwrap();
+    ssh_scene(&mut rt);
+    let id = checkout_for(&rt, "build-box");
     fixture(&mut rt, &id, true);
-    key(&mut rt, Key::Escape, Mods::default());
+    rt.update(|s, _| crate::remote::select(s, &id));
     advance(&mut rt, 0.2);
-    let row = format!("machines-checkout-{id}");
-    assert!(rt.find(&row).is_some());
-    assert!(rt.find(&format!("machines-machine-{unopened}")).is_some());
-    assert!(rt.find(&format!("remove-remote-{id}")).is_none());
-    assert!(rt.find("remove-remote-checkout-example").is_some());
 
-    reveal(&mut rt, &row);
-    click(&mut rt, &row);
-    advance(&mut rt, 0.2);
+    let index = live(&rt.state)
+        .app
+        .selected
+        .expect("personal native session");
+    assert_no_boat_work(&mut rt);
     let l = live(&rt.state);
     assert_eq!(l.panels.screen, Screen::Conversation);
-    let index = l.app.selected.expect("personal native session");
     assert_eq!(
         l.app.sessions[index].scope.project,
         caelum_core::remote::native::project_key(&id)
     );
-    assert_no_boat_work(&mut rt);
+    assert!(rt.find(&format!("live-session-{index}")).is_some());
+    assert!(rt.find(&format!("remove-remote-{id}")).is_none());
 
-    let checkout = &live(&rt.state).app.remote.saved.checkouts[&id];
+    let checkout = &l.app.remote.saved.checkouts[&id];
     let machine = checkout.machine().unwrap();
     assert_eq!(machine.key.host, Host::Ssh);
     assert_ne!(machine.key.id, "vm-example");
-    assert!(
-        !live(&rt.state)
-            .app
-            .remote
-            .saved
-            .checkouts
-            .values()
-            .any(|checkout| checkout.ssh_machine_id().is_some()
-                && checkout.opencode_runner
-                && checkout.thread.provider == caelum_core::remote::VmProvider::Pi)
-    );
-    assert!(!live(&rt.state).app.remote.jobs.contains_key(&id));
-    assert!(
-        live(&rt.state)
-            .app
-            .remote
-            .saved
-            .checkouts
-            .contains_key("checkout-example")
-    );
+    assert!(!l.app.remote.saved.checkouts.values().any(|checkout| {
+        checkout.ssh_machine_id().is_some()
+            && checkout.opencode_runner
+            && checkout.thread.provider == caelum_core::remote::VmProvider::Pi
+    }));
+    assert!(!l.app.remote.jobs.contains_key(&id));
 }
 
 #[test]

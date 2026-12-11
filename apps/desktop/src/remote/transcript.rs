@@ -50,7 +50,12 @@ fn reply_key(thread: &str, line: &Line, index: usize) -> String {
 }
 
 fn line_visible(line: &Line, peaceful: bool) -> bool {
-    !peaceful || !matches!(line.speaker, Speaker::Tool(_) | Speaker::ReasoningSummary)
+    !peaceful
+        || match line.speaker {
+            Speaker::Tool(ToolState::Failed) => true,
+            Speaker::Tool(_) | Speaker::ReasoningSummary => false,
+            _ => true,
+        }
 }
 
 fn entry<'a>(t: &'a Thread, i: usize, visible_lines: &[usize]) -> Option<Entry<'a>> {
@@ -78,6 +83,7 @@ pub(super) fn view(
     reduced: bool,
 ) -> El {
     let peaceful = live(s).app.preferences.peaceful_mode;
+    let density = theme::density(live(s).app.preferences.density);
     let owner = c.thread.editor_key(id);
     let history = entries(&c.thread).len();
     let visible_lines: Rc<Vec<usize>> = Rc::new(
@@ -93,6 +99,7 @@ pub(super) fn view(
     let mut identities = DefaultHasher::new();
     owner.hash(&mut identities);
     peaceful.hash(&mut identities);
+    density.preset.hash(&mut identities);
     history.hash(&mut identities);
     for &index in visible_lines.iter() {
         c.thread.lines[index].key.hash(&mut identities);
@@ -138,7 +145,7 @@ pub(super) fn view(
         .items_center()
         .scroll(ScrollSpec { stick_bottom: true });
     let l = live(s);
-    if matches!(&l.remote.open_when_ready, Some((owner, super::checkout::Open::Native(caelum_core::remote::native::SessionIntent::New) | super::checkout::Open::Pi)) if owner == id)
+    if matches!(&l.remote.open_when_ready, Some((owner, super::checkout::Open::Native(caelum_core::remote::native::SessionIntent::New, _) | super::checkout::Open::Pi)) if owner == id)
     {
         return viewport;
     }
@@ -228,7 +235,7 @@ pub(super) fn view(
                             return row()
                                 .w_full()
                                 .px(padding)
-                                .py(9.)
+                                .py(density.row_py)
                                 .gap(7.)
                                 .center_y()
                                 .role("status")
@@ -323,7 +330,7 @@ pub(super) fn view(
                                     .child(ui::caption(&l.text, &kit).min_w(0.0).selectable(true)),
                             },
                         };
-                        col().w_full().px(padding).py(9.0).child(body)
+                        col().w_full().px(padding).py(density.row_py).child(body)
                     },
                 )
                 .virtual_rows_version(identities.finish()),
@@ -384,3 +391,22 @@ fn reply(
 }
 
 mod activity;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peaceful_mode_keeps_failed_remote_tools_and_outcomes_visible() {
+        let failed = Line::new(Speaker::Tool(ToolState::Failed), "Bash");
+        let complete = Line::new(Speaker::Tool(ToolState::Complete), "Bash");
+        let reasoning = Line::new(Speaker::ReasoningSummary, "Checking the route");
+        let outcome = Line::new(Speaker::Outcome(TurnEnd::Interrupted), "Turn stopped");
+
+        assert!(line_visible(&failed, true));
+        assert!(!line_visible(&complete, true));
+        assert!(!line_visible(&reasoning, true));
+        assert!(line_visible(&outcome, true));
+        assert!(line_visible(&complete, false));
+    }
+}

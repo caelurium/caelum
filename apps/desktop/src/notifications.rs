@@ -104,7 +104,7 @@ pub fn dispatch(live: &mut Live) -> bool {
     live.panels.set_overlay(None);
     live.panels.archived = false;
     live.models = Default::default();
-    live.session_menu = None;
+    crate::context::close_live(live);
     if let Some(owner) = live.commands.side_owner.take() {
         live.app.dismiss_side_question(owner);
     }

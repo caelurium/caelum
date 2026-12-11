@@ -34,7 +34,8 @@ impl VmProvider {
         }
     }
 
-    pub(crate) fn native(self) -> Option<crate::application::Provider> {
+    /// The provider used by this harness's native session lane, if it has one.
+    pub fn native(self) -> Option<crate::application::Provider> {
         use crate::application::Provider;
         match self {
             Self::Codex => Some(Provider::Codex),
@@ -235,14 +236,16 @@ impl Thread {
             .unwrap_or(checkout)
     }
 
-    pub fn is_blank(&self) -> bool {
+    /// A local editor ID can be allocated before the first prompt is sent.
+    pub fn is_unsent(&self) -> bool {
         self.continuation().is_none()
-            && self.model.is_none()
-            && self.effort.is_none()
             && self.conversation().is_none()
             && self.turn() == &Turn::Idle
             && self.lines.is_empty()
-            && self.draft.is_empty()
+    }
+
+    pub fn is_blank(&self) -> bool {
+        self.is_unsent() && self.model.is_none() && self.effort.is_none() && self.draft.is_empty()
     }
 
     /// A handoff replaces the checkout's initial empty editor without parking a phantom row.

@@ -104,6 +104,19 @@ fn workspace_roundtrip_keeps_drafts_and_unknown_versions_are_not_imported() {
     );
     store.save(&app.snapshot()).unwrap();
     assert_eq!(store.load().unwrap(), Some(app.snapshot()));
+    let mut legacy = serde_json::to_value(app.snapshot()).unwrap();
+    legacy["preferences"]["density"] = "default".into();
+    let legacy_preferences = legacy["preferences"].as_object_mut().unwrap();
+    legacy_preferences.remove("uiFont");
+    legacy_preferences.remove("codeFont");
+    std::fs::write(&store.0, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let migrated = store.load().unwrap().unwrap();
+    assert_eq!(
+        migrated.preferences.density,
+        crate::application::TranscriptDensity::Comfortable
+    );
+    assert!(migrated.preferences.ui_font.is_empty());
+    assert!(migrated.preferences.code_font.is_empty());
     for mode in ["light", "dark", "system"] {
         for black in [false, true] {
             let mut old = serde_json::to_value(app.snapshot()).unwrap();
@@ -169,7 +182,7 @@ fn restart_preserves_unsent_and_unacknowledged_prompts_and_pauses_all_queues() {
             .collect::<Vec<_>>(),
         ["pending admission", "queued after admission"]
     );
-    assert!(restored.sessions[index].queue_paused);
+    assert!(restored.sessions[index].queue_paused());
     assert!(!restored
         .commands()
         .iter()

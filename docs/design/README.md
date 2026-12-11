@@ -5,8 +5,9 @@ typography and a rounded composer. Rune supplies native text editing, animated
 split panes, Markdown and windowed diffs. Local sessions have model, effort and
 agent controls; the [remote composer](../remote-machines.md) shows its Boat
 destination, provider, model and any supported reasoning effort.
-Files and changes share the side inspector. Settings and worktree
-creation use focus-scoped dialogs; session actions use row-anchored popovers.
+Files and changes share the side inspector. Settings is a full-window page with
+its own left section list, search and Back to app; worktree creation uses a
+focus-scoped dialog. Session actions use row-anchored popovers.
 PR review occupies the main screen.
 
 ## Visual reference
@@ -71,9 +72,10 @@ patches have no expansion footer; longer patches start at a 204-point viewport a
 can expand to half the window height, up to 480 points. Collapsing a file reclaims
 its space. The file count and tool-details action share the tool heading; filenames
 stay in the diff headers. Headers use the conversation background, and selections
-and hunk gaps follow the theme accent. Settings uses a vertical section list,
-aligned label/control rows and page-specific heights with scrollable overflow.
-Switching sections resets scrolling and dismisses the previous page's dropdown.
+and hunk gaps follow the theme accent. Settings uses a left section list with
+search, aligned label/control rows and page-specific heights with scrollable
+overflow. Switching sections resets scrolling and dismisses the previous page's
+dropdown. Restore defaults preserves provider credentials and worktree storage.
 Provider model fields show their friendly names.
 Settings sections have quiet icons. About uses a theme-aware Orbit mark, a compact
 version/platform line, grouped project links and a dedicated update-status panel.
@@ -85,6 +87,10 @@ soft shadow. The edge stays neutral when editing; text and controls stay crisp.
 The transcript viewport ends above the composer. The flat background needs
 no backdrop-blur pass. A compact activity label follows session state between output
 events, and the queue count expands into bounded controls with per-session disclosure.
+Slash commands, templates, custom commands and `@`/`#` choices float above the
+editor in grouped sections with quiet glyphs and right-aligned hints. A single
+compact bar keeps the execution target, context meter, model controls and Send
+together; branch and worktree actions live in the target menu.
 The docked editor grows naturally with its draft, up to a window-aware 420-point
 limit, and shrinks as text is removed. It preserves native selection and undo;
 each session keeps its scroll position. The height budget reserves conversation
@@ -247,7 +253,7 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Native worktree bases](previews/rune-light-worktree-base-small.png) | ![Native merge methods](previews/rune-dark-merge-method-small.png) |
 
-| Compact composer with branch and execution target | Filename tabs and attachment actions |
+| Compact composer with inline context and target | Filename tabs and attachment actions |
 | --- | --- |
 | ![Native narrow composer](previews/rune-dark-composer-options-small.png) | ![Native file tabs](previews/rune-light-files-tabs.png) |
 

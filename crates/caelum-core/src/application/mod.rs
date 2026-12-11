@@ -20,7 +20,8 @@ mod workspace;
 
 pub(crate) use composer::provider_prompt;
 pub use composer::{
-    split_context, Attachment, AttachmentKind, Completion, CompletionKind, QueuedPrompt,
+    skill_mentions, split_context, Attachment, AttachmentKind, Completion, CompletionKind,
+    QueuedPrompt,
 };
 pub use conversation::{
     ContextBreakdown, ContextCategory, ContextCategoryShare, ContextItem, ContextLevel,
@@ -36,7 +37,7 @@ pub use feed::SessionScope;
 pub use inbox::{Inbox, InboxPrompt, SavedInboxPrompt};
 pub use notifications::Notification;
 pub use paste::PasteKind;
-pub use persistence::{Preferences, SavedSession, Snapshot, Store, StoreLock};
+pub use persistence::{Preferences, SavedSession, Snapshot, Store, StoreLock, TranscriptDensity};
 pub use runtime::{Command, Event, OpenCodeMove, ProviderRuntime, Reply, Runtime};
 pub use services::{Checkout, Review, Services, Task, TaskReply};
 #[cfg(test)]
@@ -55,6 +56,7 @@ pub use workspace::Home;
 pub use workspace::HomeDraft;
 pub use workspace::PendingWorktreeSetup;
 pub use workspace::ProjectMove;
+pub use workspace::QueueState;
 pub use workspace::Session;
 pub use workspace::VmDestination;
 pub use workspace::VmHandoff;

@@ -44,15 +44,25 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         .focus_group();
     for (project, pr) in prs {
         let name = checkouts::project_name(app, app.group_path(project));
-        let (status_label, status_tone) = if pr.is_draft {
-            ("Draft", k.c.text_muted)
-        } else {
-            match pr.review_decision.as_deref() {
+        // The checkout's PR row only carries review metadata; lifecycle state
+        // (merged/closed) lives in the review cache for the same URL. Prefer it
+        // so a closed or merged pull request is not painted as approved/open.
+        let lifecycle = app
+            .services
+            .reviews
+            .get(&(project.to_owned(), pr.url.clone()))
+            .and_then(|review| review.details())
+            .map(|details| details.state.as_str());
+        let (status_label, status_tone) = match lifecycle {
+            Some("MERGED") => ("Merged", crate::theme::merged_pull_request(k)),
+            Some("CLOSED") => ("Closed", k.c.danger.fg),
+            _ if pr.is_draft => ("Draft", k.c.text_muted),
+            _ => match pr.review_decision.as_deref() {
                 Some("CHANGES_REQUESTED") => ("Changes requested", k.c.warning.fg),
                 Some("APPROVED") => ("Approved", k.c.success.fg),
-                Some("REVIEW_REQUIRED") => ("Review required", k.c.text_accent),
-                _ => ("Open", k.c.text_accent),
-            }
+                Some("REVIEW_REQUIRED") => ("Review required", k.c.warning.fg),
+                _ => ("Open", k.c.success.fg),
+            },
         };
         let project_owned = project.to_owned();
         let context_project = project_owned.clone();

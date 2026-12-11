@@ -6,7 +6,7 @@ use rune::TextEdit;
 pub(super) enum EditorOwner {
     Composer(usize),
     SideQuestion(usize),
-    Home(String),
+    Home(Option<String>),
     Boat { id: String, thread: String },
 }
 
@@ -20,7 +20,7 @@ impl EditorOwner {
 
     pub(super) fn current(l: &Live) -> Option<Self> {
         match l.panels.screen {
-            Screen::Home => Some(Self::Home(l.app.home.draft.project.clone()?)),
+            Screen::Home => Some(Self::Home(l.app.home.draft.project.clone())),
             Screen::Remote => {
                 let id = l.app.remote.saved.selected.as_ref()?;
                 let c = l.app.remote.saved.checkouts.get(id)?;
@@ -49,10 +49,18 @@ impl EditorOwner {
     pub(super) fn target(&self, l: &Live) -> Option<Target> {
         match self {
             Self::Composer(i) => Some(Target::Checkout(l.app.sessions[*i].scope.project.clone())),
-            Self::Home(p) => Some(Target::Checkout(p.clone())),
+            Self::Home(Some(p)) => Some(Target::Checkout(p.clone())),
             Self::Boat { id, .. } => Some(Target::Boat(id.clone())),
             _ => None,
         }
+    }
+    pub(super) fn skill_scope(&self, l: &Live) -> Option<caelum_core::application::Scope> {
+        let scope = match self {
+            Self::Composer(i) => l.app.sessions[*i].scope.clone(),
+            Self::Home(_) => l.app.home_scope()?,
+            _ => return None,
+        };
+        (scope.provider == caelum_core::application::Provider::OpenCode).then_some(scope)
     }
     pub(super) fn editor<'a>(&self, l: &'a Live) -> Option<&'a TextEdit> {
         match self {
@@ -67,7 +75,10 @@ impl EditorOwner {
     pub(super) fn replace(&self, l: &mut Live, text: String, caret: usize) {
         let editor = match self {
             Self::Composer(i) => &mut l.drafts[*i],
-            Self::Home(_) => &mut l.home.editor,
+            Self::Home(_) => {
+                l.app.home.draft.text.clone_from(&text);
+                &mut l.home.editor
+            }
             Self::Boat { id, thread } => {
                 l.app
                     .remote

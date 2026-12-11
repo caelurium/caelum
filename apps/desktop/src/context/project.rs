@@ -64,10 +64,9 @@ pub(crate) fn remote_checkout(el: El, id: String, origin: String) -> El {
     })
 }
 
-pub(crate) fn project(el: El, project: String) -> El {
+pub(crate) fn project(el: El, project: String, origin: String) -> El {
     el.on_secondary_press(move |s: &mut Workspace, at, _| {
         let project = project.clone();
-        let origin = crate::code_view::source_key(&project, "project");
         let app = &live(s).app;
         let menu = Menu::new()
             .item(
@@ -102,6 +101,7 @@ pub(crate) fn project(el: El, project: String) -> El {
                     .icon(&glyphs::CLOSE)
                     .danger(true),
             );
+        let focus = origin.clone();
         show(s, at, origin.clone(), menu, move |s, pick, tx| match pick {
             "split-vertical" => {
                 crate::split::open_project(s, &project, crate::split::SplitOrientation::Vertical);
@@ -116,7 +116,7 @@ pub(crate) fn project(el: El, project: String) -> El {
                     ProjectMove::Down
                 };
                 live_mut(s).app.move_project(&project, direction);
-                tx.scroll_into_view(&origin);
+                tx.scroll_into_view(&focus);
             }
             "copy" => tx.copy(project.clone()),
             "remote" => crate::remote::open(s, project.clone()),

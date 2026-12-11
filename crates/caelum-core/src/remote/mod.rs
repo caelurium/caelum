@@ -80,6 +80,12 @@ pub struct Machine {
     pub auto_stop_unix: Option<i64>,
 }
 
+impl Machine {
+    pub fn is_ready(&self) -> bool {
+        matches!(self.state.as_str(), "idle" | "ready" | "running")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inventory {
     pub account: String,

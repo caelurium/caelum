@@ -30,11 +30,12 @@ pub(super) fn worktree_sessions(l: &mut Live) {
             session.conversation.set_working(true);
         } else {
             session.queue.push(caelum_core::application::QueuedPrompt {
+                skills: Vec::new(),
                 provider_command: false,
                 text: "Review the reconnect changes".into(),
                 options: Default::default(),
             });
-            session.queue_paused = true;
+            session.pause_queue();
         }
     }
 }
@@ -148,7 +149,8 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
         l.app.preferences.session_scope = SessionScope::CurrentProject;
     }
     if name == "session-feed-empty" {
-        l.panels.sessions.text = "No matching session".into();
+        l.panels.searching_sessions = true;
+        l.panels.sessions.replace_text("No matching session");
     }
     if name == "session-feed-many" {
         many(l, 2000);
@@ -202,6 +204,7 @@ fn overview(l: &mut Live) {
             "Command: cargo test --workspace --locked\nWorking directory: /projects/website".into(),
     });
     l.app.sessions[5].queue.push(QueuedPrompt {
+        skills: Vec::new(),
         provider_command: false,
         text: "Compare the cold and incremental build times before the next release.".into(),
         options: Default::default(),

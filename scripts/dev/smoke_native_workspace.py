@@ -93,7 +93,11 @@ env_key = "CAELUM_TEST_KEY"
     phases = (
         ["native_new_session_over_openssh", "native_resume_after_vm_stop"]
         if real_codex
-        else ["native_workspace_over_openssh", "native_fake_codex_over_openssh"]
+        else [
+            "native_workspace_over_openssh",
+            "native_terminal_over_openssh",
+            "native_fake_codex_over_openssh",
+        ]
     )
     if approval:
         phases = ["native_pending_approval_over_openssh"]
@@ -165,9 +169,13 @@ def start_opencode(home, remote):
 
 async def exercise(home, project, remote_only, remote, host, phase):
     async with ssh_endpoint(home, remote, host):
+        args = ["cargo", "test", "--locked", "-p", "caelum-core", phase, "--", "--ignored"]
+        if phase == "native_terminal_over_openssh":
+            args.append("--nocapture")
         test = await asyncio.create_subprocess_exec(
-            "cargo", "test", "--locked", "-p", "caelum-core", phase, "--", "--ignored",
-            cwd=ROOT, env=test_environment(home, project, remote_only),
+            *args,
+            cwd=ROOT,
+            env=test_environment(home, project, remote_only),
         )
         if await test.wait():
             raise RuntimeError("native workspace smoke failed")

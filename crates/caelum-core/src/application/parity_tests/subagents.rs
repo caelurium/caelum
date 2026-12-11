@@ -605,7 +605,7 @@ fn background_orchestrator_keeps_main_session_nonblocking_with_single_final_noti
     let send_req = cmds
         .iter()
         .find_map(|(id, c)| match c {
-            Command::Send(k, text, _)
+            Command::Send(k, text, ..)
                 if k.id == "ses_main" && text == "Quick unrelated question" =>
             {
                 Some(*id)
