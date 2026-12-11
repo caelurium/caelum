@@ -17,9 +17,9 @@ draft text there. Attachments stay on this device.
 Right-click a project to reorder or close it. Closing retains its sessions,
 drafts, attachments, queues and running work.
 
-The session feed shows all open projects by default, with project identity, session
-title, branch/worktree, provider, status and relative activity time. Change
-**Settings → Appearance → Sidebar → Session scope** to **Current project** to
+The session feed shows all open projects by default. Each title has a second
+line for the project, branch or pull request, status and last activity. Change
+**Settings → Appearance → Sidebar sessions** to **Current project** to
 follow the selected project and its worktrees. On Home the feed follows the
 draft destination. **⌘F** searches session titles, projects, providers, branches
 and worktrees within the feed; **⌘K** opens the command palette. Closed
@@ -82,12 +82,10 @@ Choose the model, reasoning effort and available agent in the composer. Selectin
 a session automatically loads its catalogue when missing, including after a restart.
 Effort and agent controls have distinct icons and labelled popouts with readable names,
 selected checkmarks and options to return to the model/provider default.
-The composer is docked below the transcript, with a softly tinted, top-lit surface
-in light and dark themes. Conversation text ends above it. The model is the primary
-setting; borderless labels with small chevrons wrap into rows in narrow panes,
-with a separate action row below. Shortcut hints and full setting values appear
-in tooltips. The primary **Send** / **Queue** button keeps equal 12-point right and
-bottom insets. **Stop** is a separate labelled control beside it while working.
+The composer is docked below the transcript. Its controls share a single row
+when they fit. In narrow panes, the context meter, model, effort and send
+actions move together to a second row. Shortcut hints and full setting values appear
+in tooltips. **Stop** sits beside **Queue** while the agent is working.
 Sending creates a provider session when needed. Later selection changes apply
 to the next message. Search models and star favourites in the model picker.
 The anchored popover keeps its original session or Settings target while open. Unavailable
@@ -164,7 +162,10 @@ approval appears in the transcript. Click the rule count in the session heading
 to inspect or remove a rule, or choose **Clear rules**. Restarting Caelum clears
 all rules. Destructive, ambiguous and project-wide requests still need a decision.
 
-Agent questions temporarily take over the composer's glass dock. Answer choices and
+Background approvals show the requesting project and session. With Terminal open,
+the approval floats at the bottom of that pane, below the shell controls.
+
+Agent questions temporarily replace the composer. Answer choices and
 custom fields scroll inside it while **Submit answers** and **Dismiss** stay visible.
 Tab and arrow keys navigate the form, **⌘Enter** submits, and Escape dismisses the
 question. Multiple requests appear one at a time. Failed answers stay editable for
@@ -355,10 +356,12 @@ Unpriced turns are marked and excluded from cost totals.
 Press **Control + backtick** or choose **… → Open Terminal** to focus a shell in
 the current checkout. **Open Terminal** is also in the command palette. The pane
 opens to the right of the workspace. Drag the vertical divider left or right to
-resize the pane, or double-click it to reset the width. In a narrow window, the
-sidebar opens over the left column; Files and Changes use that column when
-opened. Press the shortcut again to hide the terminal. The shell keeps running
-and retains its scrollback.
+resize the pane, or double-click it to reset the width. In a narrow window,
+opening Terminal or the inspector temporarily tucks the sidebar away. Use the
+sidebar toggle to show it over the left column. Your previous sidebar layout
+returns when there is room again. With Terminal open, Files and Changes can
+use the left column. Press the shortcut again to hide the terminal. The shell
+keeps running and retains its scrollback.
 In the shell, **Control+C** interrupts the foreground command and **Esc** goes
 to the running program. On Linux, **Ctrl+Shift+C/V** copies or pastes.
 
@@ -442,8 +445,17 @@ while comments are selected. See
 ## Appearance and window lifecycle
 
 Open **… → Settings…** in the workspace toolbar, or press **⌘,**. In **Appearance**,
-choose System, Light or Dark and a theme family (Caelum, Vercel, Catppuccin, Nord
-or Tokyo Night). Use the theme’s default accent or choose one of six colours.
+choose System, Light or Dark. The **Light theme** and **Dark theme** menus each
+offer Caelum, Vercel, Linear, Catppuccin, Nord and Tokyo Night. Use the theme’s
+default accent or choose one of six colours.
+
+New installations and **Reset** use **Vercel** in both modes. It pairs a
+pure-black dark workspace with a white light workspace and monochrome controls.
+Saved theme choices take precedence. The former **Black backgrounds** setting
+migrates to Vercel. Switching to Vercel also selects its default accent.
+Under **Fonts**, enter a UI or code font and choose **Apply**. Clear either
+field and apply to use the bundled Geist or Geist Mono font again.
+
 Settings has keyboard-navigable pages for Appearance, Providers, Remote machines,
 Worktrees, Notifications and About, with compact,
 page-sized panels. Switching sections resets the page's scroll position. Provider
@@ -457,13 +469,6 @@ About brings together the app version and platform, project links, and a manual
 update check. Available updates open in your browser; the page also offers a
 copyable app-details summary and legacy preferences import. Update failures can
 be retried directly from the status panel.
-The default Caelum palette keeps surfaces neutral, with colour in selection markers,
-tab underlines, focus borders, status icons, links and primary actions.
-Choose **Vercel** for a monochrome theme with a pure-black workspace and sidebar,
-subtly raised panels, and a soft hairline sidebar divider with fading ends. Its light
-variant follows Light/System appearance. Selecting Vercel starts with the theme's
-monochrome accent; other accents remain available. The former **Black backgrounds**
-setting migrates to Vercel.
 
 Closing the window keeps sessions running. Clicking the Dock icon or opening
 a project through the CLI brings it back. **⌘Q** quits and saves the latest drafts.
