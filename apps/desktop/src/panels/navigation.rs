@@ -323,7 +323,7 @@ pub(crate) fn route_toolbar(s: &Workspace, k: &Kit) -> Option<El> {
     if route.content.screen() == Screen::Settings {
         return None;
     }
-    let title = super::overlays::title(s, &route.content)?;
+    let title = route.content.title(s);
     let id = route.id;
     let close = move |s: &mut Workspace, tx: &mut Tx| {
         if live(s).panels.route_id() == Some(id) {
@@ -359,9 +359,8 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>, rule: run
     let Some(route) = l.panels.route().filter(|_| !l.panels.stale_page(l)) else {
         return col();
     };
-    let Some((title, body)) = super::overlays::body(s, k, &route.content, layers) else {
-        return col();
-    };
+    let title = route.content.title(s);
+    let body = route.content.body(s, k, layers);
     let id = route.id;
     let close = move |s: &mut Workspace, tx: &mut Tx| {
         if live(s).panels.route_id() == Some(id) {
