@@ -10,6 +10,7 @@ fn open_terminal(s: &Workspace, k: &Kit) -> Option<El> {
     if s.inspector.is_open() || l.panels.route_id().is_some() {
         return None;
     }
+    let has_checkout = panels::terminal_owner(l).is_some();
     Some(
         k.interactive(
             row()
@@ -32,8 +33,13 @@ fn open_terminal(s: &Workspace, k: &Kit) -> Option<El> {
         )
         .role("button")
         .label("Open Terminal")
-        .help("Open the current checkout's shell")
-        .focusable(true)
+        .help(if has_checkout {
+            "Open the current checkout's shell"
+        } else {
+            "Choose a checkout to open Terminal"
+        })
+        .disabled(!has_checkout)
+        .focusable(has_checkout)
         .focus_ring(1.5, 0.0, k.c.border_focus)
         .key("open-terminal")
         .on_press_tx(|s: &mut Workspace, tx| panels::open_terminal(s, tx)),

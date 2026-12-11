@@ -207,7 +207,9 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
             Action::OpenProject,
         ),
     ]);
-    inspector::append_terminal(&mut entries);
+    if crate::panels::terminal_owner(l).is_some() {
+        inspector::append_terminal(&mut entries);
+    }
     if has_project {
         entries.extend([
             Entry::cmd(
@@ -244,7 +246,7 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
                 "Run checkout command",
                 "Run a shell command in this checkout and attach output",
                 None,
-                "shell terminal test build runner",
+                "shell test build runner",
                 Action::Runner,
             ));
         }

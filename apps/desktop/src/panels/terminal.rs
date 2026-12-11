@@ -174,6 +174,22 @@ fn active_id(l: &Live, owner: &str) -> Option<TerminalId> {
         .or_else(|| l.panels.terminals.tabs_for(owner).next().map(|tab| tab.id))
 }
 
+/// The shell an explicit Open Terminal should enter: the selected tab while it
+/// is unexited, otherwise any other unexited shell for the same checkout.
+/// Exited tabs stay visible as transcripts and keep their buffered screen.
+fn live_id(l: &Live, owner: &str) -> Option<TerminalId> {
+    let terminals = &l.panels.terminals;
+    active_id(l, owner)
+        .and_then(|id| terminals.get(id))
+        .filter(|tab| !tab.session.has_exited())
+        .or_else(|| {
+            terminals
+                .tabs_for(owner)
+                .find(|tab| !tab.session.has_exited())
+        })
+        .map(|tab| tab.id)
+}
+
 fn focus_terminal(l: &mut Live, owner: &str, id: TerminalId, tx: &mut Tx) {
     l.panels.terminal.active.insert(owner.to_owned(), id);
     l.panels.terminal.focused = Some((owner.to_owned(), id));
@@ -238,7 +254,7 @@ pub(crate) fn open(s: &mut Workspace, tx: &mut Tx) {
     if !terminal_panel_visible(l) || !current_owner(l, &owner) {
         return;
     }
-    if let Some(id) = active_id(l, &owner) {
+    if let Some(id) = live_id(l, &owner) {
         focus_terminal(l, &owner, id, tx);
         return;
     }
@@ -270,7 +286,7 @@ pub(crate) fn poll_open(l: &mut Live, inspector_open: bool, tx: &mut Tx) -> bool
         l.panels.terminal.pending = None;
         return false;
     }
-    if let Some(id) = active_id(l, &owner) {
+    if let Some(id) = live_id(l, &owner) {
         focus_terminal(l, &owner, id, tx);
         return true;
     }

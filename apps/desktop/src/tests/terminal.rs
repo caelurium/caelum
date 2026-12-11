@@ -56,6 +56,22 @@ fn wait_terminal(rt: &mut Runtime<Workspace>, needle: &str) {
     panic!("missing {needle:?} in {:?}", terminal_text(rt));
 }
 
+fn wait_exited(rt: &mut Runtime<Workspace>, id: crate::terminal::TerminalId) {
+    for _ in 0..200 {
+        let exited = rt
+            .state
+            .live
+            .as_ref()
+            .and_then(|live| live.panels.terminals.get(id))
+            .is_some_and(|tab| tab.session.has_exited());
+        if exited {
+            return;
+        }
+        advance(rt, 0.05);
+    }
+    panic!("terminal {} did not exit", id.0);
+}
+
 fn pty_runtime_size(name: &str, size: (f32, f32)) -> (Runtime<Workspace>, PathBuf) {
     let root = std::env::temp_dir().join(format!("caelum-pty-ui-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
@@ -277,6 +293,84 @@ fn native_terminal_tabs_type_paste_isolate_and_close_real_shells() {
 }
 
 #[test]
+fn opening_terminal_prefers_a_live_owner_shell_then_uses_a_new_shell_when_all_exited() {
+    let (mut rt, root) = pty_runtime("live-reopen");
+    let owner = root.to_string_lossy().into_owned();
+    let first_marker = format!("CAELUM_LIVE_FIRST_{}", std::process::id());
+    let second_marker = format!("CAELUM_LIVE_SECOND_{}", std::process::id());
+
+    click(&mut rt, "nav-terminal");
+    advance(&mut rt, 0.4);
+    let first = terminal_ids(&rt, &owner)[0];
+    click(&mut rt, "terminal-screen");
+    paste_line(
+        &mut rt,
+        &format!("printf '\\033[2J\\033[H%s\\n' '{first_marker}'"),
+    );
+    wait_terminal(&mut rt, &first_marker);
+
+    click(&mut rt, "terminal-new");
+    advance(&mut rt, 0.4);
+    let second = terminal_ids(&rt, &owner)[1];
+    click(&mut rt, "terminal-screen");
+    paste_line(
+        &mut rt,
+        &format!("printf '\\033[2J\\033[H%s\\n' '{second_marker}'"),
+    );
+    wait_terminal(&mut rt, &second_marker);
+
+    // The selected shell exits, but it remains as a transcript. An explicit
+    // open should enter the other live shell rather than the dead one.
+    paste_line(&mut rt, "exit");
+    wait_exited(&mut rt, second);
+    assert_eq!(terminal_ids(&rt, &owner), vec![first, second]);
+    click(&mut rt, "close-inspector");
+    advance(&mut rt, 0.3);
+    click(&mut rt, "open-terminal");
+    advance(&mut rt, 0.3);
+    assert_eq!(terminal_ids(&rt, &owner), vec![first, second]);
+    assert!(
+        terminal_text(&rt).contains(&first_marker),
+        "Open Terminal focuses the checkout's remaining live shell"
+    );
+    assert!(
+        !terminal_text(&rt).contains(&second_marker),
+        "the exited tab is not selected for input"
+    );
+
+    // With every owned shell exited, open a new usable one and keep both dead
+    // transcripts at their previous ids.
+    click(&mut rt, &format!("terminal-tab-{}", first.0));
+    advance(&mut rt, 0.2);
+    paste_line(&mut rt, "exit");
+    wait_exited(&mut rt, first);
+    click(&mut rt, "close-inspector");
+    advance(&mut rt, 0.3);
+    click(&mut rt, "open-terminal");
+    advance(&mut rt, 0.4);
+    let ids = terminal_ids(&rt, &owner);
+    assert_eq!(ids.len(), 3, "a new shell replaces the selected dead one");
+    assert_eq!(&ids[..2], &[first, second]);
+    assert!(element(&rt, "terminal-screen").focused);
+
+    click(&mut rt, &format!("terminal-tab-{}", first.0));
+    advance(&mut rt, 0.2);
+    assert!(
+        terminal_text(&rt).contains(&first_marker),
+        "the first exited transcript is preserved"
+    );
+    click(&mut rt, &format!("terminal-tab-{}", second.0));
+    advance(&mut rt, 0.2);
+    assert!(
+        terminal_text(&rt).contains(&second_marker),
+        "the second exited transcript is preserved"
+    );
+
+    drop(rt);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn local_to_home_vm_and_general_never_reuse_the_previous_local_terminal() {
     let (mut rt, root) = pty_runtime("home");
     let owner = root.to_string_lossy().into_owned();
@@ -357,6 +451,7 @@ fn workspace_terminal_command_matches_the_displayed_checkout_owner() {
         l.app.home_select_general();
     });
     advance(&mut rt, 0.2);
+    assert!(!element(&rt, "open-terminal").focusable);
     click(&mut rt, "workspace-trigger");
     advance(&mut rt, 0.2);
     assert!(
