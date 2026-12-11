@@ -51,53 +51,16 @@ fn waiting_priority(l: &Live, id: &FeedSession) -> u8 {
         })
 }
 
-fn sort_waiting(l: &Live, waiting: &mut [FeedSession]) {
-    waiting.sort_by_key(|id| waiting_priority(l, id));
-}
-
-pub(super) fn ordered_sessions(l: &Live) -> Vec<FeedSession> {
-    let filter = l.overview.bucket_filter;
-    let all = l
-        .app
-        .dashboard_sessions(&l.overview.search.text, l.overview.archived);
+fn session_groups(l: &Live) -> [(SessionBucket, Vec<FeedSession>); 3] {
     let mut waiting = Vec::new();
     let mut running = Vec::new();
     let mut settled = Vec::new();
-    for id in all {
-        let bucket = l.app.session_bucket(&id);
-        if filter.is_some_and(|only| only != bucket) {
-            continue;
-        }
-        match bucket {
-            SessionBucket::Waiting => waiting.push(id),
-            SessionBucket::Running => running.push(id),
-            SessionBucket::Settled => settled.push(id),
-        }
-    }
-    sort_waiting(l, &mut waiting);
-    let mut ordered = Vec::with_capacity(waiting.len() + running.len() + settled.len());
-    if !l.overview.is_collapsed(SessionBucket::Waiting) {
-        ordered.extend(waiting);
-    }
-    if !l.overview.is_collapsed(SessionBucket::Running) {
-        ordered.extend(running);
-    }
-    if !l.overview.is_collapsed(SessionBucket::Settled) {
-        ordered.extend(settled);
-    }
-    ordered
-}
-
-pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
-    let l = live(s);
-    let filter = l.overview.bucket_filter;
-    let (mut waiting, mut running, mut settled) = (Vec::new(), Vec::new(), Vec::new());
     for id in l
         .app
         .dashboard_sessions(&l.overview.search.text, l.overview.archived)
     {
         let bucket = l.app.session_bucket(&id);
-        if filter.is_some_and(|only| only != bucket) {
+        if l.overview.bucket_filter.is_some_and(|only| only != bucket) {
             continue;
         }
         match bucket {
@@ -106,8 +69,27 @@ pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
             SessionBucket::Settled => settled.push(id),
         }
     }
-    if waiting.is_empty() && running.is_empty() && settled.is_empty() {
-        let (title, detail) = if let Some(bucket) = filter {
+    waiting.sort_by_key(|id| waiting_priority(l, id));
+    [
+        (SessionBucket::Waiting, waiting),
+        (SessionBucket::Running, running),
+        (SessionBucket::Settled, settled),
+    ]
+}
+
+pub(super) fn ordered_sessions(l: &Live) -> Vec<FeedSession> {
+    session_groups(l)
+        .into_iter()
+        .filter(|(bucket, _)| !l.overview.is_collapsed(*bucket))
+        .flat_map(|(_, group)| group)
+        .collect()
+}
+
+pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
+    let l = live(s);
+    let groups = session_groups(l);
+    if groups.iter().all(|(_, group)| group.is_empty()) {
+        let (title, detail) = if let Some(bucket) = l.overview.bucket_filter {
             match bucket {
                 SessionBucket::Running => (
                     "No running sessions",
@@ -145,14 +127,9 @@ pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
         };
         return ui::empty(title, detail, k);
     }
-    sort_waiting(l, &mut waiting);
     let mut flat = Vec::new();
     let mut estimated_height = 0.0;
-    for (bucket, group) in [
-        (SessionBucket::Waiting, waiting),
-        (SessionBucket::Running, running),
-        (SessionBucket::Settled, settled),
-    ] {
+    for (bucket, group) in groups {
         if group.is_empty() {
             continue;
         }
