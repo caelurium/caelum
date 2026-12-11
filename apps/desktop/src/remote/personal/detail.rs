@@ -37,8 +37,9 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                 .gap(2.0)
                 .child(
                     text(&machine.name)
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_base),
+                        .font(crate::theme::section_title())
+                        .color(k.c.text_base)
+                        .wrap(),
                 )
                 .child(ui::caption(&endpoint, k).selectable(true).help(&endpoint)),
         )
@@ -167,7 +168,7 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                                 .gap(1.0)
                                 .child(
                                     text(root)
-                                        .font(k.ty.ui_medium)
+                                        .font(crate::theme::row_title(k))
                                         .color(k.c.text_base)
                                         .truncate()
                                         .help(root),
@@ -189,8 +190,8 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
             .child(ui::divider(k))
             .child(
                 text("Saved checkouts")
-                    .font(k.ty.small_medium)
-                    .color(k.c.text_muted),
+                    .font(crate::theme::row_title(k))
+                    .color(k.c.text_base),
             )
             .child(rows);
     }

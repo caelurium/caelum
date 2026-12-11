@@ -4,8 +4,8 @@ Caelum defaults to Vercel, with flush workspace panes, a two-line session list
 and a compact composer. The desktop bundles Geist for the interface and Geist
 Mono for code, with native font fallbacks. Rune supplies native text editing, animated
 split panes, Markdown and windowed diffs. Local sessions have model, effort and
-agent controls; the [remote composer](../remote-machines.md) shows its Boat
-destination, provider, model and any supported reasoning effort.
+agent controls; the [remote composer](../remote-machines.md) shows its Boat or
+SSH destination, provider, model and any supported reasoning effort.
 Files and changes share the side inspector. Settings is a full-window page with
 its own left section list, search and Back to app; worktree creation uses a
 focus-scoped dialog. Session actions use row-anchored popovers.
@@ -83,6 +83,8 @@ search, aligned label/control rows and page-specific heights with scrollable
 overflow. Switching sections resets scrolling and dismisses the previous page's
 dropdown. Restore defaults preserves provider credentials and worktree storage.
 Provider model fields show their friendly names.
+In Remote machines, **Add SSH machine** sits beside the list of saved hosts
+and **Create VM** beside the Boat connection.
 Settings sections have quiet icons. About uses a theme-aware Orbit mark, a compact
 version/platform line, grouped project links and a dedicated update-status panel.
 Checking, current, available, newer-build and error states share the same panel;
@@ -290,6 +292,10 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | Appearance · light | Appearance · dark |
 | --- | --- |
 | ![Light appearance preferences](previews/rune-light-vercel-select-small.png) | ![Dark appearance preferences](previews/rune-dark-vercel-settings-small.png) |
+
+| Remote machines | SSH checkout |
+| --- | --- |
+| ![Saved SSH hosts and Boat connection settings](previews/rune-light-ssh-machines-small.png) | ![Harness, checkout folder and saved checkouts on an SSH host](previews/rune-dark-ssh-machine-detail-small.png) |
 
 | About Caelum | Available update |
 | --- | --- |

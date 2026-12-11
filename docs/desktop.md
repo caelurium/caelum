@@ -28,10 +28,10 @@ saved, and streaming tokens or selecting a session do not change its recency.
 Active sessions follow the checkout’s current Git branch, including external
 switches; archived sessions keep their recorded branch.
 
-**Sessions** also lists chats on [Boat VMs](remote-machines.md). The server icon
-and machine name identify the checkout. A new VM chat appears as soon as you
-create it, even before its first message. Select any of the VM’s chats to
-return to its transcript and draft.
+**Sessions** also lists chats on [Boat VMs and SSH machines](remote-machines.md).
+A new VM chat appears before you send its first message. Select a chat to
+return to its transcript and draft. In **Settings → Remote machines**, use
+**Add SSH machine…** for a host you manage or **Create VM…** under **Boat**.
 
 **Overview** (**⌘J**, **Ctrl+J** on Linux) groups sessions across checkouts,
 including VMs. **Waiting for you** puts questions and approvals first. Click
@@ -50,8 +50,8 @@ review feedback on a branch that session worked on. Use **Back to session** to
 return to the conversation and its draft.
 
 In a conversation, **⇧⌘N** opens the new-session launcher for local projects,
-worktrees and ready [Boat VMs](remote-machines.md). Choose a provider and
-destination there. **⌘N** and the titlebar **+** use the displayed checkout
+worktrees, SSH machines and ready [Boat VMs](remote-machines.md). Choose a
+provider and destination there. **⌘N** and the titlebar **+** use the displayed checkout
 and provider, keeping an unsent draft in its tab. Each session retains its own
 draft and reading position. Hover a local session to archive it with **×**.
 A temporary notice names the archived session and

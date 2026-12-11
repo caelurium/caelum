@@ -190,7 +190,6 @@ fn list(s: &Workspace, k: &Kit) -> El {
                         .py(8.0)
                         .gap(10.0)
                         .center_y()
-                        .child(icon(&ui::SERVER, 14.0).color(k.c.icon_muted))
                         .child(
                             col()
                                 .min_w(0.0)
@@ -198,7 +197,7 @@ fn list(s: &Workspace, k: &Kit) -> El {
                                 .gap(1.0)
                                 .child(
                                     text(&machine.name)
-                                        .font(k.ty.ui_medium)
+                                        .font(crate::theme::row_title(k))
                                         .color(k.c.text_base)
                                         .truncate(),
                                 )
@@ -226,8 +225,8 @@ fn list(s: &Workspace, k: &Kit) -> El {
                 .gap(8.0)
                 .child(
                     text("SSH machines")
-                        .font(k.ty.small_medium)
-                        .color(k.c.text_muted),
+                        .font(crate::theme::section_title())
+                        .color(k.c.text_base),
                 )
                 .child(rune::el().grow(1.0))
                 .child(
@@ -298,7 +297,7 @@ fn form(s: &Workspace, k: &Kit, personal: &Form) -> El {
             } else {
                 "Add SSH machine"
             })
-            .font(k.ty.ui_medium)
+            .font(crate::theme::section_title())
             .color(k.c.text_base),
         )
         .child(
@@ -387,8 +386,9 @@ fn forget(s: &Workspace, k: &Kit, id: &str) -> El {
         .gap(12.0)
         .child(
             text(format!("Forget {}?", machine.name))
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
+                .font(crate::theme::section_title())
+                .color(k.c.text_base)
+                .wrap(),
         )
         .child(ui::caption(endpoint(machine), k).selectable(true))
         .child(
@@ -448,6 +448,7 @@ fn harness(s: &Workspace, k: &Kit, machine_id: &str) -> El {
     for provider in [Provider::Codex, Provider::OpenCode] {
         track = track.child(
             ui::segment(provider.name(), selected == provider, k)
+                .grow(1.0)
                 .role("radio")
                 .checked(selected == provider)
                 .disabled(creating)
@@ -461,13 +462,7 @@ fn harness(s: &Workspace, k: &Kit, machine_id: &str) -> El {
                 }),
         );
     }
-    row()
-        .w_full()
-        .flex_wrap()
-        .gap(6.0)
-        .center_y()
-        .child(ui::caption("Harness", k))
-        .child(track)
+    crate::settings::setting_row("Harness", "", track, k)
 }
 
 fn endpoint(machine: &SshMachine) -> String {

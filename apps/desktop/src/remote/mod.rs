@@ -152,17 +152,7 @@ pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
     let mut view = col()
         .w_full()
         .gap(12.0)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(12.0)
-                .child(heading("Remote machines", "", k).grow(1.0).min_w(0.0))
-                .children(
-                    (!live(s).panels.has_route(crate::panels::Screen::VmSetup))
-                        .then(|| create_button(k).key("settings-create-vm")),
-                ),
-        )
+        .child(heading("Remote machines", "", k))
         .child(personal::settings(s, k))
         .child(ui::divider(k))
         .child(connection(s, k));
@@ -255,7 +245,11 @@ fn connection(s: &Workspace, k: &Kit) -> El {
                         l.schedule();
                     })
                     .build(k)
-            })),
+            }))
+            .children(
+                (!l.panels.has_route(crate::panels::Screen::VmSetup))
+                    .then(|| create_button(k).key("settings-create-vm")),
+            ),
     );
     card = card.child(
         row()
