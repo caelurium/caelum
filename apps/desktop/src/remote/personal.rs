@@ -27,8 +27,8 @@ pub(crate) struct State {
     view: View,
     error: Option<String>,
     path: TextEdit,
-    provider: Provider,
-    provider_explicit: bool,
+    /// Only a deliberate harness choice overrides a checkout's saved provider.
+    provider: Option<Provider>,
     browse: browse::State,
     /// The exact local project this host flow may seed a checkout from. It is
     /// captured when the host is opened and never re-derived later.
@@ -410,10 +410,22 @@ fn forget(s: &Workspace, k: &Kit, id: &str) -> El {
         )
 }
 
-fn harness(s: &Workspace, k: &Kit) -> El {
+fn checkout_provider(
+    app: &caelum_core::application::Workspace,
+    checkout: Option<&str>,
+    selected: Option<Provider>,
+) -> Provider {
+    selected
+        .or_else(|| checkout.map(|id| super::native::personal_provider(app, id)))
+        .unwrap_or(Provider::Codex)
+}
+
+fn harness(s: &Workspace, k: &Kit, machine_id: &str) -> El {
     let l = live(s);
-    let selected = l.remote.personal.provider;
-    let creating = l.remote.personal.create.pending();
+    let p = &l.remote.personal;
+    let checkout = l.app.ssh_checkout_at(machine_id, p.path.text.trim_start());
+    let selected = checkout_provider(&l.app, checkout, p.provider);
+    let creating = p.create.pending();
     let mut track = ui::segmented_track().role("radiogroup").label("Harness");
     for provider in [Provider::Codex, Provider::OpenCode] {
         track = track.child(
@@ -426,8 +438,7 @@ fn harness(s: &Workspace, k: &Kit) -> El {
                 .on_press(move |s: &mut Workspace| {
                     let p = &mut live_mut(s).remote.personal;
                     if !p.create.pending() {
-                        p.provider = provider;
-                        p.provider_explicit = true;
+                        p.provider = Some(provider);
                     }
                 }),
         );
@@ -451,12 +462,8 @@ fn endpoint(machine: &SshMachine) -> String {
 fn select(s: &mut Workspace, id: &str) {
     let l = live_mut(s);
     let p = &mut l.remote.personal;
-    // A fresh host selection always starts from the Create action and Codex.
-    // Saved checkouts remember their own provider when opened by their row.
-    // Form edits and cancels within the same selection do not pass through here.
-    p.provider = Provider::Codex;
+    p.provider = None;
     p.path.clear();
-    p.provider_explicit = false;
     p.show(View::Detail(id.to_owned()));
 }
 
@@ -560,10 +567,8 @@ fn open_current(s: &mut Workspace, machine_id: &str) {
             Some("Enter the absolute Git checkout directory on the host.".into());
         return;
     }
-    match activate_checkout_live(live_mut(s), machine_id, &root, provider, SessionIntent::New) {
-        Ok(()) => live_mut(s).remote.personal.error = None,
-        Err(error) => live_mut(s).remote.personal.error = Some(error),
-    }
+    let l = live_mut(s);
+    l.remote.personal.error = activate_checkout_live(l, machine_id, &root, provider).err();
 }
 
 fn open_saved(s: &mut Workspace, checkout_id: &str) {
@@ -579,33 +584,30 @@ fn open_saved(s: &mut Workspace, checkout_id: &str) {
         .as_ref()
         .unwrap_or(&checkout.source.repository)
         .clone();
-    let provider = crate::remote::native::personal_provider(&l.app, checkout_id);
-    live_mut(s).remote.personal.create.cancel();
-    match activate_checkout_live(
-        live_mut(s),
-        &machine_id,
-        &root,
-        provider,
-        SessionIntent::Reopen,
-    ) {
-        Ok(()) => live_mut(s).remote.personal.error = None,
-        Err(error) => live_mut(s).remote.personal.error = Some(error),
-    }
+    let provider = l.remote.personal.provider;
+    let l = live_mut(s);
+    l.remote.personal.create.cancel();
+    l.remote.personal.error = activate_checkout_live(l, &machine_id, &root, provider).err();
 }
 
-/// Register (and thereby repair) the exact root, then activate it. The caller
-/// chooses the provider and whether this is a new or reopened conversation.
-pub(super) fn activate_checkout_live(
+/// Resolve the saved session before registration records the provider choice.
+fn activate_checkout_live(
     l: &mut crate::live::Live,
     machine_id: &str,
     root: &str,
-    provider: Provider,
-    intent: SessionIntent,
+    selected: Option<Provider>,
 ) -> Result<(), String> {
     let root = root.trim_end_matches('/');
     if root.is_empty() {
         return Err("The SSH checkout has no directory.".into());
     }
+    let saved = l.app.ssh_checkout_at(machine_id, root);
+    let provider = checkout_provider(&l.app, saved, selected);
+    let intent = if saved.is_some() {
+        SessionIntent::Reopen
+    } else {
+        SessionIntent::New
+    };
     let checkout_id = l.app.register_ssh_checkout(machine_id, root, provider)?;
 
     l.remote.personal.path.replace_text(root);

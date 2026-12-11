@@ -33,8 +33,7 @@ struct Snapshot {
     machine_id: String,
     machine: SshMachine,
     project: Option<String>,
-    provider: Provider,
-    provider_explicit: bool,
+    provider: Option<Provider>,
     surface: Surface,
 }
 
@@ -73,14 +72,11 @@ pub(super) fn start(s: &mut Workspace, machine_id: &str) {
     };
     let wake = l.waker();
     let project = active_source(l).map(|source| source.path.clone());
-    let provider = l.remote.personal.provider;
-    let provider_explicit = l.remote.personal.provider_explicit;
     let snapshot = Snapshot {
         machine_id: machine_id.to_owned(),
         machine: machine.clone(),
         project: project.clone(),
-        provider,
-        provider_explicit,
+        provider: l.remote.personal.provider,
         surface,
     };
     match request(machine, project, move || {
@@ -129,8 +125,7 @@ pub(super) fn poll(l: &mut Live) -> bool {
         .snapshot;
     match result {
         Ok(root) => {
-            let (provider, intent) = completion(&l.app, &snapshot, &root);
-            match super::activate_checkout_live(l, &snapshot.machine_id, &root, provider, intent) {
+            match super::activate_checkout_live(l, &snapshot.machine_id, &root, snapshot.provider) {
                 Ok(()) => {
                     l.remote.personal.create.error = None;
                     l.remote.personal.source = None;
@@ -141,24 +136,6 @@ pub(super) fn poll(l: &mut Live) -> bool {
         Err(error) => l.remote.personal.create.error = Some(error),
     }
     true
-}
-
-fn completion(
-    app: &caelum_core::application::Workspace,
-    snapshot: &Snapshot,
-    root: &str,
-) -> (Provider, caelum_core::remote::native::SessionIntent) {
-    use caelum_core::remote::native::SessionIntent;
-    if let Some(id) = app.ssh_checkout_at(&snapshot.machine_id, root) {
-        let provider = if snapshot.provider_explicit {
-            snapshot.provider
-        } else {
-            crate::remote::native::personal_provider(app, id)
-        };
-        (provider, SessionIntent::Reopen)
-    } else {
-        (snapshot.provider, SessionIntent::New)
-    }
 }
 
 #[cfg(test)]
@@ -507,11 +484,9 @@ mod tests {
             .register_ssh_checkout(&machine, &root, Provider::OpenCode)
             .unwrap();
         click(&mut rt, "ssh-harness-codex");
-        assert!(
-            crate::live::live(&rt.state)
-                .remote
-                .personal
-                .provider_explicit
+        assert_eq!(
+            crate::live::live(&rt.state).remote.personal.provider,
+            Some(Provider::Codex)
         );
         let checkouts = checkout_count(&rt);
         click(&mut rt, "ssh-create-checkout");
@@ -536,15 +511,17 @@ mod tests {
         click(&mut rt, "ssh-create-checkout");
         click(&mut rt, "ssh-harness-opencode");
         let l = crate::live::live(&rt.state);
-        assert_eq!(l.remote.personal.provider, Provider::Codex);
+        assert_eq!(l.remote.personal.provider, None);
         assert_eq!(
             l.remote
                 .personal
                 .create
                 .pending
                 .as_ref()
-                .map(|pending| pending.snapshot.provider),
-            Some(Provider::Codex)
+                .expect("pending checkout")
+                .snapshot
+                .provider,
+            None
         );
         assert!(deliver(
             &mut rt,
@@ -651,11 +628,9 @@ mod tests {
         advance(&mut rt, 0.2);
         click(&mut rt, &format!("launch-ssh-{machine}"));
         click(&mut rt, "ssh-harness-opencode");
-        assert!(
-            crate::live::live(&rt.state)
-                .remote
-                .personal
-                .provider_explicit
+        assert_eq!(
+            crate::live::live(&rt.state).remote.personal.provider,
+            Some(Provider::OpenCode)
         );
         click(&mut rt, "ssh-create-checkout");
         assert!(deliver(
@@ -668,8 +643,7 @@ mod tests {
         click(&mut rt, &format!("launch-ssh-{machine}"));
         let l = crate::live::live(&rt.state);
         assert!(l.remote.personal.path.text.is_empty());
-        assert!(!l.remote.personal.provider_explicit);
-        assert_eq!(l.remote.personal.provider, Provider::Codex);
+        assert_eq!(l.remote.personal.provider, None);
         assert!(
             l.remote
                 .personal
@@ -789,7 +763,6 @@ mod tests {
             let l = crate::live::live_mut(&mut rt.state);
             l.app.sessions[index].draft = "Keep the OpenCode draft".into();
             l.app.select(index);
-            l.remote.personal.provider = Provider::Codex;
             l.panels.screen = Screen::Settings;
             l.panels.settings_page = Page::Remote;
             l.panels.set_overlay(Some(Screen::Settings));

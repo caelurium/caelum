@@ -338,8 +338,18 @@ fn personal_provider_and_drafts_survive_disk_round_trip_with_two_providers() {
         .unwrap();
     restored.select(opencode);
     assert_eq!(restored.personal_provider(&id), Some(VmProvider::OpenCode));
+    restored
+        .save_ssh_machine(Some(&machine), "Builder", "dev@builder.local", Some(2223))
+        .unwrap();
 
     let mut reloaded = disk_round_trip(&restored, &path);
+    assert_eq!(
+        reloaded.ssh_checkout_at(&machine, "/srv/caelum"),
+        Some(id.as_str())
+    );
+    let endpoint = &reloaded.remote.saved.ssh_machines[&machine];
+    assert_eq!(endpoint.destination, "dev@builder.local");
+    assert_eq!(endpoint.port, Some(2223));
     assert_eq!(
         reloaded.remote.saved.ssh_providers.get(&id),
         Some(&VmProvider::OpenCode)

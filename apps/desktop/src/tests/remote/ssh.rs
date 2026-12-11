@@ -351,6 +351,54 @@ fn offline_personal_drafts_reopen_in_the_native_editor_and_never_fall_back() {
 }
 
 #[test]
+fn typing_a_saved_ssh_path_reopens_its_provider_session_and_draft() {
+    let mut rt = design_runtime("", (800., 620.));
+    ssh_scene(&mut rt);
+    let host = machine_for(&rt, "laptop");
+    let id = checkout_for(&rt, "laptop");
+    let app = &mut live_mut(&mut rt.state).app;
+    let index = app.new_session(Scope {
+        project: caelum_core::remote::native::project_key(&format!("{id}/opencode")),
+        provider: Provider::OpenCode,
+    });
+    app.sessions[index].draft = "Keep this OpenCode draft".into();
+    let sessions = app.sessions.len();
+    advance(&mut rt, 0.2);
+    rt.update(|s, _| {
+        crate::panels::show(s, Screen::Settings);
+        crate::remote::open_ssh_machine(s, &host);
+    });
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "ssh-checkout-path", "/home/dev/webshop/");
+    assert!(element(&rt, "ssh-harness-opencode").item_selected);
+    click(&mut rt, "ssh-open-checkout");
+    let l = live(&rt.state);
+    assert_eq!(l.app.selected, Some(index));
+    assert_eq!(l.app.sessions.len(), sessions);
+    assert_eq!(l.drafts[index].text, "Keep this OpenCode draft");
+    assert_eq!(
+        l.app.personal_provider(&id),
+        Some(caelum_core::remote::VmProvider::OpenCode)
+    );
+
+    rt.update(|s, _| crate::remote::open_ssh_machine(s, &host));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "ssh-harness-codex");
+    let row = format!("ssh-checkout-{id}");
+    assert_eq!(
+        element(&rt, &row).label.as_deref(),
+        Some("Open /home/dev/webshop with Codex")
+    );
+    click(&mut rt, &row);
+    let app = &live(&rt.state).app;
+    assert_eq!(
+        app.sessions[app.selected.unwrap()].scope.provider,
+        Provider::Codex
+    );
+    assert_eq!(app.sessions[index].draft, "Keep this OpenCode draft");
+}
+
+#[test]
 fn personal_reopen_uses_the_last_selected_provider_and_draft() {
     let mut rt = design_runtime("", (800., 620.));
     ssh_scene(&mut rt);

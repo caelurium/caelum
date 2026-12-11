@@ -42,7 +42,7 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                 .child(ui::caption(&endpoint, k).selectable(true).help(&endpoint)),
         )
         .child(ui::divider(k))
-        .child(super::harness(s, k))
+        .child(super::harness(s, k, id))
         .child(
             col()
                 .w_full()
@@ -148,7 +148,8 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                 .root
                 .as_deref()
                 .unwrap_or(&checkout.source.repository);
-            let provider = crate::remote::native::personal_provider(&l.app, checkout_id);
+            let provider =
+                super::checkout_provider(&l.app, Some(checkout_id), l.remote.personal.provider);
             let owner = checkout_id.clone();
             rows = rows.child(
                 k.interactive(

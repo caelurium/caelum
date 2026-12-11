@@ -160,8 +160,9 @@ on this computer. No Boat account, local clone or GitHub origin is required.
    this initializes `~/.caelum/checkouts/workspace` on the host. To use an
    existing repository, click **Browse…** or enter its absolute top-level path
    (for example, `/srv/project`), then click **Open checkout**.
-5. To return from Settings, select a folder under **Saved checkouts** to reopen
-   its remembered provider, session and draft.
+5. Select a folder under **Saved checkouts**, browse to it, or enter the same
+   path to reopen its remembered session and draft. Choosing a different
+   harness opens that provider’s session for the same checkout.
 
 To use the machine from **Home**, click **Local**, choose the machine, then
 **Create checkout** or select a saved checkout. With no project selected,
