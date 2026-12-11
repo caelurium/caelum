@@ -640,18 +640,7 @@ fn settings_is_one_full_window_page_with_search_and_keyboard_results() {
 #[test]
 fn settings_search_matches_control_names_and_moves_through_results() {
     let mut rt = design_runtime("vercel-settings", (800.0, 620.0));
-    key(
-        &mut rt,
-        Key::Command('f'),
-        Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    );
-    advance(&mut rt, 0.2);
-    assert!(element(&rt, "settings-search").focused);
-    rt.paste("copy");
-    advance(&mut rt, 0.2);
+    search_settings(&mut rt, "copy");
     assert_eq!(
         element(&rt, "settings-result-0").label.as_deref(),
         Some("Copy JSON in Appearance")
@@ -813,17 +802,7 @@ fn settings_search_reveals_a_below_fold_control_and_escape_restores_the_workflow
         "Peaceful mode should start below the fold: {before:?}"
     );
 
-    key(
-        &mut rt,
-        Key::Command('f'),
-        Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    );
-    advance(&mut rt, 0.2);
-    rt.paste("peaceful");
-    advance(&mut rt, 0.2);
+    search_settings(&mut rt, "peaceful");
     assert_eq!(
         element(&rt, "settings-result-0").label.as_deref(),
         Some("Peaceful mode in Appearance")
@@ -858,17 +837,7 @@ fn settings_search_reveals_a_below_fold_control_and_escape_restores_the_workflow
 #[test]
 fn settings_search_arrow_keys_keep_the_highlighted_result_visible() {
     let mut rt = design_runtime("vercel-settings", (800.0, 620.0));
-    key(
-        &mut rt,
-        Key::Command('f'),
-        Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    );
-    advance(&mut rt, 0.2);
-    rt.paste("appearance");
-    advance(&mut rt, 0.2);
+    search_settings(&mut rt, "appearance");
     for _ in 0..8 {
         key(&mut rt, Key::Down, Mods::default());
     }
@@ -888,17 +857,7 @@ fn settings_search_arrow_keys_keep_the_highlighted_result_visible() {
 #[test]
 fn settings_search_focuses_a_group_for_a_setting_without_its_own_control() {
     let mut rt = design_runtime("vercel-settings", (800.0, 620.0));
-    key(
-        &mut rt,
-        Key::Command('f'),
-        Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    );
-    advance(&mut rt, 0.2);
-    rt.paste("version");
-    advance(&mut rt, 0.2);
+    search_settings(&mut rt, "version");
     assert_eq!(
         element(&rt, "settings-result-0").label.as_deref(),
         Some("Version in About")
@@ -913,17 +872,7 @@ fn settings_search_focuses_a_group_for_a_setting_without_its_own_control() {
 #[test]
 fn settings_search_omits_controls_that_are_not_available_in_this_context() {
     let mut rt = design_runtime("vercel-settings", (800.0, 620.0));
-    key(
-        &mut rt,
-        Key::Command('f'),
-        Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    );
-    advance(&mut rt, 0.2);
-    rt.paste("permissions");
-    advance(&mut rt, 0.2);
+    search_settings(&mut rt, "permissions");
     assert!(rt.find("settings-result-0").is_none());
     assert!(
         rt.elements()
@@ -935,17 +884,7 @@ fn settings_search_omits_controls_that_are_not_available_in_this_context() {
 #[test]
 fn settings_search_reaches_the_active_theme_family() {
     let mut rt = design_runtime("vercel-settings", (800.0, 620.0));
-    key(
-        &mut rt,
-        Key::Command('f'),
-        Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    );
-    advance(&mut rt, 0.2);
-    rt.paste("dark theme family");
-    advance(&mut rt, 0.2);
+    search_settings(&mut rt, "dark theme family");
     assert_eq!(
         element(&rt, "settings-result-0").label.as_deref(),
         Some("Dark theme family in Appearance")

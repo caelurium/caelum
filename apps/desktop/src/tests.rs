@@ -109,6 +109,21 @@ fn fill(rt: &mut Runtime<Workspace>, field: &str, value: &str) {
     advance(rt, 0.1);
 }
 
+fn search_settings(rt: &mut Runtime<Workspace>, query: &str) {
+    key(
+        rt,
+        Key::Command('f'),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    advance(rt, 0.2);
+    assert!(element(rt, "settings-search").focused);
+    rt.paste(query);
+    advance(rt, 0.2);
+}
+
 fn show_launcher(rt: &mut Runtime<Workspace>) {
     rt.update(|s, _| crate::panels::open_launcher(s));
     advance(rt, 0.25);

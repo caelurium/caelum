@@ -518,22 +518,8 @@ fn appearance_json_copies_and_imports_without_touching_other_preferences() {
     std::fs::remove_file(path).unwrap();
 }
 
-fn search(rt: &mut Runtime<Workspace>, query: &str) {
-    key(
-        rt,
-        Key::Command('f'),
-        Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    );
-    advance(rt, 0.2);
-    rt.paste(query);
-    advance(rt, 0.2);
-}
-
 fn choose_search(rt: &mut Runtime<Workspace>, query: &str, label: &str, control_key: &str) {
-    search(rt, query);
+    search_settings(rt, query);
     assert_eq!(
         element(rt, "settings-result-0").label.as_deref(),
         Some(label)
