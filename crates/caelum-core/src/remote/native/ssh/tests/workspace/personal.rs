@@ -274,6 +274,8 @@ fn native_personal_opencode_over_openssh() {
 #[ignore = "run scripts/dev/smoke_native_workspace.py with the loopback SSH fixture"]
 fn native_ssh_untrusted_over_openssh() {
     let root = environment("CAELUM_NATIVE_SSH_ROOT");
+    let known_hosts = fixture().join(".ssh/known_hosts");
+    let before = fs::read(&known_hosts).unwrap();
     for (destination, changed) in [("caelum-untrusted", false), ("caelum-changed", true)] {
         let mut desktop = attach(destination, &root, None);
         let error = desktop.until(|notice| match notice {
@@ -293,10 +295,9 @@ fn native_ssh_untrusted_over_openssh() {
         }
         drop(desktop);
     }
-    assert!(
-        fs::read_to_string(fixture().join(".ssh/untrusted_known_hosts"))
-            .unwrap()
-            .is_empty(),
-        "strict checking must not add an unknown host key"
+    assert_eq!(
+        fs::read(&known_hosts).unwrap(),
+        before,
+        "strict checking must not add or replace a host key"
     );
 }

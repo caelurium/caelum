@@ -186,32 +186,25 @@ def configure_personal(home, port, host):
     directory = home / ".ssh"
     directory.mkdir(mode=0o700, exist_ok=True)
     os.chmod(directory, 0o700)
-    fingerprint = host.export_public_key().decode().strip()
-    trusted = directory / "known_hosts"
-    trusted.write_text(f"[127.0.0.1]:{port} {fingerprint}\n")
-    os.chmod(trusted, 0o600)
-    untrusted = directory / "untrusted_known_hosts"
-    untrusted.write_text("")
-    os.chmod(untrusted, 0o600)
-    other = asyncssh.generate_private_key("ssh-ed25519")
-    changed = directory / "changed_known_hosts"
-    changed.write_text(
-        f"[127.0.0.1]:{port} {other.export_public_key().decode().strip()}\n")
-    os.chmod(changed, 0o600)
+    known_hosts = directory / "known_hosts"
+    previous = asyncssh.generate_private_key("ssh-ed25519").export_public_key()
+    known_hosts.write_text(
+        f"[127.0.0.1]:{port} {host.export_public_key().decode().strip()}\n"
+        f"caelum-changed {previous.decode().strip()}\n")
+    os.chmod(known_hosts, 0o600)
     config = directory / "config"
     # The client must still reject unknown keys when the user's config would accept them.
     config.write_text(
         f'''Host caelum-fixture caelum-untrusted caelum-changed
   HostName 127.0.0.1
   Port {port}
-Host caelum-fixture 127.0.0.1
-  UserKnownHostsFile "{trusted}"
 Host caelum-untrusted
-  UserKnownHostsFile "{untrusted}"
+  HostKeyAlias caelum-untrusted
 Host caelum-changed
-  UserKnownHostsFile "{changed}"
+  HostKeyAlias caelum-changed
 Host *
   User user
+  UserKnownHostsFile "{known_hosts}"
   IdentityFile "{home}/client"
   IdentitiesOnly yes
   GlobalKnownHostsFile /dev/null
