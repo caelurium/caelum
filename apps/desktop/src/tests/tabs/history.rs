@@ -86,12 +86,30 @@ fn titlebar_plus_records_boat_threads_and_forward_restores_the_new_draft() {
 
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("", size);
-        rt.update(|s, _| crate::remote::scene(s, "remote-model-draft"));
+        rt.update(|s, _| {
+            crate::remote::scene(s, "remote-machine");
+            let checkout = live_mut(s)
+                .app
+                .remote
+                .saved
+                .checkouts
+                .get_mut("checkout-example")
+                .unwrap();
+            assert!(checkout.thread.conversation().is_some());
+            checkout.thread.provider = VmProvider::Pi;
+        });
+        advance(&mut rt, 0.2);
+        key(&mut rt, Key::Escape, Mods::default());
         advance(&mut rt, 0.2);
         let old = live(&rt.state).app.remote.saved.checkouts["checkout-example"]
             .thread
             .editor_key("checkout-example")
             .to_owned();
+        fill(
+            &mut rt,
+            &format!("remote-draft-{old}"),
+            "Follow up on the finished work",
+        );
 
         click(&mut rt, "thread-tabs-new");
         let l = live(&rt.state);
@@ -115,6 +133,12 @@ fn titlebar_plus_records_boat_threads_and_forward_restores_the_new_draft() {
             "Draft on the new Boat thread",
         );
         click(&mut rt, "rail-back");
+        assert_eq!(
+            live(&rt.state).app.remote.saved.checkouts["checkout-example"]
+                .thread
+                .draft,
+            "Follow up on the finished work"
+        );
         assert_eq!(
             live(&rt.state).app.remote.saved.checkouts["checkout-example"]
                 .thread
