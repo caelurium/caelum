@@ -122,6 +122,61 @@ fn sidebar_project_new_session_does_not_reuse_the_displayed_draft() {
 }
 
 #[test]
+fn native_new_thread_from_secondary_keeps_the_focused_unsent_draft() {
+    let mut rt = design_runtime("", (1280.0, 1000.0));
+    rt.update(|s, _| crate::remote::scene(s, "native-connected"));
+    advance(&mut rt, 0.2);
+    let primary = live(&rt.state).app.selected.unwrap();
+    click(&mut rt, "thread-tabs-new");
+    advance(&mut rt, 0.2);
+    let secondary = live(&rt.state).app.selected.unwrap();
+    assert_ne!(secondary, primary, "the new native draft gets its own slot");
+    fill(
+        &mut rt,
+        &format!("live-draft-{secondary}"),
+        "Focused native draft",
+    );
+    rt.update(|s, _| live_mut(s).app.select(primary));
+    rt.update(|s, _| crate::split::open_session(s, secondary, SplitOrientation::Vertical));
+    advance(&mut rt, 0.2);
+    assert_eq!(live(&rt.state).split.active, ActivePane::Secondary);
+    let before = live(&rt.state).app.sessions.len();
+
+    key(
+        &mut rt,
+        Key::Command('n'),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    advance(&mut rt, 0.2);
+
+    let l = live(&rt.state);
+    assert_eq!(
+        l.app.selected,
+        Some(primary),
+        "the hidden primary stays selected"
+    );
+    assert_eq!(
+        l.app.sessions.len(),
+        before,
+        "the focused native draft is reused"
+    );
+    assert_eq!(
+        l.app.sessions[primary].draft,
+        "Check the tests for this change."
+    );
+    assert_eq!(l.app.sessions[secondary].draft, "Focused native draft");
+    assert_eq!(l.drafts[secondary].text, "Focused native draft");
+    assert_eq!(l.split.active, ActivePane::Secondary);
+    assert_eq!(
+        l.split.visible_secondary(),
+        Some(&SecondaryPane::Session(secondary))
+    );
+}
+
+#[test]
 fn runner_new_thread_from_secondary_does_not_select_the_hidden_primary() {
     let mut rt = design_runtime("", (1280.0, 1000.0));
     rt.update(|s, _| crate::remote::scene(s, "remote-runner"));
