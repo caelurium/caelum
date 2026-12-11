@@ -174,15 +174,26 @@ impl Services {
             }
             (
                 Task::RestoreCheckpoint {
-                    project, tree_oid, ..
+                    project,
+                    tree_oid,
+                    paths: selected,
+                    ..
                 },
                 TaskReply::CheckpointRestored(paths),
             ) => {
                 checkout.checkpoint_restored = Some((tree_oid.clone(), paths));
-                checkout.checkpoint_diff = Some((
-                    tree_oid.clone(),
-                    crate::checkpoints::CheckpointDiff::default(),
-                ));
+                if selected.is_some() {
+                    checkout.checkpoint_diff = None;
+                    next.push(Task::CheckpointDiff {
+                        project: project.clone(),
+                        tree_oid: tree_oid.clone(),
+                    });
+                } else {
+                    checkout.checkpoint_diff = Some((
+                        tree_oid.clone(),
+                        crate::checkpoints::CheckpointDiff::default(),
+                    ));
+                }
                 next.push(Task::Git {
                     project: project.clone(),
                 });
