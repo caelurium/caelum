@@ -486,6 +486,10 @@ mod tests {
         let mut rt = runtime("ssh-machine-detail");
         let machine = host(&rt, "build-box");
         let root = "/srv/caelum".to_owned();
+        let other = crate::live::live_mut(&mut rt.state)
+            .app
+            .register_ssh_checkout(&machine, "/srv/other", Provider::OpenCode)
+            .unwrap();
         let id = crate::live::live_mut(&mut rt.state)
             .app
             .register_ssh_checkout(&machine, &root, Provider::OpenCode)
@@ -509,6 +513,17 @@ mod tests {
                 .scope
                 .provider,
             Provider::Codex
+        );
+
+        // Returning to Settings does not apply that choice to another folder.
+        rt.update(|s, _| crate::panels::show(s, Screen::Settings));
+        advance(&mut rt, 0.2);
+        fill(&mut rt, "ssh-checkout-path", "/srv/other");
+        assert!(element(&rt, "ssh-harness-opencode").item_selected);
+        click(&mut rt, "ssh-open-checkout");
+        assert_eq!(
+            crate::live::live(&rt.state).app.personal_provider(&other),
+            Some(caelum_core::remote::VmProvider::OpenCode)
         );
     }
 

@@ -629,6 +629,8 @@ fn activate_checkout_live(
 
     let p = active_mut(l);
     p.error = None;
+    // The choice now belongs to this checkout, not the next folder opened in Settings.
+    p.provider = None;
     p.path.replace_text(root);
     if in_picker(l) && l.panels.screen == Screen::Home {
         let lane = super::native::personal_lane(&l.app, &checkout_id, Some(provider));
