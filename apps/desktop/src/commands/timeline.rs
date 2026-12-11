@@ -203,16 +203,23 @@ fn excerpt_around(text: &str, pattern: &regex::Regex, limit: usize) -> String {
     let Some(hit) = pattern.find(text) else {
         return truncate_chars(&presentation::excerpt(text), limit);
     };
+    // A result is one truncated line, even in the narrow drawer. Keep the
+    // match near its leading edge and leave earlier lines out of the excerpt.
     let from = text[..hit.start()]
         .char_indices()
         .rev()
-        .nth(limit / 3)
-        .map_or(0, |(offset, _)| offset);
+        .take(12)
+        .take_while(|&(_, ch)| ch != '\n')
+        .last()
+        .map_or(hit.start(), |(offset, _)| offset);
     let to = text[from..]
         .char_indices()
         .nth(limit)
         .map_or(text.len(), |(offset, _)| from + offset)
         .max(hit.end());
+    let to = text[hit.end()..to]
+        .find('\n')
+        .map_or(to, |offset| hit.end() + offset);
     let mut shown = collapsed(&text[from..to]);
     if from > 0 {
         shown.insert_str(0, "… ");

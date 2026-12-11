@@ -324,16 +324,30 @@ fn timeline_short_prompts_show_the_reply_excerpt() {
 fn timeline_centers_a_unicode_match_past_the_start_of_a_reply() {
     let mut rt = live_runtime_size((800., 620.));
     let answer = format!("{}Οδός στην Αθήνα", "日本語 ".repeat(150));
-    seed_exchanges(&mut rt, &[("continue", &answer)]);
+    seed_exchanges(
+        &mut rt,
+        &[
+            ("continue", &answer),
+            (
+                "more",
+                "A previous paragraph.\nΟδός στην Αθήνα\nNext paragraph.",
+            ),
+        ],
+    );
     rt.update(|s, _| crate::commands::open_timeline(s));
     advance(&mut rt, 0.3);
     fill(&mut rt, "timeline-search", "ΟΔΌΣ");
     let result = element(&rt, "choose-timeline-reply-0");
+    let label = result.label.as_deref().unwrap();
+    let (prefix, _) = label.split_once("Οδός στην Αθήνα").unwrap();
+    assert!(prefix.starts_with('…') && prefix.chars().count() <= 14);
+    let result = element(&rt, "choose-timeline-reply-1");
     assert!(
         result
             .label
             .as_deref()
-            .is_some_and(|label| label.starts_with('…') && label.contains("Οδός στην Αθήνα"))
+            .unwrap()
+            .starts_with("… Οδός στην Αθήνα…")
     );
 }
 
