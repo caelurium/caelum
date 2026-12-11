@@ -365,7 +365,11 @@ mod tests {
             ),
         )
         .unwrap();
+        let xdg = home.path().join("config");
+        std::fs::create_dir_all(xdg.join("git")).unwrap();
+        std::fs::write(xdg.join("git/attributes"), "* eol=crlf\n").unwrap();
         let environment = [
+            ("XDG_CONFIG_HOME", xdg.to_string_lossy().into_owned()),
             ("GIT_DIR", decoy_git.to_string_lossy().into_owned()),
             ("GIT_WORK_TREE", decoy.to_string_lossy().into_owned()),
             (
@@ -404,6 +408,7 @@ mod tests {
             .join(".caelum/checkouts/workspace");
         assert_eq!(git(&root, &["rev-parse", "HEAD"]), tip);
         assert_eq!(git(&root, &["branch", "--show-current"]), "main");
+        assert_eq!(std::fs::read(root.join("note.txt")).unwrap(), b"hello\n");
         assert_eq!(
             std::fs::read_to_string(decoy.join("tracked")).unwrap(),
             "keep\n"
@@ -463,6 +468,50 @@ mod tests {
         assert!(
             lock.join("keep").exists(),
             "unrelated lock must be preserved"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_competing_build_must_match_the_seed_but_later_reuse_keeps_remote_work() {
+        let home = tempfile::tempdir().unwrap();
+        let base = tempfile::tempdir().unwrap();
+        let (parent, older) = source_bundle(base.path());
+        let linked = base.path().join("linked");
+        let path = linked.to_str().unwrap();
+        git(
+            &base.path().join("source"),
+            &["worktree", "add", "-q", "-b", "topic", path],
+        );
+        git(&linked, &["commit", "--allow-empty", "-qm", "topic"]);
+        let seed = seed::from_project(path).await.unwrap();
+        let tip = seed.tip.unwrap();
+        let mut bundle = tempfile::NamedTempFile::new().unwrap();
+        std::io::copy(&mut seed.bundle.unwrap(), &mut bundle).unwrap();
+        let build = |branch: &str, tip: &str, bundle: &Path| {
+            run_local(home.path(), "project", branch, tip, "build", Some(bundle))
+        };
+        let first = build(&seed.branch.unwrap(), &tip, bundle.path());
+        assert!(first.status.success(), "{first:?}");
+        let root = home.path().join(".caelum/checkouts/project");
+        assert_eq!(git(&root, &["rev-parse", "HEAD^"]), parent);
+        assert_eq!(git(&root, &["branch", "--show-current"]), "topic");
+        std::fs::write(root.join("note.txt"), "remote edit\n").unwrap();
+
+        // These callers already received a create plan before the first publish.
+        for output in [
+            build("topic", &parent, &older),
+            build("other", &tip, bundle.path()),
+            build("", &tip, bundle.path()),
+        ] {
+            assert!(!output.status.success(), "{output:?}");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("different"));
+        }
+        let check = run_local(home.path(), "project", "", "", "check", None);
+        assert!(check.status.success() && check.stdout.starts_with(b"reuse\n"));
+        assert_eq!(git(&root, &["rev-parse", "HEAD"]), tip);
+        assert_eq!(
+            std::fs::read(root.join("note.txt")).unwrap(),
+            b"remote edit\n"
         );
     }
 }

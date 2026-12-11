@@ -275,6 +275,12 @@ mod tests {
         init(&repo);
         fs::write(repo.join("tracked.txt"), "base\n").unwrap();
         let base = commit(&repo, "base");
+        git(&repo, &["switch", "--quiet", "-c", "included"]);
+        fs::write(repo.join("included.txt"), "included\n").unwrap();
+        let included = commit(&repo, "included");
+        git(&repo, &["switch", "--quiet", "main"]);
+        git(&repo, &["merge", "--no-ff", "-qm", "merge", "included"]);
+        let tip = git(&repo, &["rev-parse", "HEAD"]);
         // A tag with the branch's name makes `symbolic-ref --short` return
         // `heads/main`; the seed must still report the actual branch.
         git(&repo, &["tag", "-m", "collision tag", "main"]);
@@ -291,13 +297,13 @@ mod tests {
 
         let mut seed = from_project(repo.to_str().unwrap()).await.unwrap();
         assert_eq!(seed.branch.as_deref(), Some("main"));
-        assert_eq!(seed.tip.as_deref(), Some(base.as_str()));
+        assert_eq!(seed.tip.as_deref(), Some(tip.as_str()));
         assert_eq!(seed.bundle.as_mut().unwrap().stream_position().unwrap(), 0);
 
         let bundle = copy_bundle(&mut seed);
         let heads = list_heads(bundle.path());
         assert_eq!(heads.lines().count(), 1, "{heads:?}");
-        assert!(heads.contains(base.as_str()));
+        assert!(heads.contains(tip.as_str()));
         assert!(heads.contains(" HEAD"));
 
         let clone = temp.path().join("clone");
@@ -308,7 +314,10 @@ mod tests {
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
-        assert_eq!(git(&clone, &["rev-parse", "HEAD"]), base);
+        assert_eq!(git(&clone, &["rev-parse", "HEAD"]), tip);
+        assert_eq!(git(&clone, &["rev-parse", "HEAD^1"]), base);
+        assert_eq!(git(&clone, &["rev-parse", "HEAD^2"]), included);
+        assert_eq!(git(&clone, &["show", "HEAD^2:included.txt"]), "included");
         assert_eq!(
             fs::read_to_string(clone.join("tracked.txt")).unwrap(),
             "base\n"
@@ -388,6 +397,37 @@ mod tests {
         .unwrap();
         let error = from_project(broken.to_str().unwrap()).await.unwrap_err();
         assert!(error.contains("HEAD"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn missing_partial_clone_objects_are_not_downloaded_to_seed_a_checkout() {
+        let temp = tempfile::tempdir().unwrap();
+        let origin = temp.path().join("origin");
+        init(&origin);
+        fs::write(origin.join("missing"), "committed\n").unwrap();
+        commit(&origin, "base");
+        git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+        let partial = temp.path().join("partial");
+        git(
+            temp.path(),
+            &[
+                "clone",
+                "--no-checkout",
+                "--filter=blob:none",
+                &format!("file://{}", origin.display()),
+                "partial",
+            ],
+        );
+        let objects = || {
+            git(
+                &partial,
+                &["rev-list", "--objects", "--missing=print", "HEAD"],
+            )
+        };
+        let before = objects();
+        assert!(before.lines().any(|line| line.starts_with('?')));
+        assert!(from_project(partial.to_str().unwrap()).await.is_err());
+        assert_eq!(objects(), before);
     }
 
     #[tokio::test]

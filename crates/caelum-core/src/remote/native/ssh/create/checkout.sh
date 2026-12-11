@@ -29,6 +29,9 @@ fail() {
 cd -P -- "$HOME" || fail "The SSH account home directory is not reachable."
 home=$(pwd -P)
 [ "$home" != / ] || fail "The SSH account home directory is not a user directory."
+# Global attributes are read independently of GIT_CONFIG_GLOBAL. Keep the
+# repository's own .gitattributes, without applying account-wide conversions.
+unset HOME XDG_CONFIG_HOME
 command -v git >/dev/null 2>&1 || fail "Git is unavailable on the SSH host. Install Git for this account or add it to the non-interactive PATH."
 
 verify_root() {
@@ -57,6 +60,17 @@ check_existing() {
         fail "The checkout path is occupied by a folder Caelum does not own: $final."
     fi
     verify_root "$leaf" "$final"
+    # A build has already been given a create plan. A competing publisher
+    # must match that seed; ordinary reopen accepts the user's newer work.
+    if [ "$mode" = build ]; then
+        published_ref=$(git -C "$leaf" symbolic-ref --quiet HEAD) ||
+            [ "$?" = 1 ] || fail "Could not verify the branch at $final."
+        published_tip=$(git -C "$leaf" rev-parse --verify --quiet HEAD) ||
+            [ "$?" = 1 ] || fail "Could not verify the commit at $final."
+        if [ "$published_ref" != "${branch:+refs/heads/$branch}" ] || [ "$published_tip" != "$tip" ]; then
+            fail "A different branch or commit was published at $final. Reopen the checkout to use the existing work."
+        fi
+    fi
 }
 
 # Enter one component from the already verified physical cwd. A symlink or
@@ -117,7 +131,8 @@ verify_root "$checkout" "$parent/$checkout"
 
 if [ -n "$tip" ]; then
     cat > "$stage/seed.bundle" || fail "Could not read the prepared Git history."
-    if [ "$(git -C "$checkout" rev-parse --show-object-format)" != "$object_format" ]; then
+    # SHA-1-only versions of Git may not understand --show-object-format.
+    if [ "$object_format" = sha256 ] && [ "$(git -C "$checkout" rev-parse --show-object-format)" != sha256 ]; then
         fail "The SSH host's Git cannot create a $object_format checkout."
     fi
     GIT_ALLOW_PROTOCOL=file git -C "$checkout" fetch --quiet --no-tags -- ../seed.bundle HEAD || {
@@ -157,7 +172,9 @@ if [ "$physical" != "$parent" ]; then
 fi
 # Move to the already verified parent, never inside an existing leaf. Some
 # versions of mv return an error when a competing creator wins this race.
-mv -n -- "$checkout" . || true
+if ! mv -n -- "$checkout" . && [ ! -e "$leaf" ] && [ ! -L "$leaf" ]; then
+    fail "Could not publish the staged checkout at $final."
+fi
 
 # The move may have been skipped because another creator won, or may have won.
 # Only the exact Caelum-owned root at the fixed leaf is accepted; a foreign path
