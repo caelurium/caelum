@@ -172,8 +172,7 @@ pub(super) fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let open = live(s)
         .panels
         .palette()
-        .and_then(|state| state.picker.as_ref())
-        .is_some_and(|picker| picker.menu);
+        .is_some_and(|state| matches!(&state.mode, super::Mode::Projects(picker) if picker.menu));
     if !open {
         return false;
     }
@@ -249,11 +248,7 @@ fn menu_row(title: &str, key: &str, enabled: bool, k: &Kit) -> El {
 }
 
 fn close_menu(s: &mut Workspace) {
-    if let Some(picker) = live_mut(s)
-        .panels
-        .palette_mut()
-        .and_then(|state| state.picker.as_mut())
-    {
+    if let Some(picker) = super::picker_mut(s) {
         picker.menu = false;
     }
 }

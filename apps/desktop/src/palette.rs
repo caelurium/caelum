@@ -22,20 +22,28 @@ use rune_kit::{Kit, ScrollBar};
 pub struct State {
     pub query: TextEdit,
     pub active: usize,
-    pub(crate) destinations: bool,
-    pub(crate) picker: Option<destinations::picker::Picker>,
+    mode: Mode,
+}
+
+enum Mode {
+    Commands,
+    NewSession,
+    Projects(destinations::picker::Picker),
 }
 
 impl State {
-    pub fn new() -> Self {
+    fn new(mode: Mode) -> Self {
         let mut query = TextEdit::new("");
         query.focused = true;
         Self {
             query,
             active: 0,
-            destinations: false,
-            picker: None,
+            mode,
         }
+    }
+
+    pub(crate) fn shows_destinations(&self) -> bool {
+        !matches!(self.mode, Mode::Commands)
     }
 }
 
@@ -142,7 +150,7 @@ impl Entry {
 pub fn open(s: &mut Workspace) {
     crate::context::close(s);
     let l = live_mut(s);
-    l.panels.open_palette(State::new());
+    l.panels.open_palette(State::new(Mode::Commands));
 }
 
 fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
@@ -546,7 +554,7 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(state) = live(s).panels.palette() else {
         return false;
     };
-    if state.destinations {
+    if state.shows_destinations() {
         return destinations::on_key(s, ev, tx);
     }
     let entries = build_entries(s, &state.query.text);
@@ -589,7 +597,7 @@ pub fn view(s: &Workspace, k: &Kit) -> El {
     let Some(state) = live(s).panels.palette() else {
         return col();
     };
-    if state.destinations {
+    if state.shows_destinations() {
         return destinations::view(s, k, state);
     }
     let entries = build_entries(s, &state.query.text);

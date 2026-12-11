@@ -13,13 +13,11 @@ use results::{Choice, Results};
 use crate::panels::Screen;
 use crate::{
     Workspace,
-    context::EditMenu,
     live::{Live, live, live_mut},
     quiet_button, ui,
 };
 
-use super::super::State;
-use super::switch;
+use super::{Mode, State, switch};
 
 const PICKER_WIDTH: f32 = 360.0;
 
@@ -30,21 +28,31 @@ pub(crate) struct Picker {
     menu: bool,
 }
 
+impl Picker {
+    pub(super) fn reset_for_search(&mut self) {
+        self.menu = false;
+        self.expanded.clear();
+    }
+}
+
+fn picker_mut(s: &mut Workspace) -> Option<&mut Picker> {
+    match &mut live_mut(s).panels.palette_mut()?.mode {
+        Mode::Projects(picker) => Some(picker),
+        _ => None,
+    }
+}
+
 pub(crate) fn open_picker(l: &mut Live, anchor: Option<String>) {
-    l.panels.open_palette(State {
-        destinations: true,
-        picker: Some(Picker {
-            anchor,
-            ..Picker::default()
-        }),
-        ..State::new()
-    });
+    l.panels.open_palette(State::new(Mode::Projects(Picker {
+        anchor,
+        ..Picker::default()
+    })));
 }
 
 pub(crate) fn shown(l: &Live) -> bool {
     l.panels
         .palette()
-        .is_some_and(|p| p.destinations && p.picker.is_some())
+        .is_some_and(|state| matches!(state.mode, Mode::Projects(_)))
 }
 
 pub(crate) fn toggle_projects(s: &mut Workspace, anchor: &str) {
@@ -77,12 +85,12 @@ fn project_name(l: &Live, path: &str) -> String {
         .map_or_else(|| path.to_owned(), |project| project.name.clone())
 }
 
-pub(super) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
+pub(crate) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> bool {
     let Some(state) = live(s).panels.palette() else {
-        return;
+        return false;
     };
-    let Some(picker) = &state.picker else {
-        return;
+    let Mode::Projects(picker) = &state.mode else {
+        return false;
     };
     let title = if live(s).panels.screen == Screen::Home {
         "Choose a destination"
@@ -108,7 +116,7 @@ pub(super) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
             k,
             layers,
         );
-        return;
+        return true;
     }
     let width = shell.map_or(540.0, |rect| 540.0_f32.min((rect[2] - 24.0).max(1.0)));
     let available = shell.map_or(520.0, |rect| (rect[3] - 120.0).max(280.0));
@@ -128,6 +136,7 @@ pub(super) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         .on_close(close)
         .child(frame.shrink().max_h(available))
         .build(k, layers);
+    true
 }
 
 fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, height: f32) -> El {
@@ -177,36 +186,11 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
 
 fn view(s: &Workspace, k: &Kit, state: &State, picker: &Picker, outer: f32, height: f32) -> El {
     let width = (outer - 12.0).max(1.0);
-    let search = ui::field(
-        &state.query,
-        "Find a project, worktree or VM",
-        "Find a project, worktree or VM…",
-        k,
-    )
-    .edit_menu_changed(
-        "launch-search",
-        |s| Some(&mut live_mut(s).panels.palette_mut()?.query),
-        |s, tx| {
-            if let Some(p) = live_mut(s).panels.palette_mut() {
-                p.active = 0;
-                if let Some(picker) = &mut p.picker {
-                    picker.menu = false;
-                    picker.expanded.clear();
-                }
-            }
-            tx.scroll_to_instant("launcher-projects-scroll", 0., 0.);
-        },
-    )
-    .on_input_key(on_key)
-    .autofocus();
+    let search = super::search_field(state, "Find a project, worktree or VM", k).autofocus();
     let manage = quiet_button(&ui::MORE, "Manage projects, worktrees and VMs")
         .expanded(picker.menu)
         .on_press_tx(|s: &mut Workspace, tx| {
-            if let Some(picker) = live_mut(s)
-                .panels
-                .palette_mut()
-                .and_then(|state| state.picker.as_mut())
-            {
+            if let Some(picker) = picker_mut(s) {
                 picker.menu = !picker.menu;
                 if picker.menu {
                     tx.focus_when_shown("launch-open-folder", true);
@@ -250,7 +234,7 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(state) = l.panels.palette() else {
         return false;
     };
-    let Some(picker) = &state.picker else {
+    let Mode::Projects(picker) = &state.mode else {
         return false;
     };
     if picker.menu {

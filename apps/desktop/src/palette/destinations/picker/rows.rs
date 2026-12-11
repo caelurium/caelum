@@ -157,7 +157,7 @@ fn project(l: &Live, k: &Kit, group: &Group, focused: Option<&Choice>) -> El {
             .focus_ring(1.0, 0.0, k.c.border_focus)
             .on_press(move |s: &mut Workspace| {
                 if let Some(state) = live_mut(s).panels.palette_mut()
-                    && let Some(picker) = &mut state.picker
+                    && let super::Mode::Projects(picker) = &mut state.mode
                 {
                     if !picker.expanded.remove(&path) {
                         picker.expanded.insert(path.clone());

@@ -23,7 +23,7 @@ fn overview_creation_is_inline_and_back_restores_a_destination_search() {
     );
     click(&mut rt, "workspace-back");
     let p = crate::live::live(&rt.state).panels.palette().unwrap();
-    assert!(p.destinations);
+    assert!(p.shows_destinations());
     assert_eq!(p.query.text, "rune");
 }
 

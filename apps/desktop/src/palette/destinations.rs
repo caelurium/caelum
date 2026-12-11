@@ -6,6 +6,7 @@ use crate::live::{live, live_mut};
 use crate::ui::Button;
 use crate::{Workspace, quiet_button, ui};
 
+use super::{Mode, State};
 use crate::live::Live;
 use crate::panels::Screen;
 use caelum_protocol::{GitWorktree, ProjectInfo};
@@ -13,18 +14,10 @@ use caelum_protocol::{GitWorktree, ProjectInfo};
 pub(super) mod picker;
 mod switch;
 
-pub(crate) use picker::{shown as picker_shown, toggle_projects};
+pub(crate) use picker::{overlay as picker_overlay, shown as picker_shown, toggle_projects};
 
 pub fn open_launcher(s: &mut Workspace) {
     open(live_mut(s));
-}
-
-pub(crate) fn picker_overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> bool {
-    if !picker::shown(live(s)) {
-        return false;
-    }
-    picker::overlay(s, k, layers);
-    true
 }
 
 pub(crate) fn open(l: &mut Live) {
@@ -44,14 +37,11 @@ pub(crate) fn open(l: &mut Live) {
     } else {
         available[0]
     };
-    l.panels.open_palette(super::State {
-        destinations: true,
-        ..super::State::new()
-    });
+    l.panels.open_palette(State::new(Mode::NewSession));
 }
 
 pub(crate) fn shown(l: &Live) -> bool {
-    l.panels.palette().is_some_and(|p| p.destinations)
+    l.panels.palette().is_some_and(State::shows_destinations)
 }
 
 fn resolved_launch_provider(l: &crate::live::Live) -> caelum_core::application::Provider {
@@ -63,7 +53,25 @@ fn resolved_launch_provider(l: &crate::live::Live) -> caelum_core::application::
     }
 }
 
-pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
+fn search_field(state: &State, label: &str, k: &Kit) -> El {
+    ui::field(&state.query, label, "Find a project, worktree or VM…", k)
+        .edit_menu_changed(
+            "launch-search",
+            |s| Some(&mut live_mut(s).panels.palette_mut()?.query),
+            |s, tx| {
+                if let Some(state) = live_mut(s).panels.palette_mut() {
+                    state.active = 0;
+                    if let Mode::Projects(picker) = &mut state.mode {
+                        picker.reset_for_search();
+                    }
+                }
+                tx.scroll_to_instant("launcher-projects-scroll", 0., 0.);
+            },
+        )
+        .on_input_key(on_key)
+}
+
+pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
     let l = live(s);
     let mut body = col().w_full().min_h(0.0).gap(12.0);
     let available = l.app.available_providers(None);
@@ -86,25 +94,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
             .child(provider_tabs);
         body = body.child(providers);
     }
-    body = body.child(
-        ui::field(
-            &state.query,
-            "Find session destination",
-            "Find a project, worktree or VM…",
-            k,
-        )
-        .edit_menu_changed(
-            "launch-search",
-            |s| Some(&mut live_mut(s).panels.palette_mut()?.query),
-            |s, tx| {
-                if let Some(p) = live_mut(s).panels.palette_mut() {
-                    p.active = 0;
-                }
-                tx.scroll_to_instant("launcher-projects-scroll", 0., 0.);
-            },
-        )
-        .on_input_key(on_key),
-    );
+    body = body.child(search_field(state, "Find session destination", k));
     let results = Results::new(l, &state.query.text);
     let active = results.choices.get(state.active);
     let mut projects = col().w_full().gap(12.0);
@@ -283,11 +273,14 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &super::State) -> El {
 
 fn launch(s: &mut Workspace, path: &str) {
     let l = live_mut(s);
-    if l.panels.screen == Screen::Home {
-        crate::home::select_destination(l, Some(path));
-        return;
-    }
-    if !l.app.select_checkout(path) {
+    if !matches!(
+        l.panels.palette(),
+        Some(State {
+            mode: Mode::NewSession,
+            ..
+        })
+    ) || !l.app.select_checkout(path)
+    {
         return;
     }
     let provider = resolved_launch_provider(l);
@@ -406,7 +399,7 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(state) = l.panels.palette() else {
         return false;
     };
-    if state.picker.is_some() {
+    if matches!(state.mode, Mode::Projects(_)) {
         return picker::on_key(s, ev, tx);
     }
     if ev.key == Key::Enter && tx.focused().is_some_and(|key| key != "launch-search") {
@@ -430,11 +423,7 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
                     }
                     Choice::Vm(id) => {
                         let id = (*id).to_owned();
-                        if crate::home::is_home(s) {
-                            switch::vm(s, &id);
-                        } else {
-                            crate::remote::new_session(s, &id);
-                        }
+                        crate::remote::new_session(s, &id);
                     }
                 }
             }
