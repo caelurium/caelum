@@ -18,11 +18,12 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
     let enter_owner = owner.clone();
     let browse_owner = owner.clone();
     let create_owner = owner.clone();
-    let browsing = l.remote.personal.browse.is_open(id);
-    let pending = l.remote.personal.browse.pending(id);
-    let creating = l.remote.personal.create.pending();
-    let empty = l.remote.personal.path.text.trim().is_empty();
-    let placeholder = if super::create::active_source(l).is_some() {
+    let p = super::active(l);
+    let browsing = p.browse.is_open(id);
+    let pending = p.browse.pending(id);
+    let creating = p.create.pending();
+    let empty = p.path.text.trim().is_empty();
+    let placeholder = if p.source.is_some() {
         "~/.caelum/checkouts/…"
     } else {
         "~/.caelum/checkouts/workspace"
@@ -54,12 +55,14 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                         .gap(8.0)
                         .center_y()
                         .child(
-                            ui::field(&l.remote.personal.path, "Checkout folder", placeholder, k)
+                            ui::field(&p.path, "Checkout folder", placeholder, k)
                                 .grow(1.0)
                                 .min_w(160.0)
                                 .key("ssh-checkout-path")
-                                .help(l.remote.personal.path.text.clone())
-                                .on_edit(|s: &mut Workspace| &mut live_mut(s).remote.personal.path)
+                                .help(p.path.text.clone())
+                                .on_edit(|s: &mut Workspace| {
+                                    &mut super::active_mut(live_mut(s)).path
+                                })
                                 .on_input_change(|s: &mut Workspace, _| {
                                     super::browse::path_edited(s);
                                     super::create::cancel(s);
@@ -68,11 +71,11 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                                     if event.key != Key::Enter {
                                         return false;
                                     }
-                                    let l = live(s);
-                                    if l.remote.personal.browse.pending(&enter_owner) {
+                                    let p = super::active(live(s));
+                                    if p.browse.pending(&enter_owner) {
                                         return true;
                                     }
-                                    if l.remote.personal.path.text.trim().is_empty() {
+                                    if p.path.text.trim().is_empty() {
                                         super::create::start(s, &enter_owner);
                                     } else {
                                         super::open_current(s, &enter_owner);
@@ -118,15 +121,13 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
         )
         .children(super::browse::view(s, k, id));
     view = view
-        .children(l.remote.personal.create.error.as_ref().map(|error| {
+        .children(p.create.error.as_ref().map(|error| {
             ui::notice("Couldn’t create the SSH checkout", error, k)
                 .role("alert")
                 .key("ssh-create-error")
         }))
         .children(
-            l.remote
-                .personal
-                .error
+            p.error
                 .as_ref()
                 .map(|error| ui::notice("Couldn’t open the SSH checkout", error, k).role("alert")),
         );
@@ -148,8 +149,7 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                 .root
                 .as_deref()
                 .unwrap_or(&checkout.source.repository);
-            let provider =
-                super::checkout_provider(&l.app, Some(checkout_id), l.remote.personal.provider);
+            let provider = super::checkout_provider(&l.app, Some(checkout_id), p.provider);
             let owner = checkout_id.clone();
             rows = rows.child(
                 k.interactive(
@@ -198,8 +198,7 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
 }
 
 fn create_hint(s: &Workspace, k: &Kit) -> Option<El> {
-    let l = live(s);
-    let p = &l.remote.personal;
+    let p = super::active(live(s));
     if !p.path.text.trim().is_empty() {
         return None;
     }
@@ -210,7 +209,7 @@ fn create_hint(s: &Workspace, k: &Kit) -> Option<El> {
                 .key("ssh-create-hint"),
         );
     }
-    let (hint, help) = match super::create::active_source(l) {
+    let (hint, help) = match &p.source {
         Some(source) => (
             format!("Checkout for {}", source.label),
             format!("{} · ~/.caelum/checkouts", source.path),

@@ -2,7 +2,7 @@
 //! and the local session links; authentication stays with OpenSSH.
 use crate::{
     Workspace,
-    live::{live, live_mut},
+    live::{Live, live, live_mut},
     panels::Screen,
     settings::Page,
     ui,
@@ -34,6 +34,28 @@ pub(crate) struct State {
     /// captured when the host is opened and never re-derived later.
     source: Option<create::Source>,
     create: create::State,
+}
+
+// Settings can be pushed above a project-bound picker. Its host, path and
+// harness must never become the target of the picker revealed by Back.
+fn in_picker(l: &Live) -> bool {
+    l.panels.overlay() == Some(Screen::VmSetup) && l.remote.setup == super::Setup::Ssh
+}
+
+fn active(l: &Live) -> &State {
+    if in_picker(l) {
+        &l.remote.ssh_picker
+    } else {
+        &l.remote.personal
+    }
+}
+
+fn active_mut(l: &mut Live) -> &mut State {
+    if in_picker(l) {
+        &mut l.remote.ssh_picker
+    } else {
+        &mut l.remote.personal
+    }
 }
 
 #[derive(Default)]
@@ -98,30 +120,26 @@ pub(crate) fn open_machine_for(s: &mut Workspace, id: &str, project: Option<&str
     if !live(s).app.remote.saved.ssh_machines.contains_key(id) {
         return;
     }
-    select(s, id);
     let l = live_mut(s);
     if l.panels.overlay() == Some(Screen::Settings) {
         l.panels.settings_page = Page::Remote;
         l.panels.settings_menu = None;
+        l.remote.personal.select(id);
     } else {
         super::Setup::Ssh.open(l);
+        l.remote.ssh_picker.select(id);
+        l.remote.ssh_picker.source = project
+            .filter(|path| caelum_core::remote::native::checkout_id(path).is_none())
+            .map(|path| create::Source {
+                path: path.to_owned(),
+                label: crate::checkouts::checkout_label(&l.app, path),
+            });
     }
     l.panels.focus_route("ssh-checkout-path");
-    if let Some(path) =
-        project.filter(|path| caelum_core::remote::native::checkout_id(path).is_none())
-        && let Some(surface) = browse::Surface::current(l)
-    {
-        let label = crate::checkouts::checkout_label(&l.app, path);
-        l.remote.personal.source = Some(create::Source {
-            path: path.to_owned(),
-            label,
-            surface,
-        });
-    }
 }
 
 pub(super) fn folder_picker(s: &Workspace, k: &Kit) -> El {
-    let Some(id) = live(s).remote.personal.view.machine_id() else {
+    let Some(id) = live(s).remote.ssh_picker.view.machine_id() else {
         return col();
     };
     col()
@@ -422,7 +440,7 @@ fn checkout_provider(
 
 fn harness(s: &Workspace, k: &Kit, machine_id: &str) -> El {
     let l = live(s);
-    let p = &l.remote.personal;
+    let p = active(l);
     let checkout = l.app.ssh_checkout_at(machine_id, p.path.text.trim_start());
     let selected = checkout_provider(&l.app, checkout, p.provider);
     let creating = p.create.pending();
@@ -436,7 +454,7 @@ fn harness(s: &Workspace, k: &Kit, machine_id: &str) -> El {
                 .opacity(if creating { 0.5 } else { 1.0 })
                 .key(format!("ssh-harness-{}", provider.as_str()))
                 .on_press(move |s: &mut Workspace| {
-                    let p = &mut live_mut(s).remote.personal;
+                    let p = active_mut(live_mut(s));
                     if !p.create.pending() {
                         p.provider = Some(provider);
                     }
@@ -460,11 +478,7 @@ fn endpoint(machine: &SshMachine) -> String {
 }
 
 fn select(s: &mut Workspace, id: &str) {
-    let l = live_mut(s);
-    let p = &mut l.remote.personal;
-    p.provider = None;
-    p.path.clear();
-    p.show(View::Detail(id.to_owned()));
+    live_mut(s).remote.personal.select(id);
 }
 
 fn start_add(s: &mut Workspace) {
@@ -556,19 +570,20 @@ fn forget_machine(s: &mut Workspace, id: &str) {
 }
 
 fn open_current(s: &mut Workspace, machine_id: &str) {
-    let l = live(s);
-    if l.remote.personal.browse.pending(machine_id) || l.remote.personal.create.pending() {
-        return;
-    }
-    let root = l.remote.personal.path.text.trim_start().to_owned();
-    let provider = l.remote.personal.provider;
-    if root.is_empty() {
-        live_mut(s).remote.personal.error =
-            Some("Enter the absolute Git checkout directory on the host.".into());
-        return;
-    }
     let l = live_mut(s);
-    l.remote.personal.error = activate_checkout_live(l, machine_id, &root, provider).err();
+    let p = active_mut(l);
+    if p.browse.pending(machine_id) || p.create.pending() {
+        return;
+    }
+    let root = p.path.text.trim_start().to_owned();
+    let provider = p.provider;
+    if root.is_empty() {
+        p.error = Some("Enter the absolute Git checkout directory on the host.".into());
+        return;
+    }
+    if let Err(error) = activate_checkout_live(l, machine_id, &root, provider) {
+        active_mut(l).error = Some(error);
+    }
 }
 
 fn open_saved(s: &mut Workspace, checkout_id: &str) {
@@ -584,10 +599,12 @@ fn open_saved(s: &mut Workspace, checkout_id: &str) {
         .as_ref()
         .unwrap_or(&checkout.source.repository)
         .clone();
-    let provider = l.remote.personal.provider;
+    let provider = active(l).provider;
     let l = live_mut(s);
-    l.remote.personal.create.cancel();
-    l.remote.personal.error = activate_checkout_live(l, &machine_id, &root, provider).err();
+    active_mut(l).create.cancel();
+    if let Err(error) = activate_checkout_live(l, &machine_id, &root, provider) {
+        active_mut(l).error = Some(error);
+    }
 }
 
 /// Resolve the saved session before registration records the provider choice.
@@ -610,11 +627,10 @@ fn activate_checkout_live(
     };
     let checkout_id = l.app.register_ssh_checkout(machine_id, root, provider)?;
 
-    l.remote.personal.path.replace_text(root);
-    if l.panels.overlay() == Some(Screen::VmSetup)
-        && l.remote.setup == super::Setup::Ssh
-        && l.panels.screen == Screen::Home
-    {
+    let p = active_mut(l);
+    p.error = None;
+    p.path.replace_text(root);
+    if in_picker(l) && l.panels.screen == Screen::Home {
         let lane = super::native::personal_lane(&l.app, &checkout_id, Some(provider));
         let project = caelum_core::remote::native::project_key(&lane);
         crate::home::select_destination(l, Some(&project));
@@ -628,6 +644,12 @@ fn activate_checkout_live(
 }
 
 impl State {
+    fn select(&mut self, id: &str) {
+        self.provider = None;
+        self.path.clear();
+        self.show(View::Detail(id.to_owned()));
+    }
+
     fn show(&mut self, view: View) {
         self.browse.close();
         self.create.cancel();
@@ -647,8 +669,18 @@ impl State {
     }
 }
 
-pub(super) fn poll(l: &mut crate::live::Live) -> bool {
-    let browse = browse::poll(l);
+pub(super) fn poll(l: &mut Live) -> bool {
+    let surface = browse::Surface::current(l);
+    let (visible, hidden) = if in_picker(l) {
+        (&mut *l.remote.ssh_picker, &mut l.remote.personal)
+    } else {
+        (&mut l.remote.personal, &mut *l.remote.ssh_picker)
+    };
+    hidden.browse.close();
+    if hidden.create.pending() {
+        hidden.create.cancel();
+    }
+    let browse = browse::poll(visible, surface, &l.app);
     let create = create::poll(l);
     browse || create
 }

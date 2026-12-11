@@ -58,6 +58,7 @@ pub(crate) struct State {
     form: picker::Form,
     pub(crate) setup: Setup,
     personal: personal::State,
+    ssh_picker: Box<personal::State>,
     folders: create::Folders,
     restored: bool,
     editors: std::collections::HashMap<String, conversation::Editors>,

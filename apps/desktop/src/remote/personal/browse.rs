@@ -4,7 +4,6 @@ use crate::{
     Workspace,
     live::{Live, live, live_mut},
     panels::Screen,
-    remote::Setup,
     settings::Page,
     ui,
 };
@@ -23,9 +22,7 @@ pub(super) enum Surface {
 impl Surface {
     pub(super) fn current(l: &Live) -> Option<Self> {
         match l.panels.overlay() {
-            Some(Screen::VmSetup) if l.remote.setup == Setup::Ssh => {
-                Some(Self::Setup(l.panels.route_id()))
-            }
+            Some(Screen::VmSetup) if super::in_picker(l) => Some(Self::Setup(l.panels.route_id())),
             Some(Screen::Settings) if l.panels.settings_page == Page::Remote => {
                 Some(Self::Settings(l.panels.route_id()))
             }
@@ -161,8 +158,8 @@ fn request(_: SshMachine, _: Option<String>, _: Option<Waker>) -> Result<Request
 
 pub(super) fn toggle(s: &mut Workspace, machine_id: &str) {
     let l = live_mut(s);
-    if l.remote.personal.browse.is_open(machine_id) {
-        l.remote.personal.browse.close();
+    if super::active(l).browse.is_open(machine_id) {
+        super::active_mut(l).browse.close();
         return;
     }
     let Some(machine) = l.app.remote.saved.ssh_machines.get(machine_id).cloned() else {
@@ -171,20 +168,16 @@ pub(super) fn toggle(s: &mut Workspace, machine_id: &str) {
     let Some(surface) = Surface::current(l) else {
         return;
     };
-    let field = l.remote.personal.path.text.clone();
     let wake = l.waker();
-    l.remote
-        .personal
-        .browse
-        .open(machine_id, machine, field, surface, wake);
+    let p = super::active_mut(l);
+    p.browse
+        .open(machine_id, machine, p.path.text.clone(), surface, wake);
 }
 
 fn navigate(s: &mut Workspace, machine_id: &str, directory: Option<String>) {
     let l = live_mut(s);
     let wake = l.waker();
-    if let Some(browser) = l
-        .remote
-        .personal
+    if let Some(browser) = super::active_mut(l)
         .browse
         .browser
         .as_mut()
@@ -195,18 +188,20 @@ fn navigate(s: &mut Workspace, machine_id: &str, directory: Option<String>) {
 }
 
 pub(super) fn path_edited(s: &mut Workspace) {
-    live_mut(s).remote.personal.browse.close();
+    super::active_mut(live_mut(s)).browse.close();
 }
 
-pub(super) fn poll(l: &mut Live) -> bool {
-    let surface = Surface::current(l);
-    let personal = &mut l.remote.personal;
+pub(super) fn poll(
+    personal: &mut super::State,
+    surface: Option<Surface>,
+    app: &caelum_core::application::Workspace,
+) -> bool {
     let Some(browser) = personal.browse.browser.as_mut() else {
         return false;
     };
     if surface != Some(browser.surface)
         || personal.view.machine_id() != Some(browser.machine_id.as_str())
-        || l.app.remote.saved.ssh_machines.get(&browser.machine_id) != Some(&browser.machine)
+        || app.remote.saved.ssh_machines.get(&browser.machine_id) != Some(&browser.machine)
         || personal.path.text != browser.expected
     {
         return personal.browse.close();
@@ -233,9 +228,7 @@ pub(super) fn poll(l: &mut Live) -> bool {
 }
 
 pub(super) fn view(s: &Workspace, k: &Kit, machine_id: &str) -> Option<El> {
-    let browser = live(s)
-        .remote
-        .personal
+    let browser = super::active(live(s))
         .browse
         .browser
         .as_ref()
@@ -399,6 +392,7 @@ fn parent(path: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{active, active_mut};
     use super::*;
     use crate::{
         Workspace,
@@ -457,7 +451,7 @@ mod tests {
     }
 
     fn path_text(rt: &Runtime<Workspace>) -> String {
-        live(&rt.state).remote.personal.path.text.clone()
+        active(live(&rt.state)).path.text.clone()
     }
 
     fn checkout_count(rt: &Runtime<Workspace>) -> usize {
@@ -467,7 +461,7 @@ mod tests {
     fn deliver(rt: &mut Runtime<Workspace>, result: Result<SshDirectory, String>) -> bool {
         let mut accepted = false;
         rt.update(|s, _| {
-            let Some(browser) = live_mut(s).remote.personal.browse.browser.as_mut() else {
+            let Some(browser) = active_mut(live_mut(s)).browse.browser.as_mut() else {
                 return;
             };
             let Phase::Loading { request, .. } = &mut browser.phase else {
@@ -489,7 +483,7 @@ mod tests {
     }
 
     fn requested(rt: &Runtime<Workspace>) -> Option<String> {
-        let browser = live(&rt.state).remote.personal.browse.browser.as_ref()?;
+        let browser = active(live(&rt.state)).browse.browser.as_ref()?;
         match &browser.phase {
             Phase::Loading { requested, .. } | Phase::Failed { requested, .. } => requested.clone(),
             Phase::Ready(_) => None,
@@ -501,7 +495,7 @@ mod tests {
     }
 
     fn browse_is_open(rt: &Runtime<Workspace>) -> bool {
-        live(&rt.state).remote.personal.browse.browser.is_some()
+        active(live(&rt.state)).browse.browser.is_some()
     }
 
     fn assert_visible(rt: &mut Runtime<Workspace>, key: &str) {

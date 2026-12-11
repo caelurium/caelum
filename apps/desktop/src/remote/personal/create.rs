@@ -15,7 +15,6 @@ use test_support::Request;
 pub(super) struct Source {
     pub path: String,
     pub label: String,
-    pub(super) surface: Surface,
 }
 
 #[derive(Default)]
@@ -55,85 +54,72 @@ impl State {
 
 pub(super) fn start(s: &mut Workspace, machine_id: &str) {
     let l = crate::live::live(s);
-    if l.remote.personal.create.pending()
-        || l.remote.personal.browse.pending(machine_id)
-        || !l.remote.personal.path.text.trim().is_empty()
+    let p = super::active(l);
+    if p.create.pending()
+        || p.browse.pending(machine_id)
+        || !p.path.text.trim().is_empty()
+        || p.view.machine_id() != Some(machine_id)
     {
         return;
     }
     let Some(machine) = l.app.remote.saved.ssh_machines.get(machine_id).cloned() else {
         return;
     };
-    if l.remote.personal.view.machine_id() != Some(machine_id) {
-        return;
-    }
     let Some(surface) = Surface::current(l) else {
         return;
     };
     let wake = l.waker();
-    let project = active_source(l).map(|source| source.path.clone());
+    let project = p.source.as_ref().map(|source| source.path.clone());
     let snapshot = Snapshot {
         machine_id: machine_id.to_owned(),
         machine: machine.clone(),
         project: project.clone(),
-        provider: l.remote.personal.provider,
+        provider: p.provider,
         surface,
     };
+    let create = &mut super::active_mut(live_mut(s)).create;
     match request(machine, project, move || {
         if let Some(wake) = wake {
             wake();
         }
     }) {
-        Ok(request) => live_mut(s).remote.personal.create.start(request, snapshot),
-        Err(error) => live_mut(s).remote.personal.create.error = Some(error),
+        Ok(request) => create.start(request, snapshot),
+        Err(error) => create.error = Some(error),
     }
 }
 
-pub(super) fn active_source(l: &Live) -> Option<&Source> {
-    let source = l.remote.personal.source.as_ref()?;
-    (Some(source.surface) == Surface::current(l)).then_some(source)
-}
-
 pub(super) fn cancel(s: &mut Workspace) {
-    live_mut(s).remote.personal.create.cancel();
+    super::active_mut(live_mut(s)).create.cancel();
 }
 
 pub(super) fn poll(l: &mut Live) -> bool {
-    let Some(pending) = l.remote.personal.create.pending.as_ref() else {
+    let p = super::active(l);
+    let Some(pending) = p.create.pending.as_ref() else {
         return false;
     };
     let snapshot = &pending.snapshot;
     let valid = Surface::current(l) == Some(snapshot.surface)
-        && l.remote.personal.view.machine_id() == Some(snapshot.machine_id.as_str())
+        && p.view.machine_id() == Some(snapshot.machine_id.as_str())
         && l.app.remote.saved.ssh_machines.get(&snapshot.machine_id) == Some(&snapshot.machine)
-        && active_source(l).map(|source| source.path.as_str()) == snapshot.project.as_deref()
-        && l.remote.personal.path.text.trim().is_empty();
+        && p.source.as_ref().map(|source| source.path.as_str()) == snapshot.project.as_deref()
+        && p.path.text.trim().is_empty();
     if !valid {
-        l.remote.personal.create.cancel();
+        super::active_mut(l).create.cancel();
         return true;
     }
     let Some(result) = pending.request.try_recv() else {
         return false;
     };
-    let snapshot = l
-        .remote
-        .personal
+    let snapshot = super::active_mut(l)
         .create
         .pending
         .take()
         .expect("completed request")
         .snapshot;
-    match result {
-        Ok(root) => {
-            match super::activate_checkout_live(l, &snapshot.machine_id, &root, snapshot.provider) {
-                Ok(()) => {
-                    l.remote.personal.create.error = None;
-                    l.remote.personal.source = None;
-                }
-                Err(error) => l.remote.personal.create.error = Some(error),
-            }
-        }
-        Err(error) => l.remote.personal.create.error = Some(error),
+    if let Err(error) = result.and_then(|root| {
+        super::activate_checkout_live(l, &snapshot.machine_id, &root, snapshot.provider)
+    }) {
+        super::active_mut(l).create.error = Some(error);
     }
     true
 }
@@ -161,6 +147,7 @@ mod test_support {
 
 #[cfg(test)]
 mod tests {
+    use super::super::active_mut;
     use super::*;
     use crate::{
         panels::Screen,
@@ -201,13 +188,7 @@ mod tests {
     fn deliver(rt: &mut Runtime<Workspace>, result: Result<String, String>) -> bool {
         let mut accepted = false;
         rt.update(|s, _| {
-            let Some(pending) = crate::live::live_mut(s)
-                .remote
-                .personal
-                .create
-                .pending
-                .as_mut()
-            else {
+            let Some(pending) = active_mut(live_mut(s)).create.pending.as_mut() else {
                 return;
             };
             let request = &mut pending.request;
@@ -275,7 +256,8 @@ mod tests {
         rt.update(|s, _| crate::panels::open_launcher(s));
         advance(&mut rt, 0.2);
         click(&mut rt, &format!("launch-ssh-{machine}"));
-        assert!(active_source(crate::live::live(&rt.state)).is_none());
+        let picker = &crate::live::live(&rt.state).remote.ssh_picker;
+        assert!(picker.source.is_none());
 
         rt.update(|s, _| {
             crate::live::live_mut(s).panels.clear_routes();
@@ -287,7 +269,7 @@ mod tests {
         rt.update(|s, _| crate::live::live_mut(s).app.projects.clear());
         assert!(!crate::live::live(&rt.state).app.home_project_available());
         click(&mut rt, "ssh-create-checkout");
-        let state = &crate::live::live(&rt.state).remote.personal.create;
+        let state = &crate::live::live(&rt.state).remote.ssh_picker.create;
         assert_eq!(
             state.pending.as_ref().unwrap().snapshot.project.as_deref(),
             Some(path.as_str())
@@ -375,7 +357,7 @@ mod tests {
         assert_eq!(
             crate::live::live(&rt.state)
                 .remote
-                .personal
+                .ssh_picker
                 .source
                 .as_ref()
                 .map(|source| source.path.as_str()),
@@ -426,6 +408,38 @@ mod tests {
     }
 
     #[test]
+    fn visiting_another_host_in_settings_keeps_the_project_picker_target() {
+        let mut rt = design_runtime("sidebar-projects", (800., 620.));
+        let app = &mut crate::live::live_mut(&mut rt.state).app;
+        let first = app.save_ssh_machine(None, "One", "first", None).unwrap();
+        let second = app.save_ssh_machine(None, "Two", "second", None).unwrap();
+        rt.update(|s, _| crate::remote::open(s, Some("/projects/caelum".into())));
+        advance(&mut rt, 0.2);
+        click(&mut rt, &format!("launch-ssh-{first}"));
+        click(&mut rt, "ssh-harness-opencode");
+
+        rt.update(|s, _| crate::panels::show(s, Screen::Settings));
+        advance(&mut rt, 0.2);
+        click(&mut rt, "settings-remote machines");
+        click(&mut rt, &format!("ssh-machine-{second}"));
+        assert_eq!(
+            element(&rt, "ssh-create-hint").text.as_deref(),
+            Some("Default workspace")
+        );
+        click(&mut rt, "workspace-back");
+        assert_eq!(
+            element(&rt, "ssh-create-hint").text.as_deref(),
+            Some("Checkout for caelum")
+        );
+        click(&mut rt, "ssh-create-checkout");
+        let state = &crate::live::live(&rt.state).remote.ssh_picker.create;
+        let snapshot = &state.pending.as_ref().unwrap().snapshot;
+        assert_eq!(snapshot.project.as_deref(), Some("/projects/caelum"));
+        assert_eq!(snapshot.machine_id, first);
+        assert_eq!(snapshot.provider, Some(Provider::OpenCode));
+    }
+
+    #[test]
     fn a_stale_project_source_does_not_cancel_settings_default_completion() {
         let mut rt = design_runtime("sidebar-projects", (800., 620.));
         let machine = crate::live::live_mut(&mut rt.state)
@@ -435,24 +449,17 @@ mod tests {
         rt.update(|s, _| crate::remote::open(s, Some("/projects/caelum".into())));
         advance(&mut rt, 0.2);
         click(&mut rt, &format!("launch-ssh-{machine}"));
-        assert!(
-            crate::live::live(&rt.state)
-                .remote
-                .personal
-                .source
-                .is_some()
-        );
-        rt.update(|s, _| {
-            let l = crate::live::live_mut(s);
-            l.panels.screen = Screen::Settings;
-            l.panels.settings_page = Page::Remote;
-            l.panels.set_overlay(Some(Screen::Settings));
-        });
+        click(&mut rt, "ssh-create-checkout");
+        let picker = &crate::live::live(&rt.state).remote.ssh_picker;
+        assert!(picker.create.pending());
+        rt.update(|s, _| crate::panels::show(s, Screen::Settings));
         advance(&mut rt, 0.2);
+        click(&mut rt, "settings-remote machines");
+        click(&mut rt, &format!("ssh-machine-{machine}"));
         assert!(
             !crate::live::live(&rt.state)
                 .remote
-                .personal
+                .ssh_picker
                 .create
                 .pending()
         );
@@ -607,7 +614,7 @@ mod tests {
         });
         advance(&mut rt, 0.2);
         let l = crate::live::live(&rt.state);
-        assert!(l.remote.personal.source.is_none());
+        assert!(l.remote.ssh_picker.source.is_none());
         let hint = element(&rt, "ssh-create-hint");
         assert!(
             hint.text
@@ -629,7 +636,7 @@ mod tests {
         click(&mut rt, &format!("launch-ssh-{machine}"));
         click(&mut rt, "ssh-harness-opencode");
         assert_eq!(
-            crate::live::live(&rt.state).remote.personal.provider,
+            crate::live::live(&rt.state).remote.ssh_picker.provider,
             Some(Provider::OpenCode)
         );
         click(&mut rt, "ssh-create-checkout");
@@ -642,11 +649,11 @@ mod tests {
         advance(&mut rt, 0.2);
         click(&mut rt, &format!("launch-ssh-{machine}"));
         let l = crate::live::live(&rt.state);
-        assert!(l.remote.personal.path.text.is_empty());
-        assert_eq!(l.remote.personal.provider, None);
+        assert!(l.remote.ssh_picker.path.text.is_empty());
+        assert_eq!(l.remote.ssh_picker.provider, None);
         assert!(
             l.remote
-                .personal
+                .ssh_picker
                 .source
                 .as_ref()
                 .is_some_and(|source| source.path == "/projects/rune")
