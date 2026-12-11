@@ -27,6 +27,10 @@ fn sessions_sidebar_shows_and_selects_a_new_vm_draft_before_send() {
     });
     let before = count(&rt);
     assert!(element(&rt, &original).item_selected);
+    assert_eq!(
+        element(&rt, "sidebar-project-name").text.as_deref(),
+        Some("caelum")
+    );
     fill(
         &mut rt,
         &format!("remote-draft-{id}"),
@@ -45,6 +49,10 @@ fn sessions_sidebar_shows_and_selects_a_new_vm_draft_before_send() {
     let new_row = element(&rt, &fresh);
     assert_eq!(new_row.label.as_deref(), Some("New session"));
     assert!(new_row.item_selected && new_row.visible[3] > 0.);
+    assert_eq!(
+        element(&rt, "sidebar-project-name").text.as_deref(),
+        Some("caelum")
+    );
     assert!(!element(&rt, &original).item_selected);
 
     click(&mut rt, "new-session");

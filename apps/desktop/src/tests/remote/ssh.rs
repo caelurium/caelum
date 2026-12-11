@@ -174,6 +174,10 @@ fn new_session_lists_a_saved_host_without_a_checkout_and_opens_its_folder_picker
             .starts_with("ssh://checkout/")
     );
     assert!(rt.find(&format!("live-session-{index}")).is_some());
+    assert_eq!(
+        element(&rt, "sidebar-project-name").text.as_deref(),
+        Some("Devbox")
+    );
     assert_no_boat_work(&mut rt);
 }
 

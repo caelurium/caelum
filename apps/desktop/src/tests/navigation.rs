@@ -438,6 +438,16 @@ fn project_picker_resumes_the_exact_worktree_or_main_checkout() {
     assert_eq!(app.active_project.as_deref(), Some(path));
     assert_eq!(app.selected, Some(owner));
     assert_eq!(app.sessions.len(), count);
+    assert_eq!(
+        element(&rt, "sidebar-project-name").text.as_deref(),
+        Some("rune")
+    );
+    let heading = element(&rt, "thread-group-project-/projects/rune");
+    assert!(
+        element(&rt, "current-project-check")
+            .path
+            .starts_with(&heading.path)
+    );
     click(&mut rt, "open-launcher");
     assert!(
         rt.find(&target).is_none(),

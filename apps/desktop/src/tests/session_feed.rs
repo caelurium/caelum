@@ -10,6 +10,112 @@ fn click_row(rt: &mut Runtime<Workspace>, key: &str) {
     advance(rt, 0.1);
 }
 
+fn assert_current_project(rt: &Runtime<Workspace>, name: &str, path: &str) {
+    assert_eq!(
+        element(rt, "sidebar-project-name").text.as_deref(),
+        Some(name)
+    );
+    let heading = element(rt, &format!("thread-group-project-{path}"));
+    let check = element(rt, "current-project-check");
+    assert!(check.path.starts_with(&heading.path) && check.visible[2] > 0.);
+    let badge = |parent: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| {
+                !e.exiting
+                    && e.key.as_deref() == Some("project-badge")
+                    && e.path.starts_with(parent)
+            })
+            .unwrap()
+            .fill
+    };
+    assert_eq!(
+        badge(&element(rt, "open-launcher").path),
+        badge(&heading.path)
+    );
+}
+
+#[test]
+fn project_identity_follows_the_session_even_when_its_group_is_folded_or_searched() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    assert_current_project(&rt, "caelum", "/projects/caelum");
+    let rune = "thread-group-project-/projects/rune";
+    let heading = element(&rt, rune);
+    let session = element(&rt, "live-session-3");
+    assert!(session.rect[0] >= heading.rect[0] + 16.);
+    click_row(&mut rt, "live-session-3");
+    advance(&mut rt, 0.4);
+    assert_current_project(&rt, "rune", "/projects/rune");
+    click(&mut rt, rune);
+    assert!(rt.find("live-session-3").is_none());
+    assert_current_project(&rt, "rune", "/projects/rune");
+
+    click(&mut rt, "search-sessions");
+    fill(&mut rt, "session-search", "focus");
+    assert!(rt.find(rune).is_none());
+    let result = element(&rt, "live-session-3");
+    assert!(rt.elements().iter().any(|e| {
+        e.path.starts_with(&result.path) && e.text.as_deref() == Some("rune") && e.visible[2] > 0.
+    }));
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    assert_current_project(&rt, "rune", "/projects/rune");
+    assert!(element(&rt, "live-session-3").item_selected);
+
+    rt.update(|s, _| {
+        crate::live::live_mut(s).app.toggle_pin(3);
+    });
+    advance(&mut rt, 0.3);
+    let pinned = element(&rt, "live-session-3");
+    assert!(pinned.item_selected);
+    assert!(rt.elements().iter().any(|e| {
+        e.path.starts_with(&pinned.path) && e.text.as_deref() == Some("rune") && e.visible[2] > 0.
+    }));
+}
+
+#[test]
+fn long_project_names_leave_room_for_the_sidebar_actions_at_minimum_width() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    let name = "caelum-integration-tools-for-desktop";
+    rt.update(|s, _| {
+        s.sidebar.set_width(200.);
+        let app = &mut crate::live::live_mut(s).app;
+        app.projects
+            .iter_mut()
+            .find(|p| p.path == "/projects/caelum")
+            .unwrap()
+            .name = name.into();
+    });
+    advance(&mut rt, 0.4);
+    let bar = element(&rt, "thread-actions").rect;
+    let mut x = bar[0];
+    for key in [
+        "open-launcher",
+        "search-sessions",
+        "new-session",
+        "toggle-archived",
+        "refresh-sessions",
+    ] {
+        let control = element(&rt, key);
+        assert!(
+            control.rect[0] >= x - 0.5 && control.visible[2] >= 23.,
+            "{control:?}"
+        );
+        x = control.rect[0] + control.rect[2];
+    }
+    assert!(x <= bar[0] + bar[2] + 0.5, "{x} exceeds {bar:?}");
+    let label = element(&rt, "sidebar-project-name");
+    let launcher = element(&rt, "open-launcher");
+    assert!(
+        label.visible[2] >= 40.
+            && label.rect[0] + label.rect[2] <= launcher.rect[0] + launcher.rect[2],
+        "{label:?}"
+    );
+    assert!(launcher.label.unwrap().contains(name));
+    click(&mut rt, "open-launcher");
+    assert!(rt.find("project-picker").is_some());
+}
+
 #[test]
 fn session_row_center_does_not_open_the_nested_pull_request_button() {
     let rt = design_runtime("session-feed", (800.0, 620.0));
@@ -396,12 +502,28 @@ fn feed_filters_and_scope_keep_session_identity_drafts_and_saved_preferences() {
         advance(&mut rt, 0.2);
         assert!(rt.find("live-session-3").is_some());
         assert!(rt.find("live-session-0").is_none());
+        assert_eq!(
+            element(&rt, "sidebar-project-name").text.as_deref(),
+            Some("rune")
+        );
+        assert!(rt.find("thread-group-project-/projects/rune").is_none());
     }
 }
 
 #[test]
 fn thousands_of_sessions_mount_only_a_window_and_keyboard_reaches_later_rows() {
     let mut rt = design_runtime("session-feed-many", (800.0, 620.0));
+    // Exercise several long sections, including projects entirely below the fold.
+    rt.update(|s, _| {
+        let app = &mut crate::live::live_mut(s).app;
+        for (i, session) in app.sessions.iter_mut().skip(6).enumerate() {
+            session
+                .scope
+                .project
+                .clone_from(&app.projects[i % app.projects.len()].path);
+        }
+    });
+    advance(&mut rt, 0.3);
     let mounted = rt
         .elements()
         .iter()
@@ -431,6 +553,28 @@ fn thousands_of_sessions_mount_only_a_window_and_keyboard_reaches_later_rows() {
         element(&rt, &format!("live-session-{}", order[35])).visible[3]
             > crate::live::SESSION_ROW_HEIGHT - 12.0
     );
+    let group = "thread-group-project-/projects/rune";
+    let heading = element(&rt, group);
+    assert!(
+        (heading.rect[1] - element(&rt, "sidebar-scroll").rect[1]).abs() < 1.,
+        "{heading:?}"
+    );
+    for _ in 0..10 {
+        key(&mut rt, Key::Up, Mods::default());
+        advance(&mut rt, 0.05);
+    }
+    advance(&mut rt, 0.3);
+    let selected = element(&rt, &format!("live-session-{}", order[25]));
+    assert!(selected.item_selected);
+    assert!(
+        selected.rect[1] >= heading.rect[1] + heading.rect[3] - 1.,
+        "{selected:?}"
+    );
+    click(&mut rt, group);
+    advance(&mut rt, 0.4);
+    assert_eq!(element(&rt, group).expanded, Some(false));
+    assert_current_project(&rt, "rune", "/projects/rune");
+    assert!(rt.find(&format!("live-session-{}", order[25])).is_none());
     eprintln!("2,006 sessions at 800×620: {mounted} mounted rows; keyboard reached row 36");
 }
 

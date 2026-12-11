@@ -2,6 +2,7 @@
 mod badge;
 mod feed;
 mod group;
+mod list;
 mod row;
 mod session;
 mod vm;
@@ -46,7 +47,7 @@ pub struct State {
     discovered: std::collections::HashSet<caelum_core::application::Scope>,
     recency: Recency,
     collapsed: std::collections::HashSet<group::Group>,
-    visible: Vec<FeedSession>,
+    visible: list::Visible,
     query: Option<(Feed, String, bool)>,
     refreshed_projects: std::collections::HashSet<String>,
     reveal_selected: bool,
@@ -62,7 +63,7 @@ impl Default for State {
                 displayed_at: caelum_core::application::presentation::now(),
             },
             collapsed: Default::default(),
-            visible: Vec::new(),
+            visible: Default::default(),
             query: None,
             refreshed_projects: Default::default(),
             reveal_selected: false,
@@ -90,6 +91,7 @@ impl State {
 
     fn set_group(&mut self, group: group::Group, collapsed: bool) {
         if collapsed {
+            self.visible.fold(&group);
             self.collapsed.insert(group);
         } else {
             self.collapsed.remove(&group);
@@ -118,7 +120,7 @@ impl State {
         }
     }
     pub fn hidden(&mut self) {
-        self.visible.clear();
+        self.visible = Default::default();
         self.set_display_clock(self.displayed_at());
     }
     pub fn poll(
@@ -127,12 +129,15 @@ impl State {
         panels: &Panels,
         tx: &mut Tx,
         clock: bool,
+        focused: Option<usize>,
     ) -> bool {
         let mut changed = self.badges.sync(app);
-        let feed = Feed::for_screen(app, panels.screen);
+        let feed = Feed::for_screen(app, panels.screen, focused);
         let query = search_query(panels);
         let archived = panels.archived;
-        let selected = app.selected_feed_session();
+        let selected = focused
+            .map(FeedSession::Local)
+            .or_else(|| app.selected_feed_session());
         if self.selected != selected
             && let Some(target) = &selected
         {
@@ -185,7 +190,7 @@ impl State {
             *scope != feed || text != query || *archive != archived
         }) {
             let rows = feed.rows(app, query, archived);
-            self.visible.retain(|row| rows.contains(row));
+            self.visible.retain(&rows);
             if self.reveal_selected {
                 if let Some(row) = &selected {
                     tx.scroll_into_view(row::key(row));
@@ -207,12 +212,12 @@ impl State {
             let now = caelum_core::application::presentation::now();
             changed |= self
                 .visible
-                .iter()
+                .rows()
                 .filter_map(|row| row.last_activity(app))
                 .any(|at| age(Some(at), self.displayed_at()).0 != age(Some(at), now).0);
             let deadline = self
                 .visible
-                .iter()
+                .rows()
                 .filter_map(|row| age(row.last_activity(app), now).1)
                 .min();
             if let Some(at) = deadline
@@ -234,6 +239,15 @@ impl State {
 }
 
 impl super::Live {
+    // A split keeps the primary tab selected while the other pane has focus.
+    pub(super) fn sidebar_focus(&self) -> Option<usize> {
+        if self.panels.screen == Screen::Conversation {
+            crate::split::composer_target(self)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn reveal_new_session(&mut self) {
         self.feed.selected = None;
         self.panels.sessions.clear();
@@ -307,7 +321,7 @@ fn threads(s: &Workspace, k: &Kit) -> El {
         let rows = Rc::new(filter.rows(l));
         return scoped_sidebar(s, k, root, filter, rows);
     }
-    let feed = Feed::for_screen(&l.app, l.panels.screen);
+    let feed = Feed::for_view(l);
     let query = search_query(&l.panels);
     let rows = feed.rows(&l.app, query, l.panels.archived);
     let projects = query.is_empty() && feed.by_project(&l.app, l.panels.archived);
@@ -319,6 +333,7 @@ fn threads(s: &Workspace, k: &Kit) -> El {
             l.feed.displayed_at(),
             projects,
             &l.feed.collapsed,
+            l.feed.selected.as_ref(),
         )
     } else {
         // Always show matches, even in a project the user explicitly folded.
@@ -331,7 +346,9 @@ fn threads(s: &Workspace, k: &Kit) -> El {
     } else {
         feed.empty_label()
     };
-    root.child(action_bar(l, k))
+    let checkout = crate::checkouts::displayed_checkout(l);
+    let project = checkout.as_deref().map(|path| l.app.group_path(path));
+    root.child(action_bar(s, k, project, &feed))
         .children(
             l.panels
                 .searching_sessions
@@ -342,9 +359,10 @@ fn threads(s: &Workspace, k: &Kit) -> El {
             if items.is_empty() {
                 empty_state(empty, k)
             } else {
-                thread_list(k, items, false, projects)
+                list::threads(l, k, items, projects, project)
             },
             k,
+            projects,
         ))
 }
 
@@ -369,84 +387,14 @@ fn scoped_sidebar(
             if items.is_empty() {
                 empty_state(empty, k)
             } else {
-                thread_list(k, items, true, false)
+                list::flat(k, items, true)
             },
             k,
+            false,
         ))
 }
 
-fn thread_list(k: &Kit, items: Rc<Vec<Item>>, scoped: bool, projects: bool) -> El {
-    let keys = items.clone();
-    let builders = items.clone();
-    let visible = items.clone();
-    let count = items.len();
-    let grouped = matches!(items.first(), Some(Item::Header { .. }));
-    let list = col()
-        .w_full()
-        .key("sidebar-list")
-        .role("list")
-        .label("Threads")
-        .focus_group();
-    let list = if scoped || grouped {
-        list
-    } else {
-        list.focus_follows()
-    };
-    let kit = k.clone();
-    list.growth(rune::GrowthSpec::default())
-        .virtual_rows(
-            count,
-            row::HEIGHT,
-            move |_: &Workspace, i| group::key(&keys[i], scoped).into(),
-            move |s: &Workspace, i| {
-                let item = match &builders[i] {
-                    Item::Header {
-                        group,
-                        count,
-                        resume,
-                    } => group::header(&live(s).app, group, *count, resume.is_some(), &kit),
-                    Item::Thread(target) => match target {
-                        FeedSession::Local(index) => {
-                            session::view(s, &kit, *index, i, builders.len(), projects)
-                        }
-                        FeedSession::Vm(link) => {
-                            vm::view(s, &kit, link, i, builders.len(), projects)
-                        }
-                    },
-                };
-                if grouped {
-                    let rows = builders.clone();
-                    return item
-                        .on_key_preview(move |s, ev, tx| group::on_key(s, ev, tx, &rows, i));
-                }
-                if let Some(target) = builders[i].thread().filter(|_| scoped) {
-                    let l = live(s);
-                    let Some(filter) = &l.commands.sessions else {
-                        return item;
-                    };
-                    if !filter.can_switch(l) {
-                        return item.disabled(true).focusable(false);
-                    }
-                    let chosen = filter.cursor.as_ref() == Some(target);
-                    let item = if chosen { item.fill(kit.c.hover) } else { item };
-                    let target = target.clone();
-                    return item.focus_selected(chosen).on_press_tx(move |s, tx| {
-                        crate::commands::sessions::choose(s, &target, tx)
-                    });
-                }
-                item
-            },
-        )
-        .virtual_rows_version(items.as_ref())
-        .on_visible_rows(move |s: &mut Workspace, range| {
-            s.live.as_mut().unwrap().feed.visible = range
-                .filter_map(|i| visible.get(i).and_then(Item::thread).cloned())
-                .collect();
-            false
-        })
-}
-
-fn scroll(key: &str, body: El, k: &Kit) -> El {
+fn scroll(key: &str, body: El, k: &Kit, projects: bool) -> El {
     col()
         .key(key)
         .w_full()
@@ -455,6 +403,7 @@ fn scroll(key: &str, body: El, k: &Kit) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
+        .scroll_margin(if projects { group::PROJECT_HEIGHT } else { 0. })
         .child(body)
         .scroll_bar(k)
 }
@@ -466,10 +415,22 @@ fn empty_state(title: &str, k: &Kit) -> El {
         .child(ui::caption(title, k).color(k.c.text_muted))
 }
 
-fn action_bar(l: &super::Live, k: &Kit) -> El {
-    let feed = Feed::for_screen(&l.app, l.panels.screen);
+fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El {
+    let l = live(s);
     let search_open = l.panels.searching_sessions;
     let picker_open = crate::palette::destinations::picker_shown(l);
+    let name = project.map_or("General", |path| {
+        crate::checkouts::project_name(&l.app, path)
+    });
+    let help = project.map_or_else(
+        || "Switch project · General".into(),
+        |path| {
+            format!(
+                "Switch project · {name}\n{}",
+                l.app.checkout_directory(path)
+            )
+        },
+    );
     row()
         .key("thread-actions")
         .w_full()
@@ -480,33 +441,52 @@ fn action_bar(l: &super::Live, k: &Kit) -> El {
             k.interactive(
                 row()
                     .h(28.0)
-                    .px(8.0)
-                    .gap(3.0)
+                    .min_w(0.)
+                    .shrink()
+                    .px(6.)
+                    .gap(6.)
                     .center_y()
                     .radius(6.0)
                     .fill(if picker_open {
-                        k.c.hover
+                        k.c.pressed
                     } else {
-                        rune::Color::TRANSPARENT
+                        ui::tonal_fill(k)
                     })
-                    .child(text("Projects").font(k.ty.ui_medium).color(if picker_open {
-                        k.c.text_base
-                    } else {
-                        k.c.text_muted
-                    }))
-                    .child(icon(&glyphs::CHEVRON_DOWN, 10.0).color(k.c.icon_muted)),
+                    .children(
+                        project
+                            .filter(|_| s.sidebar.width() >= 232.)
+                            .map(|path| l.feed.project_badge(&l.app, path, k)),
+                    )
+                    .child(
+                        text(name)
+                            .key("sidebar-project-name")
+                            .font(rune::TextStyle {
+                                weight: 600.,
+                                ..k.ty.ui_medium
+                            })
+                            .color(k.c.text_base)
+                            .min_w(0.)
+                            .shrink()
+                            .truncate_middle(),
+                    )
+                    .child(
+                        icon(&glyphs::CHEVRON_DOWN, 14.)
+                            .color(k.c.icon_base)
+                            .a11y_hidden(),
+                    ),
             )
             .key("open-launcher")
             .role("button")
-            .label("Projects")
-            .help("Projects, worktrees and remote machines")
+            .label(format!("Switch project, current: {name}"))
+            .help(help)
             .expanded(picker_open)
             .focusable(true)
-            .focus_ring(1.5, 0.0, k.c.border_focus)
+            .focus_ring(1.5, -1.5, k.c.border_focus)
             .on_press(|s: &mut Workspace| {
                 crate::palette::destinations::toggle_projects(s, "open-launcher")
             }),
         )
+        .child(rune::el().grow(1.0))
         .child(
             quiet_button(&glyphs::SEARCH, "Search sessions · ⌘F")
                 .expanded(search_open)
@@ -514,7 +494,6 @@ fn action_bar(l: &super::Live, k: &Kit) -> El {
                 .build(k)
                 .key("search-sessions"),
         )
-        .child(rune::el().grow(1.0))
         .children((l.panels.screen != Screen::Home).then(|| {
             quiet_button(&PLUS, "New session in this project")
                 .on_press(new_session_default)
@@ -543,8 +522,7 @@ fn action_bar(l: &super::Live, k: &Kit) -> El {
                 .disabled(!feed.can_refresh(&l.app, l.panels.archived))
                 .on_press(|s: &mut Workspace| {
                     let l = live_mut(s);
-                    Feed::for_screen(&l.app, l.panels.screen)
-                        .refresh(&mut l.app, l.panels.archived);
+                    Feed::for_view(l).refresh(&mut l.app, l.panels.archived);
                 })
                 .build(k)
                 .key("refresh-sessions"),
@@ -618,7 +596,8 @@ fn search_field(search: &TextEdit, scoped: bool, k: &Kit) -> El {
 fn new_session_default(s: &mut Workspace) {
     s.compact_sidebar.end_peek();
     let l = live_mut(s);
-    let project = crate::checkouts::navigation_path(l);
+    let checkout = crate::checkouts::displayed_checkout(l);
+    let project = checkout.as_deref();
     if l.panels.screen == Screen::Remote
         || project
             .and_then(caelum_core::remote::native::lane)
@@ -631,7 +610,7 @@ fn new_session_default(s: &mut Workspace) {
         || l.app.default_provider_for(None),
         |project| l.app.project_default_provider(project),
     );
-    l.start_draft(project.map(str::to_owned), provider, None);
+    l.start_draft(checkout, provider, None);
 }
 
 fn toggle_search(s: &mut Workspace, tx: &mut Tx) {
@@ -661,10 +640,11 @@ fn close_search(s: &mut Workspace, tx: &mut Tx) {
         .as_ref()
         .is_some_and(|(_, text, _)| !text.is_empty());
     let focus = l
-        .app
-        .selected_feed_session()
+        .sidebar_focus()
+        .map(FeedSession::Local)
+        .or_else(|| l.app.selected_feed_session())
         .map(|row| {
-            let feed = Feed::for_screen(&l.app, l.panels.screen);
+            let feed = Feed::for_view(l);
             let group = group::group_of(
                 &l.app,
                 &row,
@@ -702,6 +682,15 @@ fn select_at(s: &mut Workspace, index: usize, record: bool) {
         return;
     }
     let l = live_mut(s);
+    if l.panels.screen == Screen::Conversation
+        && l.split.is_visible(l.window_width.get())
+        && l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Session(index))
+    {
+        crate::split::focus_pane(s, crate::split::ActivePane::Secondary);
+        s.finish_sidebar_navigation();
+        return;
+    }
+    l.split.active = crate::split::ActivePane::Primary;
     let trace = l.latency.begin("navigate");
     l.latency.track(trace, Some(index), true);
     let group = l

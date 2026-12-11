@@ -1,4 +1,4 @@
-use crate::panels::Screen;
+use crate::{live::Live, panels::Screen};
 use caelum_core::application::{FeedSession, Provider, Scope, SessionScope, Workspace};
 
 #[derive(PartialEq, Eq)]
@@ -12,7 +12,11 @@ pub(super) enum Feed {
 }
 
 impl Feed {
-    pub(super) fn for_screen(app: &Workspace, screen: Screen) -> Self {
+    pub(super) fn for_view(l: &Live) -> Self {
+        Self::for_screen(&l.app, l.panels.screen, l.sidebar_focus())
+    }
+
+    pub(super) fn for_screen(app: &Workspace, screen: Screen, focused: Option<usize>) -> Self {
         if screen == Screen::Home {
             return match &app.home.draft.project {
                 Some(path) => Self::Project(path.clone()),
@@ -29,16 +33,30 @@ impl Feed {
         {
             return Self::General;
         }
+        // A narrow window can hide the last focused split. Scope the list to
+        // the conversation actually shown, preserving the split for later.
+        let scope = app.preferences.session_scope;
+        let project = if scope == SessionScope::CurrentProject
+            && let Some(session) = focused.and_then(|i| app.sessions.get(i))
+        {
+            if session.unbound {
+                return Self::General;
+            }
+            Some(session.scope.project.as_str())
+        } else {
+            None
+        };
         Self::Workspace {
-            scope: app.preferences.session_scope,
-            project: app.feed_project(None).map(str::to_owned),
+            scope,
+            project: app.feed_project(project).map(str::to_owned),
         }
     }
 
     fn project_override(&self) -> Option<&str> {
         match self {
             Self::Project(path) => Some(path),
-            _ => None,
+            Self::Workspace { project, .. } => project.as_deref(),
+            Self::General => None,
         }
     }
 

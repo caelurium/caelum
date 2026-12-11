@@ -505,6 +505,12 @@ fn splitting_projects_keeps_primary_syncs_active_project_and_creates_draft_when_
     assert_eq!(l.app.sessions[sec_b].scope.project, project_b);
     assert_eq!(l.split.active, crate::split::ActivePane::Secondary);
     assert_eq!(l.app.active_project.as_deref(), Some(project_b.as_str()));
+    assert_eq!(
+        element(&rt, "sidebar-project-name").text.as_deref(),
+        Some("beta")
+    );
+    assert!(element(&rt, &format!("live-session-{sec_b}")).item_selected);
+    assert!(!element(&rt, "live-session-0").item_selected);
 
     // Focusing back to primary syncs active_project back to project_a.
     click(&mut rt, "split-target-primary");
@@ -512,6 +518,22 @@ fn splitting_projects_keeps_primary_syncs_active_project_and_creates_draft_when_
     let l = rt.state.live.as_ref().unwrap();
     assert_eq!(l.split.active, crate::split::ActivePane::Primary);
     assert_eq!(l.app.active_project.as_deref(), Some(project_a.as_str()));
+    assert!(element(&rt, "live-session-0").item_selected);
+
+    // Clicking an already visible conversation focuses its pane without duplicating it.
+    click(&mut rt, &format!("live-session-{sec_b}"));
+    let l = rt.state.live.as_ref().unwrap();
+    assert_eq!(l.app.selected, Some(0));
+    assert_eq!(crate::split::composer_target(l), Some(sec_b));
+    assert_eq!(
+        element(&rt, "sidebar-project-name").text.as_deref(),
+        Some("beta")
+    );
+    click(&mut rt, "live-session-0");
+    assert_eq!(
+        crate::split::composer_target(rt.state.live.as_ref().unwrap()),
+        Some(0)
+    );
 
     // Splitting a project with no sessions creates a draft for it in the split pane.
     rt.update(|s, _| {
@@ -525,4 +547,22 @@ fn splitting_projects_keeps_primary_syncs_active_project_and_creates_draft_when_
     };
     assert_eq!(l.app.sessions[sec_c].scope.project, project_c);
     assert_eq!(l.app.active_project.as_deref(), Some(project_c.as_str()));
+
+    // A compact window hides the secondary without discarding its selection.
+    rt.update(|s, _| {
+        s.live.as_mut().unwrap().app.preferences.session_scope =
+            caelum_core::application::SessionScope::CurrentProject;
+    });
+    for (width, project, visible, hidden) in
+        [(800., "beta", sec_b, sec_c), (1280., "gamma", sec_c, sec_b)]
+    {
+        rt.set_viewport((width, 900.), 1.);
+        advance(&mut rt, 0.3);
+        assert_eq!(
+            element(&rt, "sidebar-project-name").text.as_deref(),
+            Some(project)
+        );
+        assert!(element(&rt, &format!("live-session-{visible}")).item_selected);
+        assert!(rt.find(&format!("live-session-{hidden}")).is_none());
+    }
 }

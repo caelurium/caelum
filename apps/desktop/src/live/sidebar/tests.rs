@@ -66,13 +66,13 @@ fn recency_polling_changes_only_visible_labels_and_hidden_feeds_stop_scheduling(
     let mut state = State::default();
     let mut tx = rune::Tx::default();
     let panels = Panels::default();
-    state.poll(&mut app, &panels, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false, None);
     let now = caelum_core::application::presentation::now();
     app.sessions[index].last_activity = Some(now - 90_000);
     state.set_display_clock(now - 60_000);
-    state.visible = vec![caelum_core::application::FeedSession::Local(index)];
-    assert!(state.poll(&mut app, &panels, &mut tx, true));
-    assert!(!state.poll(&mut app, &panels, &mut tx, true));
+    state.visible.update(None, vec![FeedSession::Local(index)]);
+    assert!(state.poll(&mut app, &panels, &mut tx, true, None));
+    assert!(!state.poll(&mut app, &panels, &mut tx, true, None));
     assert!(matches!(
         state.recency,
         Recency::Showing {
@@ -81,11 +81,32 @@ fn recency_polling_changes_only_visible_labels_and_hidden_feeds_stop_scheduling(
         }
     ));
     state.hidden();
-    assert!(!state.poll(&mut app, &panels, &mut tx, true));
+    assert!(!state.poll(&mut app, &panels, &mut tx, true, None));
     assert!(matches!(
         state.recency,
         Recency::Showing { wake_at: None, .. }
     ));
+}
+
+#[test]
+fn project_clocks_follow_the_visible_sections_as_the_feed_scrolls_and_folds() {
+    use crate::tests::{advance, click, design_runtime, reveal};
+    let mut rt = design_runtime("session-feed-many", (800., 620.));
+    let visible = |rt: &rune::Runtime<crate::Workspace>, index| {
+        super::live(&rt.state)
+            .feed
+            .visible
+            .rows()
+            .any(|row| *row == FeedSession::Local(index))
+    };
+    assert!(visible(&rt, 3));
+    assert!(!visible(&rt, 0));
+    reveal(&mut rt, "live-session-0");
+    advance(&mut rt, 0.4);
+    assert!(visible(&rt, 0));
+    assert!(!visible(&rt, 3));
+    click(&mut rt, "thread-group-project-/projects/caelum");
+    assert!(!visible(&rt, 0));
 }
 
 #[test]
@@ -102,28 +123,28 @@ fn pull_requests_refresh_on_scope_and_navigation_changes_but_not_search_or_idle_
     let mut state = State::default();
     let mut tx = rune::Tx::default();
     let mut panels = Panels::default();
-    state.poll(&mut app, &panels, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false, None);
     assert_eq!(finish_refreshes(&mut app), ["/first", "/second"]);
     for (query, archived) in [("", false), ("search", false), ("", true)] {
         panels.sessions.replace_text(query);
         panels.archived = archived;
-        state.poll(&mut app, &panels, &mut tx, false);
+        state.poll(&mut app, &panels, &mut tx, false, None);
         assert!(app.commands().is_empty());
     }
     app.preferences.session_scope = SessionScope::CurrentProject;
-    state.poll(&mut app, &panels, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false, None);
     assert_eq!(finish_refreshes(&mut app), ["/first"]);
     app.select(1);
-    state.poll(&mut app, &panels, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false, None);
     assert_eq!(finish_refreshes(&mut app), ["/second"]);
     app.preferences.session_scope = SessionScope::AllProjects;
-    state.poll(&mut app, &panels, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false, None);
     assert_eq!(finish_refreshes(&mut app), ["/first", "/second"]);
     app.select(0);
-    state.poll(&mut app, &panels, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false, None);
     assert_eq!(finish_refreshes(&mut app), ["/first"]);
     app.close_project("/second");
-    state.poll(&mut app, &panels, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false, None);
     assert!(app.commands().is_empty());
 }
 
@@ -135,17 +156,17 @@ fn pull_requests_refresh_when_projects_restore_after_initial_poll() {
     let panels = Panels::default();
 
     // First poll happens before snapshot restore populates app.projects.
-    state.poll(&mut app, &panels, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false, None);
     assert!(app.commands().is_empty());
 
     for path in ["/first", "/second"] {
         add_project(&mut app, path);
     }
-    state.poll(&mut app, &panels, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false, None);
     assert_eq!(finish_refreshes(&mut app), ["/first", "/second"]);
 
     // Subsequent idle polls do not re-trigger refreshes.
-    state.poll(&mut app, &panels, &mut tx, false);
+    state.poll(&mut app, &panels, &mut tx, false, None);
     assert!(app.commands().is_empty());
 }
 
@@ -184,11 +205,14 @@ fn polling_tracks_the_home_destination_independently_of_the_active_project() {
     ] {
         panels.screen = screen;
         app.home.draft.project = destination.map(str::to_owned);
-        state.visible = (0..app.sessions.len()).map(FeedSession::Local).collect();
-        state.poll(&mut app, &panels, &mut tx, false);
-        assert_eq!(state.visible, [FeedSession::Local(expected_row)]);
+        state.visible.update(
+            None,
+            (0..app.sessions.len()).map(FeedSession::Local).collect(),
+        );
+        state.poll(&mut app, &panels, &mut tx, false, None);
+        assert!(state.visible.rows().eq([&FeedSession::Local(expected_row)]));
         assert_eq!(finish_refreshes(&mut app), expected_projects);
-        state.poll(&mut app, &panels, &mut tx, false);
+        state.poll(&mut app, &panels, &mut tx, false, None);
         assert!(app.commands().is_empty());
     }
 }
@@ -209,7 +233,7 @@ fn home_refresh_discovers_and_reloads_only_the_destination_group() {
     app.leave_conversation();
     assert_eq!(app.active_project.as_deref(), Some("/other"));
     app.home.draft.project = Some("/linked".into());
-    Feed::for_screen(&app, Screen::Home).refresh(&mut app, false);
+    Feed::for_screen(&app, Screen::Home, None).refresh(&mut app, false);
     let commands = app.commands();
     let mut resumed = Vec::new();
     let mut discovered = Vec::new();

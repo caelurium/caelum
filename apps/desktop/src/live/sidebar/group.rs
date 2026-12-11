@@ -1,11 +1,12 @@
 use super::{Feed, live, live_mut, row as thread_row};
-use crate::Workspace;
+use crate::{Workspace, live::Live, ui};
 use caelum_core::application::{FeedSession, SessionScope, Workspace as Application};
-use rune::{El, Key, KeyEvent, Tx, row, text};
+use rune::{El, Key, KeyEvent, TextStyle, Tx, el, icon, row, text};
 use rune_kit::Kit;
 use std::collections::{HashMap, HashSet};
 
 const DAY_MS: u64 = 86_400_000;
+pub(super) const PROJECT_HEIGHT: f32 = 32.;
 /// Sessions active within the last hour stay in Recent; older activity falls to
 /// the calendar groups, so a session appears in exactly one group.
 const RECENT_MS: u64 = 3_600_000;
@@ -66,6 +67,10 @@ pub(super) enum Group {
 }
 
 impl Group {
+    pub(super) fn current(&self, project: Option<&str>) -> bool {
+        matches!(self, Self::Project(path) if path == project.unwrap_or_default())
+    }
+
     pub(super) fn key(&self) -> String {
         match self {
             Self::Time(time) => format!("thread-group-{}", time.slug()),
@@ -170,6 +175,7 @@ pub(super) fn build(
     now: u64,
     projects: bool,
     collapsed: &HashSet<Group>,
+    selected: Option<&FeedSession>,
 ) -> Vec<Item> {
     // Keep pinned work first. Project order follows the first (most active)
     // thread of each checkout family, not the order its directory was opened.
@@ -188,7 +194,6 @@ pub(super) fn build(
         };
         buckets[i].1.push(session);
     }
-    let selected = app.selected_feed_session();
     let mut items = Vec::new();
     for (group, sessions) in buckets {
         if sessions.is_empty() {
@@ -197,7 +202,6 @@ pub(super) fn build(
         let open = !collapsed.contains(&group);
         let resume = (!open).then(|| {
             selected
-                .as_ref()
                 .filter(|id| sessions.contains(id))
                 .unwrap_or(&sessions[0])
                 .clone()
@@ -279,44 +283,85 @@ pub(super) fn on_key(
 }
 
 pub(super) fn header(
-    app: &Application,
+    l: &Live,
     group: &Group,
     count: usize,
     collapsed: bool,
+    current: Option<&str>,
     k: &Kit,
 ) -> El {
-    let name = match group {
-        Group::Time(time) => time.title(),
-        Group::Project(path) if path.is_empty() => "General",
-        Group::Project(path) => crate::checkouts::project_name(app, path),
+    let active = group.current(current);
+    let count_label = collapsed.then(|| ui::metadata(count.to_string(), k));
+    let disclosure = ui::disclosure(!collapsed, k);
+    let title = row().w_full().center_y().radius(6.);
+    let (name, title) = match group {
+        Group::Time(time) => (
+            time.title(),
+            title
+                .h(28.)
+                .px(8.)
+                .gap(5.)
+                .child(disclosure)
+                .child(
+                    text(time.title())
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted)
+                        .grow(1.),
+                )
+                .children(count_label),
+        ),
+        Group::Project(path) => {
+            let name = if path.is_empty() {
+                "General"
+            } else {
+                crate::checkouts::project_name(&l.app, path)
+            };
+            let title = title
+                .h(PROJECT_HEIGHT)
+                .px(6.)
+                .gap(7.)
+                .children((!path.is_empty()).then(|| l.feed.project_badge(&l.app, path, k)))
+                .child(
+                    text(name)
+                        .font(if active {
+                            TextStyle {
+                                weight: 600.,
+                                ..k.ty.ui_medium
+                            }
+                        } else {
+                            k.ty.ui_medium
+                        })
+                        .color(if active {
+                            k.c.text_base
+                        } else {
+                            k.c.text_muted
+                        })
+                        .truncate_middle()
+                        .min_w(0.)
+                        .shrink(),
+                )
+                .children(active.then(|| {
+                    icon(k.glyph.check_small, 14.)
+                        .key("current-project-check")
+                        .color(k.c.icon_base)
+                        .a11y_hidden()
+                }))
+                .child(el().grow(1.))
+                .children(count_label)
+                .child(disclosure);
+            (name, title)
+        }
     };
     let key = group.key();
     let group = group.clone();
-    let title = row()
-        .w_full()
-        .h(28.0)
-        .px(8.0)
-        .gap(5.0)
-        .center_y()
-        .radius(6.0)
-        .child(crate::ui::disclosure(!collapsed, k))
-        .child(
-            text(name)
-                .font(if matches!(group, Group::Project(_)) {
-                    k.ty.ui_medium
-                } else {
-                    k.ty.small_medium
-                })
-                .truncate()
-                .min_w(0.)
-                .grow(1.)
-                .color(k.c.text_muted),
-        )
-        .children(collapsed.then(|| crate::ui::metadata(count.to_string(), k)));
     k.interactive(title)
         .role("button")
         .label(format!("{name} threads"))
-        .description(format!("{count} threads"))
+        .description(if active {
+            format!("Current project, {count} threads")
+        } else {
+            format!("{count} threads")
+        })
         .help(match &group {
             Group::Project(path) if !path.is_empty() => path.as_str(),
             _ => "Click to toggle · Left/Right toggles the selected thread's group",
@@ -324,8 +369,11 @@ pub(super) fn header(
         .expanded(!collapsed)
         .focusable(collapsed)
         .focus_ring(1.5, -1.5, k.c.border_focus)
-        .on_press(move |s: &mut Workspace| {
+        .on_press_tx(move |s: &mut Workspace, tx| {
             live_mut(s).feed.set_group(group.clone(), !collapsed);
+            if !collapsed && matches!(group, Group::Project(_)) {
+                tx.scroll_into_view(group.key());
+            }
         })
         .key(key)
 }
@@ -395,7 +443,7 @@ mod tests {
             .map(FeedSession::Local)
             .to_vec();
 
-        let items = build(&app, rows.clone(), false, now, false, &HashSet::new());
+        let items = build(&app, rows.clone(), false, now, false, &HashSet::new(), None);
         let groups: Vec<_> = items
             .iter()
             .filter_map(|item| match item {
@@ -433,6 +481,7 @@ mod tests {
             now,
             false,
             &HashSet::from([Group::Time(Temporal::Today)]),
+            None,
         );
         assert!(collapsed.iter().any(|item| matches!(
             item,
@@ -453,6 +502,7 @@ mod tests {
             now,
             false,
             &HashSet::new(),
+            None,
         );
         assert!(!archived.iter().any(|item| matches!(
             item,

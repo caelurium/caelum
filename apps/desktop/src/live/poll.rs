@@ -25,9 +25,10 @@ impl Live {
             }
         };
         sync_text(&mut self.app.home.draft.text, &self.home.editor.text);
+        let focused = self.sidebar_focus();
         changed |= self
             .feed
-            .poll(&mut self.app, &self.panels, tx, !self.fixture);
+            .poll(&mut self.app, &self.panels, tx, !self.fixture, focused);
         changed |= crate::overview::sync(self, tx);
         changed |= crate::panels::poll_task_rail(self, tx);
         if self.panels.overlay() == Some(crate::panels::Screen::Shells)

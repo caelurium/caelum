@@ -290,12 +290,20 @@ fn general_chat_starts_from_home_and_attaches_to_a_project_from_heading() {
     assert_destination(&rt, "caelum");
     choose_destination(&mut rt, "launch-general");
     assert_destination(&rt, "General");
+    assert_eq!(
+        element(&rt, "sidebar-project-name").text.as_deref(),
+        Some("General")
+    );
     click(&mut rt, "home-send");
     advance(&mut rt, 0.2);
 
     let index = live(&rt.state).app.selected.unwrap();
     assert_eq!(live(&rt.state).panels.screen, Screen::Conversation);
     assert!(live(&rt.state).app.sessions[index].unbound);
+    assert_eq!(
+        element(&rt, "sidebar-project-name").text.as_deref(),
+        Some("General")
+    );
     assert!(rt.find("attach-project").is_some());
 
     // Complete the initial Start command so the session is idle and can be attached to an open project.
@@ -344,6 +352,10 @@ fn general_chat_starts_from_home_and_attaches_to_a_project_from_heading() {
     let l = live(&rt.state);
     assert!(!l.app.sessions[index].unbound);
     assert_eq!(l.app.sessions[index].scope.project, target);
+    assert_eq!(
+        element(&rt, "sidebar-project-name").text.as_deref(),
+        Some("caelum")
+    );
     assert!(rt.find("attach-project").is_none());
 
     // Returning to Home with General selected shows only General chats in the sidebar;

@@ -21,7 +21,7 @@ pub(super) fn view(
     }
     let app = &l.app;
     let session = &app.sessions[index];
-    let selected = app.selected == Some(index)
+    let selected = l.sidebar_focus().or(app.selected) == Some(index)
         && !matches!(
             l.panels.screen,
             crate::panels::Screen::Home | crate::panels::Screen::Overview
@@ -198,7 +198,7 @@ pub(super) fn view(
     let age = super::age(session.last_activity, l.feed.displayed_at()).0;
     let item = super::row::Card {
         glyph,
-        project: (!projects || session.pinned).then_some(project),
+        project: (!projects).then_some(project),
         pull_request,
         status: badge,
         detail: &branch,
