@@ -354,8 +354,11 @@ Unpriced turns are marked and excluded from cost totals.
 
 Press **Control + backtick** or choose **… → Open Terminal** to focus a shell in
 the current checkout. **Open Terminal** is also in the command palette. The pane
-sits below the workspace; drag its top edge to resize. Press the shortcut again
-to hide it and return to your work. Hiding keeps the shell and its scrollback.
+opens to the right of the workspace. Drag the vertical divider left or right to
+resize the pane, or double-click it to reset the width. In a narrow window, the
+sidebar opens over the left column; Files and Changes use that column when
+opened. Press the shortcut again to hide the terminal. The shell keeps running
+and retains its scrollback.
 In the shell, **Control+C** interrupts the foreground command and **Esc** goes
 to the running program. On Linux, **Ctrl+Shift+C/V** copies or pastes.
 

@@ -33,7 +33,7 @@ pub(crate) fn view(
                 },
             )
             .expanded(sidebar_open)
-            .on_press(|s: &mut Workspace| s.sidebar.toggle())
+            .on_press(Workspace::toggle_sidebar)
             .build(k)
             .key("sidebar-toggle"),
         )

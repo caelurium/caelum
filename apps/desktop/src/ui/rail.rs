@@ -3,7 +3,7 @@ use caelum_core::application::{Provider, Scope};
 use rune::{Color, El, Icon, col, el, icon, row};
 use rune_kit::Kit;
 
-const WIDTH: f32 = 44.0;
+pub(super) const WIDTH: f32 = 44.0;
 const RAIL_WIDTH: f32 = 43.0;
 
 /// The activity rail shares the window's outer width with the titlebar, so callers compare

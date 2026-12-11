@@ -20,8 +20,8 @@ const MIN_ROWS: u16 = 4;
 #[derive(Default)]
 pub(crate) struct State {
     open: bool,
-    /// A chosen dock height in points; zero means the default third.
-    height: f32,
+    /// A chosen side-pane width in points; zero means the default fit.
+    width: f32,
     /// The last laid-out screen rect. Switching tabs fits the new PTY from it
     /// even when the pane geometry itself did not change.
     rect: Option<[f32; 4]>,
@@ -282,6 +282,7 @@ fn connecting(l: &Live, owner: &str) -> bool {
 }
 
 fn hide(s: &mut Workspace, tx: &mut Tx) {
+    s.terminal_sidebar.end_peek();
     let l = live_mut(s);
     let pane = &mut l.panels.terminal;
     pane.open = false;

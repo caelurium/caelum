@@ -139,10 +139,11 @@ fn native_terminal_tracks_viewport_geometry_across_hidden_and_new_tabs() {
     let owner = root.to_string_lossy().into_owned();
     open_terminal(&mut rt, &owner);
     let first = terminal_ids(&rt, &owner)[0];
+    assert_terminal_dock(&rt);
     assert_screen_fits(&rt, first);
-    let (rows, cols) = tab_size(&rt, first);
+    let (wide_rows, wide_cols) = tab_size(&rt, first);
     paste_line(&mut rt, "printf 'SIZE:%s\\n' \"$(stty size)\"");
-    wait_terminal(&mut rt, &format!("SIZE:{rows} {cols}"));
+    wait_terminal(&mut rt, &format!("SIZE:{wide_rows} {wide_cols}"));
 
     let marker = format!("CAELUM_GEOMETRY_{}", std::process::id());
     print_marker(&mut rt, &marker);
@@ -170,26 +171,39 @@ fn native_terminal_tracks_viewport_geometry_across_hidden_and_new_tabs() {
         terminal_text(&rt).contains(&marker),
         "the hidden tab keeps its screen"
     );
-    let (rows, cols) = tab_size(&rt, first);
-    assert!(cols >= 80, "compact pane must keep at least 80 columns");
+    let (compact_rows, compact_cols) = tab_size(&rt, first);
+    assert_terminal_dock(&rt);
+    assert!(
+        compact_cols >= 40 && compact_rows >= 24,
+        "compact side terminal must stay usable: ({compact_rows}, {compact_cols})"
+    );
+    assert!(
+        compact_rows < wide_rows && compact_cols < wide_cols,
+        "compact grid should be smaller: wide=({wide_rows}, {wide_cols}) compact=({compact_rows}, {compact_cols})"
+    );
     assert_screen_fits(&rt, first);
     paste_line(&mut rt, "printf 'SIZE:%s\\n' \"$(stty size)\"");
-    wait_terminal(&mut rt, &format!("SIZE:{rows} {cols}"));
+    wait_terminal(&mut rt, &format!("SIZE:{compact_rows} {compact_cols}"));
 
     click(&mut rt, "terminal-new");
     advance(&mut rt, 0.4);
     wait_shell(&mut rt, &owner);
     let ids = terminal_ids(&rt, &owner);
     assert_eq!(ids.len(), 2);
-    assert_eq!(tab_size(&rt, ids[1]), (rows, cols));
+    assert_eq!(tab_size(&rt, ids[1]), (compact_rows, compact_cols));
     click(&mut rt, "terminal-screen");
     advance(&mut rt, 0.2);
     paste_line(&mut rt, "printf 'SIZE:%s\\n' \"$(stty size)\"");
-    wait_terminal(&mut rt, &format!("SIZE:{rows} {cols}"));
+    wait_terminal(&mut rt, &format!("SIZE:{compact_rows} {compact_cols}"));
 
     rt.set_viewport((1100.0, 760.0), 1.0);
     advance(&mut rt, 0.5);
+    assert!(element(&rt, "terminal-screen").focused);
     let (rows, cols) = tab_size(&rt, ids[1]);
+    assert!(
+        rows >= compact_rows && cols >= compact_cols,
+        "resizing keeps a usable grid: compact=({compact_rows}, {compact_cols}) resized=({rows}, {cols})"
+    );
     assert_screen_fits(&rt, ids[1]);
     paste_line(&mut rt, "printf 'SIZE:%s\\n' \"$(stty size)\"");
     wait_terminal(&mut rt, &format!("SIZE:{rows} {cols}"));

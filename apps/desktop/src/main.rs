@@ -480,37 +480,19 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         return settings::window(s, &k, cx.titlebar_inset(), &mut layers);
     }
     // Both the split view and the activity rail use the outer window's breakpoint.
-    let [window_width, window_height] =
-        cx.layout_size("workspace-root").unwrap_or([1280.0, 1000.0]);
-
-    let mut sidebar_pane = s.sidebar;
-    let mut inspector_pane = s.inspector;
+    let window_width = cx
+        .layout_size("workspace-root")
+        .map_or(1280.0, |size| size[0]);
+    if let Some(live) = s.live.as_ref() {
+        live.window_width.set(window_width);
+    }
     let route = s
         .live
         .as_ref()
         .and_then(|l| l.panels.placement(window_width));
-    if let Some(place) = route {
-        inspector_pane = s.detail_inspector;
-        inspector_pane.set_open(place == panels::Placement::Detail);
-        if place == panels::Placement::Page && window_width - sidebar_pane.shown_width() < 320.0 {
-            sidebar_pane.set_open(false);
-        }
-    }
-    inspector_pane.set_width(
-        inspector_pane
-            .width()
-            .min(window_width - s.sidebar.shown_width() - 280.0),
-    );
-    if inspector_pane.is_open() {
-        sidebar_pane.set_width(
-            s.sidebar
-                .width()
-                .min(window_width - inspector_pane.width() - 280.0),
-        );
-    }
-    if let Some(live) = s.live.as_ref() {
-        live.window_width.set(window_width);
-    }
+    let layout = ui::workspace::Layout::new(s, window_width, route);
+    let sidebar_pane = layout.sidebar;
+    let inspector_pane = layout.inspector;
     let main_rect = cx.layout("main-pane");
     let width = main_rect.map_or(840.0, |r| r[2]);
     let height = main_rect.map_or(720.0, |r| r[3]);
@@ -536,6 +518,8 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let page = route == Some(panels::Placement::Page);
     let main = if page {
         panels::route_view(s, &k, &mut layers, pane_border)
+    } else if layout.inspector_in_main {
+        inspector(s, &k)
     } else if remote {
         remote::screen(s, &k, padding, cx.is_reduced_motion(), &mut layers)
     } else if home::is_home(s) {
@@ -600,7 +584,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             )
         }
     });
-    let main = if page {
+    let main = if page || layout.inspector_in_main {
         main
     } else if split_visible {
         let panes = split::wrap_main(
@@ -703,8 +687,14 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let shell = SplitView::new(main)
         .sidebar(
             &sidebar_pane,
-            |s: &mut Workspace| &mut s.sidebar,
-            if sidebar_pane.is_open() {
+            move |s: &mut Workspace| {
+                if layout.peek_sidebar {
+                    &mut s.terminal_sidebar
+                } else {
+                    &mut s.sidebar
+                }
+            },
+            if sidebar_pane.is_open() || sidebar_pane.is_peeking() {
                 sidebar(s, &k, translucent)
             } else {
                 rune::el()
@@ -734,6 +724,11 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .sidebar_toggle(SidebarToggle::new())
         .pane_motion(PaneMotion::new().spring(Spring::new(0.22, 0.0)))
         .reduced_motion(cx.is_reduced_motion());
+    let shell = if layout.peek_sidebar {
+        shell.sidebar_peek(shell::SidebarPeek::new().edge(0.0, std::time::Duration::ZERO))
+    } else {
+        shell
+    };
     let shell = if s.live.is_some() || s.sidebar.is_open() {
         shell.hide_sidebar_toggle()
     } else {
@@ -747,19 +742,15 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         context::overlay(s, &k, &mut layers);
         live::delete_confirmation(s, &k, &mut layers);
     }
-    let titlebar = ui::titlebar::view(s, &k, cx, window_width, sidebar_pane.is_open(), pane_border);
-    let body = if let Some(rail) = ui::rail::visible(window_width)
-        .then(|| ui::rail::view(s, &k))
-        .flatten()
-    {
-        row()
-            .w_full()
-            .h_full()
-            .child(rail)
-            .child(shell.grow(1.0).min_w(0.0))
-    } else {
-        shell
-    };
+    let titlebar = ui::titlebar::view(
+        s,
+        &k,
+        cx,
+        window_width,
+        sidebar_pane.is_open() || sidebar_pane.is_peeking(),
+        pane_border,
+    );
+    let body = layout.columns(s, &k, shell, window_width);
     col()
         .key("workspace-root")
         .w_full()
@@ -780,11 +771,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .fill(k.c.bg_deep)
                 .a11y_hidden()
         }))
-        .child(body.h(0.).grow(1.).min_h(0.))
-        .children(s.live.as_ref().and_then(|l| {
-            (l.panels.terminal.is_open() && route.is_none())
-                .then(|| panels::terminal_pane(s, &k, window_height))
-        }))
+        .child(body)
         .children(titlebar)
         .children(layers)
 }

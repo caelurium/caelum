@@ -5,53 +5,61 @@ use rune_kit::{Kit, ScrollBar, glyphs};
 use crate::{Workspace, live::live_mut, quiet_button, ui};
 
 use super::{
-    SCREEN_PAD, State, active_id, availability, close_terminal, hide, new_terminal, resize,
+    SCREEN_PAD, active_id, availability, close_terminal, hide, new_terminal, resize,
     scroll_terminal, select_terminal, terminal_key, terminal_owner,
 };
 
-const PANE_INSET: f32 = 10.0;
-const HANDLE_H: f32 = 8.0;
+const PANE_INSET: f32 = 8.0;
+const HANDLE_W: f32 = 8.0;
 const HEADER_H: f32 = 34.0;
-const MIN_PANE_H: f32 = 148.0;
-const MIN_WORKING_H: f32 = 300.0;
-const DEFAULT_RATIO: f32 = 1.0 / 3.0;
-const MAX_RATIO: f32 = 0.55;
+const CHECKOUT_W: f32 = 120.0;
+const ACTION_W: f32 = 24.0;
+const HEADER_GAP: f32 = 3.0;
+const MAX_TAB_W: f32 = 132.0;
+const NUMBERED_TAB_W: f32 = 20.0;
+const TAB_GAP: f32 = 2.0;
+const MIN_PANE_W: f32 = 300.0;
+const MIN_WORKSPACE_W: f32 = 320.0;
+const DEFAULT_WORKSPACE_W: f32 = 400.0;
+const DEFAULT_SHELL_W: f32 = 600.0;
+const DEFAULT_RATIO: f32 = 0.5;
 
-fn window_height(value: f32) -> f32 {
-    if value.is_finite() && value > 0.0 {
-        value
-    } else {
-        720.0
-    }
+/// Reserve a usable column on each side; share the space if neither minimum fits.
+fn width_bounds(available_width: f32) -> (f32, f32) {
+    let minimum = (available_width * DEFAULT_RATIO).min(MIN_PANE_W);
+    let maximum = (available_width - MIN_WORKSPACE_W).max(minimum);
+    (minimum, maximum)
 }
 
-fn height_bounds(value: f32) -> (f32, f32) {
-    let window = window_height(value);
-    let maximum = (window * MAX_RATIO)
-        .min(window - MIN_WORKING_H)
-        .max(MIN_PANE_H);
-    (MIN_PANE_H, maximum)
-}
-
-fn pane_height(state: &State, value: f32) -> f32 {
-    let (minimum, maximum) = height_bounds(value);
-    let height = if state.height.is_finite() && state.height > 0.0 {
-        state.height
+/// Half the budget, or up to a readable 600-point shell while leaving a
+/// conversation-sized workspace, whichever is wider.
+fn pane_width(chosen: f32, available_width: f32) -> f32 {
+    let (minimum, maximum) = width_bounds(available_width);
+    let width = if chosen > 0.0 {
+        chosen
     } else {
-        window_height(value) * DEFAULT_RATIO
+        let balanced = available_width * DEFAULT_RATIO;
+        let readable = (available_width - DEFAULT_WORKSPACE_W).min(DEFAULT_SHELL_W);
+        balanced.max(readable)
     };
-    height.clamp(minimum, maximum)
+    width.clamp(minimum, maximum)
 }
 
 fn status_label(message: impl Into<String>, color: rune::Color, k: &Kit) -> El {
     ui::caption(message, k).color(color).padding(10.0).wrap()
 }
 
-pub(crate) fn pane(s: &Workspace, k: &Kit, window_height: f32) -> El {
+/// A narrow side pane cannot show every full title, but numbered shells must
+/// stay distinguishable. "Terminal 3" becomes "3"; other titles keep their text.
+fn compact_title(title: &str) -> &str {
+    title.strip_prefix("Terminal ").unwrap_or(title)
+}
+
+pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
     let Some(l) = s.live.as_ref() else {
         return rune::el();
     };
-    let height = pane_height(&l.panels.terminal, window_height);
+    let width = pane_width(l.panels.terminal.width, available_width);
     let owner = terminal_owner(l);
     let project = owner.as_deref().map_or_else(
         || "Terminal".into(),
@@ -81,21 +89,60 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, window_height: f32) -> El {
     };
     let close = active.map(|tab| (tab.owner.clone(), tab.id));
 
+    // Natural-width tabs keep one or two titles quiet. When the checkout label
+    // and actions leave too little room, switch every label to its compact form
+    // so all six remain reachable instead of later tabs falling off the strip.
+    let header_inner = (width - PANE_INSET * 2.0 - HANDLE_W - 2.0 - 16.0).max(0.0);
+    let exited = active.is_some_and(|tab| tab.session.has_exited());
+    let status_width = if exited {
+        rune::text::measure("Exited", &[], k.ty.small, None)
+            .0
+            .ceil()
+            + HEADER_GAP
+    } else {
+        0.0
+    };
+    let controls = ACTION_W * 3.0 + 1.0 + HEADER_GAP * 5.0;
+    let gaps = TAB_GAP * tabs.len().saturating_sub(1) as f32;
+    let label_room = header_inner - controls - status_width - gaps;
+    // Shorten the checkout before taking space from any numbered tab.
+    let checkout_limit = (label_room - NUMBERED_TAB_W * tabs.len() as f32).clamp(0.0, CHECKOUT_W);
+    let checkout = rune::text::measure(&project, &[], k.ty.small, None)
+        .0
+        .ceil()
+        .min(checkout_limit);
+    let natural = tabs
+        .iter()
+        .map(|tab| rune::text::measure(&tab.title, &[], k.ty.ui, None).0 + 16.0)
+        .sum::<f32>();
+    let compact = natural > label_room - checkout;
+
     let mut strip = row()
         .grow(1.0)
         .min_w(0.0)
-        .gap(2.0)
+        .gap(TAB_GAP)
         .center_y()
-        .clip_rounded(0.0)
         .role("tablist")
         .label("Terminal sessions");
     for tab in &tabs {
         let id = tab.id;
         let tab_owner = tab.owner.clone();
+        let title = tab.title.clone();
         let selected = active.is_some_and(|active| active.id == id);
+        let label = if compact {
+            compact_title(&title)
+        } else {
+            &title
+        };
         strip = strip.child(
-            ui::tab(&tab.title, selected, k)
+            ui::tab(label, selected, k)
                 .h(26.0)
+                .px(if compact { 5.0 } else { 8.0 })
+                .shrink()
+                .min_w(0.0)
+                .max_w(MAX_TAB_W)
+                .label(title.clone())
+                .help(title)
                 .on_press_tx(move |s: &mut Workspace, tx| {
                     select_terminal(s, tab_owner.clone(), id, tx);
                 })
@@ -108,15 +155,17 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, window_height: f32) -> El {
         .w_full()
         .h(HEADER_H)
         .px(8.0)
-        .gap(4.0)
+        .gap(HEADER_GAP)
         .center_y()
-        .child(ui::caption(project, k).max_w(150.0).truncate().shrink())
-        .child(strip)
-        .children(
-            active
-                .filter(|tab| tab.session.has_exited())
-                .map(|_| ui::caption("Exited", k).color(k.c.text_faint)),
+        .child(
+            ui::caption(&project, k)
+                .max_w(checkout_limit)
+                .truncate()
+                .shrink()
+                .help(project),
         )
+        .child(strip)
+        .children(exited.then(|| ui::caption("Exited", k).color(k.c.text_faint)))
         .child(
             quiet_button(&crate::PLUS, "New terminal")
                 .disabled(available.is_err() || tabs.len() >= crate::terminal::MAX_TABS)
@@ -149,7 +198,7 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, window_height: f32) -> El {
                 .a11y_hidden(),
         )
         .child(
-            quiet_button(&glyphs::CHEVRON_DOWN, "Hide terminal")
+            quiet_button(&glyphs::CARET_RIGHT, "Hide terminal")
                 .on_press_tx(hide)
                 .build(k)
                 .key("terminal-hide")
@@ -191,8 +240,9 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, window_height: f32) -> El {
         k.c.border_base
     };
     let mut surface = col()
-        .w_full()
         .grow(1.0)
+        .h_full()
+        .min_w(0.0)
         .min_h(0.0)
         .radius(k.radius.lg)
         .clip_rounded(k.radius.lg)
@@ -206,21 +256,22 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, window_height: f32) -> El {
         surface = surface.child(status);
     }
 
-    let (minimum, maximum) = height_bounds(window_height);
-    let handle = row()
+    let (minimum, maximum) = width_bounds(available_width);
+    let handle = col()
         .key("terminal-resize")
-        .w_full()
-        .h(HANDLE_H)
+        .w(HANDLE_W)
+        .h_full()
         .justify_center()
-        .cursor(Cursor::ResizeRow)
+        .items_center()
+        .cursor(Cursor::ResizeColumn)
         .preserve_focus_on_press(true)
         .role("separator")
         .label("Resize terminal pane")
         .help("Drag to resize · Double-click to reset")
         .child(
             rune::el()
-                .w(32.0)
-                .h(1.0)
+                .w(1.0)
+                .h(32.0)
                 .radius(0.5)
                 .fill(k.c.border_strong)
                 .a11y_hidden(),
@@ -229,31 +280,31 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, window_height: f32) -> El {
             let l = live_mut(s);
             match drag.phase {
                 Phase::Down => {
-                    drag.data = pane_height(&l.panels.terminal, window_height);
+                    drag.data = l.panels.terminal.width;
                 }
                 Phase::Move => {
                     tx.instant();
-                    l.panels.terminal.height = (drag.data - drag.dy).clamp(minimum, maximum);
+                    let start = pane_width(drag.data, available_width);
+                    l.panels.terminal.width = (start - drag.dx).clamp(minimum, maximum);
                 }
                 Phase::Up => {
                     if drag.cancelled() {
-                        l.panels.terminal.height = drag.data;
+                        l.panels.terminal.width = drag.data;
                     }
                 }
             }
         })
         .on_double_press(|s: &mut Workspace| {
-            live_mut(s).panels.terminal.height = 0.0;
+            live_mut(s).panels.terminal.width = 0.0;
         });
 
-    col()
+    row()
         .key("terminal-pane")
-        .w_full()
-        .h(height)
+        .w(width)
+        .h_full()
         .min_h(0.0)
         .fill(k.c.bg_deep)
-        .px(PANE_INSET)
-        .pb(PANE_INSET)
+        .padding(PANE_INSET)
         .child(handle)
         .child(surface.child(screen))
 }

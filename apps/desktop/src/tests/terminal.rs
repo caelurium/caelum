@@ -298,6 +298,39 @@ fn assert_inside(rt: &Runtime<Workspace>, key: &str, pane: [f32; 4]) {
     );
 }
 
+fn rect_right(rect: [f32; 4]) -> f32 {
+    rect[0] + rect[2]
+}
+
+fn rect_bottom(rect: [f32; 4]) -> f32 {
+    rect[1] + rect[3]
+}
+
+fn drag_terminal_divider(rt: &mut Runtime<Workspace>, dx: f32) {
+    let (x, y) = rt.find("terminal-resize").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + dx, y);
+    rt.pointer_up(x + dx, y);
+    advance(rt, 0.3);
+}
+
+/// The terminal is a right-hand column sharing the workspace's full vertical
+/// span; both sides start below the shared toolbar.
+fn assert_terminal_dock(rt: &Runtime<Workspace>) -> ([f32; 4], [f32; 4]) {
+    let main = element(rt, "main-pane").rect;
+    let pane = element(rt, "terminal-pane").rect;
+    assert!(
+        pane[0] >= rect_right(main) - 1.0,
+        "terminal must dock right of the workspace column: main={main:?} pane={pane:?}"
+    );
+    assert!(
+        (pane[1] - main[1]).abs() <= 1.0 && (rect_bottom(pane) - rect_bottom(main)).abs() <= 1.0,
+        "terminal and workspace must share a vertical span: main={main:?} pane={pane:?}"
+    );
+    (main, pane)
+}
+
 #[test]
 fn terminal_pane_reads_the_prompt_and_coexists_with_files_and_changes() {
     let mut rt = design_runtime("terminal", (1280.0, 1000.0));
@@ -307,32 +340,14 @@ fn terminal_pane_reads_the_prompt_and_coexists_with_files_and_changes() {
     assert!(screen.focusable);
     assert!(screen.rect[2] > 0.0 && screen.rect[3] > 0.0);
     assert_eq!(screen.label.as_deref(), Some("Terminal output"));
-    assert!(
-        element(&rt, "terminal-line-0")
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("git status")
-    );
-    assert!(
-        element(&rt, "terminal-line-1")
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("On branch main")
-    );
+    assert!(terminal_text(&rt).contains("git status"));
+    assert!(terminal_text(&rt).contains("On branch main"));
     assert!(rt.find("open-terminal").is_none());
     assert!(rt.find("nav-terminal").is_none());
 
     click(&mut rt, "terminal-tab-1");
     advance(&mut rt, 0.2);
-    assert!(
-        element(&rt, "terminal-line-0")
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("cargo test")
-    );
+    assert!(terminal_text(&rt).contains("cargo test"));
     assert!(rt.state.live.as_ref().unwrap().panels.terminal.is_open());
     assert!(crate::panels::terminal_panel_visible(
         rt.state.live.as_ref().unwrap()
@@ -341,34 +356,42 @@ fn terminal_pane_reads_the_prompt_and_coexists_with_files_and_changes() {
     open_inspector(&mut rt);
     click(&mut rt, "nav-files");
     advance(&mut rt, 0.2);
-    assert!(rt.find("terminal-pane").is_some());
-    assert!(rt.state.live.as_ref().unwrap().panels.terminal.is_open());
     assert_eq!(
         rt.state.live.as_ref().unwrap().panels.inspector,
         Screen::Files
     );
+    let (_, pane) = assert_terminal_dock(&rt);
+    let inspector = element(&rt, "inspector-pane").rect;
     assert!(
-        element(&rt, "terminal-line-0")
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("cargo test")
+        inspector[2] >= 280.0 && pane[0] >= rect_right(inspector) - 1.0,
+        "wide Files/Changes keep an independent inspector beside the terminal: {inspector:?} pane={pane:?}"
     );
 
     click(&mut rt, "nav-changes");
     advance(&mut rt, 0.2);
-    assert!(rt.find("terminal-pane").is_some());
     assert_eq!(
         rt.state.live.as_ref().unwrap().panels.inspector,
         Screen::Changes
     );
-    assert!(
-        element(&rt, "terminal-line-0")
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("cargo test")
+
+    // At compact width Files/Changes fold into the left column and leave the
+    // terminal where it is.
+    rt.set_viewport((800.0, 620.0), 1.0);
+    advance(&mut rt, 0.5);
+    let (main, pane) = assert_terminal_dock(&rt);
+    assert_eq!(
+        rt.state.live.as_ref().unwrap().panels.inspector,
+        Screen::Changes
     );
+    assert!(element(&rt, "inspector-pane").rect[2] <= 1.0);
+    let panel = element(&rt, "inspector-panel");
+    assert!(
+        panel.path.starts_with(&element(&rt, "main-pane").path)
+            && rect_right(panel.rect) <= pane[0] + 1.0,
+        "compact Files/Changes use the left workspace column: panel={:?} main={main:?} pane={pane:?}",
+        panel.rect
+    );
+    assert!(terminal_text(&rt).contains("cargo test"));
     assert!(rt.find("nav-terminal").is_none());
 }
 
@@ -418,48 +441,33 @@ fn checkout_wide_login_error_stays_out_of_the_terminal_pane() {
 }
 
 #[test]
-fn terminal_pane_fills_the_bottom_work_area_at_compact_and_wide_sizes() {
+fn terminal_pane_docks_beside_the_workspace_at_compact_and_wide_sizes() {
+    let mut compact = None;
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("terminal", size);
         wait_pane(&mut rt);
-        assert!(rt.find("open-terminal").is_none());
-        assert!(rt.find("nav-terminal").is_none());
+        let (main, pane) = assert_terminal_dock(&rt);
+        assert_inside(&rt, "message-composer", main);
 
-        let pane = element(&rt, "terminal-pane").rect;
-        assert!(
-            pane[2] >= size.0 - 48.0,
-            "{size:?}: pane must span the bottom work area, got {pane:?}"
-        );
-        assert!(
-            pane[2] >= 80.0 * terminal::CELL_W,
-            "{size:?}: pane is narrower than 80 columns: {pane:?}"
-        );
-        assert!(
-            pane[1] + pane[3] >= size.1 - 12.0,
-            "{size:?}: pane must reach the bottom edge, got {pane:?}"
-        );
-
-        let screen = element(&rt, "terminal-screen").rect;
-        assert!(
-            screen[1] >= pane[1] - 1.0 && screen[1] + screen[3] <= pane[1] + pane[3] + 1.0,
-            "{size:?}: terminal surface leaves the pane: {screen:?} in {pane:?}"
-        );
-        assert!(
-            screen[3] >= 6.0 * terminal::CELL_H,
-            "{size:?}: terminal surface is not usable: {screen:?}"
-        );
         let ids = terminal_ids(&rt, "/projects/caelum");
         let (rows, cols) = tab_size(&rt, ids[0]);
-        assert!(cols >= 80, "{size:?}: only {cols} real columns");
         assert_screen_fits(&rt, ids[0]);
-        let last = format!("terminal-line-{}", rows - 1);
-        let line = element(&rt, &last);
-        assert!(
-            line.visible[3] > 0.0,
-            "{size:?}: last row clipped: {line:?}"
-        );
+        if size.0 < 1100.0 {
+            assert!(
+                cols >= 40 && rows >= 24,
+                "{size:?}: compact side terminal needs a usable grid, got {rows}x{cols}"
+            );
+            compact = Some((rows, cols));
+        } else {
+            let (compact_rows, compact_cols) = compact.unwrap();
+            assert!(
+                rows > compact_rows && cols > compact_cols,
+                "{size:?}: wide split exposes a taller/larger grid: compact={compact:?} wide=({rows}, {cols})"
+            );
+        }
 
-        for key in [
+        for item in [
+            "terminal-screen".to_owned(),
             format!("terminal-tab-{}", ids[0].0),
             format!("terminal-tab-{}", ids[1].0),
             "terminal-new".into(),
@@ -467,79 +475,122 @@ fn terminal_pane_fills_the_bottom_work_area_at_compact_and_wide_sizes() {
             "terminal-hide".into(),
             "terminal-resize".into(),
         ] {
-            assert_inside(&rt, &key, pane);
+            assert_inside(&rt, &item, pane);
         }
-
-        let before = terminal_ids(&rt, "/projects/caelum");
-        hide_terminal(&mut rt);
-        assert!(!crate::panels::terminal_panel_visible(
-            rt.state.live.as_ref().unwrap()
-        ));
-        assert_eq!(terminal_ids(&rt, "/projects/caelum"), before);
-        assert!(rt.find("terminal-screen").is_none());
-        ctrl_backtick(&mut rt);
-        wait_pane(&mut rt);
-        assert_eq!(terminal_ids(&rt, "/projects/caelum"), before);
-        assert!(element(&rt, "terminal-screen").focused);
     }
 }
 
 #[test]
-fn terminal_resize_drag_and_tab_switch_keep_the_visible_grid() {
+fn all_six_tab_numbers_stay_readable_at_minimum_width_with_a_long_checkout() {
+    let mut rt = design_runtime("terminal", (800.0, 620.0));
+    let owner = "/projects/caelum";
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        let project = l.app.projects.iter_mut().find(|p| p.path == owner).unwrap();
+        project.name = "A checkout with a long project name".into();
+        for n in 3..=terminal::MAX_TABS {
+            l.panels
+                .terminals
+                .fixture(owner, format!("Terminal {n}"), 40, 24, b"$ ");
+        }
+    });
+    drag_terminal_divider(&mut rt, 200.0);
+    let elements = rt.elements();
+    for (index, id) in terminal_ids(&rt, owner).iter().enumerate() {
+        let tab = element(&rt, &format!("terminal-tab-{}", id.0));
+        let number = (index + 1).to_string();
+        assert_eq!(tab.label, Some(format!("Terminal {number}")));
+        assert!(
+            elements.iter().any(|e| !e.exiting
+                && e.path.starts_with(&tab.path)
+                && e.text.as_deref() == Some(&number)
+                && e.rect[2] >= 5.0),
+            "tab {number} needs a visible digit inside its hit target"
+        );
+    }
+}
+
+#[test]
+fn terminal_horizontal_drag_resizes_columns_and_keeps_rows_and_focus() {
     let mut rt = design_runtime("terminal", (1280.0, 1000.0));
     wait_pane(&mut rt);
     let ids = terminal_ids(&rt, "/projects/caelum");
-    let (rows_before, _) = tab_size(&rt, ids[0]);
-    let height_before = element(&rt, "terminal-pane").rect[3];
+    let (rows_before, cols_before) = tab_size(&rt, ids[0]);
+    let pane_before = element(&rt, "terminal-pane").rect;
+    click(&mut rt, "terminal-screen");
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, "terminal-screen").focused);
 
-    let (x, y) = rt.find("terminal-resize").unwrap();
-    rt.pointer_move(x, y);
-    rt.pointer_down(x, y);
-    rt.pointer_move(x, y - 110.0);
-    rt.pointer_up(x, y - 110.0);
-    advance(&mut rt, 0.3);
+    drag_terminal_divider(&mut rt, -120.0);
 
-    let height_after = element(&rt, "terminal-pane").rect[3];
+    let pane = element(&rt, "terminal-pane").rect;
     assert!(
-        height_after >= height_before + 60.0,
-        "drag should raise the pane: {height_before} -> {height_after}"
+        pane[2] >= pane_before[2] + 60.0,
+        "dragging left should widen the pane: {pane_before:?} -> {pane:?}"
     );
-    let (rows_after, cols_after) = tab_size(&rt, ids[0]);
-    assert!(rows_after > rows_before);
+    assert!((pane[3] - pane_before[3]).abs() <= 1.0);
+    assert!(element(&rt, "terminal-screen").focused);
+    let (rows_wide, cols_wide) = tab_size(&rt, ids[0]);
+    assert_eq!(rows_wide, rows_before, "horizontal drag must keep rows");
+    assert!(
+        cols_wide > cols_before,
+        "horizontal drag did not add columns"
+    );
+    assert_screen_fits(&rt, ids[0]);
+    assert_terminal_dock(&rt);
+
+    drag_terminal_divider(&mut rt, 90.0);
+    assert!(element(&rt, "terminal-pane").rect[2] < pane[2]);
+    assert!(element(&rt, "terminal-screen").focused);
+    let (rows_narrow, cols_narrow) = tab_size(&rt, ids[0]);
+    assert_eq!(rows_narrow, rows_before);
+    assert!(
+        cols_narrow < cols_wide,
+        "dragging right did not remove columns"
+    );
     assert_screen_fits(&rt, ids[0]);
 
-    // Switching to a tab that was hidden during the resize fits it immediately.
+    // A tab hidden during the resize is fitted as soon as it becomes visible.
     click(&mut rt, &format!("terminal-tab-{}", ids[1].0));
     advance(&mut rt, 0.3);
-    assert_eq!(tab_size(&rt, ids[1]), (rows_after, cols_after));
+    assert_eq!(tab_size(&rt, ids[1]), (rows_narrow, cols_narrow));
     assert_screen_fits(&rt, ids[1]);
-
-    hide_terminal(&mut rt);
-    rt.set_viewport((900.0, 700.0), 1.0);
-    advance(&mut rt, 0.4);
-    ctrl_backtick(&mut rt);
-    wait_pane(&mut rt);
-    assert_eq!(terminal_ids(&rt, "/projects/caelum"), ids);
-    assert!(element(&rt, "terminal-screen").focused);
-    let (rows, cols) = tab_size(&rt, ids[1]);
-    assert_screen_fits(&rt, ids[1]);
-    click(&mut rt, &format!("terminal-tab-{}", ids[0].0));
-    advance(&mut rt, 0.3);
-    assert_eq!(tab_size(&rt, ids[0]), (rows, cols));
-    assert!(
-        terminal_text(&rt).contains("git status"),
-        "the hidden tab keeps its transcript"
-    );
 }
 
 #[test]
 fn hiding_terminal_after_switching_conversations_focuses_the_displayed_draft() {
     let mut rt = design_runtime("terminal", (800.0, 620.0));
+    assert_eq!(
+        element(&rt, "sidebar-toggle").label.as_deref(),
+        Some("Show sidebar")
+    );
+    assert!(rt.find("live-session-1").is_none());
     hide_terminal(&mut rt);
+    assert_eq!(
+        element(&rt, "sidebar-toggle").label.as_deref(),
+        Some("Hide sidebar")
+    );
+
     click(&mut rt, "live-draft-0");
     ctrl_backtick(&mut rt);
+    assert!(element(&rt, "terminal-screen").focused);
+    click(&mut rt, "sidebar-toggle");
+    advance(&mut rt, 0.3);
+    assert!(rt.find("live-session-1").is_some());
     click(&mut rt, "live-session-1");
+    advance(&mut rt, 0.3);
+    assert_eq!(
+        element(&rt, "sidebar-toggle").label.as_deref(),
+        Some("Show sidebar")
+    );
+    assert!(rt.find("live-session-1").is_none());
+    assert!(rt.find("terminal-pane").is_some());
+
     hide_terminal(&mut rt);
+    assert!(
+        element(&rt, "sidebar-pane").rect[2] >= 200.0,
+        "hiding the terminal restores the docked sidebar"
+    );
     assert!(element(&rt, "live-draft-1").focused);
 }
 

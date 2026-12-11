@@ -28,7 +28,7 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
         }
         Action::Worktrees => panels::show(s, Screen::Worktrees),
         Action::ToggleSidebar => {
-            s.sidebar.toggle();
+            s.toggle_sidebar();
             live_mut(s).focus();
         }
         Action::ToggleInspector => {

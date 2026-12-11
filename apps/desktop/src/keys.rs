@@ -107,7 +107,7 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     {
         return true;
     } else if shell::is_sidebar_toggle(ev) || ev.is_command('\\') {
-        s.sidebar.toggle();
+        s.toggle_sidebar();
     } else if ev.is_command('i') && ev.mods.alt {
         s.inspector.toggle();
     } else if ev.is_command('n') && ev.mods.shift && s.live.is_some() {

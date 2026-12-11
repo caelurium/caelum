@@ -446,13 +446,19 @@ fn compact_nav(l: &super::Live, k: &Kit) -> El {
         .child(
             ui::highlighted_tab("Home", home, k)
                 .grow(1.0)
-                .on_press(crate::home::open)
+                .on_press(|s: &mut Workspace| {
+                    crate::home::open(s);
+                    s.finish_sidebar_navigation();
+                })
                 .key("nav-home"),
         )
         .child(
             ui::highlighted_tab("Overview", overview, k)
                 .grow(1.0)
-                .on_press(crate::overview::open_from_nav)
+                .on_press(|s: &mut Workspace| {
+                    crate::overview::open_from_nav(s);
+                    s.finish_sidebar_navigation();
+                })
                 .key("nav-overview"),
         )
         .child(
@@ -613,6 +619,7 @@ fn search_field(search: &TextEdit, scoped: bool, k: &Kit) -> El {
 /// The sidebar's primary New session action targets the active project's
 /// default provider instead of borrowing the selected thread's provider.
 fn new_session_default(s: &mut Workspace) {
+    s.terminal_sidebar.end_peek();
     let l = live_mut(s);
     let project = crate::checkouts::navigation_path(l);
     if l.panels.screen == Screen::Remote
@@ -639,6 +646,7 @@ fn toggle_search(s: &mut Workspace, tx: &mut Tx) {
 }
 
 fn open_search(s: &mut Workspace, tx: &mut Tx) {
+    s.set_sidebar_visible(true);
     let l = live_mut(s);
     l.panels.searching_sessions = true;
     l.panels.sessions.focused = true;
@@ -701,6 +709,7 @@ fn select_at(s: &mut Workspace, index: usize, record: bool) {
         .or_insert(false);
     l.panels.screen = Screen::Conversation;
     l.sync_tabs();
+    s.finish_sidebar_navigation();
 }
 
 pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -728,17 +737,14 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if ev.is_command('f') && !ev.mods.shift {
-        if l.panels.searching_sessions {
-            tx.focus("session-search", true);
-            return true;
-        }
-        if l.panels.route_id().is_none()
-            && !(s.inspector.is_open() && l.panels.inspector == Screen::Files)
-        {
-            open_search(s, tx);
-            return true;
-        }
+    if ev.is_command('f')
+        && !ev.mods.shift
+        && (l.panels.searching_sessions
+            || (l.panels.route_id().is_none()
+                && !(s.inspector.is_open() && l.panels.inspector == Screen::Files)))
+    {
+        open_search(s, tx);
+        return true;
     }
     if l.panels.searching_sessions && ev.key == Key::Escape {
         close_search(s, tx);
