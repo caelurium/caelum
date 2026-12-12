@@ -1,10 +1,10 @@
 use caelum_core::application::Task;
 use caelum_protocol::GitHubFeedbackKind;
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Kit, Markdown};
+use rune_kit::Kit;
 
 use crate::live::{live, live_mut};
-use crate::{Workspace, quiet_button, theme, ui};
+use crate::{Workspace, quiet_button, ui};
 
 use super::{action, review::jump_thread};
 
@@ -17,14 +17,21 @@ pub(super) fn comment_view(
 ) -> El {
     let key = (project.into(), url.into());
     let id = comment.id.clone();
-    let selected = live(s)
-        .app
-        .services
-        .reviews
-        .get(&key)
-        .is_some_and(|r| r.selected_comments.contains(&id));
+    let review = live(s).app.services.reviews.get(&key);
+    let selected = review.is_some_and(|r| r.selected_comments.contains(&id));
     let inline = live(s).panels.review_view.tab == 1;
     let link = comment.url.clone();
+    let author = comment
+        .author
+        .as_ref()
+        .map_or("Unknown", |a| a.login.as_str());
+    let label = match comment.state.as_deref() {
+        Some("APPROVED") => format!("{author} · Approved"),
+        Some("CHANGES_REQUESTED") => format!("{author} · Changes requested"),
+        Some("DISMISSED") => format!("{author} · Dismissed"),
+        Some("COMMENTED" | "") | None => author.to_owned(),
+        Some(other) => format!("{author} · {other}"),
+    };
     let header = row()
         .w_full()
         .px(if inline { 9.0 } else { 0.0 })
@@ -33,15 +40,6 @@ pub(super) fn comment_view(
         .center_y()
         .child(
             rune_kit::Checkbox::new(selected)
-                .label(format!(
-                    "{} · {}",
-                    comment
-                        .author
-                        .as_ref()
-                        .map(|a| a.login.as_str())
-                        .unwrap_or("Unknown"),
-                    comment.state.as_deref().unwrap_or("Comment")
-                ))
                 .on_toggle(move |s: &mut Workspace| {
                     let review = live_mut(s).app.services.reviews.get_mut(&key).unwrap();
                     if !review.selected_comments.remove(&id) {
@@ -49,9 +47,23 @@ pub(super) fn comment_view(
                     }
                 })
                 .build(k)
+                .label(&label)
+                .min_w(0.)
+                .shrink()
+                .gap(8.)
+                .child(
+                    text(&label)
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base)
+                        .truncate()
+                        .min_w(0.)
+                        .shrink()
+                        .help_when_truncated(&label)
+                        .a11y_hidden(),
+                )
                 .key(format!("select-comment-{}", comment.id)),
         )
-        .child(rune::el().grow(1.0))
+        .child(rune::el().grow(1.))
         .child(ui::metadata(
             comment.created_at.split('T').next().unwrap_or_default(),
             k,
@@ -64,21 +76,20 @@ pub(super) fn comment_view(
                 .build(k)
                 .label("Open comment on GitHub"),
         );
-    let body = Markdown::new(&comment.body)
-        .selectable(true)
-        .render(&theme::markdown(k));
+    let body = super::review::markdown(
+        s,
+        k,
+        project,
+        url,
+        review.and_then(|r| r.head()).unwrap_or_default(),
+        &comment.body,
+        Some(&comment.id),
+    );
     if !inline {
         return col()
             .w_full()
-            .gap(6.0)
-            .px(if selected { 10.0 } else { 0.0 })
-            .py(if selected { 10.0 } else { 8.0 })
-            .radius(8.0)
-            .fill(if selected {
-                k.alpha(k.c.text_accent, 0.08)
-            } else {
-                rune::Color::TRANSPARENT
-            })
+            .gap(2.0)
+            .py(8.0)
             .child(header)
             .child(col().w_full().pl(24.0).child(body));
     }

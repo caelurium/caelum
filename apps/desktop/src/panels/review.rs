@@ -2,6 +2,7 @@ mod authoring;
 mod composer;
 mod files;
 mod header;
+mod markdown;
 mod threads;
 
 pub(super) use authoring::Editor;
@@ -11,16 +12,17 @@ pub(super) use composer::comment_on_line;
 pub(super) use composer::inline_editor;
 pub(crate) use files::shortcut as review_file_shortcut;
 pub(crate) use header::navigation as review_navigation;
+pub(super) use markdown::markdown;
 pub(super) use threads::{ThreadLocation, jump_thread, thread_actions, thread_key};
 
 use caelum_core::application::Task;
 use caelum_protocol::{GitHubFeedbackKind, GitHubReviewThread};
 use rune::{El, ScrollSpec, col, row, text};
-use rune_kit::{ButtonVariant, Kit, Markdown, ScrollBar};
+use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
 use crate::live::{live, live_mut};
 use crate::ui::Button;
-use crate::{Workspace, quiet_button, theme, ui};
+use crate::{Workspace, quiet_button, ui};
 
 use super::changes::diff_view;
 use super::feedback::{comment_view, thread_view};
@@ -177,53 +179,37 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                     .then(|| review_actions(s, k, project, url, review)),
             );
     }
-    let header = content.max_w(960.0).self_center();
-    let mut content = col().w_full().gap(20.0).pb(16.0);
+    let header = content
+        .max_w(if review.cached() { 960. } else { 1120. })
+        .self_center();
+    let rail = rune::memo::window_layout("review-header").is_some_and(|r| r[2] >= 936.);
+    let mut readiness = (!review.cached())
+        .then(|| crate::merge::view(s, k, project, url, details, layers, rail || compact()));
+    let mut content = col()
+        .w_full()
+        .gap(18.)
+        .pt(if rail { 14. } else { 6. })
+        .pb(16.);
     if review.error.is_some() || review.notice.is_some() {
         content = content.child(notices);
     }
+    if !rail && let Some(status) = readiness.take() {
+        content = content.child(status).child(ui::divider(k));
+    }
     content = content
-        .children(
-            (!review.cached()).then(|| crate::merge::view(s, k, project, url, details, layers)),
-        )
         .child(
             col()
                 .key("review-description")
+                .role("document")
+                .label("Pull request description")
                 .w_full()
-                .gap(10.0)
-                .child(
-                    text("Description")
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_muted),
-                )
-                .child(
-                    Markdown::new(if details.body.trim().is_empty() {
-                        "No description provided."
-                    } else {
-                        &details.body
-                    })
-                    .selectable(true)
-                    .render(&theme::markdown(k)),
-                ),
+                .child(if details.body.trim().is_empty() {
+                    ui::caption("No description provided.", k)
+                } else {
+                    markdown(s, k, project, url, head, &details.body, None)
+                }),
         )
-        .child(ui::divider(k))
-        .child(
-            text("Discussion & reviews")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        );
-    if review.discussion.is_empty() && review.reviews.is_empty() && review.threads.is_empty() {
-        content = content.child(if review.cursors.len() < 3 && review.error.is_none() {
-            ui::skeleton("Loading discussion", 3, k)
-        } else {
-            ui::empty(
-                "No discussion yet",
-                "Review comments and replies will appear here.",
-                k,
-            )
-            .key("review-discussion-empty")
-        });
-    }
+        .child(ui::divider(k));
     let mut discussion = col().w_full().gap(4.0);
     let mut first = true;
     for comment in review.discussion.iter().chain(&review.reviews) {
@@ -240,7 +226,21 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         first = false;
         discussion = discussion.child(thread_view(s, k, project, url, thread));
     }
-    content = content.child(discussion);
+    if first {
+        content = content.child(if review.cursors.len() < 3 && review.error.is_none() {
+            ui::skeleton("Loading discussion", 3, k)
+        } else {
+            ui::caption("No discussion yet", k).key("review-discussion-empty")
+        });
+    } else {
+        content = content.child(
+            col()
+                .w_full()
+                .gap(6.)
+                .child(text("Discussion").font(k.ty.ui_medium).color(k.c.text_base))
+                .child(discussion),
+        );
+    }
     for kind in [
         GitHubFeedbackKind::Discussion,
         GitHubFeedbackKind::Reviews,
@@ -262,12 +262,28 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             ));
         }
     }
-    header
-        .child(scroll(content).key("review-overview-scroll").scroll_bar(k))
-        .children(
-            (!review.selected_comments.is_empty() && !authoring_summary)
-                .then(|| review_actions(s, k, project, url, review)),
-        )
+    let reading = scroll(content).key("review-overview-scroll").scroll_bar(k);
+    let overview = if let Some(status) = readiness {
+        row()
+            .w_full()
+            .grow(1.)
+            .min_h(0.)
+            .gap(48.)
+            .child(reading.min_w(0.).shrink())
+            .child(
+                col().w(344.).h_full().child(
+                    scroll(status.pt(16.).pb(16.))
+                        .key("review-readiness-scroll")
+                        .scroll_bar(k),
+                ),
+            )
+    } else {
+        reading
+    };
+    header.child(overview).children(
+        (!review.selected_comments.is_empty() && !authoring_summary)
+            .then(|| review_actions(s, k, project, url, review)),
+    )
 }
 
 fn review_actions(

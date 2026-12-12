@@ -250,8 +250,11 @@ On wide windows, choose **Split right** in review or press ⇧↵ on a pull
 request in ⌘K. The conversation and [review](previews/rune-light-review-split.png)
 each have an editor in their own column. **Expand review** and **Back to split**
 keep the same diff, pending comment and conversation draft.
-The overview has a centred 960-point reading column. Readiness rows keep
-failures and pending checks visible and collapse successful checks to a line.
+The [PR overview](previews/rune-dark-overview-image.png) gives the description
+and discussion their own reading column. At 936 points and wider, merge actions
+and checks scroll independently on the right. In a narrow pane they move above
+the description. **Checks** names the first failing job even when collapsed.
+Cancelled runs have a separate count and keep their link to GitHub.
 The merge action and method dropdown share the theme’s primary fill.
 The source viewer keeps Add to prompt / Add selection, refresh and find in its
 sticky header. Changes and PR navigation put the filename before the directory.
@@ -364,9 +367,9 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Native crowded](previews/rune-dark-crowded.png) | ![Native images](previews/rune-light-images.png) |
 
-| Caret-aware PR mentions | Check status and timing |
+| Caret-aware PR mentions | Selected review feedback |
 | --- | --- |
-| ![Native mentions](previews/rune-dark-mentions.png) | ![Native checks](previews/rune-dark-checks.png) |
+| ![Native mentions](previews/rune-dark-mentions.png) | ![Selected comment and destination session](previews/rune-dark-checks.png) |
 
 | Searchable models | Compact session actions |
 | --- | --- |

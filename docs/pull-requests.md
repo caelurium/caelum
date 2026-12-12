@@ -24,12 +24,23 @@ A compact header identifies the reviewed repository and PR,
 with its state, title, author, source → destination branches and change counts.
 Long titles use at most two lines; hover truncated titles or branches for the full
 text. The header keeps Back, GitHub and Refresh available while loading or retrying.
-**Overview** puts review/check/branch readiness and merge actions before the
-description, so long descriptions cannot bury blockers. Markdown and discussion
-use a centred reading column. Checks start as a summary; **Details / Hide** expands their aligned
-names, icons, statuses, timing and links. Skipped or unknown results are kept
-distinct from successful checks. **Refresh review** reloads metadata;
-open reviews also refresh every 30 seconds.
+
+In [**Overview**](design/previews/rune-light-overview.png), read the description
+and discussion alongside the merge controls. Checks and merge actions stay in
+place as you scroll. In a [narrow pane](design/previews/rune-dark-merge-blocked-small.png)
+they sit above the description.
+
+The **Checks** summary names the first failure. Expand it to see
+[individual jobs](design/previews/rune-light-check-details.png), with failures
+first. Open a job to see its run, or use **Logs** on a failed GitHub Actions
+job. **Fix in child session** starts work on that failure. Cancelled runs have
+their own count and link. **Refresh review** reloads metadata; open reviews
+also refresh every 30 seconds.
+
+Relative links in Markdown open on GitHub at the reviewed revision. Descriptions
+can show up to four [inline previews](design/previews/rune-dark-overview-image.png)
+from `raw.githubusercontent.com` at that repository and commit. Other images
+and images that can't load appear as links.
 
 ## Files and feedback
 

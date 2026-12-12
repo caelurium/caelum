@@ -36,6 +36,36 @@ fn review_summaries_distinguish_unknown_checks_and_unmergeable_states() {
 }
 
 #[test]
+fn cancelled_checks_are_not_failures_and_only_a_failed_job_is_featured() {
+    use crate::application::presentation::{CheckSummary, Outcome};
+    let checks: Vec<caelum_protocol::GitHubStatusCheck> = serde_json::from_value(json!([
+        {"__typename":"StatusContext","context":"Format","state":"SUCCESS"},
+        {"__typename":"CheckRun","name":"Old build","status":"COMPLETED","conclusion":"CANCELLED"},
+        {"__typename":"CheckRun","name":"Tests","status":"IN_PROGRESS"},
+        {"__typename":"CheckRun","name":"No result","status":"COMPLETED"},
+        {"__typename":"CheckRun","name":"Package","status":"COMPLETED","conclusion":"SKIPPED"},
+        {"__typename":"CheckRun","name":"Coverage","status":"COMPLETED","conclusion":"NEUTRAL"},
+        {"__typename":"StatusContext","context":"Integration","state":"FAILURE"}
+    ]))
+    .unwrap();
+    let cancelled = CheckSummary::new(Some(&checks[..2]));
+    assert_eq!(cancelled.outcome, Outcome::Interrupted);
+    assert_eq!(cancelled.detail, "1 cancelled · 1 passed");
+    assert_eq!(cancelled.first_failure, None);
+    assert_eq!(
+        CheckSummary::new(Some(&checks[..3])).outcome,
+        Outcome::Running
+    );
+    let mixed = CheckSummary::new(Some(&checks));
+    assert_eq!(mixed.outcome, Outcome::Failure);
+    assert_eq!(mixed.first_failure, Some("Integration"));
+    assert_eq!(
+        mixed.detail,
+        "1 failed · 1 running · 1 cancelled · 1 unknown · 1 skipped · 1 neutral · 1 passed"
+    );
+}
+
+#[test]
 fn addressing_review_feedback_submits_to_the_target_and_preserves_its_draft() {
     let mut app = workspace();
     let url = "https://github.com/example/project/pull/1";

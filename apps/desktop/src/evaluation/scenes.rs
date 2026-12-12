@@ -223,6 +223,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("overview", |s| scene(s, "overview")),
     ("overview-empty", |s| scene(s, "overview-empty")),
     ("overview-blocked", |s| scene(s, "overview-blocked")),
+    ("overview-image", |s| scene(s, "overview-image")),
     ("overview-long", |s| scene(s, "overview-long")),
     ("overview-stale", |s| scene(s, "overview-stale")),
     ("overview-cached", |s| scene(s, "overview-cached")),

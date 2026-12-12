@@ -201,16 +201,46 @@ fn long_descriptions_leave_readiness_visible_and_checks_reachable_in_both_themes
                 );
             }
             let readiness = element(&rt, "review-merge-box");
+            let description = element(&rt, "review-description");
             assert!(
-                element(&rt, "review-description").rect[1] >= readiness.rect[1] + readiness.rect[3]
+                description.visible[3] >= 150.,
+                "the body should be readable immediately"
             );
+            if size.0 == 800. {
+                assert!(description.rect[1] >= readiness.rect[1] + readiness.rect[3]);
+                assert!(rt.find("review-readiness-scroll").is_none());
+            } else {
+                assert!(description.rect[0] + description.rect[2] < readiness.rect[0]);
+                let branch = element(&rt, "review-branch");
+                assert!((description.rect[1] - branch.rect[1]).abs() < 4.);
+                rt.update(|_, tx| tx.scroll_to_y("review-overview-scroll", 500.));
+                advance(&mut rt, 0.3);
+                assert!(element(&rt, "review-description").rect[1] < 0.);
+                assert_eq!(element(&rt, "review-merge-box").rect, readiness.rect);
+            }
             assert!(!element(&rt, "merge-pull-request").focusable);
+            let failed_job = "Build native desktop / aarch64-apple-darwin";
+            assert!(
+                rt.elements().iter().any(|e| !e.exiting
+                    && e.text.as_deref() == Some(failed_job)
+                    && e.visible[3] > 0.)
+            );
             click(&mut rt, "review-checks-toggle");
             assert_eq!(element(&rt, "review-checks-toggle").expanded, Some(true));
             assert_eq!(
                 element(&rt, "check-name-0").text.as_deref(),
-                Some("Build native desktop / aarch64-apple-darwin")
+                Some(failed_job)
             );
+            assert_eq!(
+                element(&rt, "check-name-2").text.as_deref(),
+                Some("Previous build")
+            );
+            for action in ["check-logs-0", "check-fix-0"] {
+                let e = element(&rt, action);
+                assert!(e.focusable && e.visible[2] >= e.rect[2] - 1., "{e:?}");
+            }
+            assert!(rt.find("check-logs-2").is_none());
+            assert!(rt.find("check-fix-2").is_none());
             reveal(&mut rt, "merge-controls");
             click(&mut rt, "review-tab-1");
             let diff = rt
@@ -220,6 +250,42 @@ fn long_descriptions_leave_readiness_visible_and_checks_reachable_in_both_themes
                 .unwrap();
             assert!(diff.visible[3] >= 240.0, "{size:?} code viewport: {diff:?}");
         }
+    }
+}
+
+#[test]
+fn a_cancelled_run_keeps_its_link_without_a_fix_or_a_missing_review_warning() {
+    for width in [800., 1280.] {
+        let mut rt = design_runtime("overview-image", (width, 720.));
+        assert!(rt.find("review-approval").is_none());
+        assert!(element(&rt, "merge-pull-request").focusable);
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .filter(|e| !e.exiting && e.text.as_deref() == Some("Description"))
+                .count(),
+            1,
+        );
+        let preview = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.label.as_deref() == Some("Starry Columns background"))
+            .unwrap();
+        assert!(preview.focusable && preview.visible[3] > 80., "{preview:?}");
+        assert!(
+            element(&rt, "review-checks-toggle")
+                .label
+                .unwrap()
+                .contains("1 cancelled · 2 passed")
+        );
+        click(&mut rt, "review-checks-toggle");
+        assert_eq!(
+            element(&rt, "check-name-0").text.as_deref(),
+            Some("Previous build")
+        );
+        assert!(element(&rt, "check-0").focusable);
+        assert!(rt.find("check-fix-0").is_none());
+        assert!(rt.find("check-logs-0").is_none());
     }
 }
 

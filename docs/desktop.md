@@ -487,8 +487,9 @@ checkouts prevent removal.
 
 PR review has **Overview** and **Files changed** tabs. Its compact header identifies
 the reviewed repository and PR, with source → destination branches and change counts.
-Overview puts checks, review status, branch readiness and merge actions above the
-description and discussion. Files changed keeps searchable file/thread
+In [Overview](design/previews/rune-light-overview.png), checks and merge actions
+stay beside the description and discussion, or move above them in a narrow pane.
+Expand **Checks** to open a run or inspect a failed job. Files changed keeps searchable file/thread
 navigation beside the continuous diff; the file list can be collapsed in compact windows.
 Inline feedback, collapsed resolved threads, outdated context and missing/binary
 patches remain available. Open reviews refresh every 30 seconds and preserve their

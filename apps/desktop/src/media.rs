@@ -148,7 +148,20 @@ impl State {
         id
     }
     fn image(&self, data: &str, fixture: bool) -> Result<Option<Image>, String> {
-        let id = self.hash_data(data);
+        self.cached(self.hash_data(data), data, fixture, |cache, data| {
+            Attachment::image_bytes(data)
+                .ok_or_else(|| "Unsupported image".into())
+                .map(|(mime, bytes)| cache.load_mime(bytes, &mime, 900.0, 2.0))
+        })
+    }
+
+    fn cached(
+        &self,
+        id: blake3::Hash,
+        data: &str,
+        fixture: bool,
+        decode: impl FnOnce(&ImageCache, &str) -> Result<Image, String> + Send + 'static,
+    ) -> Result<Option<Image>, String> {
         let generation = rune::runtime::commit_generation();
         let mut decoded = self.decoded.lock().unwrap();
         if let Some((used, result)) = decoded.get_mut(&id) {
@@ -179,9 +192,7 @@ impl State {
         let wake = self.wake.clone();
         let data = data.to_owned();
         let load = move || {
-            let result = Attachment::image_bytes(&data)
-                .ok_or_else(|| "Unsupported image".into())
-                .map(|(mime, bytes)| cache.load_mime(bytes, &mime, 900.0, 2.0));
+            let result = decode(&cache, &data);
             if let Some((_, value)) = target.lock().unwrap().get_mut(&id) {
                 *value = Some(result);
             }
@@ -196,6 +207,35 @@ impl State {
             Ok(None)
         }
     }
+}
+
+pub(crate) fn review_image(
+    s: &Workspace,
+    project: &str,
+    source: &str,
+    request: caelum_core::github::ReviewImage,
+) -> Option<Image> {
+    let l = live(s);
+    let image = if l.fixture {
+        let image = l.media.image(data(s, project, source)?, true).ok()??;
+        image.wait().ok()?;
+        image
+    } else {
+        l.media
+            .cached(
+                blake3::hash(source.as_bytes()),
+                source,
+                false,
+                move |cache, _| {
+                    request
+                        .fetch()
+                        .map(|bytes| cache.load_scaled(bytes, 720., 2.))
+                        .ok_or_else(|| "Image unavailable".into())
+                },
+            )
+            .ok()??
+    };
+    (image.is_ready() && image.error().is_none()).then_some(image)
 }
 
 fn data<'a>(s: &'a Workspace, project: &str, source: &'a str) -> Option<&'a str> {

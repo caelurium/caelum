@@ -141,7 +141,10 @@ interactions = {
     ]),
     "provider-history": ("session-feed", [{"t": 0.15, "key": "live-session-3"}, {"t": 0.3, "key": "live-draft-3"}, {"t": 0.4, "paste": "/sessions"}, {"t": 0.55, "type": "key", "name": "Enter"}]),
     "composer-focus": ("", [{"t": 0.25, "key": "live-draft-0"}]),
-    "check-details": ("merge-ready", [{"t": 0.25, "key": "review-checks-toggle"}]),
+    "check-details": ("overview-blocked", [
+        {"t": 0.25, "key": "review-checks-toggle"},
+        {"t": 0.5, "type": "move", "x": 0, "y": 0},
+    ]),
     "worktree-base": ("worktree-create", [{"t": 0.25, "key": "worktree-base-trigger"}]),
     "user-copy": ("messages", [
         {"t": 0.15, "type": "scroll", "key": "live-transcript-0", "dy": 180, "dur": 0.15},
@@ -150,7 +153,10 @@ interactions = {
     "merge-method": ("checks", [{"t": 0.25, "key": "merge-method-trigger"}]),
     "auto-merge-enabling": ("merge-blocked", [{"t": 0.25, "key": "set-auto-merge"}]),
     "auto-merge-disabling": ("merge-auto-enabled", [{"t": 0.25, "key": "set-auto-merge"}]),
-    "overview-long-checks": ("overview-long", [{"t": 0.25, "key": "review-checks-toggle"}]),
+    "overview-long-checks": ("overview-long", [
+        {"t": 0.25, "key": "review-checks-toggle"},
+        {"t": 0.5, "type": "move", "x": 0, "y": 0},
+    ]),
     "workspace-menu": ("", [{"t": 0.25, "key": "workspace-trigger"}]),
     "overview-inspector": ("overview", [{"t": 0.25, "key": "workspace-trigger"}, {"t": 0.5, "key": "workspace-item0"}]),
     "provider-dropdown": ("providers", [{"t": 0.25, "key": "Default effort-trigger"}]),
@@ -295,7 +301,7 @@ scenes += ("worktree-create", "shell-output", "shells-many", "messages", "archiv
 scenes += ("composer-options", "composer-commands", "composer-long-command", "composer-split", "files-tabs", "files-search", "tools-collapsed", "merge-ready", "merge-blocked", "merge-pending", "merge-conflicts", "merge-behind", "merge-draft", "merge-merged", "merge-closed")
 scenes += ("terminal", "vercel-solo", "vercel-workspace")
 scenes += ("merge-auto-enabled", "merge-auto-error")
-scenes += ("overview-cached",)
+scenes += ("overview-cached", "overview-image")
 scenes += ("provider-timeout", "provider-rejection")
 scenes += ("turn-summary", "turn-summary-compact", "message-actions", "steering")
 scenes += ("work-fold", "work-fold-expanded", "work-fold-live", "work-fold-failed", "work-fold-exit")
@@ -448,6 +454,8 @@ EXPECTATIONS = {
     "overview-worktree-search": Expect(texts=("New worktree", "fix/key-navigation")),
     "overview-pr-search": Expect(texts=("Keep keyboard focus in the editor", "rune · #42 · into main")),
     "overview-review": Expect(texts=("Refine session navigation", "feat/session-navigation", "src/workspace.rs")),
+    "overview-image": Expect((("link", "Starry Columns background"),), texts=("Description", "1 cancelled · 2 passed")),
+    "check-details": Expect((("button", "Logs"), ("button", "Fix in child session")), texts=("1 failed · 1 running · 1 cancelled · 1 passed", "Previous build")),
     "project-switcher": Expect(
         (("dialog", "Projects"), ("button", "Open project caelum"), ("button", "Open project rune"),
          ("button", "Show 15 worktrees for caelum"), ("button", "Choose a checkout on build-box")),

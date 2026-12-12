@@ -567,114 +567,129 @@ pub struct Check<'a> {
 }
 impl<'a> Check<'a> {
     pub fn new(check: &'a GitHubStatusCheck, now: u64) -> Self {
-        match check {
+        let (name, label, outcome) = check_result(check);
+        let (url, timing) = match check {
             GitHubStatusCheck::CheckRun {
-                name,
-                status,
-                conclusion,
                 details_url,
                 started_at,
                 completed_at,
                 ..
             } => {
-                let label = conclusion
-                    .as_deref()
-                    .filter(|c| !c.is_empty())
-                    .unwrap_or(status);
-                let timing = started_at
+                let start = started_at.as_deref().and_then(timestamp);
+                let end = completed_at
                     .as_deref()
                     .and_then(timestamp)
-                    .map(|start| {
-                        duration(
-                            completed_at
-                                .as_deref()
-                                .and_then(timestamp)
-                                .unwrap_or(now)
-                                .saturating_sub(start),
-                        )
-                    })
-                    .unwrap_or_else(|| "—".into());
-                Self {
-                    name,
-                    label,
-                    url: details_url.as_deref(),
-                    outcome: outcome(label, status.eq_ignore_ascii_case("completed")),
-                    timing,
-                }
+                    .or((outcome == Outcome::Running).then_some(now));
+                let elapsed = start
+                    .zip(end)
+                    .and_then(|(start, end)| end.checked_sub(start));
+                (details_url, elapsed.map(duration))
             }
-            GitHubStatusCheck::StatusContext {
-                context,
-                state,
-                target_url,
-                ..
-            } => Self {
-                name: context,
-                label: state,
-                url: target_url.as_deref(),
-                outcome: outcome(state, true),
-                timing: "—".into(),
-            },
+            GitHubStatusCheck::StatusContext { target_url, .. } => (target_url, None),
+        };
+        Self {
+            name,
+            label,
+            url: url.as_deref(),
+            outcome,
+            timing: timing.unwrap_or_else(|| "—".into()),
         }
     }
 }
 
-pub struct CheckSummary {
+// Collapsed summaries don't need to parse or format every job's timestamps.
+fn check_result(check: &GitHubStatusCheck) -> (&str, &str, Outcome) {
+    match check {
+        GitHubStatusCheck::CheckRun {
+            name,
+            status,
+            conclusion,
+            ..
+        } => {
+            let label = conclusion
+                .as_deref()
+                .filter(|c| !c.is_empty())
+                .unwrap_or(status);
+            let result = if label.eq_ignore_ascii_case("completed") {
+                Outcome::Unknown
+            } else {
+                outcome(label, status.eq_ignore_ascii_case("completed"))
+            };
+            (name, label, result)
+        }
+        GitHubStatusCheck::StatusContext { context, state, .. } => {
+            (context, state, outcome(state, true))
+        }
+    }
+}
+
+pub struct CheckSummary<'a> {
     pub title: &'static str,
     pub detail: String,
     pub outcome: Outcome,
+    pub first_failure: Option<&'a str>,
 }
 
-impl CheckSummary {
-    pub fn new(checks: Option<&[GitHubStatusCheck]>) -> Self {
+impl<'a> CheckSummary<'a> {
+    pub fn new(checks: Option<&'a [GitHubStatusCheck]>) -> Self {
         let Some(checks) = checks else {
             return Self {
                 title: "Waiting for checks",
                 detail: "GitHub hasn't reported check results yet.".into(),
                 outcome: Outcome::Running,
+                first_failure: None,
             };
         };
         let mut passed = 0;
         let mut failed = 0;
         let mut running = 0;
-        let mut other = 0;
-        for check in checks {
-            match Check::new(check, 0).outcome {
+        let mut cancelled = 0;
+        let mut skipped = 0;
+        let mut neutral = 0;
+        let mut unknown = 0;
+        let mut first_failure = None;
+        for (name, label, result) in checks.iter().map(check_result) {
+            match result {
                 Outcome::Success => passed += 1,
-                Outcome::Failure | Outcome::Interrupted => failed += 1,
+                Outcome::Failure => {
+                    first_failure.get_or_insert(name);
+                    failed += 1;
+                }
+                Outcome::Interrupted => cancelled += 1,
                 Outcome::Running => running += 1,
-                _ => other += 1,
+                Outcome::Neutral if label.eq_ignore_ascii_case("neutral") => neutral += 1,
+                Outcome::Neutral => skipped += 1,
+                Outcome::Unknown => unknown += 1,
             }
         }
-        let (title, outcome) = if checks.is_empty() {
-            ("No checks configured", Outcome::Neutral)
-        } else if failed > 0 {
-            ("Some checks need attention", Outcome::Failure)
-        } else if running > 0 {
-            ("Checks are in progress", Outcome::Running)
-        } else if other > 0 {
-            ("Check results reported", Outcome::Unknown)
-        } else {
-            ("All checks have passed", Outcome::Success)
-        };
-        let detail = if checks.is_empty() {
-            "This repository hasn't reported any checks.".into()
-        } else {
-            [
-                (passed, "passed"),
-                (failed, "failed or cancelled"),
-                (running, "running"),
-                (other, "skipped or unknown"),
-            ]
-            .into_iter()
-            .filter(|(n, _)| *n > 0)
-            .map(|(n, label)| format!("{n} {label}"))
-            .collect::<Vec<_>>()
-            .join(" · ")
+        let mut results = [
+            (failed, "failed", Outcome::Failure),
+            (running, "running", Outcome::Running),
+            (cancelled, "cancelled", Outcome::Interrupted),
+            (unknown, "unknown", Outcome::Unknown),
+            (skipped, "skipped", Outcome::Neutral),
+            (neutral, "neutral", Outcome::Neutral),
+            (passed, "passed", Outcome::Success),
+        ]
+        .into_iter()
+        .filter(|(n, _, _)| *n > 0)
+        .peekable();
+        let Some(&(_, _, outcome)) = results.peek() else {
+            return Self {
+                title: "No checks reported",
+                detail: "This repository hasn't reported any checks.".into(),
+                outcome: Outcome::Neutral,
+                first_failure: None,
+            };
         };
         Self {
-            title,
-            detail,
+            title: "Checks",
+            detail: results
+                .map(|(n, label, _)| format!("{n} {label}"))
+                .collect::<Vec<_>>()
+                .join(" · "),
             outcome,
+            first_failure,
         }
     }
 }
@@ -712,14 +727,14 @@ impl MergeReadiness {
             )
         } else if details.mergeable == "CONFLICTING" || details.merge_state_status == "DIRTY" {
             (
-                "This branch has conflicts",
+                "Merge conflicts",
                 "Resolve the conflicts before merging into the base branch.",
                 Outcome::Failure,
                 false,
             )
         } else if details.mergeable != "MERGEABLE" {
             (
-                "Checking merge readiness",
+                "Checking mergeability",
                 "GitHub is calculating whether this branch can be merged.",
                 Outcome::Running,
                 false,
@@ -727,31 +742,31 @@ impl MergeReadiness {
         } else {
             match details.merge_state_status.as_str() {
                 "CLEAN" | "HAS_HOOKS" => (
-                    "No conflicts with the base branch",
+                    "Ready to merge",
                     "This branch can be merged automatically.",
                     Outcome::Success,
                     true,
                 ),
                 "BEHIND" => (
-                    "This branch is out of date",
+                    "Branch out of date",
                     "Update it with the latest changes from the base branch.",
                     Outcome::Interrupted,
                     true,
                 ),
                 "BLOCKED" => (
-                    "Merging is blocked",
+                    "Merge blocked",
                     "Required reviews or repository rules are not yet satisfied.",
                     Outcome::Interrupted,
                     false,
                 ),
                 "UNSTABLE" => (
-                    "Some checks need attention",
+                    "Merge available",
                     "Review the check results before merging this branch.",
                     Outcome::Interrupted,
                     true,
                 ),
                 _ => (
-                    "Checking merge readiness",
+                    "Checking mergeability",
                     "GitHub hasn't reported a merge decision yet.",
                     Outcome::Running,
                     false,
@@ -769,31 +784,9 @@ impl MergeReadiness {
 }
 
 fn timestamp(value: &str) -> Option<u64> {
-    let date = value.get(..10)?;
-    let parts: Vec<i64> = date
-        .split('-')
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .ok()?;
-    let [mut y, m, d] = parts.as_slice() else {
-        return None;
-    };
-    y -= i64::from(*m <= 2);
-    let era = y.div_euclid(400);
-    let year = y - era * 400;
-    let month = *m + if *m > 2 { -3 } else { 9 };
-    let days =
-        era * 146097 + year * 365 + year / 4 - year / 100 + (153 * month + 2) / 5 + *d - 1 - 719468;
-    let time: Vec<i64> = value
-        .get(11..19)?
-        .split(':')
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .ok()?;
-    let [h, m, s] = time.as_slice() else {
-        return None;
-    };
-    u64::try_from((days * 86400 + h * 3600 + m * 60 + s) * 1000).ok()
+    let at =
+        time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()?;
+    u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()
 }
 
 #[cfg(test)]
