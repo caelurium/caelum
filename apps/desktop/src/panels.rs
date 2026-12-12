@@ -44,6 +44,7 @@ pub use changes::select_change;
 pub use context_breakdown::context_meter;
 pub use context_breakdown::context_pill;
 use files::find_next;
+pub(crate) use files::{file_search_scene, poll as poll_files};
 pub use links::open_link;
 pub use overlays::overlays;
 pub use queue::composer_context;
@@ -185,10 +186,9 @@ pub struct Panels {
     pub(crate) expanded_checks: HashSet<Target>,
     // Rune may finish an IME/focus event for a field after its review was invalidated.
     detached_review_input: TextEdit,
-    search: TextEdit,
+    browser: files::Browser,
     find: TextEdit,
     finding: Find,
-    content_search: bool,
     pub review: Option<(String, String)>,
     pub(crate) review_return: Screen,
     change_file: Option<(String, String)>,
@@ -250,10 +250,9 @@ impl Default for Panels {
             merge_menu: false,
             expanded_checks: Default::default(),
             detached_review_input: TextEdit::new(""),
-            search: TextEdit::new(""),
+            browser: Default::default(),
             find: TextEdit::new(""),
             finding: Find::Closed,
-            content_search: false,
             review: None,
             review_return: Screen::Conversation,
             change_file: None,
@@ -377,7 +376,8 @@ impl Panels {
             self.change_diff = DiffState::default();
             self.change_hash = 0;
         }
-        let document = app.active_project.as_ref().and_then(|p| {
+        let project = files::project(app, self.screen);
+        let document = project.as_ref().and_then(|p| {
             app.services
                 .checkouts
                 .get(p)?
@@ -433,8 +433,7 @@ impl Panels {
         }
         self.synced = Some(signature);
         let mut changed = form_changed;
-        if let Some((project, checkout)) = app
-            .active_project
+        if let Some((project, checkout)) = project
             .as_ref()
             .and_then(|p| app.services.checkouts.get(p).map(|c| (p, c)))
             && let Some(path) = &checkout.selected_file
@@ -684,22 +683,15 @@ pub fn show(s: &mut Workspace, screen: Screen) {
     };
     match screen {
         Screen::Files => {
-            live.app.refresh_files();
-            if let Some(saved) = live.app.preferences.files.get(&project).cloned() {
-                for path in saved.expanded {
-                    live.app.task(Task::Directory {
-                        project: project.clone(),
-                        path,
-                        offset: 0,
-                    });
-                }
-                if let Some(path) = saved
+            files::refresh_project(live, &project);
+            if let Some(saved) = live.app.preferences.files.get(&project)
+                && let Some(path) = saved
                     .selected
-                    .filter(|path| !saved.scroll.contains_key(path))
-                    && let Some(line) = saved.line.get(&path)
-                {
-                    live.panels.pending_line = Some((project, path, *line));
-                }
+                    .as_ref()
+                    .filter(|p| !saved.scroll.contains_key(*p))
+                && let Some(line) = saved.line.get(path)
+            {
+                live.panels.pending_line = Some((project, path.clone(), *line));
             }
         }
         Screen::Changes => live.app.task(Task::Git { project }),
@@ -708,10 +700,13 @@ pub fn show(s: &mut Workspace, screen: Screen) {
 }
 
 pub(crate) fn find_files(s: &mut Workspace, content: bool) {
-    show(s, Screen::Files);
-    let panels = &mut live_mut(s).panels;
-    panels.content_search = content;
-    panels.search.focused = true;
+    if !s.inspector.is_open()
+        || live(s).panels.inspector != Screen::Files
+        || live(s).panels.route_id().is_some()
+    {
+        show(s, Screen::Files);
+    }
+    files::focus_search(live_mut(s), content);
 }
 
 fn checkout_error(s: &Workspace) -> Option<&str> {

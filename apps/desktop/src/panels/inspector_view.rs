@@ -23,6 +23,11 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
             .key(format!("nav-{}", name.to_lowercase()));
         tabs = tabs.child(tab);
     }
+    let panel = live(s).panels.inspector;
+    tabs = tabs.child(rune::el().grow(1.0));
+    if panel == Screen::Files {
+        tabs = tabs.children(files::controls(live(s), k));
+    }
     let mut content = col()
         .key("inspector-panel")
         .w_full()
@@ -31,7 +36,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
         .fill(surface(k))
         .border(1.0, k.c.border_base)
         .child(
-            tabs.child(rune::el().grow(1.0)).child(
+            tabs.child(
                 quiet_button(&glyphs::CLOSE, "Hide inspector")
                     .on_press(|s: &mut Workspace| s.inspector.set_open(false))
                     .build(k)
@@ -39,14 +44,13 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
             ),
         )
         .child(rune::el().w_full().h(1.0).fill(k.c.border_base));
-    let panel = live(s).panels.inspector;
     if !remote && let Some(error) = checkout_error(s) {
         content = content.child(ui::caption(error, k).color(k.c.danger.fg).padding(12.0));
     }
     content.child(match (remote, panel) {
         (true, Screen::Changes) => crate::remote::inspector(s, k),
-        (true, Screen::Files) => files::boat(s, k).padding(12.0),
+        (true, Screen::Files) => files::boat(s, k).padding(8.0),
         (_, Screen::Changes) => changes::changes(s, k),
-        _ => files::files(s, k).padding(12.0),
+        _ => files::files(s, k).padding(8.0),
     })
 }

@@ -76,6 +76,20 @@ is on. It hides routine tool calls and reasoning but keeps failed commands visib
 | --- | --- |
 | ![Thread switcher with project and provider names](previews/rune-dark-thread-switcher-small.png) | ![File switcher with the full filename and parent directory](previews/rune-light-file-switcher-small.png) |
 
+In **Files**, the highlight stays on the open file as you browse with the
+arrow keys. Use ←/→ to close and open folders, type to jump to a name, and
+press Enter to open a file. Git status sits beside changed files. A dot marks
+collapsed folders with changes. Drag the divider above the tabs to give the
+tree or preview more room. Double-click it to reset.
+
+Press ⌘P to search **Paths** or ⇧⌘F to find **Text** in this checkout.
+Use ↑/↓ to choose a result and Enter to open it at the matching line.
+Escape clears the search and reveals the file in the tree.
+
+| Project files | Search inside files |
+| --- | --- |
+| ![Nested folders, a modified file and the selected main.rs](previews/rune-dark-files-tree.png) | ![Compact text search with highlighted matches and line numbers](previews/rune-light-files-search-small.png) |
+
 The command palette (⌘K) puts recent sessions just below **New session**,
 **New session in…** and **New general chat**. Type to search the full
 session history, including archived conversations and saved

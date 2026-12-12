@@ -150,11 +150,35 @@ fn boat_files_use_the_selected_vm_tree_when_the_vm_supports_browsing() {
     assert!(rt.find("file-tree-vm-only.rs").is_some());
     assert!(rt.find("file-tree-local-only.rs").is_none());
     click(&mut rt, "file-tree-vm-only.rs");
-    let live = live_mut(&mut rt.state);
-    assert!(live.app.commands().iter().any(|(_, command)| matches!(
-        command,
-        Command::Task(Task::File { project: p, path }) if p == &project && path == "vm-only.rs"
-    )));
+    let (request, _) = live_mut(&mut rt.state)
+        .app
+        .commands()
+        .into_iter()
+        .find(|(_, command)| matches!(
+            command,
+            Command::Task(Task::File { project: p, path }) if p == &project && path == "vm-only.rs"
+        ))
+        .expect("read from the selected VM");
+    rt.update(|s, _| {
+        let file = caelum_protocol::ProjectFileContent {
+            path: "vm-only.rs".into(),
+            content: "fn vm_only() {}".into(),
+            size_bytes: 15,
+            truncated: false,
+        };
+        live_mut(s).app.apply(Event::Completed(
+            request,
+            Ok(Reply::Task(caelum_core::application::TaskReply::File(file))),
+        ));
+    });
+    advance(&mut rt, 0.25);
+    assert!(element(&rt, "file-tree-vm-only.rs").item_selected);
+    let source = crate::code_view::source_key(&project, "vm-only.rs");
+    assert!(rt.elements().iter().any(|e| {
+        e.path.contains(&source)
+            && e.text.as_deref().is_some_and(|t| t.contains("vm_only"))
+            && e.visible[3] > 0.
+    }));
 }
 
 #[test]

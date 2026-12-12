@@ -321,6 +321,9 @@ pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         }
         crate::remote::native::ensure_terminal(live);
         let mut changed = live.poll(tx);
+        if s.inspector.is_open() && live.panels.inspector == crate::panels::Screen::Files {
+            changed |= crate::panels::poll_files(live, tx);
+        }
         changed |= crate::panels::poll_terminal_open(live, tx);
         if !live.app.remote.removed.is_empty() {
             return crate::remote::finish_removals(s);

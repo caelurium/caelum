@@ -14,7 +14,7 @@ use super::review::{Owner, comment_on_line};
 use super::scroll;
 
 /// One badge for the most significant staged/worktree state, coloured by meaning.
-fn status_badge(index: &str, worktree: &str, k: &Kit) -> (String, rune::Color) {
+pub(super) fn status_badge(index: &str, worktree: &str, k: &Kit) -> (String, rune::Color) {
     let (index, worktree) = (index.trim(), worktree.trim());
     let code = if index == "?" && worktree == "?" {
         "??".to_owned()

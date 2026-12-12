@@ -1,22 +1,76 @@
 mod preview;
+mod search;
+mod tree;
+pub(crate) use search::file_search_scene;
 
-use caelum_core::application::Task;
-use caelum_protocol::{ProjectEntryKind, ProjectSearchMode};
-use rune::{El, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Kit, ScrollBar, diff, glyphs};
+use caelum_core::application::{Task, Workspace as Application};
+use rune::{Cursor, Drag, El, Phase, Tx, col, row, text};
+use rune_kit::{Kit, diff, glyphs};
 
-use crate::context::EditMenu;
 use crate::live::{Live, live, live_mut};
 use crate::{Workspace, quiet_button, ui};
 
-use super::{action, label};
+use super::Screen;
 
-fn context_project(l: &Live) -> Option<String> {
-    if l.panels.screen == super::Screen::Remote {
-        let id = l.app.remote.saved.selected.as_deref()?;
+#[derive(Default)]
+pub(super) struct Browser {
+    project: Option<String>,
+    tree: tree::Tree,
+    search: search::Search,
+    height: f32,
+}
+
+pub(super) fn project(app: &Application, screen: Screen) -> Option<String> {
+    if screen == Screen::Remote {
+        let id = app.remote.saved.selected.as_deref()?;
         return Some(caelum_core::remote::native::project_key(id));
     }
-    l.app.active_project.clone()
+    app.active_project.clone()
+}
+
+fn context_project(l: &Live) -> Option<String> {
+    project(&l.app, l.panels.screen)
+}
+
+fn sync_owner(l: &mut Live) -> bool {
+    let owner = context_project(l);
+    let browser = &mut l.panels.browser;
+    if browser.project == owner {
+        return false;
+    }
+    browser.project = owner;
+    browser.tree = Default::default();
+    browser.search = Default::default();
+    true
+}
+
+pub(crate) fn poll(l: &mut Live, tx: &mut Tx) -> bool {
+    let changed = sync_owner(l);
+    let browser = &mut l.panels.browser;
+    let Some(project) = &browser.project else {
+        return changed;
+    };
+    if browser.search.active() {
+        browser.search.poll(&mut l.app, project, l.clock, tx) || changed
+    } else {
+        browser.tree.sync(&mut l.app, project, tx) || changed
+    }
+}
+
+pub(super) fn focus_search(l: &mut Live, content: bool) {
+    sync_owner(l);
+    l.panels.browser.search.focus(content, l.clock);
+}
+
+pub(super) fn open(l: &mut Live, project: &str, path: &str, line: Option<usize>) {
+    sync_owner(l);
+    l.panels.pending_line = line.map(|line| (project.into(), path.into(), line));
+    l.panels.preview_page = line.unwrap_or(1).saturating_sub(1) / 200;
+    l.panels.selection = None;
+    l.app.open_file(project.into(), path.into());
+    if l.panels.browser.project.as_deref() == Some(project) {
+        l.panels.browser.tree.reveal(path);
+    }
 }
 
 fn select_tab(s: &mut Workspace, path: &str, tx: &mut Tx) {
@@ -36,10 +90,12 @@ fn select_tab(s: &mut Workspace, path: &str, tx: &mut Tx) {
             crate::code_view::source_key(&project, path)
         ));
     } else {
+        l.panels.pending_line = None;
         l.panels.preview_page = 0;
         l.panels.selection = None;
     }
     l.app.open_file(project, path.to_owned());
+    l.panels.browser.tree.reveal(path);
 }
 
 fn tab_switcher(s: &Workspace, k: &Kit) -> El {
@@ -82,7 +138,7 @@ fn tab_name(name: &str, selected: bool, k: &Kit) -> El {
         .truncate_middle()
 }
 
-fn refresh_project(l: &mut Live, project: &str) {
+pub(super) fn refresh_project(l: &mut Live, project: &str) {
     if let Some(path) = l
         .app
         .services
@@ -95,27 +151,81 @@ fn refresh_project(l: &mut Live, project: &str) {
             path,
         });
     }
-    l.app.task(Task::Directory {
-        project: project.into(),
-        path: String::new(),
-        offset: 0,
-    });
+    refresh_tree(&mut l.app, project);
 }
 
-fn run_search(s: &mut Workspace, _: &mut Tx) {
-    let live = live_mut(s);
-    let Some(project) = context_project(live) else {
-        return;
-    };
-    live.app.task(Task::Search {
-        project,
-        query: live.panels.search.text.clone(),
-        mode: if live.panels.content_search {
-            ProjectSearchMode::Content
-        } else {
-            ProjectSearchMode::Files
-        },
-    });
+fn refresh_tree(app: &mut Application, project: &str) {
+    let mut paths = vec![String::new()];
+    if let Some(saved) = app.preferences.files.get(project) {
+        paths.extend(saved.expanded.iter().cloned());
+    }
+    for path in paths {
+        app.task(Task::Directory {
+            project: project.into(),
+            path,
+            offset: 0,
+        });
+    }
+}
+
+pub(super) fn controls(l: &Live, k: &Kit) -> Option<El> {
+    let project = context_project(l)?;
+    let checkout = l.app.services.checkouts.get(&project)?;
+    let search = &l.panels.browser.search;
+    let searching = search.active();
+    let expanded = l
+        .app
+        .preferences
+        .files
+        .get(&project)
+        .is_some_and(|f| !f.expanded.is_empty());
+    if l.panels.screen == Screen::Remote
+        && checkout.directories.is_empty()
+        && checkout.files.is_empty()
+        && checkout.search.is_none()
+    {
+        return None;
+    }
+    Some(
+        row()
+            .center_y()
+            .gap(4.)
+            .children((expanded && !searching).then(|| tree::collapse_button(k)))
+            .children(search.position(&l.app, &project, k))
+            .child(
+                quiet_button(
+                    &ui::REFRESH,
+                    if searching {
+                        "Refresh results"
+                    } else {
+                        "Refresh file tree"
+                    },
+                )
+                .on_press(move |s: &mut Workspace| {
+                    let l = live_mut(s);
+                    if context_project(l).as_ref() != Some(&project) {
+                        return;
+                    }
+                    if searching {
+                        l.panels.browser.search.run(&mut l.app, &project);
+                    } else {
+                        refresh_tree(&mut l.app, &project);
+                        if l.app
+                            .services
+                            .checkouts
+                            .get(&project)
+                            .is_some_and(|c| c.git.is_some())
+                        {
+                            l.app.task(Task::Git {
+                                project: project.clone(),
+                            });
+                        }
+                    }
+                })
+                .build(k)
+                .key("refresh-files"),
+            ),
+    )
 }
 
 pub(super) fn files(s: &Workspace, k: &Kit) -> El {
@@ -194,135 +304,35 @@ pub(super) fn prepare_boat(s: &mut Workspace) {
 fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
     let live = live(s);
     let project = project.to_owned();
-    let modes = ui::segmented_track()
-        .label("Search mode")
-        .child(
-            ui::segment("Paths", !live.panels.content_search, k)
-                .on_press(|s: &mut Workspace| live_mut(s).panels.content_search = false),
-        )
-        .child(
-            ui::segment("Content", live.panels.content_search, k)
-                .on_press(|s: &mut Workspace| live_mut(s).panels.content_search = true),
-        );
-    let search = row()
-        .gap(4.0)
-        .center_y()
+    let state = &live.panels.browser;
+    let mut browser = col()
         .w_full()
-        .child(
-            ui::search_field(
-                &live.panels.search,
-                "Find files or text",
-                "Search files or text…",
-                k,
-            )
-            .grow(1.0)
-            .min_w(0.0)
-            .edit_menu("file-search", |s| Some(&mut live_mut(s).panels.search))
-            .on_submit(run_search),
-        )
-        .child(
-            quiet_button(&glyphs::SEARCH, "Find · Enter")
-                .on_press_tx(run_search)
-                .build(k)
-                .key("find-files"),
-        )
-        .child({
-            let project = project.to_owned();
-            quiet_button(&ui::REFRESH, "Refresh files")
-                .on_press(move |s: &mut Workspace| refresh_project(live_mut(s), &project))
-                .build(k)
-        });
-    let available = rune::memo::window_layout("file-list").map_or(376.0, |r| r[2]);
-    let mut browser = col().w_full().gap(6.0).key("file-browser");
-    browser = if available >= 396. {
-        browser.child(search.child(modes))
-    } else {
-        browser.child(search).child(modes.self_start())
-    };
+        .min_h(0.)
+        .grow(1.)
+        .key("file-browser")
+        .child(state.search.field(k).mb(6.));
     let Some(checkout) = live.app.services.checkouts.get(&project) else {
         return browser.child(ui::skeleton("Loading files", 4, k));
     };
-    let mut listing = col().w_full().gap(2.0);
-    if !live.panels.search.text.is_empty() {
-        if let Some(results) = &checkout.search {
-            if results.matches.is_empty() {
-                listing = listing.child(ui::empty(
-                    "No matches",
-                    "Try a different file or content search.",
-                    k,
-                ));
-            }
-            for hit in &results.matches {
-                let project = project.clone();
-                let path = hit.path.clone();
-                let line = hit.line;
-                let context_project = project.clone();
-                let context_path = path.clone();
-                listing = listing.child(crate::context::path(
-                    ui::choice(
-                        &format!(
-                            "{}{}",
-                            hit.path,
-                            hit.line.map(|l| format!(":{l}")).unwrap_or_default()
-                        ),
-                        hit.preview.as_deref().unwrap_or("Open file"),
-                        false,
-                        k,
-                    )
-                    .on_press(move |s: &mut Workspace| {
-                        let live = live_mut(s);
-                        live.panels.pending_line = line.map(|l| (project.clone(), path.clone(), l));
-                        live.panels.selection = None;
-                        live.app.open_file(project.clone(), path.clone());
-                    }),
-                    context_project,
-                    context_path,
-                    false,
-                    format!("file-result-{}-{}", hit.path, line.unwrap_or_default()),
-                ));
-            }
-            if results.truncated || results.skipped > 0 {
-                listing = listing.child(label(
-                    format!("Bounded results · {} files skipped", results.skipped),
-                    k,
-                ));
-            }
-        } else if live.app.services.busy(&Task::Search {
-            project: project.clone(),
-            query: live.panels.search.text.clone(),
-            mode: if live.panels.content_search {
-                ProjectSearchMode::Content
-            } else {
-                ProjectSearchMode::Files
-            },
-        }) {
-            listing = listing.child(ui::skeleton("Searching files", 2, k));
-        } else {
-            listing = listing.child(ui::empty(
-                "No matches",
-                "Try a different file or content search.",
-                k,
-            ));
-        }
+    let (list, natural, row_height) = if state.search.active() {
+        // Keep the reader steady as a query changes and results arrive.
+        (
+            state.search.results(&live.app, &project, k),
+            f32::INFINITY,
+            state.search.row_height(),
+        )
     } else {
-        listing = listing.child(directory(s, k, &project, "", 0));
-    }
-    // The tree keeps its content height but may use a share of the inspector,
-    // so a tall pane browses without pinching the preview to a fixed strip.
-    let panel_height = rune::memo::window_layout("inspector-panel").map_or(720.0, |rect| rect[3]);
-    let tree = col()
-        .w_full()
-        .min_h(0.0)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(listing)
-        .key("file-list")
-        .scroll_bar(k);
+        let (list, natural) = state.tree.view(live, &project, k);
+        (list, natural, tree::ROW)
+    };
     if checkout.selected_file.is_none() && checkout.tabs.is_empty() {
-        return browser.child(tree.grow(1.)).grow(1.).min_h(0.);
+        return browser.child(list.grow(1.));
     }
-    browser = browser.child(tree.max_h((panel_height * 0.28).clamp(112.0, 320.0)));
+    let [_, _, width, height] =
+        rune::memo::window_layout("file-browser").unwrap_or([0., 0., 392., 660.]);
+    let available = width - 16.;
+    let (size, divider) = resize(state.height, natural, row_height, height, k);
+    browser = browser.child(list.h(size)).child(divider);
     let mut tabs = row()
         .key("file-tabs")
         .role("tablist")
@@ -430,7 +440,7 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
             .hover_group()
             .focus_group()
             .focus_return(if checkout.tabs.len() == 1 {
-                "find-files"
+                "file-search"
             } else {
                 "file-tabs"
             })
@@ -466,7 +476,7 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
             .grow(1.0);
     };
     let viewer = preview::file(s, k, &project, path, file);
-    browser.child(viewer).grow(1.0).min_h(0.0)
+    browser.child(viewer)
 }
 
 pub(super) fn find_next(s: &mut Workspace, backwards: bool, tx: &mut Tx) {
@@ -515,113 +525,40 @@ pub(super) fn find_next(s: &mut Workspace, backwards: bool, tx: &mut Tx) {
     }
 }
 
-fn directory(s: &Workspace, k: &Kit, project: &str, path: &str, depth: usize) -> El {
-    let mut tree = col().w_full().gap(2.0);
-    let Some(listing) = live(s)
-        .app
-        .services
-        .checkouts
-        .get(project)
-        .and_then(|c| c.directories.get(path))
-    else {
-        return if live(s).app.services.busy(&Task::Directory {
-            project: project.into(),
-            path: path.into(),
-            offset: 0,
-        }) {
-            tree.child(ui::skeleton("Loading files", 2, k))
-        } else {
-            tree.child(ui::caption("Files unavailable", k).padding(4.0))
-        };
-    };
-    if listing.entries.is_empty() {
-        return if path.is_empty() {
-            tree.child(ui::empty(
-                "No files found",
-                "This checkout does not list any project files.",
-                k,
-            ))
-        } else {
-            tree.child(ui::caption("No files in this folder", k).padding(4.0))
-        };
-    }
-    for entry in &listing.entries {
-        let dir = entry.kind == ProjectEntryKind::Directory;
-        let p = project.to_owned();
-        let f = entry.path.clone();
-        let expanded = live(s)
-            .app
-            .preferences
-            .files
-            .get(&p)
-            .is_some_and(|saved| saved.expanded.contains(&f));
-        tree = tree.child(crate::context::path(
-            k.interactive(
-                row()
-                    .w_full()
-                    .h(28.0)
-                    .pl(6.0 + depth as f32 * 12.0)
-                    .pr(6.0)
-                    .gap(7.0)
-                    .radius(6.0)
-                    .center_y()
-                    .child(if dir {
-                        ui::disclosure(expanded, k)
-                    } else {
-                        rune::icon(&ui::FILE, 13.0).color(k.c.icon_muted)
-                    })
-                    .child(
-                        text(&entry.name)
-                            .font(k.ty.ui)
-                            .color(k.c.text_base)
-                            .truncate()
-                            .min_w(0.0)
-                            .grow(1.0),
-                    ),
-            )
-            .role("button")
-            .label(&entry.path)
-            .focusable(true)
-            .focus_ring(1.5, 0.0, k.c.border_focus)
-            .on_press(move |s: &mut Workspace| {
-                let live = live_mut(s);
-                if dir {
-                    let saved = live.app.preferences.files.entry(p.clone()).or_default();
-                    if !saved.expanded.remove(&f) {
-                        saved.expanded.insert(f.clone());
-                        live.app.task(Task::Directory {
-                            project: p.clone(),
-                            path: f.clone(),
-                            offset: 0,
-                        });
-                    }
-                } else {
-                    live.panels.preview_page = 0;
-                    live.panels.selection = None;
-                    live.app.open_file(p.clone(), f.clone());
+fn resize(saved: f32, natural: f32, row_height: f32, height: f32, k: &Kit) -> (f32, El) {
+    // Keep two rows above the divider and leave room for tabs, actions and source.
+    let min = tree::ROW * 2.;
+    let max = (height - 326.).max(min);
+    let rows = (height * 0.34 / row_height)
+        .round()
+        .min((max / row_height).floor());
+    let auto = (rows * row_height).min(natural);
+    let size = if saved == 0. { auto } else { saved }.clamp(min, max);
+    let divider = col()
+        .key("file-tree-divider")
+        .w_full()
+        .h(9.)
+        .justify_center()
+        .cursor(Cursor::ResizeRow)
+        .preserve_focus_on_press(true)
+        .role("separator")
+        .label("Resize file tree")
+        .help("Drag to resize · Double-click to reset")
+        .hover_group()
+        .child(ui::divider(k).fill(k.c.border_focus).group_opacity(0.3, 1.))
+        .on_drag(move |s: &mut Workspace, drag: &mut Drag, tx: &mut Tx| {
+            let height = &mut live_mut(s).panels.browser.height;
+            match drag.phase {
+                Phase::Down => drag.data = *height,
+                Phase::Move => {
+                    tx.instant();
+                    let start = if drag.data == 0. { auto } else { drag.data };
+                    *height = (start.clamp(min, max) + drag.dy).clamp(min, max);
                 }
-            })
-            .key(format!("file-tree-{}", entry.path)),
-            project.to_owned(),
-            entry.path.clone(),
-            dir,
-            format!("file-tree-{}", entry.path),
-        ));
-        if dir && expanded && depth < 30 {
-            tree = tree.child(directory(s, k, project, &entry.path, depth + 1));
-        }
-    }
-    if let Some(offset) = listing.next_offset {
-        tree = tree.child(action(
-            "More files",
-            Task::Directory {
-                project: project.into(),
-                path: path.into(),
-                offset,
-            },
-            s,
-            k,
-        ));
-    }
-    tree
+                Phase::Up if drag.cancelled() => *height = drag.data,
+                Phase::Up => {}
+            }
+        })
+        .on_double_press(|s: &mut Workspace| live_mut(s).panels.browser.height = 0.);
+    (size, divider)
 }

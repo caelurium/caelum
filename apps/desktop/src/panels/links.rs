@@ -77,10 +77,8 @@ fn open(s: &mut Workspace, project: &str, base: Option<&str>, url: &str, index: 
         if let Some(index) = index {
             live.app.select(index);
         }
-        live.panels.pending_line = line.map(|line| (project.to_owned(), path.clone(), line));
-        live.app.open_file(project.to_owned(), path);
+        super::files::open(live, project, &path, line);
         live.panels.inspector = Screen::Files;
-        live.panels.preview_page = line.unwrap_or(1).saturating_sub(1) / 200;
         s.inspector.set_open(true);
     }
 }

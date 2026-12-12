@@ -1,6 +1,7 @@
 use super::*;
 
 mod markdown;
+mod tree;
 
 #[test]
 fn file_tree_uses_the_inspector_height_without_pinching_the_source_view() {
@@ -204,7 +205,7 @@ fn file_tabs_reveal_keyboard_selection_and_restore_focus_after_closing() {
         click(&mut rt, &close);
         advance(&mut rt, 0.3);
     }
-    assert!(element(&rt, "find-files").focused);
+    assert!(element(&rt, "file-search").focused);
     assert!(
         rt.state.live.as_ref().unwrap().app.services.checkouts[project]
             .selected_file

@@ -128,13 +128,15 @@ impl Services {
                     }
                 }
                 checkout.directories.insert(path.clone(), page);
+                checkout.directory_revision = self.revision;
             }
             (Task::File { path, .. }, TaskReply::File(file)) => {
                 checkout.files.insert(path.clone(), file);
             }
-            (Task::Search { query, .. }, TaskReply::Search(results)) => {
+            (Task::Search { query, mode, .. }, TaskReply::Search(results)) => {
                 checkout.search = Some(results);
                 checkout.search_query = query.clone();
+                checkout.search_mode = Some(*mode);
             }
             (
                 Task::Git { project } | Task::SwitchBranch { project, .. },

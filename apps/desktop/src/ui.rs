@@ -121,17 +121,6 @@ pub fn field(editor: &rune::TextEdit, label: &str, placeholder: &str, k: &Kit) -
         )
 }
 
-pub fn search_field(editor: &rune::TextEdit, label: &str, placeholder: &str, k: &Kit) -> El {
-    let input = field(editor, label, placeholder, k);
-    if editor.focused {
-        input
-    } else {
-        input
-            .fill(tonal_fill(k))
-            .border(1.0, rune::Color::TRANSPARENT)
-    }
-}
-
 pub fn card(k: &Kit) -> El {
     col()
         .w_full()
