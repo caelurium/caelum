@@ -36,7 +36,11 @@ The [sidebar](previews/rune-light-session-feed.png) names the selected project
 in the switcher and marks its heading with a check. Threads sit under sticky
 project headings in activity order, with pinned threads first. Pinned threads
 and search results show their project names. Search includes matches in
-folded groups. The titlebar aligns with the sidebar and gives a lone
+folded groups. [Session actions](previews/rune-light-session-feed-hover.png)
+replace the timestamp on hover or keyboard focus, keeping the title and status
+in place. Hovering a truncated title shows the full text beside the row.
+
+The titlebar aligns with the sidebar and gives a lone
 thread room for its title. If Files or Terminal would
 crowd the conversation, the sidebar opens as an overlay. With the sidebar hidden,
 Home and Overview move into the titlebar and background approvals move from

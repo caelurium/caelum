@@ -70,9 +70,12 @@ In a conversation, **⇧⌘N** opens the new-session launcher for local projects
 worktrees, SSH machines and ready [Boat VMs](remote-machines.md). Choose a
 provider and destination there. **⌘N** and the titlebar **+** use the displayed checkout
 and provider, keeping an unsent draft in its tab. Each session retains its own
-draft and reading position. Hover a local session to archive it with **×**.
-A temporary notice names the archived session and
-offers **Undo**; it expires after eight unengaged seconds and pauses while hovered,
+draft and reading position.
+
+[Hover a local session](design/previews/rune-dark-session-feed-hover-small.png)
+or focus it with the keyboard to see its actions in place of the timestamp.
+Click **×** to archive the session. A temporary notice names the archived session
+and offers **Undo**; it expires after eight unengaged seconds and pauses while hovered,
 keyboard-focused or restoring. Undo preserves newer navigation. A local session’s
 **…** button and its right-click menu offer the same actions, including split,
 export and archive. Actions belong to the clicked row, including background
