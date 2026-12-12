@@ -1,5 +1,7 @@
 use super::*;
 
+mod selection;
+
 fn grouped_runtime(size: (f32, f32)) -> Runtime<Workspace> {
     let mut rt = live_runtime_size(size);
     rt.update(|s, _| {
@@ -24,19 +26,34 @@ fn grouped_runtime(size: (f32, f32)) -> Runtime<Workspace> {
 #[test]
 fn company_search_and_connection_filters_keep_duplicate_model_identity() {
     let mut rt = grouped_runtime((800.0, 620.0));
+    let search_y = element(&rt, "model-search").rect[1];
     fill(&mut rt, "model-search", "openai shared 1m");
     assert_eq!(
         element(&rt, "model-result-count").text.as_deref(),
         Some("2 models")
     );
     assert!(element(&rt, "model-group-OpenAI").visible[3] > 0.0);
+    let rows = element(&rt, "model-list").path;
+    for connection in ["OpenAI", "OpenCode Go"] {
+        assert!(rt.elements().iter().any(|e| !e.exiting
+            && e.path.starts_with(&rows)
+            && e.text.as_deref() == Some(connection)));
+    }
     click(&mut rt, "model-filter-connection-opencode-go");
     assert_eq!(
         element(&rt, "model-result-count").text.as_deref(),
         Some("1 model")
     );
     assert!(element(&rt, "model-search").focused);
-    click(&mut rt, "model-favorite-0");
+    assert!((element(&rt, "model-search").rect[1] - search_y).abs() < 1.);
+    click(&mut rt, "model-search-clear");
+    assert!(element(&rt, "model-search").focused);
+    assert_eq!(
+        element(&rt, "model-result-count").text.as_deref(),
+        Some("3 models")
+    );
+    fill(&mut rt, "model-search", "shared");
+    click(&mut rt, "model-favorite-opencode-go/gpt-shared");
     assert_eq!(
         rt.state
             .live
@@ -114,6 +131,7 @@ fn filter_keyboard_focus_empty_results_and_unavailable_favorites_are_usable() {
     });
     fill(&mut rt, "model-search", "missing");
     assert!(element(&rt, "model-group-Unavailable").visible[3] > 0.0);
+    assert!(rt.find("save-provider-defaults").is_none());
     assert!(
         rt.elements()
             .iter()
@@ -121,7 +139,7 @@ fn filter_keyboard_focus_empty_results_and_unavailable_favorites_are_usable() {
     );
     key(&mut rt, Key::Enter, Mods::default());
     assert!(rt.state.live.as_ref().unwrap().models.is_open());
-    click(&mut rt, "model-favorite-0");
+    click(&mut rt, "model-favorite-missing/model");
     assert!(
         rt.state
             .live
@@ -663,7 +681,7 @@ fn settings_provider_and_composer_choices_apply_to_first_send() {
     );
     click(&mut rt, "model-trigger");
     fill(&mut rt, "model-search", "second");
-    click(&mut rt, "model-favorite-0");
+    click(&mut rt, "model-favorite-second");
     assert!(element(&rt, "model-search").focused);
     assert_eq!(
         rt.state

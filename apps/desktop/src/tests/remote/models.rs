@@ -86,7 +86,7 @@ fn starring_in_a_different_boat_tab_persists_without_switching_the_thread() {
     complete(&mut rt, req, Ok(Outcome::Models(catalogue())));
     click(&mut rt, "model-tab-codex");
     fill(&mut rt, "vm-model-search", "codex-only");
-    click(&mut rt, "model-favorite-0");
+    click(&mut rt, "model-favorite-codex-only");
     key(&mut rt, Key::Escape, Mods::default());
     let app = &live(&rt.state).app;
     assert_eq!(
