@@ -1,5 +1,6 @@
 mod authoring;
 mod composer;
+mod files;
 mod header;
 mod threads;
 
@@ -8,6 +9,7 @@ pub(super) use authoring::Owner;
 pub(crate) use authoring::close as close_editor;
 pub(super) use composer::comment_on_line;
 pub(super) use composer::inline_editor;
+pub(crate) use files::shortcut as review_file_shortcut;
 pub(crate) use header::navigation as review_navigation;
 pub(super) use threads::thread_actions;
 
@@ -16,7 +18,6 @@ use caelum_protocol::GitHubFeedbackKind;
 use rune::{El, ScrollSpec, col, row, text};
 use rune_kit::{ButtonVariant, Kit, Markdown, ScrollBar, diff, glyphs};
 
-use crate::context::EditMenu;
 use crate::live::{live, live_mut};
 use crate::ui::Button;
 use crate::{Workspace, quiet_button, theme, ui};
@@ -28,48 +29,51 @@ use super::{Screen, action, label, scroll};
 pub fn open_review(s: &mut Workspace, project: String, url: String) {
     let live = live_mut(s);
     let key = (project.clone(), url.clone());
-    if live.panels.review.as_ref() != Some(&key) {
-        live.panels.set_review_editor(None);
-        live.panels.review_restore = None;
-        if let Some(previous) = live.panels.review.take() {
-            live.panels.review_cache.insert(
-                previous,
-                (
-                    std::mem::take(&mut live.panels.diff),
-                    live.panels.diff_hash,
-                    live.panels.annotations_hash,
-                    live.panels.review_file.take(),
-                ),
-            );
+    let p = &mut live.panels;
+    if p.review.as_ref() != Some(&key) {
+        let next = p.review_cache.remove(&key).unwrap_or_default();
+        let previous_view = std::mem::replace(&mut p.review_view, next);
+        if let Some(previous) = p.review.replace(key) {
+            p.review_cache.insert(previous, previous_view);
         }
-        let (diff, hash, notes, file) = live.panels.review_cache.remove(&key).unwrap_or_default();
-        live.panels.diff = diff;
-        live.panels.diff_hash = hash;
-        live.panels.annotations_hash = notes;
-        live.panels.review_file = file;
     }
-    live.panels.screen = Screen::Review;
-    live.panels.review = Some((project.clone(), url.clone()));
+    show_full(live);
     live.app.open_review(project, url);
+}
+
+fn show_full(l: &mut crate::live::Live) {
+    if l.panels.screen != Screen::Review {
+        l.park_visible_reading();
+        if l.panels.screen == Screen::Overview {
+            l.overview.cover_with_review(l.panels.review_return);
+        }
+        l.panels.review_return = l.panels.screen;
+        l.panels.screen = Screen::Review;
+    }
 }
 
 pub(crate) fn expand_review(s: &mut Workspace, tx: &mut rune::Tx) {
     let l = live_mut(s);
-    if l.panels.screen != Screen::Conversation || !l.review_in_split() {
+    if !l.shows_split(l.window_width.get()) || !l.review_in_split() {
         return;
     }
-    l.park_visible_reading();
-    l.panels.screen = Screen::Review;
+    show_full(l);
     restore_review(s, tx);
 }
 
 pub(super) fn return_to_workspace(s: &mut Workspace, tx: &mut rune::Tx) {
     let l = live_mut(s);
-    l.panels.screen = Screen::Conversation;
+    l.panels.screen = match l.panels.review_return {
+        Screen::Conversation if l.app.selected.is_none() => Screen::Home,
+        Screen::Remote if l.app.remote.saved.selected.is_none() => Screen::Home,
+        screen => screen,
+    };
     l.sync_editors();
-    if l.review_in_split() {
+    if l.shows_split(l.window_width.get()) && l.review_in_split() {
         crate::split::focus_pane(s, crate::split::ActivePane::Secondary);
         restore_review(s, tx);
+    } else if crate::overview::active(l) {
+        l.overview.resume_after_review(tx);
     } else {
         l.focus();
     }
@@ -83,7 +87,7 @@ pub(crate) fn restore_review(s: &mut Workspace, tx: &mut rune::Tx) {
         Some(authoring::Field::Summary) => "review-summary-input",
         Some(authoring::Field::Line { .. }) => "review-line-input",
         Some(authoring::Field::Reply(_)) => "thread-reply-input",
-        None if live(s).panels.review_tab == 1 => "diff",
+        None if live(s).panels.review_view.tab == 1 => "diff",
         None => "review-tab-0",
     };
     tx.focus_when_shown(key, false);
@@ -162,7 +166,7 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let authoring_summary =
         authoring::Editor::active(s).is_some_and(|e| e.field == authoring::Field::Summary);
     let head = &details.head_ref_oid;
-    if live(s).panels.review_tab == 1 {
+    if live(s).panels.review_view.tab == 1 {
         if review.error.is_some() || review.notice.is_some() {
             content = content.child(notices);
         }
@@ -353,17 +357,10 @@ fn review_files_view(
     let owner = (project.to_owned(), url.to_owned());
     let lookup = owner.clone();
     let kit = k.clone();
-    let query = live(s).panels.review_search.text.to_lowercase();
-    let indices: Vec<_> = review
-        .files()
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| f.path.to_lowercase().contains(&query))
-        .map(|(i, _)| i)
-        .collect();
+    let view = &live(s).panels.review_view;
+    let indices: Vec<_> = files::matching(review, &view.search.text).collect();
     let no_matches = indices.is_empty();
     let keys = indices.clone();
-    let rows = indices.clone();
     let files = col()
         .w_full()
         .growth(rune::GrowthSpec::default())
@@ -379,18 +376,17 @@ fn review_files_view(
             },
             move |s: &Workspace, i| {
                 let r = &live(s).app.services.reviews[&lookup];
-                let f = &r.files()[rows[i]];
+                let f = &r.files()[indices[i]];
                 let path = f.path.clone();
                 let count = r.threads.iter().filter(|t| t.path == path).count();
-                let selected = live(s).panels.review_file.as_ref() == Some(&path);
+                let view = &live(s).panels.review_view;
+                let selected = view.highlighted_file() == Some(path.as_str());
+                let target = lookup.clone();
                 let mut item = col().w_full().child(
                     review_file_row(f, count, selected, &kit)
                         .on_press_tx(move |s: &mut Workspace, tx| {
-                            let p = &mut live_mut(s).panels;
-                            p.review_restore = None;
-                            p.review_file = Some(path.clone());
-                            if let Some(index) = p.diff.file_index(&path) {
-                                p.diff.scroll_to_file(index, tx);
+                            if live(s).panels.review.as_ref() == Some(&target) {
+                                files::select(s, &path, tx);
                             }
                         })
                         .h(48.0)
@@ -411,7 +407,7 @@ fn review_files_view(
         .w_full()
         .children((no_matches && review.files_loaded()).then(|| {
             ui::caption(
-                if query.is_empty() {
+                if view.search.text.trim().is_empty() {
                     "No changed files"
                 } else {
                     "No changed files match"
@@ -423,17 +419,7 @@ fn review_files_view(
         .child(files);
     let compact = compact();
     let show_nav = live(s).panels.review_nav.unwrap_or(!compact);
-    let search = || {
-        ui::search_field(
-            &live(s).panels.review_search,
-            "Find changed file",
-            "Find a file…",
-            k,
-        )
-        .edit_menu("review-file-search", |s| {
-            Some(&mut live_mut(s).panels.review_search)
-        })
-    };
+    let search = || files::search(view, k);
     let nav = col()
         .key("review-file-list")
         .min_h(0.0)
@@ -442,6 +428,7 @@ fn review_files_view(
         .children(compact.then(search))
         .child(
             col()
+                .key(files::SCROLL)
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
@@ -464,7 +451,7 @@ fn review_files_view(
     if let Some(file) = review
         .files()
         .iter()
-        .find(|f| live(s).panels.review_file.as_ref() == Some(&f.path))
+        .find(|f| live(s).panels.review_view.file.as_ref() == Some(&f.path))
     {
         let mut fallback = col().w_full().gap(6.0);
         let mut has_fallback = false;
@@ -484,8 +471,9 @@ fn review_files_view(
                         } else {
                             diff::Side::New
                         };
-                        live(s).panels.diff.file_index(&file.path).is_none_or(|i| {
-                            !crate::code_view::has_line(&live(s).panels.diff.files()[i], side, line)
+                        let diff = &live(s).panels.review_view.diff;
+                        diff.file_index(&file.path).is_none_or(|i| {
+                            !crate::code_view::has_line(&diff.files()[i], side, line)
                         })
                     }))
         }) {
@@ -555,6 +543,7 @@ fn review_files_view(
                 };
                 let current = r.threads.iter().position(|t| {
                     l.panels
+                        .review_view
                         .expanded_threads
                         .contains(&format!("active:{}", t.id))
                 });

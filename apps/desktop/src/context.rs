@@ -636,8 +636,15 @@ pub fn pull_request(el: El, project: String, url: String) -> El {
     el.on_secondary_press(move |s: &mut Workspace, at, _| {
         let project = project.clone();
         let url = url.clone();
-        let menu = Menu::new()
-            .item(Item::new("open", "Open pull request").icon(&ui::BRANCH))
+        let mut menu = Menu::new().item(Item::new("open", "Open pull request").icon(&ui::BRANCH));
+        if live(s).can_split_review() {
+            menu = menu.item(
+                Item::new("split", "Open in split right")
+                    .icon(crate::split::SplitOrientation::Vertical.icon())
+                    .shortcut("⇧↵"),
+            );
+        }
+        let menu = menu
             .item(Item::new("browser", "Open in browser").icon(&ui::EXTERNAL))
             .separator()
             .item(Item::new("copy", "Copy pull request URL").icon(&glyphs::COPY));
@@ -647,7 +654,9 @@ pub fn pull_request(el: El, project: String, url: String) -> El {
             crate::code_view::source_key(&url, "pull-request"),
             menu,
             move |s, pick, tx| match pick {
-                "open" => panels::open_review(s, project, url),
+                "open" | "split" => {
+                    crate::overview::open_pull_request(s, project, url, pick == "split", tx)
+                }
                 "browser" => {
                     let _ = tx.open_url(&url);
                 }

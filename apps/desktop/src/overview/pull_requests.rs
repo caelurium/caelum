@@ -1,5 +1,9 @@
 use super::{PULL_REQUEST, Target};
-use crate::{Workspace, checkouts, live::live, ui};
+use crate::{
+    Workspace, checkouts,
+    live::{live, live_mut},
+    ui,
+};
 use caelum_core::application::Workspace as Application;
 use caelum_protocol::GitHubPullRequest;
 use rune::{Color, El, col, icon, row, text};
@@ -29,6 +33,27 @@ pub(crate) fn matching<'a>(
                 ],
             )
         })
+}
+
+pub(crate) fn open(
+    s: &mut Workspace,
+    project: String,
+    url: String,
+    split: bool,
+    tx: &mut rune::Tx,
+) {
+    let l = live_mut(s);
+    // Once the list has a review column, use it for subsequent results too.
+    let split =
+        split || (l.panels.screen == crate::panels::Screen::Overview && l.review_in_split());
+    l.overview.cursor = Some(Target::PullRequest {
+        project: project.clone(),
+        url: url.clone(),
+    });
+    crate::panels::open_review(s, project, url);
+    if split {
+        crate::split::open_review(s, tx);
+    }
 }
 
 pub(super) fn view(s: &Workspace, k: &Kit) -> El {
@@ -138,8 +163,8 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
             .focusable(true)
             .focus_selected(selected)
             .focus_ring(1.5, 0.0, k.c.border_focus)
-            .on_press(move |s: &mut Workspace| {
-                crate::panels::open_review(s, project_owned.clone(), url.clone());
+            .on_press_tx(move |s: &mut Workspace, tx| {
+                open(s, project_owned.clone(), url.clone(), false, tx);
             });
         list = list.child(crate::context::pull_request(
             item,

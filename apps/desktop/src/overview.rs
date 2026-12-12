@@ -10,7 +10,7 @@ mod view;
 pub(crate) mod worktrees;
 
 use navigation::Target;
-pub(crate) use pull_requests::matching as matching_pull_requests;
+pub(crate) use pull_requests::{matching as matching_pull_requests, open as open_pull_request};
 pub use view::view;
 
 use std::{
@@ -285,6 +285,18 @@ pub(crate) fn shortcut(event: &KeyEvent) -> bool {
 pub fn open(s: &mut Workspace, tx: &mut Tx) {
     crate::context::close(s);
     let l = live_mut(s);
+    if l.panels.screen == Screen::Review && l.review_covers_overview() {
+        l.panels.screen = l.panels.review_return;
+        if l.shows_split(l.window_width.get()) {
+            l.split.active = if l.panels.screen == Screen::Overview {
+                crate::split::ActivePane::Primary
+            } else {
+                crate::split::ActivePane::Secondary
+            };
+        }
+        l.overview.resume_after_review(tx);
+        return;
+    }
     let split = l.shows_split(l.window_width.get());
     if l.panels.screen == Screen::Overview {
         if split {
@@ -622,7 +634,7 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if !matches!(ev.key, Key::Up | Key::Down | Key::Enter)
-        || ev.mods.shift
+        || (ev.mods.shift && !(ev.key == Key::Enter && live(s).overview.tab == Tab::PullRequests))
         || ev.mods.alt
         || ev.mods.cmd
         || ev.mods.ctrl

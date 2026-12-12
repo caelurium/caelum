@@ -43,7 +43,7 @@ fn status_badge(index: &str, worktree: &str, k: &Kit) -> (String, rune::Color) {
 
 pub(super) fn mode_toggle(s: &Workspace, k: &Kit, review: bool) -> El {
     let mode = (if review {
-        &live(s).panels.diff
+        &live(s).panels.review_view.diff
     } else {
         &live(s).panels.change_diff
     })
@@ -51,7 +51,7 @@ pub(super) fn mode_toggle(s: &Workspace, k: &Kit, review: bool) -> El {
     layout(mode, k, move |s, selected| {
         let p = &mut live_mut(s).panels;
         let diff = if review {
-            &mut p.diff
+            &mut p.review_view.diff
         } else {
             &mut p.change_diff
         };
@@ -83,11 +83,8 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
     {
         position.capture("changes-diff");
     }
-    if review
-        && let Some(key) = &live(s).panels.review
-        && let Some(position) = live(s).panels.review_positions.get(key)
-    {
-        position.capture("diff");
+    if review {
+        live(s).panels.review_view.position.capture("diff");
     }
     let kit = k.clone();
     let action_kit = k.clone();
@@ -106,15 +103,15 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
         .child(
             (if review {
                 let view = DiffView::new(
-                    |s: &Workspace| &live(s).panels.diff,
-                    |s| &mut live_mut(s).panels.diff,
+                    |s: &Workspace| &live(s).panels.review_view.diff,
+                    |s| &mut live_mut(s).panels.review_view.diff,
                 );
                 if let Some(owner) = Owner::current(live(s)).filter(|o| !o.busy(live(s))) {
                     // The gutter reports a file index; a refresh may replace that file list.
-                    let patch = live(s).panels.diff_hash;
+                    let patch = live(s).panels.review_view.diff_hash;
                     view.on_comment(move |s, lines, tx| {
-                        let panels = &live(s).panels;
-                        if panels.review_tab == 1 && panels.diff_hash == patch {
+                        let view = &live(s).panels.review_view;
+                        if view.tab == 1 && view.diff_hash == patch {
                             comment_on_line(s, &owner, lines, tx);
                         }
                     })
@@ -131,7 +128,7 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
             .header_actions(move |s, i| {
                 let l = live(s);
                 let state = if review {
-                    &l.panels.diff
+                    &l.panels.review_view.diff
                 } else {
                     &l.panels.change_diff
                 };
@@ -240,11 +237,11 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
                 if review {
                     let l = s.live.as_mut().unwrap();
 
-                    if l.panels.review_restore.is_none() {
-                        l.panels.review_file =
-                            l.panels.diff.files().get(index).map(|f| f.path().into());
+                    let view = &mut l.panels.review_view;
+                    if view.restore.is_none() {
+                        view.file = view.diff.files().get(index).map(|f| f.path().into());
                     }
-                    if index + 3 >= l.panels.diff.files().len()
+                    if index + 3 >= view.diff.files().len()
                         && let Some((project, url)) = l.panels.review.clone()
                         && let Some(r) = l.app.services.reviews.get(&(project.clone(), url.clone()))
                         && !r.cached()
@@ -272,7 +269,7 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
                 let p = &mut live_mut(s).panels;
                 crate::code_view::key(
                     if review {
-                        &mut p.diff
+                        &mut p.review_view.diff
                     } else {
                         &mut p.change_diff
                     },

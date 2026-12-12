@@ -54,7 +54,7 @@ pub(crate) use queue::queued_preview;
 pub use review::open_review;
 use review::review;
 pub(crate) use review::review_navigation;
-pub(crate) use review::{expand_review, restore_review};
+pub(crate) use review::{expand_review, restore_review, review_file_shortcut};
 pub use task_rail::State as TaskRailState;
 pub use task_rail::poll as poll_task_rail;
 pub use task_rail::task_rail;
@@ -115,7 +115,22 @@ pub enum Screen {
 
 type Target = (String, String);
 type Revision = (u64, Option<Target>, Option<Target>, Option<Target>);
-type CachedReview = (DiffState, u64, u64, Option<String>);
+
+/// The diff, its inline editor and its navigation state always travel together.
+#[derive(Default)]
+pub(crate) struct ReviewView {
+    pub(crate) tab: usize,
+    diff: DiffState,
+    diff_hash: u64,
+    annotations_hash: u64,
+    position: crate::code_view::Position,
+    restore: Option<[f32; 2]>,
+    file: Option<String>,
+    search: TextEdit,
+    cursor: Option<String>,
+    expanded_threads: HashSet<String>,
+    editor: Option<review::Editor>,
+}
 
 enum ScrollTarget {
     Document(Target),
@@ -161,14 +176,11 @@ pub struct Panels {
     palette_generation: u64,
     documents: std::collections::BTreeMap<(String, String), crate::code_view::Document>,
     source_selections: std::collections::HashMap<Target, Selection>,
-    pub review_tab: usize,
+    pub(crate) review_view: ReviewView,
     review_nav: Option<bool>,
-    review_search: TextEdit,
     pub(crate) merge_method: usize,
     pub(crate) merge_menu: bool,
     pub(crate) expanded_checks: HashSet<Target>,
-    expanded_threads: HashSet<String>,
-    review_editor: Option<review::Editor>,
     // Rune may finish an IME/focus event for a field after its review was invalidated.
     detached_review_input: TextEdit,
     search: TextEdit,
@@ -176,19 +188,14 @@ pub struct Panels {
     finding: Find,
     content_search: bool,
     pub review: Option<(String, String)>,
-    review_file: Option<String>,
+    pub(crate) review_return: Screen,
     change_file: Option<(String, String)>,
-    diff: DiffState,
-    diff_hash: u64,
-    annotations_hash: u64,
     synced: Option<Revision>,
-    review_cache: std::collections::HashMap<Target, CachedReview>,
+    review_cache: std::collections::HashMap<Target, ReviewView>,
     pub pending_line: Option<(String, String, usize)>,
     active_document: Option<(String, String)>,
     pending_scroll: Option<ScrollRestore>,
-    review_positions: std::collections::HashMap<(String, String), crate::code_view::Position>,
     active_review: Option<(String, String)>,
-    review_restore: Option<(Target, [f32; 2])>,
     change_diff: DiffState,
     change_hash: u64,
     change_positions: std::collections::HashMap<Target, crate::code_view::Position>,
@@ -235,33 +242,25 @@ impl Default for Panels {
             palette_generation: 0,
             documents: Default::default(),
             source_selections: Default::default(),
-            review_tab: 0,
+            review_view: Default::default(),
             review_nav: None,
-            review_search: TextEdit::new(""),
             merge_method: 0,
             merge_menu: false,
             expanded_checks: Default::default(),
-            expanded_threads: Default::default(),
-            review_editor: None,
             detached_review_input: TextEdit::new(""),
             search: TextEdit::new(""),
             find: TextEdit::new(""),
             finding: Find::Closed,
             content_search: false,
             review: None,
-            review_file: None,
+            review_return: Screen::Conversation,
             change_file: None,
-            diff: DiffState::new(diff::parse("")),
-            diff_hash: 0,
-            annotations_hash: 0,
             synced: None,
             review_cache: Default::default(),
             pending_line: None,
             active_document: None,
             pending_scroll: None,
-            review_positions: Default::default(),
             active_review: None,
-            review_restore: None,
             change_diff: DiffState::new(diff::parse("")),
             change_hash: 0,
             change_positions: Default::default(),
@@ -407,19 +406,18 @@ impl Panels {
                 }
             }
         }
-        let review = (review_visible && self.review_tab == 1)
+        let review = (review_visible && self.review_view.tab == 1)
             .then(|| self.review.clone())
             .flatten();
         if review != self.active_review {
             self.active_review = review.clone();
-            if let Some(key) = review {
-                let pos = self.review_positions.entry(key.clone()).or_default();
-                if let Some(offset) = pos.get() {
-                    self.pending_scroll = Some(ScrollRestore {
-                        target: ScrollTarget::Review(key),
-                        offset,
-                    });
-                }
+            if let Some(key) = review
+                && let Some(offset) = self.review_view.position.get()
+            {
+                self.pending_scroll = Some(ScrollRestore {
+                    target: ScrollTarget::Review(key),
+                    offset,
+                });
             }
         }
         let signature = (
@@ -493,42 +491,32 @@ impl Panels {
                 (&file.path, &file.patch, &file.previous_path, &file.status).hash(&mut hash);
             }
             let revision = hash.finish();
-            if !review.files_loaded()
-                && !self.diff.files().is_empty()
-                && self.review_restore.is_none()
-            {
-                self.review_restore = self
-                    .review_positions
-                    .get(key)
-                    .and_then(|p| p.get())
-                    .map(|position| (key.clone(), position));
+            let view = &mut self.review_view;
+            if !review.files_loaded() && !view.diff.files().is_empty() && view.restore.is_none() {
+                view.restore = view.position.get();
             }
-            if review.files_loaded() && self.diff_hash != revision {
+            if review.files_loaded() && view.diff_hash != revision {
                 crate::code_view::replace_files(
-                    &mut self.diff,
+                    &mut view.diff,
                     crate::code_view::review_files(review.files()),
                 );
-                self.diff_hash = revision;
-                self.annotations_hash = 0;
-                if self.review_file.is_none() {
-                    self.review_file = review.files().first().map(|f| f.path.clone());
+                view.diff_hash = revision;
+                view.annotations_hash = 0;
+                if view.file.is_none() {
+                    view.file = review.files().first().map(|f| f.path.clone());
                 }
                 changed = true;
             }
             if review.files_loaded()
-                && self
-                    .review_restore
-                    .as_ref()
-                    .is_some_and(|(owner, _)| owner == key)
                 && (review.next_page().is_none()
-                    || self
-                        .review_file
+                    || view
+                        .file
                         .as_ref()
                         .is_none_or(|path| review.files().iter().any(|f| &f.path == path)))
+                && let Some(offset) = view.restore.take()
             {
-                let (target, offset) = self.review_restore.take().unwrap();
                 self.pending_scroll = Some(ScrollRestore {
-                    target: ScrollTarget::Review(target),
+                    target: ScrollTarget::Review(key.clone()),
                     offset,
                 });
             }
@@ -545,14 +533,14 @@ impl Panels {
                     .hash(&mut hash);
             }
             let revision = hash.finish();
-            if self.annotations_hash != revision {
+            if view.annotations_hash != revision {
                 let notes = review
                     .threads
                     .iter()
                     .filter(|t| !t.is_outdated)
                     .filter_map(|t| {
                         Some(diff::Annotation::new(
-                            self.diff.file_index(&t.path)?,
+                            view.diff.file_index(&t.path)?,
                             diff::LineRef::new(
                                 if t.diff_side == "LEFT" {
                                     diff::Side::Old
@@ -565,8 +553,8 @@ impl Panels {
                         ))
                     })
                     .collect();
-                self.set_review_annotations(notes);
-                self.annotations_hash = revision;
+                view.set_review_annotations(notes);
+                view.annotations_hash = revision;
                 changed = true;
             }
         }
@@ -574,8 +562,7 @@ impl Panels {
     }
 
     pub fn restoring_review(&self) -> Option<&Target> {
-        let (key, _) = self.review_restore.as_ref()?;
-        (self.review.as_ref() == Some(key)).then_some(key)
+        self.review_view.restore.and(self.review.as_ref())
     }
 
     pub(crate) fn clear_change_selection(&mut self) {
@@ -586,19 +573,23 @@ impl Panels {
 impl crate::live::Live {
     pub(crate) fn sync_panels(&mut self) -> bool {
         let visible = self.review_visible();
-        // A line comment lives in the editor until it is added to the review.
-        // Keep it while the pane is off screen, but never across a new revision.
-        let stale = self.panels.review_editor.as_ref().is_some_and(|editor| {
-            !editor.owner.matches(&self.panels, &self.app)
-                || (!visible
-                    && !self
-                        .split
-                        .deck
-                        .iter()
-                        .any(|pane| matches!(pane, crate::split::SecondaryPane::Review(..))))
-        });
+        // An unqueued line comment lives only in its editor. Keep it across
+        // navigation, but never expose it against another revision.
+        let stale =
+            self.panels
+                .review_view
+                .editor
+                .as_ref()
+                .is_some_and(|editor| {
+                    !editor.owner.matches(&self.panels, &self.app)
+                        || (!visible
+                            && editor.is_empty()
+                            && !self.split.deck.iter().any(|pane| {
+                                matches!(pane, crate::split::SecondaryPane::Review(..))
+                            }))
+                });
         if stale {
-            self.panels.set_review_editor(None);
+            self.panels.review_view.set_review_editor(None);
         }
         self.panels.sync(&self.app, visible) || stale
     }

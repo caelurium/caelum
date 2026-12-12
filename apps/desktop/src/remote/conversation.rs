@@ -40,7 +40,9 @@ pub(super) fn set_focus(l: &mut Live, focused: bool) {
 }
 
 pub(super) fn restore(l: &mut Live, tx: &mut Tx) -> bool {
-    if l.panels.placement(l.window_width.get()) == Some(crate::panels::Placement::Page) {
+    if l.panels.screen != crate::panels::Screen::Remote
+        || l.panels.placement(l.window_width.get()) == Some(crate::panels::Placement::Page)
+    {
         return l.remote.mounted.take().is_some();
     }
     let next = l.app.remote.saved.selected.as_ref().and_then(|id| {

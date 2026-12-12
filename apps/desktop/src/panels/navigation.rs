@@ -255,8 +255,8 @@ pub(crate) fn sync_routes(l: &mut Live, tx: &mut Tx) -> bool {
         {
             l.enter_transcript("split", i, tx);
         }
-        if let Some(key) = &l.panels.active_review
-            && let Some(pos) = l.panels.review_positions.get(key).and_then(|p| p.get())
+        if l.panels.active_review.is_some()
+            && let Some(pos) = l.panels.review_view.position.get()
         {
             tx.scroll_to_instant("diff/scroll", pos[0], pos[1]);
         }

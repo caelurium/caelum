@@ -50,7 +50,7 @@ pub(in crate::panels) fn comment_on_line(
     tx: &mut Tx,
 ) {
     let l = live(s);
-    let Some(file) = l.panels.diff.files().get(range.file) else {
+    let Some(file) = l.panels.review_view.diff.files().get(range.file) else {
         return;
     };
     let at = range.end;
@@ -66,7 +66,11 @@ pub(in crate::panels) fn comment_on_line(
         line: at.line,
     };
     if owner.open(s, field) {
-        live_mut(s).panels.diff.set_selection(Some(range));
+        live_mut(s)
+            .panels
+            .review_view
+            .diff
+            .set_selection(Some(range));
         tx.focus_when_shown("review-line-input", false);
     }
 }
@@ -263,7 +267,7 @@ fn pending_toggle(editor: &Editor, count: usize, k: &Kit) -> El {
         .variant(ButtonVariant::GhostMuted)
         .on_press(move |s: &mut Workspace| {
             if Editor::active_for(s, &toggle, &Field::Summary).is_some()
-                && let Some(e) = &mut live_mut(s).panels.review_editor
+                && let Some(e) = &mut live_mut(s).panels.review_view.editor
             {
                 e.pending_expanded = !expanded;
             }

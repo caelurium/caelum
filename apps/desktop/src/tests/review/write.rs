@@ -160,9 +160,9 @@ fn expanding_a_review_and_returning_keeps_the_comment_and_split_deck() {
     };
     let mut rt = design_runtime("review", (1280., 1000.));
     click(&mut rt, "review-split-right");
-    rt.update(|s, _| {
+    rt.update(|s, tx| {
         split::open_session(s, 1, SplitOrientation::Vertical);
-        split::open_review(s);
+        split::open_review(s, tx);
         live_mut(s).split.ratio = 0.56;
     });
     advance(&mut rt, 0.3);
@@ -328,6 +328,58 @@ fn changed_head_invalidates_a_mounted_summary_and_its_submit_button() {
     assert!(rt.find("review-submit").is_none());
     click(&mut rt, "review-composer-toggle");
     assert!(!element(&rt, "review-submit").focusable);
+    assert_no_write(&mut rt);
+}
+
+#[test]
+fn unqueued_line_comment_and_file_search_follow_their_pr_across_reviews() {
+    use crate::live::{live, live_mut};
+    let mut rt = design_runtime("review", (1280., 1000.));
+    fill(&mut rt, "review-file-search", "workspace.rs");
+    let gutter = "df0.o2/gutter/plus";
+    let (x, y) = rt.find(gutter).unwrap();
+    rt.pointer_move(x, y);
+    advance(&mut rt, 0.2);
+    click(&mut rt, gutter);
+    fill(&mut rt, "review-line-input", "Only on the original line");
+    let first = live(&rt.state).panels.review.clone().unwrap();
+    click(&mut rt, "back-to-session");
+    advance(&mut rt, 0.2);
+    for changed in [false, true] {
+        rt.update(|s, _| {
+            crate::panels::open_review(
+                s,
+                first.0.clone(),
+                "https://github.com/example/repo/pull/2".into(),
+            )
+        });
+        advance(&mut rt, 0.2);
+        assert!(rt.find("review-line-input").is_none());
+        rt.update(|s, _| {
+            if changed {
+                let services = &mut live_mut(s).app.services;
+                let r = services.reviews.get_mut(&first).unwrap();
+                let mut details = r.details().unwrap().clone();
+                details.head_ref_oid = "d".repeat(40);
+                r.set_details(details);
+                services.revision += 1;
+            }
+            crate::panels::open_review(s, first.0.clone(), first.1.clone());
+        });
+        advance(&mut rt, 0.3);
+        assert_eq!(
+            element(&rt, "review-file-search").text.as_deref(),
+            Some("workspace.rs")
+        );
+        if changed {
+            assert!(rt.find("review-line-input").is_none());
+        } else {
+            assert_eq!(
+                element(&rt, "review-line-input").text.as_deref(),
+                Some("Only on the original line")
+            );
+        }
+    }
     assert_no_write(&mut rt);
 }
 

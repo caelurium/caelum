@@ -87,7 +87,7 @@ pub(super) fn shortcut(l: &Live, action: &Action) -> Option<SplitOrientation> {
         Action::Overview => {}
         Action::SelectSession(id) if session_allowed(l, id) => {}
         Action::SelectCheckout(path) if checkout_allowed(l, path) => {}
-        Action::Review { .. } if SplitOrientation::Vertical.fits(l.window_width.get()) => {
+        Action::Review { .. } if l.can_split_review() => {
             return Some(SplitOrientation::Vertical);
         }
         _ => return None,
@@ -119,8 +119,7 @@ pub(super) fn open(
         Action::SelectCheckout(path) => split::open_checkout(s, &path, orientation),
         Action::Review { project, url } => {
             crate::panels::open_review(s, project, url);
-            split::open_review(s);
-            crate::panels::restore_review(s, tx);
+            split::open_review(s, tx);
         }
         _ => unreachable!(),
     }

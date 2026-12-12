@@ -14,6 +14,106 @@ fn diff_offset(rt: &Runtime<Workspace>) -> f32 {
     rows.scrolled[1] - view.scrolled[1]
 }
 
+fn find_changed_file(rt: &mut Runtime<Workspace>) {
+    key(
+        rt,
+        Key::Command('f'),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    advance(rt, 0.2);
+    assert!(element(rt, "review-file-search").focused);
+    assert!(rt.find("session-search").is_none());
+}
+
+fn selected_file(rt: &Runtime<Workspace>) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.path.contains("review-file-list") && e.item_selected)
+        .and_then(|e| e.label)
+}
+
+#[test]
+fn file_search_browses_without_moving_the_patch_and_opens_the_highlighted_path() {
+    for split in [false, true] {
+        let mut rt = design_runtime("review", if split { (1280., 840.) } else { (800., 620.) });
+        if split {
+            click(&mut rt, "review-split-right");
+        } else {
+            click(&mut rt, "review-nav-toggle");
+        }
+        advance(&mut rt, 0.2);
+        assert!(rt.find("review-file-search").is_none());
+        find_changed_file(&mut rt);
+        let before = diff_offset(&rt);
+        fill(&mut rt, "review-file-search", "renamed INPUT");
+        assert_eq!(selected_file(&rt).as_deref(), Some("src/composer.rs"));
+        click(&mut rt, "review-file-search-clear");
+        assert!(element(&rt, "review-file-search").focused);
+        rt.paste("CORE session_");
+        advance(&mut rt, 0.2);
+        for _ in 0..6 {
+            key(&mut rt, Key::Down, Mods::default());
+        }
+        advance(&mut rt, 0.2);
+        assert_eq!(
+            selected_file(&rt).as_deref(),
+            Some("crates/core/src/session_6.rs")
+        );
+        let row = element(&rt, "review-file-crates/core/src/session_6.rs");
+        assert!(row.visible[3] >= row.rect[3] - 1., "{row:?}");
+        assert!((diff_offset(&rt) - before).abs() < 1.);
+        key(&mut rt, Key::Enter, Mods::default());
+        advance(&mut rt, 0.3);
+        assert!(element(&rt, "diff").focused);
+        assert!(diff_offset(&rt) > 1000.);
+        let opened = diff_offset(&rt);
+        find_changed_file(&mut rt);
+        key(&mut rt, Key::Escape, Mods::default());
+        advance(&mut rt, 0.2);
+        assert_eq!(element(&rt, "review-file-search").text.as_deref(), Some(""));
+        assert!((diff_offset(&rt) - opened).abs() < 1.);
+        key(&mut rt, Key::Escape, Mods::default());
+        advance(&mut rt, 0.2);
+        assert!(element(&rt, "diff").focused);
+    }
+}
+
+#[test]
+fn a_refresh_cannot_redirect_enter_to_a_different_changed_file() {
+    let mut rt = design_runtime("review", (800., 620.));
+    fill(&mut rt, "review-file-search", "core session_");
+    key(&mut rt, Key::Down, Mods::default());
+    advance(&mut rt, 0.2);
+    let selected = selected_file(&rt).unwrap();
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        let review = l
+            .app
+            .services
+            .reviews
+            .get_mut(l.panels.review.as_ref().unwrap())
+            .unwrap();
+        let mut files = review.files().to_vec();
+        files.retain(|f| f.path != selected);
+        crate::evaluation::seed_review_files(review, files, None);
+        l.app.services.revision += 1;
+    });
+    advance(&mut rt, 0.2);
+    let before = diff_offset(&rt);
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, "review-file-search").focused);
+    assert!((diff_offset(&rt) - before).abs() < 1.);
+    key(&mut rt, Key::Down, Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, "diff").focused);
+    assert!(diff_offset(&rt) > before);
+}
+
 #[test]
 fn expanding_a_scrolled_diff_and_escaping_restores_the_same_place() {
     let mut rt = design_runtime("overview-cached", (1280., 840.));

@@ -247,7 +247,12 @@ pub(crate) fn sync(l: &mut Live, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
-    if l.panels.screen != Screen::Remote && l.remote.restored && l.remote.open_when_ready.is_none()
+    // Overview and review can cover the current VM without changing threads.
+    if !matches!(
+        l.panels.screen,
+        Screen::Remote | Screen::Overview | Screen::Review
+    ) && l.remote.restored
+        && l.remote.open_when_ready.is_none()
     {
         l.app.remote.saved.selected = None;
     }

@@ -20,17 +20,16 @@ pub(super) fn jump_thread(s: &mut Workspace, id: &str, tx: &mut Tx) {
     else {
         return;
     };
-    l.panels.review_tab = 1;
-    l.panels.review_restore = None;
-    l.panels.review_file = Some(thread.path.clone());
-    l.panels
-        .expanded_threads
-        .retain(|t| !t.starts_with("active:"));
-    l.panels.expanded_threads.insert(format!("active:{id}"));
-    l.panels.expanded_threads.insert(id.into());
-    if let Some(i) = l.panels.diff.file_index(&thread.path) {
+    let view = &mut l.panels.review_view;
+    view.tab = 1;
+    view.restore = None;
+    view.file = Some(thread.path.clone());
+    view.expanded_threads.retain(|t| !t.starts_with("active:"));
+    view.expanded_threads.insert(format!("active:{id}"));
+    view.expanded_threads.insert(id.into());
+    if let Some(i) = view.diff.file_index(&thread.path) {
         if let Some(line) = thread.line.filter(|_| !thread.is_outdated) {
-            l.panels.diff.scroll_to_line(
+            view.diff.scroll_to_line(
                 i,
                 diff::LineRef::new(
                     if thread.diff_side == "LEFT" {
@@ -43,7 +42,7 @@ pub(super) fn jump_thread(s: &mut Workspace, id: &str, tx: &mut Tx) {
                 tx,
             );
         } else {
-            l.panels.diff.scroll_to_file(i, tx);
+            view.diff.scroll_to_file(i, tx);
         }
     }
 }
@@ -63,7 +62,7 @@ pub(super) fn comment_view(
         .reviews
         .get(&key)
         .is_some_and(|r| r.selected_comments.contains(&id));
-    let inline = live(s).panels.review_tab == 1;
+    let inline = live(s).panels.review_view.tab == 1;
     let link = comment.url.clone();
     let header = row()
         .w_full()
@@ -194,8 +193,9 @@ pub(super) fn thread_view(
     url: &str,
     thread: &caelum_protocol::GitHubReviewThread,
 ) -> El {
-    let inline = live(s).panels.review_tab == 1;
-    let open = !thread.is_resolved || live(s).panels.expanded_threads.contains(&thread.id);
+    let view = &live(s).panels.review_view;
+    let inline = view.tab == 1;
+    let open = !thread.is_resolved || view.expanded_threads.contains(&thread.id);
     let line = thread.line.or(thread.original_line).unwrap_or(0);
     if !open {
         let id = thread.id.clone();
@@ -209,7 +209,11 @@ pub(super) fn thread_view(
             &["Resolved", &replies],
             k,
             move |s: &mut Workspace, _| {
-                live_mut(s).panels.expanded_threads.insert(expand.clone());
+                live_mut(s)
+                    .panels
+                    .review_view
+                    .expanded_threads
+                    .insert(expand.clone());
             },
         )
         .key(format!("thread-{}", thread.id));
@@ -237,7 +241,7 @@ pub(super) fn thread_view(
             move |s: &mut Workspace, tx| jump_thread(s, &jump, tx),
         ));
     }
-    if live(s).panels.review_tab == 0
+    if live(s).panels.review_view.tab == 0
         && let Some(hunk) = thread.comments.first().and_then(|c| c.diff_hunk.as_ref())
     {
         content = content.child(
@@ -268,7 +272,7 @@ pub(super) fn thread_view(
             Button::new("Collapse resolved thread")
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(move |s: &mut Workspace| {
-                    live_mut(s).panels.expanded_threads.remove(&id);
+                    live_mut(s).panels.review_view.expanded_threads.remove(&id);
                 })
                 .build(k),
         );

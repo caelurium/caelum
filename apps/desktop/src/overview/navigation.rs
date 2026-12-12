@@ -24,16 +24,32 @@ impl Target {
         }
     }
 
-    fn open(self, s: &mut Workspace, tx: &mut Tx) {
+    fn open(self, s: &mut Workspace, split: bool, tx: &mut Tx) {
         match self {
             Self::Session(id) => choose(s, &id, tx),
-            Self::PullRequest { project, url } => crate::panels::open_review(s, project, url),
+            Self::PullRequest { project, url } => pull_requests::open(s, project, url, split, tx),
             Self::Worktree { project, .. } => crate::checkouts::select(s, &project),
         }
     }
 }
 
 impl State {
+    pub(crate) fn cover_with_review(&mut self, origin: crate::panels::Screen) {
+        // A new review replaces the one under Overview. Back should still
+        // reach the workspace that the original review came from.
+        if self.return_to == Some(crate::panels::Screen::Review) {
+            self.return_to = Some(origin);
+        }
+    }
+
+    pub(crate) fn resume_after_review(&mut self, tx: &mut Tx) {
+        self.search.focused = true;
+        tx.focus_when_shown("overview-search", false);
+        if let Some(target) = &self.cursor {
+            tx.scroll_center_in_instant("overview-scroll", target.key());
+        }
+    }
+
     pub(super) fn session_cursor(&self) -> Option<&FeedSession> {
         match self.cursor.as_ref()? {
             Target::Session(id) => Some(id),
@@ -98,7 +114,7 @@ pub(super) fn navigate(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if !tx.key_repeat()
             && let Some(i) = current
         {
-            rows.swap_remove(i).open(s, tx);
+            rows.swap_remove(i).open(s, ev.mods.shift, tx);
         }
     } else {
         let next = match (&ev.key, current) {

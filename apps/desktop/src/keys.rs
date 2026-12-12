@@ -107,6 +107,7 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         && (overview::on_key(s, ev, tx)
             || questions::on_key(s, ev, tx)
             || split::on_key(s, ev, tx)
+            || panels::review_file_shortcut(s, ev, tx)
             || live::sidebar_key(s, ev, tx)
             || completion::on_key(s, ev, tx)
             || panels::on_key(s, ev, tx)

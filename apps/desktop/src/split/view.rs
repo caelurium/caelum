@@ -59,7 +59,7 @@ fn pane_actions(s: &Workspace, k: &Kit, can_swap: bool) -> El {
                 && l.split.offscreen(l.window_width.get()).next().is_some())
             .then(|| switcher(s, k)),
         )
-        .children((conversation && l.review_in_split()).then(|| {
+        .children(l.review_in_split().then(|| {
             quiet_button(&EXPAND, "Expand review")
                 .on_press_tx(crate::panels::expand_review)
                 .build(k)
@@ -455,7 +455,7 @@ pub fn wrap_main(
         return primary;
     };
     let column = super::composer_column(l);
-    let minimum = if column.is_some() {
+    let minimum = if column.is_some() || l.panels.screen == crate::panels::Screen::Overview {
         (super::MIN_COLUMNS * 0.5 / (main_size.0 - 5.).max(1.)).clamp(0.25, 0.5)
     } else {
         0.25

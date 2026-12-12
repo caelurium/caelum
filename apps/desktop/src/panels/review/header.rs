@@ -23,13 +23,20 @@ pub(crate) fn navigation(s: &Workspace, k: &Kit) -> El {
             &ui::BACK,
             if restore_split {
                 "Back to split"
+            } else if l.review_covers_overview() {
+                "Back to Overview"
+            } else if l.panels.review_return == Screen::Home {
+                "Back to Home"
+            } else if l.panels.review_return == Screen::Remote {
+                "Back to VM session"
             } else {
                 "Back to session"
             },
         )
         .on_press_tx(|s: &mut Workspace, tx| {
             let l = live_mut(s);
-            if !l.split.is_open()
+            if l.panels.review_return == Screen::Conversation
+                && !l.split.is_open()
                 && let Some(index) = l
                     .panels
                     .review
@@ -66,24 +73,15 @@ pub(crate) fn navigation(s: &Workspace, k: &Kit) -> El {
             }))
             .children(details.map(|details| state(details, k)))
             .child(rune::el().grow(1.0))
-            .children(
-                (full
-                    && !restore_split
-                    && l.app.selected.is_some()
-                    && crate::split::SplitOrientation::Vertical.fits(l.window_width.get()))
-                .then(|| {
-                    quiet_button(
-                        crate::split::SplitOrientation::Vertical.icon(),
-                        "Split right",
-                    )
-                    .on_press_tx(|s, tx| {
-                        crate::split::open_review(s);
-                        super::restore_review(s, tx);
-                    })
-                    .build(k)
-                    .key("review-split-right")
-                }),
-            );
+            .children((full && !restore_split && l.can_split_review()).then(|| {
+                quiet_button(
+                    crate::split::SplitOrientation::Vertical.icon(),
+                    "Split right",
+                )
+                .on_press_tx(crate::split::open_review)
+                .build(k)
+                .key("review-split-right")
+            }));
         let link = url.clone();
         let project = project.clone();
         let url = url.clone();
@@ -176,7 +174,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         );
     let mut tabs = ui::segmented_track().label("Pull request");
     for (tab, name) in ["Overview", "Files changed"].into_iter().enumerate() {
-        let mut segment = ui::segment(name, l.panels.review_tab == tab, k);
+        let mut segment = ui::segment(name, l.panels.review_view.tab == tab, k);
         if tab == 1 {
             segment = segment
                 .label(format!("{name} ({})", details.changed_files))
@@ -185,7 +183,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         }
         tabs = tabs.child(
             segment
-                .on_press(move |s: &mut Workspace| live_mut(s).panels.review_tab = tab)
+                .on_press(move |s: &mut Workspace| live_mut(s).panels.review_view.tab = tab)
                 .key(format!("review-tab-{tab}")),
         );
     }

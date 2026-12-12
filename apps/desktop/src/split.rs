@@ -172,9 +172,29 @@ impl Live {
             || (self.shows_split(self.window_width.get()) && self.review_in_split())
     }
 
+    pub(crate) fn can_split_review(&self) -> bool {
+        let screen = if self.panels.screen == Screen::Review {
+            self.panels.review_return
+        } else {
+            self.panels.screen
+        };
+        matches!(screen, Screen::Conversation | Screen::Overview)
+            && self.app.selected.is_some()
+            && SplitOrientation::Vertical.fits(self.window_width.get())
+    }
+
+    pub(crate) fn review_covers_overview(&self) -> bool {
+        self.panels.review_return == Screen::Overview
+            || (self.panels.review_return == Screen::Conversation
+                && self.app.selected.is_some()
+                && self.split.is_visible(self.window_width.get())
+                && self.split.active == ActivePane::Secondary
+                && self.split.visible_secondary() == Some(&SecondaryPane::Overview))
+    }
+
     /// Also true while a full-window review covers this exact split.
     pub(crate) fn review_in_split(&self) -> bool {
-        self.split.is_visible(self.window_width.get())
+        self.can_split_review()
             && matches!(
                 self.split.visible_secondary(),
                 Some(SecondaryPane::Review(project, url))
@@ -396,31 +416,35 @@ pub(crate) fn choose_session(l: &mut Live, index: usize) {
     focus_pane_live(l, pane);
 }
 
-pub(crate) fn open_review(s: &mut Workspace) {
+pub(crate) fn open_review(s: &mut Workspace, tx: &mut Tx) {
     let l = live_mut(s);
-    if !SplitOrientation::Vertical.fits(l.window_width.get()) {
+    if !l.can_split_review() {
         return;
     }
     let Some((project, url)) = l.panels.review.clone() else {
         return;
     };
+    if l.panels.screen == Screen::Review {
+        l.panels.screen = l.panels.review_return;
+    }
     open_companion(
         l,
         SecondaryPane::Review(project, url),
         SplitOrientation::Vertical,
     );
+    crate::panels::restore_review(s, tx);
 }
 
-/// A split requested from the palette keeps the focused conversation alongside
-/// the new destination, even when that conversation was in the second pane.
+/// Keep a primary Overview beside its results. Otherwise pair the destination
+/// with the focused conversation, even if it was in the second pane.
 pub(crate) fn open_companion(l: &mut Live, pane: SecondaryPane, orientation: SplitOrientation) {
     let Some(primary) = l.app.selected else {
         return;
     };
-    l.panels.screen = Screen::Conversation;
     l.panels.clear_routes();
     l.panels.set_overlay(None);
-    if l.split.active == ActivePane::Secondary
+    if l.panels.screen == Screen::Conversation
+        && l.split.active == ActivePane::Secondary
         && let Some(index) = l.secondary_session()
     {
         l.app.promote_split_session(index);

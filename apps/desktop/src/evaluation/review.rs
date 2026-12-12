@@ -35,7 +35,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
         review.selected_comments.clear();
         let next = review.next_page();
         seed_review_files(review, files, next);
-        l.panels.review_tab = 1;
+        l.panels.review_view.tab = 1;
         l.app.services.revision += 1;
         return;
     }
@@ -269,7 +269,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
         l.drafts[0].focused = true;
     } else {
         crate::panels::open_review(state, project.into(), url.into());
-        state.live.as_mut().unwrap().panels.review_tab = if name == "checks"
+        state.live.as_mut().unwrap().panels.review_view.tab = if name == "checks"
             || name == "discussion"
             || name.starts_with("overview")
             || name.starts_with("merge-")

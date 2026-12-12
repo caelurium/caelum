@@ -311,9 +311,9 @@ fn review_refresh_and_tab_navigation_preserve_exact_patch_reading_position() {
         before,
         offset(&rt)
     );
-    rt.update(|s, _| s.live.as_mut().unwrap().panels.review_tab = 0);
+    click(&mut rt, "review-tab-0");
     advance(&mut rt, 0.2);
-    rt.update(|s, _| s.live.as_mut().unwrap().panels.review_tab = 1);
+    click(&mut rt, "review-tab-1");
     advance(&mut rt, 0.3);
     assert!(
         (offset(&rt) - before).abs() < 1.0,
