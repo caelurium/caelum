@@ -126,7 +126,6 @@ pub(crate) fn choose_view(s: &Workspace, k: &Kit) -> El {
         k,
         super::ssh_machines(l).map(|(id, _)| (id.as_str(), None)),
         None,
-        super::SshList::Launcher,
     ));
     col()
         .key("remote-destinations-scroll")

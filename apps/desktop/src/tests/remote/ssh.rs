@@ -182,21 +182,16 @@ fn new_session_lists_a_saved_host_without_a_checkout_and_opens_its_folder_picker
 }
 
 #[test]
-fn projects_picker_reaches_a_saved_host_past_expanded_worktrees() {
+fn project_picker_skips_saved_hosts_in_search_and_keyboard_navigation() {
     let mut rt = design_runtime("project-destinations", (800., 620.));
     let machine = machine_for(&rt, "build-box");
-    let host = format!("launch-ssh-{machine}");
-    let checkout = checkout_for(&rt, "build-box");
     click(&mut rt, "open-launcher");
-    let row = element(&rt, &host);
-    let detail = "Codex · dev@build-box.local";
-    assert_eq!(row.description.as_deref(), Some(detail));
-    assert_eq!(row.help.as_deref(), Some(detail));
-    assert!(
-        !rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some(detail))
-    );
+    assert!(rt.find("launch-ssh-machines").is_none());
+    fill(&mut rt, "launch-search", "build-box /srv/caelum");
+    assert!(rt.find("launcher-empty").is_some());
+    key(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.find("project-picker").is_some());
+    click(&mut rt, "launch-search-clear");
 
     click(
         &mut rt,
@@ -206,38 +201,31 @@ fn projects_picker_reaches_a_saved_host_past_expanded_worktrees() {
     click(&mut rt, "launch-search");
     key(&mut rt, Key::Up, Mods::default());
     advance(&mut rt, 0.2);
-    let row = element(&rt, &host);
+    let row = element(&rt, &launch_key("/projects/website"));
     assert!(row.visible[3] >= row.rect[3] - 1.0, "{row:?}");
-    fill(&mut rt, "launch-search", "dev@build-box.local");
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some(detail))
-    );
     key(&mut rt, Key::Enter, Mods::default());
     advance(&mut rt, 0.2);
-    assert!(rt.find(&format!("ssh-checkout-{checkout}")).is_some());
+    assert_eq!(
+        live(&rt.state).app.active_project.as_deref(),
+        Some("/projects/website")
+    );
+    click(&mut rt, "composer-target");
+    assert!(rt.find(&format!("target-ssh-{machine}")).is_some());
 }
 
 #[test]
-fn projects_picker_opens_the_host_found_by_its_checkout() {
+fn new_session_opens_the_host_found_by_its_checkout() {
     let mut rt = design_runtime("", (800., 620.));
     ssh_scene(&mut rt);
     let laptop = machine_for(&rt, "laptop");
     let checkout = checkout_for(&rt, "laptop");
-    rt.update(|s, _| crate::palette::destinations::toggle_projects(s, "open-launcher"));
-    advance(&mut rt, 0.2);
+    show_launcher(&mut rt);
     fill(&mut rt, "launch-search", "OpenCode /home/dev/webshop");
     advance(&mut rt, 0.2);
     let row = element(&rt, &format!("launch-ssh-{laptop}"));
     assert_eq!(
         row.description.as_deref(),
         Some("/home/dev/webshop · OpenCode · work-laptop")
-    );
-    assert!(
-        rt.elements().iter().any(
-            |e| e.path.starts_with(&row.path) && e.text.as_deref() == Some("/home/dev/webshop")
-        )
     );
     key(&mut rt, Key::Enter, Mods::default());
     advance(&mut rt, 0.2);
@@ -263,14 +251,14 @@ fn matching_identically_named_hosts_shows_the_endpoint_and_reveals_the_exact_bra
         app.register_ssh_checkout(&other, "/srv/caelum", Provider::Codex)
             .unwrap();
     });
-    click(&mut rt, "open-launcher");
+    show_launcher(&mut rt);
     fill(&mut rt, "launch-search", "build-box /srv/caelum");
     for endpoint in ["ci@another-host", "dev@build-box.local"] {
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|e| !e.exiting && e.visible[2] > 0. && e.text.as_deref() == Some(endpoint))
-        );
+        assert!(rt.elements().iter().any(|e| {
+            !e.exiting
+                && e.visible[2] > 0.
+                && e.text.as_deref().is_some_and(|t| t.starts_with(endpoint))
+        }));
     }
     fill(&mut rt, "launch-search", "build-box feat/desktop");
     key(&mut rt, Key::Enter, Mods::default());
@@ -493,7 +481,11 @@ fn home_can_select_an_offline_opencode_folder_and_switch_back_to_local() {
     click(&mut rt, "nav-home");
     fill(&mut rt, "home-draft", "Keep working offline");
     click(&mut rt, "home-destination-trigger");
-    click(&mut rt, &format!("launch-ssh-{host}"));
+    assert!(rt.find("launch-general").is_some());
+    assert!(rt.find("launch-ssh-machines").is_none());
+    key(&mut rt, Key::Escape, Mods::default());
+    click(&mut rt, "composer-target");
+    click(&mut rt, &format!("target-ssh-{host}"));
     click(&mut rt, &format!("ssh-checkout-{checkout}"));
 
     let l = live(&rt.state);

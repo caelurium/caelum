@@ -232,11 +232,12 @@ New worktrees live under
 
 ### Open a folder on the host
 
-In **Settings → Remote machines**, or from **Home** with no project selected,
-choose the machine and **Codex** or **OpenCode**. Click **Create checkout** to
-initialize `~/.caelum/checkouts/workspace`, or click **Browse…** and select an
-existing repository. You can also enter an absolute top-level path such as
-`/srv/project` and click **Open checkout**.
+Select the machine in **Settings → Remote machines** or from the execution
+target menu on **Home** with no project selected. Choose **Codex** or
+**OpenCode**. Click **Create checkout** to initialize
+`~/.caelum/checkouts/workspace`, or click **Browse…** and select an existing
+repository. You can also enter an absolute top-level path such as `/srv/project`
+and click **Open checkout**.
 
 In [Browse](design/previews/rune-light-ssh-folder-search-small.png), filter a
 long directory listing by typing part of a folder name. Filtering uses the
@@ -248,11 +249,11 @@ execution target menu. Pick a saved checkout or browse to another repository.
 The project will reopen that folder next time. **Machine stats…** includes
 **Copy checkout path** for the full remote path.
 
-Search [Settings](design/previews/rune-light-ssh-settings-search-small.png),
-the [project switcher](design/previews/rune-dark-ssh-switcher-search-small.png)
-or **New session** by host, address, provider, path or branch. For example,
+Search [Settings](design/previews/rune-light-ssh-settings-search-small.png)
+or [New session](design/previews/rune-dark-ssh-launcher-search-small.png)
+by host, address, provider, path or branch. For example,
 `build-box /srv` finds saved folders on `build-box` without connecting. If just
-one folder matches, selecting the host [highlights that checkout](design/previews/rune-light-ssh-switcher-match-small.png)
+one folder matches, selecting the host [highlights that checkout](design/previews/rune-light-ssh-launcher-match-small.png)
 and shows its branch when known. Press Enter again or click the row to reopen
 the session and draft. The checkout uses its remembered provider unless you
 select a different harness.

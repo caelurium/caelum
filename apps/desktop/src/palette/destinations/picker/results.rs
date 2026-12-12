@@ -171,7 +171,6 @@ impl Results {
                 children,
             });
         }
-        choices.extend(super::super::machines(l, &query));
         Self {
             general,
             groups,

@@ -143,23 +143,15 @@ pub(crate) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> bool {
 fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, height: f32) -> El {
     let results = Results::new(l, picker, &state.query.text);
     let focused = super::focused_index(state, &results.choices).map(|i| &results.choices[i]);
-    let machines = crate::remote::launcher_ssh_group(
-        k,
-        results.choices.iter().filter_map(Choice::ssh),
-        focused.and_then(Choice::ssh).map(|(id, _)| id),
-        crate::remote::SshList::Projects {
-            searching: !state.query.text.trim().is_empty(),
-        },
-    );
     let mut list = col()
         .w_full()
         .gap(2.0)
         .role("list")
-        .label("Projects, worktrees and remote machines");
+        .label("Projects, worktrees and VMs");
     if results.general {
         list = list.child(rows::general(l, k, focused));
     }
-    if results.groups.is_empty() && !results.general && machines.is_none() {
+    if results.groups.is_empty() && !results.general {
         list = list.child(
             ui::caption("No matching destinations", k)
                 .px(8.0)
@@ -171,12 +163,6 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
     }
     for group in &results.groups {
         list = list.child(rows::group(l, k, group, focused));
-    }
-    if let Some(machines) = machines {
-        if results.general || !results.groups.is_empty() {
-            list = list.child(col().w_full().py(2.0).child(ui::divider(k)));
-        }
-        list = list.child(machines);
     }
     col()
         .w(width)
@@ -234,7 +220,7 @@ fn activate(s: &mut Workspace, choice: &Choice) {
         Choice::General => switch::general(s),
         Choice::Project(path) | Choice::Local(path) => switch::local(s, path),
         Choice::Vm(id) => switch::vm(s, id),
-        Choice::Ssh(id, folder) => crate::remote::show_ssh_match(s, id, folder.as_deref()),
+        Choice::Ssh(..) => unreachable!("SSH hosts are only listed in the new-session launcher"),
     }
     if live(s).panels.overlay() == Some(Screen::Palette) {
         close(s);

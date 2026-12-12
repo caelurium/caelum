@@ -32,7 +32,7 @@ pub(crate) use inspection::Inspection;
 pub(crate) use inspection::clear as close_inspection;
 pub(crate) use inspection::inspect_remote as inspect_machine;
 pub(crate) use inspection::machine;
-pub(crate) use launcher::{SshList, group as launcher_group, ssh_group as launcher_ssh_group};
+pub(crate) use launcher::{group as launcher_group, ssh_group as launcher_ssh_group};
 pub(crate) use personal::dismiss_ssh_browser;
 pub(crate) use personal::matching_ssh_machines;
 pub(crate) use personal::open_machine as open_ssh_machine;

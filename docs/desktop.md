@@ -10,9 +10,10 @@ the count on the right to reveal its worktrees and VMs, or
 [search by branch](design/previews/rune-light-project-switcher-search-small.png)
 without expanding the project.
 
-Saved SSH machines appear below the projects. Hover over a machine for its
-connection details or search by host, provider or checkout path. The **…**
-menu holds folder, worktree and remote machine actions.
+To run the project on a saved SSH machine, open the composer’s
+[execution target menu](design/previews/rune-dark-ssh-project-target-small.png)
+and choose the machine. The project switcher’s **…** menu holds folder,
+worktree and remote machine actions.
 
 On **Home**, the destination control above the draft opens the same picker.
 Choosing a local checkout or **General** keeps the text and attachments in place.

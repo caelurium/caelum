@@ -57,7 +57,7 @@ fn resolved_launch_provider(l: &crate::live::Live) -> caelum_core::application::
 
 fn search(state: &State, k: &Kit) -> El {
     let (label, placeholder) = if matches!(state.mode, Mode::Projects(_)) {
-        ("Find a project, worktree or machine", "Search…")
+        ("Find a project, worktree or VM", "Search…")
     } else {
         (
             "Find session destination",
@@ -114,7 +114,6 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
         k,
         results.choices.iter().filter_map(Choice::ssh),
         active.and_then(Choice::ssh).map(|(id, _)| id),
-        crate::remote::SshList::Launcher,
     );
     let mut projects = col().w_full().gap(12.0);
     let selected = crate::checkouts::navigation_path(l);

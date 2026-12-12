@@ -463,11 +463,11 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 
 | Project switcher | Project-scoped worktree manager |
 | --- | --- |
-| ![Project initials, worktree counts and a saved SSH machine](previews/rune-dark-project-switcher-small.png) | ![Compact Caelum worktree manager](previews/rune-light-worktree-manager-small.png) |
+| ![Project initials and worktree counts](previews/rune-dark-project-switcher-small.png) | ![Compact Caelum worktree manager](previews/rune-light-worktree-manager-small.png) |
 
-| Search by machine and folder | Matching checkout |
+| New session: search by machine and folder | Matching checkout |
 | --- | --- |
-| ![Saved host found by name and path](previews/rune-dark-ssh-switcher-search-small.png) | ![Highlighted checkout with its branch and harness](previews/rune-light-ssh-switcher-match-small.png) |
+| ![Saved host found by name and path](previews/rune-dark-ssh-launcher-search-small.png) | ![Highlighted checkout with its branch and harness](previews/rune-light-ssh-launcher-match-small.png) |
 
 | Compact file tabs | Tool icons and details |
 | --- | --- |

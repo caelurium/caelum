@@ -51,11 +51,13 @@ interactions = {
     "project-switcher-search": ("project-destinations", [
         {"t": 0.25, "key": "open-launcher"}, {"t": 0.5, "paste": "rune fix/ navigation"},
     ]),
-    "ssh-switcher-search": ("project-destinations", [
-        {"t": 0.25, "key": "open-launcher"}, {"t": 0.5, "paste": "build-box /srv"},
+    "ssh-launcher-search": ("project-destinations", [
+        {"t": 0.2, "type": "key", "name": "n", "cmd": True, "shift": True},
+        {"t": 0.45, "paste": "build-box /srv"},
     ]),
-    "ssh-switcher-match": ("project-destinations", [
-        {"t": 0.25, "key": "open-launcher"}, {"t": 0.5, "paste": "build-box /srv"},
+    "ssh-launcher-match": ("project-destinations", [
+        {"t": 0.2, "type": "key", "name": "n", "cmd": True, "shift": True},
+        {"t": 0.45, "paste": "build-box /srv"},
         {"t": 0.75, "type": "key", "name": "Enter"},
         {"t": 0.95, "type": "move", "x": 0, "y": 0},
     ]),
@@ -498,14 +500,13 @@ EXPECTATIONS = {
     "check-details": Expect((("button", "Logs"), ("button", "Fix in child session")), texts=("1 failed · 1 running · 1 cancelled · 1 passed", "Previous build")),
     "project-switcher": Expect(
         (("dialog", "Projects"), ("button", "Open project caelum"), ("button", "Open project rune"),
-         ("button", "Show 15 worktrees for caelum"), ("button", "Choose a checkout on build-box")),
-        texts=("SSH", "build-box"),
+         ("button", "Show 15 worktrees for caelum"), ("button", "Open project website")),
     ),
     "project-switcher-search": Expect(
         (("heading", "rune"), ("button", "Open worktree key-navigation")), texts=("fix/key-navigation",),
     ),
-    "ssh-switcher-search": Expect((("button", "Choose a checkout on build-box"),), texts=("/srv/caelum",)),
-    "ssh-switcher-match": Expect((("button", "Open /srv/caelum with Codex"),), texts=("Saved checkouts", "feat/desktop")),
+    "ssh-launcher-search": Expect((("button", "Choose a checkout on build-box"),), texts=("New session", "/srv/caelum")),
+    "ssh-launcher-match": Expect((("button", "Open /srv/caelum with Codex"),), texts=("Saved checkouts", "feat/desktop")),
     "timeline-search": Expect(texts=("The tab strip now restores the selected thread.", "continue")),
     "vercel-timeline": Expect((("button", "Earlier turns"),), texts=("5 turns", "Error", "Running", "Updated the sidebar in PR #42.")),
     "timeline-bookmarks": Expect((("button", "Show all turns"),), texts=("2 bookmarks", "Updated the sidebar in PR #42.")),

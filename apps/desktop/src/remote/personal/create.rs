@@ -239,16 +239,10 @@ mod tests {
     }
 
     #[test]
-    fn launcher_does_not_borrow_the_project_behind_it() {
-        let mut rt = design_runtime("home", (800., 620.));
-        let path = crate::live::live(&rt.state).app.projects[0].path.clone();
-        let machine = {
-            let l = crate::live::live_mut(&mut rt.state);
-            l.app.home_select_project(path.clone());
-            l.app
-                .save_ssh_machine(None, "Workbench", "workbench", None)
-                .unwrap()
-        };
+    fn new_session_launcher_does_not_borrow_the_project_behind_it() {
+        let mut rt = runtime("ssh-project");
+        let machine = host(&rt, "build-box");
+        assert!(crate::live::live(&rt.state).app.active_project.is_some());
         rt.update(|s, _| crate::panels::open_launcher(s));
         advance(&mut rt, 0.2);
         click(&mut rt, &format!("launch-ssh-{machine}"));

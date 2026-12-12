@@ -1,6 +1,6 @@
 use crate::{Workspace, live::live, ui};
 use caelum_core::remote::Phase;
-use rune::{El, col, icon, row, text};
+use rune::{El, col, row};
 use rune_kit::Kit;
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -96,18 +96,11 @@ pub(crate) fn group(k: &Kit, project: &str, ids: Vec<String>, focused: Option<&s
     )
 }
 
-#[derive(Clone, Copy, Hash)]
-pub(crate) enum SshList {
-    Launcher,
-    Projects { searching: bool },
-}
-
 /// Keep one row per saved host, even when every local project is closed.
 pub(crate) fn ssh_group<'a>(
     k: &Kit,
     ids: impl Iterator<Item = (&'a str, Option<&'a str>)>,
     focused: Option<&str>,
-    layout: SshList,
 ) -> Option<El> {
     let ids: Vec<_> = ids
         .map(|(id, folder)| (id.to_owned(), folder.map(str::to_owned)))
@@ -119,7 +112,6 @@ pub(crate) fn ssh_group<'a>(
     let mut version = DefaultHasher::new();
     ids.hash(&mut version);
     focused.hash(&mut version);
-    layout.hash(&mut version);
     let ids = Rc::new(ids);
     let keys = Rc::clone(&ids);
     let kit = k.clone();
@@ -129,10 +121,7 @@ pub(crate) fn ssh_group<'a>(
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
             ids.len(),
-            match layout {
-                SshList::Launcher => 44.0,
-                SshList::Projects { .. } => 32.0,
-            },
+            44.0,
             move |_: &Workspace, i| format!("launch-ssh-{}", keys[i].0).into(),
             move |s: &Workspace, i| {
                 let app = &live(s).app;
@@ -169,28 +158,9 @@ pub(crate) fn ssh_group<'a>(
                             (_, remaining) => format!("{} folders · {destination}", remaining + 1),
                         }
                     };
-                let choice = match layout {
-                    SshList::Launcher => ui::choice(&machine.name, &detail, false, &kit),
-                    SshList::Projects { searching } => {
-                        let hint = if duplicate {
-                            &destination
-                        } else if let Some((_, path)) = folder {
-                            path
-                        } else if searching {
-                            &detail
-                        } else if ids.len() > 1 {
-                            &destination
-                        } else {
-                            "SSH"
-                        };
-                        compact_host(&machine.name, hint, &kit)
-                            .description(&detail)
-                            .help(&detail)
-                    }
-                };
                 let owner = id.clone();
                 let matched = matched.clone();
-                choice
+                ui::choice(&machine.name, &detail, false, &kit)
                     .fill(if focused.as_ref() == Some(id) {
                         kit.c.hover
                     } else {
@@ -203,40 +173,12 @@ pub(crate) fn ssh_group<'a>(
             },
         )
         .virtual_rows_version(version.finish());
-    Some(match layout {
-        SshList::Launcher => col()
+    Some(
+        col()
             .w_full()
             .pl(24.0)
             .gap(2.0)
             .child(ui::caption("SSH machines", k).px(10.0).py(3.0))
             .child(rows),
-        SshList::Projects { .. } => rows.role("group").label("SSH machines"),
-    })
-}
-
-fn compact_host(name: &str, hint: &str, k: &Kit) -> El {
-    k.interactive(
-        row()
-            .w_full()
-            .h(32.0)
-            .pl(10.0)
-            .pr(8.0)
-            .gap(9.0)
-            .radius(6.0)
-            .center_y()
-            .child(icon(&ui::SERVER, 14.0).color(k.c.icon_muted).a11y_hidden())
-            .child(
-                text(name)
-                    .font(k.ty.ui_medium)
-                    .color(k.c.text_base)
-                    .min_w(0.0)
-                    .grow(1.0)
-                    .help_when_truncated(name)
-                    .truncate_middle(),
-            )
-            .child(ui::caption(hint, k).max_w(166.0).truncate_middle()),
     )
-    .role("button")
-    .focusable(true)
-    .focus_ring(1.0, -1.0, k.c.border_focus)
 }
