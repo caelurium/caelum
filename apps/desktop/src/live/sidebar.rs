@@ -480,7 +480,7 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
                     .fill(if picker_open {
                         k.c.pressed
                     } else {
-                        ui::tonal_fill(k)
+                        rune::Color::TRANSPARENT
                     })
                     .children(
                         (s.sidebar.width() >= 232.)
