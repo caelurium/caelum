@@ -376,6 +376,70 @@ fn long_question_forms_scroll_inside_the_dock_and_keep_actions_visible() {
 }
 
 #[test]
+fn palette_side_question_follows_the_focused_split_and_escape_leaves_the_turn_running() {
+    let mut rt = live_runtime();
+    fill(&mut rt, "live-draft-0", "Main draft");
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        l.app.sessions[0].remote_id = Some("primary".into());
+        l.app.sessions[1].remote_id = Some("secondary".into());
+        l.app.sessions[1].conversation.set_working(true);
+        crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical);
+    });
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "live-draft-1", "Secondary draft");
+    rt.update(|s, _| crate::palette::open(s));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "palette-search", "Side question");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "side-question-input", "Explain the failing test");
+    click(&mut rt, "split-target-primary");
+    assert_eq!(
+        element(&rt, "live-draft-0").text.as_deref(),
+        Some("Main draft")
+    );
+    fill(&mut rt, "live-draft-0", "/btw");
+    key(&mut rt, Key::Enter, Mods::default());
+    fill(&mut rt, "side-question-input", "Review the other change");
+    click(&mut rt, "split-target-secondary");
+    let side = element(&rt, "side-question-input");
+    assert!(side.focused);
+    assert_eq!(side.text.as_deref(), Some("Explain the failing test"));
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    let commands = crate::live::live_mut(&mut rt.state).app.commands();
+    assert!(
+        commands
+            .iter()
+            .any(|(_, c)| matches!(c, Command::Generate(key, _) if key.id == "secondary"))
+    );
+    click(&mut rt, "split-swap");
+    click(&mut rt, "split-swap");
+    assert!(crate::live::live(&rt.state).app.sessions[1].generating_side_answer());
+    click(&mut rt, "split-target-secondary");
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        element(&rt, "live-draft-1").text.as_deref(),
+        Some("Secondary draft")
+    );
+    let session = &crate::live::live(&rt.state).app.sessions[1];
+    assert!(session.working() && !session.stopping());
+    click(&mut rt, "split-target-primary");
+    assert_eq!(
+        element(&rt, "side-question-input").text.as_deref(),
+        Some("Review the other change")
+    );
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        element(&rt, "live-draft-0").text.as_deref(),
+        Some("Main draft")
+    );
+}
+
+#[test]
 fn a_provider_question_temporarily_covers_the_side_question_editor() {
     let mut rt = live_runtime();
     click(&mut rt, "live-session-1");
@@ -392,7 +456,7 @@ fn a_provider_question_temporarily_covers_the_side_question_editor() {
     questions(&mut rt, vec![]);
     assert!(element(&rt, "side-question-input").focused);
     assert_eq!(
-        rt.state.live.as_ref().unwrap().commands.side_editor.text,
+        rt.state.live.as_ref().unwrap().commands.side_editors[&1].text,
         "My separate question"
     );
 }

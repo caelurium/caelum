@@ -190,8 +190,13 @@ impl State {
         if self.query.as_ref().is_none_or(|(scope, text, archive)| {
             *scope != feed || text != query || *archive != archived
         }) {
-            self.search_cursor = None;
             let rows = feed.rows(app, query, archived);
+            self.search_cursor = if query.is_empty() {
+                None
+            } else {
+                rows.iter().find(|row| row.can_open(app)).cloned()
+            };
+            changed = true;
             self.visible.retain(&rows);
             if self.reveal_selected {
                 if let Some(row) = &selected {
@@ -243,10 +248,10 @@ impl State {
 impl super::Live {
     // A split keeps the primary tab selected while the other pane has focus.
     pub(super) fn sidebar_focus(&self) -> Option<usize> {
-        if self.panels.screen == Screen::Conversation {
-            crate::split::composer_target(self)
-        } else {
-            None
+        match self.panels.screen {
+            Screen::Home => None,
+            Screen::Conversation | Screen::Overview => crate::split::composer_target(self),
+            _ => self.app.selected,
         }
     }
 
@@ -551,12 +556,7 @@ fn search_field(search: &TextEdit, scoped: bool, archived: bool, k: &Kit) -> El 
             "scoped-session-search",
             search,
             |s| Some(&mut live_mut(s).commands.sessions.as_mut()?.search),
-            |s, tx| {
-                if let Some(f) = &mut live_mut(s).commands.sessions {
-                    f.cursor = None;
-                    tx.scroll_to_instant("scoped-sidebar-scroll", 0., 0.);
-                }
-            },
+            crate::commands::sessions::search_changed,
             k,
         )
     } else {
@@ -565,7 +565,9 @@ fn search_field(search: &TextEdit, scoped: bool, archived: bool, k: &Kit) -> El 
             "session-search",
             search,
             |s| Some(&mut live_mut(s).panels.sessions),
-            |s, _| live_mut(s).feed.search_cursor = None,
+            // Feed polling resets the cursor on query changes. Invalidating
+            // the scope here would also refresh every project's PRs per edit.
+            |_, _| {},
             k,
         )
     };
@@ -582,40 +584,19 @@ fn search_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     let rows = Feed::for_view(l).rows(&l.app, query, l.panels.archived);
-    let enabled = |row: &FeedSession| match row {
-        FeedSession::Local(_) => true,
-        FeedSession::Vm(link) => l.app.can_open_vm_thread(link),
-    };
     let cursor = l.feed.search_cursor.as_ref();
-    let current = rows.iter().position(|r| Some(r) == cursor);
+    let Some(i) = crate::commands::sessions::search_result(l, &rows, cursor, ev, tx) else {
+        return true;
+    };
     if ev.key == Key::Enter {
-        // A result can disappear while the provider refreshes. Never open its neighbour.
-        if tx.key_repeat() || (cursor.is_some() && current.is_none()) {
-            return true;
+        match &rows[i] {
+            FeedSession::Local(i) => select(s, *i),
+            FeedSession::Vm(link) => crate::remote::open_session_row(s, link),
         }
-        let target = match current {
-            Some(i) => rows.get(i).filter(|row| enabled(row)),
-            None => rows.iter().find(|row| enabled(row)),
-        };
-        if let Some(target) = target {
-            match target {
-                FeedSession::Local(i) => select(s, *i),
-                FeedSession::Vm(link) => crate::remote::open_session_row(s, link),
-            }
-            close_search(s, tx);
-        }
+        close_search(s, tx);
     } else {
-        let next = if ev.key == Key::Up {
-            (0..current.unwrap_or(rows.len()))
-                .rev()
-                .find(|&i| enabled(&rows[i]))
-        } else {
-            (current.map_or(0, |i| i + 1)..rows.len()).find(|&i| enabled(&rows[i]))
-        };
-        if let Some(i) = next {
-            tx.scroll_center_in_instant("sidebar-scroll", row::key(&rows[i]));
-            live_mut(s).feed.search_cursor = Some(rows[i].clone());
-        }
+        tx.scroll_center_in_instant("sidebar-scroll", row::key(&rows[i]));
+        live_mut(s).feed.search_cursor = Some(rows[i].clone());
     }
     true
 }
@@ -704,18 +685,21 @@ pub(crate) fn select_history(s: &mut Workspace, entry: &FeedSession) {
 }
 
 fn select_at(s: &mut Workspace, index: usize, record: bool) {
-    if s.live
-        .as_ref()
-        .is_none_or(|l| index >= l.app.sessions.len())
-    {
+    let Some(l) = s.live.as_mut() else { return };
+    if !FeedSession::Local(index).can_open(&l.app) {
         return;
     }
-    let l = live_mut(s);
-    if l.panels.screen == Screen::Conversation
-        && l.split.is_visible(l.window_width.get())
-        && l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Session(index))
+    l.schedule();
+    let session = &l.app.sessions[index];
+    // Searches, sidebar clicks and the palette all target the focused pane.
+    // Back/forward follows the primary tab's own history instead.
+    if record
+        && matches!(l.panels.screen, Screen::Conversation | Screen::Overview)
+        && l.shows_split(l.window_width.get())
+        && !session.archived()
+        && !l.app.project_is_closed(&session.scope.project)
     {
-        crate::split::focus_pane(s, crate::split::ActivePane::Secondary);
+        crate::split::choose_session(l, index);
         s.finish_sidebar_navigation();
         return;
     }

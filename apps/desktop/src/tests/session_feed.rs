@@ -1,3 +1,5 @@
+mod search;
+
 use super::*;
 use caelum_core::application::SessionScope;
 
@@ -71,38 +73,6 @@ fn project_identity_follows_the_session_even_when_its_group_is_folded_or_searche
     assert!(rt.elements().iter().any(|e| {
         e.path.starts_with(&pinned.path) && e.text.as_deref() == Some("rune") && e.visible[2] > 0.
     }));
-}
-
-#[test]
-fn session_search_navigates_distant_results_without_switching_until_enter() {
-    let mut rt = design_runtime("session-feed-many", (800., 620.));
-    click(&mut rt, "search-sessions");
-    fill(&mut rt, "session-search", "historical rune");
-    key(&mut rt, Key::Up, Mods::default());
-    advance(&mut rt, 0.4);
-    let last = element(&rt, "live-session-2005");
-    assert!(last.item_selected && last.visible[3] > 0.);
-    assert!(element(&rt, "session-search").focused);
-    assert_eq!(crate::live::live(&rt.state).app.selected, Some(0));
-    rt.update(|s, _| {
-        crate::live::live_mut(s).app.sessions[2005].title = "Renamed".into();
-    });
-    advance(&mut rt, 0.1);
-    key(&mut rt, Key::Enter, Mods::default());
-    assert_eq!(crate::live::live(&rt.state).app.selected, Some(0));
-    click(&mut rt, "session-search-clear");
-    assert!(element(&rt, "session-search").focused);
-    assert!(rt.find("session-search-clear").is_none());
-    fill(&mut rt, "session-search", "  historical   rune  ");
-    key(&mut rt, Key::Down, Mods::default());
-    key(&mut rt, Key::Down, Mods::default());
-    advance(&mut rt, 0.2);
-    assert!(element(&rt, "live-session-7").item_selected);
-    key(&mut rt, Key::Enter, Mods::default());
-    advance(&mut rt, 0.3);
-    assert_eq!(crate::live::live(&rt.state).app.selected, Some(7));
-    assert!(rt.find("session-search").is_none());
-    assert!(element(&rt, "live-session-7").item_selected);
 }
 
 #[test]
@@ -712,6 +682,10 @@ fn pull_request_rows_in_overview_keep_repository_identity_and_focus() {
         advance(&mut rt, 0.2);
         assert!(rt.find(&rune).is_some());
         assert!(rt.find(&website).is_some());
+        fill(&mut rt, "overview-search", "#42 main RUNE");
+        assert!(rt.find(&rune).is_some());
+        assert!(rt.find(&website).is_none());
+        click(&mut rt, "overview-search-clear");
         reveal(&mut rt, &rune);
         assert!(rt.accessibility_action(&rune, rune::accesskit::Action::Focus, None));
         secondary(&mut rt, &rune);

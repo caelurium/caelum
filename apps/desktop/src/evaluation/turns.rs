@@ -2,6 +2,28 @@
 use super::scene;
 use crate::Workspace;
 
+pub(super) fn composer_split(s: &mut Workspace) {
+    scene(s, "composer-multiline");
+    let session = &mut crate::live::live_mut(s).app.sessions[1];
+    session.remote_id = Some("split-review".into());
+    session.title = "Review keyboard navigation".into();
+    session.conversation.history(session.scope.provider, &[serde_json::json!({
+        "status": "completed", "items": [
+            {"id":"prompt", "type":"userMessage", "content":[{"text":"Check the split pane shortcuts."}]},
+            {"id":"answer", "type":"agentMessage", "text":"Both panes keep their drafts when you switch focus."}
+        ]
+    })], false);
+    crate::split::open_session(s, 1, crate::split::SplitOrientation::Horizontal);
+}
+
+pub(super) fn split_many(s: &mut Workspace) {
+    scene(s, "session-feed");
+    for index in [3, 4, 0] {
+        crate::split::open_session(s, index, crate::split::SplitOrientation::Horizontal);
+    }
+    composer_split(s);
+}
+
 pub(super) fn show(s: &mut Workspace, name: &str) -> bool {
     match name {
         "turn-summary" => turn_summary(s, "patch-multi", true),

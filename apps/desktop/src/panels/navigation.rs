@@ -250,11 +250,10 @@ pub(crate) fn sync_routes(l: &mut Live, tx: &mut Tx) -> bool {
         {
             l.enter_transcript("live", i, tx);
         }
-        if l.split.is_visible(l.window_width.get())
-            && let Some(SecondaryPane::Session(i)) = l.split.visible_secondary()
-            && *i < l.drafts.len()
+        if let Some(i) = l.secondary_session()
+            && i < l.drafts.len()
         {
-            l.enter_transcript("split", *i, tx);
+            l.enter_transcript("split", i, tx);
         }
         if let Some(key) = &l.panels.active_review
             && let Some(pos) = l.panels.review_positions.get(key).and_then(|p| p.get())

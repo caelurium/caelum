@@ -103,6 +103,8 @@ fn a_hidden_overview_split_releases_its_monitor_until_it_is_visible_again() {
     assert!(live(&rt.state).remote.ssh_stats.is_empty());
     rt.set_viewport((1280., 900.), 1.);
     advance(&mut rt, 0.2);
+    let row = element(&rt, &format!("overview-ssh-{id}"));
+    assert!(row.visible[3] >= row.rect[3] - 1., "{row:?}");
     assert!(matches!(
         reading(live(&rt.state), &id),
         Some(Reading::Sampling)

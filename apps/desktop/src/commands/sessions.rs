@@ -63,9 +63,16 @@ impl Filter {
             .chain(&c.other_threads)
             .filter(|t| !(has_local && t.local_id.is_none() && t.is_blank()))
             .filter(|t| {
-                format!("{} {}", t.title(), t.provider.name())
-                    .to_lowercase()
-                    .contains(&query)
+                ui::picker::matches_terms(
+                    &query,
+                    &[
+                        t.title(),
+                        t.provider.name(),
+                        c.title(),
+                        &c.source.repository,
+                        c.branch().unwrap_or(""),
+                    ],
+                )
             })
             .map(|t| {
                 FeedSession::Vm(VmLink {
@@ -188,7 +195,11 @@ fn open(s: &mut Workspace, source: Source, tx: &mut Tx) {
         .map_or_else(|| s.sidebar.is_open(), |f| f.sidebar_was_open);
     s.set_sidebar_visible(true);
     let l = live_mut(s);
-    for editor in &mut l.drafts {
+    for editor in l
+        .drafts
+        .iter_mut()
+        .chain(l.commands.side_editors.values_mut())
+    {
         editor.focused = false;
     }
     let mut search = TextEdit::new("");
@@ -200,6 +211,20 @@ fn open(s: &mut Workspace, source: Source, tx: &mut Tx) {
         sidebar_was_open,
     });
     tx.focus_when_shown("scoped-session-search", true);
+    tx.scroll_to_instant("scoped-sidebar-scroll", 0., 0.);
+}
+
+pub(crate) fn search_changed(s: &mut Workspace, tx: &mut Tx) {
+    let l = live(s);
+    let Some(filter) = &l.commands.sessions else {
+        return;
+    };
+    let cursor = if filter.search.text.trim().is_empty() || !filter.can_switch(l) {
+        None
+    } else {
+        filter.rows(l).into_iter().find(|r| r.can_open(&l.app))
+    };
+    live_mut(s).commands.sessions.as_mut().unwrap().cursor = cursor;
     tx.scroll_to_instant("scoped-sidebar-scroll", 0., 0.);
 }
 
@@ -266,45 +291,54 @@ fn new_native_session(s: &mut Workspace) {
 
 pub fn choose(s: &mut Workspace, target: &FeedSession, tx: &mut Tx) {
     let l = live(s);
-    if l.commands
-        .sessions
-        .as_ref()
-        .is_none_or(|f| !f.can_switch(l))
+    if !target.can_open(&l.app)
+        || l.commands
+            .sessions
+            .as_ref()
+            .is_none_or(|f| !f.can_switch(l))
     {
         return;
     }
     match target {
-        FeedSession::Local(index) if l.app.sessions.get(*index).is_some_and(|s| !s.forgotten()) => {
+        FeedSession::Local(index) => {
             let index = *index;
-            let l = live_mut(s);
-            l.panels.clear_routes();
-            if l.split.is_visible(l.window_width.get())
-                && l.split.active == crate::split::ActivePane::Secondary
-                && l.app.selected != Some(index)
-            {
-                let l = live_mut(s);
-                if !l.app.sessions[index].loaded() || l.app.sessions[index].disconnected {
-                    l.app.refresh_session(index);
-                }
-                l.split.push_pane(
-                    crate::split::SecondaryPane::Session(index),
-                    l.split.orientation,
-                );
-                crate::split::focus_pane(s, crate::split::ActivePane::Secondary);
-            } else {
-                crate::live::select_session(s, index);
-                live_mut(s).split.active = crate::split::ActivePane::Primary;
-                live(s).restore_reading(index, tx);
-            }
+            live_mut(s).panels.clear_routes();
+            crate::live::select_session(s, index);
+            live(s).restore_reading(index, tx);
             live_mut(s).current_prompt = None;
         }
-        FeedSession::Vm(link) if l.app.can_open_vm_thread(link) => {
+        FeedSession::Vm(link) => {
             live_mut(s).panels.clear_routes();
             crate::remote::open_session_row(s, link);
         }
-        _ => return,
     }
     close(s);
+}
+
+/// Both sidebar searches keep the highlighted identity across provider
+/// refreshes. Only an arrow key may move on from a vanished result.
+pub(crate) fn search_result(
+    l: &Live,
+    rows: &[FeedSession],
+    cursor: Option<&FeedSession>,
+    ev: &KeyEvent,
+    tx: &Tx,
+) -> Option<usize> {
+    let current = rows.iter().position(|row| Some(row) == cursor);
+    let enabled = |&i: &usize| rows[i].can_open(&l.app);
+    match ev.key {
+        Key::Enter if tx.key_repeat() => None,
+        Key::Enter if cursor.is_some() => current.filter(enabled),
+        Key::Enter | Key::Down => {
+            let start = current.map_or(0, |i| i + 1);
+            (start..rows.len()).chain(0..start).find(enabled)
+        }
+        Key::Up => {
+            let end = current.unwrap_or(rows.len());
+            (end..rows.len()).chain(0..end).rev().find(enabled)
+        }
+        _ => None,
+    }
 }
 
 pub fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -321,18 +355,17 @@ pub fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if tx.focused() != Some("scoped-session-search")
+        || ev.mods != Default::default()
         || !matches!(ev.key, Key::Enter | Key::Up | Key::Down)
     {
         return false;
     }
+    if !filter.can_switch(l) {
+        return true;
+    }
     let rows = filter.rows(l);
-    let current = rows.iter().position(|r| Some(r) == filter.cursor.as_ref());
-    let at = match ev.key {
-        Key::Down => current.map_or(0, |i| (i + 1).min(rows.len().saturating_sub(1))),
-        Key::Up => current.unwrap_or(0).saturating_sub(1),
-        _ => current.unwrap_or(0),
-    };
-    if let Some(target) = rows.get(at) {
+    if let Some(at) = search_result(l, &rows, filter.cursor.as_ref(), ev, tx) {
+        let target = &rows[at];
         if ev.key == Key::Enter {
             choose(s, target, tx);
         } else {

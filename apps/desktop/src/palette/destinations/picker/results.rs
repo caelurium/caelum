@@ -195,7 +195,6 @@ fn children(
         saved.path != project.path
             && app.project_roots.get(&saved.path) == Some(&project.path)
             && seen.insert(&saved.path)
-            && app.checkout_available(&saved.path)
     }) {
         let tree = listing.and_then(|listing| {
             listing
@@ -203,6 +202,9 @@ fn children(
                 .iter()
                 .find(|tree| tree.project.path == saved.path)
         });
+        if !app.checkout_available(&saved.path) {
+            continue;
+        }
         let branch = branch(app, &saved.path, tree);
         // Only read session activity for rows the user is browsing or searching.
         let detail = if expanded || !query.is_empty() {

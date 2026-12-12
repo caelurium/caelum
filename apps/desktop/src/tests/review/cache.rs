@@ -15,6 +15,29 @@ fn diff_offset(rt: &Runtime<Workspace>) -> f32 {
 }
 
 #[test]
+fn expanding_a_scrolled_diff_and_escaping_restores_the_same_place() {
+    let mut rt = design_runtime("overview-cached", (1280., 840.));
+    click(&mut rt, "review-tab-1");
+    click(&mut rt, "review-split-right");
+    advance(&mut rt, 0.3);
+    rt.update(|_, tx| tx.scroll_to_y("diff/scroll", 1000.));
+    advance(&mut rt, 0.3);
+    let before = diff_offset(&rt);
+    assert!(before > 900.);
+    click(&mut rt, "review-expand");
+    advance(&mut rt, 0.3);
+    assert!((diff_offset(&rt) - before).abs() < 1.);
+    assert!(element(&rt, "diff").focused);
+    rt.update(|_, tx| tx.scroll_to_y("diff/scroll", 550.));
+    advance(&mut rt, 0.3);
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(rt.find("split-right-pane").is_some());
+    assert!((diff_offset(&rt) - 550.).abs() < 1.);
+    assert!(element(&rt, "diff").focused);
+}
+
+#[test]
 fn cached_reviews_show_files_without_presenting_old_checks_as_current() {
     for dark in [false, true] {
         let app = spec();

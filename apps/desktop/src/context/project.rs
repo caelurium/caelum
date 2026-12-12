@@ -68,16 +68,14 @@ pub(crate) fn project(el: El, project: String, origin: String) -> El {
     el.on_secondary_press(move |s: &mut Workspace, at, _| {
         let project = project.clone();
         let app = &live(s).app;
-        let menu = Menu::new()
-            .item(
-                Item::new("split-vertical", "Open in split right")
-                    .icon(&rune_kit::shell::INSPECTOR),
-            )
-            .item(
-                Item::new("split-horizontal", "Open in split below")
-                    .icon(&rune_kit::shell::INSPECTOR),
-            )
-            .separator()
+        let mut menu = Menu::new();
+        if app
+            .selected
+            .is_some_and(|i| app.sessions[i].scope.project != project)
+        {
+            menu = menu.split_actions(live(s), false);
+        }
+        let menu = menu
             .item(Item::new("new", "New session").icon(&crate::PLUS))
             .item(Item::new("worktree", "Create worktree…").icon(&ui::BRANCH))
             .item(Item::new("remote", "Open on remote machine…").icon(&ui::SERVER))

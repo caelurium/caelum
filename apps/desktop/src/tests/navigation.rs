@@ -281,6 +281,155 @@ fn palette_shows_general_instead_of_the_scratch_directory() {
 }
 
 #[test]
+fn palette_ranks_exact_titles_before_limiting_results_and_searches_old_branches() {
+    let mut rt = design_runtime("session-feed-many", (800., 620.));
+    rt.update(|s, _| {
+        let oldest = live_mut(s).app.sessions.last_mut().unwrap();
+        oldest.title = "Historical session".into();
+        crate::palette::open(s);
+    });
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "palette-search", "Historical session");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("24 of 2000 results"))
+    );
+    assert_eq!(
+        element(&rt, "palette-item-0").label.as_deref(),
+        Some("Historical session")
+    );
+    fill(&mut rt, "palette-search", "RUNE 1998 fix/editor-focus");
+    assert_eq!(
+        element(&rt, "palette-item-0").label.as_deref(),
+        Some("Historical session 1998")
+    );
+    key(&mut rt, Key::Enter, Mods::default());
+    let app = &live(&rt.state).app;
+    assert_eq!(app.selected, Some(app.sessions.len() - 2));
+}
+
+#[test]
+fn palette_keeps_the_selected_thread_across_activity_and_does_not_open_a_replacement() {
+    let mut rt = live_runtime();
+    rt.update(|s, _| {
+        for (i, session) in live_mut(s).app.sessions.iter_mut().take(3).enumerate() {
+            session.title = format!("Nightly build {i}");
+            session.last_activity = Some(3 - i as u64);
+        }
+        crate::palette::open(s);
+    });
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "palette-search", "Nightly build");
+    rt.update(|s, _| live_mut(s).app.sessions[2].last_activity = Some(5));
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, "palette-item-1").item_selected);
+    rt.update(|s, _| live_mut(s).app.sessions[2].last_activity = Some(1));
+    advance(&mut rt, 0.2);
+    key(&mut rt, Key::Down, Mods::default());
+    rt.update(|s, _| live_mut(s).app.sessions[1].last_activity = Some(10));
+    advance(&mut rt, 0.2);
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(live(&rt.state).app.selected, Some(1));
+
+    rt.update(|s, _| crate::palette::open(s));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "palette-search", "Nightly build");
+    key(&mut rt, Key::Down, Mods::default());
+    rt.update(|s, _| live_mut(s).app.sessions[0].title = "Renamed".into());
+    advance(&mut rt, 0.2);
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(live(&rt.state).app.selected, Some(1));
+    assert!(element(&rt, "palette-search").focused);
+    click(&mut rt, "palette-search-clear");
+    assert_eq!(
+        element(&rt, "palette-item-0").label.as_deref(),
+        Some("New session")
+    );
+    assert!(element(&rt, "palette-search").focused);
+}
+
+#[test]
+fn palette_disambiguates_ssh_hosts_and_finds_the_background_checkout_without_losing_its_draft() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| crate::remote::scene(s, "ssh-worktree"));
+    advance(&mut rt, 0.2);
+    let remote = live(&rt.state).app.selected.unwrap();
+    rt.update(|s, _| {
+        live_mut(s)
+            .app
+            .save_ssh_machine(None, "build-box", "ci@another-host", None)
+            .unwrap();
+        crate::live::select_session(s, 0);
+        crate::palette::open(s);
+    });
+    advance(&mut rt, 0.2);
+    fill(
+        &mut rt,
+        "palette-search",
+        "dev@build-box.local /srv main desktop",
+    );
+    let result = element(&rt, "palette-item-0");
+    assert_eq!(result.label.as_deref(), Some("Check the desktop build"));
+    assert_eq!(
+        result.description.as_deref(),
+        Some("build-box (dev@build-box.local) · /srv/caelum · main · Codex")
+    );
+    key(&mut rt, Key::Enter, Mods::default());
+    let l = live(&rt.state);
+    assert_eq!(l.app.selected, Some(remote));
+    assert_eq!(
+        l.drafts[remote].text,
+        "Run the workspace checks on this machine."
+    );
+}
+
+#[test]
+fn palette_reopens_the_exact_managed_thread_with_its_draft() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| crate::remote::scene(s, "remote-working"));
+    advance(&mut rt, 0.2);
+    fill(
+        &mut rt,
+        "remote-draft-checkout-example",
+        "Keep the VM draft",
+    );
+    rt.update(|s, _| {
+        crate::live::select_session(s, 0);
+        crate::split::open_session(s, 1, crate::split::SplitOrientation::Horizontal);
+        crate::palette::open(s);
+    });
+    advance(&mut rt, 0.2);
+    fill(
+        &mut rt,
+        "palette-search",
+        "dev-01 health opencode feat/remote",
+    );
+    let result = element(&rt, "palette-item-0");
+    assert_eq!(
+        result.label.as_deref(),
+        Some("Add a health check and show me the changes.")
+    );
+    assert!(
+        result
+            .description
+            .unwrap()
+            .contains("VM dev-01 · feat/remote-checkout · OpenCode")
+    );
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    assert_eq!(live(&rt.state).panels.screen, crate::panels::Screen::Remote);
+    assert!(rt.find("split-bottom-pane").is_none());
+    assert!(live(&rt.state).split.is_open());
+    assert_eq!(
+        element(&rt, "remote-draft-checkout-example")
+            .text
+            .as_deref(),
+        Some("Keep the VM draft")
+    );
+}
+
+#[test]
 fn command_palette_centers_its_empty_state_in_the_results_area() {
     let mut rt = live_runtime();
     rt.update(|s, _| crate::palette::open(s));
@@ -403,6 +552,55 @@ fn project_picker_shows_project_folders_and_searches_collapsed_worktrees() {
         Some("/worktrees/rune/key-navigation")
     );
     assert!(live(&rt.state).panels.overlay().is_none());
+}
+
+#[test]
+fn a_refresh_cannot_redirect_a_typed_destination_to_a_different_worktree() {
+    for launcher in [true, false] {
+        let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
+        if launcher {
+            show_launcher(&mut rt);
+        } else {
+            click(&mut rt, "open-launcher");
+        }
+        fill(&mut rt, "launch-search", "fix/");
+        assert!(rt.find(&launch_key("/projects/caelum-providers")).is_some());
+        assert!(
+            rt.find(&launch_key("/worktrees/rune/key-navigation"))
+                .is_some()
+        );
+        rt.update(|s, _| {
+            let checkout = live_mut(s)
+                .app
+                .services
+                .checkouts
+                .get_mut("/projects/caelum")
+                .unwrap();
+            let tree = checkout
+                .worktrees
+                .as_mut()
+                .unwrap()
+                .worktrees
+                .iter_mut()
+                .find(|t| t.path == "/projects/caelum-providers")
+                .unwrap();
+            tree.available = false;
+        });
+        advance(&mut rt, 0.2);
+        key(&mut rt, Key::Enter, Mods::default());
+        assert!(element(&rt, "launch-search").focused);
+        assert_eq!(live(&rt.state).app.selected, Some(0));
+        key(&mut rt, Key::Down, Mods::default());
+        key(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(
+            live(&rt.state).app.active_project.as_deref(),
+            Some("/worktrees/rune/key-navigation")
+        );
+        rt.update(|s, _| crate::palette::open(s));
+        advance(&mut rt, 0.2);
+        fill(&mut rt, "palette-search", "worktree fix/provider-reconnect");
+        assert!(rt.find("palette-item-0").is_none());
+    }
 }
 
 #[test]

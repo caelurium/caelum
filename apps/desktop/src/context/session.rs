@@ -33,12 +33,10 @@ fn open(s: &mut Workspace, anchor: Anchor, index: usize, place: Place) {
     let session = &live(s).app.sessions[index];
     let archived = session.archived();
     let pinned = session.pinned;
-    let unbound = session.unbound;
-    let can_attach = unbound && live(s).app.can_attach_to_project(index);
-    let title = session.title.clone();
+    let unbound = session.unbound && !live(s).split.is_visible(live(s).window_width.get());
+    let title = session.display_title().to_owned();
     let owner = session.key();
     let id = session.remote_id.clone();
-    let refresh_enabled = id.is_some() && !session.loading() && !session.submitting();
     let archive_disabled = crate::live::archive_disabled(live(s), index);
     let mut menu = Menu::new();
     if !archived {
@@ -55,74 +53,63 @@ fn open(s: &mut Workspace, anchor: Anchor, index: usize, place: Place) {
             .icon(&ui::PIN),
         );
     }
-    menu = menu
-        .item(
-            Item::new("rename", "Rename session…")
-                .key("rename-session")
-                .icon(&ui::EDIT)
-                .enabled(id.is_some()),
-        )
-        .item(
-            Item::new("refresh", "Refresh session")
-                .key("refresh-history")
-                .icon(&ui::REFRESH)
-                .enabled(refresh_enabled),
-        );
+    if id.is_some() {
+        menu = menu
+            .item(
+                Item::new("rename", "Rename session…")
+                    .key("rename-session")
+                    .icon(&ui::EDIT),
+            )
+            .item(
+                Item::new("refresh", "Refresh session")
+                    .key("refresh-history")
+                    .icon(&ui::REFRESH)
+                    .enabled(!session.loading() && !session.submitting()),
+            );
+    }
     if unbound {
         menu = menu.item(
             Item::new("attach", "Attach to project…")
                 .key("attach-session-project")
                 .icon(&ui::FOLDER)
-                .enabled(can_attach),
+                .enabled(live(s).app.can_attach_to_project(index)),
         );
     }
-    menu = menu
-        .separator()
-        .item(
-            Item::new("split-vertical", "Split vertical")
-                .key("split-session-vertical")
-                .icon(&rune_kit::shell::INSPECTOR),
+    if id.is_some() {
+        menu = menu.separator();
+    }
+    let primary = live(s).app.selected == Some(index);
+    if !archived
+        && !session.archiving()
+        && !session.deleting()
+        && (!primary || live(s).panels.screen == crate::panels::Screen::Conversation)
+    {
+        menu = menu.split_actions(live(s), primary);
+    }
+    menu = menu.item(
+        Item::new("copy", "Copy session title")
+            .key("copy-session-title")
+            .icon(&glyphs::COPY),
+    );
+    if id.is_some() {
+        menu = menu
+            .item(Item::new("id", "Copy session ID").key("copy-session-id"))
+            .item(Item::new("export-md", "Export Markdown…").key("export-session-markdown"))
+            .item(Item::new("export-json", "Export JSON…").key("export-session-json"));
+    }
+    menu = menu.separator().item(
+        Item::new(
+            "archive",
+            if archived {
+                "Restore session"
+            } else {
+                "Archive session"
+            },
         )
-        .item(
-            Item::new("split-horizontal", "Split horizontal")
-                .key("split-session-horizontal")
-                .icon(&rune_kit::shell::INSPECTOR),
-        )
-        .separator()
-        .item(
-            Item::new("copy", "Copy session title")
-                .key("copy-session-title")
-                .icon(&glyphs::COPY),
-        )
-        .item(
-            Item::new("id", "Copy session ID")
-                .key("copy-session-id")
-                .enabled(id.is_some()),
-        )
-        .item(
-            Item::new("export-md", "Export Markdown…")
-                .key("export-session-markdown")
-                .enabled(id.is_some()),
-        )
-        .item(
-            Item::new("export-json", "Export JSON…")
-                .key("export-session-json")
-                .enabled(id.is_some()),
-        )
-        .separator()
-        .item(
-            Item::new(
-                "archive",
-                if archived {
-                    "Restore session"
-                } else {
-                    "Archive session"
-                },
-            )
-            .key("archive-session")
-            .icon(&ui::ARCHIVE)
-            .enabled(!archive_disabled),
-        );
+        .key("archive-session")
+        .icon(&ui::ARCHIVE)
+        .enabled(!archive_disabled),
+    );
     if archived {
         menu = menu.separator().item(
             Item::new("delete", "Delete session permanently")
@@ -170,7 +157,8 @@ fn open(s: &mut Workspace, anchor: Anchor, index: usize, place: Place) {
                 live_mut(s).app.refresh_session(index);
             }
             "attach"
-                if live(s).app.sessions[index].unbound
+                if !live(s).split.is_visible(live(s).window_width.get())
+                    && live(s).app.sessions[index].unbound
                     && live(s).app.can_attach_to_project(index) =>
             {
                 let l = live_mut(s);
@@ -178,11 +166,17 @@ fn open(s: &mut Workspace, anchor: Anchor, index: usize, place: Place) {
                 l.panels.screen = crate::panels::Screen::Conversation;
                 l.attach_menu = Some(index);
             }
-            "split-vertical" => {
-                crate::split::open_session(s, index, crate::split::SplitOrientation::Vertical);
-            }
-            "split-horizontal" => {
-                crate::split::open_session(s, index, crate::split::SplitOrientation::Horizontal);
+            "split-vertical" | "split-horizontal" => {
+                let orientation = if pick == "split-vertical" {
+                    crate::split::SplitOrientation::Vertical
+                } else {
+                    crate::split::SplitOrientation::Horizontal
+                };
+                if primary {
+                    crate::palette::choose_split(s, orientation, tx);
+                } else {
+                    crate::split::open_session(s, index, orientation);
+                }
             }
             "archive" if !crate::live::archive_disabled(live(s), index) => {
                 live_mut(s).archive(index, !archived)

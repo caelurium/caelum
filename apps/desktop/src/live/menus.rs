@@ -1,6 +1,7 @@
 use rune::{El, col, icon, row, text};
 use rune_kit::{ButtonVariant, Dialog, Kit, Placement, ScrollBar, glyphs};
 
+use crate::checkouts::session_machine;
 use crate::ui::Button;
 use crate::{Workspace, quiet_button, ui};
 
@@ -11,11 +12,10 @@ pub fn new_general_session(s: &mut Workspace) {
     l.schedule();
     l.reveal_new_session();
     let provider = l.app.preferences.default_provider;
-    let index = l.app.new_general_session(provider);
+    let index = l.app.new_background_general_session(provider);
     l.sync_editors();
-    l.drafts[index].focused = true;
     l.attach_menu = None;
-    l.panels.screen = crate::panels::Screen::Conversation;
+    crate::split::choose_session(l, index);
 }
 
 impl Live {
@@ -48,19 +48,6 @@ pub(crate) fn archive_disabled(live: &Live, index: usize) -> bool {
                 && p.provider == session.scope.provider.as_str()
                 && Some(&p.session_id) == session.remote_id.as_ref()
         })
-}
-
-/// A background session can belong to a different machine than the focused pane.
-fn session_machine(l: &Live, project: &str) -> Option<String> {
-    let checkout = l.app.native_checkout(project)?;
-    let name = &checkout.machine()?.name;
-    if let Some(id) = checkout.ssh_machine_id()
-        && let Some(host) = l.app.remote.saved.ssh_machines.get(id)
-        && crate::remote::shared_ssh_name(l, id, name)
-    {
-        return Some(format!("{name} ({})", host.display_address()));
-    }
-    Some(name.clone())
 }
 
 pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {

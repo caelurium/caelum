@@ -15,21 +15,20 @@ const MIN_PANE_W: f32 = 300.0;
 const MIN_WORKSPACE_W: f32 = 320.0;
 
 /// Reserve a usable column on each side; share the space if neither minimum fits.
-fn width_bounds(available_width: f32) -> (f32, f32) {
+fn width_bounds(available_width: f32, workspace: f32) -> (f32, f32) {
     let minimum = (available_width * 0.5).min(MIN_PANE_W);
-    let maximum = (available_width - MIN_WORKSPACE_W).max(minimum);
+    let maximum = (available_width - workspace).max(minimum);
     (minimum, maximum)
 }
 
 /// Keep the conversation wider on first open; dragging may give either side more room.
-fn pane_width(chosen: f32, available_width: f32) -> f32 {
-    let (minimum, maximum) = width_bounds(available_width);
+fn pane_width(chosen: f32, available_width: f32, bounds: (f32, f32)) -> f32 {
     let width = if chosen > 0.0 {
         chosen
     } else {
         (available_width * 0.46).min(600.0)
     };
-    width.clamp(minimum, maximum)
+    width.clamp(bounds.0, bounds.1)
 }
 
 fn status_label(message: impl Into<String>, color: rune::Color, k: &Kit) -> El {
@@ -40,7 +39,13 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
     let Some(l) = s.live.as_ref() else {
         return rune::el();
     };
-    let width = pane_width(l.panels.terminal.width, available_width);
+    let workspace = if l.shows_columns() {
+        crate::split::MIN_COLUMNS
+    } else {
+        MIN_WORKSPACE_W
+    };
+    let (minimum, maximum) = width_bounds(available_width, workspace);
+    let width = pane_width(l.panels.terminal.width, available_width, (minimum, maximum));
     let owner = terminal_owner(l);
     let project = owner.as_deref().map_or_else(
         || "Terminal".into(),
@@ -227,7 +232,6 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
         surface = surface.child(status);
     }
 
-    let (minimum, maximum) = width_bounds(available_width);
     let handle = col()
         .key("terminal-resize")
         .w(HANDLE_W)
@@ -254,7 +258,7 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
                 }
                 Phase::Move => {
                     tx.instant();
-                    let start = pane_width(drag.data, available_width);
+                    let start = pane_width(drag.data, available_width, (minimum, maximum));
                     l.panels.terminal.width = (start - drag.dx).clamp(minimum, maximum);
                 }
                 Phase::Up => {

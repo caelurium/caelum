@@ -29,6 +29,10 @@ pub(crate) struct Picker {
 }
 
 impl Picker {
+    pub(super) fn first_choice(&self, l: &Live, query: &str) -> Option<Choice> {
+        Results::new(l, self, query).choices.into_iter().next()
+    }
+
     pub(super) fn reset_for_search(&mut self) {
         self.menu = false;
         self.expanded.clear();
@@ -47,6 +51,7 @@ pub(crate) fn open_picker(l: &mut Live, anchor: Option<String>) {
         anchor,
         ..Picker::default()
     })));
+    super::remember_first(l);
 }
 
 pub(crate) fn shown(l: &Live) -> bool {

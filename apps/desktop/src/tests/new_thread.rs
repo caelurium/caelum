@@ -89,6 +89,37 @@ fn split_secondary_new_thread_keeps_the_focused_draft_and_hidden_primary() {
 }
 
 #[test]
+fn palette_general_chat_opens_in_the_focused_split_with_both_project_drafts_kept() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    fill(&mut rt, "live-draft-0", "Keep the first draft");
+    rt.update(|s, _| crate::split::open_session(s, 3, SplitOrientation::Horizontal));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "live-draft-3", "Return to the rune checkout");
+    rt.update(|s, _| crate::palette::open(s));
+    advance(&mut rt, 0.2);
+    let recent = element(&rt, "palette-item-3");
+    assert_eq!(
+        recent.label.as_deref(),
+        Some("Keep keyboard focus in the editor")
+    );
+    assert!(recent.visible[3] >= recent.rect[3] - 1.);
+    fill(&mut rt, "palette-search", "New general chat");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    let l = live(&rt.state);
+    let new = l.secondary_session().unwrap();
+    assert_eq!(l.app.selected, Some(0));
+    assert!(l.app.sessions[new].unbound);
+    assert!(element(&rt, &format!("live-draft-{new}")).focused);
+    assert_eq!(l.drafts[0].text, "Keep the first draft");
+    click(&mut rt, "split-target-offscreen-3");
+    assert_eq!(
+        element(&rt, "live-draft-3").text.as_deref(),
+        Some("Return to the rune checkout")
+    );
+}
+
+#[test]
 fn general_new_thread_keeps_the_displayed_nonempty_draft() {
     let mut rt = live_runtime_size((800.0, 620.0));
     rt.update(|s, _| crate::live::new_general_session(s));

@@ -53,8 +53,48 @@ pub fn open_review(s: &mut Workspace, project: String, url: String) {
     live.app.open_review(project, url);
 }
 
+pub(crate) fn expand_review(s: &mut Workspace, tx: &mut rune::Tx) {
+    let l = live_mut(s);
+    if l.panels.screen != Screen::Conversation || !l.review_in_split() {
+        return;
+    }
+    l.park_visible_reading();
+    l.panels.screen = Screen::Review;
+    restore_review(s, tx);
+}
+
+pub(super) fn return_to_workspace(s: &mut Workspace, tx: &mut rune::Tx) {
+    let l = live_mut(s);
+    l.panels.screen = Screen::Conversation;
+    l.sync_editors();
+    if l.review_in_split() {
+        crate::split::focus_pane(s, crate::split::ActivePane::Secondary);
+        restore_review(s, tx);
+    } else {
+        l.focus();
+    }
+}
+
+/// Moving between the full window and a column remounts the diff. Reuse
+/// its saved scroll offset and return typing to the same pending comment.
+pub(crate) fn restore_review(s: &mut Workspace, tx: &mut rune::Tx) {
+    live_mut(s).panels.active_review = None;
+    let key = match Editor::active(s).map(|editor| &editor.field) {
+        Some(authoring::Field::Summary) => "review-summary-input",
+        Some(authoring::Field::Line { .. }) => "review-line-input",
+        Some(authoring::Field::Reply(_)) => "thread-reply-input",
+        None if live(s).panels.review_tab == 1 => "diff",
+        None => "review-tab-0",
+    };
+    tx.focus_when_shown(key, false);
+}
+
 pub(super) fn review(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     page(s, k, layers).children(composer::dock(s, k))
+}
+
+fn compact() -> bool {
+    rune::memo::window_layout("review-header").is_some_and(|r| r[2] < 640.)
 }
 
 fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
@@ -235,14 +275,14 @@ fn review_actions(
 ) -> El {
     let index = live(s).app.selected;
     let destination = index
-        .map(|i| live(s).app.sessions[i].title.as_str())
+        .map(|i| ui::tabs::title_line(live(s).app.sessions[i].display_title()))
         .unwrap_or("No session selected");
     let blocker = index.map_or(Some("Choose a session in this checkout"), |i| {
         live(s).app.review_blocker(i, project)
     });
     let project = project.to_owned();
     let url = url.to_owned();
-    let compact = rune::memo::window_layout("main-pane").is_some_and(|r| r[2] < 620.0);
+    let compact = compact();
     row()
         .w_full()
         .gap(8.0)
@@ -255,7 +295,11 @@ fn review_actions(
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(3.0)
-                .child(ui::caption(format!("Send to {destination}"), k).truncate())
+                .child(
+                    ui::caption(format!("Send to {destination}"), k)
+                        .truncate()
+                        .help_when_truncated(destination),
+                )
                 .children(blocker.map(|reason| ui::caption(reason, k).truncate())),
         )
         .child(
@@ -288,9 +332,8 @@ fn review_actions(
                 };
                 let l = live_mut(s);
                 if l.app.address_review(index, &project, &url) {
-                    l.app.select(index);
                     l.panels.screen = Screen::Conversation;
-                    l.focus();
+                    l.focus_session(index);
                     tx.scroll_to_bottom_instant(format!("live-transcript-{index}"));
                 }
             })
@@ -378,7 +421,7 @@ fn review_files_view(
             .padding(8.0)
         }))
         .child(files);
-    let compact = rune::memo::window_layout("main-pane").is_some_and(|r| r[2] < 640.0);
+    let compact = compact();
     let show_nav = live(s).panels.review_nav.unwrap_or(!compact);
     let search = || {
         ui::search_field(

@@ -18,18 +18,18 @@ pub struct State {
 
 /// Schedules a 1-second wakeup only while a visible elapsed time is ticking.
 pub fn poll(live: &mut crate::live::Live, tx: &mut rune::Tx) -> bool {
-    if live.panels.screen != crate::panels::Screen::Conversation || live.base_obscured() {
+    if live.base_obscured() {
         live.task_rail.last_tick_second = None;
         return false;
     }
     let mut active = false;
-    if let Some(index) = live.app.selected {
+    if live.panels.screen == crate::panels::Screen::Conversation
+        && let Some(index) = live.app.selected
+    {
         active |= is_ticking(live, index);
     }
-    if let Some(crate::split::SecondaryPane::Session(index)) = live.split.visible_secondary()
-        && live.split.is_visible(live.window_width.get())
-    {
-        active |= is_ticking(live, *index);
+    if let Some(index) = live.secondary_session() {
+        active |= is_ticking(live, index);
     }
     if !active {
         live.task_rail.last_tick_second = None;

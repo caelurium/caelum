@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// Select a local project or worktree.
-pub(super) fn local(s: &mut Workspace, path: &str) {
+pub(in crate::palette) fn local(s: &mut Workspace, path: &str) {
     if live(s).panels.screen == Screen::Home {
         crate::home::select_destination(live_mut(s), Some(path));
         return;
@@ -35,17 +35,7 @@ pub(super) fn local(s: &mut Workspace, path: &str) {
             })
     };
     if !owns_focused_draft {
-        let split = {
-            let l = live(s);
-            l.split.is_open() && l.split.is_visible(l.window_width.get())
-        };
-        if split {
-            // Changing the focused composer's checkout keeps the other pane and
-            // its independent draft intact.
-            crate::split::choose_checkout(live_mut(s), path);
-        } else {
-            crate::checkouts::select(s, path);
-        }
+        crate::checkouts::select(s, path);
     }
     settle(s);
 }
@@ -110,7 +100,7 @@ pub(super) fn vm(s: &mut Workspace, id: &str) {
                 return;
             }
         } else if let Some(index) = native_session(&live(s).app, id, provider, runner) {
-            focus_native_session(s, index);
+            crate::live::select_session(s, index);
             settle(s);
             return;
         }
@@ -216,20 +206,6 @@ fn native_session(app: &Application, id: &str, provider: Provider, runner: bool)
                     && !session.forgotten()
             })
         })
-}
-
-/// Keep a native thread in the pane that already owns it; otherwise use the
-/// normal session selection path.
-fn focus_native_session(s: &mut Workspace, index: usize) {
-    let split = {
-        let l = live(s);
-        l.split.is_open() && l.split.is_visible(l.window_width.get())
-    };
-    if split {
-        crate::split::bring_to_view(s, index);
-    } else {
-        crate::live::select_session(s, index);
-    }
 }
 
 /// The reason a Home draft cannot continue on this exact VM.

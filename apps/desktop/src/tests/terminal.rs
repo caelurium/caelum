@@ -339,6 +339,36 @@ fn assert_terminal_dock(rt: &Runtime<Workspace>) -> ([f32; 4], [f32; 4]) {
 }
 
 #[test]
+fn resizing_the_terminal_leaves_room_for_the_conversation_and_review() {
+    let mut rt = design_runtime("review", (1280., 900.));
+    click(&mut rt, "review-split-right");
+    rt.update(|s, _| crate::live::live_mut(s).panels.terminal.show_for_test());
+    advance(&mut rt, 0.4);
+    click(&mut rt, "review-composer-toggle");
+    fill(&mut rt, "review-summary-input", "Keep this review");
+    for width in [1280., 1100., 1600.] {
+        rt.set_viewport((width, 900.), 1.);
+        advance(&mut rt, 0.4);
+        drag_terminal_divider(&mut rt, -400.);
+        let (main, terminal) = assert_terminal_dock(&rt);
+        assert!(
+            main[2] >= 798. && terminal[2] >= 290.,
+            "{main:?} {terminal:?}"
+        );
+        let divider = element(&rt, "split-divider").rect;
+        assert!(rect_right(element(&rt, "send").rect) < divider[0]);
+        assert!(rect_right(element(&rt, "review-submit").rect) < terminal[0]);
+    }
+    open_inspector(&mut rt);
+    assert!(element(&rt, "inspector-pane").visible[2] >= 280.);
+    assert!(element(&rt, "split-workspace").visible[2] >= 798.);
+    assert_eq!(
+        element(&rt, "review-summary-input").text.as_deref(),
+        Some("Keep this review")
+    );
+}
+
+#[test]
 fn terminal_pane_reads_the_prompt_and_coexists_with_files_and_changes() {
     let mut rt = design_runtime("terminal", (1280.0, 1000.0));
     wait_pane(&mut rt);

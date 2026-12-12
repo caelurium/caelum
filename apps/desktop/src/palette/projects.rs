@@ -1,53 +1,61 @@
-use caelum_core::application::Workspace;
+use crate::{checkouts, live::Live};
 
 use super::{Action, BadgeTone, Entry, Section};
 
-pub(super) fn append_entries(app: &Workspace, entries: &mut Vec<Entry>) {
-    for project in &app.projects {
-        if app.group_path(&project.path) != project.path {
+pub(super) fn append_entries(l: &Live, split: bool, entries: &mut Vec<Entry>) {
+    let app = &l.app;
+    for checkout in &app.projects {
+        let path = checkout.path.as_str();
+        if split && !super::splits::checkout_allowed(l, path) {
             continue;
         }
-        let is_active = app.active_project.as_deref() == Some(project.path.as_str());
+        let root = app.group_path(path);
+        let tree = app
+            .services
+            .worktrees(root)
+            .and_then(|list| list.worktrees.iter().find(|tree| tree.project.path == path));
+        if !app.checkout_available(path) {
+            continue;
+        }
+        let is_active = checkouts::navigation_path(l) == Some(path);
+        let title = if root == path {
+            checkout.name.clone()
+        } else {
+            let name = tree.map_or(checkout.name.as_str(), checkouts::name);
+            format!("{} / {name}", checkouts::project_name(app, root))
+        };
+        let detail = super::destinations::branch(app, path, tree)
+            .map_or_else(|| path.to_owned(), |branch| format!("{branch} · {path}"));
         entries.push(Entry::new(
             Section::Projects,
-            &project.name,
-            &project.path,
+            title,
+            detail,
             None,
             is_active.then_some(("Active", BadgeTone::Muted)),
-            "project repository",
-            Action::SelectProject(project.path.clone()),
+            if root == path {
+                "project repository"
+            } else {
+                "worktree checkout"
+            },
+            Action::SelectCheckout(checkout.path.clone()),
         ));
+    }
+}
+
+pub(super) fn pull_requests(l: &Live, query: &str, entries: &mut Vec<Entry>) {
+    for (project, pr) in crate::overview::matching_pull_requests(&l.app, query) {
+        let name = checkouts::project_name(&l.app, l.app.group_path(project));
         entries.push(Entry::new(
-            Section::Projects,
-            format!("Split: {}", project.name),
-            format!("Open {} in a split pane", project.name),
+            Section::PullRequests,
+            format!("#{} {}", pr.number, pr.title),
+            format!("{name} · into {}", pr.base_ref_name),
             None,
-            None,
-            &format!("{} split pane project side by side", project.path),
-            Action::SplitProject(project.path.clone()),
+            pr.is_draft.then_some(("Draft", BadgeTone::Muted)),
+            "",
+            Action::Review {
+                project: project.to_owned(),
+                url: pr.url.clone(),
+            },
         ));
-        for tree in app.managed_worktrees(&project.path) {
-            let tree_name = tree.path.rsplit('/').next().unwrap_or(&tree.path);
-            let branch = tree.branch.as_deref().unwrap_or("detached");
-            let is_active_tree = app.active_project.as_deref() == Some(tree.path.as_str());
-            entries.push(Entry::new(
-                Section::Projects,
-                format!("{} / {}", project.name, tree_name),
-                format!("Worktree · {branch}"),
-                None,
-                is_active_tree.then_some(("Active", BadgeTone::Muted)),
-                &format!("{} {} worktree", tree.path, branch),
-                Action::SelectWorktree(tree.path.clone()),
-            ));
-            entries.push(Entry::new(
-                Section::Projects,
-                format!("Split: {} / {}", project.name, tree_name),
-                format!("Open worktree ({branch}) in a split pane"),
-                None,
-                None,
-                &format!("{} {} split pane worktree side by side", tree.path, branch),
-                Action::SplitWorktree(tree.path.clone()),
-            ));
-        }
     }
 }

@@ -35,7 +35,9 @@ impl Owner {
             }
             Screen::Conversation => {
                 let i = crate::split::composer_target(l)?;
-                if l.commands.side_owner == Some(i) || crate::questions::active(l, i).is_some() {
+                if l.commands.side_editors.contains_key(&i)
+                    || crate::questions::active(l, i).is_some()
+                {
                     return None;
                 }
                 Some(Self::Session(i, l.app.sessions[i].scope.clone()))

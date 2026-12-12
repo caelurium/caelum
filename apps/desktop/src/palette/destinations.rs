@@ -4,6 +4,7 @@ use rune_kit::{Kit, ScrollBar};
 use crate::live::{live, live_mut};
 use crate::ui::Button;
 use crate::{Workspace, quiet_button, ui};
+use crate::{checkouts::checkout_query, ui::picker::matches_terms};
 
 use super::{Mode, State};
 use crate::live::Live;
@@ -14,6 +15,7 @@ pub(super) mod picker;
 mod switch;
 
 pub(crate) use picker::{overlay as picker_overlay, shown as picker_shown, toggle_projects};
+pub(super) use switch::local as select_checkout;
 
 pub fn open_launcher(s: &mut Workspace) {
     open(live_mut(s));
@@ -37,6 +39,7 @@ pub(crate) fn open(l: &mut Live) {
         available[0]
     };
     l.panels.open_palette(State::new(Mode::NewSession));
+    remember_first(l);
 }
 
 pub(crate) fn shown(l: &Live) -> bool {
@@ -69,12 +72,12 @@ fn search(state: &State, k: &Kit) -> El {
         &state.query,
         |s| Some(&mut live_mut(s).panels.palette_mut()?.query),
         |s, tx| {
-            if let Some(state) = live_mut(s).panels.palette_mut() {
-                state.destination = None;
-                if let Mode::Projects(picker) = &mut state.mode {
-                    picker.reset_for_search();
-                }
+            if let Some(state) = live_mut(s).panels.palette_mut()
+                && let Mode::Projects(picker) = &mut state.mode
+            {
+                picker.reset_for_search();
             }
+            remember_first(live_mut(s));
             tx.scroll_to_instant("launcher-projects-scroll", 0., 0.);
         },
         k,
@@ -309,20 +312,19 @@ fn launch(s: &mut Workspace, path: &str) {
             mode: Mode::NewSession,
             ..
         })
-    ) || !l.app.select_checkout(path)
+    ) || !l.app.checkout_available(path)
     {
         return;
     }
     let provider = resolved_launch_provider(l);
-    l.app.project_draft(caelum_core::application::Scope {
+    let index = l.app.project_draft_slot(caelum_core::application::Scope {
         project: path.into(),
         provider,
     });
     l.sync_editors();
     l.panels.clear_routes();
     l.panels.set_overlay(None);
-    l.panels.screen = Screen::Conversation;
-    l.focus();
+    crate::split::choose_session(l, index);
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -357,7 +359,23 @@ fn machines(l: &Live, query: &str) -> impl Iterator<Item = Choice> {
         .map(|hit| Choice::Ssh(hit.id.to_owned(), hit.checkout.map(str::to_owned)))
 }
 
-// A background checkout refresh can reorder or remove results between ↓ and Enter.
+// Remember the highlighted result even before the first arrow press. A host
+// or checkout refresh must not silently change where Enter will open a draft.
+fn remember_first(l: &mut Live) {
+    let Some(state) = l.panels.palette() else {
+        return;
+    };
+    let first = match &state.mode {
+        Mode::Projects(picker) => picker.first_choice(l, &state.query.text),
+        Mode::NewSession => Results::new(l, &state.query.text)
+            .choices
+            .into_iter()
+            .next(),
+        _ => return,
+    };
+    l.panels.palette_mut().unwrap().destination = first;
+}
+
 fn focused_index(state: &State, choices: &[Choice]) -> Option<usize> {
     match &state.destination {
         Some(choice) => choices.iter().position(|c| c == choice),
@@ -365,34 +383,15 @@ fn focused_index(state: &State, choices: &[Choice]) -> Option<usize> {
     }
 }
 
-fn branch<'a>(
+pub(super) fn branch<'a>(
     app: &'a caelum_core::application::Workspace,
     path: &str,
     tree: Option<&'a GitWorktree>,
 ) -> Option<&'a str> {
-    crate::checkouts::branch_label(app, path)
-        .or_else(|| tree.map(|t| t.branch.as_deref().unwrap_or("Detached HEAD")))
-}
-
-fn matches_terms(query: &str, fields: &[&str]) -> bool {
-    if query.is_empty() {
-        return true;
+    match tree {
+        Some(t) => Some(crate::checkouts::worktree_branch(app, t)),
+        None => crate::checkouts::branch_label(app, path),
     }
-    let text = fields.join(" ").to_lowercase();
-    query.split_whitespace().all(|word| text.contains(word))
-}
-
-/// Terms satisfied by the parent don't need to be repeated in a checkout name.
-fn checkout_query(query: &str, project: &ProjectInfo) -> String {
-    if query.is_empty() {
-        return String::new();
-    }
-    let parent = format!("{} {}", project.name, project.path).to_lowercase();
-    query
-        .split_whitespace()
-        .filter(|term| !parent.contains(term))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 struct Group<'a> {

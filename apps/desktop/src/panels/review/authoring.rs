@@ -1,7 +1,7 @@
 use crate::Workspace;
 use crate::context::EditMenu;
 use crate::live::{Live, live, live_mut};
-use crate::panels::{Panels, Screen, Target};
+use crate::panels::{Panels, Target};
 use caelum_core::application::{Review, Task, Workspace as Application};
 use caelum_protocol::{GitHubDiffSide, GitHubReviewWrite};
 use rune::{El, TextEdit, Tx, text_input};
@@ -46,8 +46,7 @@ impl Owner {
     }
 
     pub(in crate::panels) fn matches(&self, panels: &Panels, app: &Application) -> bool {
-        panels.screen == Screen::Review
-            && panels.review.as_ref() == Some(&self.key)
+        panels.review.as_ref() == Some(&self.key)
             && app.services.reviews.get(&self.key).is_some_and(|r| {
                 r.writable_head() == Some(&self.head) && r.draft_revision() == self.revision
             })
@@ -58,7 +57,11 @@ impl Owner {
     }
 
     pub(super) fn editable<'a>(&self, l: &'a mut Live) -> Option<&'a mut Review> {
-        if self.matches(&l.panels, &l.app) && !l.base_obscured() && !self.busy(l) {
+        if l.review_visible()
+            && self.matches(&l.panels, &l.app)
+            && !l.base_obscured()
+            && !self.busy(l)
+        {
             l.app.services.reviews.get_mut(&self.key)
         } else {
             None
@@ -179,7 +182,7 @@ impl Editor {
         l.panels
             .review_editor
             .as_ref()
-            .filter(|e| e.owner.matches(&l.panels, &l.app))
+            .filter(|e| l.review_visible() && e.owner.matches(&l.panels, &l.app))
     }
 
     pub(super) fn input(&self, key: &str, label: &str, k: &Kit) -> El {
@@ -219,6 +222,7 @@ impl Editor {
                         return;
                     };
                     if (&editor.owner, &editor.field) != (&changed.0, &changed.1)
+                        || !l.review_visible()
                         || !editor.owner.matches(&l.panels, &l.app)
                         || l.base_obscured()
                         || editor.owner.busy(l)

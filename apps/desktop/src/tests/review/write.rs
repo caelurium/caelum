@@ -91,6 +91,223 @@ fn split_context_line_draft_stays_on_the_selected_side_and_is_removable_without_
 }
 
 #[test]
+fn review_and_conversation_editors_stay_in_their_own_columns_and_retain_their_drafts() {
+    let mut rt = design_runtime("review", (800., 620.));
+    assert!(rt.find("review-split-right").is_none());
+    rt.set_viewport((1280., 1000.), 1.);
+    advance(&mut rt, 0.4);
+    click(&mut rt, "review-split-right");
+    advance(&mut rt, 0.3);
+    for key in [
+        "review-split-right",
+        "back-to-session",
+        "split-toggle-orientation",
+        "review-file-list",
+    ] {
+        assert!(rt.find(key).is_none(), "{key}");
+    }
+    click(&mut rt, "review-nav-toggle");
+    fill(&mut rt, "review-file-search", "composer.rs");
+    click(&mut rt, "review-file-src/composer.rs");
+    click(&mut rt, "review-nav-toggle");
+    fill(&mut rt, "live-draft-0", "The next conversation turn");
+    click(&mut rt, "review-composer-toggle");
+    fill(&mut rt, "review-summary-input", "Only send this to the PR");
+    for (width, ratio) in [(1280., 0.5), (1100., 0.25), (1100., 0.75)] {
+        rt.update(|s, _| crate::live::live_mut(s).split.ratio = ratio);
+        rt.set_viewport((width, 840.), 1.);
+        advance(&mut rt, 0.3);
+        let divider = element(&rt, "split-divider").rect;
+        for key in ["message-composer", "send", "live-draft-0"] {
+            let field = element(&rt, key);
+            assert!(
+                field.rect[0] + field.rect[2] <= divider[0]
+                    && field.visible[2] >= field.rect[2] - 1.,
+                "{field:?}"
+            );
+        }
+        for key in ["review-summary-input", "review-submit", "review-refresh"] {
+            let field = element(&rt, key);
+            assert!(
+                field.rect[0] > divider[0] && field.visible[2] >= field.rect[2] - 1.,
+                "{field:?}"
+            );
+        }
+    }
+    assert_eq!(
+        element(&rt, "live-draft-0").text.as_deref(),
+        Some("The next conversation turn")
+    );
+    assert_eq!(
+        element(&rt, "review-summary-input").text.as_deref(),
+        Some("Only send this to the PR")
+    );
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(rt.find("review-composer").is_none());
+    assert!(element(&rt, "review-composer-toggle").focused);
+    click(&mut rt, "split-close");
+    assert!(rt.find("review-header").is_none());
+    assert!(element(&rt, "live-draft-0").focused);
+    assert_no_write(&mut rt);
+}
+
+#[test]
+fn expanding_a_review_and_returning_keeps_the_comment_and_split_deck() {
+    use crate::{
+        live::{live, live_mut},
+        split::{self, SplitOrientation},
+    };
+    let mut rt = design_runtime("review", (1280., 1000.));
+    click(&mut rt, "review-split-right");
+    rt.update(|s, _| {
+        split::open_session(s, 1, SplitOrientation::Vertical);
+        split::open_review(s);
+        live_mut(s).split.ratio = 0.56;
+    });
+    advance(&mut rt, 0.3);
+    let deck = live(&rt.state).split.deck.clone();
+    assert_eq!(deck.len(), 2);
+    fill(&mut rt, "live-draft-1", "Next turn in this thread");
+    let gutter = "df0.o2/gutter/plus";
+    let (x, y) = rt.find(gutter).unwrap();
+    rt.pointer_move(x, y);
+    advance(&mut rt, 0.2);
+    click(&mut rt, gutter);
+    fill(&mut rt, "review-line-input", "Check this change");
+    click(&mut rt, "review-expand");
+    advance(&mut rt, 0.3);
+    assert!(rt.find("split-workspace").is_none());
+    assert!(rt.find("review-split-right").is_none());
+    assert!(rt.find("review-file-list").is_some());
+    assert_eq!(
+        element(&rt, "back-to-session").label.as_deref(),
+        Some("Back to split")
+    );
+    assert!(element(&rt, "review-line-input").focused);
+    rt.paste(" again");
+    advance(&mut rt, 0.2);
+    click(&mut rt, "back-to-session");
+    advance(&mut rt, 0.3);
+    let l = live(&rt.state);
+    assert_eq!(l.split.deck, deck);
+    assert_eq!(l.split.ratio, 0.56);
+    assert_eq!(l.app.selected, Some(1));
+    assert_eq!(
+        element(&rt, "live-draft-1").text.as_deref(),
+        Some("Next turn in this thread")
+    );
+    assert_eq!(
+        element(&rt, "review-line-input").text.as_deref(),
+        Some("Check this change again")
+    );
+    assert!(element(&rt, "review-line-input").focused);
+    assert_no_write(&mut rt);
+}
+
+#[test]
+fn a_compact_stack_skips_a_parked_review_and_restores_its_editor_when_wide() {
+    use crate::{
+        live::live,
+        split::{self, SecondaryPane, SplitOrientation},
+    };
+    let mut rt = design_runtime("review", (1280., 900.));
+    click(&mut rt, "review-split-right");
+    click(&mut rt, "review-composer-toggle");
+    fill(&mut rt, "review-summary-input", "Ready for the next pass");
+    rt.update(|s, _| split::open_session(s, 1, SplitOrientation::Horizontal));
+    advance(&mut rt, 0.3);
+    rt.set_viewport((800., 620.), 1.);
+    advance(&mut rt, 0.3);
+    assert!(rt.find("split-switcher-trigger").is_none());
+    rt.update(crate::overview::open);
+    advance(&mut rt, 0.3);
+    click(&mut rt, "split-switcher-trigger");
+    assert!(rt.find("split-switcher-2").is_some());
+    assert!(rt.find("split-switcher-3").is_none());
+    key(&mut rt, Key::Escape, Mods::default());
+    let rotate = |rt: &mut Runtime<Workspace>, key_char| {
+        key(
+            rt,
+            Key::Command(key_char),
+            Mods {
+                cmd: true,
+                alt: true,
+                ..Default::default()
+            },
+        );
+        advance(rt, 0.3);
+        assert!(rt.find("split-bottom-pane").is_some());
+        assert_eq!(live(&rt.state).app.selected, Some(0));
+    };
+    rotate(&mut rt, ']');
+    assert_eq!(live(&rt.state).secondary_session(), Some(1));
+    rotate(&mut rt, '[');
+    assert!(rt.find("overview-search").is_some());
+    rotate(&mut rt, ']');
+    click(&mut rt, "split-close");
+    assert_eq!(
+        live(&rt.state).split.visible_secondary(),
+        Some(&SecondaryPane::Overview)
+    );
+    assert!(rt.find("split-switcher-trigger").is_none());
+    rt.set_viewport((1280., 900.), 1.);
+    advance(&mut rt, 0.3);
+    click(&mut rt, "split-switcher-trigger");
+    click(&mut rt, "split-switcher-2");
+    advance(&mut rt, 0.3);
+    assert!(rt.find("split-right-pane").is_some());
+    let editor = element(&rt, "review-summary-input");
+    assert!(editor.focused);
+    assert_eq!(editor.text.as_deref(), Some("Ready for the next pass"));
+    assert_no_write(&mut rt);
+}
+
+#[test]
+fn a_hidden_split_retains_a_line_comment_until_the_review_head_changes() {
+    let mut rt = design_runtime("review", (1280., 1000.));
+    click(&mut rt, "review-split-right");
+    advance(&mut rt, 0.3);
+    let gutter = "df0.o2/gutter/plus";
+    let (x, y) = rt.find(gutter).unwrap();
+    rt.pointer_move(x, y);
+    advance(&mut rt, 0.2);
+    click(&mut rt, gutter);
+    fill(&mut rt, "review-line-input", "Still drafting on this line");
+    for changed in [false, true] {
+        rt.set_viewport((800., 620.), 1.);
+        advance(&mut rt, 0.4);
+        assert!(rt.find("review-header").is_none());
+        if changed {
+            rt.update(|s, _| {
+                let l = crate::live::live_mut(s);
+                let review = l
+                    .app
+                    .services
+                    .reviews
+                    .get_mut(l.panels.review.as_ref().unwrap())
+                    .unwrap();
+                let mut details = review.details().unwrap().clone();
+                details.head_ref_oid = "f".repeat(40);
+                review.set_details(details);
+                l.app.services.revision += 1;
+            });
+        }
+        rt.set_viewport((1280., 1000.), 1.);
+        advance(&mut rt, 0.4);
+        if changed {
+            assert!(rt.find("review-line-input").is_none());
+        } else {
+            assert_eq!(
+                element(&rt, "review-line-input").text.as_deref(),
+                Some("Still drafting on this line")
+            );
+        }
+    }
+    assert_no_write(&mut rt);
+}
+
+#[test]
 fn changed_head_invalidates_a_mounted_summary_and_its_submit_button() {
     let mut rt = design_runtime("review", (800., 620.));
     click(&mut rt, "review-composer-toggle");

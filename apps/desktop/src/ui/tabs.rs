@@ -273,17 +273,13 @@ pub(crate) fn new_thread(s: &mut Workspace) {
     }
 }
 
-fn title(session: &caelum_core::application::Session) -> String {
-    title_text(&session.title)
-}
-
-fn title_text(value: &str) -> String {
+/// A first prompt can span several paragraphs. Keep navigation rows one line.
+pub(crate) fn title_line(value: &str) -> &str {
     value
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
-        .unwrap_or(value.trim())
-        .to_owned()
+        .unwrap_or_default()
 }
 
 fn status(
@@ -324,7 +320,7 @@ fn identity(app: &Application, tab: &Open) -> (String, String) {
         Open::Local { index, .. } => {
             let session = &app.sessions[*index];
             (
-                title(session),
+                title_line(session.display_title()).to_owned(),
                 ui::provider_name(session.scope.provider).to_owned(),
             )
         }
@@ -332,7 +328,7 @@ fn identity(app: &Application, tab: &Open) -> (String, String) {
             || ("Untitled session".to_owned(), "VM".to_owned()),
             |(_, thread)| {
                 (
-                    title_text(thread.title()),
+                    title_line(thread.title()).to_owned(),
                     thread.provider.name().to_owned(),
                 )
             },
@@ -416,13 +412,13 @@ pub(crate) fn strip(s: &Workspace, k: &Kit, viewport: Option<f32>) -> El {
                         .map(|tab| {
                             let (title, provider) = identity(&l.app, tab);
                             let project = match tab {
-                                Open::Local { index, .. } => crate::checkouts::project_name(
-                                    &l.app,
-                                    &l.app.sessions[*index].scope.project,
+                                Open::Local { index, .. } => {
+                                    crate::checkouts::session_location(l, &l.app.sessions[*index])
+                                }
+                                Open::Vm(link) => link.resolve(&l.app.remote.saved).map_or_else(
+                                    || "VM".into(),
+                                    |(c, _)| crate::checkouts::vm_location(&l.app, c),
                                 ),
-                                Open::Vm(link) => link
-                                    .resolve(&l.app.remote.saved)
-                                    .map_or("VM", |(c, _)| c.title()),
                             };
                             crate::context::Tab {
                                 id: tab.id(),

@@ -5,7 +5,7 @@ use rune_kit::{
     shell::{self, PaneState},
 };
 
-use crate::{Workspace, panels, split::SplitOrientation};
+use crate::{Workspace, panels, split};
 
 pub(crate) struct Layout {
     pub sidebar: PaneState,
@@ -20,7 +20,7 @@ impl crate::live::Live {
         matches!(
             self.panels.screen,
             panels::Screen::Review | panels::Screen::Overview
-        ) && !self.split.is_visible(self.window_width.get())
+        ) && !self.shows_split(self.window_width.get())
     }
 }
 
@@ -80,18 +80,14 @@ impl Layout {
         });
         let workspace = s.live.as_ref().filter(|_| route.is_none());
         let terminal = workspace.filter(|l| l.panels.terminal.is_open());
-        // Reserve room for the draft and, when present, the terminal. A vertical
-        // session split has two editors to fit beside the terminal.
-        let min_main = match terminal {
-            Some(l)
-                if l.split.is_visible(window)
-                    && l.split.orientation == SplitOrientation::Vertical =>
-            {
-                crate::split::COMPACT_WIDTH
-            }
-            Some(_) => 800.0,
-            None if workspace.is_some() => 400.0,
+        // Reserve both columns before allocating space to optional docks.
+        let columns = workspace.is_some_and(|l| l.shows_columns());
+        let min_main = match workspace {
             None => 320.0,
+            Some(_) if columns && terminal.is_some() => split::COMPACT_WIDTH,
+            Some(_) if columns => split::MIN_COLUMNS,
+            Some(_) if terminal.is_some() => 800.0,
+            Some(_) => 400.0,
         };
         let mut sidebar = s.sidebar;
         let mut inspector = s.inspector;
@@ -109,7 +105,7 @@ impl Layout {
         };
         let peek_sidebar = dedicated
             || workspace.is_some()
-                && (terminal.is_some() || inspector.is_open())
+                && (columns || terminal.is_some() || inspector.is_open())
                 && room - sidebar.width() - files_min < min_main;
         if peek_sidebar {
             sidebar = s.compact_sidebar.with_width(sidebar.width());

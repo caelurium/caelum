@@ -77,12 +77,7 @@ fn session_groups(l: &Live) -> [Group; 3] {
         }
     }
     waiting.sort_by_key(|id| waiting_priority(l, id));
-    // Keep history available when browsing, searching, or filtering. Only fold
-    // a backlog by default; explicit disclosure choices take precedence.
-    let fold_history = !l.overview.archived
-        && l.overview.search.text.trim().is_empty()
-        && settled.len() >= 3
-        && (!waiting.is_empty() || !running.is_empty());
+    let fold_history = settled.len() >= 3 && (!waiting.is_empty() || !running.is_empty());
     [
         (SessionBucket::Waiting, waiting),
         (SessionBucket::Running, running),
@@ -91,8 +86,8 @@ fn session_groups(l: &Live) -> [Group; 3] {
     .map(|(bucket, rows)| Group {
         bucket,
         rows,
-        collapsed: if l.overview.bucket_filter == Some(bucket) {
-            l.overview.filtered_collapsed
+        collapsed: if l.overview.filtering() {
+            l.overview.filtered_collapsed[super::State::bucket_index(bucket)]
         } else {
             l.overview.collapsed[super::State::bucket_index(bucket)]
                 .unwrap_or(bucket == SessionBucket::Settled && fold_history)
@@ -112,31 +107,16 @@ pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
     let l = live(s);
     let groups = session_groups(l);
     if groups.iter().all(|group| group.rows.is_empty()) {
-        let (title, detail) = if let Some(bucket) = l.overview.bucket_filter {
+        let (title, detail) = if !l.overview.search.text.trim().is_empty() {
+            ("No matching sessions", "")
+        } else if let Some(bucket) = l.overview.bucket_filter {
             match bucket {
-                SessionBucket::Running => (
-                    "No running sessions",
-                    "Click the Running filter again to show all sessions.",
-                ),
-                SessionBucket::Settled => (
-                    "No settled sessions",
-                    "Click the Settled filter again to show all sessions.",
-                ),
-                SessionBucket::Waiting => (
-                    "No waiting sessions",
-                    "Click the Waiting filter again to show all sessions.",
-                ),
+                SessionBucket::Running => ("No running sessions", ""),
+                SessionBucket::Settled => ("No settled sessions", ""),
+                SessionBucket::Waiting => ("No waiting sessions", ""),
             }
-        } else if !l.overview.search.text.trim().is_empty() {
-            (
-                "No matching sessions",
-                "Try a different title, project, provider, or branch.",
-            )
         } else if l.overview.archived {
-            (
-                "No archived sessions",
-                "Archived conversations across open projects appear here.",
-            )
+            ("No archived sessions", "")
         } else if l.app.projects.is_empty() {
             (
                 "No open projects",
@@ -179,15 +159,7 @@ pub(super) fn view(s: &Workspace, compact: bool, k: &Kit) -> El {
             }
         }
     }
-    let selected = l
-        .overview
-        .cursor
-        .as_ref()
-        .filter(|id| {
-            flat.iter()
-                .any(|r| matches!(r, ListRow::Session { id: row, .. } if row == *id))
-        })
-        .cloned();
+    let selected = l.overview.session_cursor().cloned();
     let flat = Rc::new(flat);
     let keys = flat.clone();
     let rows = flat.clone();
@@ -525,15 +497,7 @@ fn session_row(
             ) {
                 return editor.pb(ROW_SPACING);
             }
-            let project = checkouts::project_name(app, app.group_path(&session.scope.project));
-            let branch = app.session_branch(session);
-            let worktree = app.session_worktree(session);
-            let meta = match (worktree, branch) {
-                (Some(tree), Some(b)) => format!("{project} · {tree} · {b}"),
-                (Some(tree), None) => format!("{project} · {tree}"),
-                (None, Some(b)) => format!("{project} · {b}"),
-                (None, None) => project.to_owned(),
-            };
+            let meta = checkouts::session_context(l, session);
             let pr = app
                 .session_pull_request(session)
                 .map(|pr| (session.scope.project.clone(), pr));
@@ -568,7 +532,7 @@ fn session_row(
                 None
             };
             (
-                session.title.clone(),
+                session.display_title().to_owned(),
                 meta,
                 ui::provider_name(session.scope.provider),
                 format_age(session.last_activity, l.feed.displayed_at()),
@@ -584,11 +548,7 @@ fn session_row(
             let Some((checkout, thread)) = link.resolve(&app.remote.saved) else {
                 return el();
             };
-            let project = checkouts::project_name(app, app.group_path(&checkout.source.project));
-            let meta = match checkout.branch() {
-                Some(b) => format!("{project} · VM {} · {b}", checkout.title()),
-                None => format!("{project} · VM {}", checkout.title()),
-            };
+            let meta = checkouts::vm_context(app, checkout);
             let detail = if thread.turn() != &Turn::Idle {
                 TurnPreview::managed(thread).map(|p| {
                     let tone = if matches!(thread.turn(), Turn::Queued(_)) {
@@ -664,7 +624,7 @@ fn session_row(
                 .center_y()
                 .gap(8.0)
                 .child(
-                    text(&title)
+                    text(ui::tabs::title_line(&title))
                         .font(crate::theme::row_title(k))
                         .color(k.c.text_base)
                         .help_when_truncated(&title)
@@ -707,14 +667,6 @@ fn session_row(
         } else {
             Color::TRANSPARENT
         })
-        .border(
-            1.0,
-            if highlighted {
-                k.c.border_focus
-            } else {
-                Color::TRANSPARENT
-            },
-        )
         .child(primary);
     if let Some((snippet, snippet_tone)) = excerpt_line {
         content = content.child(
@@ -729,15 +681,15 @@ fn session_row(
     let owner = id.clone();
     let item = k
         .interactive(content)
-        .key(row_key(id))
+        .mb(ROW_SPACING)
         .role("button")
         .label(&title)
         .description(format!("{title}, {meta}, {provider}, {age}"))
+        .focus_selected(highlighted)
         .disabled(!available)
         .focusable(available)
         .focus_ring(1.5, 0.0, k.c.border_focus)
         .on_press_tx(move |s: &mut Workspace, tx| choose(s, &owner, tx));
-    let item = col().w_full().pb(ROW_SPACING).child(item);
     match local_index {
         Some(index) => {
             crate::context::session(item, index, crate::commands::rename::Place::Overview)

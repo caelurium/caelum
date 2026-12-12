@@ -149,6 +149,31 @@ fn pull_requests_refresh_on_scope_and_navigation_changes_but_not_search_or_idle_
 }
 
 #[test]
+fn editing_and_clearing_a_sidebar_search_only_filters_local_results() {
+    use crate::tests::{click, design_runtime, fill};
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    let app = &mut super::live_mut(&mut rt.state).app;
+    for (request, command) in app.commands() {
+        if let Command::Task(Task::Git { project }) = command {
+            let status = app.services.checkouts[&project].git.clone().unwrap();
+            app.apply(Event::Completed(
+                request,
+                Ok(Reply::Task(TaskReply::Git(status, vec![]))),
+            ));
+        }
+    }
+    click(&mut rt, "search-sessions");
+    fill(&mut rt, "session-search", "focus");
+    click(&mut rt, "session-search-clear");
+    let commands = super::live_mut(&mut rt.state).app.commands();
+    assert!(
+        !commands
+            .iter()
+            .any(|(_, cmd)| matches!(cmd, Command::Task(Task::Git { .. } | Task::Discover { .. })))
+    );
+}
+
+#[test]
 fn pull_requests_refresh_when_projects_restore_after_initial_poll() {
     let mut app = Workspace::default();
     let mut state = State::default();

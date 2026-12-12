@@ -479,16 +479,9 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let main_rect = cx.layout("main-pane");
     let width = main_rect.map_or(840.0, |r| r[2]);
     let height = main_rect.map_or(720.0, |r| r[3]);
-    let split_visible = s
-        .live
-        .as_ref()
-        .is_some_and(|l| l.split.is_visible(window_width));
+    let split_visible = s.live.as_ref().is_some_and(|l| l.shows_split(window_width));
     let padding = if width < 540.0 { 16.0 } else { 32.0 };
-    let transcript_padding = if split_visible
-        && s.live
-            .as_ref()
-            .is_some_and(|l| l.split.orientation == split::SplitOrientation::Vertical)
-    {
+    let transcript_padding = if s.live.as_ref().is_some_and(|l| l.shows_columns()) {
         20.0
     } else {
         padding
@@ -522,13 +515,9 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                     transcript_padding,
                     &mut layers,
                 ))
-                .child(composer::overlay(composer(
-                    s,
-                    &k,
-                    padding,
-                    width > 760.0,
-                    &mut layers,
-                )))
+                .children((!split_visible).then(|| {
+                    composer::overlay(composer(s, &k, padding, width > 760.0, &mut layers))
+                }))
                 .child(
                     col()
                         .pin(Some(0.0), Some(1.0), Some(0.0), Some(0.0))
@@ -581,7 +570,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             pane_border,
             &mut layers,
         );
-        if has_composer {
+        if has_composer && split::composer_column(live::live(s)).is_none() {
             split::dock_composer(
                 live::live(s),
                 panes,

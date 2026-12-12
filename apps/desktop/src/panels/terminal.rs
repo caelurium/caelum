@@ -821,7 +821,7 @@ mod tests {
             .unwrap();
         l.native.fixture("checkout-example", target, true);
         note(l, owner, "Connection closed");
-        l.panels.sync(&l.app);
+        l.sync_panels();
         assert_eq!(l.panels.terminals.get(id).unwrap().scrollback_rows, 3.5);
         let notice = l.panels.terminal.notice.as_ref().unwrap();
         assert_eq!(
@@ -837,7 +837,7 @@ mod tests {
             .checkouts
             .remove("checkout-example")
             .unwrap();
-        l.panels.sync(&l.app);
+        l.sync_panels();
         assert!(l.panels.terminals.get(id).is_none());
         assert!(l.panels.terminal.notice.is_none());
         assert!(l.panels.terminal.focused.is_none());
@@ -847,7 +847,7 @@ mod tests {
             .saved
             .checkouts
             .insert("checkout-example".into(), checkout);
-        l.panels.sync(&l.app);
+        l.sync_panels();
         assert!(l.panels.terminals.tabs_for(owner).next().is_none());
         assert!(l.panels.terminal.notice.is_none());
     }

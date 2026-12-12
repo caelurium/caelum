@@ -109,6 +109,7 @@ pub struct Live {
     reading_anchor: std::cell::RefCell<Vec<reading::Bookmark>>,
     fonts_applied: Option<(String, String)>,
     last_selected: Option<usize>,
+    last_secondary: Option<usize>,
     history_lengths: Vec<usize>,
     last_screen: crate::panels::Screen,
     last_completion: Option<(String, String)>,
@@ -182,6 +183,7 @@ impl Live {
             reading_anchor: Default::default(),
             fonts_applied: None,
             last_selected: None,
+            last_secondary: None,
             history_lengths: Vec::new(),
             last_screen: crate::panels::Screen::Conversation,
             last_completion: None,
@@ -221,16 +223,20 @@ impl Live {
             self.home.editor.focused = true;
             return;
         }
-        if self.panels.screen == crate::panels::Screen::Overview {
-            self.overview.search.focused = true;
+        self.overview.search.focused = crate::overview::active(self);
+        if self.overview.search.focused {
             return;
         }
         if crate::questions::focus(self) {
             return;
         }
         if let Some(index) = crate::split::composer_target(self).or(self.app.selected) {
+            let side = self.commands.side_editors.contains_key(&index);
             for (i, draft) in self.drafts.iter_mut().enumerate() {
-                draft.focused = i == index;
+                draft.focused = i == index && !side;
+            }
+            for (&i, editor) in &mut self.commands.side_editors {
+                editor.focused = i == index && self.app.sessions[i].side_exchange().is_none();
             }
         }
     }
@@ -288,6 +294,18 @@ impl Live {
                 .review
                 .as_ref()
                 .is_some_and(|(p, _)| self.app.group_path(p) == self.app.group_path(project));
+        // Prefer the conversation already beside the closing project to
+        // whichever project happens to be next in sidebar order.
+        if let Some(index) = selected
+            && !self.app.sessions[index].unbound
+            && self.app.group_path(&self.app.sessions[index].scope.project)
+                == self.app.group_path(project)
+            && let Some(other) = self.secondary_session()
+            && self.app.group_path(&self.app.sessions[other].scope.project)
+                != self.app.group_path(project)
+        {
+            self.app.select(other);
+        }
         self.app.close_project(project);
         self.sync_editors();
         crate::context::close_live(self);
@@ -301,9 +319,6 @@ impl Live {
             self.panels.set_overlay(None);
             self.panels.archived = false;
             self.models = Default::default();
-            if let Some(owner) = self.commands.side_owner.take() {
-                self.app.dismiss_side_question(owner);
-            }
         }
     }
 
@@ -356,10 +371,10 @@ impl Live {
                 self.drafts[index].focused = composer_owner == Some(index);
             }
             if let Some(caret) = session.side_completion_caret.take()
-                && self.commands.side_owner == Some(index)
+                && let Some(editor) = self.commands.side_editors.get_mut(&index)
             {
-                self.commands.side_editor.replace_text(&session.side_draft);
-                self.commands.side_editor.set_caret(caret);
+                editor.replace_text(&session.side_draft);
+                editor.set_caret(caret);
             }
         }
         if !matches!(
@@ -399,11 +414,7 @@ impl Live {
                 .and_then(|id| self.app.remote.saved.checkouts.get(id))
                 .is_some_and(|c| c.thread.turn().run().is_some());
         }
-        self.panels.screen == crate::panels::Screen::Conversation
-            && self
-                .app
-                .selected
-                .is_some_and(|index| self.app.sessions[index].working())
+        crate::split::composer_target(self).is_some_and(|index| self.app.sessions[index].working())
     }
 
     pub fn stop(&mut self) {
@@ -414,7 +425,7 @@ impl Live {
             }
             return;
         }
-        if let Some(index) = self.app.selected {
+        if let Some(index) = crate::split::composer_target(self) {
             self.app.cancel(index);
         }
     }
@@ -436,10 +447,8 @@ impl Live {
             self.drafts[index].clear();
             self.commands.previous_drafts[index].clear();
             self.drafts[index].focused = true;
-            let is_split = self.split.is_visible(self.window_width.get())
-                && self.split.visible_secondary()
-                    == Some(&crate::split::SecondaryPane::Session(index))
-                && self.app.selected != Some(index);
+            let is_split =
+                self.secondary_session() == Some(index) && self.app.selected != Some(index);
             let key = if is_split {
                 format!("split-transcript-{index}")
             } else {

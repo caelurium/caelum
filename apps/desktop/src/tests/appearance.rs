@@ -205,6 +205,53 @@ fn density_from_palette(rt: &mut Runtime<Workspace>, density: &str) {
 }
 
 #[test]
+fn swapping_rotating_and_hiding_the_split_preserve_the_visible_message() {
+    use crate::split::{self, SplitOrientation::Vertical};
+    let mut rt = design_runtime("messages", (1280., 1000.));
+    rt.update(|s, _| {
+        live_mut(s).app.sessions[1].conversation.history(
+            Provider::OpenCode,
+            &long_density_conversation(1),
+            false,
+        );
+        split::open_session(s, 1, Vertical);
+        live_mut(s).split.ratio = 0.65;
+    });
+    advance(&mut rt, 0.4);
+    rt.update(|_, tx| tx.scroll_to_y("split-transcript-1", 7600.));
+    advance(&mut rt, 0.5);
+    let (key, inset) = nearest_reading_entry(&rt, "split", 1);
+    let check = |rt: &Runtime<Workspace>, prefix: &str, stage: &str| {
+        let row = key.replacen("split-", &format!("{prefix}-"), 1);
+        let current = nearest_reading_entry(rt, prefix, 1);
+        assert_eq!(
+            current.0, row,
+            "{stage}: nearest message is {current:?}, expected {row} at {inset}"
+        );
+        let after = reading_entry_inset(rt, prefix, 1, &row);
+        assert!(
+            (after - inset).abs() < 24.,
+            "{row} moved {inset} -> {after}"
+        );
+    };
+    click(&mut rt, "split-swap");
+    advance(&mut rt, 0.4);
+    check(&rt, "live", "swap");
+    rt.update(|s, _| split::open_session(s, 2, Vertical));
+    advance(&mut rt, 0.4);
+    assert!(rt.find("live-transcript-1").is_none());
+    rt.update(|s, _| split::rotate_forward(s));
+    advance(&mut rt, 0.4);
+    check(&rt, "split", "rotate");
+    rt.set_viewport((800., 620.), 1.);
+    advance(&mut rt, 0.4);
+    assert!(rt.find("split-transcript-1").is_none());
+    rt.set_viewport((1280., 1000.), 1.);
+    advance(&mut rt, 0.4);
+    check(&rt, "split", "resize");
+}
+
+#[test]
 fn density_settings_and_palette_keep_primary_and_split_reading_anchors() {
     // One compact line of tolerance absorbs measured line-height rounding.
     const LINE: f32 = 24.0;

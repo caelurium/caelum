@@ -54,6 +54,7 @@ pub(crate) use queue::queued_preview;
 pub use review::open_review;
 use review::review;
 pub(crate) use review::review_navigation;
+pub(crate) use review::{expand_review, restore_review};
 pub use task_rail::State as TaskRailState;
 pub use task_rail::poll as poll_task_rail;
 pub use task_rail::task_rail;
@@ -351,7 +352,7 @@ impl Panels {
             self.pending_line = None;
         }
     }
-    pub fn sync(&mut self, app: &Application) -> bool {
+    fn sync(&mut self, app: &Application, review_visible: bool) -> bool {
         let mut form_changed = self.worktree_mut().is_some_and(|form| form.sync(app));
         form_changed |= self.terminal.retain_open(app, &mut self.terminals);
         form_changed |= self.terminals.poll();
@@ -362,14 +363,6 @@ impl Panels {
             self.clear_routes();
             self.set_overlay(None);
             self.worktree_form = None;
-            form_changed = true;
-        }
-        if self
-            .review_editor
-            .as_ref()
-            .is_some_and(|form| !form.owner.matches(self, app))
-        {
-            self.set_review_editor(None);
             form_changed = true;
         }
         if self.change_file.as_ref().is_some_and(|(p, f)| {
@@ -414,7 +407,7 @@ impl Panels {
                 }
             }
         }
-        let review = (self.screen == Screen::Review && self.review_tab == 1)
+        let review = (review_visible && self.review_tab == 1)
             .then(|| self.review.clone())
             .flatten();
         if review != self.active_review {
@@ -433,9 +426,7 @@ impl Panels {
             app.services.revision,
             document,
             self.change_file.clone(),
-            (self.screen == Screen::Review)
-                .then(|| self.review.clone())
-                .flatten(),
+            review_visible.then(|| self.review.clone()).flatten(),
         );
         if self.synced.as_ref() == Some(&signature) {
             return form_changed;
@@ -489,7 +480,7 @@ impl Panels {
         {
             changed |= update_diff(&mut self.change_diff, &mut self.change_hash, &patch);
         }
-        if self.screen == Screen::Review
+        if review_visible
             && let Some((key, review)) = self
                 .review
                 .as_ref()
@@ -584,11 +575,32 @@ impl Panels {
 
     pub fn restoring_review(&self) -> Option<&Target> {
         let (key, _) = self.review_restore.as_ref()?;
-        (self.screen == Screen::Review && self.review.as_ref() == Some(key)).then_some(key)
+        (self.review.as_ref() == Some(key)).then_some(key)
     }
 
     pub(crate) fn clear_change_selection(&mut self) {
         self.change_file = None;
+    }
+}
+
+impl crate::live::Live {
+    pub(crate) fn sync_panels(&mut self) -> bool {
+        let visible = self.review_visible();
+        // A line comment lives in the editor until it is added to the review.
+        // Keep it while the pane is off screen, but never across a new revision.
+        let stale = self.panels.review_editor.as_ref().is_some_and(|editor| {
+            !editor.owner.matches(&self.panels, &self.app)
+                || (!visible
+                    && !self
+                        .split
+                        .deck
+                        .iter()
+                        .any(|pane| matches!(pane, crate::split::SecondaryPane::Review(..))))
+        });
+        if stale {
+            self.panels.set_review_editor(None);
+        }
+        self.panels.sync(&self.app, visible) || stale
     }
 }
 

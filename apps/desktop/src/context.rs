@@ -97,8 +97,9 @@ struct Scope {
 
 impl Scope {
     fn of(l: &Live) -> Self {
+        let session = crate::split::composer_target(l).or(l.app.selected);
         Self {
-            session: l.app.selected,
+            session,
             remote: l.app.remote.saved.selected.as_ref().and_then(|id| {
                 l.app
                     .remote
@@ -114,10 +115,8 @@ impl Scope {
             route: l.panels.route_id(),
             settings: l.panels.settings_page,
             models: l.models.is_open(),
-            side: l.commands.side_owner,
-            question: l
-                .app
-                .selected
+            side: session.filter(|i| l.commands.side_editors.contains_key(i)),
+            question: session
                 .and_then(|index| crate::questions::active(l, index).map(|p| p.request_id.clone())),
             file: l
                 .app
@@ -237,6 +236,38 @@ impl Menu {
     fn separator(mut self) -> Self {
         self.0.push(None);
         self
+    }
+
+    fn split_actions(mut self, l: &Live, choose_target: bool) -> Self {
+        use crate::split::SplitOrientation::{Horizontal, Vertical};
+
+        let width = l.window_width.get();
+        if l.app.selected.is_none() || !Horizontal.fits(width) {
+            return self;
+        }
+        if Vertical.fits(width) {
+            let title = if choose_target {
+                "Split right…"
+            } else {
+                "Open in split right"
+            };
+            self = self.item(
+                Item::new("split-vertical", title)
+                    .key("split-session-vertical")
+                    .icon(Vertical.icon()),
+            );
+        }
+        let title = if choose_target {
+            "Split below…"
+        } else {
+            "Open in split below"
+        };
+        self.item(
+            Item::new("split-horizontal", title)
+                .key("split-session-horizontal")
+                .icon(Horizontal.icon()),
+        )
+        .separator()
     }
 }
 

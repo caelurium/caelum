@@ -214,24 +214,11 @@ fn visible_inline(l: &Live, index: usize, page: bool) -> bool {
     if l.panels.screen == Screen::Conversation && l.app.selected == Some(index) {
         return true;
     }
-    l.split.is_visible(l.window_width.get())
-        && matches!(
-            l.split.visible_secondary(),
-            Some(crate::split::SecondaryPane::Session(shown)) if *shown == index
-        )
-}
-
-fn shows_overview(l: &Live) -> bool {
-    l.panels.screen == Screen::Overview
-        || (l.split.is_visible(l.window_width.get())
-            && matches!(
-                l.split.visible_secondary(),
-                Some(crate::split::SecondaryPane::Overview)
-            ))
+    l.secondary_session() == Some(index)
 }
 
 fn overview_rows(l: &Live) -> Option<std::collections::HashSet<usize>> {
-    (shows_overview(l) && l.overview.tab == crate::overview::Tab::Sessions)
+    (crate::overview::visible(l) && l.overview.tab == crate::overview::Tab::Sessions)
         .then(|| crate::overview::visible_session_indices(l))
 }
 

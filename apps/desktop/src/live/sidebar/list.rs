@@ -190,11 +190,19 @@ fn window(
                     let Some(filter) = &l.commands.sessions else {
                         return item;
                     };
-                    if !filter.can_switch(l) {
+                    if !filter.can_switch(l) || !target.can_open(&l.app) {
                         return item.disabled(true).focusable(false);
                     }
                     let chosen = filter.cursor.as_ref() == Some(target);
-                    let item = if chosen { item.fill(kit.c.hover) } else { item };
+                    let item = if filter.cursor.is_some() {
+                        item.fill(if chosen {
+                            kit.c.hover
+                        } else {
+                            rune::Color::TRANSPARENT
+                        })
+                    } else {
+                        item
+                    };
                     let target = target.clone();
                     return item.focus_selected(chosen).on_press_tx(move |s, tx| {
                         crate::commands::sessions::choose(s, &target, tx)

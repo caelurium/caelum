@@ -21,11 +21,7 @@ pub(super) fn view(
     }
     let app = &l.app;
     let session = &app.sessions[index];
-    let selected = l.sidebar_focus().or(app.selected) == Some(index)
-        && !matches!(
-            l.panels.screen,
-            crate::panels::Screen::Home | crate::panels::Screen::Overview
-        );
+    let selected = l.sidebar_focus() == Some(index);
     let error = session.error.as_deref().or_else(|| {
         session
             .conversation

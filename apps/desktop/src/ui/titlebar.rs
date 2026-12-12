@@ -14,7 +14,7 @@ pub(crate) fn view(
     let sidebar_open = sidebar.is_open() || sidebar.is_peeking();
     let screen = l.panels.screen;
     let page = l.panels.placement(window_width) == Some(panels::Placement::Page);
-    let split = l.split.is_visible(window_width);
+    let split = l.shows_split(window_width);
     let threads = matches!(
         screen,
         panels::Screen::Conversation | panels::Screen::Remote | panels::Screen::Home

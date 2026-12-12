@@ -3,6 +3,16 @@ use crate::{Workspace, context::EditMenu, quiet_button};
 use rune::{El, TextEdit, Tx, icon, row, text_input};
 use rune_kit::{Kit, glyphs};
 
+pub(crate) fn matches_terms(lowercase_query: &str, fields: &[&str]) -> bool {
+    if lowercase_query.is_empty() {
+        return true;
+    }
+    let text = fields.join(" ").to_lowercase();
+    lowercase_query
+        .split_whitespace()
+        .all(|word| text.contains(word))
+}
+
 pub(crate) fn input(editor: &TextEdit, label: &str, placeholder: &str, k: &Kit) -> El {
     text_input(editor, k.ty.ui)
         .single_line()

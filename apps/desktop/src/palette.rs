@@ -5,29 +5,33 @@ mod entry;
 mod execute;
 mod inspector;
 mod projects;
+mod sessions;
+mod splits;
 
 use execute::execute;
+pub(crate) use splits::choose_split;
 
 use crate::{
     Workspace,
-    context::EditMenu,
     live::{live, live_mut},
     settings::Page as SettingsPage,
+    split::SplitOrientation,
     ui,
 };
-use caelum_core::application::Provider;
+use caelum_core::application::{FeedSession, Provider};
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Kit, ScrollBar};
 
 pub struct State {
     pub query: TextEdit,
-    pub active: usize,
+    active: Option<(Section, Action)>,
     destination: Option<destinations::Choice>,
     mode: Mode,
 }
 
 enum Mode {
     Commands,
+    Split(SplitOrientation),
     NewSession,
     Projects(destinations::picker::Picker),
 }
@@ -38,14 +42,31 @@ impl State {
         query.focused = true;
         Self {
             query,
-            active: 0,
+            active: None,
             destination: None,
             mode,
         }
     }
 
     pub(crate) fn shows_destinations(&self) -> bool {
-        !matches!(self.mode, Mode::Commands)
+        matches!(self.mode, Mode::NewSession | Mode::Projects(_))
+    }
+
+    pub(crate) fn title(&self) -> &'static str {
+        match self.mode {
+            Mode::Split(SplitOrientation::Horizontal) => "Open below",
+            Mode::Split(SplitOrientation::Vertical) => "Open to the right",
+            _ => "Command palette",
+        }
+    }
+
+    fn current(&self, entries: &[Entry]) -> Option<usize> {
+        match &self.active {
+            None => (!entries.is_empty()).then_some(0),
+            Some((section, action)) => entries
+                .iter()
+                .position(|e| e.section == *section && e.action == *action),
+        }
     }
 }
 
@@ -54,6 +75,7 @@ enum Section {
     Commands,
     Sessions,
     Projects,
+    PullRequests,
     Settings,
 }
 
@@ -63,6 +85,7 @@ impl Section {
             Self::Commands => "Commands",
             Self::Sessions => "Sessions",
             Self::Projects => "Projects & Worktrees",
+            Self::PullRequests => "Pull requests",
             Self::Settings => "Settings",
         }
     }
@@ -74,11 +97,11 @@ enum BadgeTone {
     Muted,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 enum Action {
     NewSession,
     NewGeneralSession,
-    AttachToProject,
+    AttachToProject(usize),
     Launcher,
     Home,
     Overview,
@@ -92,8 +115,7 @@ enum Action {
     Changes,
     Terminal,
     Runner,
-    SplitVertical,
-    SplitHorizontal,
+    ChooseSplit(SplitOrientation),
     RotateSplit,
     ToggleSplitOrientation,
     CloseSplit,
@@ -106,12 +128,10 @@ enum Action {
     ProviderSessions,
     Fork,
     Rename,
-    SideQuestion,
-    SelectSession(usize),
-    SelectProject(String),
-    SelectWorktree(String),
-    SplitProject(String),
-    SplitWorktree(String),
+    SideQuestion(usize),
+    SelectSession(FeedSession),
+    SelectCheckout(String),
+    Review { project: String, url: String },
 }
 
 struct Entry {
@@ -155,41 +175,38 @@ pub fn open(s: &mut Workspace) {
     l.panels.open_palette(State::new(Mode::Commands));
 }
 
-fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
-    let l = live(s);
-    let trimmed = query.trim().to_lowercase();
-    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
-    let filtering = !tokens.is_empty();
-    let mut entries = Vec::new();
+fn title_rank(title: &str, query: &str) -> u8 {
+    if query.is_empty() {
+        return 0;
+    }
+    let title = title.to_lowercase();
+    if title == query {
+        0
+    } else if title.starts_with(query) {
+        1
+    } else if title.contains(query) {
+        2
+    } else {
+        3
+    }
+}
 
-    let active_session = crate::split::composer_target(l)
-        .or(l.app.selected)
-        .and_then(|i| l.app.sessions.get(i));
-    let has_project = l.app.active_project.is_some();
-    let provider = active_session.map(|sess| sess.scope.provider);
-    let provider_available = active_session.is_some_and(|sess| sess.scope.provider_available());
-    let has_remote_session = active_session.is_some_and(|sess| sess.remote_id.is_some());
-
-    // Commands
-    entries.push(Entry::new(
-        Section::Commands,
-        "New session",
-        "Start a fresh conversation in the current project",
-        Some("⌘N"),
-        None,
-        "create chat conversation draft",
-        Action::NewSession,
-    ));
-    entries.push(Entry::new(
-        Section::Commands,
-        "New session launcher",
-        "Choose a project, worktree, or remote machine",
-        Some("⇧⌘N"),
-        None,
-        "start checkout vm ssh worktree",
-        Action::Launcher,
-    ));
+fn new_sessions(entries: &mut Vec<Entry>) {
     entries.extend([
+        Entry::cmd(
+            "New session",
+            "Start a fresh conversation in the current project",
+            Some("⌘N"),
+            "create chat conversation draft",
+            Action::NewSession,
+        ),
+        Entry::cmd(
+            "New session in…",
+            "Choose a project, worktree, or remote machine",
+            Some("⇧⌘N"),
+            "launcher start checkout vm ssh worktree",
+            Action::Launcher,
+        ),
         Entry::cmd(
             "New general chat",
             "Start a chat without a project (attach one later)",
@@ -197,6 +214,21 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
             "general unbound scratch chat no project",
             Action::NewGeneralSession,
         ),
+    ]);
+}
+
+fn commands(s: &Workspace, entries: &mut Vec<Entry>) {
+    let l = live(s);
+    let composer = crate::split::composer_target(l);
+    let active_session = composer
+        .or(l.app.selected)
+        .and_then(|i| l.app.sessions.get(i));
+    let has_project = l.app.active_project.is_some();
+    let provider = active_session.map(|sess| sess.scope.provider);
+    let provider_available = active_session.is_some_and(|sess| sess.scope.provider_available());
+    let has_remote_session = active_session.is_some_and(|sess| sess.remote_id.is_some());
+
+    entries.extend([
         Entry::cmd(
             "Home",
             "Open the home composer and project overview",
@@ -220,7 +252,7 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
         ),
     ]);
     if crate::panels::terminal_owner(l).is_some() {
-        inspector::append_terminal(&mut entries);
+        inspector::append_terminal(entries);
     }
     if let Some(project) = crate::checkouts::navigation_path(l)
         && l.app
@@ -279,66 +311,21 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
             ));
         }
     }
-    if l.app
-        .selected
-        .is_some_and(|i| l.app.can_attach_to_project(i))
+    if !l.split.is_visible(l.window_width.get())
+        && let Some(i) = composer.filter(|&i| l.app.can_attach_to_project(i))
     {
         entries.push(Entry::cmd(
             "Attach session to project",
             "Bind this general chat to a project or worktree",
             None,
             "attach project bind promote general chat",
-            Action::AttachToProject,
+            Action::AttachToProject(i),
         ));
     }
-    if l.app.selected.is_some() {
-        entries.extend([
-            Entry::cmd(
-                "Split vertical",
-                "View a session side-by-side",
-                Some("⌥⌘→"),
-                "split pane vertical columns side by side",
-                Action::SplitVertical,
-            ),
-            Entry::cmd(
-                "Split horizontal",
-                "View a session stacked top and bottom",
-                Some("⌥⌘↓"),
-                "split pane horizontal rows stacked",
-                Action::SplitHorizontal,
-            ),
-        ]);
-    }
-    if l.split.is_open() {
-        entries.extend([
-            Entry::cmd(
-                "Rotate split panes",
-                "Cycle off-screen split panes back into view",
-                Some("⌥⌘]"),
-                "rotate cycle deck split panes",
-                Action::RotateSplit,
-            ),
-            Entry::cmd(
-                "Toggle split orientation",
-                "Switch between vertical and horizontal split",
-                None,
-                "split vertical horizontal orientation",
-                Action::ToggleSplitOrientation,
-            ),
-            Entry::cmd(
-                "Close split pane",
-                "Close the active split pane",
-                None,
-                "unsplit single pane",
-                Action::CloseSplit,
-            ),
-        ]);
-    }
-    entries.push(Entry::new(
-        Section::Commands,
+    splits::commands(l, entries);
+    entries.push(Entry::cmd(
         "Statistics",
         "Inspect token usage, cost, and activity history",
-        None,
         None,
         "tokens cost metrics stats",
         Action::Stats,
@@ -353,69 +340,60 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
         ));
     }
     if active_session.is_some() && provider_available {
-        entries.push(Entry::new(
-            Section::Commands,
+        entries.push(Entry::cmd(
             "Timeline",
             "Find a prompt or reply in this conversation",
-            None,
             None,
             "history turns prompts replies bookmarks scroll",
             Action::Timeline,
         ));
-        entries.push(Entry::new(
-            Section::Commands,
+        entries.push(Entry::cmd(
             "Provider sessions",
             "Browse and resume earlier conversations from this provider",
-            None,
             None,
             "resume import history",
             Action::ProviderSessions,
         ));
-        entries.push(Entry::new(
-            Section::Commands,
+        entries.push(Entry::cmd(
             "Fork conversation",
             "Branch a new conversation from an earlier message",
-            None,
             None,
             "branch split",
             Action::Fork,
         ));
-        if has_remote_session && crate::split::composer_target(l).is_some() {
-            entries.push(Entry::new(
-                Section::Commands,
+        if has_remote_session && composer.is_some() {
+            entries.push(Entry::cmd(
                 "Rename session",
                 "Set a custom title saved with the provider",
-                None,
                 None,
                 "title label",
                 Action::Rename,
             ));
         }
         if matches!(provider, Some(Provider::OpenCode | Provider::Antigravity)) {
-            entries.push(Entry::new(
-                Section::Commands,
+            entries.push(Entry::cmd(
                 "Usage",
                 "Check provider subscription allowances and reset windows",
-                None,
                 None,
                 "quota limits allowance",
                 Action::Usage,
             ));
         }
-        if has_remote_session {
-            entries.push(Entry::new(
-                Section::Commands,
+        if let Some(index) = composer
+            && has_remote_session
+            && !l.commands.side_editors.contains_key(&index)
+            && crate::questions::active(l, index).is_none()
+        {
+            entries.push(Entry::cmd(
                 "Side question",
                 "Ask a quick side question without altering the main thread",
                 None,
-                None,
                 "btw ask aside",
-                Action::SideQuestion,
+                Action::SideQuestion(index),
             ));
         }
     }
-    entries.push(Entry::new(
-        Section::Commands,
+    entries.push(Entry::cmd(
         if s.sidebar_visible() {
             "Hide sidebar"
         } else {
@@ -423,11 +401,10 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
         },
         "Toggle the left project and session sidebar",
         Some("⌘\\"),
-        None,
         "toggle sidebar navigation",
         Action::ToggleSidebar,
     ));
-    inspector::append_toggle(&mut entries, s.inspector.is_open());
+    inspector::append_toggle(entries, s.inspector.is_open());
     entries.push(Entry::new(
         Section::Commands,
         if l.app.preferences.peaceful_mode {
@@ -444,71 +421,17 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
         "peaceful quiet focus hide tool calls reasoning clean",
         Action::TogglePeacefulMode,
     ));
-    density::append(&mut entries, l.app.preferences.density);
-    entries.push(Entry::new(
-        Section::Commands,
+    density::append(entries, l.app.preferences.density);
+    entries.push(Entry::cmd(
         "Settings",
         "Open workspace preferences and provider configuration",
         Some("⌘,"),
-        None,
         "preferences config options",
         Action::Settings(l.panels.settings_page),
     ));
+}
 
-    // Sessions (most recent first)
-    let mut session_indices: Vec<usize> = l
-        .app
-        .sessions
-        .iter()
-        .enumerate()
-        .filter(|(_, sess)| !sess.forgotten() && (filtering || !sess.archived()))
-        .map(|(idx, _)| idx)
-        .collect();
-    session_indices.sort_by(|&a, &b| {
-        l.app.sessions[b]
-            .last_activity
-            .cmp(&l.app.sessions[a].last_activity)
-            .then_with(|| b.cmp(&a))
-    });
-    let session_limit = if filtering { 24 } else { 8 };
-    for idx in session_indices.into_iter().take(session_limit) {
-        let sess = &l.app.sessions[idx];
-        let title = if sess.title.trim().is_empty() {
-            "Untitled session"
-        } else {
-            sess.title.as_str()
-        };
-        let project = (!sess.unbound).then_some(sess.scope.project.as_str());
-        let mut meta = if let Some(path) = project {
-            let mut labels = vec![path.rsplit('/').next().unwrap_or(path)];
-            labels.extend(l.app.session_branch(sess));
-            labels
-        } else {
-            vec!["General"]
-        };
-        meta.push(sess.scope.provider.name());
-        let badge = if sess.working() {
-            Some(("Working", BadgeTone::Accent))
-        } else if sess.archived() {
-            Some(("Archived", BadgeTone::Muted))
-        } else if l.app.selected == Some(idx) {
-            Some(("Current", BadgeTone::Muted))
-        } else {
-            None
-        };
-        entries.push(Entry::new(
-            Section::Sessions,
-            title,
-            meta.join(" · "),
-            None,
-            badge,
-            project.unwrap_or_default(),
-            Action::SelectSession(idx),
-        ));
-    }
-
-    projects::append_entries(&l.app, &mut entries);
-
+fn settings(entries: &mut Vec<Entry>) {
     for page in SettingsPage::ALL {
         let (detail, keywords) = match page {
             SettingsPage::Appearance => (
@@ -546,26 +469,51 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
             Action::Settings(page),
         ));
     }
+}
 
-    if !filtering {
-        return entries;
+fn build_entries(s: &Workspace, state: &State) -> (Vec<Entry>, usize) {
+    let l = live(s);
+    let trimmed = state.query.text.trim().to_lowercase();
+    let split = matches!(state.mode, Mode::Split(_));
+    let mut entries = Vec::new();
+    if split {
+        entries.push(Entry::cmd(
+            "Overview",
+            "Open the workspace dashboard",
+            None,
+            "overview dashboard",
+            Action::Overview,
+        ));
+    } else {
+        new_sessions(&mut entries);
     }
-
-    entries.retain(|entry| tokens.iter().all(|tok| entry.search.contains(tok)));
-    entries.sort_by_key(|entry| {
-        let lower_title = entry.title.to_lowercase();
-        let rank = if lower_title == trimmed {
-            0
-        } else if lower_title.starts_with(&trimmed) {
-            1
-        } else if lower_title.contains(&trimmed) {
-            2
-        } else {
-            3
-        };
-        (rank, entry.section as usize)
-    });
+    let more = sessions::append(l, &trimmed, split, &mut entries);
+    if !split {
+        commands(s, &mut entries);
+    }
+    projects::append_entries(l, split, &mut entries);
+    if !split {
+        settings(&mut entries);
+    }
+    if !trimmed.is_empty() {
+        let tokens: Vec<_> = trimmed.split_whitespace().collect();
+        entries.retain(|entry| {
+            entry.section == Section::Sessions
+                || tokens.iter().all(|tok| entry.search.contains(tok))
+        });
+    }
+    if (!split && !trimmed.is_empty())
+        || (matches!(state.mode, Mode::Split(SplitOrientation::Vertical))
+            && SplitOrientation::Vertical.fits(l.window_width.get()))
+    {
+        projects::pull_requests(l, &trimmed, &mut entries);
+    }
+    if trimmed.is_empty() {
+        return (entries, 0);
+    }
     entries
+        .sort_by_cached_key(|entry| (title_rank(&entry.title, &trimmed), entry.section as usize));
+    (entries, more)
 }
 
 pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -575,40 +523,43 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if state.shows_destinations() {
         return destinations::on_key(s, ev, tx);
     }
-    let entries = build_entries(s, &state.query.text);
-    let count = entries.len();
-    let current = state.active.min(count.saturating_sub(1));
-    match ev.key {
-        Key::Down => {
-            if count > 0 {
-                let next = (current + 1) % count;
-                if let Some(p) = live_mut(s).panels.palette_mut() {
-                    p.active = next;
-                    p.query.focused = true;
-                }
-                tx.scroll_center_in_instant("palette-scroll", format!("palette-item-{next}"));
-            }
-            true
-        }
-        Key::Up => {
-            if count > 0 {
-                let next = if current == 0 { count - 1 } else { current - 1 };
-                if let Some(p) = live_mut(s).panels.palette_mut() {
-                    p.active = next;
-                    p.query.focused = true;
-                }
-                tx.scroll_center_in_instant("palette-scroll", format!("palette-item-{next}"));
-            }
-            true
-        }
-        Key::Enter => {
-            if let Some(entry) = entries.into_iter().nth(current) {
-                execute(s, tx, entry.action);
-            }
-            true
-        }
-        _ => false,
+    if !matches!(ev.key, Key::Up | Key::Down | Key::Enter)
+        || (ev.key == Key::Enter && tx.focused().is_some_and(|key| key != "palette-search"))
+    {
+        return false;
     }
+    let (entries, _) = build_entries(s, state);
+    let count = entries.len();
+    if count == 0 {
+        return true;
+    }
+    let current = state.current(&entries);
+    let next = match ev.key {
+        Key::Down => current.map_or(0, |i| (i + 1) % count),
+        Key::Up => (current.unwrap_or(0) + count - 1) % count,
+        Key::Enter => {
+            if !tx.key_repeat()
+                && let Some(i) = current
+            {
+                let action = entries[i].action.clone();
+                if ev.mods.shift
+                    && matches!(state.mode, Mode::Commands)
+                    && let Some(orientation) = splits::shortcut(live(s), &action)
+                {
+                    splits::open(s, action, orientation, tx);
+                } else {
+                    execute(s, tx, action);
+                }
+            }
+            return true;
+        }
+        _ => return false,
+    };
+    let entry = &entries[next];
+    live_mut(s).panels.palette_mut().unwrap().active = Some((entry.section, entry.action.clone()));
+    tx.focus("palette-search", false);
+    tx.scroll_center_in_instant("palette-scroll", format!("palette-item-{next}"));
+    true
 }
 
 pub fn view(s: &Workspace, k: &Kit) -> El {
@@ -618,9 +569,13 @@ pub fn view(s: &Workspace, k: &Kit) -> El {
     if state.shows_destinations() {
         return destinations::view(s, k, state);
     }
-    let entries = build_entries(s, &state.query.text);
+    let (entries, more) = build_entries(s, state);
     let count = entries.len();
-    let active = state.active.min(count.saturating_sub(1));
+    let active = state.current(&entries);
+    let split = matches!(state.mode, Mode::Split(_));
+    let browsing = state.query.text.trim().is_empty();
+    let can_split =
+        !split && active.is_some_and(|i| splits::shortcut(live(s), &entries[i].action).is_some());
 
     let mut list = col()
         .w_full()
@@ -630,18 +585,25 @@ pub fn view(s: &Workspace, k: &Kit) -> El {
         .focus_group();
     let mut last_section: Option<Section> = None;
     for (idx, entry) in entries.into_iter().enumerate() {
-        if last_section != Some(entry.section) {
+        if last_section != Some(entry.section)
+            && !(browsing && idx == 0 && entry.section == Section::Commands)
+        {
+            let label = if browsing && entry.section == Section::Sessions {
+                "Recent sessions"
+            } else {
+                entry.section.label()
+            };
             list = list.child(
-                text(entry.section.label())
+                text(label)
                     .font(k.ty.small)
                     .color(k.c.text_faint)
                     .px(10.0)
                     .pt(if last_section.is_some() { 8.0 } else { 2.0 })
                     .pb(2.0),
             );
-            last_section = Some(entry.section);
         }
-        let selected = idx == active;
+        last_section = Some(entry.section);
+        let selected = Some(idx) == active;
         let action = entry.action;
         let badge = entry.badge.map(|(label, tone)| {
             let color = match tone {
@@ -671,7 +633,7 @@ pub fn view(s: &Workspace, k: &Kit) -> El {
             .interactive(
                 row()
                     .w_full()
-                    .min_h(42.0)
+                    .min_h(32.0)
                     .px(10.0)
                     .py(6.0)
                     .gap(10.0)
@@ -693,31 +655,36 @@ pub fn view(s: &Workspace, k: &Kit) -> El {
                                     .center_y()
                                     .gap(8.0)
                                     .child(
-                                        text(&entry.title)
+                                        text(ui::tabs::title_line(&entry.title))
                                             .font(k.ty.ui_medium)
                                             .color(k.c.text_base)
                                             .truncate()
+                                            .help_when_truncated(&entry.title)
                                             .grow(1.0)
                                             .min_w(0.0),
                                     )
                                     .children(badge),
                             )
-                            .child(ui::caption(&entry.detail, k).truncate()),
+                            .children(
+                                matches!(
+                                    entry.section,
+                                    Section::Sessions | Section::Projects | Section::PullRequests
+                                )
+                                .then(|| {
+                                    ui::caption(&entry.detail, k)
+                                        .truncate()
+                                        .help_when_truncated(&entry.detail)
+                                }),
+                            ),
                     )
-                    .children(shortcut)
-                    .child(
-                        text("↵")
-                            .font(k.ty.small)
-                            .color(k.c.text_muted)
-                            .opacity(if selected { 1.0 } else { 0.0 })
-                            .a11y_hidden(),
-                    ),
+                    .children(shortcut),
             )
             .key(format!("palette-item-{idx}"))
             .role("button")
             .label(&entry.title)
             .description(&entry.detail)
             .focusable(true)
+            .focus_selected(selected)
             .focus_ring(1.5, 0.0, k.c.border_focus)
             .on_press_tx(move |s: &mut Workspace, tx: &mut Tx| execute(s, tx, action.clone()));
         list = list.child(row_el);
@@ -728,43 +695,42 @@ pub fn view(s: &Workspace, k: &Kit) -> El {
         .h_full()
         .min_h(0.0)
         .gap(10.0)
-        .child(
-            ui::field(
+        .child(ui::picker::filter(
+            ui::picker::input(
                 &state.query,
                 "Command palette search",
-                "Jump to a session, project, worktree, or command…",
+                match state.mode {
+                    Mode::Split(SplitOrientation::Vertical) => {
+                        "Find a session, checkout or pull request…"
+                    }
+                    Mode::Split(SplitOrientation::Horizontal) => {
+                        "Find a session, project or worktree…"
+                    }
+                    _ => "Find a session, project, pull request or command…",
+                },
                 k,
             )
-            .w_full()
-            .single_line()
-            .edit_menu_changed(
-                "palette-search",
-                |s| live_mut(s).panels.palette_mut().map(|p| &mut p.query),
-                |s, tx| {
-                    if let Some(p) = live_mut(s).panels.palette_mut() {
-                        p.active = 0;
-                    }
-                    tx.scroll_to_instant("palette-scroll", 0.0, 0.0);
-                },
-            )
+            .autofocus()
             .on_input_key(on_key),
-        )
+            "palette-search",
+            &state.query,
+            |s| live_mut(s).panels.palette_mut().map(|p| &mut p.query),
+            search_changed,
+            k,
+        ))
+        .child(ui::divider(k))
         .child(if count == 0 {
             col()
                 .key("palette-scroll")
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .justify_center()
+                .center()
                 .child(
-                    ui::empty(
-                        "No matching results",
-                        "Try a different query or press Esc to close.",
-                        k,
-                    )
-                    .key("palette-empty")
-                    .role("status")
-                    .label("No matching results"),
+                    ui::caption("No matching results", k)
+                        .key("palette-empty")
+                        .role("status")
+                        .label("No matching results"),
                 )
         } else {
             col()
@@ -779,16 +745,43 @@ pub fn view(s: &Workspace, k: &Kit) -> El {
                 .scroll_bar(k)
         });
 
+    let count_label = match (count, more) {
+        (_, 1..) => format!("{count} of {} results", count + more),
+        (1, _) => "1 result".into(),
+        _ => format!("{count} results"),
+    };
     body.child(ui::divider(k)).child(
         row()
             .w_full()
             .center_y()
             .justify_between()
             .gap(8.0)
-            .child(ui::caption("↑↓ Navigate · ↵ Open · Esc Close", k))
             .child(ui::caption(
-                format!("{count} {}", if count == 1 { "result" } else { "results" }),
+                if count == 0 {
+                    "Esc Close"
+                } else if can_split {
+                    "↑↓ Navigate · ↵ Open · ⇧↵ Split · Esc Close"
+                } else if split {
+                    "↑↓ Navigate · ↵ Split · Esc Close"
+                } else {
+                    "↑↓ Navigate · ↵ Open · Esc Close"
+                },
                 k,
-            )),
+            ))
+            .children((count > 0).then(|| ui::caption(count_label, k))),
     )
+}
+
+fn search_changed(s: &mut Workspace, tx: &mut Tx) {
+    let Some(state) = live(s).panels.palette() else {
+        return;
+    };
+    // A refresh between typing and Enter must never substitute another result.
+    let first = build_entries(s, state)
+        .0
+        .into_iter()
+        .next()
+        .map(|e| (e.section, e.action));
+    live_mut(s).panels.palette_mut().unwrap().active = first;
+    tx.scroll_to_instant("palette-scroll", 0.0, 0.0);
 }

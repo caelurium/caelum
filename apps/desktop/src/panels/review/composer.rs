@@ -172,7 +172,7 @@ pub(super) fn dock(s: &Workspace, k: &Kit) -> Option<El> {
     let l = live(s);
     let draft = &l.app.services.reviews[&owner.key].draft;
     let count = draft.comments.len();
-    let compact = rune::memo::window_layout("main-pane").is_some_and(|r| r[2] < 620.);
+    let compact = super::compact();
     let mut choices = ui::segmented_track()
         .role("radiogroup")
         .label("Review decision");

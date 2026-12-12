@@ -1,39 +1,50 @@
-use super::PULL_REQUEST;
+use super::{PULL_REQUEST, Target};
 use crate::{Workspace, checkouts, live::live, ui};
+use caelum_core::application::Workspace as Application;
+use caelum_protocol::GitHubPullRequest;
 use rune::{Color, El, col, icon, row, text};
 use rune_kit::Kit;
 
-pub(super) fn view(s: &Workspace, k: &Kit) -> El {
-    let l = live(s);
-    let app = &l.app;
-    let query = l.overview.search.text.trim().to_lowercase();
-    let prs: Vec<_> = app
-        .open_pull_requests()
+pub(crate) fn matching<'a>(
+    app: &'a Application,
+    query: &str,
+) -> impl Iterator<Item = (&'a str, &'a GitHubPullRequest)> {
+    let query = query.trim().to_lowercase();
+    app.open_pull_requests()
         .into_iter()
-        .filter(|(project, pr)| {
+        .filter(move |(project, pr)| {
             if query.is_empty() {
                 return true;
             }
             let name = checkouts::project_name(app, app.group_path(project));
-            format!("{} #{} {} {}", pr.title, pr.number, name, pr.base_ref_name)
-                .to_lowercase()
-                .contains(&query)
+            ui::picker::matches_terms(
+                &query,
+                &[
+                    &pr.title,
+                    &format!("#{}", pr.number),
+                    name,
+                    project,
+                    &pr.base_ref_name,
+                    &pr.url,
+                ],
+            )
         })
-        .collect();
+}
+
+pub(super) fn view(s: &Workspace, k: &Kit) -> El {
+    let l = live(s);
+    let app = &l.app;
+    let prs: Vec<_> = matching(app, &l.overview.search.text).collect();
     if prs.is_empty() {
-        return ui::empty(
-            if query.is_empty() {
-                "No open pull requests"
-            } else {
-                "No matching pull requests"
-            },
-            if query.is_empty() {
-                "Open pull requests for active branches across your projects appear here."
-            } else {
-                "Try a different pull request title, number, project, or base branch."
-            },
-            k,
-        );
+        return if l.overview.search.text.trim().is_empty() {
+            ui::empty(
+                "No open pull requests",
+                "Open pull requests for active branches across your projects appear here.",
+                k,
+            )
+        } else {
+            ui::empty("No matching pull requests", "", k)
+        };
     }
     let mut list = col()
         .key("overview-prs")
@@ -44,6 +55,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         .focus_group();
     for (project, pr) in prs {
         let name = checkouts::project_name(app, app.group_path(project));
+        let selected = matches!(&l.overview.cursor, Some(Target::PullRequest { project: owner, url }) if owner == project && *url == pr.url);
         // The checkout's PR row only carries review metadata; lifecycle state
         // (merged/closed) lives in the review cache for the same URL. Prefer it
         // so a closed or merged pull request is not painted as approved/open.
@@ -77,7 +89,11 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                     .gap(10.0)
                     .center_y()
                     .radius(k.radius.md)
-                    .fill(Color::TRANSPARENT)
+                    .fill(if selected {
+                        k.c.hover
+                    } else {
+                        Color::TRANSPARENT
+                    })
                     .child(
                         icon(&PULL_REQUEST, 14.0)
                             .color(k.c.icon_muted)
@@ -120,6 +136,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                 pr.number, pr.title, pr.base_ref_name
             ))
             .focusable(true)
+            .focus_selected(selected)
             .focus_ring(1.5, 0.0, k.c.border_focus)
             .on_press(move |s: &mut Workspace| {
                 crate::panels::open_review(s, project_owned.clone(), url.clone());

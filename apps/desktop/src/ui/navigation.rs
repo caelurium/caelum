@@ -28,7 +28,7 @@ fn button(
     dot: Option<Color>,
     glyph_size: f32,
     k: &Kit,
-    on_press: impl Fn(&mut Workspace) + 'static,
+    on_press: impl Fn(&mut Workspace, &mut rune::Tx) + 'static,
 ) -> El {
     let fg = if active {
         k.c.text_base
@@ -69,7 +69,7 @@ fn button(
     .focusable(true)
     .focus_selected(active)
     .focus_ring(1.5, 0.0, k.c.border_focus)
-    .on_press(on_press)
+    .on_press_tx(on_press)
 }
 
 fn labelled(button: El, name: &str, k: &Kit) -> El {
@@ -135,7 +135,7 @@ pub(super) fn destinations(l: &crate::live::Live, k: &Kit, in_sidebar: bool) -> 
             None,
             15.0,
             k,
-            |s| {
+            |s, _| {
                 crate::home::open(s);
                 s.compact_sidebar.end_peek();
             },
@@ -145,14 +145,13 @@ pub(super) fn destinations(l: &crate::live::Live, k: &Kit, in_sidebar: bool) -> 
             &OVERVIEW_ICON,
             "Overview",
             screen == Screen::Stats
-                || (screen == Screen::Overview
+                || (crate::overview::active(l)
                     && l.overview.tab != crate::overview::Tab::PullRequests),
             (waiting && !in_sidebar).then_some(k.c.warning.fg),
             15.0,
             k,
-            |s| {
-                crate::overview::open_from_nav(s);
-                live_mut(s).overview.tab = crate::overview::Tab::Sessions;
+            |s, tx| {
+                crate::overview::open_from_nav(s, crate::overview::Tab::Sessions, tx);
                 s.compact_sidebar.end_peek();
             },
         )
@@ -174,7 +173,6 @@ pub(super) fn destinations(l: &crate::live::Live, k: &Kit, in_sidebar: bool) -> 
 }
 
 pub(crate) fn sidebar(l: &crate::live::Live, k: &Kit) -> El {
-    let screen = l.panels.screen;
     col()
         .key("sidebar-navigation")
         .role("navigation")
@@ -189,18 +187,17 @@ pub(crate) fn sidebar(l: &crate::live::Live, k: &Kit) -> El {
             button(
                 &ui::PULL_REQUEST,
                 "Pull requests",
-                screen == Screen::Review
-                    || (screen == Screen::Overview
+                (l.review_visible()
+                    && (l.panels.screen == Screen::Review
+                        || l.split.active == crate::split::ActivePane::Secondary))
+                    || (crate::overview::active(l)
                         && l.overview.tab == crate::overview::Tab::PullRequests),
                 None,
                 15.0,
                 k,
-                |s| {
-                    crate::overview::open_from_nav(s);
+                |s, tx| {
+                    crate::overview::open_from_nav(s, crate::overview::Tab::PullRequests, tx);
                     s.compact_sidebar.end_peek();
-                    let l = live_mut(s);
-                    l.overview.tab = crate::overview::Tab::PullRequests;
-                    l.overview.search.focused = false;
                 },
             )
             .key("nav-pull-requests"),
@@ -219,7 +216,7 @@ pub(crate) fn footer(l: &crate::live::Live, k: &Kit) -> El {
         .py(10.0)
         .child(
             labelled(
-                button(&SETTINGS_ICON, "Settings", false, None, 15.0, k, |s| {
+                button(&SETTINGS_ICON, "Settings", false, None, 15.0, k, |s, _| {
                     crate::settings::open(live_mut(s))
                 })
                 .key("nav-settings"),
@@ -237,7 +234,7 @@ pub(crate) fn footer(l: &crate::live::Live, k: &Kit) -> El {
                 Some(status_ink),
                 14.0,
                 k,
-                move |s| {
+                move |s, _| {
                     crate::settings::open(live_mut(s));
                     let l = live_mut(s);
                     l.panels.settings_page = crate::settings::Page::Providers;

@@ -16,26 +16,34 @@ pub(crate) fn navigation(s: &Workspace, k: &Kit) -> El {
     let details = target
         .and_then(|key| l.app.services.reviews.get(key))
         .and_then(|review| review.details());
-    let mut navigation = row().w_full().center_y().gap(6.0).child(
-        quiet_button(&ui::BACK, "Back to session")
-            .on_press(|s: &mut Workspace| {
-                let l = live_mut(s);
-                if let Some(index) = l
+    let full = l.panels.screen == Screen::Review;
+    let restore_split = l.review_in_split();
+    let mut navigation = row().w_full().center_y().gap(6.0).children(full.then(|| {
+        quiet_button(
+            &ui::BACK,
+            if restore_split {
+                "Back to split"
+            } else {
+                "Back to session"
+            },
+        )
+        .on_press_tx(|s: &mut Workspace, tx| {
+            let l = live_mut(s);
+            if !l.split.is_open()
+                && let Some(index) = l
                     .panels
                     .review
                     .as_ref()
                     .and_then(|(project, url)| l.app.pull_request_session(project, url))
-                {
-                    l.app.select(index);
-                    l.panels.archived = l.app.sessions[index].archived();
-                }
-                l.panels.screen = Screen::Conversation;
-                l.sync_editors();
-                l.focus();
-            })
-            .build(k)
-            .key("back-to-session"),
-    );
+            {
+                l.app.select(index);
+                l.panels.archived = l.app.sessions[index].archived();
+            }
+            super::return_to_workspace(s, tx);
+        })
+        .build(k)
+        .key("back-to-session")
+    }));
     if let Some((project, url)) = target {
         let (repository, number) = url
             .split_once("://")
@@ -58,18 +66,23 @@ pub(crate) fn navigation(s: &Workspace, k: &Kit) -> El {
             }))
             .children(details.map(|details| state(details, k)))
             .child(rune::el().grow(1.0))
-            .child(
-                quiet_button(&rune_kit::shell::INSPECTOR, "Split right")
-                    .on_press({
-                        let project = project.clone();
-                        let url = url.clone();
-                        move |s: &mut Workspace| {
-                            crate::split::open_review(s, project.clone(), url.clone());
-                            live_mut(s).panels.screen = Screen::Conversation;
-                        }
+            .children(
+                (full
+                    && !restore_split
+                    && l.app.selected.is_some()
+                    && crate::split::SplitOrientation::Vertical.fits(l.window_width.get()))
+                .then(|| {
+                    quiet_button(
+                        crate::split::SplitOrientation::Vertical.icon(),
+                        "Split right",
+                    )
+                    .on_press_tx(|s, tx| {
+                        crate::split::open_review(s);
+                        super::restore_review(s, tx);
                     })
                     .build(k)
-                    .key("review-split-right"),
+                    .key("review-split-right")
+                }),
             );
         let link = url.clone();
         let project = project.clone();
@@ -121,7 +134,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         .author
         .as_ref()
         .map_or("Unknown author", |author| author.login.as_str());
-    let compact = rune::memo::window_layout("review-header").is_some_and(|r| r[2] < 640.0);
+    let compact = super::compact();
     header = header
         .child(
             text(&details.pull_request.title)

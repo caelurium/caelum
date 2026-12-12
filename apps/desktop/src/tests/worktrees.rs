@@ -5,12 +5,34 @@ fn overview_creation_is_inline_and_back_restores_a_destination_search() {
     let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
     click(&mut rt, "nav-overview");
     click(&mut rt, "overview-tab-worktrees");
+    fill(&mut rt, "overview-search", "RUNE fix/ navigation");
+    assert!(
+        rt.find(&crate::code_view::source_key(
+            "/worktrees/rune/key-navigation",
+            "manage-checkout"
+        ))
+        .is_some()
+    );
+    assert!(
+        rt.find(&crate::code_view::source_key(
+            "/projects/caelum",
+            "manage-checkout"
+        ))
+        .is_none()
+    );
     let root = "/projects/rune";
     let add = crate::code_view::source_key(root, "manager-new-worktree");
     reveal(&mut rt, &add);
     click(&mut rt, &add);
     assert!(crate::live::live(&rt.state).panels.overlay().is_none());
     assert!(rt.find("worktree-branch").is_some());
+    fill(&mut rt, "worktree-branch", "fix/navigation-focus");
+    click(&mut rt, "overview-search-clear");
+    reveal(&mut rt, "worktree-branch");
+    assert_eq!(
+        element(&rt, "worktree-branch").text.as_deref(),
+        Some("fix/navigation-focus")
+    );
     reveal(&mut rt, "cancel-worktree");
     click(&mut rt, "cancel-worktree");
     assert!(rt.find("worktree-branch").is_none());
@@ -25,6 +47,61 @@ fn overview_creation_is_inline_and_back_restores_a_destination_search() {
     let p = crate::live::live(&rt.state).panels.palette().unwrap();
     assert!(p.shows_destinations());
     assert_eq!(p.query.text, "rune");
+}
+
+#[test]
+fn overview_search_opens_the_matching_worktree_instead_of_the_parent_checkout() {
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
+    click(&mut rt, "nav-overview");
+    advance(&mut rt, 0.3);
+    let search = element(&rt, "overview-search").rect;
+    click(&mut rt, "overview-tab-worktrees");
+    advance(&mut rt, 0.2);
+    assert_eq!(element(&rt, "overview-search").rect, search);
+    fill(&mut rt, "overview-search", "rune fix/ navigation");
+    let path = "/worktrees/rune/key-navigation";
+    assert!(element(&rt, &crate::code_view::source_key(path, "manage-checkout")).item_selected);
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(
+        crate::live::live(&rt.state).app.active_project.as_deref(),
+        Some(path)
+    );
+}
+
+#[test]
+fn pending_worktree_changes_invalidate_the_highlight_and_prevent_stale_split_actions() {
+    use caelum_core::application::Task;
+    let root = "/projects/rune";
+    let path = "/worktrees/rune/key-navigation";
+    for task in [
+        Task::RemoveWorktree {
+            project: root.into(),
+            path: path.into(),
+        },
+        Task::RenameWorktree {
+            project: root.into(),
+            path: path.into(),
+            name: "keyboard".into(),
+            directory: "/worktrees/rune/keyboard".into(),
+        },
+    ] {
+        let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
+        rt.update(|s, _| crate::palette::open(s));
+        advance(&mut rt, 0.2);
+        fill(&mut rt, "palette-search", "rune fix/ navigation");
+        assert!(element(&rt, "palette-item-0").item_selected);
+        rt.update(|s, _| crate::live::live_mut(s).app.task(task));
+        advance(&mut rt, 0.2);
+        assert!(rt.find("palette-item-0").is_none());
+        key(&mut rt, Key::Enter, Mods::default());
+        rt.update(|s, _| {
+            crate::split::open_checkout(s, path, crate::split::SplitOrientation::Horizontal)
+        });
+        let l = crate::live::live(&rt.state);
+        assert!(l.panels.palette().is_some());
+        assert!(!l.split.is_open());
+        assert_eq!(l.app.selected, Some(0));
+    }
 }
 
 #[test]

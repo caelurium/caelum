@@ -263,7 +263,7 @@ impl Overlay {
                     "New session"
                 }
             }
-            Self::Palette(_) => "Command palette",
+            Self::Palette(state) => state.title(),
         }
     }
 

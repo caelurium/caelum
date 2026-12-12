@@ -4,6 +4,9 @@ use rune_kit::{Kit, glyphs};
 
 pub(crate) fn heading(s: &Workspace, k: &Kit) -> El {
     let base = row().center_y().min_w(0.0).shrink().gap(10.0);
+    if crate::overview::is_overview(s) {
+        return base.child(text("Overview").font(k.ty.ui_medium).color(k.c.text_base));
+    }
     if let Some(l) = &s.live
         && l.panels.screen == Screen::Conversation
         && let Some(index) = l.app.selected
@@ -86,12 +89,7 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
     let project = parent_index
         .and_then(|p| l.app.sessions.get(p))
         .map(|parent| {
-            let parent_title = parent
-                .title
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-                .unwrap_or_else(|| parent.title.trim());
+            let parent_title = ui::tabs::title_line(&parent.title);
             if parent_title.is_empty() {
                 "Subagent".to_owned()
             } else {
@@ -99,12 +97,8 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
             }
         })
         .unwrap_or(project);
-    let session_title = session
-        .title
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_else(|| session.title.trim());
+    let in_split = l.split.is_visible(l.window_width.get());
+    let session_title = ui::tabs::title_line(session.display_title());
     let provider_glyph = Some(
         icon(ui::provider_glyph(session.scope.provider), 14.0)
             .color(k.c.icon_muted)
@@ -120,9 +114,10 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
         .radius(5.0)
         .children(provider_glyph)
         .child(
-            text(project)
+            text(&project)
                 .font(k.ty.ui)
                 .color(k.c.text_muted)
+                .help_when_truncated(&project)
                 .max_w(140.0)
                 .min_w(0.0)
                 .truncate()
@@ -133,11 +128,12 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
             text(session_title)
                 .font(TextStyle::new(13.5, 550.0).lh(18.0))
                 .color(k.c.text_base)
+                .help_when_truncated(session_title)
                 .min_w(0.0)
                 .shrink()
                 .truncate(),
         )
-        .children((!split).then(|| icon(&glyphs::CHEVRON_DOWN, 11.0).color(k.c.icon_muted)));
+        .children((!in_split).then(|| icon(&glyphs::CHEVRON_DOWN, 11.0).color(k.c.icon_muted)));
     let title = if let Some(editor) =
         crate::commands::rename::view(s, index, crate::commands::rename::Place::Heading, k)
     {
@@ -161,7 +157,7 @@ pub(crate) fn session_heading(s: &Workspace, k: &Kit, index: usize, split: bool)
     base.children(crate::subagents::parent_back_button(s, k, index))
         .child(el().size(6.0, 6.0).radius(3.0).fill(ink))
         .child(title)
-        .child(session_badges(s, k, index, split))
+        .child(session_badges(s, k, index, in_split))
 }
 
 /// The heading's session actions and status, without the title the tab strip already shows.
@@ -234,12 +230,7 @@ pub(crate) fn session_badges(s: &Workspace, k: &Kit, index: usize, split: bool) 
 pub(crate) fn browse_button(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
     let l = s.live.as_ref()?;
     let session = l.app.sessions.get(index)?;
-    let title = session
-        .title
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_else(|| session.title.trim());
+    let title = ui::tabs::title_line(session.display_title());
     Some(
         k.interactive(
             row()

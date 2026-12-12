@@ -172,32 +172,14 @@ pub(crate) fn provider(l: &Live, project: &str) -> Provider {
 }
 
 fn overview_list(l: &Live, project: &str) -> bool {
-    let visible = l.panels.screen == Screen::Overview
-        || (l.split.is_visible(l.window_width.get())
-            && l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Overview));
-    if !visible || l.overview.tab != crate::overview::Tab::Worktrees {
+    if !crate::overview::visible(l) || l.overview.tab != crate::overview::Tab::Worktrees {
         return false;
     }
     let query = l.overview.search.text.trim().to_lowercase();
     l.app.projects.iter().any(|p| {
         p.path == project
             && l.app.group_path(project) == project
-            && (format!("{} {}", p.name, project)
-                .to_lowercase()
-                .contains(&query)
-                || l.app.services.worktrees(project).is_some_and(|list| {
-                    list.worktrees.iter().any(|t| {
-                        !t.main
-                            && format!(
-                                "{} {} {}",
-                                crate::checkouts::name(t),
-                                t.path,
-                                t.branch.as_deref().unwrap_or_default()
-                            )
-                            .to_lowercase()
-                            .contains(&query)
-                    })
-                }))
+            && crate::overview::worktrees::matching(&l.app, p, &query).is_some()
     })
 }
 
@@ -352,16 +334,10 @@ fn task_name_empty(task: &Task) -> bool {
 pub(crate) fn rename_allowed(app: &Application, project: &str, path: &str) -> bool {
     app.managed_worktrees(project)
         .any(|tree| tree.path == path && tree.locked.is_none())
-        && !app.services.busy(&Task::RemoveWorktree {
-            project: project.into(),
-            path: path.into(),
-        })
-        && !app.services.busy(&Task::RenameWorktree {
-            project: project.into(),
-            path: path.into(),
-            name: String::new(),
-            directory: String::new(),
-        })
+        && app
+            .services
+            .pending_worktree_change(project, path)
+            .is_none()
 }
 
 fn submit_rename(s: &mut Workspace) {

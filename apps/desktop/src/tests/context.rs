@@ -529,8 +529,7 @@ fn session_actions_share_one_compact_menu_from_the_button_and_secondary_press() 
         "Pin session",
         "Rename session…",
         "Refresh session",
-        "Split vertical",
-        "Split horizontal",
+        "Open in split below",
         "Copy session title",
         "Copy session ID",
         "Export Markdown…",
@@ -540,6 +539,12 @@ fn session_actions_share_one_compact_menu_from_the_button_and_secondary_press() 
         assert!(labels.contains(&label), "missing {label}: {labels:?}");
     }
     assert!(!labels.contains(&"Delete session permanently"));
+    assert!(!labels.contains(&"Open in split right"));
+    click(&mut rt, "split-session-horizontal");
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, "live-draft-1").focused);
+    assert!(rt.find("split-bottom-pane").is_some());
+    assert!(rt.find("split-toggle-orientation").is_none());
 }
 
 #[test]

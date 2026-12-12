@@ -79,7 +79,7 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 && !l.base_obscured()
                 && !tx.focus_within("workspace-route")
             {
-                if completion::on_key(s, ev, tx) {
+                if completion::on_key(s, ev, tx) || commands::side_key(s, ev, tx) {
                     return true;
                 }
                 if s.working() {

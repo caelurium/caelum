@@ -15,8 +15,8 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
     if let Some(prompt) = crate::questions::active(live(s), index) {
         return crate::questions::view(s, k, index, prompt, padding);
     }
-    if live(s).commands.side_owner == Some(index) {
-        return crate::commands::side_view(s, k, padding);
+    if live(s).commands.side_editors.contains_key(&index) {
+        return crate::commands::side_view(s, k, index, padding);
     }
     crate::completion::overlay(s, k, layers);
     let live = live(s);

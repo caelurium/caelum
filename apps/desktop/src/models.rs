@@ -79,7 +79,9 @@ fn blur(l: &mut Live, owner: &Owner) {
     for draft in &mut l.drafts {
         draft.focused = false;
     }
-    l.commands.side_editor.focused = false;
+    for editor in l.commands.side_editors.values_mut() {
+        editor.focused = false;
+    }
     l.home.editor.focused = false;
     if let Owner::Boat { thread, .. } = owner
         && let Some(editor) = crate::remote::draft_editor_mut(l, thread)

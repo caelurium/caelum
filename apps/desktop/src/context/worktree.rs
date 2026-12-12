@@ -9,7 +9,7 @@ use crate::{
 };
 use caelum_core::application::Task;
 use rune::El;
-use rune_kit::{Kit, glyphs, shell::INSPECTOR};
+use rune_kit::{Kit, glyphs};
 
 pub(crate) fn actions(el: El, project: String, path: String, origin: String) -> El {
     el.on_secondary_press(move |s: &mut Workspace, at, _| {
@@ -47,7 +47,10 @@ fn open(s: &mut Workspace, project: &str, path: &str, origin: String, anchor: An
         return;
     };
     let directory = tree.project.path.clone();
-    let can_open = tree.available && app.projects.iter().any(|p| p.path == directory);
+    let can_open = app.checkout_available(&directory)
+        && app
+            .selected
+            .is_some_and(|i| app.sessions[i].scope.project != directory);
     let current_name = checkouts::name(tree).to_owned();
     let mut remove = Item::new("delete", "Delete worktree")
         .key(source_key(path, "remove-worktree"))
@@ -63,18 +66,11 @@ fn open(s: &mut Workspace, project: &str, path: &str, origin: String, anchor: An
             }
         })
     });
-    let menu = Menu::new()
-        .item(
-            Item::new("split-vertical", "Open in split right")
-                .icon(&INSPECTOR)
-                .enabled(can_open),
-        )
-        .item(
-            Item::new("split-horizontal", "Open in split below")
-                .icon(&INSPECTOR)
-                .enabled(can_open),
-        )
-        .separator()
+    let mut menu = Menu::new();
+    if can_open {
+        menu = menu.split_actions(live(s), false);
+    }
+    let menu = menu
         .item(Item::new("copy", "Copy worktree path").icon(&glyphs::COPY))
         .item(
             Item::new("reveal", "Reveal in Finder")

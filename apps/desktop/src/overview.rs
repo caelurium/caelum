@@ -1,5 +1,6 @@
 //! Workspace Overview dashboard: summary cards, grouped sessions, pull requests and worktrees.
 mod cards;
+mod navigation;
 mod pull_requests;
 mod sessions;
 pub(crate) mod statistics;
@@ -8,6 +9,8 @@ pub(crate) use usage::antigravity_reset;
 mod view;
 pub(crate) mod worktrees;
 
+use navigation::Target;
+pub(crate) use pull_requests::matching as matching_pull_requests;
 pub use view::view;
 
 use std::{
@@ -105,7 +108,8 @@ pub enum Tab {
 #[derive(Default)]
 pub(super) struct Frame {
     turns: HashSet<usize>,
-    ssh_rows: Vec<String>,
+    ssh_rows: Vec<(String, rune::Live<[f32; 4]>)>,
+    ssh_viewports: Vec<rune::Live<[f32; 4]>>,
     next_age: Option<u64>,
 }
 
@@ -113,7 +117,17 @@ impl Frame {
     pub(super) fn reset(&mut self) {
         self.turns.clear();
         self.ssh_rows.clear();
+        self.ssh_viewports.clear();
         self.next_age = None;
+    }
+
+    // Read the rectangles from the same drawn frame. Resizing can move the
+    // summary into a scroll view that didn't exist in the previous layout.
+    fn ssh_viewport(&mut self, el: El) -> El {
+        let rect = rune::Live::new([0.; 4]);
+        let el = el.drawn_rect_into(&rect);
+        self.ssh_viewports.push(rect);
+        el
     }
 
     pub(super) fn age(&mut self, start: u64, now: u64) -> Option<String> {
@@ -139,8 +153,8 @@ pub struct State {
     pub archived: bool,
     summary_open: bool,
     pub(super) bucket_filter: Option<SessionBucket>,
-    filtered_collapsed: bool,
-    pub cursor: Option<FeedSession>,
+    filtered_collapsed: [bool; 3],
+    cursor: Option<Target>,
     collapsed: [Option<bool>; 3],
     hold_approval_position: Rc<Cell<bool>>,
     return_to: Option<Screen>,
@@ -160,7 +174,7 @@ impl Default for State {
             archived: false,
             summary_open: false,
             bucket_filter: None,
-            filtered_collapsed: false,
+            filtered_collapsed: [false; 3],
             cursor: None,
             collapsed: [None; 3],
             hold_approval_position: Default::default(),
@@ -209,9 +223,27 @@ impl State {
         }
     }
 
+    fn filtering(&self) -> bool {
+        self.archived || self.bucket_filter.is_some() || !self.search.text.trim().is_empty()
+    }
+
+    fn reset_results(&mut self, tx: &mut Tx) {
+        self.cursor = None;
+        self.filtered_collapsed = [false; 3];
+        // In a narrow pane with metrics expanded, the search field is inside the scroll.
+        if !self.summary_open {
+            tx.scroll_to_instant("overview-scroll", 0., 0.);
+        }
+    }
+
+    pub(crate) fn highlights_worktree(&self, path: &str) -> bool {
+        self.tab == Tab::Worktrees
+            && matches!(&self.cursor, Some(Target::Worktree { project, .. }) if project == path)
+    }
+
     pub(super) fn set_collapsed(&mut self, bucket: SessionBucket, collapsed: bool) {
-        if self.bucket_filter == Some(bucket) {
-            self.filtered_collapsed = collapsed;
+        if self.filtering() {
+            self.filtered_collapsed[Self::bucket_index(bucket)] = collapsed;
         } else {
             self.collapsed[Self::bucket_index(bucket)] = Some(collapsed);
         }
@@ -222,6 +254,12 @@ pub fn is_overview(s: &Workspace) -> bool {
     s.live
         .as_ref()
         .is_some_and(|l| l.panels.screen == Screen::Overview)
+}
+
+pub(crate) fn visible(l: &Live) -> bool {
+    l.panels.screen == Screen::Overview
+        || (l.shows_split(l.window_width.get())
+            && l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Overview))
 }
 
 pub(crate) fn visible_session_indices(l: &Live) -> HashSet<usize> {
@@ -244,63 +282,92 @@ pub(crate) fn shortcut(event: &KeyEvent) -> bool {
     event.is_command('j') && !event.mods.shift && !event.mods.alt
 }
 
-pub fn open(s: &mut Workspace, _tx: &mut Tx) {
+pub fn open(s: &mut Workspace, tx: &mut Tx) {
     crate::context::close(s);
     let l = live_mut(s);
-    let in_secondary_split = l.split.is_visible(l.window_width.get())
-        && l.split.active == crate::split::ActivePane::Secondary;
-    if in_secondary_split {
-        let orientation = l.split.orientation;
-        l.split
-            .push_pane(crate::split::SecondaryPane::Overview, orientation);
-        l.overview.cursor = None;
-        l.overview.search.clear();
-        l.overview.search.focused = true;
-        l.overview.usage_requested = false;
-        l.panels.set_overlay(None);
-        l.models = Default::default();
-        l.completion = Default::default();
-        for draft in &mut l.drafts {
-            draft.focused = false;
+    let split = l.shows_split(l.window_width.get());
+    if l.panels.screen == Screen::Overview {
+        if split {
+            crate::split::focus_pane(s, crate::split::ActivePane::Primary);
+        } else {
+            l.overview.search.focused = true;
         }
         return;
     }
-    if l.panels.screen == Screen::Overview {
-        l.overview.search.focused = true;
+    if split && l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Overview) {
+        crate::split::focus_pane(s, crate::split::ActivePane::Secondary);
         return;
     }
-    l.panels.remember(&mut l.app);
-    let scrolled_up = (l.panels.screen == Screen::Conversation)
-        .then_some(l.app.selected)
-        .flatten()
-        .filter(|&owner| {
-            let pos = l.reading_position(owner);
-            pos.offset[1] < pos.max[1] - 1.0
-        });
-    l.overview.pending_bookmark.set(scrolled_up);
-    *l.overview.captured_bookmark.get_mut() = None;
-    l.overview.return_to = Some(l.panels.screen);
-    l.overview.cursor = None;
+    if split && l.split.active == crate::split::ActivePane::Secondary {
+        let orientation = l.split.orientation;
+        l.split
+            .push_pane(crate::split::SecondaryPane::Overview, orientation);
+    } else {
+        l.panels.remember(&mut l.app);
+        let scrolled_up = (l.panels.screen == Screen::Conversation)
+            .then_some(l.app.selected)
+            .flatten()
+            .filter(|&owner| {
+                let pos = l.reading_position(owner);
+                pos.offset[1] < pos.max[1] - 1.0
+            });
+        l.overview.pending_bookmark.set(scrolled_up);
+        *l.overview.captured_bookmark.get_mut() = None;
+        l.overview.return_to = Some(l.panels.screen);
+        l.panels.screen = Screen::Overview;
+    }
+    prepare(l, tx);
+    if split {
+        let active = l.split.active;
+        crate::split::focus_pane(s, active);
+    }
+}
+
+pub(crate) fn open_split(
+    s: &mut Workspace,
+    orientation: crate::split::SplitOrientation,
+    tx: &mut Tx,
+) {
+    let l = live_mut(s);
+    let pane = crate::split::SecondaryPane::Overview;
+    if !l.split.deck.contains(&pane) {
+        prepare(l, tx);
+    }
+    crate::split::open_companion(l, pane, orientation);
+    tx.focus_when_shown("overview-search", false);
+}
+
+fn prepare(l: &mut Live, tx: &mut Tx) {
+    l.overview.reset_results(tx);
     l.overview.search.clear();
     l.overview.search.focused = true;
     l.overview.usage_requested = false;
-    l.panels.screen = Screen::Overview;
     l.panels.set_overlay(None);
     l.models = Default::default();
     l.completion = Default::default();
-    for draft in &mut l.drafts {
+    for draft in l
+        .drafts
+        .iter_mut()
+        .chain(l.commands.side_editors.values_mut())
+    {
         draft.focused = false;
     }
     l.home.editor.focused = false;
 }
 
-pub fn open_from_nav(s: &mut Workspace) {
-    open(s, &mut Tx::default());
+pub fn open_from_nav(s: &mut Workspace, tab: Tab, tx: &mut Tx) {
+    open(s, tx);
+    if live(s).overview.tab != tab {
+        live_mut(s).overview.tab = tab;
+        navigation::search_changed(s, tx);
+    }
+    tx.focus_when_shown("overview-search", false);
 }
 
 pub(crate) fn close(s: &mut Workspace, tx: &mut Tx) {
     let l = live_mut(s);
-    if l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Overview)
+    if l.shows_split(l.window_width.get())
+        && l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Overview)
         && l.split.active == crate::split::ActivePane::Secondary
     {
         l.overview.search.focused = false;
@@ -340,11 +407,24 @@ pub(crate) fn close(s: &mut Workspace, tx: &mut Tx) {
 }
 
 pub(crate) fn visible_ssh(l: &Live) -> Vec<String> {
-    if l.overview.summary_open && !l.base_obscured() {
-        l.overview.frame.borrow().ssh_rows.clone()
-    } else {
-        Vec::new()
+    if !l.overview.summary_open || !visible(l) || l.base_obscured() {
+        return Vec::new();
     }
+    let frame = l.overview.frame.borrow();
+    let mut clip = f32::NEG_INFINITY..f32::INFINITY;
+    for viewport in &frame.ssh_viewports {
+        let [_, top, _, height] = viewport.get();
+        clip.start = clip.start.max(top);
+        clip.end = clip.end.min(top + height);
+    }
+    frame
+        .ssh_rows
+        .iter()
+        .filter_map(|(id, rect)| {
+            let [_, y, _, h] = rect.get();
+            (h > 0. && clip.contains(&(y + h / 2.))).then(|| id.clone())
+        })
+        .collect()
 }
 
 pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
@@ -352,11 +432,7 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
         l.park_reading(mark);
         l.clear_visible_entries();
     }
-    let shown = (l.panels.screen == Screen::Overview
-        || (l.split.is_visible(l.window_width.get())
-            && l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Overview)))
-        && !l.base_obscured();
-    if !shown {
+    if !visible(l) || l.base_obscured() {
         l.overview.hold_approval_position.set(false);
         l.overview.host_poll_at = None;
         l.overview.frame.get_mut().reset();
@@ -455,6 +531,9 @@ pub(super) fn row_key(id: &FeedSession) -> String {
 }
 
 pub(super) fn choose(s: &mut Workspace, id: &FeedSession, tx: &mut Tx) {
+    if !id.can_open(&live(s).app) {
+        return;
+    }
     if let Some(mark) = live_mut(s).overview.captured_bookmark.get_mut().take() {
         live_mut(s).park_reading(mark);
     }
@@ -462,25 +541,20 @@ pub(super) fn choose(s: &mut Workspace, id: &FeedSession, tx: &mut Tx) {
     let l = live(s);
     let current = l.app.selected_feed_session().as_ref() == Some(id);
     match id {
-        FeedSession::Local(i)
-            if l.app
-                .sessions
-                .get(*i)
-                .is_some_and(|sess| !sess.archiving() && !sess.deleting()) =>
-        {
-            live_mut(s).overview.search.focused = false;
-            live_mut(s).overview.return_to = None;
+        FeedSession::Local(i) => {
+            let l = live_mut(s);
+            l.overview.search.focused = false;
+            l.overview.return_to = None;
             crate::live::select_session(s, *i);
             if !current {
                 live(s).restore_reading(*i, tx);
             }
         }
-        FeedSession::Vm(link) if l.app.can_open_vm_thread(link) => {
+        FeedSession::Vm(link) => {
             live_mut(s).overview.search.focused = false;
             live_mut(s).overview.return_to = None;
             crate::remote::open_session_row(s, link);
         }
-        _ => return,
     }
     live_mut(s).focus();
 }
@@ -488,37 +562,40 @@ pub(super) fn choose(s: &mut Workspace, id: &FeedSession, tx: &mut Tx) {
 pub(super) fn next_waiting(s: &mut Workspace, tx: &mut Tx) {
     let l = live_mut(s);
     l.overview.tab = Tab::Sessions;
+    l.overview.archived = false;
     l.overview.bucket_filter = None;
     l.overview.set_collapsed(SessionBucket::Waiting, false);
-    let rows = sessions::ordered_sessions(l);
+    let mut rows = sessions::ordered_sessions(l);
+    if !l.overview.search.text.trim().is_empty()
+        && !rows
+            .iter()
+            .any(|id| l.app.session_bucket(id) == SessionBucket::Waiting)
+        && l.app.waiting_session_count() > 0
+    {
+        // The header reports all pending requests, including ones outside this filter.
+        l.overview.search.clear();
+        l.overview.reset_results(tx);
+        l.overview.set_collapsed(SessionBucket::Waiting, false);
+        rows = sessions::ordered_sessions(l);
+    }
     let start = l
         .overview
-        .cursor
-        .as_ref()
+        .session_cursor()
         .and_then(|id| rows.iter().position(|r| r == id))
         .map_or(0, |i| i + 1);
     if let Some(next) = (start..rows.len())
         .chain(0..start)
         .find(|&i| l.app.session_bucket(&rows[i]) == SessionBucket::Waiting)
     {
-        let id = rows[next].clone();
-        l.overview.cursor = Some(id.clone());
-        l.overview.search.focused = true;
-        tx.scroll_center_in_instant("overview-scroll", row_key(&id));
+        l.overview
+            .highlight(Target::Session(rows[next].clone()), tx);
     }
 }
 
-fn overview_active_pane(s: &Workspace) -> bool {
-    let Some(l) = s.live.as_ref() else {
-        return false;
-    };
-    if l.split.is_visible(l.window_width.get()) {
-        match l.split.active {
-            crate::split::ActivePane::Primary => l.panels.screen == Screen::Overview,
-            crate::split::ActivePane::Secondary => {
-                l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Overview)
-            }
-        }
+pub(crate) fn active(l: &Live) -> bool {
+    if l.shows_split(l.window_width.get()) && l.split.active == crate::split::ActivePane::Secondary
+    {
+        l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Overview)
     } else {
         l.panels.screen == Screen::Overview
     }
@@ -527,7 +604,7 @@ fn overview_active_pane(s: &Workspace) -> bool {
 pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if shortcut(ev) {
         if !tx.key_repeat() {
-            if overview_active_pane(s) {
+            if active(live(s)) {
                 close(s, tx);
             } else {
                 open(s, tx);
@@ -535,7 +612,7 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if !overview_active_pane(s) {
+    if !active(live(s)) {
         return false;
     }
     if ev.key == Key::Escape {
@@ -543,9 +620,6 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
             close(s, tx);
         }
         return true;
-    }
-    if live(s).overview.tab != Tab::Sessions {
-        return false;
     }
     if !matches!(ev.key, Key::Up | Key::Down | Key::Enter)
         || ev.mods.shift
@@ -559,49 +633,8 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         next_waiting(s, tx);
         return true;
     }
-    let l = live(s);
-    let rows = sessions::ordered_sessions(l);
-    if rows.is_empty() {
-        return ev.key == Key::Enter;
+    if ev.key == Key::Enter && tx.focused().is_some_and(|key| key != "overview-search") {
+        return false;
     }
-    let current = tx
-        .focused()
-        .filter(|k| *k != "overview-search")
-        .and_then(|key| rows.iter().position(|row| row_key(row) == key))
-        .or_else(|| {
-            l.overview
-                .cursor
-                .as_ref()
-                .and_then(|id| rows.iter().position(|r| r == id))
-        })
-        .unwrap_or(0);
-    match ev.key {
-        Key::Enter => {
-            if !tx.key_repeat()
-                && let Some(id) = rows.get(current)
-            {
-                choose(s, id, tx);
-            }
-            true
-        }
-        Key::Up => {
-            let next = current.saturating_sub(1);
-            let id = rows[next].clone();
-            let l = live_mut(s);
-            l.overview.cursor = Some(id.clone());
-            l.overview.search.focused = true;
-            tx.scroll_center_in_instant("overview-scroll", row_key(&id));
-            true
-        }
-        Key::Down => {
-            let next = (current + 1).min(rows.len().saturating_sub(1));
-            let id = rows[next].clone();
-            let l = live_mut(s);
-            l.overview.cursor = Some(id.clone());
-            l.overview.search.focused = true;
-            tx.scroll_center_in_instant("overview-scroll", row_key(&id));
-            true
-        }
-        _ => false,
-    }
+    navigation::navigate(s, ev, tx)
 }

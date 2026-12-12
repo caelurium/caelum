@@ -266,8 +266,7 @@ pub(super) fn on_key(
         (Key::Up | Key::Down, _) => {
             let available = |item: &&Item| match item {
                 Item::Header { resume, .. } => resume.is_some(),
-                Item::Thread(FeedSession::Vm(link)) => l.app.can_open_vm_thread(link),
-                Item::Thread(_) => true,
+                Item::Thread(id) => id.can_open(&l.app),
             };
             let next = if ev.key == Key::Down {
                 rows[i + 1..].iter().find(available)

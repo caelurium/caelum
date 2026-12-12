@@ -133,22 +133,6 @@ fn activity_card(s: &Workspace, compact: bool, k: &Kit) -> El {
         .child(bars)
 }
 
-// A row may be clipped by the two-row machine list or by the outer scroll
-// area when Overview is stacked in a narrow split.
-fn machine_viewport(width: f32, scrolling: bool) -> Option<std::ops::Range<f32>> {
-    let viewport = if width < SINGLE_ROW_WIDTH {
-        "overview-scroll"
-    } else {
-        "conversation-overview"
-    };
-    let [_, y, _, h] = rune::memo::window_layout(viewport)?;
-    if !scrolling {
-        return Some(y..y + h);
-    }
-    let [_, top, _, height] = rune::memo::window_layout("overview-machines-remotes")?;
-    Some(y.max(top)..(y + h).min(top + height))
-}
-
 fn machines_card(s: &Workspace, width: f32, k: &Kit) -> El {
     let l = live(s);
     let compact = width < 900.;
@@ -196,21 +180,19 @@ fn machines_card(s: &Workspace, width: f32, k: &Kit) -> El {
         )
         .collect();
     remotes.sort_by(|a, b| a.label().cmp(b.label()));
-    let clip = machine_viewport(width, remotes.len() > 2);
     let remote_rows: Vec<El> = remotes
         .into_iter()
         .map(|remote| match remote {
             RemoteMachine::Boat(id, checkout) => boat_row(l, id, checkout, compact, k),
             RemoteMachine::Ssh(id, machine) => {
-                let key = format!("overview-ssh-{id}");
-                if let Some(bounds) = clip.clone()
-                    && rune::memo::window_layout_with(&key, move |[_, y, _, h]| {
-                        h > 0. && bounds.contains(&(y + h / 2.))
-                    }) == Some(true)
-                {
-                    l.overview.frame.borrow_mut().ssh_rows.push(id.to_owned());
-                }
-                ssh_row(l, id, machine, key, width, k)
+                let rect = rune::Live::new([0.; 4]);
+                let row = ssh_row(l, id, machine, width, k).drawn_rect_into(&rect);
+                l.overview
+                    .frame
+                    .borrow_mut()
+                    .ssh_rows
+                    .push((id.to_owned(), rect));
+                row
             }
         })
         .collect();
@@ -240,19 +222,18 @@ fn machines_card(s: &Workspace, width: f32, k: &Kit) -> El {
     } else if remote_rows.len() <= 2 {
         rows = rows.children(remote_rows);
     } else {
-        rows = rows.child(
-            col()
-                .key("overview-machines-remotes")
-                .w_full()
-                .min_h(0.0)
-                .gap(if compact { 6.0 } else { 10.0 })
-                .max_h(if compact { 56.0 } else { 60.0 })
-                .children(remote_rows)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .scroll_bar(k),
-        );
+        let list = col()
+            .key("overview-machines-remotes")
+            .w_full()
+            .min_h(0.0)
+            .gap(if compact { 6.0 } else { 10.0 })
+            .max_h(if compact { 56.0 } else { 60.0 })
+            .children(remote_rows)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .scroll_bar(k);
+        rows = rows.child(l.overview.frame.borrow_mut().ssh_viewport(list));
     }
     rows
 }
@@ -331,7 +312,7 @@ fn host_row(glyph: &'static rune::Icon, host: &HostHistory, width: f32, k: &Kit)
     (row, format!("{mem} RAM · {cpu} CPU"))
 }
 
-fn ssh_row(l: &Live, id: &str, machine: &SshMachine, key: String, width: f32, k: &Kit) -> El {
+fn ssh_row(l: &Live, id: &str, machine: &SshMachine, width: f32, k: &Kit) -> El {
     let address = machine.display_address();
     let identity = format!("{} · SSH · {address}", machine.name);
     let (row, help) = match ssh_stats::reading(l, id) {
@@ -361,7 +342,7 @@ fn ssh_row(l: &Live, id: &str, machine: &SshMachine, key: String, width: f32, k:
     let owner = id.to_owned();
     remote_button(
         row,
-        key,
+        format!("overview-ssh-{id}"),
         format!("Open SSH machine {}", machine.name),
         help,
         k,

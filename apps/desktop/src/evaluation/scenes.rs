@@ -352,10 +352,8 @@ pub(crate) const SCENES: &[Scene] = &[
         l.drafts[0].set_caret(draft.len());
         l.drafts[0].focused = true;
     }),
-    ("composer-split", |s| {
-        scene(s, "composer-multiline");
-        crate::split::open_session(s, 1, crate::split::SplitOrientation::Horizontal);
-    }),
+    ("composer-split", turns::composer_split),
+    ("composer-split-many", turns::split_many),
     ("models-settings", |s| {
         super::models::scene(s, "models-settings")
     }),

@@ -268,11 +268,8 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, prompt: &QuestionPrompt, paddi
             .tab_index(-1)
             .role("form")
             .label("Answer agent question")
-            .focus_return(if l.commands.side_owner == Some(index) {
-                "side-question-input".into()
-            } else {
-                format!("live-draft-{index}")
-            })
+            .focus_return(l.composer_key(index))
+            .children(crate::split::composer_target_bar(s, k))
             .children((count > 1).then(|| {
                 col()
                     .w_full()

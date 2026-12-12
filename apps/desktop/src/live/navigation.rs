@@ -92,4 +92,14 @@ impl Live {
         }
         self.focus();
     }
+
+    pub(crate) fn composer_key(&self, index: usize) -> String {
+        if !self.commands.side_editors.contains_key(&index) {
+            format!("live-draft-{index}")
+        } else if self.app.sessions[index].side_exchange().is_some() {
+            "side-question".into()
+        } else {
+            "side-question-input".into()
+        }
+    }
 }

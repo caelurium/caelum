@@ -1,5 +1,5 @@
-use caelum_core::application::HistoryAction;
-use rune::{TextEdit, Tx};
+use caelum_core::application::{FeedSession, HistoryAction};
+use rune::Tx;
 
 use crate::{
     Workspace,
@@ -7,18 +7,18 @@ use crate::{
     panels::{self, Screen},
 };
 
-use super::Action;
+use super::{Action, Mode, splits};
 
 pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
+    if let Some(Mode::Split(orientation)) = live(s).panels.palette().map(|p| &p.mode) {
+        splits::open(s, action, *orientation, tx);
+        return;
+    }
     live_mut(s).panels.set_overlay(None);
     match action {
         Action::NewSession => s.new_session(),
         Action::NewGeneralSession => crate::live::new_general_session(s),
-        Action::AttachToProject => {
-            if let Some(i) = live(s).app.selected {
-                live_mut(s).attach_menu = Some(i);
-            }
-        }
+        Action::AttachToProject(i) => live_mut(s).attach_menu = Some(i),
         Action::Launcher => panels::open_launcher(s),
         Action::Home => crate::home::open(s),
         Action::Overview => crate::overview::open(s, tx),
@@ -48,22 +48,7 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
         Action::Changes => panels::show(s, Screen::Changes),
         Action::Terminal => panels::open_terminal(s, tx),
         Action::Runner => crate::runner::open(s),
-        Action::SplitVertical => {
-            if let Some(i) = live(s).app.selected {
-                let target = (0..live(s).app.sessions.len())
-                    .find(|&idx| idx != i)
-                    .unwrap_or(i);
-                crate::split::open_session(s, target, crate::split::SplitOrientation::Vertical);
-            }
-        }
-        Action::SplitHorizontal => {
-            if let Some(i) = live(s).app.selected {
-                let target = (0..live(s).app.sessions.len())
-                    .find(|&idx| idx != i)
-                    .unwrap_or(i);
-                crate::split::open_session(s, target, crate::split::SplitOrientation::Horizontal);
-            }
-        }
+        Action::ChooseSplit(orientation) => splits::choose_split(s, orientation, tx),
         Action::RotateSplit => crate::split::rotate_forward(s),
         Action::ToggleSplitOrientation => crate::split::toggle_orientation(s),
         Action::CloseSplit => crate::split::close(s),
@@ -92,29 +77,16 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
                 crate::commands::rename::heading(s, index, tx);
             }
         }
-        Action::SideQuestion => {
-            if let Some(index) = live(s).app.selected
-                && live(s).app.sessions[index].remote_id.is_some()
-            {
-                let l = live_mut(s);
-                l.app.dismiss_side_question(index);
-                l.commands.side_owner = Some(index);
-                l.commands.side_editor = TextEdit::new("");
-                l.commands.side_editor.focused = true;
-                l.drafts[index].focused = false;
-            }
-        }
-        Action::SelectSession(index) => {
+        Action::SideQuestion(index) => crate::commands::open_side(s, index, "", tx),
+        Action::SelectSession(FeedSession::Local(index)) => {
             crate::live::select_session(s, index);
             live_mut(s).focus();
         }
-        Action::SelectProject(path) => crate::checkouts::select_project(s, &path),
-        Action::SelectWorktree(path) => crate::checkouts::select(s, &path),
-        Action::SplitProject(path) => {
-            crate::split::open_project(s, &path, crate::split::SplitOrientation::Vertical);
+        Action::SelectSession(FeedSession::Vm(link)) => {
+            crate::remote::open_session_row(s, &link);
+            live_mut(s).focus();
         }
-        Action::SplitWorktree(path) => {
-            crate::split::open_checkout(s, &path, crate::split::SplitOrientation::Vertical);
-        }
+        Action::SelectCheckout(path) => super::destinations::select_checkout(s, &path),
+        Action::Review { project, url } => crate::panels::open_review(s, project, url),
     }
 }
