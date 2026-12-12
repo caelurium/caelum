@@ -1,5 +1,29 @@
 //! Worktree and cleanup fixtures shared by sidebar and manager scenes.
-use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
+use caelum_core::application::{Command, Event, Provider, Reply, Task, TaskReply};
+
+pub(super) fn destinations(l: &mut crate::live::Live) {
+    for name in ["singularity", "developer-tools", "website"] {
+        l.app.projects.push(caelum_protocol::ProjectInfo {
+            path: format!("/projects/{name}"),
+            name: name.into(),
+        });
+    }
+    let host = l
+        .app
+        .save_ssh_machine(None, "build-box", "dev@build-box.local", None)
+        .unwrap();
+    let checkout = l
+        .app
+        .register_ssh_checkout(&host, "/srv/caelum", Provider::Codex)
+        .unwrap();
+    l.app
+        .services
+        .checkouts
+        .entry(caelum_core::remote::native::project_key(&checkout))
+        .or_default()
+        .ssh_worktrees
+        .insert("feat/desktop".into(), "/srv/caelum".into());
+}
 
 pub(super) fn seed(live: &mut crate::live::Live, listing: caelum_protocol::GitWorktrees) {
     live.app.task(Task::Worktrees {
@@ -52,4 +76,43 @@ pub(super) fn seed_lifecycle(
             Ok(Reply::Task(TaskReply::WorktreeLifecycle(snapshot.clone()))),
         ));
     }
+}
+
+pub(super) fn discard(l: &mut crate::live::Live, project: &str) {
+    let path = "/Users/oscar/.caelum/worktrees/caelum-7d0420ab/feat-native";
+    seed_lifecycle(
+        l,
+        project,
+        &[(
+            path,
+            "feat/native",
+            42,
+            &[
+                caelum_protocol::WorktreeLifecycleFlag::Dirty,
+                caelum_protocol::WorktreeLifecycleFlag::Unpushed,
+            ],
+        )],
+    );
+    l.app.task(Task::RemoveWorktree {
+        project: project.into(),
+        path: path.into(),
+        discard: None,
+    });
+    let changes = caelum_core::worktrees::WorktreeChanges {
+        path: path.into(),
+        branch: Some("feat/native".into()),
+        head_oid: "0123456789abcdef".into(),
+        ignored_only: false,
+        fingerprint: 1,
+    };
+    let (id, _) = l
+        .app
+        .commands()
+        .into_iter()
+        .find(|(_, c)| matches!(c, Command::Task(Task::RemoveWorktree { .. })))
+        .unwrap();
+    l.apply(Event::Completed(
+        id,
+        Ok(Reply::Task(TaskReply::WorktreeChanges(changes))),
+    ));
 }

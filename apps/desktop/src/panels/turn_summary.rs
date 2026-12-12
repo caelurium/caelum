@@ -4,14 +4,12 @@ use caelum_core::application::Entry;
 use caelum_core::application::presentation::{self, TurnFile, TurnSummary};
 use caelum_core::checkpoints::check_turn_patch_format;
 use rune::{El, col, icon, row, text};
-use rune_kit::{Kit, diff::DiffView};
+use rune_kit::Kit;
 
 use crate::live::{live, live_mut};
 use crate::{Workspace, quiet_button, theme, ui};
 
-const MAX_RECORDED_DIFFS: usize = 48;
 const MAX_CACHED_SUMMARIES: usize = 64;
-const RECORDED_DIFF_HEIGHT: f32 = 240.0;
 
 #[derive(Default)]
 pub(crate) struct SummaryCache {
@@ -68,7 +66,7 @@ impl SummaryCache {
     }
 }
 
-/// Assistant-turn footer: timing, recorded edits and the quiet message actions.
+/// Recorded edits belong to the answer; keep its actions and timing on one line.
 pub fn footer(
     s: &Workspace,
     k: &Kit,
@@ -77,17 +75,23 @@ pub fn footer(
     row_id: &str,
     entry: &Entry,
 ) -> Option<El> {
-    let mut parts = Vec::new();
-    if let Some(actions) = actions(s, k, index, position, row_id, entry) {
-        parts.push(actions);
+    let summary = summary(s, k, index, position, row_id);
+    let mut actions = actions(s, k, index, position, row_id, entry)?;
+    let footer = col().w_full().gap(4.0).children(summary);
+    if let Some((trigger, detail)) = latency(s, k, index, position, row_id, entry) {
+        if presentation::completed_at(entry).is_some() {
+            actions = actions.child(
+                text("·")
+                    .font(k.ty.small)
+                    .color(k.c.text_faint)
+                    .a11y_hidden(),
+            );
+        }
+        actions = actions.child(trigger);
+        Some(footer.child(actions).children(detail))
+    } else {
+        Some(footer.child(actions))
     }
-    if let Some(latency) = latency(s, k, index, position, row_id, entry) {
-        parts.push(latency);
-    }
-    if let Some(summary) = summary(s, k, index, position, row_id) {
-        parts.push(summary);
-    }
-    (!parts.is_empty()).then(|| col().w_full().gap(6.0).children(parts))
 }
 
 fn actions(
@@ -101,11 +105,30 @@ fn actions(
     let session = live(s).app.sessions.get(index)?;
     let copy_key = format!("copy-response-{index}-{row_id}");
     let feedback_key = copy_key.clone();
+    let reveal = s.copy_feedback.is_active(&copy_key, s.clock)
+        || live(s).focus_key.as_ref().is_some_and(|key| {
+            [
+                "copy-response",
+                "fork-response",
+                "bookmark-response",
+                "output-details",
+            ]
+            .iter()
+            .any(|action| key.ends_with(&format!("{action}-{index}-{row_id}")))
+        })
+        || live(s)
+            .panels
+            .expanded_timings
+            .contains(&(index, row_id.to_owned()))
+        || session.is_bookmarked(&entry.id);
     let body = presentation::entry_text(entry);
     let mut bar = row()
         .w_full()
+        .flex_wrap()
         .center_y()
         .gap(2.0)
+        .group_opacity(if reveal { 1.0 } else { 0.0 }, 1.0)
+        .group_motion(k.motion.control, k.motion.control)
         .key(format!("response-actions-{index}-{row_id}"))
         .child(
             crate::copy_feedback::button(s, &copy_key, "Copy response")
@@ -158,8 +181,7 @@ fn actions(
     );
     if let Some(at) = presentation::completed_at(entry) {
         bar = bar.child(
-            text(presentation::relative(at, live(s).feed.displayed_at()))
-                .font(k.ty.small)
+            ui::metadata(presentation::relative(at, live(s).feed.displayed_at()), k)
                 .color(k.c.text_faint)
                 .pl(6.0)
                 .key(format!("response-time-{index}-{row_id}")),
@@ -192,19 +214,20 @@ fn latency(
     position: usize,
     row_id: &str,
     entry: &Entry,
-) -> Option<El> {
+) -> Option<(El, Option<El>)> {
     if !entry.complete() {
         return None;
     }
     let session = &live(s).app.sessions[index];
     let source = session.previous_scope(entry).unwrap_or(&session.scope);
     let agent = entry.metadata["agent"].as_str().map(|id| {
-        live(s)
+        let name = live(s)
             .app
             .choices
             .get(source)
             .and_then(|choices| choices.agents.iter().find(|agent| agent.id == id))
-            .map_or(id, |agent| agent.name.as_str())
+            .map_or(id, |agent| agent.name.as_str());
+        crate::select::agent_label(name)
     });
     let duration = entry.metadata["outputDurationMs"]
         .as_u64()
@@ -238,20 +261,24 @@ fn summary(s: &Workspace, k: &Kit, index: usize, position: usize, row_id: &str) 
     let checks = check_row(&summary, k);
     let recorded = recorded_actions(s, k, index, position, row_id, &summary);
     let mut strip = col().w_full().gap(2.0).key(root);
+    if !summary.files.is_empty() {
+        strip = strip.mt(6.0).child(ui::divider(k).mb(4.0));
+    }
 
     if summary.files.len() >= 3 {
         let toggle = format!("turn-summary-toggle-{index}-{row_id}");
         let open = live.expanded.contains(&(index, toggle.clone()));
         let mut toggle_row = row()
             .center_y()
+            .min_h(28.0)
+            .flex_wrap()
             .gap(7.0)
             .grow(1.0)
             .min_w(0.0)
             .child(ui::disclosure(open, k))
-            .child(icon(&ui::EDIT, 14.0).color(k.c.icon_muted).a11y_hidden())
             .child(
                 text(format!("Edited {} files", summary.files.len()))
-                    .font(k.ty.small_medium)
+                    .font(theme::row_title(k))
                     .color(k.c.text_base)
                     .truncate(),
             )
@@ -276,21 +303,43 @@ fn summary(s: &Workspace, k: &Kit, index: usize, position: usize, row_id: &str) 
                     expanded.insert((index, toggle.clone()));
                 }
             });
-        let mut header = row().w_full().center_y().gap(6.0).child(toggle_row);
-        header = header.children(recorded);
-        strip = strip.child(header);
+        strip = strip.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(6.0)
+                .child(toggle_row)
+                .children(recorded),
+        );
         if open {
             strip = strip.child(file_list(s, k, index, row_id, &summary));
         }
+    } else if let [file] = summary.files.as_slice() {
+        strip = strip
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(6.0)
+                    .child(file_row(s, k, index, row_id, 0, &summary, file).grow(1.))
+                    .children(recorded),
+            )
+            .children(checks);
     } else {
-        if let Some(checks) = checks {
-            strip = strip.child(checks);
-        }
         if !summary.files.is_empty() {
             strip = strip.child(file_list(s, k, index, row_id, &summary));
         }
-        if !recorded.is_empty() {
-            strip = strip.child(row().w_full().justify_end().gap(2.0).children(recorded));
+        if checks.is_some() || !recorded.is_empty() {
+            strip = strip.child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .center_y()
+                    .gap(4.0)
+                    .children(checks)
+                    .child(rune::el().grow(1.0))
+                    .children(recorded),
+            );
         }
     }
     Some(strip)
@@ -337,13 +386,14 @@ fn recorded_actions(
         .any(|file| !file.patch.trim().is_empty())
     {
         let summary = Rc::clone(summary);
-        let owner = row_id.to_owned();
+        let trigger = format!("turn-summary-review-{index}-{row_id}");
+        let key = trigger.clone();
         actions.push(inline_action(
             k,
             "Review",
-            &format!("turn-summary-review-{index}-{row_id}"),
+            &key,
             "Open every recorded diff from this turn",
-            move |s: &mut Workspace| review_turn(s, index, &owner, &summary),
+            move |s| super::recorded::open(s, index, &summary, None, &trigger),
         ));
     }
     actions
@@ -392,10 +442,10 @@ fn inline_action(
 ) -> El {
     k.interactive(
         text(label)
-            .font(k.ty.small_medium)
+            .font(k.ty.ui_medium)
             .color(k.c.text_muted)
             .px(5.0)
-            .py(2.0)
+            .py(4.0)
             .radius(4.0),
     )
     .key(key.to_owned())
@@ -407,26 +457,10 @@ fn inline_action(
     .on_press(on_press)
 }
 
-fn review_turn(s: &mut Workspace, index: usize, row_id: &str, summary: &Rc<TurnSummary>) {
-    live_mut(s)
-        .expanded
-        .insert((index, format!("turn-summary-toggle-{index}-{row_id}")));
-    for (ordinal, file) in summary.files.iter().enumerate() {
-        if file.patch.trim().is_empty() {
-            continue;
-        }
-        let key = format!("turn-summary-file-{index}-{row_id}-{ordinal}");
-        open_file(s, index, row_id, &key, file);
-    }
-}
-
 fn file_list(s: &Workspace, k: &Kit, index: usize, row_id: &str, summary: &Rc<TurnSummary>) -> El {
     let mut list = col().w_full().gap(1.0);
     for (ordinal, file) in summary.files.iter().enumerate() {
         list = list.child(file_row(s, k, index, row_id, ordinal, summary, file));
-        if let Some(diff) = recorded_diff(s, k, index, row_id, ordinal, file) {
-            list = list.child(diff);
-        }
     }
     list
 }
@@ -441,131 +475,46 @@ fn file_row(
     file: &TurnFile,
 ) -> El {
     let key = format!("turn-summary-file-{index}-{row_id}-{ordinal}");
-    let open = live(s).expanded.contains(&(index, key.clone()));
+    let active = super::recorded::inspecting(s, &key);
     let patch = !file.patch.trim().is_empty();
     let mut line = row()
         .w_full()
         .min_w(0.0)
         .center_y()
         .gap(7.0)
-        .py(2.0)
+        .min_h(28.0)
         .child(icon(&ui::FILE, 13.0).color(k.c.icon_muted).a11y_hidden())
-        .child(
-            text(&file.path)
-                .font(k.ty.small)
-                .color(k.c.text_muted)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
+        .child(crate::code_view::file_label(&file.path, k).grow(1.0))
         .children(file.counts().map(|(a, d)| diff_counts(a, d, k)))
-        .children(patch.then(|| ui::disclosure(open, k)));
-    line = line.pl(20.0).key(key.clone()).role("group");
+        .children(patch.then(|| {
+            icon(&rune_kit::glyphs::CARET_RIGHT, 12.)
+                .color(k.c.icon_muted)
+                .a11y_hidden()
+        }));
+    if summary.files.len() >= 3 {
+        line = line.pl(20.0);
+    }
+    line = line.key(key.clone()).role("group");
     if !patch {
         return line;
     }
     let summary = Rc::clone(summary);
-    let owner_id = row_id.to_owned();
-    k.interactive(line)
+    k.interactive(ui::selected_row(line, active, k))
         .key(key.clone())
         .role("button")
         .label(format!("Open recorded diff for {}", file.path))
-        .help("Open the recorded patch from this turn")
-        .expanded(open)
+        .help(&file.path)
+        .focus_selected(active)
         .focusable(true)
         .focus_ring(1.5, 0.0, k.c.border_focus)
-        .on_press(move |s: &mut Workspace| {
-            if let Some(file) = summary.files.get(ordinal) {
-                toggle_file(s, index, &owner_id, &key, file);
+        .on_press_tx(move |s: &mut Workspace, tx| {
+            if super::recorded::inspecting(s, &key) {
+                super::back(s, tx);
+            } else {
+                super::recorded::open(s, index, &summary, Some(ordinal), &key);
+                tx.scroll_to_instant("recorded-diff/scroll", 0., 0.);
             }
         })
-}
-
-fn open_file(s: &mut Workspace, index: usize, row_id: &str, key: &str, file: &TurnFile) {
-    if file.patch.trim().is_empty() {
-        return;
-    }
-    let owner = (index, row_id.to_owned(), file.path.clone());
-    let live = live_mut(s);
-    if !live.panels.turn_summary_diffs.contains_key(&owner) {
-        if live.panels.turn_summary_diffs.len() >= MAX_RECORDED_DIFFS {
-            live.panels.turn_summary_diffs.clear();
-        }
-        let mut document = crate::code_view::Document::default();
-        document.patch(&file.path, &file.patch);
-        live.panels.turn_summary_diffs.insert(owner, document);
-    }
-    live.expanded.insert((index, key.to_owned()));
-}
-
-fn toggle_file(s: &mut Workspace, index: usize, row_id: &str, key: &str, file: &TurnFile) {
-    if live_mut(s).expanded.remove(&(index, key.to_owned())) {
-        return;
-    }
-    open_file(s, index, row_id, key, file);
-}
-
-fn recorded_diff(
-    s: &Workspace,
-    k: &Kit,
-    index: usize,
-    row_id: &str,
-    ordinal: usize,
-    file: &TurnFile,
-) -> Option<El> {
-    let key = format!("turn-summary-file-{index}-{row_id}-{ordinal}");
-    if !live(s).expanded.contains(&(index, key)) {
-        return None;
-    }
-    let owner = (index, row_id.to_owned(), file.path.clone());
-    let document = live(s).panels.turn_summary_diffs.get(&owner)?;
-    let height = crate::code_view::inline_height(&document.diff).clamp(64.0, RECORDED_DIFF_HEIGHT);
-    let palette = theme::inline_diff(k);
-    let get = owner.clone();
-    let edit = owner.clone();
-    let keyboard = owner.clone();
-    let diff_key = format!("turn-summary-diff-{index}-{row_id}-{ordinal}");
-    let view = DiffView::new(
-        move |s: &Workspace| &live(s).panels.turn_summary_diffs[&get].diff,
-        move |s: &mut Workspace| {
-            &mut live_mut(s)
-                .panels
-                .turn_summary_diffs
-                .get_mut(&edit)
-                .expect("recorded turn diff")
-                .diff
-        },
-    )
-    .key(format!("{diff_key}/view"))
-    .scroll_bar(true)
-    .build(s, &palette)
-    .focusable(true)
-    .on_key(move |s: &mut Workspace, ev, tx| {
-        crate::code_view::key(
-            &mut live_mut(s)
-                .panels
-                .turn_summary_diffs
-                .get_mut(&keyboard)
-                .expect("recorded turn diff")
-                .diff,
-            ev,
-            tx,
-        )
-    });
-    Some(
-        col().key(diff_key).w_full().pl(20.0).pr(4.0).pb(2.0).child(
-            col()
-                .w_full()
-                .h(height)
-                .min_h(0.0)
-                .padding(1.0)
-                .radius(6.0)
-                .clip_rounded(6.0)
-                .fill(k.c.bg_base)
-                .border(1.0, k.c.border_muted)
-                .child(view),
-        ),
-    )
 }
 
 fn check_row(summary: &TurnSummary, k: &Kit) -> Option<El> {
@@ -620,16 +569,8 @@ fn diff_counts(additions: u64, deletions: u64, k: &Kit) -> El {
     row()
         .center_y()
         .gap(5.0)
-        .child(
-            text(format!("+{additions}"))
-                .font(k.ty.small_medium)
-                .color(k.c.success.fg),
-        )
-        .child(
-            text(format!("-{deletions}"))
-                .font(k.ty.small_medium)
-                .color(k.c.danger.fg),
-        )
+        .child(ui::metadata(format!("+{additions}"), k).color(k.c.success.fg))
+        .child(ui::metadata(format!("-{deletions}"), k).color(k.c.danger.fg))
 }
 
 fn counts(summary: &TurnSummary) -> Option<(u64, u64)> {

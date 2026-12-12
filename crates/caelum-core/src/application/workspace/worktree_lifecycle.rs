@@ -406,6 +406,73 @@ impl Workspace {
             || activity_blocks(&self.worktree_activity(), project)
     }
 
+    /// Manual deletion keeps the branch. Local files require a fresh Git inspection,
+    /// including for external worktrees without a lifecycle snapshot.
+    pub fn worktree_removal_blocker(&self, project: &str, path: &str) -> Option<&'static str> {
+        use WorktreeLifecycleFlag::*;
+        let tree = self.services.worktrees(project).and_then(|list| {
+            list.worktrees
+                .iter()
+                .find(|tree| !tree.main && tree.path == path)
+        });
+        let Some(tree) = tree.filter(|_| self.project_is_open(project)) else {
+            return Some("Refresh the worktree list");
+        };
+        if tree.locked.is_some() {
+            return Some("Unlock in Git first");
+        }
+        if self
+            .services
+            .pending_worktree_change(project, path)
+            .is_some()
+            || self.worktree_lifecycle.guard.is_reserved(path)
+        {
+            return Some("Worktree update in progress");
+        }
+        self.worktree_lifecycle(project)?
+            .worktrees
+            .iter()
+            .find(|tree| tree.path == path)?
+            .flags
+            .iter()
+            .find_map(|flag| match flag {
+                Locked => Some("Unlock in Git first"),
+                Running => Some("Agent running"),
+                Queued => Some("Queued work"),
+                Runner => Some("Checkout command running"),
+                _ => None,
+            })
+    }
+
+    pub fn worktree_discard(&self) -> Option<(u64, &crate::worktrees::WorktreeChanges)> {
+        self.worktree_discards
+            .front()
+            .map(|(id, _, changes)| (*id, changes))
+    }
+
+    pub fn answer_worktree_discard(&mut self, request: u64, discard: bool) {
+        // Concurrent removals may finish in any order. A stale button must never
+        // answer the next prompt, even if it points at the same directory.
+        let Some((_, project, changes)) = self
+            .worktree_discards
+            .pop_front_if(|(id, ..)| *id == request)
+        else {
+            return;
+        };
+        if !discard {
+            return;
+        }
+        if let Some(reason) = self.worktree_removal_blocker(&project, &changes.path) {
+            self.services.checkouts.entry(project).or_default().error = Some(reason.into());
+            return;
+        }
+        self.task(Task::RemoveWorktree {
+            project,
+            path: changes.path.clone(),
+            discard: Some(changes),
+        });
+    }
+
     fn worktree_managed_paths(&self, project: &str) -> BTreeSet<String> {
         self.managed_worktrees
             .iter()
@@ -544,6 +611,8 @@ impl Workspace {
 
     pub(super) fn forget_removed_worktree(&mut self, path: &str, project_path: &str) {
         let within = |candidate: &str| std::path::Path::new(candidate).starts_with(project_path);
+        self.worktree_discards
+            .retain(|(_, _, changes)| changes.path != path);
         self.managed_worktrees.remove(path);
         let root = self
             .project_roots

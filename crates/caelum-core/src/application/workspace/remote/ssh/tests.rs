@@ -172,6 +172,52 @@ fn roots_are_independent_across_machines_and_same_named_directories() {
 }
 
 #[test]
+fn project_targets_are_exact_per_host_and_survive_restart_and_repair() {
+    let mut app = Workspace::default();
+    let first = save(&mut app, "First", "first");
+    let second = save(&mut app, "Second", "second");
+    let project = "/repos/a/work";
+    let other = "/repos/b/work";
+    let a = app
+        .register_ssh_target(&first, "/srv/a", Provider::OpenCode, project)
+        .unwrap();
+    let child = app
+        .register_ssh_worktree(&project_key(&format!("{a}/opencode")), "/srv/feature")
+        .unwrap();
+    assert_eq!(child.provider, Provider::OpenCode);
+    app.register_ssh_target(&first, "/srv/a", Provider::Codex, project)
+        .unwrap();
+    let b = app
+        .register_ssh_target(&first, "/srv/b", Provider::Codex, other)
+        .unwrap();
+    let c = app
+        .register_ssh_target(&second, "/srv/a", Provider::Codex, project)
+        .unwrap();
+    let saved = serde_json::to_string(&app.snapshot().remote).unwrap();
+    let mut restored = Workspace::default();
+    restored.remote.saved = serde_json::from_str(&saved).unwrap();
+    assert_eq!(
+        restored.ssh_source(&project_key(&format!("{a}/opencode"))),
+        Some(project)
+    );
+    assert_eq!(restored.ssh_target(&first, project), Some(a.as_str()));
+    assert_eq!(restored.ssh_source(&child.project), Some(project));
+    assert_eq!(restored.ssh_target(&first, other), Some(b.as_str()));
+    assert_eq!(restored.ssh_target(&second, project), Some(c.as_str()));
+    assert_eq!(restored.ssh_target(&second, other), None);
+    restored
+        .register_ssh_target(&first, "/srv/b", Provider::Codex, project)
+        .unwrap();
+    assert_eq!(restored.ssh_target(&first, project), Some(b.as_str()));
+    assert_eq!(restored.ssh_source(&project_key(&a)), None);
+    assert_eq!(restored.ssh_checkout_at(&first, "/srv/a"), Some(a.as_str()));
+    assert_eq!(restored.ssh_target(&first, other), None);
+    restored.forget_ssh_machine(&first).unwrap();
+    assert_eq!(restored.remote.saved.ssh_sources.len(), 1);
+    assert_eq!(restored.ssh_target(&second, project), Some(c.as_str()));
+}
+
+#[test]
 fn forgetting_a_personal_machine_is_local_and_scoped() {
     let mut app = Workspace::default();
     let first = save(&mut app, "First", "first");

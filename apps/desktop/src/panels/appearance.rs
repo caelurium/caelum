@@ -1,6 +1,6 @@
 use caelum_core::application::{Preferences, TranscriptDensity};
 use rune::{El, FileDialogOptions, TextEdit, col, row, text};
-use rune_kit::{ButtonVariant, Kit, Switch};
+use rune_kit::{ButtonVariant, Kit, Menu, MenuItem, Placement, Switch};
 
 use crate::live::{live, live_mut};
 use crate::panels::Screen;
@@ -79,145 +79,114 @@ fn appearance_owner(s: &Workspace, route: Option<u64>) -> bool {
         && p.settings_page == crate::settings::Page::Appearance
 }
 
-fn mode_preview(mode: &str, light_family: &str, dark_family: &str) -> El {
-    let mini_pane = |dark: bool, grow: bool| {
-        let p = theme::appearance(dark, if dark { dark_family } else { light_family }, "theme");
-        let mut pane = row()
-            .key(format!(
-                "theme-preview-{mode}-{}",
-                if dark { "dark" } else { "light" }
-            ))
-            .h_full()
-            .fill(p.c.bg_base)
-            .child(rune::el().w(18.0).h_full().fill(p.c.bg_deep))
-            .child(
-                col()
-                    .grow(1.0)
-                    .padding(6.0)
-                    .gap(4.0)
-                    .child(rune::el().w(28.0).h(4.0).radius(2.0).fill(p.c.text_base))
-                    .child(
-                        rune::el()
-                            .w(42.0)
-                            .h(3.0)
-                            .radius(1.5)
-                            .fill(p.c.border_strong),
-                    )
-                    .child(rune::el().w(34.0).h(3.0).radius(1.5).fill(p.c.border_base)),
-            );
-        if grow {
-            pane = pane.grow(1.0).min_w(0.0);
-        }
-        pane
-    };
-    let frame = row().w_full().h(46.0).radius(6.0);
-    match mode {
-        "system" => frame
-            .child(mini_pane(false, true))
-            .child(mini_pane(true, true)),
-        "light" => frame.child(mini_pane(false, true)),
-        _ => frame.child(mini_pane(true, true)),
-    }
-}
-
-fn swatch_card(name: &str, min_width: f32, preview: El, selected: bool, k: &Kit) -> El {
-    let mut card = ui::card(k)
-        .w(min_width)
-        .min_w(min_width)
-        .grow(1.0)
-        .gap(6.0)
-        .padding(8.0);
-    if selected {
-        card = card
-            .fill(k.alpha(k.c.text_accent, 0.10))
-            .border(1.0, k.alpha(k.c.text_accent, 0.45));
-    }
-    let label = if selected {
-        ui::caption(name, k)
-            .font(k.ty.small_medium)
-            .color(k.c.text_base)
-    } else {
-        ui::caption(name, k)
-    };
-    k.interactive(card.child(preview).child(label))
-        .role("button")
-        .label(name)
-        .focusable(true)
-        .focus_ring(1.5, 2.0, k.c.border_focus)
-}
-
-fn family_row(preferences: &Preferences, dark: bool, k: &Kit) -> El {
-    let active = preferences.theme_family_for(dark);
-    let mut families = row().w_full().flex_wrap().gap(6.0);
-    for (id, name) in theme::FAMILIES {
-        let palette = theme::appearance(dark, id, "theme");
-        let selected = active == id;
-        let chip = row()
-            .h(26.0)
-            .min_w(76.0)
-            .grow(1.0)
-            .px(6.0)
-            .center_y()
-            .radius(6.0)
-            .fill(palette.c.bg_base)
-            .border(
-                1.0,
-                if selected {
-                    palette.c.text_accent
-                } else {
-                    k.c.border_base
-                },
-            )
-            .child(
-                text(name)
-                    .font(if selected {
-                        k.ty.small_medium
-                    } else {
-                        k.ty.small
-                    })
-                    .color(palette.c.text_base)
-                    .truncate()
-                    .min_w(0.0),
-            );
-        families = families.child(
-            k.interactive(chip)
-                .role("button")
-                .label(name)
-                .focusable(true)
-                .focus_ring(1.5, 1.0, k.c.border_focus)
-                .on_press(move |s: &mut Workspace| {
-                    let p = &mut live_mut(s).app.preferences;
-                    if id == "vercel" && p.theme_family_for(dark) != id {
-                        p.accent_color = "theme".into();
-                    }
-                    p.set_theme_family_for(dark, id);
-                })
-                .key(format!(
-                    "family-{}-{id}",
-                    if dark { "dark" } else { "light" }
-                )),
+fn family_row(s: &Workspace, dark: bool, k: &Kit, layers: &mut Vec<El>) -> El {
+    let preferences = &live(s).app.preferences;
+    let label = if dark { "Dark theme" } else { "Light theme" };
+    let active = theme::FAMILIES
+        .iter()
+        .find(|(id, _)| *id == preferences.theme_family_for(dark))
+        .unwrap_or(&theme::FAMILIES[0])
+        .1;
+    let picker = crate::settings::picker(
+        s,
+        k,
+        layers,
+        label,
+        &theme::FAMILIES.map(|(_, name)| name.to_owned()),
+        active,
+        move |s, value| {
+            let Some((id, _)) = theme::FAMILIES.into_iter().find(|(_, name)| *name == value) else {
+                return;
+            };
+            let p = &mut live_mut(s).app.preferences;
+            if id == "vercel" && p.theme_family_for(dark) != id {
+                p.accent_color = "theme".into();
+            }
+            p.set_theme_family_for(dark, id);
+        },
+    );
+    let palette = theme::active(preferences, dark);
+    let c = &palette.c;
+    let preview = row()
+        .key(if dark {
+            "theme-preview-dark"
+        } else {
+            "theme-preview-light"
+        })
+        .size(76.0, 44.0)
+        .radius(k.radius.md)
+        .clip_rounded(k.radius.md)
+        .fill(c.bg_base)
+        .border(1.0, k.c.border_base)
+        .a11y_hidden()
+        .child(
+            col()
+                .w(20.)
+                .h_full()
+                .fill(c.bg_deep)
+                .px(3.)
+                .pt(6.)
+                .gap(4.)
+                .child(rune::el().w_full().h(5.).radius(1.).fill(c.pressed))
+                .child(rune::el().w(10.).h(2.).fill(c.border_strong)),
+        )
+        .child(rune::el().w(1.).h_full().fill(c.border_weak))
+        .child(
+            col()
+                .padding(5.)
+                .grow(1.)
+                .gap(3.)
+                .child(
+                    rune::el()
+                        .self_end()
+                        .w(26.)
+                        .h(7.)
+                        .radius(2.)
+                        .fill(c.layer_02),
+                )
+                .child(rune::el().w(30.).h(2.).fill(c.text_base))
+                .child(rune::el().w(20.).h(2.).fill(c.text_muted))
+                .child(
+                    col()
+                        .mt(3.)
+                        .w_full()
+                        .h(10.)
+                        .padding(2.)
+                        .radius(2.)
+                        .fill(c.layer_01)
+                        .child(
+                            rune::el()
+                                .self_end()
+                                .size(6., 6.)
+                                .radius(1.)
+                                .fill(c.bg_accent),
+                        ),
+                ),
         );
-    }
     row()
         .w_full()
         .center_y()
-        .gap(8.0)
+        .flex_wrap()
+        .gap(12.)
+        .py(8.)
+        .child(preview)
         .child(
-            text(if dark { "Dark" } else { "Light" })
-                .font(k.ty.small_medium)
-                .color(k.c.text_muted)
-                .w(34.0),
+            text(label)
+                .font(theme::row_title(k))
+                .color(k.c.text_base)
+                .grow(1.)
+                .min_w(80.),
         )
-        .child(families.grow(1.0).min_w(0.0))
+        .child(picker)
 }
 
 fn font_fields(s: &Workspace, preferences: &Preferences, k: &Kit) -> El {
     let editors = &live(s).panels.appearance;
-    let ui_font = ui::field(&editors.ui_font, "UI font", "System", k)
+    let ui_font = ui::field(&editors.ui_font, "UI font", "Inter", k)
         .key("ui-font-field")
         .on_edit(|s: &mut Workspace| &mut live_mut(s).panels.appearance.ui_font)
         .on_submit(|s: &mut Workspace, _| apply_fonts(s));
-    let code_font = ui::field(&editors.code_font, "Code font", "System mono", k)
+    let code_font = ui::field(&editors.code_font, "Code font", "OpenMono", k)
         .key("code-font-field")
         .on_edit(|s: &mut Workspace| &mut live_mut(s).panels.appearance.code_font)
         .on_submit(|s: &mut Workspace, _| apply_fonts(s));
@@ -236,11 +205,93 @@ fn font_fields(s: &Workspace, preferences: &Preferences, k: &Kit) -> El {
         .child(apply)
 }
 
-pub(crate) fn appearance_settings(s: &Workspace, k: &Kit) -> El {
+fn import_appearance(s: &mut Workspace, tx: &mut rune::Tx) {
+    let route = live(s).panels.route_id();
+    tx.open_file(
+        FileDialogOptions {
+            title: "Import appearance JSON".into(),
+            ..Default::default()
+        }
+        .filter("JSON", &["json"]),
+        move |s: &mut Workspace, result, _| {
+            if !appearance_owner(s, route) {
+                return;
+            }
+            let l = live_mut(s);
+            let result = match result {
+                Ok(Some(path)) => std::fs::read_to_string(path)
+                    .map_err(|error| error.to_string())
+                    .and_then(|text| l.app.preferences.apply_appearance_json(&text)),
+                Ok(None) => return,
+                Err(error) => Err(error.to_string()),
+            };
+            match result {
+                Ok(()) => l.panels.appearance.reload(&l.app.preferences),
+                Err(error) => l.panels.appearance.error = Some(error),
+            }
+        },
+    )
+}
+
+fn actions(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
+    let close = |s: &mut Workspace| live_mut(s).panels.settings_menu = None;
+    let open = live(s).panels.settings_menu.as_deref() == Some("appearance-actions");
+    Menu::new("appearance-actions")
+        .label("Appearance actions")
+        .placement(Placement::BottomEnd)
+        .min_width(200.0)
+        .open(open)
+        .on_close(close)
+        .item(
+            MenuItem::new("Copy JSON")
+                .key("appearance-copy")
+                .on_select_tx(move |s: &mut Workspace, tx| {
+                    close(s);
+                    let json = live(s).app.preferences.export_appearance_json();
+                    crate::copy_feedback::text(s, tx, "appearance-actions-trigger", json);
+                }),
+        )
+        .item(
+            MenuItem::new("Import theme JSON…")
+                .key("appearance-import")
+                .on_select_tx(move |s: &mut Workspace, tx| {
+                    close(s);
+                    import_appearance(s, tx);
+                }),
+        )
+        .separator()
+        .item(
+            MenuItem::new("Reset appearance")
+                .key("appearance-reset")
+                .on_select(move |s: &mut Workspace| {
+                    close(s);
+                    reset_appearance(s);
+                }),
+        )
+        .build(k, layers);
+    // Anchor to the focusable button itself so Escape also returns here from search.
+    let trigger = if s
+        .copy_feedback
+        .is_active("appearance-actions-trigger", s.clock)
+    {
+        crate::quiet_button(&rune_kit::glyphs::CHECK, "Copied")
+    } else {
+        crate::quiet_button(&ui::MORE, "Appearance actions")
+    };
+    trigger
+        .expanded(open)
+        .on_press(|s: &mut Workspace| {
+            live_mut(s).panels.settings_menu = Some("appearance-actions".into());
+        })
+        .build(k)
+        .has_popup(rune::HasPopup::Menu)
+        .controls("appearance-actions-menu")
+        .key("appearance-actions-trigger")
+}
+
+pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let preferences = &live(s).app.preferences;
     let active_family = preferences.theme_family_for(k.dark);
-    let light_family = preferences.theme_family_for(false);
-    let dark_family = preferences.theme_family_for(true);
     let header = row()
         .w_full()
         .flex_wrap()
@@ -250,85 +301,11 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit) -> El {
         .pb(4.0)
         .child(
             text("Appearance")
-                .font(rune::TextStyle::new(17.0, 600.0).lh(22.0))
+                .font(theme::page_title())
                 .color(k.c.text_base),
         )
-        .child(
-            row()
-                .gap(6.0)
-                .center_y()
-                .child(
-                    ui::Button::new("Copy JSON")
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press_tx(|s, tx| {
-                            let json = live(s).app.preferences.export_appearance_json();
-                            crate::copy_feedback::text(s, tx, "appearance-copy", json);
-                        })
-                        .build(k)
-                        .h(26.0)
-                        .px(8.0)
-                        .key("appearance-copy"),
-                )
-                .child(
-                    ui::Button::new("Import…")
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press_tx(|s: &mut Workspace, tx| {
-                            let route = live(s).panels.route_id();
-                            tx.open_file(
-                                FileDialogOptions {
-                                    title: "Import appearance JSON".into(),
-                                    ..Default::default()
-                                }
-                                .filter("JSON", &["json"]),
-                                move |s: &mut Workspace, result, _| {
-                                    if !appearance_owner(s, route) {
-                                        return;
-                                    }
-                                    match result {
-                                        Ok(Some(path)) => {
-                                            match std::fs::read_to_string(&path)
-                                                .map_err(|error| error.to_string())
-                                                .and_then(|text| {
-                                                    live_mut(s)
-                                                        .app
-                                                        .preferences
-                                                        .apply_appearance_json(&text)
-                                                }) {
-                                                Ok(()) => {
-                                                    let l = live_mut(s);
-                                                    l.panels.appearance.reload(&l.app.preferences);
-                                                }
-                                                Err(error) => {
-                                                    live_mut(s).panels.appearance.error =
-                                                        Some(error);
-                                                }
-                                            }
-                                        }
-                                        Err(error) => {
-                                            live_mut(s).panels.appearance.error =
-                                                Some(error.to_string());
-                                        }
-                                        _ => {}
-                                    }
-                                },
-                            )
-                        })
-                        .build(k)
-                        .h(26.0)
-                        .px(8.0)
-                        .key("appearance-import"),
-                )
-                .child(
-                    ui::Button::new("Reset")
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press(reset_appearance)
-                        .build(k)
-                        .h(26.0)
-                        .px(8.0)
-                        .key("appearance-reset"),
-                ),
-        );
-    let mut content = col().w_full().gap(8.0).child(header);
+        .child(actions(s, k, layers));
+    let mut content = col().w_full().gap(2.0).child(header);
     if let Some(error) = &live(s).panels.appearance.error {
         content = content.child(
             text(error.clone())
@@ -339,38 +316,40 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit) -> El {
                 .key("appearance-import-error"),
         );
     }
-    let mut mode_cards = row().w_full().gap(8.0);
+    let mut modes = ui::segmented_track().label("Mode");
     for (mode, name) in [("system", "System"), ("light", "Light"), ("dark", "Dark")] {
-        mode_cards = mode_cards.child(
-            swatch_card(
-                name,
-                96.0,
-                mode_preview(mode, light_family, dark_family),
-                preferences.theme == mode,
-                k,
-            )
-            .on_press(move |s: &mut Workspace| live_mut(s).app.preferences.theme = mode.into())
-            .key(format!("theme-{mode}")),
+        modes = modes.child(
+            ui::segment(name, preferences.theme == mode, k)
+                .grow(1.0)
+                .on_press(move |s: &mut Workspace| live_mut(s).app.preferences.theme = mode.into())
+                .key(format!("theme-{mode}")),
         );
     }
     content = content
-        .child(mode_cards)
-        .child(ui::divider(k).mt(6.0))
-        .child(family_row(preferences, false, k))
-        .child(family_row(preferences, true, k))
-        .child(ui::divider(k).mt(8.0));
-    let mut accents = row().flex_wrap().gap(6.0).center_y();
+        .child(crate::settings::setting_row("Mode", "", modes, k))
+        .child(ui::divider(k))
+        .child(family_row(s, false, k, layers))
+        .child(family_row(s, true, k, layers))
+        .child(ui::divider(k));
+    let mut accents = row()
+        .role("radiogroup")
+        .label("Accent colour")
+        .focus_group()
+        .flex_wrap()
+        .gap(10.0)
+        .center_y()
+        .justify_end();
     for accent in theme::ACCENTS {
         let palette = theme::appearance(k.dark, active_family, accent);
-        let dot = rune::el().size(26.0, 26.0).radius(13.0);
+        let dot = rune::el().size(22.0, 22.0).radius(11.0);
         let swatch = if preferences.accent_color == accent {
             dot.center()
                 .fill(k.c.bg_base)
                 .border(1.5, k.c.text_base)
                 .child(
                     rune::el()
-                        .size(18.0, 18.0)
-                        .radius(9.0)
+                        .size(14.0, 14.0)
+                        .radius(7.0)
                         .fill(palette.c.text_accent),
                 )
         } else {
@@ -378,8 +357,10 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit) -> El {
         };
         accents = accents.child(
             k.interactive(swatch)
-                .role("button")
+                .role("radio")
                 .label(format!("{accent} accent"))
+                .checked(preferences.accent_color == accent)
+                .focus_selected(preferences.accent_color == accent)
                 .focusable(true)
                 .focus_ring(1.5, 2.0, k.c.border_focus)
                 .on_press(move |s: &mut Workspace| {
@@ -394,7 +375,7 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit) -> El {
         accents,
         k,
     ));
-    let mut densities = ui::segmented_track();
+    let mut densities = ui::segmented_track().label("Density");
     for density in TranscriptDensity::ALL {
         densities = densities.child(
             ui::segment(density.label(), preferences.density == density, k)
@@ -405,7 +386,7 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit) -> El {
                 }),
         );
     }
-    let mut contrasts = ui::segmented_track();
+    let mut contrasts = ui::segmented_track().label("Contrast");
     for (level, key, label) in [
         (-1i8, "soft", "Soft"),
         (0, "default", "Default"),
@@ -450,7 +431,7 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit) -> El {
             translucent,
             k,
         ));
-    let mut scopes = ui::segmented_track();
+    let mut scopes = ui::segmented_track().label("Sidebar sessions");
     for (scope, key, label) in [
         (
             caelum_core::application::SessionScope::AllProjects,
@@ -472,26 +453,50 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit) -> El {
                 }),
         );
     }
-    let mut backgrounds = row().w_full().flex_wrap().gap(8.0);
+    let mut backgrounds = row().w_full().gap(6.0).pt(8.0);
     let selected_bg = crate::home::backgrounds::normalized(&preferences.home_background);
+    let mut selected_name = "";
     for preset in crate::home::backgrounds::PRESETS {
-        let top = rune::color::hex(preset.swatch[0]).unwrap();
-        let bottom = rune::color::hex(preset.swatch[1]).unwrap();
         let id = preset.id;
+        let image = live(s).media.home_thumbnail(preset, k.dark);
+        if selected_bg == id {
+            selected_name = preset.name;
+        }
         let preview = rune::el()
             .w_full()
-            .h(30.0)
-            .radius(5.0)
-            .gradient(top, bottom);
+            .h(44.0)
+            .radius(k.radius.md)
+            .clip_rounded(k.radius.md)
+            .pixels_fit(image.pixels(), rune::SurfaceFit::Fill);
         backgrounds = backgrounds.child(
-            swatch_card(preset.name, 120.0, preview, selected_bg == id, k)
-                .on_press(move |s: &mut Workspace| {
-                    live_mut(s).app.preferences.home_background = id.into();
-                })
-                .key(format!("home-bg-{id}")),
+            k.interactive(
+                col()
+                    .min_w(0.)
+                    .grow(1.)
+                    .padding(3.)
+                    .radius(k.radius.md)
+                    .border(
+                        1.,
+                        if selected_bg == id {
+                            k.c.text_accent
+                        } else {
+                            rune::Color::TRANSPARENT
+                        },
+                    )
+                    .child(preview),
+            )
+            .role("button")
+            .label(preset.name)
+            .help(preset.name)
+            .focusable(true)
+            .focus_selected(selected_bg == id)
+            .focus_ring(1.5, 1.0, k.c.border_focus)
+            .on_press(move |s: &mut Workspace| {
+                live_mut(s).app.preferences.home_background = id.into();
+            })
+            .key(format!("home-bg-{id}")),
         );
     }
-    backgrounds = backgrounds.child(rune::el().w(120.0).min_w(120.0).grow(1.0).a11y_hidden());
     let peaceful = row().justify_end().child(
         Switch::new(preferences.peaceful_mode)
             .label("Peaceful mode")
@@ -515,8 +520,20 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit) -> El {
             .key("dim-inactive-split-switch"),
     );
     content
-        .child(ui::divider(k).mt(8.0))
-        .child(ui::caption("Home background", k).pt(8.0))
+        .child(ui::divider(k))
+        .child(
+            row()
+                .w_full()
+                .pt(12.0)
+                .center_y()
+                .justify_between()
+                .child(
+                    text("Home background")
+                        .font(theme::row_title(k))
+                        .color(k.c.text_base),
+                )
+                .child(ui::caption(selected_name, k)),
+        )
         .child(backgrounds)
         .child(ui::divider(k).mt(8.0))
         .child(crate::settings::setting_row(

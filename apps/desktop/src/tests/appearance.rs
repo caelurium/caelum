@@ -36,7 +36,7 @@ fn default_submit_is_monochrome_and_contrast_moves_tokens_in_both_modes() {
         0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
     };
     for dark in [false, true] {
-        let default = crate::theme::appearance(dark, "caelum", "theme");
+        let default = crate::theme::kit(dark);
         assert_eq!(default.c.bg_icon_button_contrast, default.c.text_base);
         assert_eq!(default.c.bg_contrast, default.c.text_base);
         let foreground = luminance(default.c.submit_fg);
@@ -65,7 +65,7 @@ fn default_submit_is_monochrome_and_contrast_moves_tokens_in_both_modes() {
     }
     for (density, body, line) in [
         (TranscriptDensity::Compact, 13.0, 19.0),
-        (TranscriptDensity::Comfortable, 15.0, 26.0),
+        (TranscriptDensity::Comfortable, 15.0, 24.0),
         (TranscriptDensity::Relaxed, 16.0, 28.0),
     ] {
         let kit = crate::theme::with_density(crate::theme::kit(true), density);
@@ -205,6 +205,53 @@ fn density_from_palette(rt: &mut Runtime<Workspace>, density: &str) {
 }
 
 #[test]
+fn swapping_rotating_and_hiding_the_split_preserve_the_visible_message() {
+    use crate::split::{self, SplitOrientation::Vertical};
+    let mut rt = design_runtime("messages", (1280., 1000.));
+    rt.update(|s, _| {
+        live_mut(s).app.sessions[1].conversation.history(
+            Provider::OpenCode,
+            &long_density_conversation(1),
+            false,
+        );
+        split::open_session(s, 1, Vertical);
+        live_mut(s).split.ratio = 0.65;
+    });
+    advance(&mut rt, 0.4);
+    rt.update(|_, tx| tx.scroll_to_y("split-transcript-1", 7600.));
+    advance(&mut rt, 0.5);
+    let (key, inset) = nearest_reading_entry(&rt, "split", 1);
+    let check = |rt: &Runtime<Workspace>, prefix: &str, stage: &str| {
+        let row = key.replacen("split-", &format!("{prefix}-"), 1);
+        let current = nearest_reading_entry(rt, prefix, 1);
+        assert_eq!(
+            current.0, row,
+            "{stage}: nearest message is {current:?}, expected {row} at {inset}"
+        );
+        let after = reading_entry_inset(rt, prefix, 1, &row);
+        assert!(
+            (after - inset).abs() < 24.,
+            "{row} moved {inset} -> {after}"
+        );
+    };
+    click(&mut rt, "split-swap");
+    advance(&mut rt, 0.4);
+    check(&rt, "live", "swap");
+    rt.update(|s, _| split::open_session(s, 2, Vertical));
+    advance(&mut rt, 0.4);
+    assert!(rt.find("live-transcript-1").is_none());
+    rt.update(|s, _| split::rotate_forward(s));
+    advance(&mut rt, 0.4);
+    check(&rt, "split", "rotate");
+    rt.set_viewport((800., 620.), 1.);
+    advance(&mut rt, 0.4);
+    assert!(rt.find("split-transcript-1").is_none());
+    rt.set_viewport((1280., 1000.), 1.);
+    advance(&mut rt, 0.4);
+    check(&rt, "split", "resize");
+}
+
+#[test]
 fn density_settings_and_palette_keep_primary_and_split_reading_anchors() {
     // One compact line of tolerance absorbs measured line-height rounding.
     const LINE: f32 = 24.0;
@@ -318,21 +365,21 @@ fn density_settings_and_palette_keep_primary_and_split_reading_anchors() {
 #[test]
 fn mode_families_and_previews_are_independent() {
     let mut rt = settings_runtime();
-    reveal(&mut rt, "family-light-linear");
-    click(&mut rt, "family-light-linear");
-    reveal(&mut rt, "family-dark-vercel");
-    click(&mut rt, "family-dark-vercel");
+    click(&mut rt, "Light theme-trigger");
+    click(&mut rt, "option2");
+    click(&mut rt, "Dark theme-trigger");
+    click(&mut rt, "option1");
     advance(&mut rt, 0.3);
     let p = &live(&rt.state).app.preferences;
-    assert_eq!(p.theme_family, "caelum");
+    assert_eq!(p.theme_family, "vercel");
     assert_eq!(p.theme_family_for(false), "linear");
     assert_eq!(p.theme_family_for(true), "vercel");
     assert_eq!(
-        element(&rt, "theme-preview-system-light").fill,
+        element(&rt, "theme-preview-light").fill,
         crate::theme::appearance(false, "linear", "theme").c.bg_base
     );
     assert_eq!(
-        element(&rt, "theme-preview-system-dark").fill,
+        element(&rt, "theme-preview-dark").fill,
         crate::theme::appearance(true, "vercel", "theme").c.bg_base
     );
     let light = crate::theme::active(p, false);
@@ -388,12 +435,13 @@ fn ui_and_code_fonts_apply_live_and_fall_back_when_missing() {
         p.providers.entry("codex".into()).or_default().model = Some("saved".into());
     });
     advance(&mut rt, 0.2);
-    reveal(&mut rt, "appearance-reset");
+    reveal(&mut rt, "appearance-actions-trigger");
+    click(&mut rt, "appearance-actions-trigger");
     click(&mut rt, "appearance-reset");
     advance(&mut rt, 0.4);
     let p = &live(&rt.state).app.preferences;
     assert_eq!(p.theme, "system");
-    assert_eq!(p.theme_family, "caelum");
+    assert_eq!(p.theme_family, "vercel");
     assert_eq!(p.accent_color, "theme");
     assert_eq!(p.density, TranscriptDensity::Comfortable);
     assert_eq!(p.contrast, 0);
@@ -463,7 +511,7 @@ fn appearance_json_copies_and_imports_without_touching_other_preferences() {
         p.worktree_directory = "/saved".into();
     });
     advance(&mut rt, 0.2);
-    reveal(&mut rt, "appearance-copy");
+    click(&mut rt, "appearance-actions-trigger");
     click(&mut rt, "appearance-copy");
     advance(&mut rt, 0.2);
     let json = clipboard.text().unwrap();
@@ -486,7 +534,7 @@ fn appearance_json_copies_and_imports_without_touching_other_preferences() {
         p.worktree_directory = "/keep".into();
     });
     advance(&mut rt, 0.2);
-    reveal(&mut rt, "appearance-import");
+    click(&mut rt, "appearance-actions-trigger");
     click(&mut rt, "appearance-import");
     rt.resolve_file_dialog(Some(path.clone())).unwrap();
     advance(&mut rt, 0.4);
@@ -506,6 +554,7 @@ fn appearance_json_copies_and_imports_without_touching_other_preferences() {
     assert!(fonts.1.starts_with("MonoLisa"));
 
     std::fs::write(&path, r#"{"density": "dense"}"#).unwrap();
+    click(&mut rt, "appearance-actions-trigger");
     click(&mut rt, "appearance-import");
     rt.resolve_file_dialog(Some(path.clone())).unwrap();
     advance(&mut rt, 0.3);
@@ -609,6 +658,11 @@ fn settings_search_reaches_fonts_theme_json_and_section_resets() {
         ),
     ] {
         choose_search(&mut rt, query, label, key);
+        if key.starts_with("appearance-") {
+            super::key(&mut rt, Key::Escape, Mods::default());
+            advance(&mut rt, 0.2);
+            assert!(element(&rt, "appearance-actions-trigger").focused);
+        }
     }
 }
 
@@ -625,13 +679,13 @@ fn settings_search_reaches_each_modes_active_family_control() {
         &mut rt,
         "light theme family",
         "Light theme family in Appearance",
-        "family-light-linear",
+        "Light theme-trigger",
     );
     choose_search(
         &mut rt,
         "dark theme family",
         "Dark theme family in Appearance",
-        "family-dark-nord",
+        "Dark theme-trigger",
     );
 }
 

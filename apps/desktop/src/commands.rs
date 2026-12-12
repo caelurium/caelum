@@ -37,6 +37,7 @@ use caelum_core::application::Task;
 use caelum_protocol::StatsProvider;
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
 use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
+use std::collections::HashMap;
 
 pub struct State {
     rename: Option<rename::Form>,
@@ -50,8 +51,7 @@ pub struct State {
     pub stats_projects_open: bool,
     pub sessions: Option<sessions::Filter>,
     pub(crate) turns: Option<timeline::Browser>,
-    pub side_owner: Option<usize>,
-    pub side_editor: TextEdit,
+    pub side_editors: HashMap<usize, TextEdit>,
     pub previous_drafts: Vec<TextEdit>,
     checkpoints: Option<checkpoints::Browser>,
 }
@@ -69,8 +69,7 @@ impl Default for State {
             stats_projects_open: false,
             sessions: None,
             turns: None,
-            side_owner: None,
-            side_editor: TextEdit::new(""),
+            side_editors: HashMap::new(),
             previous_drafts: Vec::new(),
             checkpoints: None,
         }
@@ -86,47 +85,63 @@ fn restore_draft(l: &mut crate::live::Live, index: usize) {
         .clone_from(&l.drafts[index].text);
 }
 
-pub fn close_side(s: &mut Workspace) {
+pub(crate) fn open_side(s: &mut Workspace, index: usize, initial: &str, tx: &mut Tx) {
     let l = live_mut(s);
-    if let Some(index) = l.commands.side_owner.take() {
+    if crate::split::composer_target(l) != Some(index)
+        || l.commands.side_editors.contains_key(&index)
+    {
+        return;
+    }
+    l.app.dismiss_side_question(index);
+    l.commands
+        .side_editors
+        .insert(index, TextEdit::new(initial));
+    l.focus();
+    if !initial.is_empty() {
+        ask(s, index, tx);
+    }
+}
+
+fn close_side(s: &mut Workspace, index: usize) {
+    let l = live_mut(s);
+    if l.commands.side_editors.remove(&index).is_some() {
         l.app.dismiss_side_question(index);
     }
     l.focus();
 }
+
 pub fn side_key(s: &mut Workspace, ev: &KeyEvent, _: &mut Tx) -> bool {
-    if ev.key == Key::Escape && live(s).commands.side_owner.is_some() {
-        close_side(s);
+    let l = live(s);
+    if ev.key == Key::Escape
+        && let Some(index) = crate::split::composer_target(l)
+        && l.commands.side_editors.contains_key(&index)
+    {
+        close_side(s, index);
         true
     } else {
         false
     }
 }
-pub fn ask(s: &mut Workspace, tx: &mut Tx) {
+fn ask(s: &mut Workspace, index: usize, tx: &mut Tx) {
     let l = live_mut(s);
-    let Some(index) = l.commands.side_owner else {
+    let Some(editor) = l.commands.side_editors.get_mut(&index) else {
         return;
     };
-    if l.app.sessions[index].attaching == 0 && l.app.ask(index, l.commands.side_editor.text.clone())
-    {
-        l.commands.side_editor.focused = false;
+    if l.app.ask(index, editor.text.clone()) {
+        editor.focused = false;
         // The editor unmounts while the independent answer streams. Keep keyboard
         // ownership on the panel so Escape can still close it and return the draft.
         tx.focus_when_shown("side-question", false);
     }
 }
-pub fn side_view(s: &Workspace, k: &Kit, padding: f32) -> El {
+pub fn side_view(s: &Workspace, k: &Kit, index: usize, padding: f32) -> El {
     let l = live(s);
-    let index = l.commands.side_owner.unwrap();
+    let editor = &l.commands.side_editors[&index];
     let session = &l.app.sessions[index];
     let mut body = col()
-        .w_full()
-        .max_w(840.0)
         .gap(8.0)
-        .padding(12.0)
-        .radius(10.0)
-        .border(1.0, k.c.border_base)
-        .fill(k.c.bg_base)
-        .child(
+        .children(crate::split::composer_target_bar(s, k))
+        .children(session.side_exchange().map(|_| {
             row()
                 .w_full()
                 .center_y()
@@ -138,10 +153,17 @@ pub fn side_view(s: &Workspace, k: &Kit, padding: f32) -> El {
                 )
                 .child(
                     quiet_button(&glyphs::CLOSE, "Close side question")
-                        .on_press(close_side)
+                        .on_press(move |s| close_side(s, index))
                         .build(k),
-                ),
-        );
+                )
+        }));
+    if let Some(activity) = crate::activity::session_activity(s, index) {
+        body = body.child(crate::activity::indicator(
+            &activity,
+            session.options.agent.as_deref(),
+            k,
+        ));
+    }
     for attachment in &session.side_attachments {
         let id = attachment.id.clone();
         body = body.child(
@@ -196,7 +218,7 @@ pub fn side_view(s: &Workspace, k: &Kit, padding: f32) -> El {
                     .on_press(move |s: &mut Workspace| {
                         let l = live_mut(s);
                         l.app.sessions[index].edit_side_question();
-                        l.commands.side_editor.focused = true;
+                        l.focus();
                     })
                     .build(k)
                     .key("edit-side-question"),
@@ -205,7 +227,7 @@ pub fn side_view(s: &Workspace, k: &Kit, padding: f32) -> El {
                 actions = actions.child(
                     Button::new("Retry")
                         .variant(ButtonVariant::Contrast)
-                        .on_press_tx(ask)
+                        .on_press_tx(move |s, tx| ask(s, index, tx))
                         .build(k)
                         .key("retry-side-question"),
                 );
@@ -230,54 +252,63 @@ pub fn side_view(s: &Workspace, k: &Kit, padding: f32) -> El {
                     .side_error()
                     .map(|error| ui::caption(error, k).color(k.c.danger.fg).wrap()),
             )
-            .child(rune::auto_grow(
-                text_input(&l.commands.side_editor, k.ty.ui)
-                    .label("Question")
-                    .placeholder("Ask about this session…", k.c.text_muted)
-                    .color(k.c.text_base)
-                    .w_full()
-                    .edit_menu_changed(
-                        "side-question-input",
-                        |s| Some(&mut live_mut(s).commands.side_editor),
-                        crate::completion::changed,
-                    )
-                    .on_input_key(crate::on_key)
-                    .on_submit(ask),
-                2,
-                4,
-            ))
-            .child(ui::divider(k))
+            .child(
+                rune::auto_grow(
+                    text_input(editor, rune::TextStyle::new(14., 400.).lh(23.))
+                        .label("Question")
+                        .placeholder("Ask about this session…", k.c.text_muted)
+                        .color(k.c.text_base)
+                        .selection_color(k.selection())
+                        .w_full()
+                        .edit_menu_changed(
+                            "side-question-input",
+                            move |s| live_mut(s).commands.side_editors.get_mut(&index),
+                            crate::completion::changed,
+                        )
+                        .on_input_key(crate::on_key)
+                        .on_submit(move |s, tx| ask(s, index, tx)),
+                    2,
+                    4,
+                )
+                .px(6.),
+            )
             .child(
                 row()
                     .w_full()
                     .center_y()
-                    .justify_between()
-                    .gap(8.0)
-                    .child(ui::caption("Enter to ask · Esc to close", k))
+                    .gap(6.0)
+                    .child(
+                        ui::caption("Side question", k)
+                            .pl(6.)
+                            .grow(1.)
+                            .min_w(0.)
+                            .truncate(),
+                    )
+                    .child(
+                        Button::new("Cancel")
+                            .variant(ButtonVariant::GhostMuted)
+                            .on_press(move |s| close_side(s, index))
+                            .build(k)
+                            .label("Close side question")
+                            .help("Close side question · Esc"),
+                    )
                     .child(
                         Button::new("Ask")
                             .variant(ButtonVariant::Contrast)
-                            .disabled(
-                                l.commands.side_editor.text.trim().is_empty()
-                                    || session.attaching > 0,
-                            )
-                            .on_press_tx(ask)
-                            .build(k),
+                            .disabled(editor.text.trim().is_empty() || session.attaching > 0)
+                            .on_press_tx(move |s, tx| ask(s, index, tx))
+                            .build(k)
+                            .help("Ask side question · Enter"),
                     ),
             );
     }
-    if let Some(activity) = crate::activity::session_activity(s, index) {
-        body = body.child(crate::activity::indicator(
-            &activity,
-            session.options.agent.as_deref(),
-            k,
-        ));
-    }
-    col().w_full().items_center().px(padding).pb(20.0).child(
+    ui::composer_dock(
         body.role("region")
             .label("Side question")
             .key("side-question")
             .focusable(true),
+        padding,
+        k,
     )
 }
 

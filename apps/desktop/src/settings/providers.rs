@@ -2,7 +2,7 @@ use super::{picker, setting_row, settings_project, settings_provider};
 use crate::{
     Workspace,
     live::{live, live_mut},
-    select::Select,
+    select::{Select, agent_label, agent_option_label},
     ui::{self, Button},
 };
 use caelum_core::application::{CodexPermissions, Provider, Scope};
@@ -224,10 +224,8 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         panel = panel.child(setting_row(
             "Agent",
             "",
-            picker(
+            super::picker_field(
                 s,
-                k,
-                layers,
                 "Default agent",
                 &agents,
                 options.agent.as_deref().unwrap_or("Provider default"),
@@ -236,7 +234,9 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                         o.agent = (value != "Provider default").then(|| value.into())
                     });
                 },
-            ),
+            )
+            .option_label(agent_option_label)
+            .build(k, layers),
             k,
         ));
         if let Some(choices) = choices.filter(|c| !c.subagents.is_empty()) {
@@ -295,6 +295,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                     k,
                 ));
             for subagent in &choices.subagents {
+                let name = agent_label(&subagent.name);
                 let subagent_scope = scope.clone();
                 let subagent_id = subagent.id.clone();
                 let chosen_model = subagent
@@ -317,7 +318,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                         .width(232.0)
                         .current(subagent.model.as_deref())
                         .placeholder("Inherit parent model")
-                        .label(format!("{} subagent model", subagent.name))
+                        .label(format!("{name} subagent model"))
                         .open(live(s).models.is_open_for_subagent(&scope, &subagent.id))
                         .on_toggle(move |s: &mut Workspace| {
                             crate::models::open_subagent(
@@ -329,14 +330,14 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 if let Some(model) = chosen_model {
                     select = select.display(&model.name);
                 }
-                panel = panel.child(setting_row(&subagent.name, "", select.trigger(k), k));
+                panel = panel.child(setting_row(name, "", select.trigger(k), k));
                 if has_effort {
                     let effort_scope = scope.clone();
                     let effort_agent = subagent.id.clone();
                     let effort_model = subagent.model.clone().unwrap_or_default();
                     let effort_key = format!("settings-subagent-effort-{}", subagent.id);
                     panel = panel.child(setting_row(
-                        &format!("{} effort", subagent.name),
+                        &format!("{name} effort"),
                         "",
                         picker(
                             s,

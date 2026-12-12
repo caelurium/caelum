@@ -7,7 +7,7 @@ mod relocation;
 mod scroll;
 
 #[test]
-fn user_bubbles_size_to_content_group_images_and_copy_the_original_markdown() {
+fn prompts_share_the_reading_column_group_images_and_copy_the_original_markdown() {
     let mut rt = design_runtime("messages", (1280.0, 1000.0));
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
@@ -26,7 +26,9 @@ fn user_bubbles_size_to_content_group_images_and_copy_the_original_markdown() {
         .iter()
         .find(|b| b.key.as_ref().unwrap().contains("short"))
         .unwrap();
-    assert!(short.rect[2] < 260.0);
+    let draft = element(&rt, "message-composer");
+    assert!((short.rect[0] - draft.rect[0]).abs() < 1.);
+    assert!((short.rect[2] - draft.rect[2]).abs() < 1.);
     assert!(
         bubbles
             .iter()
@@ -284,12 +286,13 @@ fn panes_theme_tools_and_diff_preserve_the_conversation_and_draft() {
     click(&mut rt, "diff-mode");
     assert_eq!(rt.state.diff.mode(), rune_kit::diff::DiffMode::Split);
 
+    let resized = rt.state.sidebar.width() + 40.0;
     let (x, y) = rt.find("sidebar-grip").unwrap();
     rt.pointer_down(x, y);
     rt.pointer_move(x + 40.0, y);
     rt.pointer_up(x + 40.0, y);
     advance(&mut rt, 0.5);
-    assert_eq!(rt.state.sidebar.width(), 278.0);
+    assert_eq!(rt.state.sidebar.width(), resized);
     key(
         &mut rt,
         Key::Command('b'),
@@ -304,7 +307,7 @@ fn panes_theme_tools_and_diff_preserve_the_conversation_and_draft() {
     click(&mut rt, "sidebar-toggle");
     advance(&mut rt, 0.5);
     assert!(rt.state.sidebar.is_open());
-    assert_eq!(rt.state.sidebar.width(), 278.0);
+    assert_eq!(rt.state.sidebar.width(), resized);
     assert_eq!(rt.state.active().draft.text, draft);
     assert_eq!(rt.state.active().turns[0].response(), response);
 }
@@ -460,18 +463,23 @@ fn remote_transcript_renders_mermaid_in_user_and_assistant_messages_and_copies_t
         done.recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .expect("background diagram worker should wake both transcript messages");
     }
+    // Let the diagram rows finish growing before aiming at the footer.
+    advance(&mut rt, 0.7);
     let copy = rt
         .elements()
         .into_iter()
         .find(|e| !e.exiting && e.label.as_deref() == Some("Copy response"))
         .expect("assistant copy action");
-    let [x, y, width, height] = copy.visible;
-    assert!(width > 0.0 && height > 0.0, "hidden copy action");
-    let (x, y) = (x + width * 0.5, y + height * 0.5);
+    assert!(
+        copy.rect[1] + copy.rect[3] <= element(&rt, "message-composer").rect[1],
+        "{copy:?}"
+    );
+    let key = copy.key.unwrap();
+    let (x, y) = rt.find(&key).unwrap();
     rt.pointer_move(x, y);
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    advance(&mut rt, 0.1);
+    advance(&mut rt, 0.25);
+    assert!(element(&rt, &key).opacity > 0.9);
+    click(&mut rt, &key);
     assert_eq!(
         clipboard.text().as_deref().map(String::as_str),
         Some(message.as_str())

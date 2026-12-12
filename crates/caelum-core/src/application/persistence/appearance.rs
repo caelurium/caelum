@@ -89,7 +89,7 @@ impl Preferences {
 
     pub fn reset_appearance(&mut self) {
         self.theme = "system".into();
-        self.theme_family = "caelum".into();
+        self.theme_family = Self::DEFAULT_THEME_FAMILY.into();
         *self.mode_themes = Default::default();
         self.accent_color = "theme".into();
         self.density = TranscriptDensity::Comfortable;

@@ -128,13 +128,15 @@ impl Services {
                     }
                 }
                 checkout.directories.insert(path.clone(), page);
+                checkout.directory_revision = self.revision;
             }
             (Task::File { path, .. }, TaskReply::File(file)) => {
                 checkout.files.insert(path.clone(), file);
             }
-            (Task::Search { query, .. }, TaskReply::Search(results)) => {
+            (Task::Search { query, mode, .. }, TaskReply::Search(results)) => {
                 checkout.search = Some(results);
                 checkout.search_query = query.clone();
+                checkout.search_mode = Some(*mode);
             }
             (
                 Task::Git { project } | Task::SwitchBranch { project, .. },
@@ -199,14 +201,26 @@ impl Services {
                 });
             }
             (_, TaskReply::Worktrees(listing)) => {
+                checkout.ssh_worktrees.clear();
                 checkout.worktrees = listing;
+                checkout.worktrees_revision = id;
+            }
+            (
+                Task::Worktrees { .. },
+                TaskReply::SshBranches {
+                    listing,
+                    checked_out,
+                },
+            ) => {
+                checkout.ssh_worktrees = checked_out;
+                checkout.worktrees = Some(listing);
                 checkout.worktrees_revision = id;
             }
             (
                 Task::CreateWorktree {
                     directory, project, ..
                 },
-                TaskReply::Worktree(_),
+                TaskReply::Worktree(_) | TaskReply::SshWorktree(_),
             ) => next.push(Task::Worktrees {
                 project: project.clone(),
                 directory: directory.clone(),

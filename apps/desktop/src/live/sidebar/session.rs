@@ -2,10 +2,17 @@ use super::live;
 use crate::{Workspace, quiet_button, ui};
 use caelum_core::application::presentation::ActivityKind;
 use caelum_protocol::GitHubPullRequest;
-use rune::{El, icon, row, text};
-use rune_kit::{Kit, glyphs};
+use rune::{El, icon, row};
+use rune_kit::{ControlSize, Kit, glyphs};
 
-pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count: usize) -> El {
+pub(super) fn view(
+    s: &Workspace,
+    k: &Kit,
+    index: usize,
+    position: usize,
+    count: usize,
+    projects: bool,
+) -> El {
     let l = live(s);
     if let Some(editor) =
         crate::commands::rename::view(s, index, crate::commands::rename::Place::Row, k)
@@ -14,11 +21,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
     }
     let app = &l.app;
     let session = &app.sessions[index];
-    let selected = app.selected == Some(index)
-        && !matches!(
-            l.panels.screen,
-            crate::panels::Screen::Home | crate::panels::Screen::Overview
-        );
+    let selected = l.sidebar_focus() == Some(index);
     let error = session.error.as_deref().or_else(|| {
         session
             .conversation
@@ -26,31 +29,10 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
             .notice()
             .map(|n| n.message.as_str())
     });
+    let path = &session.scope.project;
     let personal = app
-        .native_checkout(&session.scope.project)
-        .filter(|checkout| checkout.ssh_machine_id().is_some());
-    let (project, branch) = if session.unbound {
-        ("General", "No project".to_owned())
-    } else if let Some(checkout) = personal {
-        let endpoint = checkout
-            .ssh_machine_id()
-            .and_then(|machine| app.remote.saved.ssh_machines.get(machine))
-            .map(|machine| format!("SSH · {}", machine.display_address()))
-            .unwrap_or_else(|| "SSH".to_owned());
-        (
-            checkout
-                .machine()
-                .map_or("SSH machine", |machine| machine.name.as_str()),
-            endpoint,
-        )
-    } else {
-        let project = crate::checkouts::project_name(app, app.group_path(&session.scope.project));
-        let branch = app
-            .session_branch(session)
-            .unwrap_or("No branch")
-            .to_owned();
-        (project, branch)
-    };
+        .native_checkout(path)
+        .and_then(|checkout| Some((checkout, checkout.ssh_machine_id()?)));
     let pending = app.needs_input(session);
     let activity = crate::activity::session_activity(s, index);
     let waiting = !session.archiving()
@@ -92,35 +74,42 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
         k.c.text_muted
     };
     let mark = if session.working() && !pending && !waiting {
-        Some(ui::busy_icon(&ui::CLOCK, 10.0, k))
+        Some(ui::busy_icon(&ui::MATRIX, 12.0, k))
     } else if !status.is_empty() {
         Some(
             rune::el()
-                .size(5.0, 5.0)
+                .size(6.0, 6.0)
                 .radius(3.0)
                 .fill(ink)
+                .help(error.unwrap_or_default())
                 .a11y_hidden(),
         )
     } else {
         None
     };
     let action_key = format!("session-actions-{index}");
-    let action_visible = selected
-        || l.focus_key
-            .as_ref()
-            .is_some_and(|key| key.ends_with(&action_key))
+    let action_visible = l
+        .focus_key
+        .as_ref()
+        .is_some_and(|key| key.ends_with(&action_key))
         || crate::context::is_open_for(s, &action_key);
-    let mut actions = row().gap(2.0).center_y().child(
+    let mut actions = row().center_y().child(
         quiet_button(&ui::MORE, "Session actions")
+            .control_size(ControlSize::Small)
             .on_press(move |s: &mut Workspace| crate::context::session_button(s, index))
             .build(k)
-            .size(20.0, 20.0)
-            .key(action_key)
-            .group_opacity(if action_visible { 1.0 } else { 0.0 }, 1.0),
+            .key(action_key),
     );
     if !super::super::archive_disabled(l, index) {
+        let (glyph, label) = if session.archived() {
+            (&ui::TRASH, "Delete session permanently")
+        } else {
+            (&glyphs::CLOSE, "Archive session")
+        };
         actions = actions.child(
-            quiet_button(&glyphs::CLOSE, "Close")
+            quiet_button(glyph, label)
+                .control_size(ControlSize::Small)
+                .help(label)
                 .on_press(move |s: &mut Workspace| {
                     let l = super::live_mut(s);
                     if l.app.sessions[index].archived() {
@@ -130,10 +119,9 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
                     }
                 })
                 .build(k)
-                .size(20.0, 20.0)
+                .help_side(rune::Side::Right)
                 .key("close")
-                .focusable(false)
-                .group_opacity(0.0, 1.0),
+                .focusable(false),
         );
     }
     let pull_request = app
@@ -156,6 +144,8 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
         Some((
             if pending || subagents {
                 status
+            } else if personal.is_some() {
+                "Waiting"
             } else {
                 "Waiting on commands"
             },
@@ -174,34 +164,93 @@ pub(super) fn view(s: &Workspace, k: &Kit, index: usize, position: usize, count:
     } else {
         None
     };
-    let glyph = Some(
+    let glyph = mark.is_none().then(|| {
         icon(ui::provider_glyph(session.scope.provider), 14.0)
             .color(k.c.icon_muted)
-            .a11y_hidden(),
-    );
+            .a11y_hidden()
+    });
     let age = super::age(session.last_activity, l.feed.displayed_at()).0;
+    let provider = session.scope.provider.name();
+    let (owner, detail, location) = if session.unbound {
+        let mixed = !projects && super::Feed::for_view(l) != super::Feed::General;
+        (mixed.then_some("General"), "", "General".to_owned())
+    } else if let Some((checkout, id)) = personal {
+        let machine = app.remote.saved.ssh_machines.get(id);
+        // A blank name in Settings defaults to the SSH destination.
+        let name = machine.map_or(checkout.title(), |m| {
+            if m.name == m.destination
+                && let Some((_, host)) = m.destination.split_once('@')
+            {
+                host
+            } else {
+                &m.name
+            }
+        });
+        let group = app.session_group(path);
+        let project = if app.native_checkout(group).is_some() {
+            checkout.personal_folder()
+        } else {
+            Some(crate::checkouts::project_name(app, group))
+        }
+        .filter(|p| !p.is_empty() && *p != name);
+        let branch = if session.archived() {
+            app.session_branch(session)
+        } else {
+            crate::checkouts::branch_label(app, path).or_else(|| app.session_branch(session))
+        };
+        let mut location = name.to_owned();
+        for label in project.into_iter().chain(branch) {
+            location.push_str(" · ");
+            location.push_str(label);
+        }
+        if let Some(machine) = machine {
+            location.push_str("\nSSH · ");
+            location.push_str(&machine.display_address());
+        }
+        location.push('\n');
+        location.push_str(
+            checkout
+                .root
+                .as_deref()
+                .unwrap_or(&checkout.source.repository),
+        );
+        // Pins, archives and search results can mix projects without headings.
+        let mixed =
+            session.pinned || session.archived() || !super::search_query(&l.panels).is_empty();
+        let detail = project
+            .filter(|_| mixed && badge.is_none())
+            .unwrap_or_default();
+        (Some(name), detail, location)
+    } else {
+        let project = crate::checkouts::project_name(app, app.group_path(path));
+        let branch = app.session_branch(session).unwrap_or("No branch");
+        (
+            (!projects).then_some(project),
+            branch,
+            format!("{project}, {branch}"),
+        )
+    };
+    let mut description = format!("{location}, {provider}");
+    for detail in [status, age.as_str(), error.unwrap_or_default()] {
+        if !detail.is_empty() {
+            description.push_str(", ");
+            description.push_str(detail);
+        }
+    }
     let item = super::row::Card {
         glyph,
-        project,
+        owner,
         pull_request,
         status: badge,
-        detail: &branch,
+        detail,
+        ssh: personal.map(|_| location.as_str()),
         title: &session.title,
         age: &age,
         mark,
-        actions: Some(actions),
+        actions: Some((actions, action_visible)),
     }
     .build(k, selected, position, count)
-    .description(format!(
-        "{project}, {branch}, {}, {status}, {age}",
-        session.scope.provider.name()
-    ))
-    .help(format!(
-        "{}\n{branch}\n{} · {status}\n{}",
-        app.checkout_directory(&session.scope.project),
-        session.scope.provider.name(),
-        error.unwrap_or("")
-    ))
+    .description(description)
     .key(format!("live-session-{index}"))
     .on_press(move |s: &mut Workspace| {
         super::select(s, index);
@@ -244,7 +293,7 @@ fn pull_request_button(
             .center_y()
             .radius(4.0)
             .child(icon(&ui::PULL_REQUEST, 11.0).color(ink).a11y_hidden())
-            .child(text(number).font(k.ty.small_medium).color(ink)),
+            .child(ui::metadata(number, k).color(ink)),
     )
     .role("button")
     .label(&label)
@@ -264,11 +313,7 @@ fn merged_badge(number: u64, k: &Kit) -> El {
         .center_y()
         .radius(4.0)
         .child(icon(&ui::PULL_REQUEST, 11.0).color(ink).a11y_hidden())
-        .child(
-            text(format!("#{number}"))
-                .font(k.ty.small_medium)
-                .color(ink),
-        )
+        .child(ui::metadata(format!("#{number}"), k).color(ink))
         .role("status")
         .label(label.clone())
         .help(label)

@@ -283,6 +283,50 @@ fn sessions_slash_command_opens_provider_history_and_resumes_a_selected_session(
 }
 
 #[test]
+fn a_provider_refresh_cannot_replace_the_highlight_or_the_opposite_split_draft() {
+    use crate::live::{live, live_mut};
+    for move_cursor in [false, true] {
+        let mut rt = design_runtime("messages", (1280., 900.));
+        fill(&mut rt, "live-draft-0", "Keep the primary draft");
+        rt.update(|s, _| {
+            let l = live_mut(s);
+            for i in [1, 2] {
+                l.app.sessions[i].scope = l.app.sessions[0].scope.clone();
+                l.app.sessions[i].remote_id = Some(format!("remote-{i}"));
+                l.app.sessions[i].title = format!("Matching history {i}");
+            }
+            crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical);
+        });
+        advance(&mut rt, 0.3);
+        fill(&mut rt, "live-draft-1", "Keep the second draft");
+        fill(&mut rt, "live-draft-1", "/sessions");
+        key(&mut rt, Key::Enter, Mods::default());
+        advance(&mut rt, 0.2);
+        fill(&mut rt, "scoped-session-search", "matching history");
+        if move_cursor {
+            key(&mut rt, Key::Down, Mods::default());
+        }
+        let highlighted = if move_cursor { 2 } else { 1 };
+        assert!(element(&rt, &format!("provider-session-{highlighted}")).item_selected);
+        rt.update(|s, _| live_mut(s).app.sessions[highlighted].title = "Renamed".into());
+        advance(&mut rt, 0.2);
+        key(&mut rt, Key::Enter, Mods::default());
+        assert!(element(&rt, "scoped-session-search").focused);
+        assert_eq!(live(&rt.state).secondary_session(), Some(1));
+        key(&mut rt, Key::Down, Mods::default());
+        key(&mut rt, Key::Enter, Mods::default());
+        advance(&mut rt, 0.3);
+        let l = live(&rt.state);
+        assert!(l.commands.sessions.is_none());
+        assert_eq!(l.app.selected, Some(0));
+        assert_eq!(l.secondary_session(), Some(3 - highlighted));
+        assert_eq!(l.drafts[0].text, "Keep the primary draft");
+        assert_eq!(l.drafts[1].text, "Keep the second draft");
+        assert!(element(&rt, &format!("live-draft-{}", 3 - highlighted)).focused);
+    }
+}
+
+#[test]
 fn dismissing_provider_history_restores_sidebar_filters_visibility_and_draft() {
     let mut rt = live_runtime_size((800., 620.));
     rt.update(|s, _| {
@@ -304,6 +348,38 @@ fn dismissing_provider_history_restores_sidebar_filters_visibility_and_draft() {
     assert_eq!(l.panels.sessions.text, "original filter");
     assert!(l.panels.archived);
     assert_eq!(l.drafts[0].text, "Unsent work");
+}
+
+#[test]
+fn launcher_opens_a_worktree_in_the_focused_pane_and_reuses_its_draft() {
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
+    fill(&mut rt, "live-draft-0", "Leave this in the primary pane");
+    rt.update(|s, _| crate::split::open_session(s, 1, crate::split::SplitOrientation::Horizontal));
+    advance(&mut rt, 0.3);
+    let mut created = None;
+    for _ in 0..2 {
+        show_launcher(&mut rt);
+        fill(&mut rt, "launch-search", "rune key-navigation");
+        key(&mut rt, Key::Enter, Mods::default());
+        advance(&mut rt, 0.3);
+        let l = crate::live::live(&rt.state);
+        let index = l.secondary_session().unwrap();
+        assert_eq!(l.app.selected, Some(0));
+        assert_eq!(l.drafts[0].text, "Leave this in the primary pane");
+        assert_eq!(
+            l.app.sessions[index].scope.project,
+            "/worktrees/rune/key-navigation"
+        );
+        let field = format!("live-draft-{index}");
+        assert!(element(&rt, &field).focused);
+        if let Some(previous) = created {
+            assert_eq!(index, previous);
+            assert_eq!(l.drafts[index].text, "The worktree draft");
+        } else {
+            created = Some(index);
+            fill(&mut rt, &field, "The worktree draft");
+        }
+    }
 }
 
 #[test]

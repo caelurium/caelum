@@ -1,24 +1,15 @@
 //! Native preview registrations, shared by the app and interaction harness.
-use super::scene;
-use super::turns;
-use crate::{Workspace, panels};
+use super::{scene, turns};
+use crate::{Workspace, panels, remote};
 use caelum_core::application::TranscriptDensity;
 
 type Scene = (&'static str, fn(&mut Workspace));
 
 pub(crate) const SCENES: &[Scene] = &[
-    ("native-connected", |s| {
-        crate::remote::scene(s, "native-connected")
-    }),
-    ("native-offline", |s| {
-        crate::remote::scene(s, "native-offline")
-    }),
-    ("remote-creating", |s| {
-        crate::remote::scene(s, "remote-creating")
-    }),
-    ("remote-working", |s| {
-        crate::remote::scene(s, "remote-working")
-    }),
+    ("native-connected", |s| remote::scene(s, "native-connected")),
+    ("native-offline", |s| remote::scene(s, "native-offline")),
+    ("remote-creating", |s| remote::scene(s, "remote-creating")),
+    ("remote-working", |s| remote::scene(s, "remote-working")),
     ("remote-trace", |s| crate::remote::scene(s, "remote-trace")),
     ("remote-setup-failed", |s| {
         crate::remote::scene(s, "remote-setup-failed")
@@ -50,18 +41,24 @@ pub(crate) const SCENES: &[Scene] = &[
     ("remote-settings", |s| {
         crate::remote::scene(s, "remote-settings")
     }),
-    ("ssh-machines", |s| crate::remote::scene(s, "ssh-machines")),
+    ("ssh-machines", |s| remote::scene(s, "ssh-machines")),
+    ("ssh-overview", |s| remote::scene(s, "ssh-overview")),
+    ("ssh-project", |s| remote::scene(s, "ssh-project")),
+    ("ssh-worktree", |s| remote::scene(s, "ssh-worktree")),
+    ("ssh-branches", |s| remote::scene(s, "ssh-branches")),
+    ("ssh-folders", |s| remote::scene(s, "ssh-folders")),
+    ("ssh-archive", |s| remote::scene(s, "ssh-archive")),
+    ("ssh-delete", |s| remote::scene(s, "ssh-delete")),
+    ("ssh-opencode-v1", |s| remote::scene(s, "ssh-opencode-v1")),
     ("ssh-checkout-picker", |s| {
-        crate::remote::scene(s, "ssh-checkout-picker")
+        remote::scene(s, "ssh-checkout-picker")
     }),
-    ("ssh-machine-form", |s| {
-        crate::remote::scene(s, "ssh-machine-form")
-    }),
+    ("ssh-machine-form", |s| remote::scene(s, "ssh-machine-form")),
     ("ssh-machine-detail", |s| {
-        crate::remote::scene(s, "ssh-machine-detail")
+        remote::scene(s, "ssh-machine-detail")
     }),
     ("ssh-machine-forget", |s| {
-        crate::remote::scene(s, "ssh-machine-forget")
+        remote::scene(s, "ssh-machine-forget")
     }),
     ("subagent-running", |s| {
         crate::subagents::scene(s, "running")
@@ -111,8 +108,12 @@ pub(crate) const SCENES: &[Scene] = &[
     ("composer-paste", pasted_context),
     ("composer-multiline", |s| scene(s, "composer-multiline")),
     ("composer-queued", |s| scene(s, "composer-queued")),
+    ("composer-inbox", |s| scene(s, "composer-inbox")),
     ("checkpoints", checkpoints),
     ("composer-queue-error", |s| scene(s, "composer-queue-error")),
+    ("composer-queue-waiting", |s| {
+        scene(s, "composer-queue-waiting")
+    }),
     ("composer-attachments", |s| scene(s, "composer-attachments")),
     ("composer-long", |s| scene(s, "composer-long")),
     ("composer-attachment-status", |s| {
@@ -126,6 +127,7 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     ("files-tabs", |s| scene(s, "files-tabs")),
     ("files-tree", |s| scene(s, "files-tree")),
+    ("files-search", |s| scene(s, "files-search")),
     ("terminal", crate::panels::terminal_scene),
     ("tools-collapsed", |s| scene(s, "tools-collapsed")),
     ("tool-running", |s| scene(s, "tool-running")),
@@ -200,6 +202,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("shells-many", |s| scene(s, "shells-many")),
     ("shells-collapsed", |s| scene(s, "shells-collapsed")),
     ("vercel", |s| scene(s, "vercel")),
+    ("vercel-solo", super::feed::solo),
+    ("vercel-workspace", |s| scene(s, "vercel-workspace")),
     ("vercel-settings", |s| scene(s, "vercel-settings")),
     ("sidebar-projects", |s| scene(s, "sidebar-projects")),
     ("session-feed", |s| scene(s, "session-feed")),
@@ -209,19 +213,27 @@ pub(crate) const SCENES: &[Scene] = &[
     ("session-review-feedback", |s| {
         scene(s, "session-review-feedback")
     }),
+    ("review-inbox", |s| {
+        scene(s, "session-feed");
+        scene(s, "session-review-feedback");
+    }),
     ("session-feed-colours", |s| scene(s, "session-feed-colours")),
     ("session-feed-current", |s| scene(s, "session-feed-current")),
     ("session-feed-empty", |s| scene(s, "session-feed-empty")),
     ("session-feed-many", |s| scene(s, "session-feed-many")),
+    ("thread-tabs", |s| scene(s, "thread-tabs")),
     ("messages", |s| scene(s, "messages")),
     ("archive", |s| scene(s, "archive")),
     ("overview", |s| scene(s, "overview")),
     ("overview-empty", |s| scene(s, "overview-empty")),
     ("overview-blocked", |s| scene(s, "overview-blocked")),
+    ("overview-image", |s| scene(s, "overview-image")),
     ("overview-long", |s| scene(s, "overview-long")),
     ("overview-stale", |s| scene(s, "overview-stale")),
     ("overview-cached", |s| scene(s, "overview-cached")),
     ("worktrees", |s| scene(s, "worktrees")),
+    ("worktree-manager", |s| scene(s, "worktree-manager")),
+    ("worktree-discard", |s| scene(s, "vercel-worktree-discard")),
     ("vercel-worktrees", |s| scene(s, "vercel-worktrees")),
     ("vercel-worktrees-empty", |s| {
         scene(s, "vercel-worktrees-empty")
@@ -236,6 +248,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("sidebar-worktrees-vercel", |s| {
         scene(s, "sidebar-worktrees-vercel")
     }),
+    ("project-destinations", |s| scene(s, "project-destinations")),
     ("worktrees-empty", |s| scene(s, "worktrees-empty")),
     ("worktrees-loading", |s| scene(s, "worktrees-loading")),
     ("worktrees-error", |s| scene(s, "worktrees-error")),
@@ -350,10 +363,8 @@ pub(crate) const SCENES: &[Scene] = &[
         l.drafts[0].set_caret(draft.len());
         l.drafts[0].focused = true;
     }),
-    ("composer-split", |s| {
-        scene(s, "composer-multiline");
-        crate::split::open_session(s, 1, crate::split::SplitOrientation::Horizontal);
-    }),
+    ("composer-split", turns::composer_split),
+    ("composer-split-many", turns::split_many),
     ("models-settings", |s| {
         super::models::scene(s, "models-settings")
     }),
@@ -626,13 +637,12 @@ pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
     use caelum_core::application::Provider;
     use serde_json::json;
 
-    if name == "timeline" || name == "vercel-timeline" {
-        if name == "vercel-timeline" {
-            l.app.preferences.theme_family = "vercel".into();
-            l.app.preferences.accent_color = "theme".into();
-        }
+    if name == "vercel-timeline" {
+        super::turns::timeline_page(l);
+    } else if name == "timeline" {
         let session = &mut l.app.sessions[0];
         session.conversation = Default::default();
+        let end = super::turns::timeline_clock();
         let turns: Vec<_> = (0..48)
             .map(|n| {
                 let (prompt, reply) = super::turns::timeline_exchange(n);
@@ -664,8 +674,7 @@ pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
                 }));
                 json!({
                     "id": format!("turn-{n}"),
-                    "createdAt": caelum_core::application::presentation::now()
-                        .saturating_sub((48 - n) * 3_600_000),
+                    "createdAt": end - (47 - n) * 660_000 - if n < 41 { 72_000_000 } else { 0 },
                     "status": "completed",
                     "items": items
                 })
@@ -680,37 +689,18 @@ pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
     }
 }
 
-pub(super) fn composer_queue(session: &mut caelum_core::application::Session, name: &str) {
-    if matches!(name, "composer-queued" | "composer-queue-error") {
-        session.conversation.set_working(name == "composer-queued");
-        session.queue = [
-            "Review keyboard focus and session switching.",
-            "Check attachments and multiline drafts.",
-        ]
-        .map(|text| caelum_core::application::QueuedPrompt {
-            skills: Vec::new(),
-            provider_command: false,
-            text: text.into(),
-            options: session.options.clone(),
-        })
-        .into();
-        if name == "composer-queue-error" {
-            session.pause_queue();
-            session.error = Some("The provider is unavailable. Resume when it reconnects.".into());
-        }
-    }
-}
-
 pub(super) fn apply_stats(l: &mut crate::live::Live, project: &str, name: &str) {
     use serde_json::json;
     let tokens = json!({"input":420000,"output":120000,"reasoning":80000,"cache":{"read":920000,"write":12000}});
     l.app.services.checkouts.get_mut(project).unwrap().stats = Some(serde_json::from_value(json!({
-        "range":{"from":0,"to":1800000000000_u64},"sessions":24,"subagents":8,"prompts":126,"steps":372,
+        "range":{"from":0,"to":1800000000000_u64},"sessions":24,"subagents":8,"prompts":126,"steps":393,
         "tokens":tokens,
-        "cost":14.28,"durationMs":7382000,"activeDays":12,"streak":4,
-        "activity":(1..=30).map(|i| json!({"date":format!("2026-10-{i:02}"),"steps":if i%6==0 {0} else {(i*17)%35+2}})).collect::<Vec<_>>(),
-        "models":[{"model":{"providerID":"openai","id":"gpt-5.3-codex"},"steps":242,"tokens":tokens,"cost":10.14},
-            {"model":{"providerID":"anthropic","id":"claude-sonnet-4-6"},"steps":130,"tokens":tokens,"cost":4.14}]
+        "cost":14.28,"durationMs":7382000,"activeDays":25,"streak":4,
+        "activity":(1..=30).map(|i| json!({"date":format!("2026-10-{i:02}"),"steps":if i%6==2 {0} else {(i*17)%27+2}})).collect::<Vec<_>>(),
+        "models":[{"model":{"providerID":"openai","id":"gpt-5.3-codex"},"steps":242,"cost":10.14,
+            "tokens":{"input":270000,"output":90000,"reasoning":60000,"cache":{"read":650000,"write":8000}}},
+            {"model":{"providerID":"anthropic","id":"claude-sonnet-4-6"},"steps":151,"cost":4.14,
+            "tokens":{"input":150000,"output":30000,"reasoning":20000,"cache":{"read":270000,"write":4000}}}]
     })).unwrap());
     let checkout = l.app.services.checkouts.get_mut(project).unwrap();
     checkout.stats_projects = vec![

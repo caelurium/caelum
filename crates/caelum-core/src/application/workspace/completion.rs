@@ -210,7 +210,7 @@ impl Workspace {
                     Pending::Details(_) => {}
                     Pending::List(scope)
                     | Pending::ListArchived(scope)
-                    | Pending::Choices(scope) => {
+                    | Pending::Choices { scope, .. } => {
                         self.notices.insert(scope, error);
                     }
                     Pending::Resume(index) | Pending::History(index) => {
@@ -450,7 +450,7 @@ impl Workspace {
             (Pending::ListArchived(scope), Reply::Sessions(summaries)) => {
                 self.apply_summaries(request, &scope, summaries, true);
             }
-            (Pending::Choices(scope), Reply::Choices(choices)) => {
+            (Pending::Choices { scope, stale }, Reply::Choices(choices)) => {
                 for session in self
                     .sessions
                     .iter_mut()
@@ -460,7 +460,10 @@ impl Workspace {
                         session.options.model = choices.default_model.clone();
                     }
                 }
-                self.choices.insert(scope, choices);
+                self.choices.insert(scope.clone(), choices);
+                if stale {
+                    self.agents_updated(scope);
+                }
             }
             (Pending::Resume(index), Reply::Session(summary)) => {
                 self.complete_resume(request, index, summary, None);

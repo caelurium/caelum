@@ -1,6 +1,7 @@
 use super::{Pending, Workspace};
 use crate::application::{Command, Provider, Reply, Scope, Task, TaskReply};
 
+#[derive(Clone, Copy)]
 pub enum WorktreeDestination {
     Session(Provider),
     Background(Provider),
@@ -65,7 +66,7 @@ impl Workspace {
                 return;
             }
         }
-        if let Task::RemoveWorktree { path, project } = &task {
+        if let Task::RemoveWorktree { path, project, .. } = &task {
             if self.worktree_lifecycle.guard.is_reserved(path) {
                 self.services
                     .checkouts
@@ -204,6 +205,28 @@ impl Workspace {
         self.launches.remove(&request);
     }
 
+    fn open_created_worktree(&mut self, path: &str, destination: WorktreeDestination) {
+        match destination {
+            WorktreeDestination::Session(provider) => {
+                if self.native_checkout(path).is_some() {
+                    self.new_session(Scope {
+                        project: path.into(),
+                        provider,
+                    });
+                } else {
+                    self.launch_project(path.into(), provider);
+                }
+            }
+            WorktreeDestination::Background(provider) => {
+                self.new_background_session(Scope {
+                    project: path.into(),
+                    provider,
+                });
+            }
+            WorktreeDestination::Home(_) => self.home_select_project(path.into()),
+        }
+    }
+
     pub fn open_file(&mut self, project: String, path: String) {
         let checkout = self.services.checkouts.entry(project.clone()).or_default();
         if !checkout.tabs.contains(&path) {
@@ -242,7 +265,14 @@ impl Workspace {
         task: Task,
         result: Result<Reply, String>,
     ) {
-        let launch = self.launches.remove(&request);
+        let launch = self
+            .launches
+            .remove(&request)
+            .filter(|(destination, navigation)| {
+                *navigation == self.navigation && !self.closed_since(task.project(), request)
+                    && !matches!(destination, WorktreeDestination::Home(g) if *g != self.home.generation())
+            })
+            .map(|(destination, _)| destination);
         if !self.services.current(request, &task) {
             self.release_worktree_prune_guard(&task);
             self.services
@@ -250,11 +280,19 @@ impl Workspace {
             return;
         }
         let result = result.and_then(|r| {
-            if let Reply::Task(r) = r {
-                Ok(r)
-            } else {
-                Err("Unexpected workspace response".into())
+            let Reply::Task(reply) = r else {
+                return Err("Unexpected workspace response".into());
+            };
+            if let (
+                Task::CreateWorktree { project, .. },
+                TaskReply::SshWorktree(root),
+                Some(destination),
+            ) = (&task, &reply, launch)
+            {
+                let scope = self.register_ssh_worktree(project, root)?;
+                self.open_created_worktree(&scope.project, destination);
             }
+            Ok(reply)
         });
         self.note_worktree_completion(&task, &result);
         if let Ok(TaskReply::Preferences(settings)) = &result {
@@ -305,6 +343,23 @@ impl Workspace {
         {
             self.attach_check_logs_to_child(url, head, logs);
         }
+        if let (
+            Task::RemoveWorktree {
+                project,
+                path,
+                discard: None,
+            },
+            Ok(TaskReply::WorktreeChanges(changes)),
+        ) = (&task, &result)
+        {
+            if changes.path == *path
+                && self.project_is_open(project)
+                && !self.closed_since(project, request)
+            {
+                self.worktree_discards
+                    .push_back((request, project.clone(), changes.clone()));
+            }
+        }
         if let Ok(TaskReply::Worktree(worktree)) = &result {
             if let Task::CreateWorktree { project, .. } = &task {
                 self.managed_worktrees.insert(worktree.path.clone());
@@ -315,32 +370,14 @@ impl Workspace {
                 self.refresh_project_config(&worktree.project.path);
                 self.handle_created_worktree_setup(&root, &worktree.project.path);
                 if !self.complete_ci_fix_worktree(request, worktree) {
-                    if let Some((destination, _)) = launch.filter(|(_, navigation)| {
-                        *navigation == self.navigation && !self.closed_since(project, request)
-                    }) {
+                    if let Some(destination) = launch {
                         let path = &worktree.project.path;
                         if !matches!(destination, WorktreeDestination::Session(_))
                             && !self.projects.iter().any(|p| &p.path == path)
                         {
                             self.projects.push(worktree.project.clone());
                         }
-                        match destination {
-                            WorktreeDestination::Session(provider) => {
-                                self.launch_project(path.clone(), provider);
-                            }
-                            WorktreeDestination::Background(provider) => {
-                                self.new_background_session(Scope {
-                                    project: path.clone(),
-                                    provider,
-                                });
-                            }
-                            WorktreeDestination::Home(generation)
-                                if self.home.generation() == generation =>
-                            {
-                                self.home_select_project(path.clone());
-                            }
-                            WorktreeDestination::Home(_) => {}
-                        }
+                        self.open_created_worktree(path, destination);
                     }
                 }
             }
@@ -419,7 +456,7 @@ impl Workspace {
             ) {
                 if let Task::Worktrees { project, directory } = &mut next {
                     if matches!(task, Task::SwitchBranch { .. }) {
-                        *project = self.group_path(project).to_owned();
+                        *project = self.worktree_project(project).to_owned();
                     } else if !self.projects.iter().any(|p| p.path == *project) {
                         if let Some(root) = self
                             .project_roots

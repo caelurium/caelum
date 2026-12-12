@@ -3,18 +3,20 @@ mod files;
 mod project;
 mod session;
 mod workspace;
+mod worktree;
 
 pub(crate) use files::path;
-pub(crate) use project::project;
-pub(crate) use project::remote_checkout;
+pub(crate) use project::{project, project_group, remote_checkout};
 pub(crate) use session::{actions as session, button as session_button};
 pub(crate) use workspace::button as workspace_button;
 pub(crate) use workspace::workspace;
+pub(crate) use worktree::{actions as worktree, button as worktree_button};
 
 use std::rc::Rc;
 
 use crate::{
     Workspace,
+    composer::chrome::Draft,
     live::{Live, live, live_mut},
     panels, ui,
 };
@@ -43,7 +45,15 @@ enum Anchor {
     /// A secondary press anchors at the pointer.
     Point(PointerPress),
     /// A row control opens the same menu directly below itself.
-    Trigger { key: String, menu: &'static str },
+    Trigger {
+        key: String,
+        menu: &'static str,
+        label: &'static str,
+    },
+    Tabs {
+        menu: &'static str,
+        label: &'static str,
+    },
     /// The workspace menu anchors to its own toolbar button.
     Workspace,
 }
@@ -87,8 +97,10 @@ struct Scope {
 
 impl Scope {
     fn of(l: &Live) -> Self {
+        let session = crate::split::composer_target(l).or(l.app.selected);
+        let project = panels::inspector_project(l);
         Self {
-            session: l.app.selected,
+            session,
             remote: l.app.remote.saved.selected.as_ref().and_then(|id| {
                 l.app
                     .remote
@@ -97,24 +109,20 @@ impl Scope {
                     .get(id)
                     .map(|c| (id.clone(), c.thread.editor_key(id).to_owned()))
             }),
-            project: l.app.active_project.clone(),
             screen: l.panels.screen,
             inspector: l.panels.inspector,
             overlay: l.panels.overlay(),
             route: l.panels.route_id(),
             settings: l.panels.settings_page,
             models: l.models.is_open(),
-            side: l.commands.side_owner,
-            question: l
-                .app
-                .selected
+            side: session.filter(|i| l.commands.side_editors.contains_key(i)),
+            question: session
                 .and_then(|index| crate::questions::active(l, index).map(|p| p.request_id.clone())),
-            file: l
-                .app
-                .active_project
+            file: project
                 .as_ref()
                 .and_then(|p| l.app.services.checkouts.get(p))
                 .and_then(|c| c.selected_file.clone()),
+            project,
             review: l.panels.review.clone(),
             background: l.app.window_background,
         }
@@ -122,9 +130,11 @@ impl Scope {
 }
 
 struct Item {
-    id: &'static str,
-    key: Option<&'static str>,
-    title: &'static str,
+    id: String,
+    key: Option<String>,
+    title: String,
+    detail: Option<String>,
+    selected: Option<bool>,
     enabled: bool,
     danger: bool,
     icon: Option<&'static Icon>,
@@ -132,19 +142,21 @@ struct Item {
 }
 
 impl Item {
-    fn new(id: &'static str, title: &'static str) -> Self {
+    fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
         Self {
-            id,
+            id: id.into(),
             key: None,
-            title,
+            title: title.into(),
+            detail: None,
+            selected: None,
             enabled: true,
             danger: false,
             icon: None,
             shortcut: None,
         }
     }
-    fn key(mut self, key: &'static str) -> Self {
-        self.key = Some(key);
+    fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
         self
     }
     fn enabled(mut self, enabled: bool) -> Self {
@@ -165,6 +177,51 @@ impl Item {
     }
 }
 
+pub(crate) struct Tab {
+    pub id: String,
+    pub title: String,
+    pub detail: Option<String>,
+    pub selected: bool,
+}
+
+/// Use the same focus return, dismissal and stale-target checks as row menus.
+pub(crate) fn tab_switcher(
+    s: &Workspace,
+    k: &Kit,
+    menu: &'static str,
+    label: &'static str,
+    tabs: impl Fn(&Live) -> Vec<Tab> + 'static,
+    select: fn(&mut Workspace, &str, &mut Tx),
+) -> El {
+    let origin = format!("{menu}-trigger");
+    crate::quiet_button(&glyphs::CHEVRON_DOWN, label)
+        .expanded(is_open_for(s, &origin))
+        .on_press({
+            let origin = origin.clone();
+            move |s: &mut Workspace| {
+                let mut entries = Menu::new();
+                for (i, tab) in tabs(live(s)).into_iter().enumerate() {
+                    let mut item = Item::new(tab.id, tab.title).key(format!("{menu}-{i}"));
+                    item.detail = tab.detail;
+                    item.selected = Some(tab.selected);
+                    entries = entries.item(item);
+                }
+                if !entries.0.is_empty() {
+                    show(
+                        s,
+                        Anchor::Tabs { menu, label },
+                        origin.clone(),
+                        entries,
+                        select,
+                    );
+                }
+            }
+        })
+        .build(k)
+        .has_popup(rune::HasPopup::Menu)
+        .key(origin)
+}
+
 #[derive(Default)]
 struct Menu(Vec<Option<Item>>);
 impl Menu {
@@ -178,6 +235,38 @@ impl Menu {
     fn separator(mut self) -> Self {
         self.0.push(None);
         self
+    }
+
+    fn split_actions(mut self, l: &Live, choose_target: bool) -> Self {
+        use crate::split::SplitOrientation::{Horizontal, Vertical};
+
+        let width = l.window_width.get();
+        if l.app.selected.is_none() || !Horizontal.fits(width) {
+            return self;
+        }
+        if Vertical.fits(width) {
+            let title = if choose_target {
+                "Split right…"
+            } else {
+                "Open in split right"
+            };
+            self = self.item(
+                Item::new("split-vertical", title)
+                    .key("split-session-vertical")
+                    .icon(Vertical.icon()),
+            );
+        }
+        let title = if choose_target {
+            "Split below…"
+        } else {
+            "Open in split below"
+        };
+        self.item(
+            Item::new("split-horizontal", title)
+                .key("split-session-horizontal")
+                .icon(Horizontal.icon()),
+        )
+        .separator()
     }
 }
 
@@ -281,7 +370,7 @@ pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
             rune_kit::Menu::new("context").at(at.x, at.y),
             "Context menu",
         ),
-        Anchor::Trigger { key, menu } => {
+        Anchor::Trigger { key, menu, label } => {
             let at = rune::memo::window_layout(key).map_or(
                 PointerPress { x: 16.0, y: 60.0 },
                 |[x, y, _, height]| PointerPress {
@@ -289,21 +378,28 @@ pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                     y: y + height + 4.0,
                 },
             );
-            (rune_kit::Menu::new(*menu).at(at.x, at.y), "Session actions")
+            (rune_kit::Menu::new(*menu).at(at.x, at.y), *label)
         }
+        Anchor::Tabs { menu, label } => (
+            rune_kit::Menu::new(*menu).placement(rune_kit::Placement::BottomEnd),
+            *label,
+        ),
         Anchor::Workspace => (
             rune_kit::Menu::new("workspace").placement(rune_kit::Placement::BottomEnd),
             "Workspace menu",
         ),
     };
-    menu = menu.open(true).min_width(232.0);
+    let switcher = matches!(opened.anchor, Anchor::Tabs { .. });
+    menu = menu
+        .open(true)
+        .min_width(if switcher { 320.0 } else { 232.0 });
     for entry in &opened.menu.0 {
         let Some(item) = entry else {
             menu = menu.separator();
             continue;
         };
-        let id = item.id;
-        let mut row = MenuItem::new(item.title)
+        let id = item.id.clone();
+        let mut row = MenuItem::new(&item.title)
             .danger(item.danger)
             .disabled(!item.enabled)
             .on_select_tx(move |s: &mut Workspace, tx| {
@@ -312,10 +408,16 @@ pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 }
                 let opened = live_mut(s).context.opened.take().unwrap();
                 close(s);
-                (opened.choose)(s, id, tx);
+                (opened.choose)(s, &id, tx);
             });
-        if let Some(key) = item.key {
+        if let Some(key) = &item.key {
             row = row.key(key);
+        }
+        if let Some(detail) = &item.detail {
+            row = row.description(detail);
+        }
+        if let Some(selected) = item.selected {
+            row = row.checked(selected);
         }
         if let Some(icon) = item.icon {
             row = row.icon(icon);
@@ -336,7 +438,11 @@ pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         .modal(true, close)
         .on_key(|s: &mut Workspace, event, _| key(s, event))
         .focus_return(&opened.origin);
-    layers.push(surface);
+    layers.push(if switcher {
+        surface.max_w(400.0)
+    } else {
+        surface
+    });
 }
 
 fn selection(tx: &Tx, origin: &str) -> Option<String> {
@@ -452,7 +558,7 @@ pub fn file(
     origin: String,
 ) -> El {
     el.on_secondary_press(move |s: &mut Workspace, at, _| {
-        let owner = live(s).app.selected;
+        let owner = Draft::for_file(live(s), &project);
         let project = project.clone();
         let path = path.clone();
         let content = content.clone();
@@ -474,9 +580,7 @@ pub fn file(
             .item(
                 Item::new("attach", "Add to prompt")
                     .icon(&ui::FILE)
-                    .enabled(
-                        owner.is_some_and(|i| live(s).app.sessions[i].scope.project == project),
-                    ),
+                    .enabled(owner.is_some()),
             )
             .item(
                 Item::new("reveal", "Reveal in Finder")
@@ -491,12 +595,12 @@ pub fn file(
                     .join(&path)
                     .to_string_lossy(),
             ),
-            "attach" if live(s).app.selected == owner => {
-                if let Some(i) = owner.filter(|&i| live(s).app.sessions[i].scope.project == project)
-                {
-                    live_mut(s).app.attach(
-                        i,
-                        Attachment::new(path.clone(), content.clone(), range, false),
+            "attach" => {
+                if let Some(draft) = owner {
+                    draft.attach_snapshot(
+                        live_mut(s),
+                        &project,
+                        Attachment::new(path, content, range, false),
                     );
                 }
             }
@@ -504,91 +608,6 @@ pub fn file(
                 project: project.clone(),
                 path: path.clone(),
             }),
-            _ => {}
-        });
-    })
-}
-
-pub fn worktree(el: El, project: String, path: String, origin: String) -> El {
-    el.on_secondary_press(move |s: &mut Workspace, at, _| {
-        let app = &live(s).app;
-        let Some(tree) = app.services.worktrees(&project).and_then(|list| {
-            list.worktrees
-                .iter()
-                .find(|tree| !tree.main && tree.path == path)
-        }) else {
-            return;
-        };
-        let directory = tree.project.path.clone();
-        let can_open = tree.available && app.projects.iter().any(|p| p.path == directory);
-        let project = project.clone();
-        let path = path.clone();
-        let current_name = crate::checkouts::name(tree).to_owned();
-        let menu = Menu::new()
-            .item(
-                Item::new("split-vertical", "Open in split right")
-                    .icon(&rune_kit::shell::INSPECTOR)
-                    .enabled(can_open),
-            )
-            .item(
-                Item::new("split-horizontal", "Open in split below")
-                    .icon(&rune_kit::shell::INSPECTOR)
-                    .enabled(can_open),
-            )
-            .separator()
-            .item(Item::new("copy", "Copy worktree path").icon(&glyphs::COPY))
-            .item(
-                Item::new("reveal", "Reveal in Finder")
-                    .icon(&ui::FOLDER)
-                    .enabled(tree.available),
-            )
-            .item(
-                Item::new("rename", "Rename worktree")
-                    .icon(&ui::EDIT)
-                    .enabled(crate::worktree::rename_allowed(app, &project, &path)),
-            )
-            .separator()
-            .item(
-                Item::new("delete", "Delete worktree")
-                    .icon(&glyphs::CLOSE)
-                    .danger(true)
-                    .enabled(crate::checkouts::removal(app, &project, &path).is_some()),
-            );
-        show(s, at, origin.clone(), menu, move |s, pick, tx| match pick {
-            "split-vertical" => {
-                crate::split::open_checkout(
-                    s,
-                    &directory,
-                    crate::split::SplitOrientation::Vertical,
-                );
-            }
-            "split-horizontal" => {
-                crate::split::open_checkout(
-                    s,
-                    &directory,
-                    crate::split::SplitOrientation::Horizontal,
-                );
-            }
-            "copy" => tx.copy(path),
-            "reveal" => live_mut(s).app.task(Task::Reveal {
-                project: directory,
-                path: ".".into(),
-            }),
-            "rename" => {
-                crate::checkouts::manage(s, project.clone());
-                crate::worktree::begin_rename(
-                    s,
-                    project.clone(),
-                    path.clone(),
-                    current_name.clone(),
-                );
-            }
-            "delete" => {
-                let app = &mut live_mut(s).app;
-                if let Some(task) = crate::checkouts::removal(app, &project, &path) {
-                    app.task(task);
-                }
-            }
             _ => {}
         });
     })
@@ -614,8 +633,15 @@ pub fn pull_request(el: El, project: String, url: String) -> El {
     el.on_secondary_press(move |s: &mut Workspace, at, _| {
         let project = project.clone();
         let url = url.clone();
-        let menu = Menu::new()
-            .item(Item::new("open", "Open pull request").icon(&ui::BRANCH))
+        let mut menu = Menu::new().item(Item::new("open", "Open pull request").icon(&ui::BRANCH));
+        if live(s).can_split_review() {
+            menu = menu.item(
+                Item::new("split", "Open in split right")
+                    .icon(crate::split::SplitOrientation::Vertical.icon())
+                    .shortcut("⇧↵"),
+            );
+        }
+        let menu = menu
             .item(Item::new("browser", "Open in browser").icon(&ui::EXTERNAL))
             .separator()
             .item(Item::new("copy", "Copy pull request URL").icon(&glyphs::COPY));
@@ -625,7 +651,9 @@ pub fn pull_request(el: El, project: String, url: String) -> El {
             crate::code_view::source_key(&url, "pull-request"),
             menu,
             move |s, pick, tx| match pick {
-                "open" => panels::open_review(s, project, url),
+                "open" | "split" => {
+                    crate::overview::open_pull_request(s, project, url, pick == "split", tx)
+                }
                 "browser" => {
                     let _ = tx.open_url(&url);
                 }

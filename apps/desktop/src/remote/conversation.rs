@@ -40,7 +40,9 @@ pub(super) fn set_focus(l: &mut Live, focused: bool) {
 }
 
 pub(super) fn restore(l: &mut Live, tx: &mut Tx) -> bool {
-    if l.panels.placement(l.window_width.get()) == Some(crate::panels::Placement::Page) {
+    if l.panels.screen != crate::panels::Screen::Remote
+        || l.panels.placement(l.window_width.get()) == Some(crate::panels::Placement::Page)
+    {
         return l.remote.mounted.take().is_some();
     }
     let next = l.app.remote.saved.selected.as_ref().and_then(|id| {
@@ -181,7 +183,7 @@ pub(super) fn view(
         .child(
             row()
                 .w_full()
-                .max_w(840.0)
+                .max_w(crate::theme::READING_WIDTH)
                 .px(padding)
                 .h(42.0)
                 .gap(7.0)
@@ -337,14 +339,12 @@ pub(super) fn view(
                 } else {
                     "Choose Pi or Codex to start this VM conversation.".into()
                 }
-            } else if c.ssh_machine_id().is_some() {
-                format!("Message {provider} on this machine…")
             } else {
-                format!("Message {provider} on this VM…")
+                format!("Message {provider}…")
             },
             k.c.text_muted,
         )
-        .help("Enter to send · Shift+Enter for a new line")
+        .description("Enter to send · Shift+Enter for a new line")
         .color(k.c.text_base)
         .selection_color(k.selection())
         .w_full()
@@ -420,7 +420,8 @@ pub(super) fn view(
             )
             .on_press_tx(move |s, tx| send(s, tx, &owner))
             .build_composer_action(k)
-            .key("remote-send"),
+            .key("remote-send")
+            .help("Send message · Enter\nShift+Enter for a new line"),
         );
     }
     let draft_scroll = editors.draft_scroll.clone();

@@ -188,6 +188,9 @@ impl Connections {
             ..
         }) = self.lanes.get(id)
         else {
+            if project.starts_with("ssh://") {
+                return Err("Reconnect over SSH before opening a terminal.".into());
+            }
             return Err("Reconnect to the VM before opening a terminal.".into());
         };
         client.terminal()
@@ -262,6 +265,8 @@ impl Connections {
                 | Command::Resume(_)
                 | Command::List(_)
                 | Command::ListArchived(_)
+                | Command::Archive(..)
+                | Command::DeleteSession(_)
                 | Command::History(..)
                 | Command::CodexControlHistory(..)
                 | Command::Export(..)

@@ -41,7 +41,7 @@ fn selecting_ready_opencode_vm_opens_opencode_session_directly() {
 
 #[test]
 fn save_as_default_on_a_vm_keeps_its_model_effort_and_favorites_off_the_laptop_and_other_vms() {
-    use caelum_core::application::Options;
+    use caelum_core::application::{CodexPermissions, Options};
     let mut rt = design_runtime("", (800., 620.));
     rt.update(|s, _| crate::remote::scene(s, "native-connected"));
     advance(&mut rt, 0.2);
@@ -63,13 +63,23 @@ fn save_as_default_on_a_vm_keeps_its_model_effort_and_favorites_off_the_laptop_a
             .saved
             .checkouts
             .insert("other-checkout".into(), second);
+        app.choices.insert(
+            scope.clone(),
+            serde_json::from_value(serde_json::json!({
+                "models": [{"id": "on-vm", "name": "VM model", "efforts": []}],
+                "agents": []
+            }))
+            .unwrap(),
+        );
         app.sessions[slot].options = options.clone();
+        app.sessions[slot].options.permissions = Some(CodexPermissions::FullAccess);
         app.options_changed(slot);
         app.toggle_favorite_model(&scope, "on-vm");
     });
     let preferences = live(&rt.state).app.preferences.clone();
     click(&mut rt, "model-trigger");
     click(&mut rt, "save-provider-defaults");
+    assert!(rt.find("provider-defaults-saved").is_some());
     key(&mut rt, Key::Escape, Mods::default());
     click(&mut rt, "new-session");
     let app = &mut live_mut(&mut rt.state).app;

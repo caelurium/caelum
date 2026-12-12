@@ -370,7 +370,7 @@ fn strip_heading(items: &[RowItem], waiting: usize) -> String {
             .count();
         if orchestrators == top {
             return format!(
-                "{top} orchestrator{} · {nested} worker{}",
+                "{top} Orchestrator{} · {nested} worker{}",
                 if top == 1 { "" } else { "s" },
                 if nested == 1 { "" } else { "s" }
             );

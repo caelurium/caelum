@@ -35,7 +35,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
         review.selected_comments.clear();
         let next = review.next_page();
         seed_review_files(review, files, next);
-        l.panels.review_tab = 1;
+        l.panels.review_view.tab = 1;
         l.app.services.revision += 1;
         return;
     }
@@ -184,10 +184,38 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
             details.merge_state_status = "BLOCKED".into();
             details.pull_request.review_decision = Some("CHANGES_REQUESTED".into());
             details.status_check_rollup = Some(serde_json::from_value(json!([
-                {"__typename":"CheckRun","name":"Build native desktop / aarch64-apple-darwin","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":url,"startedAt":"2026-11-07T10:00:00Z","completedAt":"2026-11-07T10:02:43Z"},
+                {"__typename":"CheckRun","name":"Previous build","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://github.com/caelurium/caelum/actions/runs/40"},
+                {"__typename":"CheckRun","name":"Build native desktop / aarch64-apple-darwin","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/caelurium/caelum/actions/runs/41/job/12","startedAt":"2026-11-07T10:00:00Z","completedAt":"2026-11-07T10:02:43Z"},
                 {"__typename":"CheckRun","name":"Core regression tests","status":"IN_PROGRESS","conclusion":null,"detailsUrl":url},
                 {"__typename":"CheckRun","name":"Formatting and static analysis","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":url}
             ])).unwrap());
+        }
+        if name == "overview-image" {
+            let source = format!(
+                "https://raw.githubusercontent.com/caelurium/caelum/{}/apps/desktop/assets/home/backgrounds/starry-columns.jpg",
+                details.head_ref_oid
+            );
+            let image = caelum_core::application::Attachment::image(
+                "starry-columns.jpg".into(),
+                crate::home::backgrounds::bytes("starry-columns", true),
+            )
+            .unwrap();
+            l.app
+                .services
+                .images
+                .insert((project.into(), source.clone()), image.content);
+            details.pull_request.title = "Add background presets to the desktop workspace".into();
+            details.pull_request.base_ref_name = "main".into();
+            details.head_ref_name = "feat/home-backgrounds".into();
+            details.body = format!(
+                "## Description\n\nChoose a background for **Home** in [Appearance](docs/desktop.md#appearance-and-window-lifecycle). The selection follows the workspace across restarts.\n\n![Starry Columns background]({source})\n\n### What changed\n\n- Preview each scene before applying it.\n- Remember the selected background independently of the theme."
+            );
+            details.pull_request.review_decision = None;
+            details.merge_state_status = "UNSTABLE".into();
+            details.status_check_rollup.as_mut().unwrap().push(serde_json::from_value(json!({
+                "__typename": "CheckRun", "name":"Previous build", "status":"COMPLETED",
+                "conclusion":"CANCELLED", "detailsUrl":"https://github.com/caelurium/caelum/actions/runs/40"
+            })).unwrap());
         }
     }
     if name.starts_with("merge-") {
@@ -269,7 +297,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
         l.drafts[0].focused = true;
     } else {
         crate::panels::open_review(state, project.into(), url.into());
-        state.live.as_mut().unwrap().panels.review_tab = if name == "checks"
+        state.live.as_mut().unwrap().panels.review_view.tab = if name == "checks"
             || name == "discussion"
             || name.starts_with("overview")
             || name.starts_with("merge-")

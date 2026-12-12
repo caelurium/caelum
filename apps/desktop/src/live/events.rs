@@ -160,9 +160,7 @@ impl Live {
                 && s.remote_id.as_deref() == Some(id)
         });
         let (index, session) = owners.next()?;
-        if (self.split.is_visible(self.window_width.get())
-            && !self.base_obscured()
-            && self.split.visible_secondary() == Some(&crate::split::SecondaryPane::Session(index)))
+        if (self.secondary_session() == Some(index) && !self.base_obscured())
             || (self.app.selected == Some(index)
                 && self.panels.screen != Screen::Home
                 && self.panels.screen != Screen::Overview)
@@ -218,11 +216,8 @@ impl Live {
             if let Some(index) = self.app.selected {
                 push(index);
             }
-            if self.split.is_visible(self.window_width.get())
-                && let Some(crate::split::SecondaryPane::Session(index)) =
-                    self.split.visible_secondary()
-            {
-                push(*index);
+            if let Some(index) = self.secondary_session() {
+                push(index);
             }
         }
         let remote = (self.panels.screen == Screen::Remote && !overlay)

@@ -20,6 +20,60 @@ fn listing(entries: &[(&str, &str)]) -> caelum_protocol::ProjectDirectoryListing
     .unwrap()
 }
 
+#[test]
+fn attaching_on_home_uses_the_ssh_provider_checkout_and_drops_late_reads() {
+    let mut rt = design_runtime("files-tree", (800., 620.));
+    let project = {
+        let l = live_mut(&mut rt.state);
+        let host = l
+            .app
+            .save_ssh_machine(None, "Dev", "dev@host", None)
+            .unwrap();
+        let id = l
+            .app
+            .register_ssh_checkout(&host, "/srv/app", Provider::OpenCode)
+            .unwrap();
+        let lane = format!("{id}/opencode");
+        let target = l.app.remote.saved.checkouts[&id].native_target().unwrap();
+        l.native.fixture(&lane, target, false);
+        caelum_core::remote::native::project_key(&lane)
+    };
+    rt.update(|s, _| {
+        crate::home::open(s);
+        let l = live_mut(s);
+        l.app.home_select_project(project.clone());
+        l.app.commands();
+    });
+    advance(&mut rt, 0.3);
+    click(&mut rt, "composer-add");
+    click(&mut rt, "composer-attach-file");
+    let (request, _) = live_mut(&mut rt.state).app.commands().into_iter().find(|(_, cmd)| {
+        matches!(cmd, Command::Task(Task::Directory { project: p, .. }) if p == &project)
+    }).expect("read the SSH directory");
+    rt.update(|s, _| {
+        live_mut(s).app.apply(Event::Completed(
+            request,
+            Ok(Reply::Task(caelum_core::application::TaskReply::Directory(
+                listing(&[("remote.rs", "remote.rs")]),
+            ))),
+        ));
+    });
+    advance(&mut rt, 0.3);
+    assert!(rt.find("file-tree-src/main.rs").is_none());
+    secondary(&mut rt, "file-tree-remote.rs");
+    choose_context(&mut rt, "Add to prompt");
+    let app = &mut live_mut(&mut rt.state).app;
+    assert_eq!(app.home.attaching, 1);
+    let (request, _) = app.commands().into_iter().find(|(_, cmd)| {
+        matches!(cmd, Command::Task(Task::File { project: p, path }) if p == &project && path == "remote.rs")
+    }).expect("read the file from the same SSH checkout");
+    app.home_select_general();
+    app.apply(Event::Completed(request, Err("late read".into())));
+    assert_eq!(app.home.attaching, 0);
+    assert!(app.home.error.is_none());
+    assert!(app.home.draft.attachments.is_empty());
+}
+
 fn boat_runtime(size: (f32, f32), dark: bool) -> Runtime<Workspace> {
     let app = spec();
     let mut state = crate::evaluation::design();
@@ -150,11 +204,35 @@ fn boat_files_use_the_selected_vm_tree_when_the_vm_supports_browsing() {
     assert!(rt.find("file-tree-vm-only.rs").is_some());
     assert!(rt.find("file-tree-local-only.rs").is_none());
     click(&mut rt, "file-tree-vm-only.rs");
-    let live = live_mut(&mut rt.state);
-    assert!(live.app.commands().iter().any(|(_, command)| matches!(
-        command,
-        Command::Task(Task::File { project: p, path }) if p == &project && path == "vm-only.rs"
-    )));
+    let (request, _) = live_mut(&mut rt.state)
+        .app
+        .commands()
+        .into_iter()
+        .find(|(_, command)| matches!(
+            command,
+            Command::Task(Task::File { project: p, path }) if p == &project && path == "vm-only.rs"
+        ))
+        .expect("read from the selected VM");
+    rt.update(|s, _| {
+        let file = caelum_protocol::ProjectFileContent {
+            path: "vm-only.rs".into(),
+            content: "fn vm_only() {}".into(),
+            size_bytes: 15,
+            truncated: false,
+        };
+        live_mut(s).app.apply(Event::Completed(
+            request,
+            Ok(Reply::Task(caelum_core::application::TaskReply::File(file))),
+        ));
+    });
+    advance(&mut rt, 0.25);
+    assert!(element(&rt, "file-tree-vm-only.rs").item_selected);
+    let source = crate::code_view::source_key(&project, "vm-only.rs");
+    assert!(rt.elements().iter().any(|e| {
+        e.path.contains(&source)
+            && e.text.as_deref().is_some_and(|t| t.contains("vm_only"))
+            && e.visible[3] > 0.
+    }));
 }
 
 #[test]

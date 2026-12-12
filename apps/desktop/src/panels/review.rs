@@ -1,6 +1,8 @@
 mod authoring;
 mod composer;
+mod files;
 mod header;
+mod markdown;
 mod threads;
 
 pub(super) use authoring::Editor;
@@ -8,52 +10,97 @@ pub(super) use authoring::Owner;
 pub(crate) use authoring::close as close_editor;
 pub(super) use composer::comment_on_line;
 pub(super) use composer::inline_editor;
-pub(super) use threads::thread_actions;
+pub(crate) use files::shortcut as review_file_shortcut;
+pub(crate) use header::navigation as review_navigation;
+pub(super) use markdown::markdown;
+pub(super) use threads::{ThreadLocation, jump_thread, thread_actions, thread_key};
 
 use caelum_core::application::Task;
-use caelum_protocol::GitHubFeedbackKind;
+use caelum_protocol::{GitHubFeedbackKind, GitHubReviewThread};
 use rune::{El, ScrollSpec, col, row, text};
-use rune_kit::{ButtonVariant, Kit, Markdown, ScrollBar, diff, glyphs};
+use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
-use crate::context::EditMenu;
 use crate::live::{live, live_mut};
 use crate::ui::Button;
-use crate::{Workspace, quiet_button, theme, ui};
+use crate::{Workspace, quiet_button, ui};
 
 use super::changes::diff_view;
-use super::feedback::{comment_view, jump_thread, thread_view};
+use super::feedback::{comment_view, thread_view};
 use super::{Screen, action, label, scroll};
 
 pub fn open_review(s: &mut Workspace, project: String, url: String) {
     let live = live_mut(s);
     let key = (project.clone(), url.clone());
-    if live.panels.review.as_ref() != Some(&key) {
-        live.panels.set_review_editor(None);
-        live.panels.review_restore = None;
-        if let Some(previous) = live.panels.review.take() {
-            live.panels.review_cache.insert(
-                previous,
-                (
-                    std::mem::take(&mut live.panels.diff),
-                    live.panels.diff_hash,
-                    live.panels.annotations_hash,
-                    live.panels.review_file.take(),
-                ),
-            );
+    let p = &mut live.panels;
+    if p.review.as_ref() != Some(&key) {
+        let next = p.review_cache.remove(&key).unwrap_or_default();
+        let previous_view = std::mem::replace(&mut p.review_view, next);
+        if let Some(previous) = p.review.replace(key) {
+            p.review_cache.insert(previous, previous_view);
         }
-        let (diff, hash, notes, file) = live.panels.review_cache.remove(&key).unwrap_or_default();
-        live.panels.diff = diff;
-        live.panels.diff_hash = hash;
-        live.panels.annotations_hash = notes;
-        live.panels.review_file = file;
     }
-    live.panels.screen = Screen::Review;
-    live.panels.review = Some((project.clone(), url.clone()));
+    show_full(live);
     live.app.open_review(project, url);
+}
+
+fn show_full(l: &mut crate::live::Live) {
+    if l.panels.screen != Screen::Review {
+        l.park_visible_reading();
+        if l.panels.screen == Screen::Overview {
+            l.overview.cover_with_review(l.panels.review_return);
+        }
+        l.panels.review_return = l.panels.screen;
+        l.panels.screen = Screen::Review;
+    }
+}
+
+pub(crate) fn expand_review(s: &mut Workspace, tx: &mut rune::Tx) {
+    let l = live_mut(s);
+    if !l.shows_split(l.window_width.get()) || !l.review_in_split() {
+        return;
+    }
+    show_full(l);
+    restore_review(s, tx);
+}
+
+pub(super) fn return_to_workspace(s: &mut Workspace, tx: &mut rune::Tx) {
+    let l = live_mut(s);
+    l.panels.screen = match l.panels.review_return {
+        Screen::Conversation if l.app.selected.is_none() => Screen::Home,
+        Screen::Remote if l.app.remote.saved.selected.is_none() => Screen::Home,
+        screen => screen,
+    };
+    l.sync_editors();
+    if l.shows_split(l.window_width.get()) && l.review_in_split() {
+        crate::split::focus_pane(s, crate::split::ActivePane::Secondary);
+        restore_review(s, tx);
+    } else if crate::overview::active(l) {
+        l.overview.resume_after_review(tx);
+    } else {
+        l.focus();
+    }
+}
+
+/// Moving between the full window and a column remounts the diff. Reuse
+/// its saved scroll offset and return typing to the same pending comment.
+pub(crate) fn restore_review(s: &mut Workspace, tx: &mut rune::Tx) {
+    live_mut(s).panels.active_review = None;
+    let key = match Editor::active(s).map(|editor| &editor.field) {
+        Some(authoring::Field::Summary) => "review-summary-input",
+        Some(authoring::Field::Line { .. }) => "review-line-input",
+        Some(authoring::Field::Reply(_)) => "thread-reply-input",
+        None if live(s).panels.review_view.tab == 1 => "diff",
+        None => "review-tab-0",
+    };
+    tx.focus_when_shown(key, false);
 }
 
 pub(super) fn review(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     page(s, k, layers).children(composer::dock(s, k))
+}
+
+fn compact() -> bool {
+    rune::memo::window_layout("review-header").is_some_and(|r| r[2] < 640.)
 }
 
 fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
@@ -61,7 +108,7 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(12.0)
+        .gap(6.0)
         .child(header::view(s, k));
     let Some((project, url)) = &live(s).panels.review else {
         return content.child(ui::empty(
@@ -121,7 +168,7 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let authoring_summary =
         authoring::Editor::active(s).is_some_and(|e| e.field == authoring::Field::Summary);
     let head = &details.head_ref_oid;
-    if live(s).panels.review_tab == 1 {
+    if live(s).panels.review_view.tab == 1 {
         if review.error.is_some() || review.notice.is_some() {
             content = content.child(notices);
         }
@@ -132,53 +179,37 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                     .then(|| review_actions(s, k, project, url, review)),
             );
     }
-    let header = content.max_w(960.0).self_center();
-    let mut content = col().w_full().gap(20.0).pb(16.0);
+    let header = content
+        .max_w(if review.cached() { 960. } else { 1120. })
+        .self_center();
+    let rail = rune::memo::window_layout("review-header").is_some_and(|r| r[2] >= 936.);
+    let mut readiness = (!review.cached())
+        .then(|| crate::merge::view(s, k, project, url, details, layers, rail || compact()));
+    let mut content = col()
+        .w_full()
+        .gap(18.)
+        .pt(if rail { 14. } else { 6. })
+        .pb(16.);
     if review.error.is_some() || review.notice.is_some() {
         content = content.child(notices);
     }
+    if !rail && let Some(status) = readiness.take() {
+        content = content.child(status).child(ui::divider(k));
+    }
     content = content
-        .children(
-            (!review.cached()).then(|| crate::merge::view(s, k, project, url, details, layers)),
-        )
         .child(
             col()
                 .key("review-description")
+                .role("document")
+                .label("Pull request description")
                 .w_full()
-                .gap(10.0)
-                .child(
-                    text("Description")
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_muted),
-                )
-                .child(
-                    Markdown::new(if details.body.trim().is_empty() {
-                        "No description provided."
-                    } else {
-                        &details.body
-                    })
-                    .selectable(true)
-                    .render(&theme::markdown(k)),
-                ),
+                .child(if details.body.trim().is_empty() {
+                    ui::caption("No description provided.", k)
+                } else {
+                    markdown(s, k, project, url, head, &details.body, None)
+                }),
         )
-        .child(ui::divider(k))
-        .child(
-            text("Discussion & reviews")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        );
-    if review.discussion.is_empty() && review.reviews.is_empty() && review.threads.is_empty() {
-        content = content.child(if review.cursors.len() < 3 && review.error.is_none() {
-            ui::skeleton("Loading discussion", 3, k)
-        } else {
-            ui::empty(
-                "No discussion yet",
-                "Review comments and replies will appear here.",
-                k,
-            )
-            .key("review-discussion-empty")
-        });
-    }
+        .child(ui::divider(k));
     let mut discussion = col().w_full().gap(4.0);
     let mut first = true;
     for comment in review.discussion.iter().chain(&review.reviews) {
@@ -195,7 +226,21 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         first = false;
         discussion = discussion.child(thread_view(s, k, project, url, thread));
     }
-    content = content.child(discussion);
+    if first {
+        content = content.child(if review.cursors.len() < 3 && review.error.is_none() {
+            ui::skeleton("Loading discussion", 3, k)
+        } else {
+            ui::caption("No discussion yet", k).key("review-discussion-empty")
+        });
+    } else {
+        content = content.child(
+            col()
+                .w_full()
+                .gap(6.)
+                .child(text("Discussion").font(k.ty.ui_medium).color(k.c.text_base))
+                .child(discussion),
+        );
+    }
     for kind in [
         GitHubFeedbackKind::Discussion,
         GitHubFeedbackKind::Reviews,
@@ -217,12 +262,28 @@ fn page(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             ));
         }
     }
-    header
-        .child(scroll(content).key("review-overview-scroll").scroll_bar(k))
-        .children(
-            (!review.selected_comments.is_empty() && !authoring_summary)
-                .then(|| review_actions(s, k, project, url, review)),
-        )
+    let reading = scroll(content).key("review-overview-scroll").scroll_bar(k);
+    let overview = if let Some(status) = readiness {
+        row()
+            .w_full()
+            .grow(1.)
+            .min_h(0.)
+            .gap(48.)
+            .child(reading.min_w(0.).shrink())
+            .child(
+                col().w(344.).h_full().child(
+                    scroll(status.pt(16.).pb(16.))
+                        .key("review-readiness-scroll")
+                        .scroll_bar(k),
+                ),
+            )
+    } else {
+        reading
+    };
+    header.child(overview).children(
+        (!review.selected_comments.is_empty() && !authoring_summary)
+            .then(|| review_actions(s, k, project, url, review)),
+    )
 }
 
 fn review_actions(
@@ -234,14 +295,14 @@ fn review_actions(
 ) -> El {
     let index = live(s).app.selected;
     let destination = index
-        .map(|i| live(s).app.sessions[i].title.as_str())
+        .map(|i| ui::tabs::title_line(live(s).app.sessions[i].display_title()))
         .unwrap_or("No session selected");
     let blocker = index.map_or(Some("Choose a session in this checkout"), |i| {
         live(s).app.review_blocker(i, project)
     });
     let project = project.to_owned();
     let url = url.to_owned();
-    let compact = rune::memo::window_layout("main-pane").is_some_and(|r| r[2] < 620.0);
+    let compact = compact();
     row()
         .w_full()
         .gap(8.0)
@@ -254,7 +315,11 @@ fn review_actions(
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(3.0)
-                .child(ui::caption(format!("Send to {destination}"), k).truncate())
+                .child(
+                    ui::caption(format!("Send to {destination}"), k)
+                        .truncate()
+                        .help_when_truncated(destination),
+                )
                 .children(blocker.map(|reason| ui::caption(reason, k).truncate())),
         )
         .child(
@@ -287,9 +352,8 @@ fn review_actions(
                 };
                 let l = live_mut(s);
                 if l.app.address_review(index, &project, &url) {
-                    l.app.select(index);
                     l.panels.screen = Screen::Conversation;
-                    l.focus();
+                    l.focus_session(index);
                     tx.scroll_to_bottom_instant(format!("live-transcript-{index}"));
                 }
             })
@@ -309,17 +373,10 @@ fn review_files_view(
     let owner = (project.to_owned(), url.to_owned());
     let lookup = owner.clone();
     let kit = k.clone();
-    let query = live(s).panels.review_search.text.to_lowercase();
-    let indices: Vec<_> = review
-        .files()
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| f.path.to_lowercase().contains(&query))
-        .map(|(i, _)| i)
-        .collect();
+    let view = &live(s).panels.review_view;
+    let indices: Vec<_> = files::matching(review, &view.search.text).collect();
     let no_matches = indices.is_empty();
     let keys = indices.clone();
-    let rows = indices.clone();
     let files = col()
         .w_full()
         .growth(rune::GrowthSpec::default())
@@ -335,30 +392,32 @@ fn review_files_view(
             },
             move |s: &Workspace, i| {
                 let r = &live(s).app.services.reviews[&lookup];
-                let f = &r.files()[rows[i]];
+                let f = &r.files()[indices[i]];
                 let path = f.path.clone();
-                let count = r.threads.iter().filter(|t| t.path == path).count();
-                let selected = live(s).panels.review_file.as_ref() == Some(&path);
+                let view = &live(s).panels.review_view;
+                let mut links: Vec<_> = view
+                    .file_threads(&r.threads, &path)
+                    .map(|(_, t)| t)
+                    .collect();
+                let selected = view.highlighted_file() == Some(path.as_str());
+                let target = lookup.clone();
                 let mut item = col().w_full().child(
-                    review_file_row(f, count, selected, &kit)
+                    review_file_row(f, links.len(), selected, &kit)
                         .on_press_tx(move |s: &mut Workspace, tx| {
-                            let p = &mut live_mut(s).panels;
-                            p.review_restore = None;
-                            p.review_file = Some(path.clone());
-                            if let Some(index) = p.diff.file_index(&path) {
-                                p.diff.scroll_to_file(index, tx);
+                            if live(s).panels.review.as_ref() == Some(&target) {
+                                files::select(s, &path, tx);
                             }
                         })
                         .h(48.0)
                         .w_full(),
                 );
-                for thread in r
-                    .threads
-                    .iter()
-                    .filter(|t| t.path == f.path && !t.is_resolved)
-                    .take(3)
-                {
-                    item = item.child(review_thread_link(thread, &kit));
+                // Show nearby open threads, keeping the current stop even if resolved.
+                let active = |t: &GitHubReviewThread| view.active_thread.as_ref() == Some(&t.id);
+                links.retain(|t| !t.is_resolved || active(t));
+                let current = links.iter().copied().position(active).unwrap_or_default();
+                let start = current.saturating_sub(1).min(links.len().saturating_sub(3));
+                for thread in links.into_iter().skip(start).take(3) {
+                    item = item.child(review_thread_link(thread, active(thread), &kit));
                 }
                 item
             },
@@ -367,7 +426,7 @@ fn review_files_view(
         .w_full()
         .children((no_matches && review.files_loaded()).then(|| {
             ui::caption(
-                if query.is_empty() {
+                if view.search.text.trim().is_empty() {
                     "No changed files"
                 } else {
                     "No changed files match"
@@ -377,26 +436,18 @@ fn review_files_view(
             .padding(8.0)
         }))
         .child(files);
-    let compact = rune::memo::window_layout("main-pane").is_some_and(|r| r[2] < 640.0);
+    let compact = compact();
     let show_nav = live(s).panels.review_nav.unwrap_or(!compact);
+    let search = || files::search(view, k);
     let nav = col()
         .key("review-file-list")
         .min_h(0.0)
         .h_full()
         .gap(8.0)
-        .child(
-            ui::search_field(
-                &live(s).panels.review_search,
-                "Find changed file",
-                "Find a file…",
-                k,
-            )
-            .edit_menu("review-file-search", |s| {
-                Some(&mut live_mut(s).panels.review_search)
-            }),
-        )
+        .children(compact.then(search))
         .child(
             col()
+                .key(files::SCROLL)
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
@@ -409,47 +460,24 @@ fn review_files_view(
     let nav = if compact {
         nav.w_full().h(126.0)
     } else {
-        nav.w(224.0)
+        nav.w(232.0)
     };
     let mut code = if !review.files_loaded() {
         ui::skeleton("Loading changed files", 6, k).grow(1.0)
     } else {
         diff_view(s, k, true)
     };
-    if let Some(file) = review
-        .files()
-        .iter()
-        .find(|f| live(s).panels.review_file.as_ref() == Some(&f.path))
-    {
-        let mut fallback = col().w_full().gap(6.0);
-        let mut has_fallback = false;
-        if file.patch.is_none() {
-            has_fallback = true;
-            fallback = fallback.child(ui::caption(
-                "Patch unavailable: binary or omitted by GitHub. Open GitHub for the full file.",
-                k,
-            ));
-        }
-        for thread in review.threads.iter().filter(|t| {
-            t.path == file.path
-                && (t.is_outdated
-                    || t.line.is_none_or(|line| {
-                        let side = if t.diff_side == "LEFT" {
-                            diff::Side::Old
-                        } else {
-                            diff::Side::New
-                        };
-                        live(s).panels.diff.file_index(&file.path).is_none_or(|i| {
-                            !crate::code_view::has_line(&live(s).panels.diff.files()[i], side, line)
-                        })
-                    }))
-        }) {
-            has_fallback = true;
-            fallback = fallback.child(thread_view(s, k, project, url, thread));
-        }
-        if has_fallback {
+    if let Some(path) = &view.file {
+        let mut notes = view
+            .file_threads(&review.threads, path)
+            .filter_map(|(location, thread)| location.at.is_none().then_some(thread))
+            .peekable();
+        if notes.peek().is_some() {
             code = code.child(
-                fallback
+                col()
+                    .w_full()
+                    .gap(6.)
+                    .children(notes.map(|thread| thread_view(s, k, project, url, thread)))
                     .max_h(220.0)
                     .scroll(ScrollSpec {
                         stick_bottom: false,
@@ -458,76 +486,36 @@ fn review_files_view(
             );
         }
     }
-    let mut toolbar = row()
+    let toggle = quiet_button(&rune_kit::shell::SIDEBAR, "Toggle changed files")
+        .expanded(show_nav)
+        .on_press_tx(move |s: &mut Workspace, tx| {
+            if show_nav
+                && (tx.focus_within("review-file-list") || tx.focus_within("review-file-search"))
+            {
+                tx.focus("review-nav-toggle", false);
+            }
+            live_mut(s).panels.review_nav = Some(!show_nav);
+        })
+        .build(k)
+        .key("review-nav-toggle");
+    // Keep the toggle on the same focus path when the search field comes and goes.
+    let files_control = row().center_y().gap(8.).child(toggle);
+    let toolbar = row()
         .w_full()
         .center_y()
-        .gap(8.0)
-        .child(
-            quiet_button(&rune_kit::shell::SIDEBAR, "Toggle changed files")
-                .expanded(show_nav)
-                .on_press_tx(move |s: &mut Workspace, tx| {
-                    if show_nav && tx.focus_within("review-file-list") {
-                        tx.focus("review-nav-toggle", false);
-                    }
-                    live_mut(s).panels.review_nav = Some(!show_nav);
-                })
-                .build(k)
-                .key("review-nav-toggle"),
+        .gap(12.0)
+        .child(if show_nav && !compact {
+            files_control.w(232.).child(search().min_w(0.).grow(1.))
+        } else {
+            files_control
+        })
+        .children(
+            review
+                .files_loaded()
+                .then(|| super::changes::mode_toggle(s, k, true)),
         )
-        .child(
-            ui::caption(
-                live(s)
-                    .panels
-                    .review_file
-                    .as_deref()
-                    .unwrap_or("Changed files"),
-                k,
-            )
-            .truncate()
-            .grow(1.0)
-            .min_w(0.0),
-        );
-    for (label, backwards) in [("Previous thread", true), ("Next thread", false)] {
-        toolbar = toolbar.child(
-            quiet_button(
-                if backwards {
-                    &ui::BACK
-                } else {
-                    &glyphs::CARET_RIGHT
-                },
-                label,
-            )
-            .disabled(review.threads.is_empty())
-            .on_press_tx(move |s: &mut Workspace, tx| {
-                let l = live(s);
-                let Some(r) = l
-                    .panels
-                    .review
-                    .as_ref()
-                    .and_then(|key| l.app.services.reviews.get(key))
-                else {
-                    return;
-                };
-                let current = r.threads.iter().position(|t| {
-                    l.panels
-                        .expanded_threads
-                        .contains(&format!("active:{}", t.id))
-                });
-                let next = if backwards {
-                    current
-                        .unwrap_or(0)
-                        .checked_sub(1)
-                        .unwrap_or(r.threads.len().saturating_sub(1))
-                } else {
-                    current.map_or(0, |i| (i + 1) % r.threads.len().max(1))
-                };
-                if let Some(id) = r.threads.get(next).map(|t| t.id.clone()) {
-                    jump_thread(s, &id, tx);
-                }
-            })
-            .build(k),
-        );
-    }
+        .child(rune::el().grow(1.0))
+        .children(threads::navigation(view, k).filter(|_| review.files_loaded()));
     let mut body = col()
         .w_full()
         .grow(1.0)
@@ -539,7 +527,7 @@ fn review_files_view(
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .gap(10.0)
+                .gap(12.0)
                 .children(show_nav.then_some(nav))
                 .child(code.grow(1.0).min_w(0.0)),
         );
@@ -566,10 +554,13 @@ fn review_files_view(
     body
 }
 
-fn review_thread_link(thread: &caelum_protocol::GitHubReviewThread, k: &Kit) -> El {
+fn review_thread_link(thread: &GitHubReviewThread, active: bool, k: &Kit) -> El {
     let id = thread.id.clone();
     let press = id.clone();
-    let line = thread.line.or(thread.original_line).unwrap_or(0);
+    let location = thread
+        .line
+        .or(thread.original_line)
+        .map_or_else(|| "File".into(), |line| format!("Line {line}"));
     let author = thread
         .comments
         .first()
@@ -586,10 +577,19 @@ fn review_thread_link(thread: &caelum_protocol::GitHubReviewThread, k: &Kit) -> 
             .gap(6.0)
             .radius(5.0)
             .center_y()
+            .fill(if active {
+                ui::tonal_fill(k)
+            } else {
+                rune::Color::TRANSPARENT
+            })
             .child(
-                text(format!("Line {line}"))
+                text(&location)
                     .font(k.ty.small)
-                    .color(k.c.text_muted)
+                    .color(if active {
+                        k.c.text_base
+                    } else {
+                        k.c.text_muted
+                    })
                     .shrink(),
             )
             .child(rune::el().w(1.0).h(10.0).fill(k.c.border_weak))
@@ -600,11 +600,13 @@ fn review_thread_link(thread: &caelum_protocol::GitHubReviewThread, k: &Kit) -> 
                     .truncate()
                     .min_w(0.0)
                     .grow(1.0),
-            ),
+            )
+            .children(thread.is_resolved.then(|| ui::caption("Resolved", k))),
     )
     .role("button")
-    .label(format!("Line {line} thread by {author}"))
+    .label(format!("{location} thread by {author}"))
     .focusable(true)
+    .focus_selected(active)
     .focus_ring(1.0, 0.0, k.c.border_focus)
     .on_press_tx(move |s: &mut Workspace, tx| jump_thread(s, &press, tx))
     .key(format!("thread-link-{id}"))
@@ -616,35 +618,41 @@ fn review_file_row(
     selected: bool,
     k: &Kit,
 ) -> El {
-    let detail = format!("{} · +{} −{}", file.status, file.additions, file.deletions);
+    let status = match &file.previous_path {
+        Some(path) => format!("{} from {path}", file.status),
+        None => file.status.clone(),
+    };
+    let detail = format!("{status} · +{} −{}", file.additions, file.deletions);
     let mut meta = row()
         .w_full()
         .center_y()
         .gap(6.0)
-        .child(ui::caption(&file.status, k))
-        .children((file.additions > 0).then(|| {
-            text(format!("+{}", file.additions))
-                .font(k.ty.mono)
-                .color(k.c.success.fg)
+        .children((file.status != "modified").then(|| {
+            ui::caption(&status, k)
+                .min_w(0.)
+                .shrink()
+                .truncate()
+                .help_when_truncated(&status)
         }))
-        .children((file.deletions > 0).then(|| {
-            text(format!("−{}", file.deletions))
-                .font(k.ty.mono)
-                .color(k.c.danger.fg)
-        }));
+        .children(
+            (file.additions > 0)
+                .then(|| ui::metadata(format!("+{}", file.additions), k).color(k.c.success.fg)),
+        )
+        .children(
+            (file.deletions > 0)
+                .then(|| ui::metadata(format!("−{}", file.deletions), k).color(k.c.danger.fg)),
+        );
     if comments > 0 {
+        let unit = if comments == 1 { "thread" } else { "threads" };
         meta = meta.child(
-            text(format!("{comments}"))
-                .font(k.ty.small)
-                .color(k.c.text_accent)
-                .px(5.0)
-                .py(1.0)
-                .radius(4.0)
-                .fill(k.alpha(k.c.text_accent, 0.14)),
+            ui::caption(format!("{comments} {unit}"), k)
+                .min_w(0.)
+                .shrink()
+                .truncate(),
         );
     }
     if file.patch.is_none() {
-        meta = meta.child(ui::caption("Binary", k));
+        meta = meta.child(ui::caption("No patch", k));
     }
     k.interactive(
         col()
@@ -656,27 +664,17 @@ fn review_file_row(
             .justify_center()
             .radius(6.0)
             .fill(if selected {
-                k.c.hover
+                k.c.pressed
             } else {
                 rune::Color::TRANSPARENT
             })
-            .child(
-                text(&file.path)
-                    .font(k.ty.ui_medium)
-                    .color(if selected {
-                        k.c.text_accent
-                    } else {
-                        k.c.text_base
-                    })
-                    .truncate()
-                    .min_w(0.0)
-                    .help(&file.path),
-            )
+            .child(crate::code_view::file_label(&file.path, k).w_full())
             .child(meta),
     )
     .role("button")
     .label(&file.path)
     .description(detail)
     .focusable(true)
+    .focus_selected(selected)
     .focus_ring(1.5, 0.0, k.c.border_focus)
 }

@@ -50,11 +50,11 @@ pub(in crate::panels) fn comment_on_line(
     tx: &mut Tx,
 ) {
     let l = live(s);
-    let Some(file) = l.panels.diff.files().get(range.file) else {
+    let Some(file) = l.panels.review_view.diff.files().get(range.file) else {
         return;
     };
     let at = range.end;
-    if !crate::code_view::has_line(file, at.side, at.line.into()) {
+    if crate::code_view::patch_row(file, at).is_none() {
         return;
     }
     let field = Field::Line {
@@ -66,7 +66,11 @@ pub(in crate::panels) fn comment_on_line(
         line: at.line,
     };
     if owner.open(s, field) {
-        live_mut(s).panels.diff.set_selection(Some(range));
+        live_mut(s)
+            .panels
+            .review_view
+            .diff
+            .set_selection(Some(range));
         tx.focus_when_shown("review-line-input", false);
     }
 }
@@ -172,7 +176,7 @@ pub(super) fn dock(s: &Workspace, k: &Kit) -> Option<El> {
     let l = live(s);
     let draft = &l.app.services.reviews[&owner.key].draft;
     let count = draft.comments.len();
-    let compact = rune::memo::window_layout("main-pane").is_some_and(|r| r[2] < 620.);
+    let compact = super::compact();
     let mut choices = ui::segmented_track()
         .role("radiogroup")
         .label("Review decision");
@@ -263,7 +267,7 @@ fn pending_toggle(editor: &Editor, count: usize, k: &Kit) -> El {
         .variant(ButtonVariant::GhostMuted)
         .on_press(move |s: &mut Workspace| {
             if Editor::active_for(s, &toggle, &Field::Summary).is_some()
-                && let Some(e) = &mut live_mut(s).panels.review_editor
+                && let Some(e) = &mut live_mut(s).panels.review_view.editor
             {
                 e.pending_expanded = !expanded;
             }

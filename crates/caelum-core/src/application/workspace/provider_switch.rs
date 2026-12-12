@@ -174,6 +174,25 @@ impl Workspace {
         }
     }
 
+    /// The provider picker can choose either service on a personal machine.
+    /// Each service still receives commands scoped to its own connection.
+    pub fn composer_scopes(&self, project: &str) -> Vec<Scope> {
+        if let Some(id) =
+            crate::remote::native::checkout_id(project).filter(|id| self.personal_checkout(id))
+        {
+            return [Provider::Codex, Provider::OpenCode]
+                .map(|provider| Self::personal_scope(id, provider))
+                .into();
+        }
+        self.available_providers(Some(project))
+            .into_iter()
+            .map(|provider| Scope {
+                project: project.into(),
+                provider,
+            })
+            .collect()
+    }
+
     pub fn set_installed_providers(&mut self, providers: Vec<Provider>) {
         self.services.installed_providers = Some(providers);
     }
@@ -191,9 +210,9 @@ impl Workspace {
             | Pending::Fork(super::fork::Request::Create { index: i, .. }) => *i == index,
             _ => false,
         });
-        self.available_providers(Some(&s.scope.project))
+        self.composer_scopes(&s.scope.project)
             .iter()
-            .any(|&provider| provider != s.scope.provider)
+            .any(|scope| scope.provider != s.scope.provider)
             && s.can_send()
             && !s.commanding()
             && !s.control_busy()
@@ -212,18 +231,21 @@ impl Workspace {
     }
 
     pub fn switch_provider(&mut self, index: usize, provider: Provider) -> bool {
-        if !self.can_switch_provider(index)
-            || self.sessions[index].scope.provider == provider
-            || !self
-                .available_providers(Some(&self.sessions[index].scope.project))
-                .contains(&provider)
-        {
+        if !self.can_switch_provider(index) || self.sessions[index].scope.provider == provider {
             return false;
         }
-        let scope = Scope {
-            provider,
-            project: self.sessions[index].scope.project.clone(),
+        let Some(scope) = self
+            .composer_scopes(&self.sessions[index].scope.project)
+            .into_iter()
+            .find(|scope| scope.provider == provider)
+        else {
+            return false;
         };
+        let changed_lane = scope.project != self.sessions[index].scope.project;
+        if changed_lane {
+            self.enable_personal_lane(&scope);
+            self.cancel_mentions(index);
+        }
         let mut options = self.provider_options(&scope).cloned().unwrap_or_default();
         if options.model.is_none() {
             options.model = self
@@ -251,6 +273,11 @@ impl Workspace {
         s.controls = Default::default();
         s.error = None;
         s.revision += 1;
+        if changed_lane {
+            self.remember_changed_checkout(index);
+            self.refresh_project();
+            self.refresh_files();
+        }
         self.refresh_choices_for(scope);
         true
     }

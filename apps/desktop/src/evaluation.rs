@@ -135,9 +135,13 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         let patch = match patch_scene {
             "patch-long" => format!(
                 "--- a/src/session.rs\n+++ b/src/session.rs\n@@ -40,24 +40,24 @@\n{}",
-                (0..24).map(|i| format!("-    restore_slot({i});\n+    restore_owned_slot(session, {i});\n")).collect::<String>()
+                (0..24)
+                    .map(|i| format!(
+                        "-    restore_slot({i});\n+    restore_owned_slot(session, {i});\n"
+                    ))
+                    .collect::<String>()
             ),
-            "patch-multi" => "--- a/src/session.rs\n+++ b/src/session.rs\n@@ -1 +1 @@\n-restore();\n+restore_owned_draft();\n--- a/src/composer.rs\n+++ b/src/composer.rs\n@@ -1 +1 @@\n-const HEIGHT: f32 = 56.0;\n+const MAX_HEIGHT: f32 = 180.0;\n--- a/src/theme.rs\n+++ b/src/theme.rs\n@@ -1 +1 @@\n-let surface = kit.c.layer_01;\n+let surface = kit.c.bg_base;\n".into(),
+            "patch-multi" => turns::MULTI_PATCH.into(),
             _ => "@@ -1 +1 @@\n-restore();\n+restore_owned_draft();\n".into(),
         };
         let session = &mut l.app.sessions[0];
@@ -156,6 +160,8 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "sidebar-worktrees-many"
             | "sidebar-worktrees-projects"
             | "sidebar-worktrees-vercel"
+            | "project-destinations"
+            | "worktree-manager"
     ) {
         if name == "sidebar-worktrees-vercel" {
             l.app.preferences.theme_family = "vercel".into();
@@ -167,8 +173,13 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             json!({"path":"/projects/caelum-providers","project":{"path":"/projects/caelum-providers","name":"caelum-providers"},"branch":"fix/provider-reconnect","main":false,"locked":null,"prunable":null,"available":true}),
             json!({"path":"/scratch/external-review","project":{"path":"/scratch/external-review","name":"external-review"},"branch":"tool/review","main":false,"locked":null,"prunable":null,"available":true}),
         ];
-        if name == "sidebar-worktrees-many" {
-            for i in 0..12 {
+        if matches!(name, "sidebar-worktrees-many" | "project-destinations") {
+            let count = if name == "project-destinations" {
+                14
+            } else {
+                12
+            };
+            for i in 0..count {
                 let path = format!("/projects/caelum-task-{i}");
                 trees.push(json!({"path":path,"project":{"path":path,"name":format!("task-{i}")},"branch":format!("work/task-{i}"),"main":false,"locked":if i == 10 { Some("Release checkout") } else { None },"prunable":null,"available":i != 11}));
             }
@@ -200,7 +211,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         );
         if matches!(
             name,
-            "sidebar-worktrees-projects" | "sidebar-worktrees-vercel"
+            "sidebar-worktrees-projects" | "sidebar-worktrees-vercel" | "project-destinations"
         ) {
             l.app.projects.push(caelum_protocol::ProjectInfo {
                 path: "/projects/rune".into(),
@@ -218,8 +229,14 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
                 .worktree_expanded
                 .insert("/projects/rune".into(), true);
         }
+        if name == "project-destinations" {
+            worktrees::destinations(l);
+        }
         l.app.select(0);
-        finish_fixture_reads(l);
+        if name == "worktree-manager" {
+            crate::checkouts::manage(state, project.into());
+        }
+        finish_fixture_reads(crate::live::live_mut(state));
         return true;
     }
     if name == "sidebar-projects" {
@@ -332,6 +349,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "worktrees-loading"
             | "worktrees-error"
             | "worktrees-empty"
+            | "worktree-discard"
             | "worktree-create"
     ) {
         if name.starts_with("vercel-") {
@@ -368,11 +386,12 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             )],
         );
         finish_fixture_reads(l);
+        if worktrees == "worktree-discard" {
+            worktrees::discard(l, project);
+        }
         if worktrees == "worktrees-error" {
-            l.app.services.checkouts.get_mut(project).unwrap().error = Some(
-                "This checkout has uncommitted changes. Commit or move them before removing it."
-                    .into(),
-            );
+            l.app.services.checkouts.get_mut(project).unwrap().error =
+                Some("This worktree is locked. Unlock it in Git before removing it.".into());
         }
         if worktrees == "worktree-create" {
             crate::worktree::open(state, project.into(), Provider::OpenCode);
@@ -424,7 +443,9 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "composer-empty"
             | "composer-multiline"
             | "composer-queued"
+            | "composer-inbox"
             | "composer-queue-error"
+            | "composer-queue-waiting"
             | "composer-attachments"
             | "composer-long"
             | "composer-attachment-status"
@@ -438,7 +459,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         session.options.agent = Some("build".into());
         l.app.choices.insert(session.scope.clone(), serde_json::from_value(json!({
             "models":[{"id":"model-long","name":"A model with a particularly long name","efforts":[{"id":"High","name":"High"},{"id":"Low","name":"Low"}],"defaultEffort":"High"}],
-            "agents":[{"id":"build","name":"Build"},{"id":"plan","name":"Plan"}],"defaultModel":"model-long"
+            "agents":[{"id":"build","name":"Build"},{"id":"plan","name":"Plan"},{"id":"orchestrator","name":"orchestrator"}],"defaultModel":"model-long"
         })).unwrap());
         state.inspector.set_open(name == "composer-options");
         if name != "composer-options" {
@@ -448,7 +469,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             choices.models[0].name = "GPT-5.1".into();
             choices.default_model = Some("gpt-5.1".into());
             let prompt = match name {
-                "composer-empty" => "",
+                "composer-empty" | "composer-inbox" => "",
                 "composer-multiline" => {
                     "Refine the composer’s surface and spacing.\nKeep the conversation above it.\n\nMake Send, Queue and Stop easy to tell apart.\nKeep this draft while I switch sessions."
                 }
@@ -456,7 +477,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
                 _ => "Then check the compact layout in both themes.",
             };
             session.draft = prompt.into();
-            scenes::composer_queue(session, name);
+            requests::composer_queue(session, name);
             if matches!(
                 name,
                 "composer-attachments"

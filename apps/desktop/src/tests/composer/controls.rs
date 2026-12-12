@@ -64,6 +64,13 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
             assert!(usage.path.contains("composer-controls"), "{usage:?}");
             assert!((usage.rect[3] - 28.).abs() <= 0.5);
             assert!(
+                target.rect[0] + target.rect[2] <= usage.rect[0] + 1.
+                    || target.rect[1] + target.rect[3] <= usage.rect[1] + 1.,
+                "composer groups overlap: {:?} vs {:?}",
+                target.rect,
+                usage.rect
+            );
+            assert!(
                 usage.rect[0] + usage.rect[2] <= send[0] + 1.0,
                 "context ring sits before Send: {usage:?}, send={send:?}"
             );
@@ -91,6 +98,7 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
                 ("effort-trigger", "effort-content"),
                 ("agent-trigger", "agent-popover"),
                 ("composer-add", "composer-context-menu"),
+                ("composer-target", "composer-context-menu"),
             ] {
                 click(&mut rt, trigger);
                 if trigger == "model-trigger" && working {
@@ -363,6 +371,43 @@ fn composer_queue_disclosure_preserves_ownership_and_restores_saved_options() {
 }
 
 #[test]
+fn scrolling_the_queue_keeps_its_toggle_and_keyboard_actions_in_view() {
+    let mut rt = design_runtime("composer-inbox", (800., 620.));
+    click(&mut rt, "toggle-queued-messages");
+    rt.pointer_move(0., 0.);
+    advance(&mut rt, 0.3);
+    let toggle = element(&rt, "toggle-queued-messages");
+    assert!(toggle.focused);
+    let editor = element(&rt, "composer-editor").rect;
+    assert!(element(&rt, "remove-queued-inbox-0").opacity < 0.01);
+    let (x, y) = rt.find("composer-context-0").unwrap();
+    rt.wheel(x, y, -500.);
+    advance(&mut rt, 0.3);
+    assert_eq!(element(&rt, "toggle-queued-messages").rect, toggle.rect);
+    let last = element(&rt, "remove-queued-inbox-6");
+    assert!(last.visible[3] >= last.rect[3] - 1.);
+
+    rt.pointer_move(0., 0.);
+    for i in 0..7 {
+        key(&mut rt, Key::Tab, Mods::default());
+        advance(&mut rt, 0.3);
+        let action = element(&rt, &format!("remove-queued-inbox-{i}"));
+        assert!(action.focused && action.opacity > 0.99, "{action:?}");
+        assert!(
+            action.rect[1] >= toggle.rect[1] + toggle.rect[3],
+            "{action:?}"
+        );
+        assert!(action.rect[1] + action.rect[3] < editor[1], "{action:?}");
+    }
+    assert_eq!(element(&rt, "composer-editor").rect, editor);
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "toggle-queued-messages").focused);
+    assert!(rt.find("queued-messages").is_none());
+    assert!(rt.state.live.as_ref().unwrap().app.sessions[0].working());
+}
+
+#[test]
 fn composer_inbox_errors_stay_visible_when_collapsed_and_retry_the_same_message() {
     use caelum_core::application::{Command, Event, Provider, Reply};
     let mut rt = live_runtime_size((800.0, 620.0));
@@ -436,16 +481,41 @@ fn composer_inbox_errors_stay_visible_when_collapsed_and_retry_the_same_message(
         Some("1 queued")
     );
     click(&mut rt, &format!("remove-queued-{id}"));
-    assert!(
+    let removal = |rt: &mut Runtime<Workspace>| {
         rt.state
             .live
             .as_mut()
             .unwrap()
             .app
             .commands()
-            .iter()
-            .any(|(_, c)| matches!(c, Command::RemoveQueued(_, current) if current == &id))
+            .into_iter()
+            .find(|(_, c)| matches!(c, Command::RemoveQueued(_, current) if current == &id))
+            .unwrap()
+            .0
+    };
+    let request = removal(&mut rt);
+    assert_eq!(
+        element(&rt, "toggle-queued-messages").label.as_deref(),
+        Some("1 queued · Removing…")
     );
+    rt.update(|s, _| {
+        s.live.as_mut().unwrap().apply(Event::Completed(
+            request,
+            Err("Could not remove the message".into()),
+        ))
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find(&format!("remove-queued-{id}")).is_none());
+    click(&mut rt, &format!("retry-queued-{id}"));
+    let retry = removal(&mut rt);
+    rt.update(|s, _| {
+        s.live
+            .as_mut()
+            .unwrap()
+            .apply(Event::Completed(retry, Ok(Reply::Done)))
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find("toggle-queued-messages").is_none());
 }
 
 #[test]

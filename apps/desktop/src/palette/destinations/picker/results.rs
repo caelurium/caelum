@@ -6,35 +6,8 @@ use caelum_core::remote::Phase;
 use crate::live::Live;
 use crate::panels::Screen;
 
-use super::super::switch;
+use super::super::{Choice, branch, checkout_query, matches_terms, switch};
 use super::Picker;
-
-#[derive(Clone, PartialEq, Eq)]
-pub(super) enum Choice {
-    General,
-    Project(String),
-    Local(String),
-    Vm(String),
-    Ssh(String),
-}
-
-impl Choice {
-    pub(super) fn ssh_id(&self) -> Option<&str> {
-        match self {
-            Self::Ssh(id) => Some(id),
-            _ => None,
-        }
-    }
-
-    pub(super) fn key(&self) -> String {
-        match self {
-            Self::General => "launch-general".to_owned(),
-            Self::Project(path) | Self::Local(path) => crate::code_view::source_key(path, "launch"),
-            Self::Vm(id) => format!("launch-vm-{id}"),
-            Self::Ssh(id) => format!("launch-ssh-{id}"),
-        }
-    }
-}
 
 pub(super) struct Group {
     pub(super) project: String,
@@ -44,9 +17,9 @@ pub(super) struct Group {
     pub(super) selected: bool,
     pub(super) parent_matches: bool,
     pub(super) expanded: bool,
-    pub(super) disclosure: Option<String>,
+    pub(super) disclosure: Option<(usize, &'static str)>,
     pub(super) current_child: Option<String>,
-    pub(super) first_choice: usize,
+    pub(super) matched_branch: Option<String>,
     pub(super) children: Vec<Child>,
 }
 
@@ -67,6 +40,16 @@ impl Child {
             None => Choice::Local(self.path.clone()),
         }
     }
+
+    pub(super) fn description(&self) -> String {
+        if self.detail.is_empty() {
+            self.path.clone()
+        } else if self.detail.ends_with(&self.path) {
+            self.detail.clone()
+        } else {
+            format!("{} · {}", self.detail, self.path)
+        }
+    }
 }
 
 pub(super) struct Results {
@@ -79,7 +62,6 @@ impl Results {
     pub(super) fn new(l: &Live, picker: &Picker, query: &str) -> Self {
         let app = &l.app;
         let query = query.trim().to_lowercase();
-        let matches = |value: &str| value.to_lowercase().contains(&query);
         let home = l.panels.screen == Screen::Home;
         let selected = crate::checkouts::displayed_checkout(l);
         let mut choices = Vec::new();
@@ -101,12 +83,19 @@ impl Results {
             *names.entry(project.name.as_str()).or_insert(0) += 1;
         }
         for project in roots {
-            let name_match = matches(&project.name);
-            let project_match = name_match || matches(&project.path);
+            let name_match = matches_terms(&query, &[&project.name]);
+            let terms = checkout_query(&query, project);
+            let project_match = terms.is_empty();
             let exact_project =
                 project.name.to_lowercase() == query || project.path.to_lowercase() == query;
             let expanded = picker.expanded.contains(&project.path);
-            let mut children = children(l, project, selected.as_deref(), &query, expanded);
+            let mut children = children(
+                l,
+                project,
+                selected.as_deref(),
+                if project_match { &query } else { &terms },
+                expanded,
+            );
             let current_child = children.iter().find(|child| child.selected).map(|child| {
                 let kind = if child.vm.is_some() { "VM" } else { "worktree" };
                 format!("Current {kind}: {}", child.name)
@@ -119,25 +108,29 @@ impl Results {
                             .as_deref()
                             .is_some_and(|branch| branch.to_lowercase() == query);
                 }
-                matches(&child.name)
-                    || child.branch.as_deref().is_some_and(matches)
-                    || (!project_match && matches(&child.path))
+                let branch = child.branch.as_deref().unwrap_or("");
+                if project_match {
+                    matches_terms(&query, &[&child.name, branch])
+                } else {
+                    matches_terms(&terms, &[&child.name, branch, &child.path])
+                }
             };
             // A project/path hit alone shouldn't pull in every descendant. A worktree
             // named "shell" still matches if the project's own directory contains "shell".
             let browse = project_match && (query.is_empty() || !children.iter().any(child_matches));
-            let parent_match =
-                browse || exact_project || checkout_branch(app, &project.path).is_some_and(matches);
+            let matched_branch = crate::checkouts::branch_label(app, &project.path)
+                .filter(|branch| !project_match && matches_terms(&terms, &[branch]));
+            let parent_match = browse || exact_project || matched_branch.is_some();
             let disclosure = (browse && !children.is_empty()).then(|| {
                 let vms = children.iter().filter(|child| child.vm.is_some()).count();
                 let kind = if vms == 0 {
-                    "Worktrees"
+                    "worktree"
                 } else if vms == children.len() {
-                    "VMs"
+                    "VM"
                 } else {
-                    "Checkouts"
+                    "checkout"
                 };
-                format!("{kind} {}", children.len())
+                (children.len(), kind)
             });
             if browse {
                 if !expanded {
@@ -150,7 +143,6 @@ impl Results {
                 continue;
             }
             let available = app.checkout_available(&project.path);
-            let first_choice = choices.len();
             if available && parent_match {
                 choices.push(Choice::Project(project.path.clone()));
             }
@@ -165,18 +157,20 @@ impl Results {
                 name: project.name.clone(),
                 duplicate_name: names[project.name.as_str()] > 1,
                 available,
-                selected: selected.as_deref() == Some(project.path.as_str()),
+                selected: selected.as_deref().is_some_and(|path| {
+                    path == project.path
+                        || app
+                            .ssh_source(path)
+                            .is_some_and(|source| app.group_path(source) == project.path)
+                }),
                 parent_matches: parent_match,
                 expanded,
                 disclosure,
                 current_child,
-                first_choice,
+                matched_branch: matched_branch.map(str::to_owned),
                 children,
             });
         }
-        choices.extend(
-            super::super::matching_ssh_machines(l, &query).map(|id| Choice::Ssh(id.to_owned())),
-        );
         Self {
             general,
             groups,
@@ -200,7 +194,6 @@ fn children(
         saved.path != project.path
             && app.project_roots.get(&saved.path) == Some(&project.path)
             && seen.insert(&saved.path)
-            && app.checkout_available(&saved.path)
     }) {
         let tree = listing.and_then(|listing| {
             listing
@@ -208,13 +201,13 @@ fn children(
                 .iter()
                 .find(|tree| tree.project.path == saved.path)
         });
-        let branch = tree.map_or_else(
-            || checkout_branch(app, &saved.path),
-            |tree| tree.branch.as_deref(),
-        );
+        if !app.checkout_available(&saved.path) {
+            continue;
+        }
+        let branch = branch(app, &saved.path, tree);
         // Only read session activity for rows the user is browsing or searching.
         let detail = if expanded || !query.is_empty() {
-            worktree_detail(app, &project.path, tree, query)
+            worktree_detail(app, &project.path, tree, branch, query)
         } else {
             String::new()
         };
@@ -289,22 +282,25 @@ fn worktree_detail(
     app: &Application,
     project: &str,
     tree: Option<&caelum_protocol::GitWorktree>,
+    branch: Option<&str>,
     query: &str,
 ) -> String {
+    let matched = branch.filter(|branch| {
+        let name = branch.to_lowercase();
+        query.split_whitespace().any(|word| name.contains(word))
+    });
     let Some(tree) = tree else {
-        return "Saved checkout".to_owned();
+        return matched.unwrap_or("Saved checkout").to_owned();
     };
-    let branch_hit = tree
-        .branch
-        .as_deref()
-        .filter(|branch| !query.is_empty() && branch.to_lowercase().contains(query));
-    let status = branch_hit.map_or_else(|| crate::checkouts::status(app, tree), str::to_owned);
-    match crate::checkouts::lifecycle::lifecycle(app, project, &tree.path)
+    let status = matched
+        .map(str::to_owned)
+        .or_else(|| crate::checkouts::activity(app, tree));
+    let finished = crate::checkouts::lifecycle::lifecycle(app, project, &tree.path)
         .filter(|state| state.branch == tree.branch)
-        .and_then(crate::checkouts::lifecycle::finished_status)
-    {
-        Some(pr) => format!("{pr} · {status}"),
-        None => status,
+        .and_then(crate::checkouts::lifecycle::finished_status);
+    match (finished, status) {
+        (Some(pr), Some(status)) => format!("{pr} · {status}"),
+        (pr, status) => pr.or(status).unwrap_or_default(),
     }
 }
 
@@ -314,8 +310,8 @@ fn disambiguate(children: &mut [Child]) {
         *names.entry(child.name.clone()).or_default() += 1;
     }
     for child in children.iter_mut() {
-        if names.get(&child.name).is_some_and(|count| *count > 1) && child.detail != child.path {
-            child.detail = format!("{} · {}", child.detail, child.path);
+        if names.get(&child.name).is_some_and(|count| *count > 1) {
+            child.detail = child.description();
         }
     }
 }
@@ -333,14 +329,6 @@ fn disambiguate_vms(children: &mut [Child]) {
             child.detail = format!("{} · {short}", child.detail);
         }
     }
-}
-
-fn checkout_branch<'a>(app: &'a Application, path: &str) -> Option<&'a str> {
-    app.services
-        .checkouts
-        .get(path)
-        .and_then(|checkout| checkout.git.as_ref())
-        .and_then(|git| git.branch.as_deref())
 }
 
 #[cfg(test)]

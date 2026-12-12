@@ -79,7 +79,9 @@ fn blur(l: &mut Live, owner: &Owner) {
     for draft in &mut l.drafts {
         draft.focused = false;
     }
-    l.commands.side_editor.focused = false;
+    for editor in l.commands.side_editors.values_mut() {
+        editor.focused = false;
+    }
     l.home.editor.focused = false;
     if let Owner::Boat { thread, .. } = owner
         && let Some(editor) = crate::remote::draft_editor_mut(l, thread)
@@ -144,7 +146,7 @@ fn open_owner(s: &mut Workspace, owner: Owner) {
     l.models.query.clear();
     l.models.query.focused = true;
     let at = selected_index(s, &matches(s));
-    live_mut(s).models.reveal = Some(at);
+    live_mut(s).models.reveal = at;
 }
 
 pub fn close(s: &mut Workspace) {
@@ -170,16 +172,21 @@ pub(super) fn sync(l: &mut Live) -> bool {
     stale
 }
 
-fn selected_index(s: &Workspace, items: &[Model]) -> usize {
-    items
-        .iter()
-        .position(|m| Some(&m.id) == live(s).models.selected.as_ref())
-        .unwrap_or(0)
+fn selected_index(s: &Workspace, items: &[Model]) -> Option<usize> {
+    match &live(s).models.selected {
+        // Keep a missing model visible, but never silently choose its replacement.
+        Some(id) => items.iter().position(|m| m.id == *id),
+        None => items.iter().position(|m| m.available),
+    }
 }
 
 fn filter(s: &mut Workspace, filter: Filter, tx: &mut Tx) {
+    live_mut(s).models.filter = filter;
+    reset_results(s, tx);
+}
+
+fn reset_results(s: &mut Workspace, tx: &mut Tx) {
     let picker = &mut live_mut(s).models;
-    picker.filter = filter;
     picker.selected = None;
     picker.reveal = None;
     picker.query.focused = true;
@@ -211,8 +218,11 @@ fn favorite(s: &mut Workspace, source: &Source, id: &str) {
     source.star(l, id);
     l.models.selected = Some(id.to_owned());
     l.models.query.focused = true;
-    let at = selected_index(s, &matches(s));
-    live_mut(s).models.reveal = Some(at);
+    let items = matches(s);
+    if selected_index(s, &items).is_none() {
+        live_mut(s).models.selected = None;
+    }
+    live_mut(s).models.reveal = selected_index(s, &items);
 }
 
 fn choose(s: &mut Workspace, source: &Source, id: &str) {
@@ -264,7 +274,16 @@ pub fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 key.starts_with("model-tab-")
                     || key.starts_with("model-filter-")
                     || key.starts_with("model-favorite-")
-                    || matches!(key, "save-provider-defaults" | "vm-model-refresh")
+                    || key.starts_with("model-item-")
+                    || key.starts_with("vm-model-item-")
+                    || matches!(
+                        key,
+                        "save-provider-defaults"
+                            | "vm-model-default"
+                            | "vm-model-refresh"
+                            | "model-search-clear"
+                            | "vm-model-search-clear"
+                    )
             }) =>
         {
             false
@@ -273,18 +292,27 @@ pub fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
             let items = matches(s);
             let current = selected_index(s, &items);
             if ev.key == Key::Enter {
-                if let Some(m) = items.get(current).filter(|m| m.available) {
+                if let Some(i) = current
+                    && items[i].available
+                    && !tx.key_repeat()
+                {
+                    let m = &items[i];
                     choose(s, &source.clone(), &m.id);
                 }
             } else {
                 let next = if ev.key == Key::Down {
-                    (current + 1).min(items.len().saturating_sub(1))
+                    (current.map_or(0, |i| i + 1)..items.len()).find(|&i| items[i].available)
                 } else {
-                    current.saturating_sub(1)
+                    (0..current.unwrap_or(items.len()))
+                        .rev()
+                        .find(|&i| items[i].available)
                 };
-                live_mut(s).models.selected = items.get(next).map(|m| m.id.clone());
-                live_mut(s).models.query.focused = true;
-                tx.scroll_center_in_instant("model-scroll", format!("option{next}"));
+                if let Some(i) = next {
+                    let picker = &mut live_mut(s).models;
+                    picker.selected = Some(items[i].id.clone());
+                    picker.query.focused = true;
+                    tx.scroll_center_in_instant("model-scroll", format!("option{i}"));
+                }
             }
             true
         }

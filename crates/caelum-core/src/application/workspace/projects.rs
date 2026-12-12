@@ -30,11 +30,55 @@ impl Workspace {
         self.project_step(path, direction).is_some()
     }
 
-    /// The visible root order is persisted in `projects`; worktrees are grouped by path.
+    /// The switcher shows all local roots, including projects with no threads.
     pub fn move_project(&mut self, path: &str, direction: ProjectMove) {
         if let Some((i, neighbor)) = self.project_step(path, direction) {
             self.projects.swap(i, neighbor);
+            let roots: Vec<_> = self
+                .projects
+                .iter()
+                .filter(|p| self.group_path(&p.path) == p.path)
+                .map(|p| p.path.clone())
+                .collect();
+            self.remember_project_order(&roots);
         }
+    }
+
+    /// Only reorder the switcher slots represented in the sidebar. Worktrees,
+    /// empty projects and projects with only pinned threads keep their places.
+    pub fn order_project_groups(&mut self, paths: &[String]) {
+        let ranks: std::collections::HashMap<_, _> =
+            paths.iter().enumerate().map(|(i, p)| (p, i)).collect();
+        let mut roots: Vec<_> = self
+            .projects
+            .iter()
+            .filter(|p| ranks.contains_key(&p.path))
+            .cloned()
+            .collect();
+        roots.sort_by_key(|p| ranks[&p.path]);
+        let slots = self
+            .projects
+            .iter_mut()
+            .filter(|p| ranks.contains_key(&p.path));
+        for (slot, root) in slots.zip(roots) {
+            *slot = root;
+        }
+        self.remember_project_order(paths);
+    }
+
+    // The switcher omits General and standalone SSH groups; the sidebar can
+    // temporarily omit any root. Keep absent groups in their saved slots.
+    fn remember_project_order(&mut self, paths: &[String]) {
+        let saved = &mut self.preferences.project_order;
+        let mut ordered = paths.iter();
+        for (slot, next) in saved
+            .iter_mut()
+            .filter(|p| paths.contains(p))
+            .zip(&mut ordered)
+        {
+            slot.clone_from(next);
+        }
+        saved.extend(ordered.cloned());
     }
 
     pub fn opening_project(&self) -> bool {
@@ -96,7 +140,19 @@ impl Workspace {
             return;
         }
         if !self.projects.iter().any(|p| p.path == project.path) {
-            self.projects.push(project.clone());
+            // On reopen the sidebar remembers this root's slot. Insert it
+            // before the same neighbour in the switcher.
+            let order = &self.preferences.project_order;
+            let slot = order
+                .iter()
+                .position(|p| *p == project.path)
+                .and_then(|i| {
+                    self.projects
+                        .iter()
+                        .position(|p| order[i + 1..].contains(&p.path))
+                })
+                .unwrap_or(self.projects.len());
+            self.projects.insert(slot, project.clone());
         }
         let details = self
             .sessions
@@ -152,15 +208,6 @@ impl Workspace {
             .map(|(index, _)| index)
     }
 
-    pub(super) fn new_background_session(&mut self, scope: Scope) -> usize {
-        let previous_selected = self.selected;
-        let previous_project = self.active_project.clone();
-        let index = self.new_session(scope);
-        self.selected = previous_selected;
-        self.active_project = previous_project;
-        index
-    }
-
     /// Restore this project's conversation, including its linked worktrees. Existing
     /// context takes precedence over an empty placeholder created before discovery.
     pub fn select_project(&mut self, path: &str) -> bool {
@@ -185,13 +232,11 @@ impl Workspace {
         if !self.projects.iter().any(|project| project.path == path) {
             return None;
         }
-        let index = self.best_project_session(path).unwrap_or_else(|| {
-            let provider = self.project_default_provider(path);
-            self.new_background_session(Scope {
-                project: path.into(),
-                provider,
-            })
-        });
+        let Some(index) = self.best_project_session(path).filter(|&i| {
+            self.selected != Some(i) && self.checkout_available(&self.sessions[i].scope.project)
+        }) else {
+            return self.checkout_session_for_split(path);
+        };
         if !self.sessions[index].loaded() {
             self.refresh(index);
         }
@@ -204,24 +249,13 @@ impl Workspace {
         if !self.checkout_available(path) {
             return None;
         }
-        let usable = |i: usize| {
-            let session = &self.sessions[i];
-            session.scope.project == path && !session.archived() && !session.forgotten()
-        };
-        let index = self
-            .remembered_checkouts
-            .get(path)
-            .or(self.remembered.get(path))
-            .copied()
-            .filter(|&i| usable(i))
-            .or_else(|| (0..self.sessions.len()).rev().find(|&i| usable(i)))
-            .unwrap_or_else(|| {
-                let provider = self.project_default_provider(path);
-                self.new_background_session(Scope {
-                    project: path.into(),
-                    provider,
-                })
-            });
+        let index = self.checkout_session(path).unwrap_or_else(|| {
+            let provider = self.project_default_provider(path);
+            self.new_background_session(Scope {
+                project: path.into(),
+                provider,
+            })
+        });
         if !self.sessions[index].loaded() {
             self.refresh(index);
         }
@@ -231,7 +265,8 @@ impl Workspace {
     /// Update `active_project` to match a focused split pane without changing `selected`.
     pub fn focus_project_context(&mut self, path: &str) {
         if self.active_project.as_deref() != Some(path)
-            && self.projects.iter().any(|project| project.path == path)
+            && (self.projects.iter().any(|project| project.path == path)
+                || self.native_checkout(path).is_some())
         {
             self.active_project = Some(path.to_owned());
         }
@@ -289,18 +324,7 @@ impl Workspace {
         if !self.checkout_available(path) {
             return false;
         }
-        let usable = |i: usize| {
-            let session = &self.sessions[i];
-            session.scope.project == path && !session.archived() && !session.forgotten()
-        };
-        let index = self
-            .remembered_checkouts
-            .get(path)
-            .or(self.remembered.get(path))
-            .copied()
-            .filter(|&i| usable(i))
-            .or_else(|| (0..self.sessions.len()).rev().find(|&i| usable(i)));
-        if let Some(index) = index {
+        if let Some(index) = self.checkout_session(path) {
             self.select(index);
         } else {
             let provider = self.project_default_provider(path);
@@ -312,7 +336,25 @@ impl Workspace {
         true
     }
 
-    /// An exact open checkout is usable before discovery, or when listed as available.
+    fn checkout_session(&self, path: &str) -> Option<usize> {
+        let usable = |i: usize| {
+            let session = &self.sessions[i];
+            session.scope.project == path
+                && !session.archived()
+                && !session.forgotten()
+                && !session.archiving()
+                && !session.deleting()
+        };
+        self.remembered_checkouts
+            .get(path)
+            .or(self.remembered.get(path))
+            .copied()
+            .filter(|&i| usable(i))
+            .or_else(|| (0..self.sessions.len()).rev().find(|&i| usable(i)))
+    }
+
+    /// An exact open checkout is usable before discovery, or when listed as
+    /// available and not being moved or removed.
     /// Personal SSH checkouts have no local project group, so their saved identity is enough.
     pub fn checkout_available(&self, path: &str) -> bool {
         if self
@@ -321,16 +363,20 @@ impl Workspace {
         {
             return true;
         }
+        let root = self.group_path(path);
         self.projects.iter().any(|p| p.path == path)
-            && self
-                .services
-                .worktrees(self.group_path(path))
-                .is_none_or(|listing| {
-                    listing
-                        .worktrees
-                        .iter()
-                        .any(|t| t.project.path == path && t.available && t.prunable.is_none())
+            && self.services.worktrees(root).is_none_or(|listing| {
+                listing.worktrees.iter().any(|t| {
+                    t.project.path == path
+                        && t.available
+                        && t.prunable.is_none()
+                        && (t.main
+                            || self
+                                .services
+                                .pending_worktree_change(root, &t.path)
+                                .is_none())
                 })
+            })
     }
 
     pub fn project_is_open(&self, path: &str) -> bool {
@@ -344,6 +390,12 @@ impl Workspace {
         self.projects
             .iter()
             .any(|p| self.group_path(&p.path) == root)
+    }
+
+    /// A checkout can have a live conversation before project discovery.
+    /// Only an explicit close retires it from open workspace surfaces.
+    pub fn project_is_closed(&self, path: &str) -> bool {
+        self.closed_projects.contains_key(self.group_path(path)) && !self.project_is_open(path)
     }
 
     /// Close a project group in navigation, retaining sessions, drafts and work.
@@ -362,11 +414,18 @@ impl Workspace {
             .filter(|p| self.group_path(&p.path) == root)
             .map(|p| p.path.clone())
             .collect();
-        let active = self
+        // A focused split can point active_project at a different checkout.
+        // Replace the primary conversation only if it belongs to the closed group.
+        let focused = self
             .active_project
             .as_ref()
             .is_some_and(|p| self.group_path(p) == root);
+        let active = self.selected.map_or(focused, |i| {
+            !self.sessions[i].unbound && self.group_path(&self.sessions[i].scope.project) == root
+        });
         self.closed_projects.insert(root.clone(), self.next_request);
+        self.worktree_discards
+            .retain(|(_, project, _)| project != &root && !closed.contains(project));
         self.projects.retain(|p| !closed.contains(&p.path));
         if let Some(index) = self
             .last_archived()
@@ -388,6 +447,12 @@ impl Workspace {
                 let path = project.path.clone();
                 self.select_project(&path);
             }
+        } else if focused {
+            self.active_project = self
+                .selected
+                .map(|index| &self.sessions[index])
+                .filter(|s| !s.unbound)
+                .map(|s| s.scope.project.clone());
         }
     }
 
@@ -407,6 +472,19 @@ impl Workspace {
             .unwrap_or(path)
     }
 
+    /// Local worktrees share their root's catalogue. A personal machine runs
+    /// Git on the exact checkout and provider connection shown in the composer.
+    pub fn worktree_project<'a>(&'a self, path: &'a str) -> &'a str {
+        if self
+            .native_checkout(path)
+            .is_some_and(|c| c.ssh_machine_id().is_some())
+        {
+            path
+        } else {
+            self.group_path(path)
+        }
+    }
+
     pub fn refresh_project(&mut self) {
         if let Some(path) = self.active_project.clone() {
             self.refresh_checkout(&path);
@@ -417,7 +495,7 @@ impl Workspace {
         self.task(Task::Git {
             project: path.into(),
         });
-        if crate::remote::native::checkout_id(path).is_none() {
+        if crate::remote::native::checkout_id(path).is_none_or(|id| self.personal_checkout(id)) {
             self.refresh_project_config(path);
             self.task(Task::Worktrees {
                 project: path.into(),

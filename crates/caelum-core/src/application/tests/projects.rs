@@ -128,6 +128,52 @@ fn project_navigation_keeps_unsent_worktree_context_across_restart() {
 }
 
 #[test]
+fn manual_group_order_round_trips_and_keeps_hidden_roots_and_worktrees_in_place() {
+    let mut app = Workspace::default();
+    for path in ["/main", "/linked", "/empty", "/other"] {
+        app.projects.push(ProjectInfo {
+            name: path.into(),
+            path: path.into(),
+        });
+    }
+    app.project_roots.insert("/linked".into(), "/main".into());
+    let linked = app.new_session(scope(Provider::Codex, "/linked"));
+    app.order_project_groups(&["/other".into(), "".into(), "/main".into()]);
+    let snapshot: Snapshot =
+        serde_json::from_value(serde_json::to_value(app.snapshot()).unwrap()).unwrap();
+    let mut restored = Workspace::default();
+    restored.enable_store("unused-project-order.json".into());
+    let load = restored.commands().pop().unwrap().0;
+    restored.apply(Event::Completed(
+        load,
+        Ok(Reply::Snapshot(Some(Box::new(snapshot)))),
+    ));
+    assert_eq!(restored.preferences.project_order, ["/other", "", "/main"]);
+    assert_eq!(
+        restored
+            .projects
+            .iter()
+            .map(|p| p.path.as_str())
+            .collect::<Vec<_>>(),
+        ["/other", "/linked", "/empty", "/main"]
+    );
+    assert_eq!(restored.selected, Some(linked));
+    assert_eq!(restored.session_group("/linked"), "/main");
+
+    // A move in the switcher includes the empty root, but doesn't displace General.
+    restored.move_project("/main", ProjectMove::Up);
+    assert_eq!(
+        restored.preferences.project_order,
+        ["/other", "", "/main", "/empty"]
+    );
+    restored.order_project_groups(&["/main".into(), "/other".into()]);
+    assert_eq!(
+        restored.preferences.project_order,
+        ["/main", "", "/other", "/empty"]
+    );
+}
+
+#[test]
 fn closing_project_groups_keeps_sessions_work_and_drafts_through_reopen_and_restore() {
     let mut app = Workspace::default();
     for path in ["/main", "/linked", "/other"] {
@@ -154,6 +200,7 @@ fn closing_project_groups_keeps_sessions_work_and_drafts_through_reopen_and_rest
         options: Default::default(),
     });
     app.select(1);
+    app.order_project_groups(&["/main".into(), "/other".into()]);
     app.close_project("/main");
     assert_eq!(
         app.projects
@@ -196,6 +243,7 @@ fn closing_project_groups_keeps_sessions_work_and_drafts_through_reopen_and_rest
             name: "Main".into(),
         })),
     ));
+    assert_eq!(app.projects[0].path, "/main");
     assert_eq!(app.selected, Some(1));
     assert_eq!(app.sessions[1].draft, "Draft for /linked");
     assert_eq!(app.sessions[1].attachments[0].content, "snapshot");

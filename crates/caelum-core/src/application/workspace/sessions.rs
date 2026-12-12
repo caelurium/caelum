@@ -112,21 +112,43 @@ impl Workspace {
     }
 
     pub fn refresh_choices_for(&mut self, scope: Scope) {
-        if !scope.provider_available()
-            || self
-                .pending
-                .values()
-                .any(|p| matches!(p, Pending::Choices(s) if s == &scope))
-        {
+        if !scope.provider_available() || self.pending_choices(&scope).is_some() {
             return;
         }
         self.notices.remove(&scope);
-        self.request(
-            Command::Choices(scope.clone()),
-            Pending::Choices(scope.clone()),
-        );
+        self.request_choices(scope.clone());
         if matches!(scope.provider, Provider::OpenCode | Provider::Antigravity) {
             self.request(Command::Commands(scope.clone()), Pending::Commands(scope));
+        }
+    }
+
+    fn pending_choices(&mut self, scope: &Scope) -> Option<&mut bool> {
+        self.pending.values_mut().find_map(|pending| match pending {
+            Pending::Choices {
+                scope: owner,
+                stale,
+            } if owner == scope => Some(stale),
+            _ => None,
+        })
+    }
+
+    fn request_choices(&mut self, scope: Scope) {
+        self.request(
+            Command::Choices(scope.clone()),
+            Pending::Choices {
+                scope,
+                stale: false,
+            },
+        );
+    }
+
+    pub(super) fn agents_updated(&mut self, scope: Scope) {
+        if let Some(stale) = self.pending_choices(&scope) {
+            // /api/agent may have returned before the rest of the catalogue.
+            // Coalesce updates into one fresh read after this request finishes.
+            *stale = true;
+        } else if scope.provider_available() && self.choices.contains_key(&scope) {
+            self.request_choices(scope);
         }
     }
 
@@ -154,7 +176,10 @@ impl Workspace {
                 model,
                 effort,
             },
-            Pending::Choices(scope),
+            Pending::Choices {
+                scope,
+                stale: false,
+            },
         );
     }
 
@@ -171,7 +196,7 @@ impl Workspace {
                 {
                     choices.agents.push(caelum_protocol::ProviderChoice {
                         id: crate::opencode::config::ORCHESTRATOR_AGENT_ID.into(),
-                        name: "orchestrator".into(),
+                        name: "Orchestrator".into(),
                     });
                 }
                 if !choices
@@ -204,7 +229,10 @@ impl Workspace {
                 scope: scope.clone(),
                 enabled,
             },
-            Pending::Choices(scope),
+            Pending::Choices {
+                scope,
+                stale: false,
+            },
         );
     }
 
@@ -251,6 +279,18 @@ impl Workspace {
     }
 
     pub(super) fn new_session_slot(&mut self, scope: Scope) -> usize {
+        let index = self.append_session(scope);
+        self.select(index);
+        index
+    }
+
+    /// Opening a second editor must not transiently select it, which would
+    /// dismiss a side answer or invalidate navigation in the first editor.
+    pub(super) fn new_background_session(&mut self, scope: Scope) -> usize {
+        self.append_session(scope.for_new_session())
+    }
+
+    fn append_session(&mut self, scope: Scope) -> usize {
         let mut session = Session::new(scope.clone());
         session.record_activity(crate::application::presentation::now());
         session.options = self.project_options(&scope);
@@ -261,25 +301,29 @@ impl Workspace {
         }
         let index = self.sessions.len();
         self.sessions.push(session);
-        self.select(index);
         index
     }
 
     pub fn project_draft(&mut self, scope: Scope) -> usize {
+        let index = self.project_draft_slot(scope);
+        self.select(index);
+        index
+    }
+
+    /// Resolve a launch destination without moving the other pane's selection.
+    pub fn project_draft_slot(&mut self, scope: Scope) -> usize {
         let scope = scope.for_new_session();
-        if let Some(i) = self.sessions.iter().rposition(|s| {
-            s.scope == scope
-                && s.remote_id.is_none()
-                && s.provider_switch.threads.is_empty()
-                && !s.archived()
-                && !s.forgotten()
-                && !s.working()
-        }) {
-            self.select(i);
-            i
-        } else {
-            self.new_session(scope)
-        }
+        self.sessions
+            .iter()
+            .rposition(|s| {
+                s.scope == scope
+                    && s.remote_id.is_none()
+                    && s.provider_switch.threads.is_empty()
+                    && !s.archived()
+                    && !s.forgotten()
+                    && !s.working()
+            })
+            .unwrap_or_else(|| self.append_session(scope))
     }
 
     /// Starts a thread from the titlebar or shortcut. The displayed local draft
@@ -304,6 +348,76 @@ impl Workspace {
             return index;
         }
         self.new_session(scope)
+    }
+
+    /// An unsent composer can change machines without losing its editor, model
+    /// or attachments. A provider thread always stays on its original machine.
+    pub fn retarget_ssh_draft(&mut self, index: usize, project: &str) -> bool {
+        let Some(s) = self.sessions.get(index) else {
+            return false;
+        };
+        if !s.unsent_thread()
+            || !s.can_send()
+            || s.native_handoff.is_some()
+            || s.vm_link.is_some()
+            || s.failed_prompt.is_some()
+            || !s.queue.is_empty()
+            || s.loading_pastes().next().is_some()
+            || !self.checkout_available(project)
+            || s.scope.project == project
+            || self
+                .ssh_source(&s.scope.project)
+                .unwrap_or(&s.scope.project)
+                != self.ssh_source(project).unwrap_or(project)
+        {
+            return false;
+        }
+        // A blank placeholder should yield to a remembered conversation.
+        if s.unused_thread_draft()
+            && self.sessions.iter().any(|other| {
+                other.scope.project == project && !other.archived() && !other.forgotten()
+            })
+        {
+            return false;
+        }
+        let change_provider = !self
+            .selectable_providers(Some(project))
+            .contains(&s.scope.provider);
+        let scope = Scope {
+            project: project.into(),
+            provider: if change_provider {
+                self.default_provider_for(Some(project))
+            } else {
+                s.scope.provider
+            },
+        };
+        let options = change_provider.then(|| self.project_options(&scope));
+        self.cancel_mentions(index);
+        let s = &mut self.sessions[index];
+        s.scope = scope.clone();
+        if let Some(options) = options {
+            s.options = options;
+            s.options_dirty = false;
+        }
+        s.error = None;
+        s.revision += 1;
+        self.remember_changed_checkout(index);
+        self.refresh_choices_for(scope);
+        true
+    }
+
+    pub(super) fn remember_changed_checkout(&mut self, index: usize) {
+        let project = self.sessions[index].scope.project.clone();
+        self.navigation += 1;
+        self.remembered.retain(|_, i| *i != index);
+        self.remembered_checkouts.retain(|_, i| *i != index);
+        self.remembered_checkouts.insert(project.clone(), index);
+        self.active_project = Some(project);
+        if self.selected == Some(index) {
+            self.select(index);
+        } else {
+            self.remember_personal_provider(index);
+        }
     }
 
     /// The General equivalent of [`Self::new_thread`]. A displayed nonempty
@@ -343,13 +457,23 @@ impl Workspace {
     }
 
     pub fn select(&mut self, index: usize) {
+        self.select_session(index, false);
+    }
+
+    /// Swapping or rotating split panes keeps the previous conversation open,
+    /// including the independent answer it may still be receiving.
+    pub fn promote_split_session(&mut self, index: usize) {
+        self.select_session(index, true);
+    }
+
+    fn select_session(&mut self, index: usize, keep_previous: bool) {
         self.notifications.cancel();
         if index >= self.sessions.len() || self.sessions[index].forgotten() {
             return;
         }
         self.remote.saved.selected = None;
         if self.selected != Some(index) {
-            if let Some(previous) = self.selected {
+            if let Some(previous) = self.selected.filter(|_| !keep_previous) {
                 self.dismiss_side_question(previous);
             }
             self.navigation += 1;

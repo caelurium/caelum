@@ -1,11 +1,11 @@
-use super::{ask, open_stats};
+use super::open_stats;
 use crate::{
     Workspace,
     live::{live, live_mut},
     panels::{self, Screen},
 };
 use caelum_core::application::commands::LocalCommand;
-use rune::{TextEdit, Tx};
+use rune::Tx;
 
 pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
     let Some(index) = crate::split::composer_target(live(s)) else {
@@ -85,16 +85,7 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
         }
         LocalCommand::Usage => super::open_session_usage(s, index),
         LocalCommand::Stats => open_stats(s),
-        LocalCommand::SideQuestion => {
-            l.app.dismiss_side_question(index);
-            l.commands.side_owner = Some(index);
-            l.commands.side_editor = TextEdit::new(args);
-            l.commands.side_editor.focused = true;
-            l.drafts[index].focused = false;
-            if !args.is_empty() {
-                ask(s, tx);
-            }
-        }
+        LocalCommand::SideQuestion => super::open_side(s, index, args, tx),
     }
     true
 }

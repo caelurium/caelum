@@ -34,7 +34,7 @@ impl Workspace {
             session.revision += 1;
             session.pause_queue();
             session.usage = Default::default();
-            session.interrupt_side_question("VM connection closed.");
+            session.interrupt_side_question("SSH connection closed.");
             session.disconnected = session.remote_id.is_some();
             session.conversation.set_working(false);
         }
@@ -57,7 +57,7 @@ impl Workspace {
         self.ready_outgoing.retain(keep);
         self.durable_outgoing.retain(keep);
         self.persistence.retain_saving_commands(keep);
-        let error = "VM connection closed. Delivery is unconfirmed; check the session history before retrying.";
+        let error = "SSH connection closed. Delivery is unconfirmed; check the session history before retrying.";
         ids.into_iter()
             .map(|r| Event::Completed(r, Err(error.into())))
             .collect()

@@ -170,16 +170,27 @@ impl Live {
         }
     }
 
+    pub(crate) fn park_visible_reading(&mut self) {
+        for mark in self.reading_anchor.take() {
+            self.park_reading(mark);
+        }
+    }
+
     pub(crate) fn clear_visible_entries(&mut self) {
         self.visible_entries.clear();
         self.secondary_visible_entries.clear();
     }
 
     pub(crate) fn restore_reading(&self, index: usize, tx: &mut Tx) {
-        self.restore_reading_for("live", index, tx);
+        let prefix = if self.secondary_session() == Some(index) {
+            "split"
+        } else {
+            "live"
+        };
+        self.restore_reading_for(prefix, index, tx);
     }
 
-    pub(crate) fn restore_reading_for(&self, prefix: &'static str, index: usize, tx: &mut Tx) {
+    fn restore_reading_for(&self, prefix: &'static str, index: usize, tx: &mut Tx) {
         if let Some(mark) = self.reading[index]
             .bookmark
             .as_ref()
@@ -205,26 +216,25 @@ impl Live {
         }
     }
 
-    pub(super) fn enter_transcript(&mut self, index: usize, tx: &mut Tx) {
-        self.restore_reading(index, tx);
+    pub(crate) fn enter_transcript(&mut self, prefix: &'static str, index: usize, tx: &mut Tx) {
+        if let Some(mark) = &mut self.reading[index].bookmark {
+            mark.prefix = prefix;
+        }
+        self.restore_reading_for(prefix, index, tx);
         if let Some(mark) = &mut self.reading[index].bookmark {
             mark.settled = true;
         }
     }
 
     pub(super) fn settle_reading(&mut self, tx: &mut Tx) -> bool {
-        if self.panels.screen != crate::panels::Screen::Conversation {
-            return false;
-        }
         let mut settled = false;
-        if let Some(index) = self.app.selected {
+        if self.panels.screen == crate::panels::Screen::Conversation
+            && let Some(index) = self.app.selected
+        {
             settled |= self.settle_place("live", index, tx);
         }
-        if self.split.is_visible(self.window_width.get())
-            && let Some(crate::split::SecondaryPane::Session(index)) =
-                self.split.visible_secondary()
-        {
-            settled |= self.settle_place("split", *index, tx);
+        if let Some(index) = self.secondary_session() {
+            settled |= self.settle_place("split", index, tx);
         }
         settled
     }

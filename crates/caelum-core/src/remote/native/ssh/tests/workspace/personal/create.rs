@@ -66,6 +66,85 @@ fn commit(path: &Path) {
 
 #[test]
 #[ignore = "run scripts/dev/smoke_native_workspace.py with the loopback SSH fixture"]
+fn native_ssh_branch_and_worktree_actions_use_only_the_verified_host() {
+    use crate::application::{Command, Reply, Task, TaskReply};
+
+    let source = tempfile::tempdir().unwrap();
+    git(source.path(), &["init", "-q", "-b", "main"]);
+    commit(source.path());
+    let root = checkout("caelum-fixture", Some(source.path())).unwrap();
+    let path = Path::new(&root);
+    git(path, &["branch", "topic/café"]);
+    fs::write(path.join("remote only"), "keep").unwrap();
+    let mut desktop = super::attach("caelum-fixture", &root, None);
+    desktop.connected();
+    let project = desktop.binding.project.clone();
+    let list = || {
+        Command::Task(Task::Worktrees {
+            project: project.clone(),
+            directory: "/laptop-only".into(),
+        })
+    };
+    let switch = |branch: &str| {
+        Command::Task(Task::SwitchBranch {
+            project: project.clone(),
+            branch: branch.to_owned(),
+        })
+    };
+    let create = || {
+        Command::Task(Task::CreateWorktree {
+            project: project.clone(),
+            directory: "/laptop-only".into(),
+            base: "main".into(),
+            branch: "work/owner's-change".into(),
+        })
+    };
+    let Reply::Task(TaskReply::SshBranches {
+        listing,
+        checked_out,
+    }) = desktop.request(list())
+    else {
+        panic!("expected remote branches");
+    };
+    assert_eq!(listing.project.path, project);
+    assert_eq!(listing.branches, ["main", "topic/café"]);
+    assert_eq!(checked_out["main"], root);
+    assert!(listing.worktrees.is_empty());
+    assert!(desktop.try_request(switch("--discard-changes")).is_err());
+    let Reply::Task(TaskReply::Git(status, _)) = desktop.request(switch("topic/café")) else {
+        panic!("expected updated Git status");
+    };
+    assert_eq!(status.project_path, project);
+    assert_eq!(status.branch.as_deref(), Some("topic/café"));
+    let Reply::Task(TaskReply::SshWorktree(created)) = desktop.request(create()) else {
+        panic!("expected an SSH worktree");
+    };
+    assert_eq!(
+        Path::new(&created),
+        crate::worktrees::destination_preview(&listing, "work/owner's-change")
+    );
+    assert!(Path::new(&created)
+        .starts_with(fixture().canonicalize().unwrap().join(".caelum/worktrees")));
+    assert_eq!(
+        git(Path::new(&created), &["branch", "--show-current"]),
+        "work/owner's-change"
+    );
+    assert!(desktop.try_request(create()).is_err());
+    assert!(desktop.try_request(switch("work/owner's-change")).is_err());
+    let Reply::Task(TaskReply::SshBranches { checked_out, .. }) = desktop.request(list()) else {
+        panic!("expected updated worktrees");
+    };
+    assert_eq!(checked_out["work/owner's-change"], created);
+    assert_eq!(
+        fs::read_to_string(path.join("remote only")).unwrap(),
+        "keep"
+    );
+    assert_eq!(git(source.path(), &["branch", "--show-current"]), "main");
+    assert_eq!(git(source.path(), &["branch", "--list"]), "* main");
+}
+
+#[test]
+#[ignore = "run scripts/dev/smoke_native_workspace.py with the loopback SSH fixture"]
 fn native_ssh_creates_and_reuses_default_checkouts_over_openssh() {
     let home = fixture().canonicalize().unwrap();
     let parent = home.join(".caelum/checkouts");

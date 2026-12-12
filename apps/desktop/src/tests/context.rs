@@ -409,7 +409,7 @@ fn context_worktrees_delete_the_clicked_checkout_and_surface_failures() {
                 .collect();
             assert_eq!(removals.len(), 1);
             assert!(
-                matches!(&removals[0].1, Command::Task(Task::RemoveWorktree { project, path: target })
+                matches!(&removals[0].1, Command::Task(Task::RemoveWorktree { project, path: target, discard: None })
                 if project == parent && target == path)
             );
             removals[0].0
@@ -529,8 +529,7 @@ fn session_actions_share_one_compact_menu_from_the_button_and_secondary_press() 
         "Pin session",
         "Rename session…",
         "Refresh session",
-        "Split vertical",
-        "Split horizontal",
+        "Open in split below",
         "Copy session title",
         "Copy session ID",
         "Export Markdown…",
@@ -540,6 +539,12 @@ fn session_actions_share_one_compact_menu_from_the_button_and_secondary_press() 
         assert!(labels.contains(&label), "missing {label}: {labels:?}");
     }
     assert!(!labels.contains(&"Delete session permanently"));
+    assert!(!labels.contains(&"Open in split right"));
+    click(&mut rt, "split-session-horizontal");
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, "live-draft-1").focused);
+    assert!(rt.find("split-bottom-pane").is_some());
+    assert!(rt.find("split-toggle-orientation").is_none());
 }
 
 #[test]
@@ -620,6 +625,7 @@ fn context_worktree_deletion_rechecks_locks_mutations_and_catalog_changes() {
                 app.task(Task::RemoveWorktree {
                     project: parent.into(),
                     path: path.into(),
+                    discard: None,
                 });
             } else {
                 let trees = &mut app

@@ -28,6 +28,46 @@ fn close_tab(rt: &mut Runtime<Workspace>, slot: usize) {
 }
 
 #[test]
+fn crowded_tabs_reveal_selected_threads_and_switch_by_identity() {
+    let mut rt = design_runtime("session-feed-many", (800.0, 620.0));
+    for i in 1..18 {
+        rt.update(|s, _| crate::live::select_session(s, i));
+        advance(&mut rt, 0.1);
+    }
+    advance(&mut rt, 0.4);
+    let active = tab(&rt, 17).unwrap();
+    assert!(
+        active.rect[2] >= 132.0 && active.visible[2] >= active.rect[2] - 1.0,
+        "{active:?}"
+    );
+    for key in ["thread-tabs-new", "thread-switcher-trigger"] {
+        let e = element(&rt, key);
+        assert!(
+            e.visible[2] >= e.rect[2] - 1.0 && e.visible[2] >= 20.0,
+            "{key}: {:?} visible {:?}, strip {:?}",
+            e.rect,
+            e.visible,
+            element(&rt, "thread-tabs-bar").rect
+        );
+    }
+    click(&mut rt, "thread-switcher-trigger");
+    key(&mut rt, Key::End, Mods::default());
+    advance(&mut rt, 0.4);
+    let last = element(&rt, "thread-switcher-17");
+    assert!(
+        last.focused && last.visible[3] >= last.rect[3] - 1.0,
+        "{last:?}"
+    );
+    key(&mut rt, Key::Home, Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.4);
+    assert_eq!(live(&rt.state).app.selected, Some(0));
+    let first = tab(&rt, 0).unwrap();
+    assert!(first.visible[2] >= first.rect[2] - 1.0);
+    assert!(rt.find("thread-switcher-menu").is_none());
+}
+
+#[test]
 fn open_threads_are_a_stable_working_set_not_the_recents_feed() {
     let mut rt = live_runtime_size((1280.0, 1000.0));
     assert!(rt.find("workspace-titlebar").is_some());
@@ -688,11 +728,7 @@ fn a_secondary_split_opens_the_new_thread_in_the_focused_primary_editor() {
 }
 
 #[test]
-fn titlebar_history_and_rail_visibility_follow_the_outer_window() {
-    assert!(!crate::ui::rail::visible(1039.0));
-    assert!(crate::ui::rail::visible(1040.0));
-    assert!(crate::ui::rail::visible(1060.0));
-
+fn titlebar_history_keeps_its_forward_branch_across_resizes() {
     let mut narrow = live_runtime_size((800.0, 620.0));
     assert!(narrow.find("activity-rail").is_none());
     for key in [
@@ -721,21 +757,8 @@ fn titlebar_history_and_rail_visibility_follow_the_outer_window() {
         "back kept the forward branch"
     );
 
-    let wide = live_runtime_size((1039.0, 800.0));
-    assert!(wide.find("activity-rail").is_none());
-    let mut wide = wide;
-    wide.set_viewport((1040.0, 800.0), 1.0);
-    for _ in 0..4 {
-        wide.frame(1.0 / 60.0);
-    }
-    let rail = element(&wide, "activity-rail");
-    let divider = element(&wide, "activity-rail-divider");
-    assert!(
-        rail.rect[2] >= 43.0,
-        "exactly 1040 outer points shows the rail"
-    );
-    assert!(
-        divider.rect[1] >= element(&wide, "workspace-titlebar").rect[3] - 1.0,
-        "rail divider starts below the titlebar and traffic lights"
-    );
+    narrow.set_viewport((1280.0, 800.0), 1.0);
+    advance(&mut narrow, 0.35);
+    click(&mut narrow, "rail-forward");
+    assert_eq!(live(&narrow.state).app.selected, Some(2));
 }

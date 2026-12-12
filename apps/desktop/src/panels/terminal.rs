@@ -14,7 +14,8 @@ use crate::{
 mod view;
 pub(crate) use view::pane;
 
-const SCREEN_PAD: f32 = 12.0;
+const SCREEN_PAD_X: f32 = 12.0;
+const SCREEN_PAD_Y: f32 = 8.0;
 const MIN_COLS: u16 = 20;
 const MIN_ROWS: u16 = 4;
 
@@ -43,6 +44,13 @@ struct Notice {
 impl State {
     pub(crate) fn is_open(&self) -> bool {
         self.open
+    }
+
+    pub(crate) fn restore_visibility(&mut self, open: bool) {
+        self.open = open;
+        self.focused = None;
+        self.prior_focus = None;
+        self.pending = None;
     }
 
     #[cfg(test)]
@@ -88,6 +96,9 @@ fn owned_local_checkout<'a>(
     project: Option<&'a str>,
 ) -> Result<&'a str, &'static str> {
     let project = project.ok_or("No checkout is selected.")?;
+    if project.starts_with("ssh://") {
+        return Err("This checkout runs over SSH. Local terminals are unavailable.");
+    }
     if caelum_core::remote::native::checkout_id(project).is_some() {
         return Err("This checkout runs on a VM. Local terminals are unavailable.");
     }
@@ -213,8 +224,9 @@ fn live_id(l: &Live, owner: &str) -> Option<TerminalId> {
 }
 
 fn grid([_, _, width, height]: [f32; 4], cell_width: f32, scale: f32) -> PtySize {
-    let cols = (((width - SCREEN_PAD * 2.0) / cell_width) as u16).clamp(MIN_COLS, MAX_COLS);
-    let rows = (((height - SCREEN_PAD * 2.0) / terminal::CELL_H) as u16).clamp(MIN_ROWS, MAX_ROWS);
+    let cols = (((width - SCREEN_PAD_X * 2.0) / cell_width) as u16).clamp(MIN_COLS, MAX_COLS);
+    let rows =
+        (((height - SCREEN_PAD_Y * 2.0) / terminal::CELL_H) as u16).clamp(MIN_ROWS, MAX_ROWS);
     PtySize {
         cols,
         rows,
@@ -266,7 +278,10 @@ fn connecting(l: &Live, owner: &str) -> bool {
     if !crate::remote::native::project_ready(l, owner) {
         return false;
     }
-    match l.native.status(id) {
+    match l
+        .native
+        .status(caelum_core::remote::native::lane(owner).unwrap_or(id))
+    {
         Some(caelum_core::remote::native::Status::Connecting) => true,
         Some(_) => false,
         None => l
@@ -280,7 +295,7 @@ fn connecting(l: &Live, owner: &str) -> bool {
 }
 
 fn hide(s: &mut Workspace, tx: &mut Tx) {
-    s.terminal_sidebar.end_peek();
+    s.compact_sidebar.end_peek();
     let l = live_mut(s);
     let pane = &mut l.panels.terminal;
     pane.open = false;
@@ -808,7 +823,7 @@ mod tests {
             .unwrap();
         l.native.fixture("checkout-example", target, true);
         note(l, owner, "Connection closed");
-        l.panels.sync(&l.app);
+        l.sync_panels();
         assert_eq!(l.panels.terminals.get(id).unwrap().scrollback_rows, 3.5);
         let notice = l.panels.terminal.notice.as_ref().unwrap();
         assert_eq!(
@@ -824,7 +839,7 @@ mod tests {
             .checkouts
             .remove("checkout-example")
             .unwrap();
-        l.panels.sync(&l.app);
+        l.sync_panels();
         assert!(l.panels.terminals.get(id).is_none());
         assert!(l.panels.terminal.notice.is_none());
         assert!(l.panels.terminal.focused.is_none());
@@ -834,7 +849,7 @@ mod tests {
             .saved
             .checkouts
             .insert("checkout-example".into(), checkout);
-        l.panels.sync(&l.app);
+        l.sync_panels();
         assert!(l.panels.terminals.tabs_for(owner).next().is_none());
         assert!(l.panels.terminal.notice.is_none());
     }

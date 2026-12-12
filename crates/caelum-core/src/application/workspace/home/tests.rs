@@ -152,6 +152,30 @@ fn project_opening_is_scoped_and_never_creates_or_selects_a_session() {
 }
 
 #[test]
+fn preview_selections_keep_their_ranges_and_respect_pending_attachment_slots() {
+    let mut app = workspace();
+    let selection = |line| {
+        Attachment::new(
+            "src/lib.rs".into(),
+            "return;".into(),
+            Some((line, line)),
+            false,
+        )
+    };
+    app.home_attach_file("pending.rs".into());
+    for line in 1..=14 {
+        app.home.attach(selection(line));
+    }
+    app.home.attach(selection(3));
+    assert_eq!(app.home.draft.attachments.len(), 15);
+    assert!(app.home.error.is_none());
+    app.home.attach(selection(20));
+    assert!(app.home.error.is_some());
+    assert_eq!(app.home.draft.attachments.len(), 15);
+    assert_eq!(app.home.attaching, 1);
+}
+
+#[test]
 fn stale_attachment_does_not_change_a_new_target_or_its_pending_count() {
     let mut app = workspace();
     app.home_attach_image("Old.png".into(), vec![]);

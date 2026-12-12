@@ -191,6 +191,362 @@ fn checkout_output_without_an_originating_draft_requires_a_destination() {
 }
 
 #[test]
+fn command_palette_split_asks_which_session_to_open_and_keeps_the_primary_draft() {
+    let mut rt = live_runtime();
+    fill(&mut rt, "live-draft-0", "Keep this on the left");
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        l.app.sessions[0].title = "Original pane".into();
+        l.app.sessions[2].title = "Check new keyboard shortcuts".into();
+        crate::palette::open(s);
+    });
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "palette-search", "Split vertical");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, "palette-search").focused);
+    assert!(!crate::live::live(&rt.state).split.is_open());
+    fill(&mut rt, "palette-search", "Original pane");
+    assert!(rt.find("palette-item-0").is_none());
+    fill(&mut rt, "palette-search", "keyboard shortcuts");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    let l = crate::live::live(&rt.state);
+    assert_eq!(l.app.selected, Some(0));
+    assert_eq!(
+        l.split.orientation,
+        crate::split::SplitOrientation::Vertical
+    );
+    assert_eq!(crate::split::composer_target(l), Some(2));
+    assert_eq!(l.drafts[0].text, "Keep this on the left");
+    assert!(element(&rt, "live-draft-2").focused);
+}
+
+#[test]
+fn overview_can_open_directly_beside_a_draft_and_keep_its_query_across_sidebar_tabs() {
+    use crate::{live::live, split::SecondaryPane};
+    for (size, pane) in [
+        ((800., 620.), "split-bottom-pane"),
+        ((1280., 900.), "split-right-pane"),
+    ] {
+        let mut rt = design_runtime("session-feed", size);
+        fill(&mut rt, "live-draft-0", "Hold this thought");
+        rt.update(|s, _| crate::palette::open(s));
+        advance(&mut rt, 0.2);
+        fill(&mut rt, "palette-search", "Overview");
+        key(
+            &mut rt,
+            Key::Enter,
+            Mods {
+                shift: true,
+                ..Default::default()
+            },
+        );
+        advance(&mut rt, 0.3);
+        assert!(rt.find(pane).is_some());
+        assert!(element(&rt, "overview-search").focused);
+        assert_eq!(live(&rt.state).split.deck, [SecondaryPane::Overview]);
+        fill(&mut rt, "overview-search", "rune keyboard");
+        assert!(element(&rt, "overview-session-3").item_selected);
+        click(&mut rt, "nav-pull-requests");
+        advance(&mut rt, 0.2);
+        let search = element(&rt, "overview-search");
+        assert!(search.focused);
+        assert_eq!(search.text.as_deref(), Some("rune keyboard"));
+        key(&mut rt, Key::Enter, Mods::default());
+        assert!(
+            matches!(&live(&rt.state).panels.review, Some((p,u)) if p == "/projects/rune" && u.ends_with("/42"))
+        );
+        key(&mut rt, Key::Escape, Mods::default());
+        advance(&mut rt, 0.3);
+        assert_eq!(
+            element(&rt, "live-draft-0").text.as_deref(),
+            Some("Hold this thought")
+        );
+        assert_eq!(
+            element(&rt, "overview-search").text.as_deref(),
+            Some("rune keyboard")
+        );
+    }
+}
+
+#[test]
+fn split_picker_offers_pull_requests_only_when_opening_a_column() {
+    use crate::{live::live, split::SecondaryPane};
+    let mut rt = design_runtime("session-feed", (1280., 900.));
+    for direction in ["Split below", "Split right"] {
+        rt.update(|s, _| crate::palette::open(s));
+        advance(&mut rt, 0.2);
+        fill(&mut rt, "palette-search", direction);
+        key(&mut rt, Key::Enter, Mods::default());
+        advance(&mut rt, 0.2);
+        fill(&mut rt, "palette-search", "website #42");
+        if direction == "Split below" {
+            assert!(rt.find("palette-item-0").is_none());
+            key(&mut rt, Key::Escape, Mods::default());
+        } else {
+            key(&mut rt, Key::Enter, Mods::default());
+            advance(&mut rt, 0.3);
+            assert!(matches!(live(&rt.state).split.visible_secondary(),
+                Some(SecondaryPane::Review(p,u)) if p == "/projects/website" && u.ends_with("/42")));
+            assert!(rt.find("review-header").is_some());
+            assert!(rt.find("live-draft-0").is_some());
+        }
+    }
+}
+
+#[test]
+fn home_parks_the_deck_and_its_drafts_until_a_primary_conversation_is_open() {
+    use crate::{
+        live::live,
+        split::{self, SplitOrientation::Horizontal},
+    };
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    fill(&mut rt, "live-draft-0", "The primary");
+    rt.update(|s, _| split::open_session(s, 3, Horizontal));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "live-draft-3", "The other draft");
+    click(&mut rt, "nav-home");
+    advance(&mut rt, 0.3);
+    for key in ["split-bottom-pane", "split-close", "live-draft-3"] {
+        assert!(rt.find(key).is_none(), "{key}");
+    }
+    fill(&mut rt, "home-draft", "New idea");
+    rt.update(|s, _| crate::palette::open(s));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "palette-search", "New general chat");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.3);
+    let l = live(&rt.state);
+    let primary = l.app.selected.unwrap();
+    assert!(l.app.sessions[primary].unbound);
+    assert!(element(&rt, &format!("live-draft-{primary}")).focused);
+    assert_eq!(l.secondary_session(), Some(3));
+    assert_eq!(l.drafts[0].text, "The primary");
+    assert_eq!(l.home.editor.text, "New idea");
+    click(&mut rt, "split-target-secondary");
+    assert_eq!(
+        element(&rt, "live-draft-3").text.as_deref(),
+        Some("The other draft")
+    );
+}
+
+#[test]
+fn splitting_the_current_session_chooses_a_neighbour_and_swap_keeps_the_focused_draft() {
+    let mut rt = live_runtime_size((800., 620.));
+    rt.update(|s, _| {
+        let app = &mut crate::live::live_mut(s).app;
+        app.sessions[0].title = "Build report\nPrimary details".into();
+        app.sessions[1].title = "Build report\nSecondary details".into();
+    });
+    advance(&mut rt, 0.2);
+    secondary(&mut rt, "live-session-0");
+    choose_context(&mut rt, "Split below…");
+    assert!(element(&rt, "palette-search").focused);
+    fill(&mut rt, "palette-search", "Build report");
+    assert!(rt.find("palette-item-1").is_none());
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    for (pane, position) in [("primary", "Top"), ("secondary", "Bottom")] {
+        let target = element(&rt, &format!("split-target-{pane}"));
+        assert_eq!(
+            target.label.unwrap(),
+            format!("Send to {pane} pane: {position} · Build report")
+        );
+    }
+    click(&mut rt, "split-target-primary");
+    fill(&mut rt, "live-draft-0", "This belongs to the first report");
+    click(&mut rt, "split-swap");
+    assert_eq!(crate::live::live(&rt.state).app.selected, Some(1));
+    assert!(element(&rt, "split-target-secondary").item_selected);
+    assert!(element(&rt, "live-draft-0").focused);
+}
+
+#[test]
+fn shift_enter_in_the_compact_palette_opens_the_exact_worktree_below() {
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
+    rt.update(|s, _| crate::palette::open(s));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "palette-search", "rune fix/ navigation");
+    assert_eq!(
+        element(&rt, "palette-item-0").label.as_deref(),
+        Some("rune / key-navigation")
+    );
+    assert!(
+        rt.find("palette-item-1").is_none(),
+        "one choice per checkout"
+    );
+    key(
+        &mut rt,
+        Key::Enter,
+        Mods {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    advance(&mut rt, 0.3);
+    let l = crate::live::live(&rt.state);
+    let index = crate::split::composer_target(l).unwrap();
+    assert_eq!(l.app.selected, Some(0));
+    assert_eq!(
+        l.app.sessions[index].scope.project,
+        "/worktrees/rune/key-navigation"
+    );
+    assert!(rt.find("split-bottom-pane").is_some());
+    assert!(element(&rt, &format!("live-draft-{index}")).focused);
+}
+
+#[test]
+fn crowded_splits_keep_both_targets_visible_and_reopen_the_chosen_draft_once() {
+    use crate::split::{SecondaryPane::Session, SplitOrientation::Horizontal, composer_target};
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    fill(&mut rt, "live-draft-0", "Keep this with the first thread");
+    rt.update(|s, _| {
+        for i in 1..=4 {
+            crate::split::open_session(s, i, Horizontal);
+        }
+    });
+    advance(&mut rt, 0.3);
+    for key in [
+        "split-target-primary",
+        "split-target-secondary",
+        "split-switcher-trigger",
+    ] {
+        let control = element(&rt, key);
+        assert!(
+            control.visible[2] >= control.rect[2] - 1. && control.visible[2] >= 20.,
+            "{control:?}"
+        );
+    }
+    assert!(rt.find("split-target-offscreen-0").is_none());
+    click(&mut rt, "split-switcher-trigger");
+    key(&mut rt, Key::End, Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.3);
+    assert_eq!(composer_target(crate::live::live(&rt.state)), Some(2));
+    assert!(element(&rt, "live-draft-2").focused);
+
+    rt.update(|s, _| crate::live::select_session(s, 0));
+    advance(&mut rt, 0.2);
+    let l = crate::live::live(&rt.state);
+    assert_eq!(composer_target(l), Some(0));
+    assert_eq!(l.split.visible_secondary(), Some(&Session(0)));
+    assert!(!l.split.deck.contains(&Session(l.app.selected.unwrap())));
+    assert_eq!(
+        l.split
+            .deck
+            .iter()
+            .filter(|pane| **pane == Session(0))
+            .count(),
+        1
+    );
+    assert_eq!(
+        element(&rt, "live-draft-0").text.as_deref(),
+        Some("Keep this with the first thread")
+    );
+}
+
+#[test]
+fn closing_a_split_project_and_archiving_an_offscreen_thread_retires_only_their_panes() {
+    use crate::split::{SecondaryPane::Session, SplitOrientation::Horizontal, composer_target};
+    use caelum_core::application::Reply;
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    rt.update(|s, _| {
+        crate::split::open_session(s, 3, Horizontal);
+        crate::split::open_session(s, 4, Horizontal);
+    });
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "live-draft-4", "Keep the website draft");
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        l.app.sessions[0].remote_id = Some("old-session".into());
+        l.archive(0, true);
+        let request = l
+            .app
+            .commands()
+            .into_iter()
+            .find_map(|(id, c)| matches!(c, Command::Archive(_, true)).then_some(id))
+            .unwrap();
+        l.apply(Event::Completed(request, Ok(Reply::Done)));
+    });
+    advance(&mut rt, 0.2);
+    let l = crate::live::live(&rt.state);
+    assert_eq!(l.split.deck, [Session(4)]);
+    assert_eq!(composer_target(l), Some(4));
+    rt.update(|s, _| crate::live::live_mut(s).close_project("/projects/website"));
+    advance(&mut rt, 0.3);
+    let l = crate::live::live(&rt.state);
+    assert!(!l.split.is_open());
+    assert_eq!(l.app.selected, Some(3));
+    assert_eq!(l.app.active_project.as_deref(), Some("/projects/rune"));
+    assert_eq!(l.drafts[4].text, "Keep the website draft");
+    assert!(element(&rt, "live-draft-3").focused);
+}
+
+#[test]
+fn closing_the_primary_project_promotes_the_visible_draft_instead_of_a_neighbour() {
+    let mut rt = design_runtime("session-feed", (1280., 1000.));
+    rt.update(|s, _| crate::split::open_session(s, 4, crate::split::SplitOrientation::Vertical));
+    advance(&mut rt, 0.3);
+    fill(&mut rt, "live-draft-4", "Website edits");
+    click(&mut rt, "split-target-primary");
+    rt.update(|s, _| crate::live::live_mut(s).close_project("/projects/caelum"));
+    advance(&mut rt, 0.3);
+    let l = crate::live::live(&rt.state);
+    assert!(!l.split.is_open());
+    assert_eq!(l.app.selected, Some(4));
+    assert_eq!(l.app.active_project.as_deref(), Some("/projects/website"));
+    let draft = element(&rt, "live-draft-4");
+    assert!(draft.focused);
+    assert_eq!(draft.text.as_deref(), Some("Website edits"));
+}
+
+#[test]
+fn creating_a_checkout_in_a_split_keeps_the_primary_side_answer_alive() {
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
+    rt.update(|s, tx| {
+        let l = crate::live::live_mut(s);
+        l.app.sessions[0].remote_id = Some("primary".into());
+        l.app.projects.push(caelum_protocol::ProjectInfo {
+            name: "fresh".into(),
+            path: "/fresh".into(),
+        });
+        crate::commands::open_side(s, 0, "What changed?", tx);
+        crate::split::open_checkout(s, "/fresh", crate::split::SplitOrientation::Horizontal);
+    });
+    advance(&mut rt, 0.2);
+    let l = crate::live::live(&rt.state);
+    assert!(l.app.sessions[0].generating_side_answer());
+    assert_eq!(
+        l.app.sessions[crate::split::composer_target(l).unwrap()]
+            .scope
+            .project,
+        "/fresh"
+    );
+    click(&mut rt, "split-target-primary");
+    assert!(rt.find("side-question").is_some());
+    assert!(crate::live::live(&rt.state).app.sessions[0].generating_side_answer());
+}
+
+#[test]
+fn escape_in_an_idle_secondary_does_not_stop_the_running_primary() {
+    let mut rt = live_runtime_size((800., 620.));
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        l.app.sessions[0].remote_id = Some("running".into());
+        l.app.sessions[0].conversation.set_working(true);
+        crate::split::open_session(s, 1, crate::split::SplitOrientation::Horizontal);
+    });
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, "live-draft-1").focused);
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(!crate::live::live(&rt.state).app.sessions[0].stopping());
+    click(&mut rt, "split-target-primary");
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(crate::live::live(&rt.state).app.sessions[0].stopping());
+}
+
+#[test]
 fn split_pane_supports_vertical_horizontal_and_offscreen_deck_rotation() {
     let mut rt = live_runtime_size((1280.0, 900.0));
     // Add a 3rd session so we can test off-screen deck rotation.
@@ -250,7 +606,7 @@ fn split_pane_supports_vertical_horizontal_and_offscreen_deck_rotation() {
             l.split.visible_secondary(),
             Some(&crate::split::SecondaryPane::Session(2))
         );
-        assert_eq!(l.split.offscreen_count(), 1);
+        assert_eq!(l.split.deck.len(), 2);
     }
     assert!(rt.find("split-target-offscreen-0").is_some());
 
@@ -493,8 +849,7 @@ fn splitting_projects_keeps_primary_syncs_active_project_and_creates_draft_when_
     reveal(&mut rt, &beta);
     secondary(&mut rt, &beta);
     choose_context(&mut rt, "Open in split right");
-    key(&mut rt, Key::Escape, Mods::default());
-    advance(&mut rt, 0.2);
+    assert!(rt.find("launch-search").is_none());
 
     let l = rt.state.live.as_ref().unwrap();
     assert_eq!(l.app.selected, Some(0));
@@ -505,6 +860,12 @@ fn splitting_projects_keeps_primary_syncs_active_project_and_creates_draft_when_
     assert_eq!(l.app.sessions[sec_b].scope.project, project_b);
     assert_eq!(l.split.active, crate::split::ActivePane::Secondary);
     assert_eq!(l.app.active_project.as_deref(), Some(project_b.as_str()));
+    assert_eq!(
+        element(&rt, "sidebar-project-name").text.as_deref(),
+        Some("beta")
+    );
+    assert!(element(&rt, &format!("live-session-{sec_b}")).item_selected);
+    assert!(!element(&rt, "live-session-0").item_selected);
 
     // Focusing back to primary syncs active_project back to project_a.
     click(&mut rt, "split-target-primary");
@@ -512,6 +873,22 @@ fn splitting_projects_keeps_primary_syncs_active_project_and_creates_draft_when_
     let l = rt.state.live.as_ref().unwrap();
     assert_eq!(l.split.active, crate::split::ActivePane::Primary);
     assert_eq!(l.app.active_project.as_deref(), Some(project_a.as_str()));
+    assert!(element(&rt, "live-session-0").item_selected);
+
+    // Clicking an already visible conversation focuses its pane without duplicating it.
+    click(&mut rt, &format!("live-session-{sec_b}"));
+    let l = rt.state.live.as_ref().unwrap();
+    assert_eq!(l.app.selected, Some(0));
+    assert_eq!(crate::split::composer_target(l), Some(sec_b));
+    assert_eq!(
+        element(&rt, "sidebar-project-name").text.as_deref(),
+        Some("beta")
+    );
+    click(&mut rt, "live-session-0");
+    assert_eq!(
+        crate::split::composer_target(rt.state.live.as_ref().unwrap()),
+        Some(0)
+    );
 
     // Splitting a project with no sessions creates a draft for it in the split pane.
     rt.update(|s, _| {
@@ -525,4 +902,22 @@ fn splitting_projects_keeps_primary_syncs_active_project_and_creates_draft_when_
     };
     assert_eq!(l.app.sessions[sec_c].scope.project, project_c);
     assert_eq!(l.app.active_project.as_deref(), Some(project_c.as_str()));
+
+    // A compact window hides the secondary without discarding its selection.
+    rt.update(|s, _| {
+        s.live.as_mut().unwrap().app.preferences.session_scope =
+            caelum_core::application::SessionScope::CurrentProject;
+    });
+    for (width, project, visible, hidden) in
+        [(800., "beta", sec_b, sec_c), (1280., "gamma", sec_c, sec_b)]
+    {
+        rt.set_viewport((width, 900.), 1.);
+        advance(&mut rt, 0.3);
+        assert_eq!(
+            element(&rt, "sidebar-project-name").text.as_deref(),
+            Some(project)
+        );
+        assert!(element(&rt, &format!("live-session-{visible}")).item_selected);
+        assert!(rt.find(&format!("live-session-{hidden}")).is_none());
+    }
 }

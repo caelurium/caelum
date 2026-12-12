@@ -37,7 +37,7 @@ impl EditorOwner {
                 if !l.app.sessions[i].scope.provider_available() {
                     return None;
                 }
-                Some(if l.commands.side_owner == Some(i) {
+                Some(if l.commands.side_editors.contains_key(&i) {
                     Self::SideQuestion(i)
                 } else {
                     Self::Composer(i)
@@ -65,9 +65,7 @@ impl EditorOwner {
     pub(super) fn editor<'a>(&self, l: &'a Live) -> Option<&'a TextEdit> {
         match self {
             Self::Composer(i) => l.drafts.get(*i),
-            Self::SideQuestion(i) => {
-                (l.commands.side_owner == Some(*i)).then_some(&l.commands.side_editor)
-            }
+            Self::SideQuestion(i) => l.commands.side_editors.get(i),
             Self::Home(_) => Some(&l.home.editor),
             Self::Boat { thread, .. } => crate::remote::draft_editor(l, thread),
         }

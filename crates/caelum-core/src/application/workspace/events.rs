@@ -205,6 +205,13 @@ impl Workspace {
     }
 
     fn provider_event(&mut self, path: &str, provider: Provider, method: &str, data: &Value) {
+        if provider == Provider::OpenCode && method == "agent.updated" {
+            self.agents_updated(Scope {
+                project: path.into(),
+                provider,
+            });
+            return;
+        }
         if provider == Provider::OpenCode && method == "session.moved" {
             self.opencode_moved(path, data);
             return;

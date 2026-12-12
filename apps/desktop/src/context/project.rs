@@ -5,7 +5,7 @@ use crate::{
     ui,
 };
 use caelum_core::application::{ProjectMove, Task};
-use rune::El;
+use rune::{El, PointerPress};
 use rune_kit::glyphs;
 
 pub(crate) fn remote_checkout(el: El, id: String, origin: String) -> El {
@@ -64,43 +64,76 @@ pub(crate) fn remote_checkout(el: El, id: String, origin: String) -> El {
     })
 }
 
+fn moves(menu: Menu, up: bool, down: bool, sidebar: bool) -> Menu {
+    let mut up = Item::new("up", "Move project up")
+        .icon(&glyphs::CHEVRON_UP)
+        .enabled(up);
+    let mut down = Item::new("down", "Move project down")
+        .icon(&glyphs::CHEVRON_DOWN)
+        .enabled(down);
+    if sidebar {
+        let mac = cfg!(target_os = "macos");
+        up = up.shortcut(if mac { "⌥↑" } else { "Alt+↑" });
+        down = down.shortcut(if mac { "⌥↓" } else { "Alt+↓" });
+    }
+    menu.item(up).item(down)
+}
+
+pub(crate) fn project_group(
+    s: &mut Workspace,
+    at: PointerPress,
+    origin: String,
+    index: usize,
+    count: usize,
+    step: impl FnOnce(&mut Workspace, ProjectMove) + 'static,
+) {
+    let mut menu = moves(Menu::new(), index > 0, index + 1 < count, true);
+    if !live(s).app.preferences.project_order.is_empty() {
+        menu = menu
+            .separator()
+            .item(Item::new("activity", "Sort projects by activity"));
+    }
+    show(s, at, origin.clone(), menu, move |s, pick, tx| {
+        match pick {
+            "up" => step(s, ProjectMove::Up),
+            "down" => step(s, ProjectMove::Down),
+            "activity" => live_mut(s).app.preferences.project_order.clear(),
+            _ => return,
+        }
+        tx.scroll_into_view(origin);
+    });
+}
+
 pub(crate) fn project(el: El, project: String, origin: String) -> El {
     el.on_secondary_press(move |s: &mut Workspace, at, _| {
         let project = project.clone();
         let app = &live(s).app;
-        let menu = Menu::new()
-            .item(
-                Item::new("split-vertical", "Open in split right")
-                    .icon(&rune_kit::shell::INSPECTOR),
-            )
-            .item(
-                Item::new("split-horizontal", "Open in split below")
-                    .icon(&rune_kit::shell::INSPECTOR),
-            )
-            .separator()
+        let mut menu = Menu::new();
+        if app
+            .selected
+            .is_some_and(|i| app.sessions[i].scope.project != project)
+        {
+            menu = menu.split_actions(live(s), false);
+        }
+        let menu = menu
             .item(Item::new("new", "New session").icon(&crate::PLUS))
             .item(Item::new("worktree", "Create worktree…").icon(&ui::BRANCH))
-            .item(Item::new("remote", "Open on remote machine…").icon(&ui::SERVER))
-            .separator()
-            .item(
-                Item::new("up", "Move project up")
-                    .icon(&glyphs::CHEVRON_UP)
-                    .enabled(app.can_move_project(&project, ProjectMove::Up)),
-            )
-            .item(
-                Item::new("down", "Move project down")
-                    .icon(&glyphs::CHEVRON_DOWN)
-                    .enabled(app.can_move_project(&project, ProjectMove::Down)),
-            )
-            .separator()
-            .item(Item::new("copy", "Copy project path").icon(&glyphs::COPY))
-            .item(Item::new("reveal", "Reveal in Finder").icon(&ui::FOLDER))
-            .separator()
-            .item(
-                Item::new("close", "Close project")
-                    .icon(&glyphs::CLOSE)
-                    .danger(true),
-            );
+            .item(Item::new("remote", "Open on remote machine…").icon(&ui::SERVER));
+        let menu = moves(
+            menu.separator(),
+            app.can_move_project(&project, ProjectMove::Up),
+            app.can_move_project(&project, ProjectMove::Down),
+            false,
+        )
+        .separator()
+        .item(Item::new("copy", "Copy project path").icon(&glyphs::COPY))
+        .item(Item::new("reveal", "Reveal in Finder").icon(&ui::FOLDER))
+        .separator()
+        .item(
+            Item::new("close", "Close project")
+                .icon(&glyphs::CLOSE)
+                .danger(true),
+        );
         let focus = origin.clone();
         show(s, at, origin.clone(), menu, move |s, pick, tx| match pick {
             "split-vertical" => {

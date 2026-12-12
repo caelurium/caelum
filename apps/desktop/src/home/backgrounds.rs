@@ -3,56 +3,59 @@ pub const DEFAULT: &str = "default";
 pub struct Preset {
     pub id: &'static str,
     pub name: &'static str,
-    pub swatch: [&'static str; 2],
+    pub thumbnail: &'static [u8],
 }
 
 pub const PRESETS: &[Preset] = &[
     Preset {
         id: DEFAULT,
         name: "Default",
-        swatch: ["#0e1118", "#dce0e5"],
+        thumbnail: include_bytes!("../../assets/home/thumbnails/clouds-sunlit-ascii.jpg"),
     },
     Preset {
         id: "starry-columns",
         name: "Starry Columns",
-        swatch: ["#071836", "#1d4f8c"],
+        thumbnail: include_bytes!("../../assets/home/thumbnails/starry-columns.jpg"),
     },
     Preset {
         id: "pantheon-rain",
         name: "Pantheon",
-        swatch: ["#163875", "#4c86d6"],
+        thumbnail: include_bytes!("../../assets/home/thumbnails/pantheon-rain.jpg"),
     },
     Preset {
         id: "aqueduct-canyon",
         name: "Aqueduct",
-        swatch: ["#23262b", "#8a8f96"],
+        thumbnail: include_bytes!("../../assets/home/thumbnails/aqueduct-canyon.jpg"),
     },
     Preset {
         id: "vaulted-sanctum",
         name: "Sanctum",
-        swatch: ["#1c0c24", "#7b538a"],
+        thumbnail: include_bytes!("../../assets/home/thumbnails/vaulted-sanctum.jpg"),
     },
     Preset {
         id: "marble-hall",
         name: "Marble Hall",
-        swatch: ["#efe9dc", "#c7b99e"],
+        thumbnail: include_bytes!("../../assets/home/thumbnails/marble-hall.jpg"),
     },
     Preset {
         id: "athena-clouds",
         name: "Olympus",
-        swatch: ["#7c8a9e", "#dce3ec"],
+        thumbnail: include_bytes!("../../assets/home/thumbnails/athena-clouds.jpg"),
     },
     Preset {
         id: "snowy-forum",
         name: "Winter Forum",
-        swatch: ["#6a5e78", "#cfc6db"],
+        thumbnail: include_bytes!("../../assets/home/thumbnails/snowy-forum.jpg"),
     },
     Preset {
         id: "misty-arch",
         name: "Triumphal Arch",
-        swatch: ["#535f9e", "#c9cff0"],
+        thumbnail: include_bytes!("../../assets/home/thumbnails/misty-arch.jpg"),
     },
 ];
+
+pub const DEFAULT_DARK_THUMBNAIL: &[u8] =
+    include_bytes!("../../assets/home/thumbnails/black-hole-ascii.jpg");
 
 pub fn normalized(id: &str) -> &'static str {
     PRESETS

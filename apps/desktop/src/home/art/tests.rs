@@ -114,6 +114,15 @@ fn gpu_home_animates_without_commits_and_stops_for_motion_theme_and_navigation()
     rt.track_marks = true;
     rt.poll = app.poll;
     advance(&mut rt, 1.0);
+    // Finish the artwork redraw before counting the shader's idle frames.
+    let bg = crate::live::live(&rt.state)
+        .home
+        .background
+        .as_ref()
+        .unwrap();
+    bg.dark.wait().unwrap();
+    bg.light.wait().unwrap();
+    advance(&mut rt, 0.1);
     let mut draw = Draw::new();
     let before = draw.frame(&mut rt);
     assert!(draw.compositor.animating());

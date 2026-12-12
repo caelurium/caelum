@@ -202,6 +202,53 @@ fn refresh_branch(app: &mut Workspace, project: &str, branch: Option<&str>) {
 }
 
 #[test]
+fn ssh_search_combines_host_path_provider_and_the_branch_of_the_exact_worktree() {
+    let mut app = workspace();
+    let machine = app
+        .save_ssh_machine(None, "Build box", "dev@lab.test", Some(2200))
+        .unwrap();
+    let id = app
+        .register_ssh_target(&machine, "/srv/alpha", Provider::Codex, "/alpha")
+        .unwrap();
+    let project = crate::remote::native::project_key(&id);
+    let session = app.new_session(Scope {
+        project: project.clone(),
+        provider: Provider::Codex,
+    });
+    let sibling = app
+        .register_ssh_worktree(&project, "/srv/alpha-ui")
+        .unwrap();
+    let other = app.new_session(sibling);
+    app.services
+        .checkouts
+        .entry(project)
+        .or_default()
+        .ssh_worktrees = [
+        ("release".into(), "/srv/alpha".into()),
+        ("fix/ui".into(), "/srv/alpha-ui".into()),
+    ]
+    .into();
+    assert_eq!(
+        app.session_feed(None, "box CODEX /srv/alpha release", false),
+        [session]
+    );
+    assert_eq!(
+        app.session_feed(None, "dev@lab.test:2200 alpha-ui", false),
+        [other]
+    );
+    assert!(app.session_feed(None, "build fix/ui", false).is_empty());
+    app.sessions[session].archive_fixture(ArchiveFixture::Stable(true));
+    assert_eq!(
+        app.session_feed(None, "alpha build dev@lab", true),
+        [session]
+    );
+    assert_eq!(
+        app.session_feed(None, "alpha build dev@lab", false),
+        [other]
+    );
+}
+
+#[test]
 fn active_session_branches_follow_checkout_changes_and_detach_without_losing_history() {
     for provider in Provider::ALL {
         let mut app = workspace();

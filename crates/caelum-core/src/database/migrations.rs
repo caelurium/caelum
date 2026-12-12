@@ -1,18 +1,29 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
 use super::DatabaseError;
 
 pub(super) const CURRENT_SCHEMA_VERSION: i64 = 7;
 
-pub(super) fn migrate(connection: &mut Connection) -> Result<(), DatabaseError> {
-    let mut version =
+fn schema_version(connection: &Connection) -> Result<i64, DatabaseError> {
+    let version =
         connection.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
     if version > CURRENT_SCHEMA_VERSION {
         return Err(DatabaseError::UnsupportedSchema(version));
     }
+    Ok(version)
+}
+
+pub(super) fn migrate(connection: &mut Connection) -> Result<(), DatabaseError> {
+    if schema_version(connection)? == CURRENT_SCHEMA_VERSION {
+        return Ok(());
+    }
+
+    // Two provider connections can open a checkout's metadata together. Recheck
+    // after acquiring the write lock and publish all schema changes atomically.
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let version = schema_version(&transaction)?;
 
     if version < 1 {
-        let transaction = connection.transaction()?;
         transaction.execute_batch(
             "CREATE TABLE projects (
                 path TEXT PRIMARY KEY NOT NULL,
@@ -23,13 +34,9 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), DatabaseError> 
                 provider TEXT NOT NULL DEFAULT 'codex' CHECK (provider IN ('codex', 'opencode'))
              );",
         )?;
-        transaction.pragma_update(None, "user_version", 1)?;
-        transaction.commit()?;
-        version = 1;
     }
 
     if version < 2 {
-        let transaction = connection.transaction()?;
         transaction.execute_batch(
             "CREATE TABLE project_provider_state (
                 project_path TEXT NOT NULL REFERENCES projects(path) ON DELETE CASCADE,
@@ -53,14 +60,9 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), DatabaseError> 
              CREATE INDEX sessions_recent_idx
                 ON sessions(project_path, provider, last_opened_at DESC);",
         )?;
-        transaction.pragma_update(None, "user_version", 2)?;
-        transaction.commit()?;
-        version = 2;
     }
 
     if version < 3 {
-        let transaction = connection.transaction()?;
-
         let opened_required: bool = transaction.query_row(
             "SELECT \"notnull\" FROM pragma_table_info('sessions') WHERE name = 'last_opened_at'",
             [],
@@ -85,21 +87,15 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), DatabaseError> 
                     ON sessions(project_path, provider, last_opened_at DESC);",
             )?;
         }
-        transaction.pragma_update(None, "user_version", 3)?;
-        transaction.commit()?;
     }
     if version < 4 {
-        let transaction = connection.transaction()?;
         transaction.execute_batch(
             "ALTER TABLE projects ADD COLUMN root_path TEXT;
              ALTER TABLE projects ADD COLUMN selected_worktree_path TEXT;
              CREATE INDEX project_root_idx ON projects(root_path);",
         )?;
-        transaction.pragma_update(None, "user_version", 4)?;
-        transaction.commit()?;
     }
     if version < 5 {
-        let transaction = connection.transaction()?;
         transaction.execute_batch(
             "CREATE TABLE session_branches (
                 project_path TEXT NOT NULL,
@@ -109,11 +105,8 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), DatabaseError> 
                 PRIMARY KEY (project_path, provider, session_id)
              );",
         )?;
-        transaction.pragma_update(None, "user_version", 5)?;
-        transaction.commit()?;
     }
     if version < 6 {
-        let transaction = connection.transaction()?;
         transaction.execute_batch(
             "CREATE TABLE session_branch_history (
                 project_path TEXT NOT NULL,
@@ -126,11 +119,8 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), DatabaseError> 
                 SELECT project_path, provider, session_id, branch FROM session_branches
                 WHERE branch IS NOT NULL;",
         )?;
-        transaction.pragma_update(None, "user_version", 6)?;
-        transaction.commit()?;
     }
     if version < 7 {
-        let transaction = connection.transaction()?;
         transaction.execute_batch(
             "CREATE TABLE session_branches_v7 (
                 project_path TEXT NOT NULL,
@@ -155,8 +145,8 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), DatabaseError> 
              DROP TABLE session_branch_history;
              ALTER TABLE session_branch_history_v7 RENAME TO session_branch_history;",
         )?;
-        transaction.pragma_update(None, "user_version", 7)?;
-        transaction.commit()?;
     }
+    transaction.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+    transaction.commit()?;
     Ok(())
 }

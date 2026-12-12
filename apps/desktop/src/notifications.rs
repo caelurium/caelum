@@ -105,9 +105,6 @@ pub fn dispatch(live: &mut Live) -> bool {
     live.panels.archived = false;
     live.models = Default::default();
     crate::context::close_live(live);
-    if let Some(owner) = live.commands.side_owner.take() {
-        live.app.dismiss_side_question(owner);
-    }
     live.sync_editors();
     live.focus();
     true

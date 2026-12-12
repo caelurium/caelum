@@ -35,7 +35,9 @@ impl Owner {
             }
             Screen::Conversation => {
                 let i = crate::split::composer_target(l)?;
-                if l.commands.side_owner == Some(i) || crate::questions::active(l, i).is_some() {
+                if l.commands.side_editors.contains_key(&i)
+                    || crate::questions::active(l, i).is_some()
+                {
                     return None;
                 }
                 Some(Self::Session(i, l.app.sessions[i].scope.clone()))
@@ -82,14 +84,9 @@ impl Owner {
         match self {
             Self::Session(_, s) | Self::Home(s, _) => l
                 .app
-                .available_providers(Some(&s.project))
+                .composer_scopes(&s.project)
                 .into_iter()
-                .map(|provider| {
-                    Source::Native(Scope {
-                        provider,
-                        project: s.project.clone(),
-                    })
-                })
+                .map(Source::Native)
                 .collect(),
             Self::Boat { checkout, .. } => VmProvider::CHOICES
                 .iter()
@@ -143,6 +140,52 @@ impl Owner {
                 }
             }
         }
+    }
+
+    pub(super) fn defaults_saved(&self, l: &Live) -> bool {
+        let Self::Session(i, scope) = self else {
+            return false;
+        };
+        let current = &l.app.sessions[*i].options;
+        let remote = caelum_core::remote::native::checkout_id(&scope.project).is_some();
+        (remote || l.app.preferences.default_provider == scope.provider)
+            && l.app.provider_options(scope).is_some_and(|saved| {
+                saved.model == current.model
+                    && saved.effort == current.effort
+                    && saved.agent == current.agent
+            })
+    }
+
+    pub(super) fn save_defaults(&self, l: &mut Live) {
+        let Self::Session(i, scope) = self else {
+            return;
+        };
+        if !self.active(l)
+            || !l
+                .models
+                .browsing()
+                .is_some_and(|(owner, tab)| owner == self && *tab == self.source())
+        {
+            return;
+        }
+        // Permissions have their own setting. Never promote a session override.
+        let options = l.app.sessions[*i].options.clone();
+        if !scope.provider_available()
+            || options
+                .model
+                .as_ref()
+                .is_some_and(|id| !self.source().models(&l.app).iter().any(|m| &m.id == id))
+        {
+            return;
+        }
+        l.app.edit_provider_options(scope, |saved| {
+            saved.model = options.model;
+            saved.effort = options.effort;
+            saved.agent = options.agent;
+        });
+        l.app
+            .set_default_provider_for(Some(&scope.project), scope.provider);
+        l.models.query.focused = true;
     }
 
     pub(super) fn model_trigger(&self) -> String {

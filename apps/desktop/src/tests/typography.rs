@@ -1,13 +1,53 @@
 use super::*;
-use rune::{Span, TextStyle, text::TextSystem};
+use rune::text::{TextLayout, TextSystem, resolved_family_of};
 
 #[test]
-fn native_font_selection_keeps_faces_wrapping_and_monospace_fallbacks() {
+fn bundled_fonts_resolve_for_prose_and_code() {
     let app = spec();
+    let mut fonts = TextSystem::new(app.fonts, app.families);
+    let k = crate::theme::kit(true);
+    for (font, name) in [
+        (k.ty.body, "Inter"),
+        (k.ty.ui_medium, "Inter"),
+        (k.ty.mono, "OpenMono Nerd"),
+    ] {
+        let line = fonts.layout_rich("let owner = session.key();", &[], font, 1., None);
+        assert_eq!(
+            resolved_family_of(&TextLayout::Single(line)).as_deref(),
+            Some(name)
+        );
+    }
+}
 
-    let _fonts = rune::text::with_families(app.families.0, app.families.1);
+#[test]
+fn terminal_symbols_and_bold_text_keep_the_same_cell_width() {
+    let app = spec();
+    let mut fonts = TextSystem::new(app.fonts, app.families);
+    let mono = crate::theme::kit(true).ty.mono;
+    let cells = fonts.layout_rich("0000", &[], mono, 1., None).full_width();
+    for weight in [400., 600.] {
+        let style = rune::TextStyle { weight, ..mono };
+        for sample in ["iW=>", "→…│✓"] {
+            let line = fonts.layout_rich(sample, &[], style, 1., None);
+            assert!(
+                (line.full_width() - cells).abs() < 0.01,
+                "{sample} {weight}"
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn missing_bundled_fonts_keep_native_faces_wrapping_and_monospace_fallbacks() {
+    use rune::{Span, TextStyle};
+    // Skip the bundled names even when the fonts are also installed system-wide.
+    let (sans, mono) = spec().families;
+    let sans = sans.strip_prefix("Inter, ").unwrap();
+    let mono = mono.strip_prefix("'OpenMono Nerd', ").unwrap();
+    let _fonts = rune::text::with_families(sans, mono);
     let mut previous = TextSystem::new(&[], ("system-ui", "ui-monospace"));
-    let mut current = TextSystem::new(&[], app.families);
+    let mut current = TextSystem::new(&[], (sans, mono));
     let source = "Keep café drafts **independent**; 日本語 and emoji 🎉. Copy ⌘K. let owner = session.key();";
     let code = source.find("let owner").unwrap();
     let spans = [Span::new(code, source.len()).mono()];

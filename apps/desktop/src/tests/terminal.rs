@@ -339,6 +339,36 @@ fn assert_terminal_dock(rt: &Runtime<Workspace>) -> ([f32; 4], [f32; 4]) {
 }
 
 #[test]
+fn resizing_the_terminal_leaves_room_for_the_conversation_and_review() {
+    let mut rt = design_runtime("review", (1280., 900.));
+    click(&mut rt, "review-split-right");
+    rt.update(|s, _| crate::live::live_mut(s).panels.terminal.show_for_test());
+    advance(&mut rt, 0.4);
+    click(&mut rt, "review-composer-toggle");
+    fill(&mut rt, "review-summary-input", "Keep this review");
+    for width in [1280., 1100., 1600.] {
+        rt.set_viewport((width, 900.), 1.);
+        advance(&mut rt, 0.4);
+        drag_terminal_divider(&mut rt, -400.);
+        let (main, terminal) = assert_terminal_dock(&rt);
+        assert!(
+            main[2] >= 798. && terminal[2] >= 290.,
+            "{main:?} {terminal:?}"
+        );
+        let divider = element(&rt, "split-divider").rect;
+        assert!(rect_right(element(&rt, "send").rect) < divider[0]);
+        assert!(rect_right(element(&rt, "review-submit").rect) < terminal[0]);
+    }
+    open_inspector(&mut rt);
+    assert!(element(&rt, "inspector-pane").visible[2] >= 280.);
+    assert!(element(&rt, "split-workspace").visible[2] >= 798.);
+    assert_eq!(
+        element(&rt, "review-summary-input").text.as_deref(),
+        Some("Keep this review")
+    );
+}
+
+#[test]
 fn terminal_pane_reads_the_prompt_and_coexists_with_files_and_changes() {
     let mut rt = design_runtime("terminal", (1280.0, 1000.0));
     wait_pane(&mut rt);
@@ -459,6 +489,18 @@ fn terminal_pane_docks_beside_the_workspace_at_compact_and_wide_sizes() {
             "the default split leaves the workspace wider"
         );
         assert_inside(&rt, "message-composer", main);
+        assert_inside(&rt, "terminal-surface", pane);
+        let surface = element(&rt, "terminal-surface").rect;
+        let composer = element(&rt, "message-composer").rect;
+        assert!((rect_bottom(surface) - rect_bottom(composer)).abs() <= 1.0);
+        assert_inside(&rt, "terminal-resize", pane);
+        let grip = element(&rt, "terminal-resize").rect;
+        assert!(
+            grip[0] < surface[0]
+                && rect_right(grip) > surface[0]
+                && rect_right(grip) < element(&rt, "terminal-line-0").rect[0],
+            "the resize target must straddle the edge and leave the first cell selectable"
+        );
 
         let ids = terminal_ids(&rt, "/projects/caelum");
         let (rows, cols) = tab_size(&rt, ids[0]);
@@ -484,11 +526,37 @@ fn terminal_pane_docks_beside_the_workspace_at_compact_and_wide_sizes() {
             "terminal-new".into(),
             "terminal-close".into(),
             "terminal-hide".into(),
-            "terminal-resize".into(),
         ] {
-            assert_inside(&rt, &item, pane);
+            assert_inside(&rt, &item, surface);
         }
     }
+}
+
+#[test]
+fn background_approval_docks_outside_the_resized_terminal_and_composer() {
+    let mut rt = design_runtime("vercel-workspace", (800., 620.));
+    drag_terminal_divider(&mut rt, 150.);
+    let (main, pane) = assert_terminal_dock(&rt);
+    assert_inside(&rt, "message-composer", main);
+    let approval = element(&rt, "floating-approval-overlay").rect;
+    assert!(approval[1] >= rect_bottom(pane) - 1.);
+    assert!(approval[1] >= rect_bottom(main) - 1.);
+    assert_eq!(approval[2], 800.);
+    for key in [
+        "floating-approval-command",
+        "floating-approval-deny",
+        "floating-approval-approve",
+    ] {
+        assert_inside(&rt, key, approval);
+    }
+    rt.set_viewport((1280., 1000.), 1.);
+    advance(&mut rt, 0.5);
+    let approval = element(&rt, "floating-approval-overlay").rect;
+    assert!(rect_right(approval) <= element(&rt, "main-pane").rect[0]);
+    assert_eq!(
+        element(&rt, "floating-approval-project").text.as_deref(),
+        Some("website")
+    );
 }
 
 #[test]
@@ -583,6 +651,12 @@ fn terminal_horizontal_drag_resizes_columns_and_keeps_rows_and_focus() {
     advance(&mut rt, 0.3);
     assert_eq!(tab_size(&rt, ids[1]), (rows_narrow, cols_narrow));
     assert_screen_fits(&rt, ids[1]);
+
+    click(&mut rt, "terminal-resize");
+    click(&mut rt, "terminal-resize");
+    advance(&mut rt, 0.3);
+    assert_eq!(tab_size(&rt, ids[1]), (rows_before, cols_before));
+    assert!(element(&rt, "terminal-screen").focused);
 }
 
 #[test]

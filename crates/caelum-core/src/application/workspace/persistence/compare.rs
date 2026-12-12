@@ -92,6 +92,7 @@ impl Workspace {
             peaceful_mode,
             dim_inactive_split,
             session_scope,
+            project_order,
             default_provider,
             worktree_directory,
             worktree_expanded,
@@ -122,6 +123,7 @@ impl Workspace {
             || *peaceful_mode != saved.peaceful_mode
             || *dim_inactive_split != saved.dim_inactive_split
             || *session_scope != saved.session_scope
+            || *project_order != saved.project_order
             || *default_provider != saved.default_provider
             || *worktree_directory != saved.worktree_directory
             || *worktree_expanded != saved.worktree_expanded

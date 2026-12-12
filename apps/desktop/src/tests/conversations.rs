@@ -221,7 +221,288 @@ fn narrow_overview_keeps_its_counters_and_feed_in_view() {
         "feed viewport: {:?}",
         scroll.visible
     );
+    reveal(&mut rt, "overview-group-Settled");
+    click(&mut rt, "overview-group-Settled");
     reveal(&mut rt, "overview-session-2");
+}
+
+#[test]
+fn overview_search_reveals_folded_matches_and_clear_restores_the_disclosure() {
+    let mut rt = design_runtime("conversation-overview", (800., 620.));
+    click(&mut rt, "overview-group-Running");
+    assert!(rt.find("overview-session-3").is_none());
+    fill(&mut rt, "overview-search", "rune editor");
+    let result = element(&rt, "overview-session-3");
+    assert!(result.item_selected);
+    assert!(result.visible[3] >= result.rect[3] - 1.);
+    click(&mut rt, "overview-search-clear");
+    assert!(element(&rt, "overview-search").focused);
+    assert!(rt.find("overview-session-3").is_none());
+    assert!(rt.find("overview-session-1").is_some());
+}
+
+#[test]
+fn overview_does_not_activate_a_different_thread_when_the_selection_disappears() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    rt.update(|s, _| {
+        let sessions = &mut live_mut(s).app.sessions;
+        sessions[3].title = "Build workspace".into();
+        sessions[4].title = "Build website".into();
+    });
+    overview_shortcut(&mut rt);
+    fill(&mut rt, "overview-search", "build");
+    key(&mut rt, Key::Down, Mods::default());
+    assert!(element(&rt, "overview-session-4").item_selected);
+    rt.update(|s, _| live_mut(s).app.sessions[4].title = "Publish website".into());
+    advance(&mut rt, 0.2);
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(live(&rt.state).panels.screen, Screen::Overview);
+    key(&mut rt, Key::Down, Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(live(&rt.state).app.selected, Some(3));
+}
+
+#[test]
+fn overview_opens_a_result_in_its_own_column_and_keeps_the_opposite_draft() {
+    use crate::split::{ActivePane, SplitOrientation, composer_target};
+    for pane in [ActivePane::Primary, ActivePane::Secondary] {
+        let mut rt = design_runtime("session-feed", (1280., 1000.));
+        fill(&mut rt, "live-draft-0", "Original thread");
+        rt.update(|s, _| crate::split::open_session(s, 3, SplitOrientation::Vertical));
+        advance(&mut rt, 0.3);
+        fill(&mut rt, "live-draft-3", "Keep this Rune draft");
+        rt.update(|s, _| crate::split::focus_pane(s, pane));
+        overview_shortcut(&mut rt);
+        let search = element(&rt, "overview-search");
+        let draft = element(&rt, "message-composer");
+        assert!(search.focused);
+        assert!(
+            search.rect[0] + search.rect[2] < draft.rect[0]
+                || draft.rect[0] + draft.rect[2] < search.rect[0]
+        );
+        fill(&mut rt, "overview-search", "ship website landing");
+        let opposite = if pane == ActivePane::Primary {
+            ActivePane::Secondary
+        } else {
+            ActivePane::Primary
+        };
+        key(
+            &mut rt,
+            Key::Command('l'),
+            Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        );
+        advance(&mut rt, 0.2);
+        assert_eq!(live(&rt.state).split.active, opposite);
+        let owner = if opposite == ActivePane::Primary {
+            0
+        } else {
+            3
+        };
+        assert!(element(&rt, &format!("live-draft-{owner}")).focused);
+        assert!(element(&rt, &format!("live-session-{owner}")).item_selected);
+        overview_shortcut(&mut rt);
+        assert_eq!(live(&rt.state).split.active, pane);
+        assert_eq!(
+            element(&rt, "overview-search").text.as_deref(),
+            Some("ship website landing")
+        );
+        assert!(element(&rt, "overview-search").focused);
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .filter(|e| !e.exiting && e.key.as_deref() == Some("conversation-overview"))
+                .count(),
+            1
+        );
+        key(&mut rt, Key::Enter, Mods::default());
+        advance(&mut rt, 0.3);
+        let l = live(&rt.state);
+        assert_eq!(composer_target(l), Some(4));
+        assert!(element(&rt, "live-draft-4").focused);
+        assert_eq!(l.app.active_project.as_deref(), Some("/projects/website"));
+        if pane == ActivePane::Secondary {
+            assert_eq!(l.app.selected, Some(0));
+            assert_eq!(l.secondary_session(), Some(4));
+            assert_eq!(l.drafts[0].text, "Original thread");
+        } else {
+            assert_eq!(l.app.selected, Some(4));
+            assert_eq!(l.secondary_session(), Some(3));
+            assert_eq!(l.drafts[3].text, "Keep this Rune draft");
+        }
+    }
+}
+
+#[test]
+fn switching_neighbours_keeps_the_left_overview_and_its_query() {
+    use crate::split::{self, ActivePane, SplitOrientation::Vertical};
+    let mut rt = design_runtime("session-feed", (1280., 900.));
+    rt.update(|s, _| {
+        split::open_session(s, 3, Vertical);
+        split::open_session(s, 4, Vertical);
+        split::focus_pane(s, ActivePane::Primary);
+    });
+    advance(&mut rt, 0.3);
+    overview_shortcut(&mut rt);
+    fill(&mut rt, "overview-search", "review");
+    click(&mut rt, "split-switcher-trigger");
+    assert!(element(&rt, "split-switcher-0").item_selected);
+    click(&mut rt, "split-switcher-2");
+    advance(&mut rt, 0.3);
+    let l = live(&rt.state);
+    assert_eq!(l.app.selected, Some(3));
+    assert_eq!(l.secondary_session(), Some(0));
+    assert_eq!(
+        element(&rt, "overview-search").text.as_deref(),
+        Some("review")
+    );
+    assert!(element(&rt, "live-draft-0").focused);
+    click(&mut rt, "split-switcher-trigger");
+    click(&mut rt, "split-switcher-0");
+    assert!(element(&rt, "overview-search").focused);
+    overview_shortcut(&mut rt);
+    assert!(element(&rt, "live-draft-3").focused);
+}
+
+#[test]
+fn stacked_overview_keeps_a_result_visible_and_can_return_to_a_parked_draft() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    rt.update(|s, _| crate::split::open_session(s, 3, crate::split::SplitOrientation::Horizontal));
+    advance(&mut rt, 0.3);
+    fill(&mut rt, "live-draft-3", "Return to this thread");
+    overview_shortcut(&mut rt);
+    fill(&mut rt, "overview-search", "ship website landing");
+    let hit = element(&rt, "overview-session-4");
+    assert!(hit.visible[3] >= hit.rect[3] - 1., "{hit:?}");
+    assert!(element(&rt, "overview-search").visible[2] >= 300.);
+    click(&mut rt, "split-switcher-trigger");
+    assert!(element(&rt, "split-switcher-1").item_selected);
+    click(&mut rt, "split-switcher-2");
+    advance(&mut rt, 0.2);
+    assert_eq!(live(&rt.state).secondary_session(), Some(3));
+    assert_eq!(
+        element(&rt, "live-draft-3").text.as_deref(),
+        Some("Return to this thread")
+    );
+}
+
+#[test]
+fn palette_can_open_a_review_by_repository_and_number_from_the_conversation() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    let expected = live(&rt.state)
+        .app
+        .open_pull_requests()
+        .into_iter()
+        .find(|(project, pr)| *project == "/projects/rune" && pr.number == 42)
+        .map(|(project, pr)| (project.to_owned(), pr.url.clone()))
+        .unwrap();
+    rt.update(|s, _| crate::palette::open(s));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "palette-search", "rune #42");
+    assert_eq!(
+        element(&rt, "palette-item-0").description.as_deref(),
+        Some("rune · into main")
+    );
+    key(&mut rt, Key::Enter, Mods::default());
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, Screen::Review);
+    assert_eq!(l.panels.review, Some(expected));
+}
+
+#[test]
+fn shift_enter_opens_the_exact_pr_beside_the_focused_thread_and_keeps_the_other_draft() {
+    use crate::split::{SecondaryPane, SplitOrientation};
+    let mut rt = design_runtime("session-feed", (1280., 1000.));
+    fill(&mut rt, "live-draft-0", "The first thread");
+    rt.update(|s, _| crate::split::open_session(s, 3, SplitOrientation::Vertical));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "live-draft-3", "Keep Rune here");
+    rt.update(|s, _| crate::palette::open(s));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "palette-search", "rune #42");
+    key(
+        &mut rt,
+        Key::Enter,
+        Mods {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    advance(&mut rt, 0.3);
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, Screen::Conversation);
+    assert_eq!(l.app.selected, Some(3));
+    assert!(
+        matches!(l.split.visible_secondary(), Some(SecondaryPane::Review(p,u)) if p == "/projects/rune" && u.ends_with("/42"))
+    );
+    assert_eq!(
+        element(&rt, "live-draft-3").text.as_deref(),
+        Some("Keep Rune here")
+    );
+    assert!(rt.find("review-header").is_some());
+    click(&mut rt, "split-close");
+    assert_eq!(live(&rt.state).secondary_session(), Some(0));
+    assert_eq!(
+        element(&rt, "live-draft-0").text.as_deref(),
+        Some("The first thread")
+    );
+}
+
+#[test]
+fn overview_pr_search_keeps_keyboard_selection_on_the_exact_repository() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    click(&mut rt, "nav-pull-requests");
+    fill(&mut rt, "overview-search", "#42");
+    key(&mut rt, Key::Down, Mods::default());
+    assert!(element(&rt, "overview-search").focused);
+    let selected = |rt: &Runtime<Workspace>| {
+        live(&rt.state)
+            .app
+            .open_pull_requests()
+            .into_iter()
+            .find(|(_, pr)| {
+                element(rt, &crate::code_view::source_key(&pr.url, "pull-request")).item_selected
+            })
+            .map(|(project, pr)| (project.to_owned(), pr.url.clone()))
+    };
+    let (_, removed) = selected(&rt).unwrap();
+    rt.update(|s, _| {
+        for checkout in live_mut(s).app.services.checkouts.values_mut() {
+            checkout.pull_requests.retain(|pr| pr.url != removed);
+        }
+    });
+    advance(&mut rt, 0.2);
+    key(&mut rt, Key::Enter, Mods::default());
+    assert!(live(&rt.state).panels.review.is_none());
+    key(&mut rt, Key::Down, Mods::default());
+    let chosen = selected(&rt).unwrap();
+    assert_ne!(chosen.1, removed);
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(live(&rt.state).panels.review, Some(chosen));
+}
+
+#[test]
+fn overview_archive_shows_the_remote_owner_and_resets_live_status_filters() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| crate::remote::scene(s, "ssh-archive"));
+    advance(&mut rt, 0.2);
+    let archived = live(&rt.state).app.last_archived().unwrap();
+    click(&mut rt, "dismiss-archive");
+    overview_shortcut(&mut rt);
+    click(&mut rt, "overview-filter-running");
+    click(&mut rt, "overview-archived");
+    assert!(tile_shows(&rt, "overview-tab-sessions", "Archived"));
+    assert!(tile_shows(&rt, "overview-tab-sessions", "1"));
+    assert!(tile_shows(
+        &rt,
+        &format!("overview-session-{archived}"),
+        "build-box · /srv/caelum"
+    ));
+    click(&mut rt, "overview-filter-settled");
+    assert!(!live(&rt.state).overview.archived);
+    assert!(rt.find("overview-session-0").is_some());
 }
 
 #[test]
@@ -241,12 +522,11 @@ fn overview_prioritizes_pending_requests_over_passive_waiting() {
         "pending approvals should lead passive waiting"
     );
 
+    fill(&mut rt, "overview-search", "keyboard focus");
+    assert!(rt.find("overview-session-1").is_none());
     click(&mut rt, "overview-requests");
     advance(&mut rt, 0.2);
-    assert_eq!(
-        live(&rt.state).overview.cursor,
-        Some(caelum_core::application::FeedSession::Local(1))
-    );
+    assert!(element(&rt, "overview-session-1").item_selected);
 }
 
 #[test]
@@ -361,6 +641,8 @@ fn overview_excerpts_wrap_within_their_rows_and_settled_rows_stay_compact() {
     assert!(height > 24.0, "expected a multiline excerpt");
     assert!(snippet.rect[1] >= row.visible[1]);
     assert!(snippet.rect[1] + height <= row.visible[1] + row.visible[3] + 1.0);
+    reveal(&mut rt, "overview-group-Settled");
+    click(&mut rt, "overview-group-Settled");
     reveal(&mut rt, "overview-session-2");
     assert!(element(&rt, "overview-session-2").rect[3] + height <= row.rect[3] + 1.0);
 }
@@ -486,16 +768,22 @@ fn overview_windows_large_projects_and_finds_sessions_outside_the_sidebar_filter
     assert!((1..64).contains(&mounted), "{mounted} mounted");
     let distant = "overview-session-1000";
     assert!(rt.find(distant).is_none());
+    rt.update(|s, _| {
+        live_mut(s)
+            .overview
+            .set_collapsed(caelum_core::application::SessionBucket::Settled, false)
+    });
+    advance(&mut rt, 0.2);
     rt.update(|_, tx| tx.scroll_center_in_instant("overview-scroll", distant));
     advance(&mut rt, 0.3);
     let anchor = element(&rt, distant);
     assert!((anchor.rect[3] - anchor.visible[3]).abs() < 1.0);
     // Removing and restoring the taller running section must preserve the keyed anchor.
-    for _ in 0..2 {
+    for collapsed in [true, false] {
         rt.update(|s, _| {
             live_mut(s)
                 .overview
-                .toggle_bucket(caelum_core::application::SessionBucket::Running);
+                .set_collapsed(caelum_core::application::SessionBucket::Running, collapsed);
         });
         advance(&mut rt, 0.4);
         assert!((element(&rt, distant).rect[1] - anchor.rect[1]).abs() < 1.0);
@@ -582,6 +870,10 @@ fn overview_status_filter_badges_toggle_bucket_filtering() {
     let mut rt = design_runtime("conversation-overview", (1280., 1000.));
     assert!(rt.find("overview-filter-running").is_some());
     assert!(rt.find("overview-filter-settled").is_some());
+    assert!(rt.find("overview-session-0").is_none());
+    fill(&mut rt, "overview-search", "Refine the session workspace");
+    assert!(rt.find("overview-session-0").is_some());
+    fill(&mut rt, "overview-search", "");
     click(&mut rt, "overview-filter-running");
     assert_eq!(
         live(&rt.state).overview.bucket_filter,
@@ -592,8 +884,17 @@ fn overview_status_filter_badges_toggle_bucket_filtering() {
         live(&rt.state).overview.bucket_filter,
         Some(SessionBucket::Settled)
     );
+    assert!(rt.find("overview-session-0").is_some());
     click(&mut rt, "overview-filter-settled");
     assert_eq!(live(&rt.state).overview.bucket_filter, None);
+    assert!(rt.find("overview-session-0").is_none());
+    click(&mut rt, "overview-group-Settled");
+    assert!(rt.find("overview-session-0").is_some());
+    click(&mut rt, "overview-filter-settled");
+    click(&mut rt, "overview-group-Settled");
+    assert!(rt.find("overview-session-0").is_none());
+    click(&mut rt, "overview-filter-settled");
+    assert!(rt.find("overview-session-0").is_some());
 }
 
 #[test]

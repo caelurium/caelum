@@ -1,6 +1,6 @@
 use caelum_core::application::Task;
 use caelum_protocol::GitHubPullRequestDetails;
-use rune::{El, TextStyle, col, icon, row, text};
+use rune::{El, col, icon, row, text};
 use rune_kit::Kit;
 
 use crate::{
@@ -10,32 +10,47 @@ use crate::{
     quiet_button, ui,
 };
 
-pub(super) fn view(s: &Workspace, k: &Kit) -> El {
+pub(crate) fn navigation(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     let target = l.panels.review.as_ref();
     let details = target
         .and_then(|key| l.app.services.reviews.get(key))
         .and_then(|review| review.details());
-    let mut navigation = row().w_full().center_y().gap(8.0).child(
-        quiet_button(&ui::BACK, "Back to session")
-            .on_press(|s: &mut Workspace| {
-                let l = live_mut(s);
-                if let Some(index) = l
+    let full = l.panels.screen == Screen::Review;
+    let restore_split = l.review_in_split();
+    let mut navigation = row().w_full().center_y().gap(6.0).children(full.then(|| {
+        quiet_button(
+            &ui::BACK,
+            if restore_split {
+                "Back to split"
+            } else if l.review_covers_overview() {
+                "Back to Overview"
+            } else if l.panels.review_return == Screen::Home {
+                "Back to Home"
+            } else if l.panels.review_return == Screen::Remote {
+                "Back to VM session"
+            } else {
+                "Back to session"
+            },
+        )
+        .on_press_tx(|s: &mut Workspace, tx| {
+            let l = live_mut(s);
+            if l.panels.review_return == Screen::Conversation
+                && !l.split.is_open()
+                && let Some(index) = l
                     .panels
                     .review
                     .as_ref()
                     .and_then(|(project, url)| l.app.pull_request_session(project, url))
-                {
-                    l.app.select(index);
-                    l.panels.archived = l.app.sessions[index].archived();
-                }
-                l.panels.screen = Screen::Conversation;
-                l.sync_editors();
-                l.focus();
-            })
-            .build(k)
-            .key("back-to-session"),
-    );
+            {
+                l.app.select(index);
+                l.panels.archived = l.app.sessions[index].archived();
+            }
+            super::return_to_workspace(s, tx);
+        })
+        .build(k)
+        .key("back-to-session")
+    }));
     if let Some((project, url)) = target {
         let (repository, number) = url
             .split_once("://")
@@ -52,25 +67,21 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                     .key("review-repository"),
             )
             .children((!number.is_empty()).then(|| {
-                ui::caption(format!("#{number}"), k)
+                ui::metadata(format!("#{number}"), k)
                     .color(k.c.text_base)
                     .key("review-number")
             }))
             .children(details.map(|details| state(details, k)))
             .child(rune::el().grow(1.0))
-            .child(
-                quiet_button(&rune_kit::shell::INSPECTOR, "Split right")
-                    .on_press({
-                        let project = project.clone();
-                        let url = url.clone();
-                        move |s: &mut Workspace| {
-                            crate::split::open_review(s, project.clone(), url.clone());
-                            live_mut(s).panels.screen = Screen::Conversation;
-                        }
-                    })
-                    .build(k)
-                    .key("review-split-right"),
-            );
+            .children((full && !restore_split && l.can_split_review()).then(|| {
+                quiet_button(
+                    crate::split::SplitOrientation::Vertical.icon(),
+                    "Split right",
+                )
+                .on_press_tx(crate::split::open_review)
+                .build(k)
+                .key("review-split-right")
+            }));
         let link = url.clone();
         let project = project.clone();
         let url = url.clone();
@@ -100,11 +111,20 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
     } else {
         navigation = navigation.child(ui::caption("Pull requests", k));
     }
+    navigation
+}
+
+pub(super) fn view(s: &Workspace, k: &Kit) -> El {
+    let l = live(s);
+    let target = l.panels.review.as_ref();
+    let details = target
+        .and_then(|key| l.app.services.reviews.get(key))
+        .and_then(|review| review.details());
     let mut header = col()
         .key("review-header")
         .w_full()
         .gap(6.0)
-        .child(navigation);
+        .children((!l.dedicated_workspace()).then(|| navigation(s, k)));
     let Some(details) = details else {
         return header;
     };
@@ -112,11 +132,16 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         .author
         .as_ref()
         .map_or("Unknown author", |author| author.login.as_str());
+    let compact = super::compact();
     header = header
         .child(
             text(&details.pull_request.title)
                 .key("review-title")
-                .font(TextStyle::new(20.0, 550.0).lh(26.0))
+                .font(if compact {
+                    rune::TextStyle::new(18.0, 600.0).lh(24.0)
+                } else {
+                    crate::theme::page_title()
+                })
                 .color(k.c.text_base)
                 .wrap()
                 .max_lines(2)
@@ -147,17 +172,18 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                         .child(branch(&details.pull_request.base_ref_name, false, k)),
                 ),
         );
-    let mut tabs = row().gap(4.0);
-    for (tab, name) in [
-        "Overview".to_owned(),
-        format!("Files changed ({})", details.changed_files),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    let mut tabs = ui::segmented_track().label("Pull request");
+    for (tab, name) in ["Overview", "Files changed"].into_iter().enumerate() {
+        let mut segment = ui::segment(name, l.panels.review_view.tab == tab, k);
+        if tab == 1 {
+            segment = segment
+                .label(format!("{name} ({})", details.changed_files))
+                .gap(6.0)
+                .child(ui::metadata(details.changed_files.to_string(), k).a11y_hidden());
+        }
         tabs = tabs.child(
-            ui::tab(&name, l.panels.review_tab == tab, k)
-                .on_press(move |s: &mut Workspace| live_mut(s).panels.review_tab = tab)
+            segment
+                .on_press(move |s: &mut Workspace| live_mut(s).panels.review_view.tab = tab)
                 .key(format!("review-tab-{tab}")),
         );
     }
@@ -174,10 +200,11 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                     row()
                         .gap(6.0)
                         .child(
-                            ui::caption(format!("+{}", details.additions), k).color(k.c.success.fg),
+                            ui::metadata(format!("+{}", details.additions), k)
+                                .color(k.c.success.fg),
                         )
                         .child(
-                            ui::caption(format!("−{}", details.deletions), k).color(k.c.danger.fg),
+                            ui::metadata(format!("−{}", details.deletions), k).color(k.c.danger.fg),
                         ),
                 )
                 .children(target.and_then(|key| {
@@ -207,18 +234,13 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
 }
 
 fn branch(name: &str, head: bool, k: &Kit) -> El {
-    text(name)
+    ui::metadata(name, k)
         .key(if head { "review-head" } else { "review-base" })
-        .font(TextStyle::new(11.0, 450.0).mono())
         .color(if head { k.c.text_base } else { k.c.text_muted })
         .truncate()
         .shrink()
         .min_w(0.0)
         .max_w(280.0)
-        .px(6.0)
-        .py(3.0)
-        .radius(4.0)
-        .fill(k.c.layer_02)
         .help(format!(
             "{} branch: {name}",
             if head { "Head" } else { "Base" }
@@ -233,12 +255,16 @@ fn state(details: &GitHubPullRequestDetails, k: &Kit) -> El {
         "OPEN" => ("Open", k.c.success.fg),
         other => (other, k.c.text_muted),
     };
-    ui::caption(name, k)
-        .key("review-state")
-        .color(color)
-        .px(7.0)
-        .py(2.0)
-        .radius(5.0)
-        .fill(k.alpha(color, 0.10))
-        .border(1.0, k.alpha(color, 0.18))
+    row()
+        .center_y()
+        .gap(5.0)
+        .pl(3.0)
+        .child(
+            rune::el()
+                .size(6.0, 6.0)
+                .radius(3.0)
+                .fill(color)
+                .a11y_hidden(),
+        )
+        .child(ui::caption(name, k).key("review-state"))
 }

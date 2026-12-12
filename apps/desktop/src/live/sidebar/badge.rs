@@ -4,8 +4,15 @@ use std::{
 };
 
 use caelum_core::application::Workspace;
-use rune::{El, TextStyle, color::hex, row, text};
+use rune::{El, Icon, TextStyle, color::hex, icon, row, text};
 use rune_kit::Kit;
+
+// General's G uses the stepped corners of the Caelum wordmark.
+const GENERAL: Icon = Icon {
+    name: "general",
+    view: 10.0,
+    body: r#"<path fill="currentColor" d="M2 0H10V2H3V3H2V7H3V8H7V7H8V6H5V4H10V8H8V10H2V8H0V2H2Z"/>"#,
+};
 
 const PALETTE: [(&str, &str); 12] = [
     ("#6c56b0", "#a39af6"),
@@ -71,9 +78,22 @@ impl State {
         hex(if k.dark { dark } else { light }).unwrap()
     }
 
-    pub(super) fn view(&self, app: &Workspace, path: &str, k: &Kit) -> El {
-        let name = crate::checkouts::project_name(app, app.group_path(path));
-        let ink = self.ink(app, path, k);
+    pub(super) fn view(&self, app: &Workspace, path: Option<&str>, k: &Kit) -> El {
+        let (mark, ink) = if let Some(path) = path {
+            let name = crate::checkouts::project_name(app, app.group_path(path));
+            let initial = name
+                .chars()
+                .next()
+                .unwrap_or('·')
+                .to_uppercase()
+                .to_string();
+            (
+                text(initial).font(TextStyle::new(10.0, 600.0).lh(12.0)),
+                self.ink(app, path, k),
+            )
+        } else {
+            (icon(&GENERAL, 10.0), k.c.icon_muted)
+        };
         row()
             .key("project-badge")
             .size(18.0, 18.0)
@@ -81,17 +101,7 @@ impl State {
             .radius(4.0)
             .fill(k.alpha(ink, if k.dark { 0.16 } else { 0.10 }))
             .a11y_hidden()
-            .child(
-                text(
-                    name.chars()
-                        .next()
-                        .unwrap_or('·')
-                        .to_uppercase()
-                        .to_string(),
-                )
-                .font(TextStyle::new(10.0, 600.0).lh(12.0))
-                .color(ink),
-            )
+            .child(mark.color(ink))
     }
 }
 

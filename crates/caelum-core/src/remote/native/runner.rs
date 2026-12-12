@@ -22,21 +22,14 @@ impl Access {
             };
             let path = format!("{state}/opencode/service.json");
             let (_channel, files) = self.sftp().await?;
-            let endpoint = service::Service::new(self, &files, &path)?
-                .endpoint()
-                .await
-                .map_err(|e| match self.personal_destination() {
-                    Some(name) => format!(
-                        "{e} Repair or restart the compatible OpenCode service on {name}, then reconnect."
-                    ),
-                    None => e,
-                })?;
-            endpoint.ok_or_else(|| match self.personal_destination() {
-                Some(name) => format!(
-                    "OpenCode is not running on {name}. Start OpenCode there and keep its loopback service running, then reconnect."
-                ),
-                None => "OpenCode is offline. Refresh the runner checkout.".into(),
-            })
+            let service = service::Service::new(self, &files, &path)?;
+            match self.personal_destination() {
+                Some(host) => service.personal_endpoint(host, &state).await,
+                None => service
+                    .endpoint()
+                    .await?
+                    .ok_or_else(|| "OpenCode is offline. Refresh the runner checkout.".into()),
+            }
         })
     }
 

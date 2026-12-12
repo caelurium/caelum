@@ -19,6 +19,7 @@ pub(crate) mod cache;
 mod checks;
 mod host;
 mod identity;
+mod image;
 pub(crate) mod paste;
 mod review;
 mod vm_branch;
@@ -27,6 +28,7 @@ pub use auto_merge::set_pull_request_auto_merge;
 pub use cache::CachedReview;
 pub use checks::{parse_actions_run, pull_request_check_logs};
 use host::Gh;
+pub use image::ReviewImage;
 pub(crate) use worktree::{
     repo_pull_request_states, verify_merged_pull_request, MergedPullRequestCheck,
     WorktreePullRequest, WorktreePullRequestState,

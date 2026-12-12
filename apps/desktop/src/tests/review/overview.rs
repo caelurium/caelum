@@ -1,6 +1,179 @@
 use super::*;
 
 #[test]
+fn a_second_review_from_overview_returns_to_the_original_vm_without_a_loop() {
+    let mut rt = design_runtime("session-feed", (1280., 840.));
+    rt.update(|s, _| crate::remote::scene(s, "remote-working"));
+    advance(&mut rt, 0.3);
+    fill(
+        &mut rt,
+        "remote-draft-checkout-example",
+        "Keep the VM draft",
+    );
+    rt.update(|s, _| crate::palette::open(s));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "palette-search", "rune #42");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        element(&rt, "back-to-session").label.as_deref(),
+        Some("Back to VM session")
+    );
+    assert!(rt.find("review-split-right").is_none());
+    let overview = |rt: &mut Runtime<Workspace>| {
+        key(
+            rt,
+            Key::Command('j'),
+            Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        );
+        advance(rt, 0.3);
+    };
+    overview(&mut rt);
+    click(&mut rt, "overview-tab-prs");
+    fill(&mut rt, "overview-search", "website #42");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        element(&rt, "back-to-session").label.as_deref(),
+        Some("Back to Overview")
+    );
+    overview(&mut rt);
+    assert_eq!(
+        element(&rt, "overview-search").text.as_deref(),
+        Some("website #42")
+    );
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    assert_eq!(
+        crate::live::live(&rt.state).panels.screen,
+        crate::panels::Screen::Remote
+    );
+    let draft = element(&rt, "remote-draft-checkout-example");
+    assert!(draft.focused);
+    assert_eq!(draft.text.as_deref(), Some("Keep the VM draft"));
+}
+
+#[test]
+fn returning_from_review_keeps_the_clicked_result_and_overview_keyboard_focus() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    fill(&mut rt, "live-draft-0", "Back to this draft after Overview");
+    click(&mut rt, "nav-pull-requests");
+    fill(&mut rt, "overview-search", "#42");
+    let url = crate::live::live(&rt.state).app.open_pull_requests()[1]
+        .1
+        .url
+        .clone();
+    let row = crate::code_view::source_key(&url, "pull-request");
+    assert!(!element(&rt, &row).item_selected);
+    click(&mut rt, &row);
+    for escape in [false, true] {
+        advance(&mut rt, 0.2);
+        assert_eq!(
+            element(&rt, "back-to-session").label.as_deref(),
+            Some("Back to Overview")
+        );
+        assert!(rt.find("review-split-right").is_none());
+        if escape {
+            key(&mut rt, Key::Escape, Mods::default());
+        } else {
+            click(&mut rt, "back-to-session");
+        }
+        advance(&mut rt, 0.3);
+        assert!(element(&rt, "overview-search").focused);
+        assert_eq!(element(&rt, "overview-search").text.as_deref(), Some("#42"));
+        assert!(element(&rt, &row).item_selected);
+        if !escape {
+            key(&mut rt, Key::Enter, Mods::default());
+        }
+    }
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        element(&rt, "live-draft-0").text.as_deref(),
+        Some("Back to this draft after Overview")
+    );
+}
+
+#[test]
+fn overview_can_browse_prs_in_one_column_and_return_after_expanding() {
+    let mut rt = design_runtime("session-feed", (1280., 900.));
+    click(&mut rt, "nav-pull-requests");
+    fill(&mut rt, "overview-search", "#42");
+    let urls: Vec<_> = crate::live::live(&rt.state)
+        .app
+        .open_pull_requests()
+        .into_iter()
+        .map(|(_, pr)| pr.url.clone())
+        .collect();
+    let row = |i: usize| crate::code_view::source_key(&urls[i], "pull-request");
+    key(
+        &mut rt,
+        Key::Enter,
+        Mods {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, &row(0)).item_selected);
+    assert!(element(&rt, "review-header").rect[0] > element(&rt, "split-divider").rect[0]);
+    click(&mut rt, &row(1));
+    advance(&mut rt, 0.3);
+    let l = crate::live::live(&rt.state);
+    assert_eq!(l.panels.review.as_ref().unwrap().1, urls[1]);
+    assert_eq!(l.split.deck.len(), 1);
+    assert!(element(&rt, &row(1)).item_selected);
+    click(&mut rt, "review-expand");
+    advance(&mut rt, 0.2);
+    assert!(rt.find("overview-search").is_none());
+    click(&mut rt, "back-to-session");
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, &row(1)).item_selected);
+    assert!(rt.find("review-header").is_some());
+    click(&mut rt, "split-close");
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "overview-search").focused);
+    assert!(rt.find("review-header").is_none());
+    secondary(&mut rt, &row(2));
+    choose_context(&mut rt, "Open in split right");
+    assert_eq!(
+        crate::live::live(&rt.state)
+            .panels
+            .review
+            .as_ref()
+            .unwrap()
+            .1,
+        urls[2]
+    );
+    assert!(rt.find("split-right-pane").is_some());
+}
+
+#[test]
+fn opening_a_pr_from_home_returns_to_the_unsent_home_draft() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    click(&mut rt, "nav-home");
+    fill(&mut rt, "home-draft", "Start with these notes");
+    rt.update(|s, _| crate::palette::open(s));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "palette-search", "rune #42");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        element(&rt, "back-to-session").label.as_deref(),
+        Some("Back to Home")
+    );
+    click(&mut rt, "back-to-session");
+    advance(&mut rt, 0.3);
+    let draft = element(&rt, "home-draft");
+    assert!(draft.focused);
+    assert_eq!(draft.text.as_deref(), Some("Start with these notes"));
+    assert!(crate::live::live(&rt.state).app.selected.is_none());
+}
+
+#[test]
 fn long_descriptions_leave_readiness_visible_and_checks_reachable_in_both_themes() {
     for dark in [false, true] {
         for size in [(800.0, 620.0), (1280.0, 1000.0)] {
@@ -12,7 +185,9 @@ fn long_descriptions_leave_readiness_visible_and_checks_reachable_in_both_themes
             rt.on_key = app.on_key;
             advance(&mut rt, 0.5);
             assert!(element(&rt, "review-header").rect[3] < 170.0);
-            assert!(element(&rt, "review-title").rect[3] <= 53.0);
+            assert!(
+                element(&rt, "review-title").rect[3] <= 2. * crate::theme::page_title().line_height
+            );
             for key in [
                 "review-approval",
                 "review-check-summary",
@@ -26,16 +201,46 @@ fn long_descriptions_leave_readiness_visible_and_checks_reachable_in_both_themes
                 );
             }
             let readiness = element(&rt, "review-merge-box");
+            let description = element(&rt, "review-description");
             assert!(
-                element(&rt, "review-description").rect[1] >= readiness.rect[1] + readiness.rect[3]
+                description.visible[3] >= 150.,
+                "the body should be readable immediately"
             );
+            if size.0 == 800. {
+                assert!(description.rect[1] >= readiness.rect[1] + readiness.rect[3]);
+                assert!(rt.find("review-readiness-scroll").is_none());
+            } else {
+                assert!(description.rect[0] + description.rect[2] < readiness.rect[0]);
+                let branch = element(&rt, "review-branch");
+                assert!((description.rect[1] - branch.rect[1]).abs() < 4.);
+                rt.update(|_, tx| tx.scroll_to_y("review-overview-scroll", 500.));
+                advance(&mut rt, 0.3);
+                assert!(element(&rt, "review-description").rect[1] < 0.);
+                assert_eq!(element(&rt, "review-merge-box").rect, readiness.rect);
+            }
             assert!(!element(&rt, "merge-pull-request").focusable);
+            let failed_job = "Build native desktop / aarch64-apple-darwin";
+            assert!(
+                rt.elements().iter().any(|e| !e.exiting
+                    && e.text.as_deref() == Some(failed_job)
+                    && e.visible[3] > 0.)
+            );
             click(&mut rt, "review-checks-toggle");
             assert_eq!(element(&rt, "review-checks-toggle").expanded, Some(true));
             assert_eq!(
                 element(&rt, "check-name-0").text.as_deref(),
-                Some("Build native desktop / aarch64-apple-darwin")
+                Some(failed_job)
             );
+            assert_eq!(
+                element(&rt, "check-name-2").text.as_deref(),
+                Some("Previous build")
+            );
+            for action in ["check-logs-0", "check-fix-0"] {
+                let e = element(&rt, action);
+                assert!(e.focusable && e.visible[2] >= e.rect[2] - 1., "{e:?}");
+            }
+            assert!(rt.find("check-logs-2").is_none());
+            assert!(rt.find("check-fix-2").is_none());
             reveal(&mut rt, "merge-controls");
             click(&mut rt, "review-tab-1");
             let diff = rt
@@ -45,6 +250,42 @@ fn long_descriptions_leave_readiness_visible_and_checks_reachable_in_both_themes
                 .unwrap();
             assert!(diff.visible[3] >= 240.0, "{size:?} code viewport: {diff:?}");
         }
+    }
+}
+
+#[test]
+fn a_cancelled_run_keeps_its_link_without_a_fix_or_a_missing_review_warning() {
+    for width in [800., 1280.] {
+        let mut rt = design_runtime("overview-image", (width, 720.));
+        assert!(rt.find("review-approval").is_none());
+        assert!(element(&rt, "merge-pull-request").focusable);
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .filter(|e| !e.exiting && e.text.as_deref() == Some("Description"))
+                .count(),
+            1,
+        );
+        let preview = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.label.as_deref() == Some("Starry Columns background"))
+            .unwrap();
+        assert!(preview.focusable && preview.visible[3] > 80., "{preview:?}");
+        assert!(
+            element(&rt, "review-checks-toggle")
+                .label
+                .unwrap()
+                .contains("1 cancelled · 2 passed")
+        );
+        click(&mut rt, "review-checks-toggle");
+        assert_eq!(
+            element(&rt, "check-name-0").text.as_deref(),
+            Some("Previous build")
+        );
+        assert!(element(&rt, "check-0").focusable);
+        assert!(rt.find("check-fix-0").is_none());
+        assert!(rt.find("check-logs-0").is_none());
     }
 }
 

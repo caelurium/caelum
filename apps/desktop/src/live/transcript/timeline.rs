@@ -1,5 +1,41 @@
 use super::*;
 
+fn connection_action(s: &Workspace, index: usize, k: &Kit) -> Option<El> {
+    let l = live(s);
+    let scope = &l.app.sessions[index].scope;
+    let provider = scope.provider;
+    let action = if provider == caelum_core::application::Provider::OpenCode
+        && caelum_core::remote::native::checkout_id(&scope.project)
+            .is_some_and(|id| l.app.personal_checkout(id))
+    {
+        // The workspace already offers Reconnect when the SSH link itself is down.
+        if !crate::remote::native::project_ready(l, &scope.project) {
+            return None;
+        }
+        let scope = scope.clone();
+        Button::new("Retry").on_press(move |s: &mut Workspace| {
+            let app = &mut live_mut(s).app;
+            app.discover_sessions(scope.clone());
+            app.refresh_choices_for(scope.clone());
+        })
+    } else {
+        Button::new("Provider settings").on_press(move |s: &mut Workspace| {
+            let l = live_mut(s);
+            l.panels.settings_page = crate::settings::Page::Providers;
+            l.panels.settings_provider = provider;
+            crate::panels::show(s, crate::panels::Screen::Settings);
+        })
+    };
+    Some(
+        action
+            .variant(ButtonVariant::Neutral)
+            .build(k)
+            .h(28.0)
+            .px(10.0)
+            .key(format!("provider-notice-action-{index}")),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn timeline_row(
     s: &Workspace,
@@ -51,11 +87,25 @@ pub(super) fn timeline_row(
             && !session.loading()
             && !needs_input
         {
-            content = content.child(ui::empty(
-                "A little room to think",
-                "Ask a question, describe a change, or @mention a file.",
-                k,
-            ));
+            let height = rune::memo::window_layout(&format!("{prefix}-transcript-{index}"))
+                .map_or(0., |r| r[3] - transcript_clearance(live) - 32.);
+            let mut hints = row().w_full().flex_wrap().justify_center().gap(16.);
+            for hint in ["/ Commands", "@ Files", "# Pull requests"] {
+                hints = hints.child(ui::caption(hint, k));
+            }
+            if session.scope.provider == caelum_core::application::Provider::OpenCode {
+                hints = hints.child(ui::caption("$ Skills", k));
+            }
+            content = content
+                .min_h(height.max(0.))
+                .justify_center()
+                .child(
+                    icon(&ui::MATRIX, 24.)
+                        .self_center()
+                        .color(k.c.icon_faint)
+                        .a11y_hidden(),
+                )
+                .child(hints);
             if prefix == "live" && !live.split.is_visible(live.window_width.get()) {
                 content = content.children(crate::starters::session(s, k, index));
             }
@@ -65,20 +115,7 @@ pub(super) fn timeline_row(
                     dismissible_notice(
                         &format!("Connect {}", ui::provider_name(session.scope.provider)),
                         error,
-                        Some(
-                            Button::new("Provider settings")
-                                .variant(ButtonVariant::Neutral)
-                                .on_press(move |s: &mut Workspace| {
-                                    let l = live_mut(s);
-                                    l.panels.settings_page = crate::settings::Page::Providers;
-                                    l.panels.settings_provider =
-                                        l.app.sessions[index].scope.provider;
-                                    crate::panels::show(s, crate::panels::Screen::Settings);
-                                })
-                                .build(k)
-                                .h(28.0)
-                                .px(10.0),
-                        ),
+                        connection_action(s, index, k),
                         "Dismiss connection notice",
                         format!("dismiss-provider-notice-{index}"),
                         move |s: &mut Workspace| {
@@ -106,17 +143,13 @@ pub(super) fn timeline_row(
             EntryKind::User => {
                 let (_, files) = caelum_core::application::split_context(&entry.text);
                 let message = caelum_core::application::presentation::entry_text(entry);
-                let pane_width = rune::memo::window_layout(&format!("{prefix}-transcript-{index}"))
-                    .or_else(|| rune::memo::window_layout("main-pane"))
-                    .map(|r| r[2]);
-                let mut bubble = ui::user_bubble_in(
-                    &message,
-                    !files.is_empty() || !entry.media.is_empty(),
-                    pane_width,
-                    density,
-                    k,
-                )
-                .key(format!("user-bubble-{index}-{row_id}"));
+                let mut bubble = ui::prompt(density, k)
+                    .pr(if message.is_empty() {
+                        density.bubble_px
+                    } else {
+                        38.0
+                    })
+                    .key(format!("user-bubble-{index}-{row_id}"));
                 if !message.trim().is_empty() {
                     bubble = bubble.child(
                         crate::diagrams::transcript(s, k, prefix, index, &row_id, &message)
@@ -199,10 +232,11 @@ pub(super) fn timeline_row(
                 }
                 let copy_key = format!("copy-user-{index}-{row_id}");
                 let feedback_key = copy_key.clone();
-                let focused = live
-                    .focus_key
-                    .as_ref()
-                    .is_some_and(|key| key.ends_with(&copy_key));
+                let focused = s.copy_feedback.is_active(&copy_key, s.clock)
+                    || live
+                        .focus_key
+                        .as_ref()
+                        .is_some_and(|key| key.ends_with(&copy_key));
                 if caelum_core::application::presentation::steering(
                     &session.conversation.entries,
                     start,
@@ -211,14 +245,13 @@ pub(super) fn timeline_row(
                         text("↳ Steering conversation")
                             .font(k.ty.small)
                             .color(k.c.text_faint)
-                            .self_end()
-                            .pr(4.0)
+                            .self_start()
+                            .pl(4.0)
                             .key(format!("steering-{index}-{row_id}")),
                     );
                 }
-                let mut turn = row().w_full().justify_end().gap(6.0);
                 if !message.is_empty() {
-                    turn = turn.child(
+                    bubble = bubble.child(
                         crate::copy_feedback::button(s, &copy_key, "Copy message")
                             .on_press_tx(move |s: &mut Workspace, tx| {
                                 crate::copy_feedback::text(
@@ -230,29 +263,39 @@ pub(super) fn timeline_row(
                             })
                             .build(k)
                             .key(copy_key)
-                            .self_end()
+                            .pin(None, Some(7.0), Some(7.0), None)
+                            .group_motion(k.motion.control, k.motion.control)
                             .group_opacity(if focused { 1.0 } else { 0.0 }, 1.0),
                     );
                 }
-                item = item.hover_group().child(turn.child(bubble));
+                item = item.hover_group().child(bubble);
             }
             EntryKind::Assistant => {
+                // The active provider already lives in the composer. Identify a handoff
+                // or a live response without repeating that heading on every answer.
                 item = item
-                    .child(
-                        row()
-                            .w_full()
-                            .center_y()
-                            .gap(7.0)
-                            .child(icon(&glyphs::SPARKLE, 13.0).color(k.c.icon_muted))
-                            .child(
-                                text(if entry.complete() {
-                                    ui::provider_name(source.provider)
-                                } else {
-                                    "Responding…"
-                                })
-                                .font(k.ty.small)
-                                .color(k.c.text_muted),
-                            ),
+                    .hover_group()
+                    .children(
+                        (!entry.complete() || source.provider != session.scope.provider).then(
+                            || {
+                                row()
+                                    .w_full()
+                                    .center_y()
+                                    .gap(7.0)
+                                    .child(
+                                        icon(&ui::MATRIX, 12.0).color(k.c.icon_muted).a11y_hidden(),
+                                    )
+                                    .child(
+                                        text(if entry.complete() {
+                                            ui::provider_name(source.provider)
+                                        } else {
+                                            "Responding…"
+                                        })
+                                        .font(k.ty.small)
+                                        .color(k.c.text_muted),
+                                    )
+                            },
+                        ),
                     )
                     .child(
                         crate::diagrams::transcript(

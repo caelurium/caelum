@@ -1,11 +1,44 @@
 use super::{Draft, Item, Kind, open};
 use crate::{
     Workspace,
-    live::{live, live_mut},
+    live::{Live, live, live_mut},
     panels::Screen,
 };
-use caelum_core::application::{CodexPermissions, Provider};
+use caelum_core::application::{Attachment, CodexPermissions, Provider};
 use rune::{FileDialogOptions, Tx};
+
+impl Draft {
+    fn editable(&self, l: &Live) -> bool {
+        match self {
+            Self::Session(i) => {
+                let s = &l.app.sessions[*i];
+                !s.archived() && !s.archiving() && !s.forgotten()
+            }
+            Self::Home(_) => l.app.home_project_available(),
+            Self::Boat(..) => true,
+        }
+    }
+
+    /// The focused draft can differ from the primary tab even within one checkout.
+    pub(crate) fn for_file(l: &Live, project: &str) -> Option<Self> {
+        let owner = Self::current(l).or_else(|| l.app.selected.map(Self::Session))?;
+        (!matches!(owner, Self::Boat(..)) && owner.project(l) == Some(project) && owner.editable(l))
+            .then_some(owner)
+    }
+
+    pub(crate) fn attach_snapshot(&self, l: &mut Live, project: &str, attachment: Attachment) {
+        if Self::for_file(l, project).as_ref() != Some(self) {
+            return;
+        }
+        match self {
+            Self::Home(_) => l.app.home.attach(attachment),
+            Self::Session(i) => {
+                l.app.attach(*i, attachment);
+            }
+            Self::Boat(..) => {}
+        }
+    }
+}
 
 fn attach(s: &mut Workspace, tx: &mut Tx, draft: &Draft) {
     match draft {
@@ -125,14 +158,7 @@ pub(super) fn items(s: &Workspace, draft: &Draft, kind: Kind) -> Vec<Item> {
         }
         _ => {
             let mut items = vec![];
-            let editable = match draft {
-                Draft::Session(i) => {
-                    let s = &l.app.sessions[*i];
-                    !s.archived() && !s.archiving() && !s.forgotten()
-                }
-                Draft::Home(_) => l.app.home_project_available(),
-                _ => true,
-            };
+            let editable = draft.editable(l);
             if !matches!(draft, Draft::Boat(..)) {
                 let owner = draft.clone();
                 items.push(

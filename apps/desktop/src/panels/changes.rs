@@ -14,7 +14,7 @@ use super::review::{Owner, comment_on_line};
 use super::scroll;
 
 /// One badge for the most significant staged/worktree state, coloured by meaning.
-fn status_badge(index: &str, worktree: &str, k: &Kit) -> (String, rune::Color) {
+pub(super) fn status_badge(index: &str, worktree: &str, k: &Kit) -> (String, rune::Color) {
     let (index, worktree) = (index.trim(), worktree.trim());
     let code = if index == "?" && worktree == "?" {
         "??".to_owned()
@@ -41,6 +41,38 @@ fn status_badge(index: &str, worktree: &str, k: &Kit) -> (String, rune::Color) {
     (code, ink)
 }
 
+pub(super) fn mode_toggle(s: &Workspace, k: &Kit, review: bool) -> El {
+    let mode = (if review {
+        &live(s).panels.review_view.diff
+    } else {
+        &live(s).panels.change_diff
+    })
+    .mode();
+    layout(mode, k, move |s, selected| {
+        let p = &mut live_mut(s).panels;
+        let diff = if review {
+            &mut p.review_view.diff
+        } else {
+            &mut p.change_diff
+        };
+        diff.set_mode(selected);
+    })
+}
+
+pub(super) fn layout(
+    mode: DiffMode,
+    k: &Kit,
+    select: impl Fn(&mut Workspace, DiffMode) + Copy + 'static,
+) -> El {
+    ui::segmented_track().label("Diff layout").children(
+        [("Unified", DiffMode::Unified), ("Split", DiffMode::Split)].map(|(name, target)| {
+            ui::segment(name, mode == target, k)
+                .label(format!("{name} diff"))
+                .on_press(move |s: &mut Workspace| select(s, target))
+        }),
+    )
+}
+
 pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
     if !review
         && let Some(position) = live(s)
@@ -51,73 +83,38 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
     {
         position.capture("changes-diff");
     }
-    if review
-        && let Some(key) = &live(s).panels.review
-        && let Some(position) = live(s).panels.review_positions.get(key)
-    {
-        position.capture("diff");
+    if review {
+        live(s).panels.review_view.position.capture("diff");
     }
     let kit = k.clone();
     let action_kit = k.clone();
-    let mode = (if review {
-        &live(s).panels.diff
-    } else {
-        &live(s).panels.change_diff
-    })
-    .mode();
-    let mode_toggle = ui::segmented_track()
-        .self_start()
-        .label("Diff layout")
-        .child(
-            ui::segment("Unified", mode == DiffMode::Unified, k)
-                .label("Unified diff")
-                .on_press(move |s: &mut Workspace| {
-                    let panels = &mut live_mut(s).panels;
-                    let diff = if review {
-                        &mut panels.diff
-                    } else {
-                        &mut panels.change_diff
-                    };
-                    diff.set_mode(DiffMode::Unified);
-                }),
-        )
-        .child(
-            ui::segment("Split", mode == DiffMode::Split, k)
-                .label("Split diff")
-                .on_press(move |s: &mut Workspace| {
-                    let panels = &mut live_mut(s).panels;
-                    let diff = if review {
-                        &mut panels.diff
-                    } else {
-                        &mut panels.change_diff
-                    };
-                    diff.set_mode(DiffMode::Split);
-                }),
-        );
     col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(
+        .children((!review).then(|| {
             row()
                 .w_full()
                 .px(12.0)
                 .py(6.0)
                 .center_y()
-                .child(mode_toggle),
-        )
+                .child(mode_toggle(s, k, false))
+        }))
         .child(
             (if review {
                 let view = DiffView::new(
-                    |s: &Workspace| &live(s).panels.diff,
-                    |s| &mut live_mut(s).panels.diff,
-                );
+                    |s: &Workspace| &live(s).panels.review_view.diff,
+                    |s| &mut live_mut(s).panels.review_view.diff,
+                )
+                .labels(|label| {
+                    matches!(label, diff::DiffLabel::BinaryFile).then(|| "Patch unavailable".into())
+                });
                 if let Some(owner) = Owner::current(live(s)).filter(|o| !o.busy(live(s))) {
                     // The gutter reports a file index; a refresh may replace that file list.
-                    let patch = live(s).panels.diff_hash;
+                    let patch = live(s).panels.review_view.diff_hash;
                     view.on_comment(move |s, lines, tx| {
-                        let panels = &live(s).panels;
-                        if panels.review_tab == 1 && panels.diff_hash == patch {
+                        let view = &live(s).panels.review_view;
+                        if view.tab == 1 && view.diff_hash == patch {
                             comment_on_line(s, &owner, lines, tx);
                         }
                     })
@@ -134,7 +131,7 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
             .header_actions(move |s, i| {
                 let l = live(s);
                 let state = if review {
-                    &l.panels.diff
+                    &l.panels.review_view.diff
                 } else {
                     &l.panels.change_diff
                 };
@@ -161,7 +158,7 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
                     && file.patch.is_none()
                 {
                     let url = format!("{}/files", key.1);
-                    return Button::new("Patch unavailable")
+                    return Button::new("Open on GitHub")
                         .icon(&ui::EXTERNAL)
                         .variant(ButtonVariant::GhostMuted)
                         .on_press_tx(move |_: &mut Workspace, tx| {
@@ -243,11 +240,11 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
                 if review {
                     let l = s.live.as_mut().unwrap();
 
-                    if l.panels.review_restore.is_none() {
-                        l.panels.review_file =
-                            l.panels.diff.files().get(index).map(|f| f.path().into());
+                    let view = &mut l.panels.review_view;
+                    if view.restore.is_none() {
+                        view.file = view.diff.files().get(index).map(|f| f.path().into());
                     }
-                    if index + 3 >= l.panels.diff.files().len()
+                    if index + 3 >= view.diff.files().len()
                         && let Some((project, url)) = l.panels.review.clone()
                         && let Some(r) = l.app.services.reviews.get(&(project.clone(), url.clone()))
                         && !r.cached()
@@ -272,10 +269,13 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
                 {
                     return ev.key == rune::Key::Escape && crate::on_key(s, ev, tx);
                 }
+                if review && super::review::thread_key(s, ev, tx) {
+                    return true;
+                }
                 let p = &mut live_mut(s).panels;
                 crate::code_view::key(
                     if review {
-                        &mut p.diff
+                        &mut p.review_view.diff
                     } else {
                         &mut p.change_diff
                     },
@@ -287,7 +287,7 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
 }
 
 pub(super) fn changes(s: &Workspace, k: &Kit) -> El {
-    let Some(project) = &live(s).app.active_project else {
+    let Some(project) = crate::checkouts::displayed_project(live(s)) else {
         return ui::empty(
             "No project open",
             "Open a project to review its working tree and patches.",
@@ -295,7 +295,7 @@ pub(super) fn changes(s: &Workspace, k: &Kit) -> El {
         );
     };
     let task = Task::Git {
-        project: project.clone(),
+        project: project.into(),
     };
     let busy = live(s).app.services.busy(&task);
     let name = std::path::Path::new(project)
@@ -335,7 +335,7 @@ pub(super) fn changes(s: &Workspace, k: &Kit) -> El {
                     .truncate(),
             )
             .children(branch_text.map(|branch| {
-                ui::caption(format!("· {branch}"), k)
+                ui::metadata(format!("· {branch}"), k)
                     .truncate()
                     .min_w(0.0)
                     .grow(1.0)
@@ -357,7 +357,7 @@ pub(super) fn changes(s: &Workspace, k: &Kit) -> El {
     if let Some(git) = git {
         let mut files = col().w_full().px(8.0).gap(2.0);
         for change in &git.changes {
-            let project = project.clone();
+            let project = project.to_owned();
             let path = change.path.clone();
             let selected =
                 live(s).panels.change_file.as_ref() == Some(&(project.clone(), path.clone()));
@@ -381,21 +381,12 @@ pub(super) fn changes(s: &Workspace, k: &Kit) -> El {
                                 .key(format!("change-status-{path}"))
                                 .font(k.ty.small_medium)
                                 .color(ink)
-                                .w(22.0)
-                                .shrink(),
+                                .w(18.0),
                         )
                         .child(
-                            text(&path)
+                            crate::code_view::file_label(&path, k)
                                 .key(format!("change-path-{path}"))
-                                .font(rune::TextStyle {
-                                    size: 11.0,
-                                    ..k.ty.mono
-                                })
-                                .color(k.c.text_base)
-                                .truncate()
-                                .min_w(0.0)
-                                .grow(1.0)
-                                .help(&path),
+                                .grow(1.0),
                         ),
                 )
                 .key(format!("change-{path}"))

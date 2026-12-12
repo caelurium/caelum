@@ -1,39 +1,75 @@
-use super::PULL_REQUEST;
-use crate::{Workspace, checkouts, live::live, ui};
+use super::{PULL_REQUEST, Target};
+use crate::{
+    Workspace, checkouts,
+    live::{live, live_mut},
+    ui,
+};
+use caelum_core::application::Workspace as Application;
+use caelum_protocol::GitHubPullRequest;
 use rune::{Color, El, col, icon, row, text};
 use rune_kit::Kit;
 
-pub(super) fn view(s: &Workspace, k: &Kit) -> El {
-    let l = live(s);
-    let app = &l.app;
-    let query = l.overview.search.text.trim().to_lowercase();
-    let prs: Vec<_> = app
-        .open_pull_requests()
+pub(crate) fn matching<'a>(
+    app: &'a Application,
+    query: &str,
+) -> impl Iterator<Item = (&'a str, &'a GitHubPullRequest)> {
+    let query = query.trim().to_lowercase();
+    app.open_pull_requests()
         .into_iter()
-        .filter(|(project, pr)| {
+        .filter(move |(project, pr)| {
             if query.is_empty() {
                 return true;
             }
             let name = checkouts::project_name(app, app.group_path(project));
-            format!("{} #{} {} {}", pr.title, pr.number, name, pr.base_ref_name)
-                .to_lowercase()
-                .contains(&query)
+            ui::picker::matches_terms(
+                &query,
+                &[
+                    &pr.title,
+                    &format!("#{}", pr.number),
+                    name,
+                    project,
+                    &pr.base_ref_name,
+                    &pr.url,
+                ],
+            )
         })
-        .collect();
+}
+
+pub(crate) fn open(
+    s: &mut Workspace,
+    project: String,
+    url: String,
+    split: bool,
+    tx: &mut rune::Tx,
+) {
+    let l = live_mut(s);
+    // Once the list has a review column, use it for subsequent results too.
+    let split =
+        split || (l.panels.screen == crate::panels::Screen::Overview && l.review_in_split());
+    l.overview.cursor = Some(Target::PullRequest {
+        project: project.clone(),
+        url: url.clone(),
+    });
+    crate::panels::open_review(s, project, url);
+    if split {
+        crate::split::open_review(s, tx);
+    }
+}
+
+pub(super) fn view(s: &Workspace, k: &Kit) -> El {
+    let l = live(s);
+    let app = &l.app;
+    let prs: Vec<_> = matching(app, &l.overview.search.text).collect();
     if prs.is_empty() {
-        return ui::empty(
-            if query.is_empty() {
-                "No open pull requests"
-            } else {
-                "No matching pull requests"
-            },
-            if query.is_empty() {
-                "Open pull requests for active branches across your projects appear here."
-            } else {
-                "Try a different pull request title, number, project, or base branch."
-            },
-            k,
-        );
+        return if l.overview.search.text.trim().is_empty() {
+            ui::empty(
+                "No open pull requests",
+                "Open pull requests for active branches across your projects appear here.",
+                k,
+            )
+        } else {
+            ui::empty("No matching pull requests", "", k)
+        };
     }
     let mut list = col()
         .key("overview-prs")
@@ -44,6 +80,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
         .focus_group();
     for (project, pr) in prs {
         let name = checkouts::project_name(app, app.group_path(project));
+        let selected = matches!(&l.overview.cursor, Some(Target::PullRequest { project: owner, url }) if owner == project && *url == pr.url);
         // The checkout's PR row only carries review metadata; lifecycle state
         // (merged/closed) lives in the review cache for the same URL. Prefer it
         // so a closed or merged pull request is not painted as approved/open.
@@ -73,33 +110,38 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                 row()
                     .w_full()
                     .px(12.0)
-                    .py(10.0)
+                    .py(8.0)
                     .gap(10.0)
                     .center_y()
-                    .radius(8.0)
-                    .fill(Color::TRANSPARENT)
-                    .child(icon(&PULL_REQUEST, 14.0).color(status_tone).a11y_hidden())
+                    .radius(k.radius.md)
+                    .fill(if selected {
+                        k.c.hover
+                    } else {
+                        Color::TRANSPARENT
+                    })
                     .child(
-                        row()
+                        icon(&PULL_REQUEST, 14.0)
+                            .color(k.c.icon_muted)
+                            .a11y_hidden(),
+                    )
+                    .child(
+                        col()
                             .grow(1.0)
                             .min_w(0.0)
-                            .center_y()
-                            .gap(8.0)
+                            .gap(2.0)
                             .child(
                                 text(&pr.title)
-                                    .font(k.ty.ui_medium)
+                                    .font(crate::theme::row_title(k))
                                     .color(k.c.text_base)
                                     .truncate()
                                     .shrink()
                                     .min_w(0.0),
                             )
                             .child(
-                                text(format!(
-                                    "{name} · #{} · into {}",
-                                    pr.number, pr.base_ref_name
-                                ))
-                                .font(k.ty.small)
-                                .color(k.c.text_muted)
+                                ui::metadata(
+                                    format!("{name} · #{} · into {}", pr.number, pr.base_ref_name),
+                                    k,
+                                )
                                 .truncate()
                                 .shrink()
                                 .min_w(0.0),
@@ -108,12 +150,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                     .child(
                         text(status_label)
                             .font(k.ty.small_medium)
-                            .color(status_tone)
-                            .px(8.0)
-                            .py(2.0)
-                            .radius(10.0)
-                            .fill(k.alpha(status_tone, 0.1))
-                            .border(1.0, k.alpha(status_tone, 0.25)),
+                            .color(status_tone),
                     ),
             )
             .key(crate::code_view::source_key(&pr.url, "pull-request"))
@@ -124,9 +161,10 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                 pr.number, pr.title, pr.base_ref_name
             ))
             .focusable(true)
+            .focus_selected(selected)
             .focus_ring(1.5, 0.0, k.c.border_focus)
-            .on_press(move |s: &mut Workspace| {
-                crate::panels::open_review(s, project_owned.clone(), url.clone());
+            .on_press_tx(move |s: &mut Workspace, tx| {
+                open(s, project_owned.clone(), url.clone(), false, tx);
             });
         list = list.child(crate::context::pull_request(
             item,

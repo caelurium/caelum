@@ -255,6 +255,14 @@ impl VmLink {
     }
 }
 
+/// Linked worktrees share the return path without replacing the checkout
+/// opened when the user next picks this machine from the laptop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SshSource {
+    pub project: String,
+    pub primary: bool,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Saved {
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -266,6 +274,10 @@ pub struct Saved {
     /// separate from `opencode_runner`, which only records lane eligibility.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ssh_providers: BTreeMap<String, super::VmProvider>,
+    /// Personal checkout ID → exact local worktree selected for this host.
+    /// This is a navigation link, never the checkout's command owner.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) ssh_sources: BTreeMap<String, SshSource>,
     pub checkouts: BTreeMap<String, Checkout>,
     pub selected: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

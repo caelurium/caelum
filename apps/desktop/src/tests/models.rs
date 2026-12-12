@@ -1,5 +1,7 @@
 use super::*;
 
+mod selection;
+
 fn grouped_runtime(size: (f32, f32)) -> Runtime<Workspace> {
     let mut rt = live_runtime_size(size);
     rt.update(|s, _| {
@@ -24,19 +26,34 @@ fn grouped_runtime(size: (f32, f32)) -> Runtime<Workspace> {
 #[test]
 fn company_search_and_connection_filters_keep_duplicate_model_identity() {
     let mut rt = grouped_runtime((800.0, 620.0));
+    let search_y = element(&rt, "model-search").rect[1];
     fill(&mut rt, "model-search", "openai shared 1m");
     assert_eq!(
         element(&rt, "model-result-count").text.as_deref(),
         Some("2 models")
     );
     assert!(element(&rt, "model-group-OpenAI").visible[3] > 0.0);
+    let rows = element(&rt, "model-list").path;
+    for connection in ["OpenAI", "OpenCode Go"] {
+        assert!(rt.elements().iter().any(|e| !e.exiting
+            && e.path.starts_with(&rows)
+            && e.text.as_deref() == Some(connection)));
+    }
     click(&mut rt, "model-filter-connection-opencode-go");
     assert_eq!(
         element(&rt, "model-result-count").text.as_deref(),
         Some("1 model")
     );
     assert!(element(&rt, "model-search").focused);
-    click(&mut rt, "model-favorite-0");
+    assert!((element(&rt, "model-search").rect[1] - search_y).abs() < 1.);
+    click(&mut rt, "model-search-clear");
+    assert!(element(&rt, "model-search").focused);
+    assert_eq!(
+        element(&rt, "model-result-count").text.as_deref(),
+        Some("3 models")
+    );
+    fill(&mut rt, "model-search", "shared");
+    click(&mut rt, "model-favorite-opencode-go/gpt-shared");
     assert_eq!(
         rt.state
             .live
@@ -114,6 +131,7 @@ fn filter_keyboard_focus_empty_results_and_unavailable_favorites_are_usable() {
     });
     fill(&mut rt, "model-search", "missing");
     assert!(element(&rt, "model-group-Unavailable").visible[3] > 0.0);
+    assert!(rt.find("save-provider-defaults").is_none());
     assert!(
         rt.elements()
             .iter()
@@ -121,7 +139,7 @@ fn filter_keyboard_focus_empty_results_and_unavailable_favorites_are_usable() {
     );
     key(&mut rt, Key::Enter, Mods::default());
     assert!(rt.state.live.as_ref().unwrap().models.is_open());
-    click(&mut rt, "model-favorite-0");
+    click(&mut rt, "model-favorite-missing/model");
     assert!(
         rt.state
             .live
@@ -663,7 +681,7 @@ fn settings_provider_and_composer_choices_apply_to_first_send() {
     );
     click(&mut rt, "model-trigger");
     fill(&mut rt, "model-search", "second");
-    click(&mut rt, "model-favorite-0");
+    click(&mut rt, "model-favorite-second");
     assert!(element(&rt, "model-search").focused);
     assert_eq!(
         rt.state
@@ -731,7 +749,7 @@ fn shift_tab_cycles_agents_in_split_view_unfocused_and_home() {
             opencode_scope,
             serde_json::from_value(serde_json::json!({
                 "models": [{"id":"m1","name":"Model 1","efforts":[],"defaultEffort":null}],
-                "agents": [{"id":"build","name":"Build"},{"id":"plan","name":"Plan"}],
+                "agents": [{"id":"build","name":"Build"},{"id":"plan","name":"Plan"},{"id":"orchestrator","name":"orchestrator"}],
                 "defaultModel": "m1"
             }))
             .unwrap(),
@@ -747,24 +765,17 @@ fn shift_tab_cycles_agents_in_split_view_unfocused_and_home() {
         ..Default::default()
     };
     // Secondary split pane cycles repeatedly without losing focus to the primary pane.
-    key(&mut rt, Key::Tab, shift_tab);
-    assert_eq!(
-        rt.state.live.as_ref().unwrap().app.sessions[1]
-            .options
-            .agent
-            .as_deref(),
-        Some("plan")
-    );
-    assert!(element(&rt, "live-draft-1").focused);
-    key(&mut rt, Key::Tab, shift_tab);
-    assert_eq!(
-        rt.state.live.as_ref().unwrap().app.sessions[1]
-            .options
-            .agent
-            .as_deref(),
-        Some("build")
-    );
-    assert!(element(&rt, "live-draft-1").focused);
+    for expected in ["plan", "orchestrator", "build"] {
+        key(&mut rt, Key::Tab, shift_tab);
+        assert_eq!(
+            rt.state.live.as_ref().unwrap().app.sessions[1]
+                .options
+                .agent
+                .as_deref(),
+            Some(expected)
+        );
+        assert!(element(&rt, "live-draft-1").focused);
+    }
 
     // Works even when the composer input is not focused.
     rt.update(|s, _| {
@@ -911,6 +922,19 @@ fn opencode_provider_settings_routes_subagent_models() {
         } if s == &scope
     )));
     assert!(rt.find("settings-subagent-orchestrator-trigger").is_some());
+    rt.update(|_, tx| tx.scroll_to_y("settings-scroll", 0.0));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "Default agent-trigger");
+    assert_eq!(
+        element(&rt, "option2").label.as_deref(),
+        Some("Orchestrator")
+    );
+    click(&mut rt, "option2");
+    let app = &rt.state.live.as_ref().unwrap().app;
+    assert_eq!(
+        app.provider_options(&scope).unwrap().agent.as_deref(),
+        Some("orchestrator")
+    );
     rt.update(|_, tx| tx.scroll_to_y("settings-scroll", 500.0));
     advance(&mut rt, 0.2);
     click(&mut rt, "settings-subagent-explore-trigger");

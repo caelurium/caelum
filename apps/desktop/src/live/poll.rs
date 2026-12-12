@@ -8,6 +8,11 @@ impl Live {
         self.sync_appearance(tx);
         let stream = self.stream_snapshot();
         self.sync_tabs();
+        self.tabs.reveal(
+            self.app.selected_feed_session().as_ref(),
+            self.window_width.get(),
+            tx,
+        );
         let routes_changed = crate::panels::sync_routes(self, tx);
         self.app.conversation_hidden =
             self.panels.screen != crate::panels::Screen::Conversation || self.base_obscured();
@@ -20,9 +25,10 @@ impl Live {
             }
         };
         sync_text(&mut self.app.home.draft.text, &self.home.editor.text);
+        let focused = self.sidebar_focus();
         changed |= self
             .feed
-            .poll(&mut self.app, &self.panels, tx, !self.fixture);
+            .poll(&mut self.app, &self.panels, tx, !self.fixture, focused);
         changed |= crate::overview::sync(self, tx);
         changed |= crate::panels::poll_task_rail(self, tx);
         if self.panels.overlay() == Some(crate::panels::Screen::Shells)
@@ -54,17 +60,24 @@ impl Live {
                 position.offset[1]
             };
         }
-        if let Some(index) = self.commands.side_owner {
-            if self.app.selected != Some(index) {
+        // A split can rotate out of sight without closing its session.
+        self.commands.side_editors.retain(|&index, editor| {
+            let in_split = self
+                .split
+                .deck
+                .contains(&crate::split::SecondaryPane::Session(index));
+            let session = &mut self.app.sessions[index];
+            if session.forgotten()
+                || session.archived()
+                || (self.app.selected != Some(index) && !in_split)
+            {
                 self.app.dismiss_side_question(index);
-                self.commands.side_owner = None;
+                false
             } else {
-                sync_text(
-                    &mut self.app.sessions[index].side_draft,
-                    &self.commands.side_editor.text,
-                );
+                sync_text(&mut session.side_draft, &editor.text);
+                true
             }
-        }
+        });
         crate::completion::sync(self);
         let completion = crate::completion::file_query(self);
         if completion != self.last_completion {
@@ -80,6 +93,7 @@ impl Live {
             self.app.merge_broker_event(None, event);
         }
         changed |= self.apply_events(events);
+        changed |= crate::split::sync(self);
         if had_events {
             crate::completion::sync(self);
         }
@@ -137,7 +151,7 @@ impl Live {
                     self.app.task(task);
                 }
             }
-            if self.panels.screen == crate::panels::Screen::Review
+            if self.review_visible()
                 && connected
                 && let Some(key) = self.panels.review.clone()
             {
@@ -184,11 +198,12 @@ impl Live {
         changed |= crate::models::sync(self);
         self.panels.remember(&mut self.app);
         crate::worktree::discard_stale(self);
-        changed |= self.panels.sync(&self.app);
-        if let Some((key, review)) = self
-            .panels
-            .restoring_review()
-            .and_then(|key| self.app.services.reviews.get(key).map(|r| (key.clone(), r)))
+        changed |= self.sync_panels();
+        if self.review_visible()
+            && let Some((key, review)) = self
+                .panels
+                .restoring_review()
+                .and_then(|key| self.app.services.reviews.get(key).map(|r| (key.clone(), r)))
             && review.files_loaded()
             && !review.cached()
             && let (Some(page), Some(head)) = (review.next_page(), review.head())
@@ -206,6 +221,28 @@ impl Live {
             tx.scroll_center_in_instant("model-scroll", format!("option{index}"));
         }
         self.finish_stream_poll(&stream, tx);
+        let secondary = self.secondary_session();
+        // A change of column can reflow every message. Park only outgoing
+        // transcripts; an unchanged neighbour must remain free to scroll.
+        if self.last_secondary != secondary || self.last_selected != self.app.selected {
+            for mark in self.reading_anchor.take() {
+                let owner = if mark.prefix == "split" {
+                    secondary
+                } else {
+                    self.app.selected
+                };
+                if owner != Some(mark.owner) {
+                    self.park_reading(mark);
+                }
+            }
+        }
+        if self.last_secondary != secondary {
+            self.last_secondary = secondary;
+            if let Some(index) = secondary {
+                self.enter_transcript("split", index, tx);
+            }
+            changed = true;
+        }
         if self.last_selected != self.app.selected
             || (self.panels.screen == crate::panels::Screen::Conversation
                 && self.last_screen != self.panels.screen)
@@ -229,7 +266,7 @@ impl Live {
             }
             self.last_selected = self.app.selected;
             if let Some(index) = self.app.selected {
-                self.enter_transcript(index, tx);
+                self.enter_transcript("live", index, tx);
             }
             changed = true;
         } else {

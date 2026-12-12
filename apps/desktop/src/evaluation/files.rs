@@ -26,48 +26,67 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
         finish_fixture_reads(state.live.as_mut().unwrap());
         return true;
     }
-    if name == "files-tree" {
+    if matches!(name, "files-tree" | "files-search") {
         let checkout = l.app.services.checkouts.get_mut(project).unwrap();
-        let mut entries = vec![
-            json!({"name":"src","path":"src","kind":"directory","sizeBytes":null}),
-            json!({"name":"Cargo.toml","path":"Cargo.toml","kind":"file","sizeBytes":245}),
-            json!({"name":"README.md","path":"README.md","kind":"file","sizeBytes":120}),
-        ];
-        for i in 0..24 {
-            let name = format!("module_{i:02}_with_a_descriptive_workspace_name.rs");
-            entries.push(json!({
-                "name":name,
-                "path":format!("crates/caelum-core/src/{name}"),
-                "kind":"file",
-                "sizeBytes":512
-            }));
+        for (path, names) in [
+            (
+                "",
+                &[
+                    "assets/",
+                    "src/",
+                    "tests/",
+                    "Cargo.lock",
+                    "Cargo.toml",
+                    "README.md",
+                ][..],
+            ),
+            ("src", &["application/", "main.rs", "theme.rs"][..]),
+            ("src/application", &["session.rs", "workspace.rs"][..]),
+            ("tests", &["restore.rs"][..]),
+        ] {
+            let entries = names
+                .iter()
+                .map(|entry| {
+                    let name = entry.trim_end_matches('/');
+                    let path = if path.is_empty() {
+                        name.into()
+                    } else {
+                        format!("{path}/{name}")
+                    };
+                    let kind = if entry.ends_with('/') {
+                        "directory"
+                    } else {
+                        "file"
+                    };
+                    json!({"name":name,"path":path,"kind":kind})
+                })
+                .collect::<Vec<_>>();
+            checkout.directories.insert(
+                path.into(),
+                serde_json::from_value(json!({
+                    "path":path,"entries":entries,"total":entries.len(),"nextOffset":null
+                }))
+                .unwrap(),
+            );
         }
-        let total = entries.len();
-        checkout.directories.insert(
-            String::new(),
+        checkout.git = Some(
             serde_json::from_value(json!({
-                "path":"","entries":entries,"total":total,"nextOffset":null
-            }))
-            .unwrap(),
-        );
-        checkout.directories.insert(
-            "src".into(),
-            serde_json::from_value(json!({
-                "path":"src","entries":[
-                    {"name":"main.rs","path":"src/main.rs","kind":"file","sizeBytes":400},
-                    {"name":"application","path":"src/application","kind":"directory","sizeBytes":null}
-                ],"total":2,"nextOffset":null
+                "projectPath":project,"repositoryRoot":project,"branch":"main",
+                "changes":[
+                    {"path":"src/application/workspace.rs","indexStatus":" ","worktreeStatus":"M"},
+                    {"path":"tests/restore.rs","indexStatus":"A","worktreeStatus":" "}
+                ]
             }))
             .unwrap(),
         );
         let selected = "src/main.rs";
+        let content = "mod application;\nmod theme;\n\nuse application::Workspace;\n\nfn main() {\n    let app = Workspace::restore();\n    app.run();\n}\n";
         checkout.files.insert(
             selected.into(),
             caelum_protocol::ProjectFileContent {
                 path: selected.into(),
-                content: "fn main() {\n    let workspace = Workspace::restore();\n    workspace.run();\n}\n"
-                    .into(),
-                size_bytes: 400,
+                content: content.into(),
+                size_bytes: content.len() as u64,
                 truncated: false,
             },
         );
@@ -79,10 +98,23 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
             .entry(project.into())
             .or_default()
             .expanded
-            .insert("src".into());
+            .extend(["src".into(), "src/application".into()]);
         l.app.services.revision += 1;
         crate::panels::show(state, panels::Screen::Files);
-        finish_fixture_reads(state.live.as_mut().unwrap());
+        let l = state.live.as_mut().unwrap();
+        finish_fixture_reads(l);
+        if name == "files-search" {
+            let results = serde_json::from_value(json!({
+                "matches":[
+                    {"path":"src/main.rs","line":4,"preview":"use application::Workspace;"},
+                    {"path":"src/main.rs","line":7,"preview":"    let app = Workspace::restore();"},
+                    {"path":"src/application/workspace.rs","line":12,"preview":"pub struct Workspace {"},
+                    {"path":"src/application/workspace.rs","line":28,"preview":"impl Workspace {"},
+                    {"path":"tests/restore.rs","line":18,"preview":"    let app = Workspace::open(checkout);"}
+                ],"truncated":false,"skipped":0
+            })).unwrap();
+            panels::file_search_scene(l, "Workspace", results);
+        }
         return true;
     }
     if !matches!(

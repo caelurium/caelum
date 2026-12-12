@@ -117,7 +117,7 @@ fn markdown_with_diagrams_renders_by_default_and_keeps_modes_per_file() {
 
 #[test]
 fn rendered_links_use_the_file_policy_and_render_selections_attach() {
-    let mut rt = live_runtime();
+    let (mut rt, done) = crate::tests::diagrams::diagram_runtime();
     let source = (1..=80)
         .map(|line| format!("pub fn line_{line}() {{}}\n"))
         .collect::<String>();
@@ -141,6 +141,8 @@ fn rendered_links_use_the_file_policy_and_render_selections_attach() {
     );
 
     open_file(&mut rt, "docs/design.md");
+    // Wait for the worker to replace the source block before selecting the document.
+    crate::tests::diagrams::wait_for_diagrams(&mut rt, &done, 1);
     rt.update(|_, tx| tx.select_all_text(rendered("docs/design.md")));
     advance(&mut rt, 0.4);
     assert_eq!(
@@ -197,7 +199,7 @@ fn rendered_mode_keeps_source_selection_separate() {
         .elements()
         .into_iter()
         .find(|element| {
-            element.path.contains(&key("README.md")) && element.path.ends_with("/gutter/nn")
+            element.path.contains(&key("README.md")) && element.path.ends_with("/new/n")
         })
         .expect("source gutter");
     let [x, y, width, height] = gutter.rect;

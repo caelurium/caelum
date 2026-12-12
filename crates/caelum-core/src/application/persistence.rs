@@ -40,6 +40,10 @@ pub struct Preferences {
     pub peaceful_mode: bool,
     pub dim_inactive_split: bool,
     pub session_scope: super::SessionScope,
+    /// Sidebar group paths in manual order. An empty list follows activity;
+    /// an empty path is General, which has no checkout in `projects`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub project_order: Vec<String>,
     pub default_provider: Provider,
     pub worktree_directory: String,
     pub worktree_expanded: BTreeMap<String, bool>,
@@ -63,7 +67,7 @@ impl Default for Preferences {
         Self {
             files: BTreeMap::new(),
             theme: "system".into(),
-            theme_family: "caelum".into(),
+            theme_family: Self::DEFAULT_THEME_FAMILY.into(),
             mode_themes: Box::default(),
             accent_color: "theme".into(),
             density: TranscriptDensity::Comfortable,
@@ -75,6 +79,7 @@ impl Default for Preferences {
             peaceful_mode: false,
             dim_inactive_split: true,
             session_scope: super::SessionScope::default(),
+            project_order: Vec::new(),
             default_provider: Provider::Codex,
             worktree_directory: String::new(),
             worktree_expanded: BTreeMap::new(),
@@ -106,6 +111,8 @@ pub struct FileWorkspace {
 }
 
 impl Preferences {
+    pub const DEFAULT_THEME_FAMILY: &str = "vercel";
+
     pub fn context_thresholds(&self) -> super::ContextThresholds {
         super::ContextThresholds {
             warning_percent: self.context_warning_percent,

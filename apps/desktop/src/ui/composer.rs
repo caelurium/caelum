@@ -1,28 +1,28 @@
 use rune::{El, col};
-use rune_kit::{Kit, ScrollBar};
+use rune_kit::{Kit, ScrollBar, ScrollBarStyle};
 
 impl super::Button {
     pub(crate) fn build_composer_action(mut self, k: &Kit) -> El {
-        if rune::memo::window_layout("composer-controls").is_some_and(|r| r[2] < 340.) {
-            self.0 = self.0.label_with(|_, _| rune::el().size(0., 0.));
-            self.build(k).size(32., 32.).gap(0.).px(0.)
-        } else {
-            self.build(k)
-        }
+        self.0 = self.0.label_with(|_, _| rune::el().size(0., 0.));
+        self.build(k).size(32., 32.).gap(0.).px(0.)
     }
 }
 
 pub(crate) fn composer_editor(input: El, minimum: f32, maximum: f32) -> El {
     rune::auto_grow(input, 2, 24)
         .key("composer-editor")
-        .px(4.)
-        .py(4.)
+        .px(6.)
+        .py(5.)
         .min_h(minimum)
         .max_h(maximum)
 }
 
 fn dock(padding: f32) -> El {
-    col().w_full().max_w(840.).px(padding).pb(18.)
+    col()
+        .w_full()
+        .max_w(crate::theme::READING_WIDTH)
+        .px(padding)
+        .pb(18.)
 }
 
 pub(crate) fn composer(input: El, controls: El, context: El, padding: f32, k: &Kit) -> El {
@@ -41,7 +41,7 @@ pub(crate) fn composer_card(input: El, controls: El, context: El, k: &Kit) -> El
                     .scroll(rune::ScrollSpec {
                         stick_bottom: false,
                     })
-                    .scroll_bar(k),
+                    .scroll_bar_styled(ScrollBarStyle::from_kit(k).webkit_parts(6., 1., 2.)),
             )
             .child(input)
             .child(rune::el().h(6.))
@@ -55,30 +55,17 @@ pub(crate) fn composer_dock(content: El, padding: f32, k: &Kit) -> El {
 }
 
 pub(crate) fn composer_surface(content: El, k: &Kit) -> El {
-    let surface = content
+    content
         .w_full()
         .padding(12.)
-        .radius(14.)
-        .on_press(|_: &mut crate::Workspace| {});
-    if !k.dark {
-        return surface.fill(k.c.layer_02).border(1., k.c.border_base);
-    }
-    surface
-        .fill(k.alpha(k.c.layer_02, 0.96))
-        .gradient(
-            k.alpha(rune::Color::WHITE, 0.025),
-            k.alpha(k.c.bg_deep, 0.03),
-        )
-        .border_gradient(
-            1.,
-            k.c.border_strong.mix(rune::Color::WHITE, 0.08),
-            k.c.border_base,
-        )
-        .box_shadow(rune::Shadow {
-            y: 1.,
-            color: k.alpha(rune::Color::WHITE, 0.04),
-            inset: true,
-            ..Default::default()
-        })
-        .shadow(2., 12., k.alpha(rune::Color::BLACK, 0.24))
+        .radius(k.radius.lg + 5.)
+        .gradient(k.c.layer_02, k.c.layer_01)
+        .border(1., k.c.border_base)
+        .focus_within_ring(1., 0., k.c.border_strong)
+        .focus_within_flat()
+        .matched("draft-surface")
+        .matched_motion(k.motion.disclosure)
+        .matched_crop()
+        .matched_in_place()
+        .on_press(|_: &mut crate::Workspace| {})
 }

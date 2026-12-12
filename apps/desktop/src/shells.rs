@@ -167,7 +167,9 @@ fn header(
                 .key(format!("{prefix}shell-command-{}", shell.id)),
         )
         .child(status)
-        .children(running.then(|| ui::caption(duration(now().saturating_sub(shell.started_at)), k)))
+        .children(
+            running.then(|| ui::metadata(duration(now().saturating_sub(shell.started_at)), k)),
+        )
         .children(copy_output.map(|value| {
             let copy = value.to_owned();
             quiet_button(&glyphs::COPY, "Copy command output")

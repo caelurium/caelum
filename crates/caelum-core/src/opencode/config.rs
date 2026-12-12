@@ -80,29 +80,53 @@ impl OpenCodeProvider {
         &self,
         project: &Project,
         server: &OpenCodeServer,
-    ) -> Result<Option<ProviderChoices>, OpenCodeError> {
+        choices: &mut ProviderChoices,
+    ) -> Result<(), OpenCodeError> {
         let query = [(
             "location[directory]",
             project.path().to_string_lossy().into_owned(),
         )];
         let entries = server.request_json(Method::GET, "/api/config", &query, None)?;
         let Some(path) = resolve_config_path(&entries, project.path()) else {
-            return Ok(None);
+            return Ok(());
         };
         let raw = self.read_config_file(&path)?;
-        if orchestrator_already_configured(raw.as_deref()) {
-            return Ok(None);
+        let config = raw
+            .as_deref()
+            .and_then(|text| serde_json::from_str::<Value>(&strip_jsonc(text)).ok())
+            .unwrap_or_default();
+        let entry = &config["agents"][ORCHESTRATOR_AGENT_ID];
+        if entry["hidden"] == true || entry["disabled"] == true {
+            return Ok(());
         }
-        let updated = patch_orchestrator_preset(raw.as_deref(), true)?;
-        self.write_config_file(&path, &updated)?;
-        server.request_json(Method::POST, "/api/location/reload", &[], None)?;
-        let choices = wait_for_settled_choices(
+        if orchestrator_already_configured(entry) {
+            if choices.agents.iter().any(|a| a.id == ORCHESTRATOR_AGENT_ID)
+                || choices
+                    .subagents
+                    .iter()
+                    .any(|a| a.id == ORCHESTRATOR_AGENT_ID)
+            {
+                return Ok(());
+            }
+        } else {
+            let updated = patch_orchestrator_preset(raw.as_deref(), true)?;
+            self.write_config_file(&path, &updated)?;
+            server.request_json(Method::POST, "/api/location/reload", &[], None)?;
+        }
+        // V2 publishes built-ins before configured agents. Only retry the agent
+        // snapshot; a hidden agent is registered but stays out of the picker.
+        let agents = wait_for_settled(
             RELOAD_SETTLE_ATTEMPTS,
-            || self.fetch_choices(project, server),
-            |choices| choices.agents.iter().any(|a| a.id == ORCHESTRATOR_AGENT_ID),
+            || server.request_json(Method::GET, "/api/agent", &query, None),
+            |response| {
+                response["data"]
+                    .as_array()
+                    .is_some_and(|agents| agents.iter().any(|a| a["id"] == ORCHESTRATOR_AGENT_ID))
+            },
             || thread::sleep(RELOAD_SETTLE_INTERVAL),
         )?;
-        Ok(Some(choices))
+        (choices.agents, choices.subagents) = Self::agent_choices(&agents)?;
+        Ok(())
     }
 
     fn read_config_file(&self, path: &Path) -> Result<Option<String>, OpenCodeError> {
@@ -167,7 +191,7 @@ impl OpenCodeProvider {
         self.write_config_file(&path, &updated)?;
 
         server.request_json(Method::POST, "/api/location/reload", &[], None)?;
-        wait_for_settled_choices(
+        wait_for_settled(
             RELOAD_SETTLE_ATTEMPTS,
             || self.fetch_choices(&project, &server),
             settled,
@@ -176,19 +200,7 @@ impl OpenCodeProvider {
     }
 }
 
-fn orchestrator_already_configured(raw: Option<&str>) -> bool {
-    let Some(text) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-        return false;
-    };
-    let Ok(doc) = serde_json::from_str::<Value>(&strip_jsonc(text)) else {
-        return false;
-    };
-    let Some(entry) = doc
-        .get("agents")
-        .and_then(|agents| agents.get(ORCHESTRATOR_AGENT_ID))
-    else {
-        return false;
-    };
+fn orchestrator_already_configured(entry: &Value) -> bool {
     let is_all = entry.get("mode").and_then(Value::as_str) == Some("all");
     let denies = |action: &str| {
         entry
@@ -204,12 +216,12 @@ fn orchestrator_already_configured(raw: Option<&str>) -> bool {
     is_all && denies("edit") && denies("shell") && denies("execute")
 }
 
-fn wait_for_settled_choices(
+fn wait_for_settled<T>(
     attempts: usize,
-    mut fetch: impl FnMut() -> Result<ProviderChoices, OpenCodeError>,
-    settled: impl Fn(&ProviderChoices) -> bool,
+    mut fetch: impl FnMut() -> Result<T, OpenCodeError>,
+    settled: impl Fn(&T) -> bool,
     mut pause: impl FnMut(),
-) -> Result<ProviderChoices, OpenCodeError> {
+) -> Result<T, OpenCodeError> {
     let mut last = fetch()?;
     for _ in 1..attempts.max(1) {
         if settled(&last) {
@@ -587,7 +599,9 @@ mod tests {
         let enabled = patch_orchestrator_preset(Some(&initial), true).unwrap();
         let parsed: Value = serde_json::from_str(&enabled).unwrap();
         assert_eq!(parsed["agents"]["orchestrator"]["mode"], "all");
-        assert!(orchestrator_already_configured(Some(&enabled)));
+        assert!(orchestrator_already_configured(
+            &parsed["agents"]["orchestrator"]
+        ));
         assert!(parsed["agents"]["orchestrator"]["system"]
             .as_str()
             .unwrap()
@@ -600,17 +614,12 @@ mod tests {
             6
         );
         let legacy_all = json!({
-            "agents": {
-                "orchestrator": {
-                    "mode": "all",
-                    "permissions": [
-                        { "action": "subagent", "resource": "*", "effect": "allow" }
-                    ]
-                }
-            }
-        })
-        .to_string();
-        assert!(!orchestrator_already_configured(Some(&legacy_all)));
+            "mode": "all",
+            "permissions": [
+                { "action": "subagent", "resource": "*", "effect": "allow" }
+            ]
+        });
+        assert!(!orchestrator_already_configured(&legacy_all));
         assert_eq!(
             parsed["agents"]["general"]["model"],
             "opencode-go/deepseek-v4.1-flash#max"
@@ -643,7 +652,7 @@ mod tests {
     fn wait_for_settled_choices_retries_until_reloaded_agent_appears() {
         let mut calls = 0;
         let mut pauses = 0;
-        let choices = wait_for_settled_choices(
+        let choices = wait_for_settled(
             5,
             || {
                 calls += 1;

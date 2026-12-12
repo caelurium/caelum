@@ -2,24 +2,48 @@
 
 ## Projects and sessions
 
-Open a project with **⌘O** or `caelum /path/to/project`. To switch, choose
-**[Projects](design/previews/rune-dark-project-switcher-small.png)** above the
-thread list. The list opens with one row per project.
-Choose the project name to resume its main checkout, or expand the count beside
-it to see its worktrees and VMs. Searching by name or branch also finds a
-checkout while its project is collapsed. The **…** menu holds folder, worktree and VM actions.
+Open a project with **⌘O** or `caelum /path/to/project`. The
+[project switcher](design/previews/rune-dark-project-switcher-small.png) above
+the session list shows the selected project’s name, or **General** for a chat
+without a project. Choose a project name to resume its main checkout. Click
+the count on the right to reveal its worktrees and VMs, or
+[search by branch](design/previews/rune-light-project-switcher-search-small.png)
+without expanding the project.
+
+To run the project on a saved SSH machine, open the composer’s
+[execution target menu](design/previews/rune-dark-ssh-project-target-small.png)
+and choose the machine. The project switcher’s **…** menu holds folder,
+worktree and remote machine actions.
 
 On **Home**, the destination control above the draft opens the same picker.
 Choosing a local checkout or **General** keeps the text and attachments in place.
 **Continue draft on VM…** asks you to confirm the machine before copying the
 draft text there. Attachments stay on this device.
 
-Right-click a project to reorder or close it. Closing retains its sessions,
-drafts, attachments, queues and running work.
+Right-click a project in the picker to reorder or close it. Closing retains
+its sessions, drafts, attachments, queues and running work.
 
-The session feed shows all open projects by default, with project identity, session
-title, branch/worktree, provider, status and relative activity time. Change
-**Settings → Appearance → Sidebar → Session scope** to **Current project** to
+The sidebar shows all open projects by default. Pinned sessions come first
+and show their project names. Other sessions, including those on worktrees
+and VMs, sit under [project headings](design/previews/rune-light-session-feed.png)
+in activity order. General and standalone SSH checkouts count as groups too.
+With just one project, the headings show time periods instead.
+
+[Drag a heading](design/previews/rune-dark-session-feed-drag-small.png), including
+**General**, or [right-click it](design/previews/rune-light-session-feed-reorder-small.png)
+and choose **Move project up** or **Move project down**. With a heading or one
+of its sessions focused, use **⌥↑** or **⌥↓** (**Alt** on Linux). Caelum saves
+the order across restarts. To restore automatic ordering, right-click a heading
+and choose **Sort projects by activity**.
+
+A check marks the selected project, even when its
+[group is folded](design/previews/rune-dark-session-feed-group-collapsed-small.png).
+In a split, the selection follows the focused pane. Each project heading stays
+in view as you scroll through its sessions. Click it to toggle the group,
+or press Left from a session to fold the group and Right to reopen it.
+Search includes sessions under folded headings.
+
+Change **Settings → Appearance → Sidebar sessions** to **Current project** to
 follow the selected project and its worktrees. On Home the feed follows the
 draft destination. **⌘F** searches session titles, projects, providers, branches
 and worktrees within the feed; **⌘K** opens the command palette. Closed
@@ -28,20 +52,30 @@ saved, and streaming tokens or selecting a session do not change its recency.
 Active sessions follow the checkout’s current Git branch, including external
 switches; archived sessions keep their recorded branch.
 
-**Sessions** also lists chats on [Boat VMs](remote-machines.md). The server icon
-and machine name identify the checkout. A new VM chat appears as soon as you
-create it, even before its first message. Select any of the VM’s chats to
-return to its transcript and draft.
+The sidebar also lists chats on [Boat VMs and SSH machines](remote-machines.md).
+For SSH chats, hover over the [machine icon or name](design/previews/rune-dark-ssh-session-hover-small.png)
+to see the full address, checkout path and branch.
+A new VM chat appears before you send its first message. Select a chat to
+return to its transcript and draft. In **Settings → Remote machines**, use
+**Add SSH machine…** for a host you manage or **Create VM…** under **Boat**.
 
 **Overview** (**⌘J**, **Ctrl+J** on Linux) groups sessions across checkouts,
 including VMs. **Waiting for you** puts questions and approvals first. Click
 the waiting count to highlight the next request, or use the running and settled
-counts to filter the list. Expand **Activity & usage** for the 14-day activity
-chart, machines and provider allowances. Select a session to return to its
-reading position, or press Escape to go back without changing your draft.
+counts to filter the list. While other sessions are waiting or running, three or
+more settled sessions start collapsed. Expand **Settled** or search to find them.
+Expand **Activity & usage** for the 14-day activity chart, machines and provider
+allowances. Select a session to return to its reading position, or press Escape
+to go back without changing your draft. Overview and pull request review
+temporarily tuck away the sidebar, inspector and terminal. In Overview, use
+the sidebar toggle to reopen the session list beside the dashboard. You can
+resize it or open Files or Terminal. Returning to the conversation restores
+the previous layout.
 
-Open **Timeline** from the conversation heading to find a prompt or reply
-without replacing your draft.
+When the titlebar fills up, scroll the tabs or open the chevron beside **+** to
+choose a thread by title, project and provider. Closing a tab keeps the session
+in the sidebar. The clock beside the tabs opens **Timeline** to find a prompt
+or reply without replacing your draft.
 
 **Needs input** appears on a session row when its agent has a question or approval
 waiting. In the open conversation, the same label appears beside the session title.
@@ -50,12 +84,15 @@ review feedback on a branch that session worked on. Use **Back to session** to
 return to the conversation and its draft.
 
 In a conversation, **⇧⌘N** opens the new-session launcher for local projects,
-worktrees and ready [Boat VMs](remote-machines.md). Choose a provider and
-destination there. **⌘N** and the titlebar **+** use the displayed checkout
+worktrees, SSH machines and ready [Boat VMs](remote-machines.md). Choose a
+provider and destination there. **⌘N** and the titlebar **+** use the displayed checkout
 and provider, keeping an unsent draft in its tab. Each session retains its own
-draft and reading position. Hover a local session to archive it with **×**.
-A temporary notice names the archived session and
-offers **Undo**; it expires after eight unengaged seconds and pauses while hovered,
+draft and reading position.
+
+[Hover a local session](design/previews/rune-dark-session-feed-hover-small.png)
+or focus it with the keyboard to see its actions in place of the timestamp.
+Click **×** to archive the session. A temporary notice names the archived session
+and offers **Undo**; it expires after eight unengaged seconds and pauses while hovered,
 keyboard-focused or restoring. Undo preserves newer navigation. A local session’s
 **…** button and its right-click menu offer the same actions, including split,
 export and archive. Actions belong to the clicked row, including background
@@ -82,18 +119,17 @@ Choose the model, reasoning effort and available agent in the composer. Selectin
 a session automatically loads its catalogue when missing, including after a restart.
 Effort and agent controls have distinct icons and labelled popouts with readable names,
 selected checkmarks and options to return to the model/provider default.
-The composer is docked below the transcript, with a softly tinted, top-lit surface
-in light and dark themes. Conversation text ends above it. The model is the primary
-setting; borderless labels with small chevrons wrap into rows in narrow panes,
-with a separate action row below. Shortcut hints and full setting values appear
-in tooltips. The primary **Send** / **Queue** button keeps equal 12-point right and
-bottom insets. **Stop** is a separate labelled control beside it while working.
+The composer is docked below the transcript. Its controls share a single row
+when they fit. In narrow panes, the context meter, model, effort and send
+actions move together to a second row. Shortcut hints and full setting values appear
+in tooltips. **Stop** sits beside **Queue** while the agent is working.
 Sending creates a provider session when needed. Later selection changes apply
 to the next message. Search models and star favourites in the model picker.
 The anchored popover keeps its original session or Settings target while open. Unavailable
 current models and saved favourites remain visible; arrow keys navigate the
 windowed catalogue, including after Tab moves focus. Escape or an outside click
 closes it; its footer can save the current model, effort and agent as provider defaults.
+Hover a response or Tab to its actions to copy, fork or bookmark it.
 The duration beside the agent below a completed response measures elapsed time from the
 original message through completion, including thinking, tool work and retries.
 Restored responses use the original prompt's timestamp; loading earlier messages
@@ -121,6 +157,17 @@ pages provider history while the visible transcript stays bounded.
 Context compaction has its own transcript divider, including when the provider
 supplies no summary. It shows running, completed, failed and interrupted states;
 click a summary-bearing divider to read and copy its formatted context summary.
+
+After a turn, open a file under the reply to inspect its [recorded change](design/previews/rune-dark-turn-summary-diff.png).
+Three or more files fold into one row. **Review** opens the whole turn;
+**Review all** expands the inspector around the selected file. On narrow windows,
+even a single file opens as a page. These patches come from the turn, so later
+edits in the checkout only affect **Changes**.
+
+Choose **Add patch** to attach the snapshot to the original draft. Select line
+numbers in the diff to **Add selection** instead. **Back** or Escape returns
+to the same place in the conversation.
+
 Running OpenCode background commands appear above the composer with three truncated
 output lines, elapsed time, refresh and **Stop**. **Hide** reduces them to a command-count
 row; **Show** restores the preview. Each session remembers this choice during the app
@@ -141,17 +188,19 @@ draft gets longer, up to a window-aware limit of 420 points, then scrolls
 independently above the settings and actions. Shortening the draft reclaims space
 for the conversation. Caret, selection and undo history stay in the native editor;
 each session remembers its editor position during the app run. The transcript
-stays above the dock and the edge remains neutral while editing.
-Click **2 queued** (or focus it and
-press Space) to expand queued messages; each session remembers its disclosure state.
-Paused, saving and failed queues remain identifiable when collapsed. Local queue
+stays above the dock and a subtle border marks focus.
+Click **2 queued** or focus it and press Space to see messages in delivery order.
+Hover a row or press Tab to reach its actions. The count stays visible as you
+scroll. With focus in the queue, Escape collapses it and returns focus to the
+count. Each session remembers whether its queue is open.
+Paused, saving, removing and failed states stay visible when collapsed. Local queue
 entries capture their own settings and context; edit, reorder, remove, pause or
 resume them. Failed entries return to the front with their original options.
 OpenCode uses its provider-owned inbox during execution when settings are unchanged.
 Those entries restore by message ID and support removal and admission/removal retry.
-**Stop** or Escape interrupts the active turn and pauses its queue. Dropdowns,
-dialogs, mentions, focused code selections and search surfaces consume Escape
-before it reaches session cancellation.
+**Stop** or Escape interrupts the active turn and pauses its queue. An expanded
+queue with focus, dropdowns, dialogs, mentions, focused code selections and
+search surfaces consume Escape before it reaches session cancellation.
 
 Failed submissions stay separate from newer typing. Recovery retries once;
 **Refresh session** explicitly retries again. Approvals and question
@@ -164,7 +213,11 @@ approval appears in the transcript. Click the rule count in the session heading
 to inspect or remove a rule, or choose **Clear rules**. Restarting Caelum clears
 all rules. Destructive, ambiguous and project-wide requests still need a decision.
 
-Agent questions temporarily take over the composer's glass dock. Answer choices and
+Background approvals show the requesting project and session below the sidebar
+list. When the sidebar is hidden, they move to the bottom of the workspace,
+leaving the shell and its controls visible.
+
+Agent questions temporarily replace the composer. Answer choices and
 custom fields scroll inside it while **Submit answers** and **Dismiss** stay visible.
 Tab and arrow keys navigate the form, **⌘Enter** submits, and Escape dismisses the
 question. Multiple requests appear one at a time. Failed answers stay editable for
@@ -205,8 +258,9 @@ fails or you send while it’s loading, the pasted text stays intact.
 [See the compact composer preview](design/previews/rune-light-composer-paste-small.png).
 
 Paste or drop images for a thumbnail; open it to zoom and drag-pan the preview.
-Images remain image payloads when sent or queued. User messages use right-aligned
-Markdown bubbles with grouped file/image context and a hover/keyboard copy action.
+Images remain image payloads when sent or queued. Prompts sit on the same left
+edge as replies, with a subtle rule, grouped attachments and a copy action
+available on hover or keyboard focus.
 Message and file context menus
 provide copy, reuse and attachment actions. Up in an empty composer recalls the
 last prompt; Shift+Tab cycles available OpenCode agents. The context meter shows
@@ -333,16 +387,22 @@ Side questions preserve the main draft, attachments and history. Codex uses a
 disposable read-only thread; Antigravity uses a sandboxed plan-mode session in
 a temporary project and profile. Both receive at most 12 recent user/assistant
 excerpts plus the question and its own attachments. Escape closes the question.
-OpenCode uses its existing session-context generation API. Timeline groups
-turns by date. Search the loaded prompts and replies, or filter to bookmarked
-messages. Use ↑/↓ and Enter to jump to a match. **Earlier turns** loads more history.
+OpenCode uses its existing session-context generation API.
+
+**Timeline** opens at your reading position. The filled dot marks the current
+turn. Times and day breaks use your local time zone when the provider records
+a timestamp. Search loaded prompts and replies, or use the bookmark icon in
+the search field to show only saved messages. Press ↑/↓ and Enter to jump to
+the selected message. **Earlier turns** at the top loads more history.
 
 Use `/stats` or **Statistics** in the command palette to filter by date, project
 and provider, including Boat. OpenCode server history takes precedence over
 locally observed OpenCode turns. Other providers and offline OpenCode use
 completed turns observed by Caelum. Observed time is summed turn duration;
 concurrent turns can overlap. Native and managed VM turns belong to their Boat
-checkout. Activity dates are UTC.
+checkout. Activity dates are UTC. Hover a bar or use the arrow keys in the chart
+to inspect a day. The total and peak below the bars cover the displayed dates
+(up to 60 days). The token breakdown and per-model usage cover the full filter.
 
 Turn measurements live in `usage-v1.sqlite3` beside `branches.sqlite3`, with no
 prompts or replies. When a provider omits token usage, Caelum approximates one
@@ -354,11 +414,13 @@ Unpriced turns are marked and excluded from cost totals.
 
 Press **Control + backtick** or choose **… → Open Terminal** to focus a shell in
 the current checkout. **Open Terminal** is also in the command palette. The pane
-opens to the right of the workspace. Drag the vertical divider left or right to
-resize the pane, or double-click it to reset the width. In a narrow window, the
-sidebar opens over the left column; Files and Changes use that column when
-opened. Press the shortcut again to hide the terminal. The shell keeps running
-and retains its scrollback.
+opens on the right. Drag its left edge to resize it or double-click that edge
+to reset the width. In a narrow window, opening Terminal or the inspector
+temporarily tucks the sidebar away. Use the sidebar toggle to show it over
+the left column. Your previous sidebar layout
+returns when there is room again. With Terminal open, Files and Changes can
+use the left column. Press the shortcut again to hide the terminal. The shell
+keeps running and retains its scrollback.
 In the shell, **Control+C** interrupts the foreground command and **Esc** goes
 to the running program. On Linux, **Ctrl+Shift+C/V** copies or pastes.
 
@@ -379,10 +441,11 @@ context; use **Changes** for edits not yet committed. For PR feedback, open the
 pull request in the main review screen. Directories and results are paged,
 source previews are read-only with syntax highlighting, virtualized lines and
 **⌘F** search. Markdown files also offer a rendered preview; switch back to
-source to select lines for the prompt. Filename tabs use an active underline
-and reveal their close button on hover or keyboard focus. Arrow keys switch
-tabs; Tab reaches the focused tab's close button, and closing it returns focus
-to a remaining tab. Tabs, folders and
+source to select lines for the prompt. The selected tab has an underline and a
+close button. Other tabs reveal their close button on hover or keyboard focus.
+When names repeat or space runs short, the **Open files** chevron lists files
+with their parent folders. Arrow keys switch tabs; Tab reaches the focused tab's
+close button, and closing it returns focus to a remaining tab. Tabs, folders and
 reading positions persist. Native checkout watches,
 provider/tool events, **Refresh** and foreground activation reload files and Changes
 while preserving position. Repeated edits and staging coalesce; an edit during an
@@ -390,12 +453,21 @@ in-flight refresh schedules another read. Linked-worktree Git metadata is watche
 Select lines and choose **Add selection** to attach them to the prompt. Files, local staged/unstaged/untracked
 changes and continuous PR review share the same native code/diff surfaces.
 
-Expand a project in **Projects** to see its worktrees, or search by branch.
+Expand a project in the project switcher to see its worktrees, or search by branch.
 Selecting a worktree restores its session, draft and reading position. In the
-worktree manager, **Merged**, **Closed** and **Stale** identify worktrees whose
+worktree manager, **Merged**, **Closed** and **Idle** identify worktrees whose
 pull request has finished or which have been clean and idle beyond the configured threshold.
-Right-click a worktree in the picker, manager or new-session launcher and choose
-**Delete worktree** to remove it.
+Use the **…** menu on a worktree row or right-click a worktree in the picker,
+manager or new-session launcher. You can copy the path, open a split, rename a
+managed worktree or choose **Delete worktree** to remove the checkout.
+If Git finds local changes, untracked files or ignored files, Caelum shows the
+checkout path and branch (or detached HEAD). Choose
+[**Discard and delete**](design/previews/rune-dark-worktree-discard-small.png)
+to permanently remove those files without stashing or committing them. Choose
+**Cancel** or press Escape to keep the checkout. Deleting a worktree keeps its
+branch, including unpushed commits. This also works for worktrees created outside
+Caelum.
+
 Caelum remembers created worktrees across restarts and storage-directory changes,
 and recognises older worktrees in that project's Caelum storage folder.
 Use **Refresh worktrees** to update the list and cleanup eligibility, or
@@ -405,12 +477,13 @@ path, creation and removal actions.
 In the manager, **Prune merged…** captures the current eligible worktrees and
 shows each exact path and branch before anything is removed. **All branches and
 commits are kept**; only the checkout directories are deleted. The preview also
-lists every skipped worktree with its reason, such as uncommitted or ignored
-files, unpushed commits, a running or queued agent turn, a running checkout
+lists every skipped worktree with its reason, such as uncommitted changes,
+untracked files, unpushed commits, a running or queued agent turn, a running checkout
 command, a Git lock or an unavailable checkout. Eligibility is checked again
-immediately before deletion, and ignored files stop a checkout from being
-removed. After a manual or automatic cleanup, the manager reports removed and
-skipped worktrees. Clean merged worktrees can also be pruned weekly from
+immediately before deletion. Files ignored by Git, such as build outputs, do not
+block pruning and are removed with the checkout. After a manual or automatic
+cleanup, the manager reports removed and skipped worktrees. Clean merged
+worktrees can also be pruned weekly from
 **Settings → Worktrees**, which explains the same safety rules and keeps the
 results in the manager. Custom worktree storage locations are supported; Caelum
 only prunes checkouts it created and still owns for the project.
@@ -422,14 +495,15 @@ keeps its original project and provider. The new-session launcher groups Caelum
 worktrees beneath their parent project, including while searching, and offers
 creation and management beside each project. Change the parent directory in Settings;
 the default storage is under
-`~/.caelum/worktrees`. Each checkout keeps its own sessions and drafts. Removing
-a checkout preserves its branch and commits; active work and dirty/locked Git
-checkouts prevent removal.
+`~/.caelum/worktrees`. Each checkout keeps its own sessions and drafts.
+The main checkout, Git-locked worktrees and checkouts with active work,
+queued prompts, drafts or attachments are protected from deletion.
 
 PR review has **Overview** and **Files changed** tabs. Its compact header identifies
 the reviewed repository and PR, with source → destination branches and change counts.
-Overview puts checks, review status, branch readiness and merge actions above the
-description and discussion. Files changed keeps searchable file/thread
+In [Overview](design/previews/rune-light-overview.png), checks and merge actions
+stay beside the description and discussion, or move above them in a narrow pane.
+Expand **Checks** to open a run or inspect a failed job. Files changed keeps searchable file/thread
 navigation beside the continuous diff; the file list can be collapsed in compact windows.
 Inline feedback, collapsed resolved threads, outdated context and missing/binary
 patches remain available. Open reviews refresh every 30 seconds and preserve their
@@ -441,9 +515,22 @@ while comments are selected. See
 
 ## Appearance and window lifecycle
 
-Open **… → Settings…** in the workspace toolbar, or press **⌘,**. In **Appearance**,
-choose System, Light or Dark and a theme family (Caelum, Vercel, Catppuccin, Nord
-or Tokyo Night). Use the theme’s default accent or choose one of six colours.
+Open **Settings** at the foot of the sidebar, use **… → Settings…** in the
+workspace toolbar, or press **⌘,**. In **Appearance**,
+choose System, Light or Dark. The **Light theme** and **Dark theme** menus each
+offer Caelum, Vercel, Linear, Catppuccin, Nord and Tokyo Night. Use the theme’s
+default accent or choose one of six colours.
+
+Use **…** beside **Appearance** for **Copy JSON**, **Import theme JSON…** or
+**Reset appearance**. Settings search can take you straight to each action.
+New installations and **Reset appearance** use **Vercel** in both modes. It pairs a
+pure-black dark workspace with a white light workspace and monochrome controls.
+Saved theme choices take precedence. The former **Black backgrounds** setting
+migrates to Vercel. Switching to Vercel also selects its default accent.
+Under **Fonts**, enter a UI or code font and choose **Apply**. Clear either
+field and apply to restore its bundled default: Inter for the interface and
+conversations, OpenMono for code, diffs, the terminal and short technical labels.
+
 Settings has keyboard-navigable pages for Appearance, Providers, Remote machines,
 Worktrees, Notifications and About, with compact,
 page-sized panels. Switching sections resets the page's scroll position. Provider
@@ -451,19 +538,12 @@ defaults/favourites, notification visibility and sounds, worktree storage and
 cleanup policy, legacy settings import and persistence retry live here.
 **Worktrees** sets the stale threshold (7, 14 or 30 idle days) and opts into a
 weekly cleanup that removes only clean worktrees whose pull request was merged;
-it never removes dirty, ignored, unpushed, locked or busy worktrees. Unread state persists and clears only when the loaded conversation
+it never removes dirty, unpushed, locked or busy worktrees. Unread state persists and clears only when the loaded conversation
 is visible and following the latest messages.
 About brings together the app version and platform, project links, and a manual
 update check. Available updates open in your browser; the page also offers a
 copyable app-details summary and legacy preferences import. Update failures can
 be retried directly from the status panel.
-The default Caelum palette keeps surfaces neutral, with colour in selection markers,
-tab underlines, focus borders, status icons, links and primary actions.
-Choose **Vercel** for a monochrome theme with a pure-black workspace and sidebar,
-subtly raised panels, and a soft hairline sidebar divider with fading ends. Its light
-variant follows Light/System appearance. Selecting Vercel starts with the theme's
-monochrome accent; other accents remain available. The former **Black backgrounds**
-setting migrates to Vercel.
 
 Closing the window keeps sessions running. Clicking the Dock icon or opening
 a project through the CLI brings it back. **⌘Q** quits and saves the latest drafts.
@@ -478,6 +558,7 @@ a project through the CLI brings it back. **⌘Q** quits and saves the latest dr
 | ⌘K | Search sessions |
 | ⌘L | Focus composer |
 | ⌘\\ / ⇧⌘B | Toggle sidebar |
+| ⌥↑ / ⌥↓ | Move the focused sidebar project up / down |
 | ⌥⌘I | Toggle inspector |
 | Control + backtick | Show or hide the checkout terminal |
 | ⌘P | Files/search |

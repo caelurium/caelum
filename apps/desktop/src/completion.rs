@@ -274,10 +274,8 @@ pub fn changed(s: &mut Workspace, _: &mut Tx) {
     }
     if let Some(index) = crate::split::composer_target(l) {
         l.app.sessions[index].completion_generation += 1;
-        if l.commands.side_owner == Some(index) {
-            l.app.sessions[index]
-                .side_draft
-                .clone_from(&l.commands.side_editor.text);
+        if let Some(editor) = l.commands.side_editors.get(&index) {
+            l.app.sessions[index].side_draft.clone_from(&editor.text);
         } else {
             if !l.drafts[index].text.starts_with('/') {
                 l.commands.previous_drafts[index].clone_from(&l.drafts[index]);
@@ -348,13 +346,10 @@ fn choose(s: &mut Workspace, choice: Choice, token: Completion, execute: bool, t
             choice.title
         };
         let l = live_mut(s);
-        let (capture, request) = if l.commands.side_owner == Some(index) {
-            l.commands.side_editor.focused = true;
-            let editor = &l.commands.side_editor;
+        let (capture, request) = if let Some(editor) = l.commands.side_editors.get_mut(&index) {
+            editor.focused = true;
             let capture = Capture::new(EditorOwner::SideQuestion(index), editor);
-            l.app.sessions[index]
-                .side_draft
-                .clone_from(&l.commands.side_editor.text);
+            l.app.sessions[index].side_draft.clone_from(&editor.text);
             let request = l.app.complete_side_mention(
                 index,
                 token,

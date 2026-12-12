@@ -12,7 +12,7 @@ fn diagram_count(rt: &Runtime<Workspace>) -> usize {
         .count()
 }
 
-fn diagram_runtime() -> (Runtime<Workspace>, mpsc::Receiver<()>) {
+pub(super) fn diagram_runtime() -> (Runtime<Workspace>, mpsc::Receiver<()>) {
     let mut rt = live_runtime();
     let (send, done) = mpsc::channel();
     rt.update(|s, _| {
@@ -31,7 +31,11 @@ fn canvas_image(rt: &Runtime<Workspace>) -> [f32; 4] {
         .rect
 }
 
-fn wait_for_diagrams(rt: &mut Runtime<Workspace>, done: &mpsc::Receiver<()>, count: usize) {
+pub(super) fn wait_for_diagrams(
+    rt: &mut Runtime<Workspace>,
+    done: &mpsc::Receiver<()>,
+    count: usize,
+) {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         advance(rt, 0.1);

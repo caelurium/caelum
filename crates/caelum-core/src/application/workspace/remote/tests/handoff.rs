@@ -173,7 +173,17 @@ fn inline_handoff_checks_the_published_base_then_sends_bounded_context_on_first_
     let (req, _) = app.commands().pop().unwrap();
     let verified = || Reply::Remote(prepared_vm(machine("vm"), "feature/local"));
     app.apply(Event::Completed(req, Ok(verified())));
+    let matches = |app: &Workspace| {
+        app.switcher_sessions("project vm dev feature/local codex")
+            .map(|(id, ..)| id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(matches(&app), [app.selected_feed_session().unwrap()]);
     let slot = app.open_vm_session(&id, SessionIntent::Reopen).unwrap();
+    assert_eq!(
+        matches(&app),
+        [crate::application::FeedSession::Local(slot)]
+    );
     assert_ne!(slot, local);
     assert_eq!(app.sessions[slot].scope.provider, Provider::Codex);
     assert_eq!(app.sessions[local].scope.provider, Provider::OpenCode);

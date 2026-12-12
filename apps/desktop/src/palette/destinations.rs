@@ -1,10 +1,10 @@
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row};
 use rune_kit::{Kit, ScrollBar};
 
-use crate::context::EditMenu;
 use crate::live::{live, live_mut};
 use crate::ui::Button;
 use crate::{Workspace, quiet_button, ui};
+use crate::{checkouts::checkout_query, ui::picker::matches_terms};
 
 use super::{Mode, State};
 use crate::live::Live;
@@ -15,6 +15,7 @@ pub(super) mod picker;
 mod switch;
 
 pub(crate) use picker::{overlay as picker_overlay, shown as picker_shown, toggle_projects};
+pub(super) use switch::local as select_checkout;
 
 pub fn open_launcher(s: &mut Workspace) {
     open(live_mut(s));
@@ -38,6 +39,7 @@ pub(crate) fn open(l: &mut Live) {
         available[0]
     };
     l.panels.open_palette(State::new(Mode::NewSession));
+    remember_first(l);
 }
 
 pub(crate) fn shown(l: &Live) -> bool {
@@ -53,32 +55,38 @@ fn resolved_launch_provider(l: &crate::live::Live) -> caelum_core::application::
     }
 }
 
-fn search_field(state: &State, label: &str, k: &Kit) -> El {
-    ui::field(
-        &state.query,
-        label,
-        "Find a project, worktree or machine…",
-        k,
-    )
-    .edit_menu_changed(
+fn search(state: &State, k: &Kit) -> El {
+    let (label, placeholder) = if matches!(state.mode, Mode::Projects(_)) {
+        ("Find a project, worktree or VM", "Search…")
+    } else {
+        (
+            "Find session destination",
+            "Find a project, worktree or machine…",
+        )
+    };
+    ui::picker::filter(
+        ui::picker::input(&state.query, label, placeholder, k)
+            .autofocus()
+            .on_input_key(on_key),
         "launch-search",
+        &state.query,
         |s| Some(&mut live_mut(s).panels.palette_mut()?.query),
         |s, tx| {
-            if let Some(state) = live_mut(s).panels.palette_mut() {
-                state.active = 0;
-                if let Mode::Projects(picker) = &mut state.mode {
-                    picker.reset_for_search();
-                }
+            if let Some(state) = live_mut(s).panels.palette_mut()
+                && let Mode::Projects(picker) = &mut state.mode
+            {
+                picker.reset_for_search();
             }
+            remember_first(live_mut(s));
             tx.scroll_to_instant("launcher-projects-scroll", 0., 0.);
         },
+        k,
     )
-    .on_input_key(on_key)
 }
 
 pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
     let l = live(s);
-    let mut body = col().w_full().min_h(0.0).gap(12.0);
+    let mut body = col().w_full().min_h(0.0).shrink().gap(12.0);
     let available = l.app.available_providers(None);
     let launch_provider = resolved_launch_provider(l);
     if available.len() > 1 {
@@ -99,30 +107,35 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
             .child(provider_tabs);
         body = body.child(providers);
     }
-    body = body.child(search_field(state, "Find session destination", k));
+    body = body.child(search(state, k)).child(ui::divider(k));
     let results = Results::new(l, &state.query.text);
-    let active = results.choices.get(state.active);
+    let active = focused_index(state, &results.choices).map(|i| &results.choices[i]);
     let machines = crate::remote::launcher_ssh_group(
         k,
-        results.choices.iter().filter_map(Choice::ssh_id),
-        active.and_then(Choice::ssh_id),
+        results.choices.iter().filter_map(Choice::ssh),
+        active.and_then(Choice::ssh).map(|(id, _)| id),
     );
     let mut projects = col().w_full().gap(12.0);
     let selected = crate::checkouts::navigation_path(l);
+    // Hold the centred dialog steady as the list narrows, including zero results.
+    let height = rune::memo::window_layout("launcher-projects-scroll")
+        .filter(|_| !state.query.text.is_empty())
+        .map(|rect| rect[3]);
     if results.groups.is_empty() && machines.is_none() {
         projects = projects.child(
-            ui::empty(
-                "No matching destinations",
-                "Try another name or open a folder.",
-                k,
-            )
-            .key("launcher-empty")
-            .role("status")
-            .label("No matching destinations"),
+            col()
+                .w_full()
+                .h(height.unwrap_or(48.))
+                .center()
+                .child(ui::caption("No matching destinations", k))
+                .key("launcher-empty")
+                .role("status")
+                .label("No matching destinations"),
         );
     }
     for Group {
         project,
+        matched_branch,
         trees,
         vms,
     } in results.groups
@@ -137,12 +150,19 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
                 .gap(4.0)
                 .pr(6.0)
                 .radius(6.0)
-                .fill(focus_fill(active == Some(&Choice::Local(&project.path)), k))
+                .fill(focus_fill(
+                    matches!(active, Some(Choice::Project(p)) if p == &project.path),
+                    k,
+                ))
                 .center_y()
                 .child(
                     ui::choice(
                         &project.name,
-                        &format!("Project folder · {}", project.path),
+                        &format!(
+                            "{} · {}",
+                            matched_branch.unwrap_or("Project folder"),
+                            project.path
+                        ),
                         selected == Some(&path),
                         k,
                     )
@@ -209,13 +229,11 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
             for (checkout, tree) in trees {
                 let path = checkout.path.clone();
                 let name = tree.map_or(checkout.name.as_str(), crate::checkouts::name);
-                let detail = tree.map_or(checkout.path.as_str(), |t| {
-                    t.branch.as_deref().unwrap_or("Detached HEAD")
-                });
+                let detail = branch(&l.app, &checkout.path, tree).unwrap_or(&checkout.path);
                 let key = crate::code_view::source_key(&checkout.path, "launch");
                 let choice = ui::choice(name, detail, selected == Some(&path), k)
                     .fill(focus_fill(
-                        active == Some(&Choice::Local(&checkout.path)),
+                        matches!(active, Some(Choice::Local(p)) if p == &checkout.path),
                         k,
                     ))
                     .disabled(!l.app.checkout_available(&checkout.path))
@@ -237,7 +255,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
             &project.path,
             vms,
             active.and_then(|choice| match choice {
-                Choice::Vm(id) => Some(*id),
+                Choice::Vm(id) => Some(id.as_str()),
                 _ => None,
             }),
         ));
@@ -246,12 +264,14 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
         }
         projects = projects.child(group);
     }
+    let viewport = col().w_full().shrink().min_h(0.).max_h(300.);
+    let viewport = if let Some(height) = height {
+        viewport.h(height)
+    } else {
+        viewport
+    };
     body.child(
-        col()
-            .w_full()
-            .shrink()
-            .min_h(0.0)
-            .max_h(300.0)
+        viewport
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
@@ -263,6 +283,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
     .child({
         row()
             .w_full()
+            .center_y()
             .gap(8.0)
             .child(
                 Button::new("Open folder…")
@@ -273,6 +294,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
             .child(
                 ui::caption("↑↓ Navigate · ↵ Open · Esc Close", k)
                     .key("launcher-hints")
+                    .align(rune::Align::Center)
                     .truncate()
                     .grow(1.0)
                     .min_w(0.0),
@@ -289,76 +311,103 @@ fn launch(s: &mut Workspace, path: &str) {
             mode: Mode::NewSession,
             ..
         })
-    ) || !l.app.select_checkout(path)
+    ) || !l.app.checkout_available(path)
     {
         return;
     }
     let provider = resolved_launch_provider(l);
-    l.app.project_draft(caelum_core::application::Scope {
+    let index = l.app.project_draft_slot(caelum_core::application::Scope {
         project: path.into(),
         provider,
     });
     l.sync_editors();
     l.panels.clear_routes();
     l.panels.set_overlay(None);
-    l.panels.screen = Screen::Conversation;
-    l.focus();
+    crate::split::choose_session(l, index);
 }
 
-#[derive(PartialEq)]
-enum Choice<'a> {
-    Local(&'a str),
-    Vm(&'a str),
-    Ssh(&'a str),
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Choice {
+    General,
+    Project(String),
+    Local(String),
+    Vm(String),
+    Ssh(String, Option<String>),
 }
 
-impl<'a> Choice<'a> {
-    fn ssh_id(&self) -> Option<&'a str> {
+impl Choice {
+    fn ssh(&self) -> Option<(&str, Option<&str>)> {
         match self {
-            Self::Ssh(id) => Some(id),
+            Self::Ssh(id, folder) => Some((id, folder.as_deref())),
             _ => None,
         }
+    }
+
+    fn key(&self) -> String {
+        match self {
+            Self::General => "launch-general".to_owned(),
+            Self::Project(path) | Self::Local(path) => crate::code_view::source_key(path, "launch"),
+            Self::Vm(id) => format!("launch-vm-{id}"),
+            Self::Ssh(id, _) => format!("launch-ssh-{id}"),
+        }
+    }
+}
+
+fn machines(l: &Live, query: &str) -> impl Iterator<Item = Choice> {
+    crate::remote::matching_ssh_machines(l, query)
+        .map(|hit| Choice::Ssh(hit.id.to_owned(), hit.checkout.map(str::to_owned)))
+}
+
+// Remember the highlighted result even before the first arrow press. A host
+// or checkout refresh must not silently change where Enter will open a draft.
+fn remember_first(l: &mut Live) {
+    let Some(state) = l.panels.palette() else {
+        return;
+    };
+    let first = match &state.mode {
+        Mode::Projects(picker) => picker.first_choice(l, &state.query.text),
+        Mode::NewSession => Results::new(l, &state.query.text)
+            .choices
+            .into_iter()
+            .next(),
+        _ => return,
+    };
+    l.panels.palette_mut().unwrap().destination = first;
+}
+
+fn focused_index(state: &State, choices: &[Choice]) -> Option<usize> {
+    match &state.destination {
+        Some(choice) => choices.iter().position(|c| c == choice),
+        None => (!choices.is_empty()).then_some(0),
+    }
+}
+
+pub(super) fn branch<'a>(
+    app: &'a caelum_core::application::Workspace,
+    path: &str,
+    tree: Option<&'a GitWorktree>,
+) -> Option<&'a str> {
+    match tree {
+        Some(t) => Some(crate::checkouts::worktree_branch(app, t)),
+        None => crate::checkouts::branch_label(app, path),
     }
 }
 
 struct Group<'a> {
     project: &'a ProjectInfo,
+    matched_branch: Option<&'a str>,
     trees: Vec<(&'a ProjectInfo, Option<&'a GitWorktree>)>,
     vms: Vec<String>,
 }
 
 struct Results<'a> {
     groups: Vec<Group<'a>>,
-    choices: Vec<Choice<'a>>,
-}
-
-fn matching_ssh_machines<'a>(l: &'a Live, query: &str) -> impl Iterator<Item = &'a str> {
-    let saved = &l.app.remote.saved;
-    saved.ssh_machines.iter().filter_map(move |(id, machine)| {
-        if query.is_empty() {
-            return Some(id.as_str());
-        }
-        let mut terms = format!("{} {} ssh", machine.name, machine.display_address());
-        for (checkout_id, checkout) in saved
-            .checkouts
-            .iter()
-            .filter(|(_, c)| c.ssh_machine_id() == Some(id.as_str()))
-        {
-            let provider = crate::remote::native::personal_provider(&l.app, checkout_id).name();
-            terms.push_str(&format!(
-                " {provider} {} {}",
-                checkout.source.repository,
-                checkout.branch().unwrap_or("")
-            ));
-        }
-        terms.to_lowercase().contains(query).then_some(id.as_str())
-    })
+    choices: Vec<Choice>,
 }
 
 impl<'a> Results<'a> {
     fn new(l: &'a Live, query: &str) -> Self {
         let query = query.trim().to_lowercase();
-        let matches = |s: String| s.to_lowercase().contains(&query);
         let mut choices = Vec::new();
         let mut groups = Vec::new();
         for project in l
@@ -367,9 +416,12 @@ impl<'a> Results<'a> {
             .iter()
             .filter(|p| l.app.group_path(&p.path) == p.path)
         {
-            let parent = matches(format!("{} {}", project.name, project.path));
-            if parent && l.app.checkout_available(&project.path) {
-                choices.push(Choice::Local(&project.path));
+            let terms = checkout_query(&query, project);
+            let matched_branch = crate::checkouts::branch_label(&l.app, &project.path)
+                .filter(|branch| !terms.is_empty() && matches_terms(&terms, &[branch]));
+            let main = terms.is_empty() || matched_branch.is_some();
+            if main && l.app.checkout_available(&project.path) {
+                choices.push(Choice::Project(project.path.clone()));
             }
             let managed: Vec<_> = l.app.managed_worktrees(&project.path).collect();
             let saved = l.app.projects.iter().filter(|p| {
@@ -383,20 +435,21 @@ impl<'a> Results<'a> {
                 .map(|t| (&t.project, Some(t)))
                 .chain(saved.map(|p| (p, None)))
                 .filter(|(p, t)| {
-                    parent
-                        || matches(format!(
-                            "{} {} {}",
-                            p.path,
+                    matches_terms(
+                        &terms,
+                        &[
+                            &p.path,
                             t.map_or(p.name.as_str(), crate::checkouts::name),
-                            t.and_then(|t| t.branch.as_deref()).unwrap_or_default()
-                        ))
+                            branch(&l.app, &p.path, *t).unwrap_or_default(),
+                        ],
+                    )
                 })
                 .collect();
             choices.extend(
                 trees
                     .iter()
                     .filter(|(p, _)| l.app.checkout_available(&p.path))
-                    .map(|(p, _)| Choice::Local(&p.path)),
+                    .map(|(p, _)| Choice::Local(p.path.clone())),
             );
             let mut vms = Vec::new();
             for (id, checkout) in &l.app.remote.saved.checkouts {
@@ -405,30 +458,30 @@ impl<'a> Results<'a> {
                 }
                 if let caelum_core::remote::Phase::Ready { machine, branch } = &checkout.phase
                     && l.app.group_path(&checkout.source.project) == project.path
-                    && (parent
-                        || matches(format!(
-                            "{} {branch} {}",
-                            machine.name, checkout.source.repository
-                        )))
+                    && matches_terms(
+                        &terms,
+                        &[&machine.name, branch, &checkout.source.repository],
+                    )
                 {
                     if !matches!(
                         l.app.remote.jobs.get(id),
                         Some(caelum_core::remote::Job::Deleting(_))
                     ) {
-                        choices.push(Choice::Vm(id));
+                        choices.push(Choice::Vm(id.clone()));
                     }
                     vms.push(id.clone());
                 }
             }
-            if parent || !trees.is_empty() || !vms.is_empty() {
+            if main || !trees.is_empty() || !vms.is_empty() {
                 groups.push(Group {
                     project,
+                    matched_branch,
                     trees,
                     vms,
                 });
             }
         }
-        choices.extend(matching_ssh_machines(l, &query).map(Choice::Ssh));
+        choices.extend(machines(l, &query));
         Self { choices, groups }
     }
 }
@@ -452,42 +505,49 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Enter && tx.focused().is_some_and(|key| key != "launch-search") {
         return false;
     }
-    let results = Results::new(l, &state.query.text);
-    let count = results.choices.len();
-    if count == 0 {
-        return matches!(ev.key, Key::Enter | Key::Up | Key::Down);
+    if !matches!(ev.key, Key::Enter | Key::Up | Key::Down) {
+        return false;
     }
-    let current = state.active.min(count - 1);
+    let choices = Results::new(l, &state.query.text).choices;
+    navigate(s, ev, tx, &choices, |s, choice| match choice {
+        Choice::Local(path) | Choice::Project(path) => launch(s, path),
+        Choice::Vm(id) => crate::remote::new_session(s, id),
+        Choice::Ssh(id, folder) => crate::remote::show_ssh_match(s, id, folder.as_deref()),
+        Choice::General => unreachable!("General is only available on Home"),
+    })
+}
+
+fn navigate(
+    s: &mut Workspace,
+    ev: &KeyEvent,
+    tx: &mut Tx,
+    choices: &[Choice],
+    activate: fn(&mut Workspace, &Choice),
+) -> bool {
+    let state = live(s).panels.palette().unwrap();
+    let count = choices.len();
+    if count == 0 {
+        return true;
+    }
+    let current = focused_index(state, choices);
     let next = match ev.key {
-        Key::Down => (current + 1) % count,
-        Key::Up => (current + count - 1) % count,
+        Key::Down => current.map_or(0, |i| (i + 1) % count),
+        Key::Up => (current.unwrap_or(0) + count - 1) % count,
         Key::Enter => {
-            if !tx.key_repeat() {
-                match &results.choices[current] {
-                    Choice::Local(path) => {
-                        let path = (*path).to_owned();
-                        launch(s, &path);
-                    }
-                    Choice::Vm(id) => {
-                        let id = (*id).to_owned();
-                        crate::remote::new_session(s, &id);
-                    }
-                    Choice::Ssh(id) => {
-                        let id = (*id).to_owned();
-                        crate::remote::open_ssh_machine(s, &id);
-                    }
-                }
+            if !tx.key_repeat()
+                && let Some(i) = current
+            {
+                activate(s, &choices[i]);
             }
             return true;
         }
         _ => return false,
     };
-    let key = match &results.choices[next] {
-        Choice::Local(path) => crate::code_view::source_key(path, "launch"),
-        Choice::Vm(id) => format!("launch-vm-row-{id}"),
-        Choice::Ssh(id) => format!("launch-ssh-{id}"),
+    let key = match &choices[next] {
+        Choice::Vm(id) if matches!(state.mode, Mode::NewSession) => format!("launch-vm-row-{id}"),
+        other => other.key(),
     };
-    live_mut(s).panels.palette_mut().unwrap().active = next;
+    live_mut(s).panels.palette_mut().unwrap().destination = Some(choices[next].clone());
     tx.focus("launch-search", false);
     tx.scroll_center_in_instant("launcher-projects-scroll", key);
     true

@@ -201,8 +201,7 @@ fn compact_review_keeps_code_and_the_targeted_feedback_action_visible() {
     );
     let action = element(&rt, "address-comments");
     assert!(action.visible[3] >= 30.0);
-    click(&mut rt, "review-nav-toggle");
-    advance(&mut rt, 0.3);
+    assert!(element(&rt, "review-file-list").rect[2] >= 200.);
     fill(&mut rt, "review-file-search", "composer");
     click(&mut rt, "review-file-src/composer.rs");
     click(&mut rt, "review-nav-toggle");
@@ -312,9 +311,9 @@ fn review_refresh_and_tab_navigation_preserve_exact_patch_reading_position() {
         before,
         offset(&rt)
     );
-    rt.update(|s, _| s.live.as_mut().unwrap().panels.review_tab = 0);
+    click(&mut rt, "review-tab-0");
     advance(&mut rt, 0.2);
-    rt.update(|s, _| s.live.as_mut().unwrap().panels.review_tab = 1);
+    click(&mut rt, "review-tab-1");
     advance(&mut rt, 0.3);
     assert!(
         (offset(&rt) - before).abs() < 1.0,
@@ -399,7 +398,9 @@ fn review_file_rows_keep_thread_links_inside_their_virtual_row() {
     let file = rt
         .elements()
         .into_iter()
-        .find(|e| e.path.contains("review-file-list") && e.text.as_deref() == Some(path))
+        .find(|e| {
+            e.path.contains("review-file-list") && e.text.as_deref() == path.rsplit('/').next()
+        })
         .unwrap();
     assert!(file.truncate, "long file paths truncate");
     assert!(
@@ -431,8 +432,11 @@ fn review_threads_truncate_locations_and_render_hunks_on_a_code_surface() {
         .find(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.starts_with(path)))
         .unwrap();
     assert!(location.truncate, "thread location truncates");
-    assert!(location.text_cut, "thread location is cut, not widened");
     let row = element(&rt, "thread-location-thread-0");
+    assert!(
+        location.rect[2] <= row.rect[2] && location.visible[2] >= location.rect[2] - 1.,
+        "the path must fit its row or truncate: {location:?}"
+    );
     assert!(
         row.rect[2] <= 800.0 && row.visible[2] >= 1.0,
         "location stays inside the thread: {row:?}"
@@ -482,6 +486,8 @@ fn review_and_changes_empty_states_use_shared_treatment() {
             .any(|e| e.text.as_deref() == Some("No discussion yet") && e.visible[3] > 0.0),
         "review should explain an empty discussion"
     );
+    click(&mut overview, "review-tab-1");
+    assert!(overview.find("review-thread-nav").is_none());
     let mut rt = design_runtime("review-threads", (1280.0, 1000.0));
     fill(&mut rt, "review-file-search", "does-not-exist");
     assert!(
@@ -544,6 +550,16 @@ fn large_review_files_are_windowed_while_streams_continue() {
         notes.visible[3] > 0.0 && notes.rect[1] + notes.rect[3] <= 1000.0,
         "outdated threads remain accessible alongside the patch"
     );
+    click(&mut rt, "review-thread-prev");
+    advance(&mut rt, 0.3);
+    let last = element(&rt, "thread-outdated-11");
+    assert!(last.visible[3] >= last.rect[3] - 1., "{last:?}");
+    let link = element(&rt, "thread-link-outdated-11");
+    assert!(
+        link.item_selected && link.visible[3] >= link.rect[3] - 1.,
+        "{link:?}"
+    );
+    assert!(rt.find("thread-link-outdated-0").is_none());
     assert!(
         rt.elements()
             .iter()

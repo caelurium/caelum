@@ -1,6 +1,7 @@
 use rune::{El, col, icon, row, text};
-use rune_kit::{ButtonVariant, Dialog, Kit, Placement, glyphs};
+use rune_kit::{ButtonVariant, Dialog, Kit, Placement, ScrollBar, glyphs};
 
+use crate::checkouts::session_machine;
 use crate::ui::Button;
 use crate::{Workspace, quiet_button, ui};
 
@@ -11,11 +12,10 @@ pub fn new_general_session(s: &mut Workspace) {
     l.schedule();
     l.reveal_new_session();
     let provider = l.app.preferences.default_provider;
-    let index = l.app.new_general_session(provider);
+    let index = l.app.new_background_general_session(provider);
     l.sync_editors();
-    l.drafts[index].focused = true;
     l.attach_menu = None;
-    l.panels.screen = crate::panels::Screen::Conversation;
+    crate::split::choose_session(l, index);
 }
 
 impl Live {
@@ -51,16 +51,19 @@ pub(crate) fn archive_disabled(live: &Live, index: usize) -> bool {
 }
 
 pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
-    super::approval_rules::floating_overlay(s, k, layers);
     let l = live(s);
     if let Some(index) = l.app.last_archived() {
         let session = &l.app.sessions[index];
+        let heading = session_machine(l, &session.scope.project).map_or_else(
+            || "Session archived".to_owned(),
+            |machine| format!("Session archived on {machine}"),
+        );
         let width =
             rune::memo::window_layout("main-pane").map_or(480.0, |r| (r[2] - 32.0).min(480.0));
         let toast = row()
             .key("archive-toast")
             .role("status")
-            .label("Session archived")
+            .label(&heading)
             .w(width)
             .padding(10.0)
             .gap(10.0)
@@ -73,11 +76,17 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                     .min_w(0.0)
                     .gap(3.0)
                     .child(
-                        text("Session archived")
+                        text(&heading)
                             .font(k.ty.ui_medium)
-                            .color(k.c.text_base),
+                            .color(k.c.text_base)
+                            .truncate()
+                            .help_when_truncated(heading),
                     )
-                    .child(ui::caption(&session.title, k).truncate())
+                    .child(
+                        ui::caption(&session.title, k)
+                            .truncate()
+                            .help_when_truncated(&session.title),
+                    )
                     .children(
                         session
                             .error
@@ -219,26 +228,56 @@ fn attach_folder(index: usize, tx: &mut rune::Tx) {
 }
 
 pub fn delete_confirmation(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
-    let Some(index) = live(s).delete_confirmation else {
+    let l = live(s);
+    let Some(index) = l.delete_confirmation else {
+        worktree_confirmation(l, k, layers);
         return;
     };
-    let Some(session) = live(s).app.sessions.get(index) else {
+    let Some(session) = l.app.sessions.get(index) else {
         return;
     };
-    let title = session.title.clone();
-    let description = if session.remote_id.is_some() {
-        format!(
-            "Delete “{title}”, its provider history and any child sessions? This cannot be undone."
+    let title = &session.title;
+    let machine = session_machine(l, &session.scope.project);
+    let (subject, kind, contents) = if session.remote_id.is_some() {
+        let location = machine.map_or_else(String::new, |m| format!(" on {m}"));
+        let provider = session.scope.provider.name();
+        (
+            format!("“{title}”{location}"),
+            format!("the session{location}"),
+            format!("its {provider} history and any child sessions"),
         )
     } else {
-        format!(
-            "Permanently remove “{title}” and its unsent draft and attachments? This cannot be undone."
+        let target = machine.map_or_else(String::new, |m| format!(" for {m}"));
+        (
+            format!("the unsent draft “{title}”{target}"),
+            format!("the unsent draft{target}"),
+            "its attachments".into(),
         )
     };
-    Dialog::new("delete-session", "Delete session permanently?")
+    // The kit header is single-line. Keep long titles and hosts intact in the wrapping body.
+    const WIDTH: f32 = 460.;
+    let shell = rune::memo::window_layout("shell");
+    let width = shell.map_or(WIDTH, |r| WIDTH.min(r[2] - 32.));
+    let heading = format!("Delete {subject}?");
+    let (heading, description) = if !heading.contains(['\n', '\r'])
+        && rune::text::measure(&heading, &[], k.ty.ui_medium, None).0 <= width - 64.
+    {
+        (
+            heading,
+            format!("This removes {contents}. This cannot be undone."),
+        )
+    } else {
+        (
+            "Delete session permanently?".into(),
+            format!(
+                "This removes {kind}, including {contents}. This cannot be undone.\n\n“{title}”"
+            ),
+        )
+    };
+    Dialog::new("delete-session", heading)
         .open(true)
         .click_outside(false)
-        .width(460.0)
+        .width(width)
         .fit()
         .on_close(|s: &mut Workspace| live_mut(s).cancel_delete_session())
         .child(
@@ -248,12 +287,21 @@ pub fn delete_confirmation(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 .px(16.0)
                 .pb(16.0)
                 .child(
-                    text(description)
-                        .key("delete-session-description")
-                        .font(k.ty.ui.lh(20.0))
-                        .color(k.c.text_muted)
-                        .wrap()
-                        .w_full(),
+                    col()
+                        .w_full()
+                        .max_h(shell.map_or(320., |r| (r[3] - 160.).clamp(60., 320.)))
+                        .scroll(rune::ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .child(
+                            text(description)
+                                .key("delete-session-description")
+                                .font(k.ty.ui.lh(20.0))
+                                .color(k.c.text_muted)
+                                .wrap()
+                                .w_full(),
+                        )
+                        .scroll_bar(k),
                 )
                 .child(
                     row()
@@ -269,12 +317,102 @@ pub fn delete_confirmation(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                         )
                         .child(
                             crate::ui::Button::new("Delete permanently")
-                                .variant(ButtonVariant::Contrast)
+                                .variant(ButtonVariant::Danger)
                                 .on_press(move |s: &mut Workspace| {
                                     live_mut(s).confirm_delete_session(index)
                                 })
                                 .build(k)
                                 .key("confirm-delete-session"),
+                        ),
+                ),
+        )
+        .build(k, layers);
+}
+
+fn worktree_confirmation(l: &Live, k: &Kit, layers: &mut Vec<El>) {
+    let Some((request, changes)) = l.app.worktree_discard() else {
+        return;
+    };
+    let branch = match &changes.branch {
+        Some(branch) => format!("{branch} · branch and commits kept"),
+        None => format!(
+            "Detached HEAD · {}",
+            changes.head_oid.get(..12).unwrap_or(&changes.head_oid)
+        ),
+    };
+    let warning = if changes.ignored_only {
+        "Deleting this worktree permanently removes its ignored files."
+    } else {
+        "Deleting this worktree permanently discards uncommitted changes, untracked files and ignored files."
+    };
+    let cancel = move |s: &mut Workspace| live_mut(s).app.answer_worktree_discard(request, false);
+    Dialog::new(format!("discard-worktree-{request}"), "Delete worktree?")
+        .open(true)
+        .click_outside(false)
+        .width(460.)
+        .fit()
+        .on_close(cancel)
+        .child(
+            col()
+                .w_full()
+                .shrink()
+                .min_h(0.)
+                .gap(16.)
+                .px(16.)
+                .pb(16.)
+                .child(
+                    col()
+                        .w_full()
+                        .shrink()
+                        .min_h(0.)
+                        .gap(4.)
+                        .scroll(rune::ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .child(
+                            text(branch)
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_base)
+                                .w_full()
+                                .wrap(),
+                        )
+                        .child(
+                            ui::metadata(&changes.path, k)
+                                .wrap()
+                                .w_full()
+                                .selectable(true),
+                        )
+                        .child(
+                            text(warning)
+                                .mt(8.)
+                                .font(k.ty.ui.lh(20.))
+                                .color(k.c.text_muted)
+                                .wrap()
+                                .w_full(),
+                        )
+                        .scroll_bar(k),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .justify_end()
+                        .gap(8.)
+                        .child(
+                            Button::new("Cancel")
+                                .variant(ButtonVariant::GhostMuted)
+                                .on_press(cancel)
+                                .build(k)
+                                .autofocus()
+                                .key("cancel-discard-worktree"),
+                        )
+                        .child(
+                            Button::new("Discard and delete")
+                                .variant(ButtonVariant::Danger)
+                                .on_press(move |s: &mut Workspace| {
+                                    live_mut(s).app.answer_worktree_discard(request, true)
+                                })
+                                .build(k)
+                                .key("confirm-discard-worktree"),
                         ),
                 ),
         )

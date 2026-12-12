@@ -336,7 +336,11 @@ impl Task {
                 base,
                 directory,
             } => reply!(worktrees.create(project, branch, base, directory), Worktree),
-            Self::RemoveWorktree { project, path } => {
+            Self::RemoveWorktree {
+                project,
+                path,
+                discard,
+            } => {
                 runtime
                     .codex
                     .ensure_checkout_idle(std::path::Path::new(path))
@@ -345,7 +349,15 @@ impl Task {
                     .opencode
                     .ensure_checkout_idle(std::path::Path::new(path))
                     .map_err(|e| e.to_string())?;
-                let removed = worktrees.remove(project, path).map_err(|e| e.to_string())?;
+                let removed = match worktrees
+                    .remove_reviewed(project.as_ref(), path, discard.clone())
+                    .map_err(|e| e.to_string())?
+                {
+                    crate::worktrees::Removal::Confirm(changes) => {
+                        return Ok(TaskReply::WorktreeChanges(changes))
+                    }
+                    crate::worktrees::Removal::Removed(tree) => tree,
+                };
                 runtime.codex.release_checkout(std::path::Path::new(path));
                 runtime
                     .opencode
@@ -483,16 +495,20 @@ pub struct Checkout {
     pub completions: Option<ProjectSearchResults>,
     pub completion_query: String,
     pub directories: BTreeMap<String, ProjectDirectoryListing>,
+    /// Last listing change, independent of background services and other checkouts.
+    pub directory_revision: u64,
     pub files: BTreeMap<String, ProjectFileContent>,
     pub tabs: Vec<String>,
     pub selected_file: Option<String>,
     pub search: Option<ProjectSearchResults>,
     pub search_query: String,
+    pub search_mode: Option<ProjectSearchMode>,
     pub git: Option<GitRepositoryStatus>,
     pub diffs: BTreeMap<String, GitFileDiff>,
     pub checkpoint_diff: Option<(String, crate::checkpoints::CheckpointDiff)>,
     pub checkpoint_restored: Option<(String, Vec<String>)>,
     pub worktrees: Option<GitWorktrees>,
+    pub ssh_worktrees: BTreeMap<String, String>,
     worktrees_revision: u64,
     pub pull_requests: Vec<GitHubPullRequest>,
     pub project_config: Option<crate::project_config::ProjectConfig>,

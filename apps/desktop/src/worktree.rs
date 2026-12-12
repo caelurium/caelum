@@ -150,6 +150,12 @@ pub fn open(s: &mut Workspace, project: String, provider: Provider) {
 }
 
 pub(crate) fn provider(l: &Live, project: &str) -> Provider {
+    if l.app
+        .native_checkout(project)
+        .is_some_and(|c| c.ssh_machine_id().is_some())
+    {
+        return l.app.default_provider_for(Some(project));
+    }
     if l.panels.screen == Screen::Home {
         return l.app.home_provider();
     }
@@ -166,32 +172,14 @@ pub(crate) fn provider(l: &Live, project: &str) -> Provider {
 }
 
 fn overview_list(l: &Live, project: &str) -> bool {
-    let visible = l.panels.screen == Screen::Overview
-        || (l.split.is_visible(l.window_width.get())
-            && l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Overview));
-    if !visible || l.overview.tab != crate::overview::Tab::Worktrees {
+    if !crate::overview::visible(l) || l.overview.tab != crate::overview::Tab::Worktrees {
         return false;
     }
     let query = l.overview.search.text.trim().to_lowercase();
     l.app.projects.iter().any(|p| {
         p.path == project
             && l.app.group_path(project) == project
-            && (format!("{} {}", p.name, project)
-                .to_lowercase()
-                .contains(&query)
-                || l.app.services.worktrees(project).is_some_and(|list| {
-                    list.worktrees.iter().any(|t| {
-                        !t.main
-                            && format!(
-                                "{} {} {}",
-                                crate::checkouts::name(t),
-                                t.path,
-                                t.branch.as_deref().unwrap_or_default()
-                            )
-                            .to_lowercase()
-                            .contains(&query)
-                    })
-                }))
+            && crate::overview::worktrees::matching(&l.app, p, &query).is_some()
     })
 }
 
@@ -270,27 +258,7 @@ fn start(
     }
 }
 
-pub fn rename_control(
-    s: &Workspace,
-    k: &Kit,
-    project: String,
-    path: &str,
-    current_name: &str,
-) -> El {
-    let editing = is_renaming(s, path);
-    if !editing {
-        let path = path.to_owned();
-        let current_name = current_name.to_owned();
-        let key = crate::code_view::source_key(&path, "rename-worktree");
-        return ui::Button::new("Rename")
-            .variant(ButtonVariant::GhostMuted)
-            .on_press(move |s: &mut Workspace| {
-                begin_rename(s, project.clone(), path.clone(), current_name.clone());
-            })
-            .build(k)
-            .key(key);
-    }
-
+pub fn rename_control(s: &Workspace, k: &Kit) -> El {
     let form = live(s).panels.rename_worktree.as_ref().unwrap();
     let name_key = crate::code_view::source_key(&form.path, "rename-worktree-name");
     let save_key = crate::code_view::source_key(&form.path, "save-worktree-name");
@@ -366,16 +334,10 @@ fn task_name_empty(task: &Task) -> bool {
 pub(crate) fn rename_allowed(app: &Application, project: &str, path: &str) -> bool {
     app.managed_worktrees(project)
         .any(|tree| tree.path == path && tree.locked.is_none())
-        && !app.services.busy(&Task::RemoveWorktree {
-            project: project.into(),
-            path: path.into(),
-        })
-        && !app.services.busy(&Task::RenameWorktree {
-            project: project.into(),
-            path: path.into(),
-            name: String::new(),
-            directory: String::new(),
-        })
+        && app
+            .services
+            .pending_worktree_change(project, path)
+            .is_none()
 }
 
 fn submit_rename(s: &mut Workspace) {
@@ -398,6 +360,12 @@ fn submit_rename(s: &mut Workspace) {
 
 fn submit(s: &mut Workspace) {
     let l = live_mut(s);
+    if l.panels
+        .worktree()
+        .is_some_and(|form| !crate::remote::native::git_ready(l, &form.project))
+    {
+        return;
+    }
     let Some(form) = l.panels.worktree_mut() else {
         return;
     };
@@ -443,8 +411,13 @@ impl Completion {
         {
             return Some(Self::OpenedPrimary(l.app.selected));
         }
-        let Event::Completed(id, Ok(Reply::Task(TaskReply::Worktree(tree)))) = event else {
+        let Event::Completed(id, Ok(Reply::Task(reply))) = event else {
             return None;
+        };
+        let path = match reply {
+            TaskReply::Worktree(tree) => &tree.project.path,
+            TaskReply::SshWorktree(root) => root,
+            _ => return None,
         };
         if !matches!(form.phase, Phase::Submitted(request, _) if request == *id) {
             return None;
@@ -454,7 +427,7 @@ impl Completion {
             Destination::Secondary(owner) if crate::split::composer_target(l) == Some(owner) => {
                 Some(Self::CreatedSecondary {
                     index: l.app.sessions.len(),
-                    path: tree.project.path.clone(),
+                    path: path.clone(),
                 })
             }
             _ => None,
@@ -482,13 +455,14 @@ impl Completion {
                 if l.app
                     .sessions
                     .get(index)
-                    .is_some_and(|s| s.scope.project == path) =>
+                    .is_some_and(|s| l.app.checkout_directory(&s.scope.project) == path) =>
             {
                 l.split.push_pane(
                     crate::split::SecondaryPane::Session(index),
                     l.split.orientation,
                 );
-                l.app.focus_project_context(&path);
+                l.app
+                    .focus_project_context(&l.app.sessions[index].scope.project.clone());
             }
             _ => return,
         }
@@ -504,10 +478,11 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let Some(form) = l.panels.worktree() else {
         return col();
     };
+    let standalone = l.app.native_checkout(&form.project).is_some();
     let task = form.create(&l.app).map(|create| create.task(&form.project));
     let busy = matches!(form.phase, Phase::Submitted(..))
         || task.as_ref().is_some_and(|task| l.app.services.busy(task));
-    let editable = task.is_some() && !busy;
+    let editable = task.is_some() && !busy && crate::remote::native::git_ready(l, &form.project);
     let refresh = Task::Worktrees {
         project: form.project.clone(),
         directory: l.app.preferences.worktree_directory.clone(),
@@ -521,7 +496,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let mut fields = col().w_full().gap(10.0).child(ui::caption(
         format!(
             "{} · {}",
-            form.project.rsplit('/').next().unwrap_or(&form.project),
+            crate::checkouts::checkout_label(&l.app, &form.project),
             ui::provider_name(form.provider)
         ),
         k,
@@ -691,7 +666,13 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .child(
                 ui::Button::new("Cancel")
                     .variant(ButtonVariant::GhostMuted)
-                    .on_press(|s: &mut Workspace| cancel(live_mut(s)))
+                    .on_press_tx(move |s: &mut Workspace, tx| {
+                        if standalone {
+                            crate::panels::back(s, tx);
+                        } else {
+                            cancel(live_mut(s));
+                        }
+                    })
                     .build(k)
                     .key("cancel-worktree"),
             )

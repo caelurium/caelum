@@ -93,6 +93,7 @@ impl Workspace {
             return;
         };
         self.remote.saved.ssh_providers.remove(id);
+        self.remote.saved.ssh_sources.remove(id);
         let selected_inline = self
             .active_project
             .as_deref()

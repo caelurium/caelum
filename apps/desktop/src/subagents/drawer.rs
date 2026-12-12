@@ -287,7 +287,7 @@ fn build_item_with_preview(
         depth,
         order,
         entry_id: entry.id.clone(),
-        agent: task.agent,
+        agent: crate::select::agent_label(&task.agent).to_owned(),
         description: task.description,
         prompt: task.prompt,
         model: task.model,

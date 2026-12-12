@@ -170,11 +170,13 @@ impl OpenCodeProvider {
         let project_path = project_path.as_ref();
         let project = self.project(project_path)?;
         let server = self.server(&project)?;
-        let choices = self.fetch_choices(&project, &server)?;
-        if !server.orchestrator_checked.swap(true, Ordering::AcqRel) {
-            if let Ok(Some(updated)) = self.ensure_orchestrator_agent(&project, &server) {
-                return Ok(updated);
-            }
+        let mut choices = self.fetch_choices(&project, &server)?;
+        if !server.orchestrator_checked.swap(true, Ordering::AcqRel)
+            && self
+                .ensure_orchestrator_agent(&project, &server, &mut choices)
+                .is_err()
+        {
+            server.orchestrator_checked.store(false, Ordering::Release);
         }
         Ok(choices)
     }
@@ -268,6 +270,18 @@ impl OpenCodeProvider {
                 })
             })
             .collect();
+        let (agents, subagents) = Self::agent_choices(&agents)?;
+        Ok(ProviderChoices {
+            models,
+            agents,
+            subagents,
+            default_model,
+        })
+    }
+
+    fn agent_choices(
+        agents: &Value,
+    ) -> Result<(Vec<ProviderChoice>, Vec<SubagentChoice>), OpenCodeError> {
         let agent_entries = agents
             .get("data")
             .and_then(Value::as_array)
@@ -307,12 +321,7 @@ impl OpenCodeProvider {
                 })
             })
             .collect();
-        Ok(ProviderChoices {
-            models,
-            agents: primary_agents,
-            subagents,
-            default_model,
-        })
+        Ok((primary_agents, subagents))
     }
 
     pub fn commands(
@@ -706,8 +715,12 @@ pub enum OpenCodeError {
     PortAssignment(#[source] io::Error),
     #[error("OpenCode server did not become ready: {0}")]
     ServerNotReady(String),
-    #[error("could not obtain the OpenCode server password: {0}")]
-    ServerPasswordUnavailable(String),
+    #[error("{0}")]
+    RemoteService(String),
+    #[error("OpenCode server output closed before startup credentials were available.")]
+    ServerHandshakeFailed,
+    #[error("Timed out waiting for OpenCode server startup credentials.")]
+    ServerHandshakeTimeout,
     #[error("OpenCode rejected the credentials Caelum obtained. Check OPENCODE_SERVER_PASSWORD and restart Caelum.")]
     AuthenticationRequired,
     #[error("OpenCode HTTP request failed: {0}")]

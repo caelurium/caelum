@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn recorded_turn_summary_expands_files_and_diffs_without_navigating_live_changes() {
+fn inspecting_a_recorded_file_borrows_the_dock_and_returns_to_the_trigger() {
     let mut rt = design_runtime("turn-summary", (1280.0, 900.0));
 
     assert!(rt.find("turn-summary-0-reply").is_some());
@@ -16,17 +16,56 @@ fn recorded_turn_summary_expands_files_and_diffs_without_navigating_live_changes
 
     reveal(&mut rt, "turn-summary-file-0-reply-0");
     click(&mut rt, "turn-summary-file-0-reply-0");
-    assert!(rt.find("turn-summary-diff-0-reply-0").is_some());
+    advance(&mut rt, 0.4);
+    let inspector = element(&rt, "inspector-pane").rect;
+    let diff = element(&rt, "recorded-diff");
+    assert!(diff.focused);
+    assert!(diff.rect[0] >= inspector[0] && diff.visible[3] > 400.);
+    assert!(rt.find("live-draft-0").is_some());
+    assert!(rt.find("recorded-files").is_none());
     assert_eq!(
         crate::live::live(&rt.state).panels.screen,
         crate::panels::Screen::Conversation
     );
     assert!(rt.find("changes-diff").is_none());
 
-    reveal(&mut rt, "turn-summary-file-0-reply-0");
-    click(&mut rt, "turn-summary-file-0-reply-0");
-    assert!(rt.find("turn-summary-diff-0-reply-0").is_none());
-    assert!(rt.find("turn-summary-file-0-reply-0").is_some());
+    click(&mut rt, "recorded-expand");
+    advance(&mut rt, 0.4);
+    assert!(rt.find("recorded-file-2").is_some());
+    assert!(rt.find("live-draft-0").is_none());
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.5);
+    assert!(rt.find("recorded-diff").is_none());
+    assert!(element(&rt, "turn-summary-file-0-reply-0").focused);
+    assert!(!rt.state.inspector.is_open());
+}
+
+#[test]
+fn switching_recorded_files_replaces_the_preview_even_with_identical_line_numbers() {
+    let mut rt = design_runtime("turn-summary", (1280., 900.));
+    rt.update(|s, _| crate::live::live_mut(s).app.preferences.peaceful_mode = true);
+    advance(&mut rt, 0.4);
+    click(&mut rt, "turn-summary-toggle-0-reply");
+    for (i, expected) in [
+        (1, "MAX_HEIGHT"),
+        (2, "bg_base"),
+        (0, "restore_owned_draft"),
+    ] {
+        click(&mut rt, &format!("turn-summary-file-0-reply-{i}"));
+        advance(&mut rt, 0.4);
+        let labels: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| {
+                !e.exiting && e.path.contains("/recorded-diff/") && e.path.contains("/df0.n1/")
+            })
+            .filter_map(|e| e.text)
+            .collect();
+        assert!(
+            labels.iter().any(|l| l.contains(expected)),
+            "{i}: {labels:?}"
+        );
+    }
 }
 
 #[test]
@@ -69,22 +108,252 @@ fn turn_summary_is_absent_without_recorded_edits_or_checks() {
 }
 
 #[test]
-fn review_opens_every_recorded_diff_without_leaving_the_turn() {
-    let mut rt = design_runtime("turn-summary", (1280.0, 900.0));
-
-    assert!(rt.find("turn-summary-review-0-reply").is_some());
-    click(&mut rt, "turn-summary-review-0-reply");
-    for ordinal in 0..3 {
-        assert!(
-            rt.find(&format!("turn-summary-diff-0-reply-{ordinal}"))
-                .is_some()
+fn review_shows_every_recorded_file_and_preserves_the_closed_disclosure() {
+    for size in [(1280., 900.), (800., 620.)] {
+        let mut rt = design_runtime("turn-summary", size);
+        click(&mut rt, "turn-summary-review-0-reply");
+        advance(&mut rt, 0.4);
+        for (i, path) in ["src/session.rs", "src/composer.rs", "src/theme.rs"]
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(
+                element(&rt, &format!("recorded-file-{i}")).label.as_deref(),
+                Some(*path)
+            );
+        }
+        assert!(!rt.state.sidebar_visible());
+        assert!(rt.find("changes-diff").is_none());
+        assert!(element(&rt, "recorded-diff").visible[2] > 500.);
+        click(&mut rt, "recorded-file-2");
+        assert!(element(&rt, "recorded-diff").focused);
+        assert!(element(&rt, "recorded-file-2").item_selected);
+        click(&mut rt, "workspace-back");
+        advance(&mut rt, 0.5);
+        assert!(element(&rt, "turn-summary-review-0-reply").focused);
+        assert_eq!(
+            element(&rt, "turn-summary-toggle-0-reply").expanded,
+            Some(false)
         );
     }
+}
+
+#[test]
+fn compact_recorded_patch_returns_to_its_draft_as_a_snapshot() {
+    let mut rt = design_runtime("turn-summary", (800., 620.));
+    let draft = crate::live::live(&rt.state).drafts[0].text.clone();
+    click(&mut rt, "turn-summary-toggle-0-reply");
+    reveal(&mut rt, "turn-summary-file-0-reply-1");
+    click(&mut rt, "turn-summary-file-0-reply-1");
+    advance(&mut rt, 0.4);
+    assert!(rt.find("live-draft-0").is_none());
+    click(&mut rt, "recorded-attach");
+    advance(&mut rt, 0.5);
+    let l = crate::live::live(&rt.state);
+    assert_eq!(l.drafts[0].text, draft);
+    let attachment = l.app.sessions[0].attachments.last().unwrap();
+    assert_eq!(attachment.path, "src/composer.rs.patch");
+    assert!(attachment.content.contains("MAX_HEIGHT"));
+    assert!(!attachment.content.contains("restore_owned_draft"));
+    assert!(element(&rt, "live-draft-0").focused);
+}
+
+#[test]
+fn review_attaches_only_the_selected_recorded_lines() {
+    let mut rt = design_runtime("turn-summary", (800., 620.));
+    click(&mut rt, "turn-summary-review-0-reply");
+    advance(&mut rt, 0.4);
+    click(&mut rt, "df1.n1/gutter");
     assert_eq!(
-        crate::live::live(&rt.state).panels.screen,
-        crate::panels::Screen::Conversation
+        element(&rt, "recorded-attach-1").label.as_deref(),
+        Some("Add selection")
     );
-    assert!(rt.find("changes-diff").is_none());
+    click(&mut rt, "recorded-attach-1");
+    advance(&mut rt, 0.4);
+    let l = crate::live::live(&rt.state);
+    let attachment = l.app.sessions[0].attachments.last().unwrap();
+    assert_eq!(attachment.path, "src/composer.rs");
+    assert_eq!(attachment.start_line, Some(1));
+    assert!(attachment.content.contains("MAX_HEIGHT"));
+    assert!(!attachment.content.contains("56.0"));
+    assert!(element(&rt, "live-draft-0").focused);
+}
+
+#[test]
+fn expanding_a_narrow_inspector_keeps_the_selected_hunk_and_attachment_owner() {
+    let mut rt = design_runtime("turn-summary", (1280., 900.));
+    rt.update(|s, _| s.detail_inspector.set_width(280.));
+    click(&mut rt, "turn-summary-toggle-0-reply");
+    click(&mut rt, "turn-summary-file-0-reply-1");
+    advance(&mut rt, 0.5);
+    let gutter = rt
+        .elements()
+        .into_iter()
+        .find(|e| {
+            !e.exiting && e.path.contains("/recorded-diff/") && e.path.ends_with("/df0.o1/gutter")
+        })
+        .unwrap();
+    click(&mut rt, &gutter.path);
+    assert_eq!(
+        element(&rt, "recorded-attach").label.as_deref(),
+        Some("Add selection")
+    );
+    let pane = element(&rt, "inspector-pane").rect;
+    for key in ["recorded-attach", "recorded-expand"] {
+        let e = element(&rt, key);
+        assert!(e.rect[0] >= pane[0] && e.rect[0] + e.rect[2] <= pane[0] + pane[2] + 1.);
+        assert!(e.visible[2] >= e.rect[2] - 1.);
+    }
+    click(&mut rt, "recorded-expand");
+    advance(&mut rt, 0.4);
+    assert!(element(&rt, "recorded-file-1").item_selected);
+    assert_eq!(
+        element(&rt, "recorded-attach-1").label.as_deref(),
+        Some("Add selection")
+    );
+    click(&mut rt, "recorded-attach-1");
+    advance(&mut rt, 0.4);
+    let l = crate::live::live(&rt.state);
+    let attachment = l.app.sessions[0].attachments.last().unwrap();
+    assert_eq!(attachment.path, "src/composer.rs");
+    assert_eq!(attachment.content, "const HEIGHT: f32 = 56.0;");
+}
+
+#[test]
+fn a_patch_in_the_other_split_attaches_to_its_own_draft() {
+    let mut rt = design_runtime("turn-summary", (1440., 950.));
+    rt.update(|s, _| crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical));
+    advance(&mut rt, 0.4);
+    assert_eq!(
+        crate::split::composer_target(crate::live::live(&rt.state)),
+        Some(1)
+    );
+    click(&mut rt, "turn-summary-review-0-reply");
+    advance(&mut rt, 0.4);
+    click(&mut rt, "recorded-attach-0");
+    advance(&mut rt, 0.5);
+    let l = crate::live::live(&rt.state);
+    assert!(l.app.sessions[1].attachments.is_empty());
+    assert_eq!(
+        l.app.sessions[0].attachments[0].path,
+        "src/session.rs.patch"
+    );
+    assert!(element(&rt, "live-draft-0").focused);
+}
+
+#[test]
+fn review_keeps_directives_without_hunks_in_the_navigator_and_draft() {
+    use caelum_core::application::{Entry, EntryKind};
+    let mut rt = design_runtime("turn-summary-compact", (800., 620.));
+    rt.update(|s, _| {
+        let entries = &mut crate::live::live_mut(s).app.sessions[0]
+            .conversation
+            .entries;
+        let mut delete = Entry::new("delete".into(), EntryKind::Tool, String::new(), true);
+        delete.name = "apply_patch".into();
+        delete.input = "*** Begin Patch\n*** Delete File: old.rs\n*** End Patch".into();
+        entries.insert(entries.len() - 1, delete);
+    });
+    advance(&mut rt, 0.3);
+    click(&mut rt, "turn-summary-review-0-reply");
+    advance(&mut rt, 0.4);
+    assert_eq!(
+        element(&rt, "recorded-file-1").label.as_deref(),
+        Some("old.rs.patch")
+    );
+    click(&mut rt, "recorded-attach-1");
+    advance(&mut rt, 0.4);
+    let l = crate::live::live(&rt.state);
+    let attachment = l.app.sessions[0].attachments.last().unwrap();
+    assert_eq!(attachment.path, "old.rs.patch");
+    assert_eq!(attachment.content, "*** Delete File: old.rs\n");
+}
+
+#[test]
+fn attaching_at_the_limit_returns_to_the_draft_with_the_error() {
+    let mut rt = design_runtime("turn-summary", (1280., 900.));
+    rt.update(|s, _| {
+        let app = &mut crate::live::live_mut(s).app;
+        for i in 0..16 {
+            app.attach(
+                0,
+                caelum_core::application::Attachment::new(
+                    format!("file-{i}"),
+                    "snapshot".into(),
+                    None,
+                    false,
+                ),
+            );
+        }
+    });
+    advance(&mut rt, 0.3);
+    reveal(&mut rt, "turn-summary-review-0-reply");
+    click(&mut rt, "turn-summary-review-0-reply");
+    advance(&mut rt, 0.4);
+    click(&mut rt, "recorded-attach-1");
+    advance(&mut rt, 0.5);
+    let session = &crate::live::live(&rt.state).app.sessions[0];
+    assert_eq!(session.attachments.len(), 16);
+    assert_eq!(session.attachment_errors[0].0, "src/composer.rs.patch");
+    assert!(element(&rt, "attachment-error-0-0").visible[3] > 0.);
+    assert!(element(&rt, "live-draft-0").focused);
+}
+
+#[test]
+fn return_from_recorded_review_restores_an_older_turn_as_new_messages_arrive() {
+    use caelum_core::application::{Entry, EntryKind};
+    let mut rt = design_runtime("turn-summary", (1440., 950.));
+    let note = |i| {
+        Entry::new(
+            format!("note-{i}"),
+            EntryKind::User,
+            format!("Prompt {i}"),
+            true,
+        )
+    };
+    rt.update(|s, _| {
+        let sessions = &mut crate::live::live_mut(s).app.sessions;
+        sessions[1].conversation.entries = (0..100).map(note).collect();
+        let entries = &mut sessions[0].conversation.entries;
+        entries.splice(0..0, (0..40).map(note));
+        entries.extend((40..80).map(note));
+        crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical);
+    });
+    advance(&mut rt, 0.4);
+    rt.update(|_, tx| {
+        tx.scroll_center_in_instant("live-transcript-0", "live-entry-0-reply");
+        tx.scroll_center_in_instant("split-transcript-1", "split-entry-1-note-58");
+    });
+    advance(&mut rt, 0.4);
+    let key = "turn-summary-review-0-reply";
+    let before = element(&rt, key).rect[1];
+    let split_before = element(&rt, "split-entry-1-note-58").rect[1];
+    click(&mut rt, key);
+    advance(&mut rt, 0.4);
+    assert!(rt.find("live-transcript-0").is_none());
+    assert!(rt.find("split-transcript-1").is_none());
+    rt.update(|s, _| {
+        let sessions = &mut crate::live::live_mut(s).app.sessions;
+        sessions[0].conversation.entries.extend((80..90).map(note));
+        sessions[1]
+            .conversation
+            .entries
+            .splice(0..0, (100..104).map(note));
+    });
+    click(&mut rt, "workspace-back");
+    advance(&mut rt, 0.5);
+    let trigger = element(&rt, key);
+    assert!(trigger.focused);
+    let split_after = element(&rt, "split-entry-1-note-58").rect[1];
+    assert!(
+        (split_after - split_before).abs() < 2.,
+        "{split_before} -> {split_after}"
+    );
+    assert!(
+        (trigger.rect[1] - before).abs() < 2.,
+        "{before} -> {:?}",
+        trigger.rect
+    );
 }
 
 #[test]

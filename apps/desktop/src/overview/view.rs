@@ -8,7 +8,6 @@ use super::{
 };
 use crate::{
     Workspace,
-    context::EditMenu,
     live::{live, live_mut},
     quiet_button, ui,
 };
@@ -22,9 +21,12 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         l.overview.pending_bookmark.set(None);
         *l.overview.captured_bookmark.borrow_mut() = Some(mark);
     }
-    let pane = rune::memo::window_layout("main-pane").unwrap_or([0.0, 0.0, 980.0, 900.0]);
+    let pane = rune::memo::window_layout("conversation-overview")
+        .or_else(|| rune::memo::window_layout("main-pane"))
+        .unwrap_or([0.0, 0.0, 980.0, 900.0]);
     let pane_width = pane[2];
     let compact = pane_width < 700.0 || pane[3] < 680.0;
+    let short = pane[3] < 350.;
     let all_sessions = l.app.dashboard_sessions("", false);
     let (mut waiting, mut running, mut settled) = (0usize, 0usize, 0usize);
     for id in &all_sessions {
@@ -40,7 +42,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .w_full()
         .center_y()
         .flex_wrap()
-        .gap(14.0)
+        .gap(if pane_width < 560. { 5. } else { 14. })
         .child(status_counter(
             &WAITING,
             format!("{waiting} waiting"),
@@ -80,22 +82,51 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             k,
         ))
         .child(el().min_w(0.0).grow(1.0))
-        .child(summary_toggle(l.overview.summary_open, k));
-    let tabs = tab_bar(s, all_sessions.len(), pr_count, worktree_count, compact, k);
+        .child(summary_toggle(
+            l.overview.summary_open,
+            pane_width < 480.,
+            k,
+        ));
+    let tabs = tab_bar(
+        s,
+        all_sessions.len(),
+        pr_count,
+        worktree_count,
+        pane_width,
+        k,
+    );
     let body = match l.overview.tab {
         Tab::Sessions => sessions::view(s, compact, k),
         Tab::PullRequests => pull_requests::view(s, k),
         Tab::Worktrees => worktrees::view(s, k, layers),
     };
-    let gap = if compact { 12.0 } else { 18.0 };
+    let gap = if short {
+        4.
+    } else if compact {
+        12.
+    } else {
+        18.
+    };
     let mut page = col()
         .w_full()
-        .max_w(1120.0)
+        .max_w(1040.0)
         .h_full()
         .min_h(0.0)
         .px(if compact { 16.0 } else { 28.0 })
-        .pt(if compact { 14.0 } else { 24.0 })
-        .pb(if compact { 10.0 } else { 18.0 })
+        .pt(if short {
+            6.
+        } else if compact {
+            14.
+        } else {
+            24.
+        })
+        .pb(if short {
+            4.
+        } else if compact {
+            10.
+        } else {
+            18.
+        })
         .gap(gap)
         .child(header);
     let mut scroll = col()
@@ -128,13 +159,17 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     } else {
         ui::divider(k)
     };
-    if l.overview.summary_open && pane_width < cards::SINGLE_ROW_WIDTH {
+    let mut overview = col().key("conversation-overview");
+    if l.overview.summary_open && (short || pane_width < cards::SINGLE_ROW_WIDTH) {
         scroll = scroll.gap(gap).child(summary).child(tabs);
+        scroll = l.overview.frame.borrow_mut().ssh_viewport(scroll);
     } else {
         page = page.child(summary).child(tabs);
+        if l.overview.summary_open {
+            overview = l.overview.frame.borrow_mut().ssh_viewport(overview);
+        }
     }
-    col()
-        .key("conversation-overview")
+    overview
         .role("region")
         .label("Overview")
         .w_full()
@@ -144,7 +179,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .child(page.child(scroll.child(body).scroll_bar(k)))
 }
 
-fn summary_toggle(open: bool, k: &Kit) -> El {
+fn summary_toggle(open: bool, narrow: bool, k: &Kit) -> El {
     k.interactive(
         row()
             .center_y()
@@ -152,7 +187,10 @@ fn summary_toggle(open: bool, k: &Kit) -> El {
             .px(7.0)
             .gap(5.0)
             .radius(6.0)
-            .child(ui::caption("Activity & usage", k))
+            .child(ui::caption(
+                if narrow { "Usage" } else { "Activity & usage" },
+                k,
+            ))
             .child(ui::disclosure(open, k)),
     )
     .key("overview-summary-toggle")
@@ -229,15 +267,12 @@ fn status_filter_badge(
     .focusable(true)
     .focus_selected(active)
     .focus_ring(1.5, 0.0, k.c.border_focus)
-    .on_press(move |s: &mut Workspace| {
+    .on_press_tx(move |s: &mut Workspace, tx| {
         let o = &mut live_mut(s).overview;
         o.tab = Tab::Sessions;
-        o.bucket_filter = if o.bucket_filter == Some(bucket) {
-            None
-        } else {
-            Some(bucket)
-        };
-        o.cursor = None;
+        o.archived = false;
+        o.bucket_filter = (o.bucket_filter != Some(bucket)).then_some(bucket);
+        super::navigation::search_changed(s, tx);
     })
 }
 
@@ -246,7 +281,7 @@ fn tab_bar(
     session_count: usize,
     pr_count: usize,
     worktree_count: usize,
-    compact: bool,
+    width: f32,
     k: &Kit,
 ) -> El {
     let l = live(s);
@@ -255,20 +290,26 @@ fn tab_bar(
         Tab::PullRequests => "Filter pull requests…",
         Tab::Worktrees => "Filter worktrees…",
     };
-    let search = ui::field(&l.overview.search, "Filter overview", placeholder, k)
-        .w(if compact { 152.0 } else { 232.0 })
-        .edit_menu_changed(
-            "overview-search",
-            |s| Some(&mut live_mut(s).overview.search),
-            |s, _| live_mut(s).overview.cursor = None,
-        )
-        .on_input_key(on_key);
+    let search = ui::picker::sidebar(
+        ui::picker::input(&l.overview.search, "Filter overview", placeholder, k)
+            .on_input_key(on_key),
+        "overview-search",
+        &l.overview.search,
+        |s| Some(&mut live_mut(s).overview.search),
+        super::navigation::search_changed,
+        k,
+    );
+    let (sessions, session_count) = if l.overview.archived {
+        ("Archived", l.app.dashboard_sessions("", true).len())
+    } else {
+        ("Sessions", session_count)
+    };
     let mut tabs = ui::segmented_track().label("Overview");
     for (tab, key, title, count) in [
         (
             Tab::Sessions,
             "overview-tab-sessions",
-            "Sessions",
+            sessions,
             Some(session_count),
         ),
         (
@@ -289,21 +330,18 @@ fn tab_bar(
                 .key(key)
                 .gap(5.0)
                 .children(count.map(|n| text(n.to_string()).font(k.ty.small).color(k.c.text_muted)))
-                .on_press(move |s: &mut Workspace| {
-                    let o = &mut live_mut(s).overview;
-                    o.tab = tab;
-                    o.cursor = None;
+                .on_press_tx(move |s: &mut Workspace, tx| {
+                    live_mut(s).overview.tab = tab;
+                    super::navigation::search_changed(s, tx);
                 }),
         );
     }
-    row()
+    let controls = row()
         .w_full()
         .center_y()
-        .flex_wrap()
-        .gap(if compact { 5.0 } else { 8.0 })
+        .gap(if width < 700. { 5. } else { 8. })
         .child(tabs)
         .child(el().grow(1.0).min_w(0.0))
-        .child(search)
         .children((l.overview.tab == Tab::Sessions).then(|| {
             quiet_button(
                 &ui::ARCHIVE,
@@ -314,18 +352,28 @@ fn tab_bar(
                 },
             )
             .expanded(l.overview.archived)
-            .on_press(|s: &mut Workspace| {
+            .on_press_tx(|s: &mut Workspace, tx| {
                 let o = &mut live_mut(s).overview;
                 o.archived = !o.archived;
-                o.cursor = None;
+                o.bucket_filter = None;
+                super::navigation::search_changed(s, tx);
             })
             .build(k)
             .key("overview-archived")
-        }))
-        .child(
-            quiet_button(&ui::REFRESH, "Refresh overview")
-                .on_press(refresh_all)
-                .build(k)
-                .key("overview-refresh"),
-        )
+        }));
+    let refresh = quiet_button(&ui::REFRESH, "Refresh overview")
+        .on_press(refresh_all)
+        .build(k)
+        .key("overview-refresh");
+    if width < 560. {
+        col()
+            .w_full()
+            .gap(4.)
+            .child(controls.child(refresh))
+            .child(search)
+    } else {
+        controls
+            .child(search.w(if width < 700. { 152. } else { 232. }))
+            .child(refresh)
+    }
 }

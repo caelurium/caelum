@@ -6,26 +6,25 @@ use crate::{
 use caelum_core::application::HandoffSource;
 
 pub(super) fn branch<'a>(l: &'a Live, draft: &Draft) -> Option<&'a str> {
-    if let Some(vm) = draft.checkout(l) {
+    if let Some(vm) = draft.checkout(l).filter(|c| c.ssh_machine_id().is_none()) {
         return vm.branch();
     }
     let path = draft.project(l)?;
+    let branch = crate::checkouts::branch_label(&l.app, path);
+    if branch.is_some()
+        || l.app
+            .services
+            .checkouts
+            .get(path)
+            .is_some_and(|c| c.git.is_some())
+    {
+        return branch;
+    }
     l.app
         .services
-        .checkouts
-        .get(path)
-        .and_then(|c| c.git.as_ref())
-        .and_then(|g| g.branch.as_deref())
-        .or_else(|| {
-            l.app
-                .services
-                .worktrees(l.app.group_path(path))?
-                .worktrees
-                .iter()
-                .find(|t| t.project.path == path)?
-                .branch
-                .as_deref()
-        })
+        .worktrees(l.app.group_path(path))
+        .and_then(|listing| listing.worktrees.iter().find(|t| t.project.path == path))
+        .and_then(|tree| tree.branch.as_deref())
         .or_else(|| match draft {
             Draft::Session(i) => l.app.session_branch(&l.app.sessions[*i]),
             _ => None,
@@ -37,65 +36,81 @@ fn navigate(s: &mut Workspace, draft: &Draft, path: &str) {
     match draft {
         Draft::Session(i) if l.app.sessions[*i].scope.project == path => {}
         Draft::Session(_) if l.split.is_visible(l.window_width.get()) => {
-            crate::split::choose_checkout(s, path);
+            crate::split::choose_checkout(l, path);
         }
         _ => crate::checkouts::select(s, path),
     }
     live_mut(s).focus();
 }
 
-pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
+pub(super) fn machines(s: &Workspace, owner: &Draft) -> Vec<Item> {
     let l = live(s);
     let checkout = owner.checkout(l);
     let ssh = checkout.and_then(|c| c.ssh_machine_id());
-    let local_source = checkout
-        .filter(|v| v.ssh_machine_id().is_none())
-        .map(|v| v.source.project.as_str());
-    let home_ssh = ssh.is_some() && matches!(owner, Draft::Home(_));
-    let local_detail = match ssh {
-        Some(_) => "General",
-        None => local_source.or(owner.project(l)).unwrap_or("General"),
+    let local_source = match checkout {
+        Some(c) if ssh.is_none() => Some(c.source.project.as_str()),
+        Some(_) => owner
+            .project(l)
+            .and_then(|p| l.app.ssh_source(p))
+            .filter(|source| l.app.checkout_available(source)),
+        None => owner.project(l),
     };
+    let personal = ssh.is_some();
     let local = local_source.map(str::to_owned);
     let draft = owner.clone();
     let mut items = vec![
         Item::new(
             "target-local",
             "Local machine",
-            local_detail,
+            local_source.unwrap_or("General"),
             move |s, _| {
-                if let Some(p) = &local {
+                if personal {
+                    crate::remote::ssh_target::local(live_mut(s), &draft, local.as_deref());
+                } else if let Some(p) = &local {
                     navigate(s, &draft, p);
-                } else if home_ssh {
-                    crate::home::select_destination(live_mut(s), None);
                 }
             },
         )
         .current(checkout.is_none())
         .enabled(
             checkout.is_none()
-                || home_ssh
-                || local_source.is_some_and(|p| l.app.project_is_open(p)),
+                || personal
+                || local_source.is_some_and(|p| l.app.checkout_available(p)),
         ),
     ];
-    for (id, machine) in &l.app.remote.saved.ssh_machines {
+    for (id, machine) in crate::remote::ssh_machines(l) {
         let host = id.clone();
-        let project = owner
-            .project(l)
-            .filter(|_| checkout.is_none())
+        let current = ssh == Some(id.as_str());
+        let project = local_source
+            .filter(|_| checkout.is_none() || personal)
             .map(str::to_owned);
+        let draft = owner.clone();
+        let address = machine.display_address();
+        let copy = !current
+            && project.as_deref().is_some_and(|p| {
+                owner.provider(l) != caelum_core::application::Provider::Antigravity
+                    && l.app.ssh_target(id, p).is_none()
+            });
+        let compact = address == machine.name;
+        let detail = if copy && compact {
+            "Copy HEAD".into()
+        } else if copy {
+            format!("Copy HEAD · {address}")
+        } else {
+            address
+        };
         items.push(
             Item::new(
                 format!("target-ssh-{id}"),
                 &machine.name,
-                format!("Open SSH checkout · {}", machine.display_address()),
-                move |s, _| crate::remote::open_ssh_machine_for(s, &host, project.as_deref()),
+                detail,
+                move |s, _| {
+                    crate::remote::ssh_target::open(live_mut(s), &draft, &host, project.as_deref());
+                },
             )
-            .current(ssh == Some(id.as_str())),
+            .current(current)
+            .compact(compact && !copy),
         );
-    }
-    if home_ssh {
-        return items;
     }
     if let Some(vm) = checkout {
         let id = match owner {
@@ -107,16 +122,21 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
         if let Some(id) = id {
             if matches!(owner, Draft::Session(_)) {
                 let machine = id.to_owned();
-                items.push(Item::new(
-                    "target-machine-conversations",
-                    "Conversations…",
-                    vm.title(),
-                    move |s, tx| crate::commands::sessions::open_machine(s, machine.clone(), tx),
-                ));
+                items.push(
+                    Item::new(
+                        "target-machine-conversations",
+                        "Conversations…",
+                        vm.title(),
+                        move |s, tx| {
+                            crate::commands::sessions::open_machine(s, machine.clone(), tx)
+                        },
+                    )
+                    .compact(true),
+                );
             }
             let id = id.to_owned();
             let (label, detail) = if ssh.is_some() {
-                ("Connection details…", vm.title())
+                ("Machine stats…", vm.title())
             } else {
                 (vm.title(), "Remote VM · machine stats")
             };
@@ -124,7 +144,8 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
                 Item::new("target-machine-stats", label, detail, move |s, _| {
                     crate::remote::inspect_machine(live_mut(s), &id)
                 })
-                .current(ssh.is_none()),
+                .current(ssh.is_none())
+                .compact(ssh.is_some()),
             );
         }
     } else {
@@ -154,22 +175,25 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
                 }),
                 move |s, _| crate::remote::handoff(s, source),
             )
-            .enabled(blocker.is_none()),
+            .enabled(blocker.is_none())
+            .compact(blocker.is_none()),
         );
-    }
-    if ssh.is_none() && !matches!(owner, Draft::Boat(..)) && owner.project(l).is_some() {
-        items.extend(branches(s, owner));
     }
     items
 }
 
 pub(super) fn branches(s: &Workspace, owner: &Draft) -> Vec<Item> {
     let l = live(s);
+    if matches!(owner, Draft::Boat(..)) {
+        return vec![];
+    }
     let Some(project) = owner.project(l) else {
         return vec![];
     };
-    let vm = owner.checkout(l);
-    let root = l.app.group_path(vm.map_or(project, |v| &v.source.project));
+    let ssh = owner.checkout(l).and_then(|c| c.ssh_machine_id());
+    let vm = owner.checkout(l).filter(|_| ssh.is_none());
+    let root = l.app.worktree_project(project);
+    let ready = ssh.is_none() || crate::remote::native::git_ready(l, project);
     let provider = owner.provider(l);
     let current_branch = branch(l, owner);
     let switching = l
@@ -200,14 +224,19 @@ pub(super) fn branches(s: &Workspace, owner: &Draft) -> Vec<Item> {
                 }
                 continue;
             }
-            if let Some(branch) = tree.branch.as_deref() {
+            let branch = if current {
+                current_branch
+            } else {
+                tree.branch.as_deref()
+            };
+            if let Some(branch) = branch {
                 shown_branches.push(branch);
             }
             let owned = owner.clone();
             items.push(
                 Item::new(
                     format!("branch-checkout-{path}"),
-                    tree.branch.as_deref().unwrap_or("Detached HEAD"),
+                    branch.unwrap_or("Detached HEAD"),
                     path.clone(),
                     move |s, _| navigate(s, &owned, &path),
                 )
@@ -234,6 +263,41 @@ pub(super) fn branches(s: &Workspace, owner: &Draft) -> Vec<Item> {
             let is_current = current_branch == Some(base.as_str());
             let checkout = project.to_owned();
             let name = base.clone();
+            if ssh.is_some()
+                && let Some(path) = if is_current {
+                    owner.checkout(l).and_then(|c| c.root.clone())
+                } else {
+                    // A late worktree listing can still map the previous branch to this root.
+                    let root = owner.checkout(l).and_then(|c| c.root.as_ref());
+                    l.app
+                        .services
+                        .checkouts
+                        .get(project)
+                        .and_then(|c| c.ssh_worktrees.get(base))
+                        .filter(|path| Some(*path) != root)
+                        .cloned()
+                }
+            {
+                let owned = owner.clone();
+                items.push(
+                    Item::new(
+                        format!("branch-checkout-{path}"),
+                        base,
+                        path.clone(),
+                        move |s, _| {
+                            if !is_current
+                                && let Ok(scope) =
+                                    live_mut(s).app.register_ssh_worktree(&checkout, &path)
+                            {
+                                navigate(s, &owned, &scope.project);
+                            }
+                        },
+                    )
+                    .current(is_current)
+                    .enabled(!switching && ready),
+                );
+                continue;
+            }
             items.push(
                 Item::new(
                     format!("branch-switch-{name}"),
@@ -255,35 +319,45 @@ pub(super) fn branches(s: &Workspace, owner: &Draft) -> Vec<Item> {
                     },
                 )
                 .current(is_current)
-                .enabled(!switching),
+                .compact(true)
+                .enabled(!switching && ready),
             );
         }
     }
-    if items.is_empty() {
+    if items.is_empty()
+        || (ssh.is_some() && current_branch.is_some() && !items.iter().any(|i| i.selected))
+    {
         items.push(
             Item::new(
                 "branch-current",
-                branch(l, owner).unwrap_or("No branch"),
+                current_branch.unwrap_or("No branch"),
                 "Current checkout",
                 |_, _| {},
             )
-            .current(true),
+            .current(true)
+            .compact(true),
         );
     }
     let root = root.to_owned();
-    let enabled = vm.is_none_or(|v| l.app.project_is_open(&v.source.project));
-    items.push(
-        Item::new(
-            "checkout-new",
-            "New worktree…",
-            if vm.is_some() {
-                "Start in a worktree of the local source project"
-            } else {
-                "Choose a base branch and create a checkout"
-            },
-            move |s, _| crate::worktree::open_from(s, root.clone(), provider, None),
-        )
-        .enabled(enabled),
-    );
+    let enabled = ready && vm.is_none_or(|v| l.app.project_is_open(&v.source.project));
+    let create = Item::new(
+        "checkout-new",
+        "New worktree…",
+        if ssh.is_some() {
+            "Create on this SSH machine"
+        } else if vm.is_some() {
+            "Start in a worktree of the local source project"
+        } else {
+            "Choose a base branch"
+        },
+        move |s, _| crate::worktree::open_from(s, root.clone(), provider, None),
+    )
+    .compact(vm.is_none())
+    .enabled(enabled && !switching);
+    // Keep both actions in reach even in repositories with hundreds of branches.
+    if let Some(current) = items.iter().position(|item| item.selected) {
+        items[..=current].rotate_right(1);
+    }
+    items.insert(usize::from(items[0].selected), create);
     items
 }

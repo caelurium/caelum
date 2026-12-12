@@ -1,0 +1,128 @@
+use super::{State, Tab, choose, pull_requests, row_key, sessions, worktrees};
+use crate::{
+    Workspace,
+    live::{Live, live, live_mut},
+};
+use caelum_core::application::FeedSession;
+use rune::{Key, KeyEvent, Tx};
+
+#[derive(PartialEq)]
+pub(super) enum Target {
+    Session(FeedSession),
+    PullRequest { project: String, url: String },
+    Worktree { project: String, managed: bool },
+}
+
+impl Target {
+    fn key(&self) -> String {
+        match self {
+            Self::Session(id) => row_key(id),
+            Self::PullRequest { url, .. } => crate::code_view::source_key(url, "pull-request"),
+            Self::Worktree { project, managed } => {
+                crate::checkouts::worktree_key(project, *managed)
+            }
+        }
+    }
+
+    fn open(self, s: &mut Workspace, split: bool, tx: &mut Tx) {
+        match self {
+            Self::Session(id) => choose(s, &id, tx),
+            Self::PullRequest { project, url } => pull_requests::open(s, project, url, split, tx),
+            Self::Worktree { project, .. } => crate::checkouts::select(s, &project),
+        }
+    }
+}
+
+impl State {
+    pub(crate) fn cover_with_review(&mut self, origin: crate::panels::Screen) {
+        // A new review replaces the one under Overview. Back should still
+        // reach the workspace that the original review came from.
+        if self.return_to == Some(crate::panels::Screen::Review) {
+            self.return_to = Some(origin);
+        }
+    }
+
+    pub(crate) fn resume_after_review(&mut self, tx: &mut Tx) {
+        self.search.focused = true;
+        tx.focus_when_shown("overview-search", false);
+        if let Some(target) = &self.cursor {
+            tx.scroll_center_in_instant("overview-scroll", target.key());
+        }
+    }
+
+    pub(super) fn session_cursor(&self) -> Option<&FeedSession> {
+        match self.cursor.as_ref()? {
+            Target::Session(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub(super) fn highlight(&mut self, target: Target, tx: &mut Tx) {
+        self.search.focused = true;
+        tx.focus("overview-search", false);
+        tx.scroll_center_in_instant("overview-scroll", target.key());
+        self.cursor = Some(target);
+    }
+}
+
+fn targets(l: &Live) -> Vec<Target> {
+    match l.overview.tab {
+        Tab::Sessions => sessions::ordered_sessions(l)
+            .into_iter()
+            .filter(|id| id.can_open(&l.app))
+            .map(Target::Session)
+            .collect(),
+        Tab::PullRequests => pull_requests::matching(&l.app, &l.overview.search.text)
+            .map(|(project, pr)| Target::PullRequest {
+                project: project.into(),
+                url: pr.url.clone(),
+            })
+            .collect(),
+        Tab::Worktrees => worktrees::targets(l),
+    }
+}
+
+pub(super) fn search_changed(s: &mut Workspace, tx: &mut Tx) {
+    let l = live_mut(s);
+    l.overview.reset_results(tx);
+    // Capture even the initial highlight by identity. Live updates can change
+    // the order between typing a query and pressing Enter.
+    if !l.overview.search.text.trim().is_empty() {
+        l.overview.cursor = targets(l).into_iter().next();
+    }
+}
+
+pub(super) fn navigate(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let l = live(s);
+    // Inline worktree editors and review actions own their own keys.
+    if l.overview.tab != Tab::Sessions && tx.focused() != Some("overview-search") {
+        return false;
+    }
+    let mut rows = targets(l);
+    if rows.is_empty() {
+        return ev.key == Key::Enter;
+    }
+    let current = tx
+        .focused()
+        .filter(|k| *k != "overview-search")
+        .and_then(|key| rows.iter().position(|row| row.key() == key))
+        .or_else(|| match &l.overview.cursor {
+            Some(id) => rows.iter().position(|row| row == id),
+            None => Some(0),
+        });
+    if ev.key == Key::Enter {
+        if !tx.key_repeat()
+            && let Some(i) = current
+        {
+            rows.swap_remove(i).open(s, ev.mods.shift, tx);
+        }
+    } else {
+        let next = match (&ev.key, current) {
+            (Key::Down, Some(i)) => (i + 1).min(rows.len() - 1),
+            (Key::Up, Some(i)) => i.saturating_sub(1),
+            _ => 0,
+        };
+        live_mut(s).overview.highlight(rows.swap_remove(next), tx);
+    }
+    true
+}

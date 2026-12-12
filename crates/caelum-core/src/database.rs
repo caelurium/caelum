@@ -659,11 +659,18 @@ mod tests {
     }
 
     #[test]
-    fn fresh_database_migrates_and_can_be_opened_repeatedly() {
+    fn fresh_database_migrates_on_concurrent_opens_and_can_be_reopened() {
         let directory = TestDirectory::new("fresh");
-        let database = WorkspaceDatabase::open(directory.database_path()).unwrap();
-        assert!(database.restore().unwrap().projects.is_empty());
-        drop(database);
+        let ready = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    ready.wait();
+                    let database = WorkspaceDatabase::open(directory.database_path()).unwrap();
+                    assert!(database.restore().unwrap().projects.is_empty());
+                });
+            }
+        });
 
         let database = WorkspaceDatabase::open(directory.database_path()).unwrap();
         assert!(database.restore().unwrap().projects.is_empty());

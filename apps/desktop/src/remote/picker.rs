@@ -12,7 +12,7 @@ use caelum_core::{
         Lifetime, Machine, Picker, Size, Source, VmProvider, native::SessionIntent, valid_branch,
     },
 };
-use rune::{El, ScrollSpec, col, icon, row, text};
+use rune::{El, ScrollSpec, col, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
 #[derive(Default)]
@@ -76,6 +76,13 @@ impl Form {
 /// Offer saved SSH hosts before looking up a project on Boat.
 pub(crate) fn open(s: &mut Workspace, project: Option<String>) {
     let l = live_mut(s);
+    let project = project.map(|p| {
+        l.app
+            .ssh_source(&p)
+            .filter(|source| l.app.checkout_available(source))
+            .map(str::to_owned)
+            .unwrap_or(p)
+    });
     let project = project.filter(|p| {
         !p.trim().is_empty()
             && !p.starts_with("ssh:")
@@ -117,7 +124,7 @@ pub(crate) fn choose_view(s: &Workspace, k: &Kit) -> El {
     }
     list = list.children(super::launcher_ssh_group(
         k,
-        l.app.remote.saved.ssh_machines.keys().map(String::as_str),
+        super::ssh_machines(l).map(|(id, _)| (id.as_str(), None)),
         None,
     ));
     col()
@@ -176,8 +183,7 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
                             ui::Button::new("Connection settings")
                                 .variant(ButtonVariant::GhostMuted)
                                 .on_press(|s: &mut Workspace| {
-                                    let l = live_mut(s);
-                                    l.panels.settings_page = crate::settings::Page::Remote;
+                                    super::show_machine_list(live_mut(s));
                                     crate::panels::show(s, Screen::Settings);
                                 })
                                 .build(k)
@@ -230,7 +236,7 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
     }
     let mut settings = col()
         .w_full()
-        .gap(12.0)
+        .gap(if standalone { 18.0 } else { 12.0 })
         .child(repository(source, standalone, existing, k))
         .child(ui::divider(k));
     if existing {
@@ -356,7 +362,6 @@ fn repository(source: &Source, standalone: bool, existing: bool, k: &Kit) -> El 
         .w_full()
         .center_y()
         .gap(10.0)
-        .child(icon(&ui::FOLDER, 14.0).color(k.c.icon_muted))
         .child(
             col()
                 .grow(1.0)
@@ -364,7 +369,11 @@ fn repository(source: &Source, standalone: bool, existing: bool, k: &Kit) -> El 
                 .gap(2.0)
                 .child(
                     text(&source.repository)
-                        .font(k.ty.ui_medium)
+                        .font(if standalone {
+                            crate::theme::page_title()
+                        } else {
+                            crate::theme::section_title()
+                        })
                         .color(k.c.text_base)
                         .truncate()
                         .help(&source.project),
@@ -476,21 +485,6 @@ fn machine_list(
         let detail = blocker
             .map(str::to_owned)
             .unwrap_or_else(|| machine.key.id.clone());
-        let state_badge = row()
-            .center_y()
-            .gap(5.0)
-            .px(7.0)
-            .py(2.0)
-            .radius(5.0)
-            .fill(k.c.layer_02)
-            .child(
-                rune::el()
-                    .size(6.0, 6.0)
-                    .radius(3.0)
-                    .fill(super::machine_dot_color(&machine.state, k))
-                    .a11y_hidden(),
-            )
-            .child(ui::caption(&machine.state, k));
         let owner = machine.clone();
         let expected = source.clone();
         let route = l.panels.route_id();
@@ -509,7 +503,6 @@ fn machine_list(
                         .min_h(32.0)
                         .center_y()
                         .gap(10.0)
-                        .child(icon(&ui::SERVER, 14.0).color(k.c.icon_muted))
                         .child(
                             col()
                                 .min_w(0.0)
@@ -517,7 +510,7 @@ fn machine_list(
                                 .gap(2.0)
                                 .child(
                                     text(&machine.name)
-                                        .font(k.ty.ui_medium)
+                                        .font(crate::theme::row_title(k))
                                         .color(k.c.text_base)
                                         .truncate(),
                                 )
@@ -531,7 +524,7 @@ fn machine_list(
                                         .wrap(),
                                 ),
                         )
-                        .child(state_badge)
+                        .child(super::machine_status(&machine.state, k))
                         .child(
                             text(action)
                                 .font(k.ty.small_medium)

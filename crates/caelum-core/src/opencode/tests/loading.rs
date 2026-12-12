@@ -10,7 +10,7 @@ struct Service {
 impl Service {
     fn new() -> Self {
         let directory = TestDirectory::new();
-        for name in ["fast", "slow", "fresh"] {
+        for name in ["fast", "slow", "fresh", "hidden"] {
             fs::create_dir(directory.0.join(name)).unwrap();
         }
         let script = directory.0.join("service.py");
@@ -82,6 +82,50 @@ impl Drop for Service {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+#[test]
+fn configured_orchestrator_can_register_after_the_builtin_agents() {
+    let service = Service::new();
+    let path = service.directory.0.join("opencode.jsonc");
+    let preset = config::patch_orchestrator_preset(None, true).unwrap();
+    let original = format!("// Keep this config intact\n{preset}");
+    fs::write(&path, &original).unwrap();
+    let provider = service.provider();
+    let choices = provider.choices(service.project("fresh").path()).unwrap();
+    assert_eq!(
+        choices
+            .agents
+            .iter()
+            .map(|a| a.id.as_str())
+            .collect::<Vec<_>>(),
+        ["build", "plan", "orchestrator"]
+    );
+    assert_eq!(choices.subagents[0].id, "orchestrator");
+    let hidden = provider.choices(service.project("hidden").path()).unwrap();
+    assert!(hidden.agents.iter().all(|a| a.id != "orchestrator"));
+    assert!(hidden.subagents.is_empty());
+    let counts = service.get("/test/counts");
+    assert_eq!(counts["agents"]["hidden"], 3, "hidden is a settled result");
+    assert_eq!(counts["models"], 2, "only the agents need to be retried");
+    assert_eq!(fs::read_to_string(path).unwrap(), original);
+    provider.shutdown();
+}
+
+#[test]
+fn explicitly_unavailable_orchestrator_is_not_reinstalled_or_awaited() {
+    let service = Service::new();
+    let provider = service.provider();
+    let path = service.directory.0.join("opencode.jsonc");
+    for (checkout, setting) in [("fresh", "disabled"), ("hidden", "hidden")] {
+        let original = json!({"agents":{"orchestrator":{(setting):true}}}).to_string();
+        fs::write(&path, &original).unwrap();
+        let choices = provider.choices(service.project(checkout).path()).unwrap();
+        assert!(choices.agents.iter().all(|a| a.id != "orchestrator"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        assert_eq!(service.get("/test/counts")["agents"][checkout], 1);
+    }
+    provider.shutdown();
 }
 
 #[test]

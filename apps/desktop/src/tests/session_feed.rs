@@ -1,3 +1,6 @@
+mod reorder;
+mod search;
+
 use super::*;
 use caelum_core::application::SessionScope;
 
@@ -8,6 +11,199 @@ fn click_row(rt: &mut Runtime<Workspace>, key: &str) {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     advance(rt, 0.1);
+}
+
+fn assert_current_project(rt: &Runtime<Workspace>, name: &str, path: &str) {
+    assert_eq!(
+        element(rt, "sidebar-project-name").text.as_deref(),
+        Some(name)
+    );
+    let heading = element(rt, &format!("thread-group-project-{path}"));
+    let check = element(rt, "current-project-check");
+    assert!(check.path.starts_with(&heading.path) && check.visible[2] > 0.);
+    let badge = |parent: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| {
+                !e.exiting
+                    && e.key.as_deref() == Some("project-badge")
+                    && e.path.starts_with(parent)
+            })
+            .unwrap()
+            .fill
+    };
+    assert_eq!(
+        badge(&element(rt, "open-launcher").path),
+        badge(&heading.path)
+    );
+}
+
+#[test]
+fn project_identity_follows_the_session_even_when_its_group_is_folded_or_searched() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    assert_current_project(&rt, "caelum", "/projects/caelum");
+    let rune = "thread-group-project-/projects/rune";
+    let heading = element(&rt, rune);
+    let session = element(&rt, "live-session-3");
+    assert!(session.rect[0] >= heading.rect[0] + 16.);
+    click_row(&mut rt, "live-session-3");
+    advance(&mut rt, 0.4);
+    assert_current_project(&rt, "rune", "/projects/rune");
+    click(&mut rt, rune);
+    assert!(rt.find("live-session-3").is_none());
+    assert_current_project(&rt, "rune", "/projects/rune");
+
+    click(&mut rt, "search-sessions");
+    fill(&mut rt, "session-search", "focus");
+    assert!(rt.find(rune).is_none());
+    let result = element(&rt, "live-session-3");
+    assert!(rt.elements().iter().any(|e| {
+        e.path.starts_with(&result.path) && e.text.as_deref() == Some("rune") && e.visible[2] > 0.
+    }));
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    assert_current_project(&rt, "rune", "/projects/rune");
+    assert!(element(&rt, "live-session-3").item_selected);
+
+    rt.update(|s, _| {
+        crate::live::live_mut(s).app.toggle_pin(3);
+    });
+    advance(&mut rt, 0.3);
+    let pinned = element(&rt, "live-session-3");
+    assert!(pinned.item_selected);
+    assert!(rt.elements().iter().any(|e| {
+        e.path.starts_with(&pinned.path) && e.text.as_deref() == Some("rune") && e.visible[2] > 0.
+    }));
+}
+
+#[test]
+fn long_project_names_leave_room_for_the_sidebar_actions_at_minimum_width() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    let name = "caelum-integration-tools-for-desktop";
+    rt.update(|s, _| {
+        s.sidebar.set_width(200.);
+        let app = &mut crate::live::live_mut(s).app;
+        app.projects
+            .iter_mut()
+            .find(|p| p.path == "/projects/caelum")
+            .unwrap()
+            .name = name.into();
+    });
+    advance(&mut rt, 0.4);
+    let bar = element(&rt, "thread-actions").rect;
+    let mut x = bar[0];
+    for key in [
+        "open-launcher",
+        "search-sessions",
+        "new-session",
+        "toggle-archived",
+        "refresh-sessions",
+    ] {
+        let control = element(&rt, key);
+        assert!(
+            control.rect[0] >= x - 0.5 && control.visible[2] >= 23.,
+            "{control:?}"
+        );
+        x = control.rect[0] + control.rect[2];
+    }
+    assert!(x <= bar[0] + bar[2] + 0.5, "{x} exceeds {bar:?}");
+    let label = element(&rt, "sidebar-project-name");
+    let launcher = element(&rt, "open-launcher");
+    assert!(
+        label.visible[2] >= 40.
+            && label.rect[0] + label.rect[2] <= launcher.rect[0] + launcher.rect[2],
+        "{label:?}"
+    );
+    assert!(launcher.label.unwrap().contains(name));
+    click(&mut rt, "open-launcher");
+    assert!(rt.find("project-picker").is_some());
+}
+
+#[test]
+fn session_hover_swaps_the_age_for_actions_without_covering_the_title_or_pr() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    let (x, y) = rt.find("live-session-1").unwrap();
+    rt.pointer_move(x, y);
+    advance(&mut rt, 1.);
+    assert!(
+        rt.help_tooltip().is_none(),
+        "a short title needs no tooltip"
+    );
+
+    rt.update(|s, _| s.sidebar.set_width(200.));
+    advance(&mut rt, 0.3);
+    let owner = element(&rt, "live-session-3");
+    let child = |rt: &Runtime<Workspace>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.path.starts_with(&owner.path) && e.key.as_deref() == Some(key))
+            .unwrap()
+    };
+    let age = |rt: &Runtime<Workspace>| child(rt, "session-age").opacity;
+    let title = |rt: &Runtime<Workspace>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.path.starts_with(&owner.path) && e.text == owner.label)
+            .unwrap()
+            .rect
+    };
+    let initial = title(&rt);
+    let pr = element(&rt, "session-pull-request-3").rect;
+    assert!(age(&rt) > 0.99);
+    assert!(element(&rt, "session-actions-3").opacity < 0.01);
+
+    rt.pointer_move(initial[0] + 8., initial[1] + 8.);
+    advance(&mut rt, 1.);
+    assert_eq!(title(&rt), initial);
+    assert_eq!(element(&rt, "session-pull-request-3").rect, pr);
+    let actions = element(&rt, "session-actions-3");
+    assert!(actions.opacity > 0.99 && age(&rt) < 0.01);
+    assert!(actions.rect[1] >= initial[1] + initial[3]);
+    assert!(actions.rect[0] >= pr[0] + pr[2]);
+    let (hint, bounds) = rt.help_tooltip().expect("full truncated title");
+    assert_eq!(Some(hint), owner.label.as_deref());
+    assert!(bounds[0] >= initial[0] + initial[2]);
+
+    // Keep the rightmost button reachable even after the scrollbar appears.
+    let [x, y, w, h] = child(&rt, "close").rect;
+    rt.pointer_move(x + w / 2., y + h / 2.);
+    advance(&mut rt, 1.);
+    assert_eq!(
+        rt.help_tooltip().map(|(text, _)| text),
+        Some("Archive session")
+    );
+    assert!(element(&rt, "session-actions-3").opacity > 0.99);
+
+    click(&mut rt, "session-actions-3");
+    rt.pointer_move(0., 0.);
+    advance(&mut rt, 0.3);
+    assert!(rt.find("session-menu").is_some());
+    assert!(element(&rt, "session-actions-3").opacity > 0.99 && age(&rt) < 0.01);
+    assert_eq!(crate::live::live(&rt.state).app.selected, Some(0));
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "session-actions-3").focused && age(&rt) < 0.01);
+    click(&mut rt, "live-draft-0");
+    advance(&mut rt, 0.3);
+    assert!(age(&rt) > 0.99 && element(&rt, "session-actions-3").opacity < 0.01);
+}
+
+#[test]
+fn dragging_between_the_session_and_resize_grip_scrolls_the_list() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    let [left, top, width, height] = element(&rt, "live-session-4").rect;
+    let grip = element(&rt, "sidebar-grip").rect;
+    let x = (left + width + grip[0]) / 2.;
+    let y = top + height / 2.;
+    rt.pointer_move(x, y);
+    advance(&mut rt, 0.3);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, y + 40.);
+    rt.pointer_up(x, y + 40.);
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "live-session-4").rect[1] < top);
+    assert_eq!(element(&rt, "sidebar-grip").rect, grip);
+    assert_eq!(crate::live::live(&rt.state).app.selected, Some(0));
 }
 
 #[test]
@@ -50,6 +246,9 @@ fn sidebar_pr_opens_the_review_without_selecting_its_session() {
             "https://github.com/example/caelum/pull/95".into()
         ))
     );
+    assert!(!rt.state.sidebar_visible());
+    click(&mut rt, "sidebar-toggle");
+    advance(&mut rt, 0.4);
     click_row(&mut rt, "live-session-0");
     assert_eq!(
         crate::live::live(&rt.state).panels.screen,
@@ -113,10 +312,10 @@ fn session_rows_refresh_cached_branch_labels_without_remounting_the_draft() {
         for index in 0..2 {
             let row = element(&rt, &format!("live-session-{index}"));
             assert!(
-                row.help
+                row.description
                     .as_deref()
                     .unwrap()
-                    .contains(&format!("\n{expected}\n"))
+                    .contains(&format!(", {expected}, "))
             );
             assert!(rt.elements().iter().any(|e| {
                 !e.exiting && e.path.starts_with(&row.path) && e.text.as_deref() == Some(expected)
@@ -243,7 +442,7 @@ fn waiting_sessions_remain_visible_until_their_last_background_command_finishes(
             assert_eq!(l.drafts[1].text, "Keep this other draft");
             assert!(
                 !element(&rt, "live-session-0")
-                    .help
+                    .description
                     .unwrap()
                     .contains("Waiting for background commands")
             );
@@ -393,12 +592,28 @@ fn feed_filters_and_scope_keep_session_identity_drafts_and_saved_preferences() {
         advance(&mut rt, 0.2);
         assert!(rt.find("live-session-3").is_some());
         assert!(rt.find("live-session-0").is_none());
+        assert_eq!(
+            element(&rt, "sidebar-project-name").text.as_deref(),
+            Some("rune")
+        );
+        assert!(rt.find("thread-group-project-/projects/rune").is_none());
     }
 }
 
 #[test]
 fn thousands_of_sessions_mount_only_a_window_and_keyboard_reaches_later_rows() {
     let mut rt = design_runtime("session-feed-many", (800.0, 620.0));
+    // Exercise several long sections, including projects entirely below the fold.
+    rt.update(|s, _| {
+        let app = &mut crate::live::live_mut(s).app;
+        for (i, session) in app.sessions.iter_mut().skip(6).enumerate() {
+            session
+                .scope
+                .project
+                .clone_from(&app.projects[i % app.projects.len()].path);
+        }
+    });
+    advance(&mut rt, 0.3);
     let mounted = rt
         .elements()
         .iter()
@@ -410,13 +625,10 @@ fn thousands_of_sessions_mount_only_a_window_and_keyboard_reaches_later_rows() {
         })
         .count();
     assert!(mounted < 40, "mounted {mounted} session rows");
-    let order = rt
-        .state
-        .live
-        .as_ref()
-        .unwrap()
-        .app
-        .session_feed(None, "", false);
+    let app = &rt.state.live.as_ref().unwrap().app;
+    let mut order = app.session_feed(None, "", false);
+    let first_project = &app.sessions[order[0]].scope.project;
+    order.retain(|&i| app.sessions[i].scope.project == *first_project);
     reveal(&mut rt, &format!("live-session-{}", order[0]));
     click_row(&mut rt, &format!("live-session-{}", order[0]));
     for _ in 0..35 {
@@ -431,6 +643,28 @@ fn thousands_of_sessions_mount_only_a_window_and_keyboard_reaches_later_rows() {
         element(&rt, &format!("live-session-{}", order[35])).visible[3]
             > crate::live::SESSION_ROW_HEIGHT - 12.0
     );
+    let group = "thread-group-project-/projects/rune";
+    let heading = element(&rt, group);
+    assert!(
+        (heading.rect[1] - element(&rt, "sidebar-scroll").rect[1]).abs() < 1.,
+        "{heading:?}"
+    );
+    for _ in 0..10 {
+        key(&mut rt, Key::Up, Mods::default());
+        advance(&mut rt, 0.05);
+    }
+    advance(&mut rt, 0.3);
+    let selected = element(&rt, &format!("live-session-{}", order[25]));
+    assert!(selected.item_selected);
+    assert!(
+        selected.rect[1] >= heading.rect[1] + heading.rect[3] - 1.,
+        "{selected:?}"
+    );
+    click(&mut rt, group);
+    advance(&mut rt, 0.4);
+    assert_eq!(element(&rt, group).expanded, Some(false));
+    assert_current_project(&rt, "rune", "/projects/rune");
+    assert!(rt.find(&format!("live-session-{}", order[25])).is_none());
     eprintln!("2,006 sessions at 800×620: {mounted} mounted rows; keyboard reached row 36");
 }
 
@@ -449,6 +683,10 @@ fn pull_request_rows_in_overview_keep_repository_identity_and_focus() {
         advance(&mut rt, 0.2);
         assert!(rt.find(&rune).is_some());
         assert!(rt.find(&website).is_some());
+        fill(&mut rt, "overview-search", "#42 main RUNE");
+        assert!(rt.find(&rune).is_some());
+        assert!(rt.find(&website).is_none());
+        click(&mut rt, "overview-search-clear");
         reveal(&mut rt, &rune);
         assert!(rt.accessibility_action(&rune, rune::accesskit::Action::Focus, None));
         secondary(&mut rt, &rune);

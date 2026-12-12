@@ -1,7 +1,8 @@
-//! Dispatch checkout reads on the connection that verified the root. Only
+//! Dispatch checkout operations on the connection that verified the root. Only
 //! provider API operations may continue to the shared provider adapters.
 mod files;
 mod git;
+mod worktrees;
 use super::{commands, Access};
 use crate::application::{Command, Reply, Task, TaskReply};
 use caelum_protocol::ProjectSearchMode;
@@ -13,15 +14,15 @@ impl Access {
         branches: &crate::session_branches::SessionBranches,
     ) -> Option<Result<Reply, String>> {
         if !self.live.load(std::sync::atomic::Ordering::Acquire)
-            || !commands::admitted(cmd, &self.root, self.runner)
+            || !commands::admitted(cmd, &self.root, self.runner, self.host_kind())
         {
-            return Some(Err("Action outside the current VM connection.".into()));
+            return Some(Err("Action outside the current SSH connection.".into()));
         }
         let task = match cmd {
             Command::Open(p) => {
                 if self.runner {
                     if p != &self.root {
-                        return Some(Err("Action outside the current VM connection.".into()));
+                        return Some(Err("Action outside the current SSH connection.".into()));
                     }
                     return Some(Ok(Reply::Project(
                         crate::projects::Project::vm_path(p.as_ref()).info(),
@@ -80,12 +81,27 @@ impl Access {
                 .io
                 .block_on(self.search(query, ProjectSearchMode::Files))
                 .map(TaskReply::Search),
-            Task::Git { .. } => self.io.block_on(self.status()).map(|s| {
-                let updates = branches.refresh_checkout(&s);
-                TaskReply::Git(s, updates)
-            }),
+            Task::Git { .. } | Task::SwitchBranch { .. } => self
+                .io
+                .block_on(async {
+                    if let Task::SwitchBranch { branch, .. } = task {
+                        self.switch_branch(branch).await?;
+                    }
+                    self.status().await
+                })
+                .map(|s| {
+                    let updates = branches.refresh_checkout(&s);
+                    TaskReply::Git(s, updates)
+                }),
             Task::Diff { path, .. } => self.io.block_on(self.diff(path)).map(TaskReply::Diff),
+            Task::Worktrees { .. } if self.personal_destination().is_some() => {
+                self.io.block_on(self.ssh_branches())
+            }
             Task::Worktrees { .. } => Ok(TaskReply::Worktrees(None)),
+            Task::CreateWorktree { base, branch, .. } => self
+                .io
+                .block_on(self.add_worktree(base, branch))
+                .map(TaskReply::SshWorktree),
             _ => self.github_task(task),
         };
         Some(reply.map(Reply::Task))

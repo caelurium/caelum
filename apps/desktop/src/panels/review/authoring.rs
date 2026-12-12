@@ -1,7 +1,7 @@
 use crate::Workspace;
 use crate::context::EditMenu;
 use crate::live::{Live, live, live_mut};
-use crate::panels::{Panels, Screen, Target};
+use crate::panels::{Panels, ReviewView, Target};
 use caelum_core::application::{Review, Task, Workspace as Application};
 use caelum_protocol::{GitHubDiffSide, GitHubReviewWrite};
 use rune::{El, TextEdit, Tx, text_input};
@@ -46,8 +46,7 @@ impl Owner {
     }
 
     pub(in crate::panels) fn matches(&self, panels: &Panels, app: &Application) -> bool {
-        panels.screen == Screen::Review
-            && panels.review.as_ref() == Some(&self.key)
+        panels.review.as_ref() == Some(&self.key)
             && app.services.reviews.get(&self.key).is_some_and(|r| {
                 r.writable_head() == Some(&self.head) && r.draft_revision() == self.revision
             })
@@ -58,7 +57,11 @@ impl Owner {
     }
 
     pub(super) fn editable<'a>(&self, l: &'a mut Live) -> Option<&'a mut Review> {
-        if self.matches(&l.panels, &l.app) && !l.base_obscured() && !self.busy(l) {
+        if l.review_visible()
+            && self.matches(&l.panels, &l.app)
+            && !l.base_obscured()
+            && !self.busy(l)
+        {
             l.app.services.reviews.get_mut(&self.key)
         } else {
             None
@@ -77,7 +80,7 @@ impl Owner {
         };
         let mut text = TextEdit::new(initial);
         text.focused = true;
-        l.panels.set_review_editor(Some(Editor {
+        l.panels.review_view.set_review_editor(Some(Editor {
             owner: self.clone(),
             field,
             text,
@@ -101,8 +104,8 @@ impl Owner {
                 action,
             });
             if self.busy(l) {
-                l.panels.set_review_editor(None);
-                tx.focus(format!("review-tab-{}", l.panels.review_tab), false);
+                l.panels.review_view.set_review_editor(None);
+                tx.focus(format!("review-tab-{}", l.panels.review_view.tab), false);
             }
         }
     }
@@ -110,27 +113,26 @@ impl Owner {
 
 pub(crate) fn close(s: &mut Workspace, tx: &mut Tx) -> bool {
     let l = live_mut(s);
-    let Some(editor) = l.panels.review_editor.as_ref() else {
+    let Some(editor) = l.panels.review_view.editor.as_ref() else {
         return false;
     };
     let key = match &editor.field {
         Field::Summary => super::composer::TRIGGER.into(),
         // The diff keeps the selected line and its scroll; return keyboard navigation there.
-        Field::Line { .. } if l.panels.review_tab == 1 => "diff".into(),
+        Field::Line { .. } if l.panels.review_view.tab == 1 => "diff".into(),
         Field::Line { .. } => super::composer::TRIGGER.into(),
         Field::Reply(id) => format!("thread-reply-{id}"),
     };
-    l.panels.set_review_editor(None);
+    l.panels.review_view.set_review_editor(None);
     tx.focus(key, false);
     true
 }
 
-impl Panels {
+impl ReviewView {
     pub(in crate::panels) fn set_review_editor(&mut self, editor: Option<Editor>) {
         let line = |e: &Editor| matches!(e.field, Field::Line { .. });
-        let update =
-            self.review_editor.as_ref().is_some_and(line) || editor.as_ref().is_some_and(line);
-        self.review_editor = editor;
+        let update = self.editor.as_ref().is_some_and(line) || editor.as_ref().is_some_and(line);
+        self.editor = editor;
         if update {
             let notes = self
                 .diff
@@ -143,14 +145,9 @@ impl Panels {
         }
     }
 
-    pub(in crate::panels) fn set_review_annotations(&mut self, mut notes: Vec<diff::Annotation>) {
-        if let Some(Field::Line { path, side, line }) =
-            self.review_editor.as_ref().map(|e| &e.field)
-            && let Some(file) = self
-                .diff
-                .files()
-                .iter()
-                .position(|file| file.path() == path)
+    pub(super) fn set_review_annotations(&mut self, mut notes: Vec<diff::Annotation>) {
+        if let Some(Field::Line { path, side, line }) = self.editor.as_ref().map(|e| &e.field)
+            && let Some(file) = self.file_index(path)
         {
             let side = match side {
                 GitHubDiffSide::Left => diff::Side::Old,
@@ -166,6 +163,10 @@ impl Panels {
 }
 
 impl Editor {
+    pub(in crate::panels) fn is_empty(&self) -> bool {
+        self.text.text.is_empty()
+    }
+
     pub(super) fn active_for<'a>(
         s: &'a Workspace,
         owner: &Owner,
@@ -177,9 +178,10 @@ impl Editor {
     pub(super) fn active(s: &Workspace) -> Option<&Self> {
         let l = live(s);
         l.panels
-            .review_editor
+            .review_view
+            .editor
             .as_ref()
-            .filter(|e| e.owner.matches(&l.panels, &l.app))
+            .filter(|e| l.review_visible() && e.owner.matches(&l.panels, &l.app))
     }
 
     pub(super) fn input(&self, key: &str, label: &str, k: &Kit) -> El {
@@ -210,15 +212,16 @@ impl Editor {
                 key,
                 move |s| {
                     let l = live_mut(s);
-                    let editor = l.panels.review_editor.as_mut()?;
+                    let editor = l.panels.review_view.editor.as_mut()?;
                     (editor.owner == owner && editor.field == field).then_some(&mut editor.text)
                 },
                 move |s, _| {
                     let l = live_mut(s);
-                    let Some(editor) = &l.panels.review_editor else {
+                    let Some(editor) = &l.panels.review_view.editor else {
                         return;
                     };
                     if (&editor.owner, &editor.field) != (&changed.0, &changed.1)
+                        || !l.review_visible()
                         || !editor.owner.matches(&l.panels, &l.app)
                         || l.base_obscured()
                         || editor.owner.busy(l)
@@ -241,7 +244,8 @@ impl Editor {
             .on_edit(move |s: &mut Workspace| {
                 let panels = &mut live_mut(s).panels;
                 panels
-                    .review_editor
+                    .review_view
+                    .editor
                     .as_mut()
                     .filter(|e| (&e.owner, &e.field) == (&binding.0, &binding.1))
                     .map_or(&mut panels.detached_review_input, |e| &mut e.text)

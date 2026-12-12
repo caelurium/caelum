@@ -8,6 +8,7 @@ mod view;
 pub(crate) use attachments::choose_file;
 pub(crate) use scenes::scene;
 pub use view::view;
+pub(crate) use view::wordmark;
 
 use crate::{
     Workspace,
@@ -126,32 +127,28 @@ pub fn send(s: &mut Workspace, tx: &mut Tx) {
     }
 }
 
+fn sync_background(l: &mut Live) -> bool {
+    let desired = backgrounds::normalized(&l.app.preferences.home_background);
+    if l.home.background.as_ref().is_some_and(|b| b.id == desired) {
+        return false;
+    }
+    let dark = l.media.home_background(desired, true);
+    let light = if desired == backgrounds::DEFAULT {
+        l.media.home_background(desired, false)
+    } else {
+        dark.clone()
+    };
+    l.home.background = Some(Background {
+        id: desired,
+        dark,
+        light,
+    });
+    true
+}
+
 pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
     let shown = l.panels.screen == Screen::Home;
-    let mut changed = false;
-    let desired = backgrounds::normalized(&l.app.preferences.home_background);
-    if shown && l.home.background.as_ref().is_none_or(|b| b.id != desired) {
-        let background = if desired == backgrounds::DEFAULT {
-            Background {
-                id: desired,
-                dark: l.media.home_background(desired, true),
-                light: l.media.home_background(desired, false),
-            }
-        } else {
-            let image = l.media.home_background(desired, true);
-            Background {
-                id: desired,
-                dark: image.clone(),
-                light: image,
-            }
-        };
-        if l.fixture {
-            let _ = background.dark.wait();
-            let _ = background.light.wait();
-        }
-        l.home.background = Some(background);
-        changed = true;
-    }
+    let mut changed = shown && sync_background(l);
     let scope = shown.then(|| l.app.home_scope()).flatten();
     if scope != l.home.catalogue {
         if let Some(scope) = &scope

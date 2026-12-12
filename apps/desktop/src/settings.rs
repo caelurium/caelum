@@ -3,9 +3,8 @@ mod providers;
 mod search;
 mod sections;
 
-pub(crate) use search::key;
+pub(crate) use search::{Cursor as SearchCursor, key};
 
-use crate::context::EditMenu;
 use crate::{
     Workspace,
     live::{live, live_mut},
@@ -13,8 +12,8 @@ use crate::{
 };
 use crate::{select::Select, ui::Button};
 use caelum_core::application::{Preferences, Provider};
-use rune::{El, ScrollSpec, col, el, icon, row, text, text_input};
-use rune_kit::{Kit, ScrollBar, SelectAppearance, glyphs, shell::Page as WindowPage};
+use rune::{El, ScrollSpec, col, el, icon, row, text};
+use rune_kit::{Kit, ScrollBar, SelectAppearance, shell::Page as WindowPage};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Page {
@@ -109,7 +108,7 @@ pub(crate) fn open(l: &mut crate::live::Live) {
         };
         l.panels.settings_search.clear();
         l.panels.settings_search.focused = false;
-        l.panels.settings_search_cursor = 0;
+        l.panels.settings_search_cursor = None;
         panels::open_page(l, panels::Screen::Settings);
     }
 }
@@ -121,7 +120,16 @@ pub(crate) fn is_open(s: &Workspace) -> bool {
 }
 
 pub(crate) fn heading(title: &str, detail: &str, k: &Kit) -> El {
-    ui::section(title, detail, k).pb(8.0)
+    col()
+        .w_full()
+        .gap(4.0)
+        .pb(8.0)
+        .child(
+            text(title)
+                .font(crate::theme::page_title())
+                .color(k.c.text_base),
+        )
+        .children((!detail.is_empty()).then(|| ui::caption(detail, k)))
 }
 
 pub(crate) fn row_key(title: &str) -> String {
@@ -140,11 +148,12 @@ pub(crate) fn row_key(title: &str) -> String {
 }
 
 pub(crate) fn setting_row(title: &str, detail: &str, control: El, k: &Kit) -> El {
-    let mut label = col()
-        .grow(1.0)
-        .min_w(128.0)
-        .gap(3.0)
-        .child(text(title).font(k.ty.ui_medium).color(k.c.text_base).wrap());
+    let mut label = col().grow(1.0).min_w(128.0).gap(3.0).child(
+        text(title)
+            .font(crate::theme::row_title(k))
+            .color(k.c.text_base)
+            .wrap(),
+    );
     if !detail.is_empty() {
         label = label.child(ui::caption(detail, k));
     }
@@ -165,6 +174,8 @@ pub(crate) fn setting_row(title: &str, detail: &str, control: El, k: &Kit) -> El
 pub(crate) fn window(s: &Workspace, k: &Kit, titlebar_inset: f32, layers: &mut Vec<El>) -> El {
     let page = WindowPage::new(surface(s, k, layers))
         .titlebar_inset(titlebar_inset)
+        .leading(back_button(s, k))
+        .title("Settings")
         .flat_main(true)
         .build(k);
     crate::live::overlays(s, k, layers);
@@ -196,90 +207,64 @@ fn surface(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .child(content(s, k, layers))
 }
 
+fn back_button(s: &Workspace, k: &Kit) -> El {
+    let route = live(s).panels.route_id();
+    k.interactive(
+        row()
+            .h(30.0)
+            .px(8.0)
+            .gap(7.0)
+            .center_y()
+            .radius(6.0)
+            .child(icon(&ui::BACK, 14.0).color(k.c.icon_muted).a11y_hidden())
+            .hover_group()
+            .child(
+                text("Back")
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_muted)
+                    .group_color(k.c.text_base)
+                    .truncate(),
+            ),
+    )
+    .role("button")
+    .label("Back to app")
+    .help("Return to the workspace")
+    .focusable(true)
+    .focus_ring(1.5, 0.0, k.c.border_focus)
+    .on_press_tx(move |s: &mut Workspace, tx| {
+        if live(s).panels.route_id() == route {
+            panels::back(s, tx);
+        }
+    })
+    .key("workspace-back")
+}
+
 fn navigation(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     let page = l.panels.settings_page;
     let query = &l.panels.settings_search;
-    let route = l.panels.route_id();
     let compact = rune::memo::window_layout("shell").is_some_and(|r| r[2] < 960.0);
     let width = if compact { 196.0 } else { 232.0 };
-    let back = k
-        .interactive(
-            row()
-                .w_full()
-                .h(30.0)
-                .px(8.0)
-                .gap(7.0)
-                .center_y()
-                .radius(6.0)
-                .child(icon(&ui::BACK, 14.0).color(k.c.icon_muted).a11y_hidden())
-                .child(
-                    text("Back to app")
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_muted)
-                        .truncate(),
-                ),
-        )
-        .role("button")
-        .label("Back to app")
-        .help("Return to the workspace")
-        .focusable(true)
-        .focus_ring(1.5, 0.0, k.c.border_focus)
-        .on_press_tx(move |s: &mut Workspace, tx| {
-            if live(s).panels.route_id() == route {
-                panels::back(s, tx);
-            }
-        })
-        .key("workspace-back");
-    let search = row()
-        .key("settings-search-field")
-        .w_full()
-        .h(32.0)
-        .px(9.0)
-        .gap(7.0)
-        .center_y()
-        .radius(6.0)
-        .fill(if query.focused {
-            k.c.bg_base
-        } else {
-            ui::tonal_fill(k)
-        })
-        .border(
-            1.0,
-            if query.focused {
-                k.c.border_focus
-            } else {
-                rune::Color::TRANSPARENT
-            },
-        )
-        .child(
-            icon(&glyphs::SEARCH, 13.0)
-                .color(k.c.icon_muted)
-                .a11y_hidden(),
-        )
-        .child(
-            text_input(query, k.ty.ui)
-                .single_line()
-                .label("Search settings")
-                .placeholder("Search settings…", k.c.text_faint)
-                .color(k.c.text_base)
-                .selection_color(k.selection())
-                .grow(1.0)
-                .min_w(0.0)
-                .h(30.0)
-                .py(5.0)
-                .key("settings-search")
-                .edit_menu("settings-search", |s| {
-                    Some(&mut live_mut(s).panels.settings_search)
-                })
-                .on_input_key(search::input_key),
-        );
+    let search = ui::picker::sidebar(
+        ui::picker::input(query, "Search settings", "Search settings…", k)
+            .on_input_key(search::input_key),
+        "settings-search",
+        query,
+        |s| Some(&mut live_mut(s).panels.settings_search),
+        |s, tx| {
+            live_mut(s).panels.settings_search_cursor = None;
+            tx.scroll_to_y("settings-scroll", 0.);
+        },
+        k,
+    )
+    .key("settings-search-field");
     let mut sections = col()
         .w_full()
         .gap(2.0)
         .role("tablist")
         .label("Settings sections")
         .focus_group()
+        .focus_follows()
         .key("settings-navigation");
     for target in Page::ALL {
         let name = target.label();
@@ -291,31 +276,38 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
                     .px(8.0)
                     .gap(8.0)
                     .center_y()
+                    .hover_group()
                     .radius(6.0)
                     .fill(if page == target {
-                        k.c.hover
+                        ui::tonal_fill(k)
                     } else {
                         rune::Color::TRANSPARENT
                     })
-                    .child(icon(target.glyph(), 14.0).color(if page == target {
-                        k.c.icon_base
-                    } else {
-                        k.c.icon_muted
-                    }))
+                    .child(
+                        icon(target.glyph(), 14.0)
+                            .color(if page == target {
+                                k.c.icon_base
+                            } else {
+                                k.c.icon_muted
+                            })
+                            .group_color(k.c.icon_base)
+                            .a11y_hidden(),
+                    )
                     .child(
                         text(name)
-                            .font(k.ty.ui_medium)
+                            .font(crate::theme::row_title(k))
                             .color(if page == target {
                                 k.c.text_base
                             } else {
                                 k.c.text_muted
                             })
+                            .group_color(k.c.text_base)
+                            .help_when_truncated(name)
                             .truncate(),
                     ),
             )
             .role("tab")
             .label(name)
-            .help(name)
             .focusable(true)
             .focus_selected(page == target)
             .focus_ring(1.5, 0.0, k.c.border_focus)
@@ -325,7 +317,7 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
                 l.panels.settings_menu = None;
                 l.panels.settings_search.clear();
                 l.panels.settings_search.focused = false;
-                l.panels.settings_search_cursor = 0;
+                l.panels.settings_search_cursor = None;
                 tx.scroll_to_y("settings-scroll", 0.0);
             })
             .key(target.key()),
@@ -341,7 +333,6 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
         .pb(12.0)
         .gap(6.0)
         .fill(k.c.bg_deep)
-        .child(back)
         .child(search)
         .child(sections.pt(6.0))
         .child(el().grow(1.0))
@@ -374,8 +365,14 @@ fn content(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     };
     let mut column = col()
         .w_full()
-        .max_w(680.0)
-        .px(24.0)
+        .max_w(800.0)
+        .px(
+            if rune::memo::window_layout("settings-page").is_some_and(|r| r[2] >= 960.0) {
+                40.0
+            } else {
+                24.0
+            },
+        )
         .py(20.0)
         .gap(12.0)
         .child(body);
@@ -414,7 +411,7 @@ fn content(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
 
 fn page_body(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     match live(s).panels.settings_page {
-        Page::Appearance => panels::appearance_settings(s, k),
+        Page::Appearance => panels::appearance_settings(s, k, layers),
         Page::Providers => providers(s, k, layers),
         Page::Remote => crate::remote::settings(s, k),
         Page::Worktrees => sections::worktrees(s, k),
@@ -440,7 +437,7 @@ fn restore_defaults(s: &mut Workspace) {
     p.context_critical_percent = defaults.context_critical_percent;
 }
 
-fn picker(
+pub(crate) fn picker(
     s: &Workspace,
     k: &Kit,
     layers: &mut Vec<El>,
@@ -449,6 +446,16 @@ fn picker(
     current: &str,
     change: impl Fn(&mut Workspace, &str) + Clone + 'static,
 ) -> El {
+    picker_field(s, id, values, current, change).build(k, layers)
+}
+
+fn picker_field(
+    s: &Workspace,
+    id: &str,
+    values: &[String],
+    current: &str,
+    change: impl Fn(&mut Workspace, &str) + Clone + 'static,
+) -> Select {
     let menu_id = id.to_owned();
     let toggle_id = menu_id.clone();
     Select::new(id, values)
@@ -470,7 +477,6 @@ fn picker(
             change(s, value);
             live_mut(s).panels.settings_menu = None;
         })
-        .build(k, layers)
 }
 
 fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {

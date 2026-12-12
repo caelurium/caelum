@@ -101,7 +101,7 @@ pub fn context_pill(s: &Workspace, k: &Kit, index: usize, wide: bool) -> Option<
     if !state.reported && state.empty && state.level == ContextLevel::Normal && !open {
         return None;
     }
-    let (fill, border, fg) = pill_colors(state.level, open, k);
+    let (fill, border, fg) = meter_colors(state.level, open, k);
     let show_label = wide && (state.reported || state.level != ContextLevel::Normal);
     let ring = ProgressCircle::new(state.percent.unwrap_or(0.0).min(100.0) as f32 / 100.0)
         .label("Context usage")
@@ -639,23 +639,6 @@ fn resolved_limit(s: &Workspace, index: usize) -> Option<u64> {
         .context_window
         .or_else(|| resolved_model(s, index).and_then(|m| m.context_window))
         .filter(|&n| n > 0)
-}
-
-fn pill_colors(level: ContextLevel, open: bool, k: &Kit) -> (Color, Color, Color) {
-    match level {
-        ContextLevel::Critical => (
-            k.alpha(k.c.danger.fg, 0.12),
-            k.alpha(k.c.danger.fg, 0.28),
-            k.c.danger.fg,
-        ),
-        ContextLevel::Warning => (
-            k.alpha(k.c.warning.fg, 0.12),
-            k.alpha(k.c.warning.fg, 0.28),
-            k.c.warning.fg,
-        ),
-        ContextLevel::Normal if open => (ui::tonal_fill(k), Color::TRANSPARENT, k.c.text_base),
-        ContextLevel::Normal => (k.c.layer_01, k.c.border_base, k.c.text_base),
-    }
 }
 
 fn meter_colors(level: ContextLevel, open: bool, k: &Kit) -> (Color, Color, Color) {

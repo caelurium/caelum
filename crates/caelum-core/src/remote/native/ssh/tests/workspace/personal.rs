@@ -3,7 +3,8 @@ use crate::{
     application::{Command, Event, Options, Provider, Reply, Scope, Task, TaskReply},
     remote::{
         native::{
-            browse_ssh_directory, Binding, Client, NativeTarget, Notice, SshDirectory, Status,
+            browse_ssh_directory, monitor_ssh_machine, Binding, Client, NativeTarget, Notice,
+            SshDirectory, Status,
         },
         Host, MachineId, SshMachine,
     },
@@ -105,6 +106,45 @@ fn native_ssh_alias_over_openssh() {
     let mut desktop = attach("caelum-fixture", &root, None);
     desktop.connected();
     parity::checkout(&mut desktop);
+}
+
+#[test]
+#[ignore = "run scripts/dev/smoke_native_workspace.py with the loopback SSH fixture"]
+fn native_ssh_stats_without_a_checkout_over_openssh() {
+    let watch = |destination: &str| {
+        let (wake, woken) = mpsc::channel();
+        let monitor = monitor_ssh_machine(
+            SshMachine {
+                name: "Build server".into(),
+                destination: destination.into(),
+                port: None,
+            },
+            move || {
+                let _ = wake.send(());
+            },
+        )
+        .unwrap();
+        move || {
+            woken.recv_timeout(Duration::from_secs(30)).unwrap();
+            monitor.try_recv().expect("monitor woke without a result")
+        }
+    };
+    let read = watch("caelum-fixture");
+    for _ in 0..2 {
+        let sample = read().unwrap();
+        assert_eq!(sample.name, "Build server");
+        assert!(sample.total_gb > 0.0);
+        assert!((0.0..=sample.total_gb).contains(&sample.used_gb));
+        assert!((0.0..=100.0).contains(&sample.cpu_percent));
+    }
+    drop(read);
+    for host in ["caelum-untrusted", "caelum-changed"] {
+        let error = watch(host)().unwrap_err();
+        assert!(
+            error.contains(host) && error.contains("host key"),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -239,7 +279,7 @@ fn native_personal_provider_turn() {
 
 #[test]
 #[ignore = "run scripts/dev/smoke_native_workspace.py with the OpenCode fixture"]
-fn native_personal_opencode_over_openssh() {
+fn native_ssh_opencode_archive_restore_and_delete() {
     let root = environment("CAELUM_NATIVE_SSH_REMOTE_ROOT");
     let port = environment("CAELUM_NATIVE_SSH_PORT").parse().unwrap();
     let mut desktop = attach_with("127.0.0.1", &root, Some(port), true, "ssh-fixture/opencode");
@@ -248,7 +288,119 @@ fn native_personal_opencode_over_openssh() {
         project: desktop.binding.project.clone(),
         provider: Provider::OpenCode,
     };
-    let Reply::Choices(choices) = desktop.request(Command::Choices(scope)) else {
+    let Reply::Session(session) =
+        desktop.request(Command::Start(scope.clone(), Options::default()))
+    else {
+        panic!("expected a new remote OpenCode session");
+    };
+    let key = session.key;
+    assert_eq!(key.scope, scope);
+    let listed = |desktop: &mut Desktop, command| {
+        let Reply::Sessions(sessions) = desktop.request(command) else {
+            panic!("expected a remote session list");
+        };
+        sessions.iter().any(|s| s.key == key)
+    };
+    assert!(listed(&mut desktop, Command::List(scope.clone())));
+    desktop.request(Command::Archive(key.clone(), true));
+    assert!(!listed(&mut desktop, Command::List(scope.clone())));
+    assert!(listed(&mut desktop, Command::ListArchived(scope.clone())));
+    desktop.request(Command::Archive(key.clone(), false));
+    assert!(listed(&mut desktop, Command::List(scope.clone())));
+    assert!(!listed(&mut desktop, Command::ListArchived(scope.clone())));
+    let error = desktop
+        .try_request(Command::DeleteSession(key.clone()))
+        .unwrap_err();
+    assert!(error.contains("only archived"), "{error}");
+
+    desktop.request(Command::Archive(key.clone(), true));
+    desktop.request(Command::DeleteSession(key.clone()));
+    assert!(!listed(&mut desktop, Command::ListArchived(scope.clone())));
+    assert!(!listed(&mut desktop, Command::List(scope)));
+}
+
+#[test]
+#[ignore = "run scripts/dev/smoke_native_workspace.py with the OpenCode fixture"]
+fn native_personal_opencode_over_openssh() {
+    let root = environment("CAELUM_NATIVE_SSH_REMOTE_ROOT");
+    let port = environment("CAELUM_NATIVE_SSH_PORT").parse().unwrap();
+    let connect = || {
+        let mut desktop = attach_with("127.0.0.1", &root, Some(port), true, "ssh-fixture/opencode");
+        desktop.connected();
+        desktop
+    };
+    let home = fixture();
+    let registration = home.join("state/opencode/service.json");
+    let starts = home.join("opencode-starts");
+    // The HTTP fixture stays alive. Only `service start` can publish its registration.
+    fs::rename(&registration, home.join("ready.json")).unwrap();
+    crate::test_support::write_executable(
+        &home.join(".local/bin/opencode"),
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.18.21; else touch \"$HOME/ran-v1\"; fi\n",
+    );
+    fs::create_dir_all(home.join(".opencode/bin")).unwrap();
+    crate::test_support::write_executable(
+        &home.join(".opencode/bin/opencode"),
+        r#"#!/bin/sh
+set -eu
+case "$*" in
+    --version) echo 'opencode v2.5.1' ;;
+    'service start')
+        [ ! -e "$HOME/fail-start" ] || exit 1
+        echo start >> "$HOME/opencode-starts"
+        cp "$HOME/ready.json" "$XDG_STATE_HOME/opencode/service.json"
+        echo 'http://127.0.0.1:1' ;;
+    *) exit 1 ;;
+esac
+"#,
+    );
+    let mut desktop = connect();
+    assert_eq!(desktop.client.terminal().unwrap().root(), root);
+    let project = desktop.binding.project.clone();
+    let Reply::Task(TaskReply::SshBranches {
+        listing,
+        checked_out,
+    }) = desktop.request(Command::Task(Task::Worktrees {
+        project: project.clone(),
+        directory: String::new(),
+    }))
+    else {
+        panic!("expected Git branches on the OpenCode connection");
+    };
+    assert_eq!(listing.project.path, project);
+    assert_eq!(checked_out["main"], root);
+    let Reply::Task(TaskReply::SshWorktree(child)) =
+        desktop.request(Command::Task(Task::CreateWorktree {
+            project: project.clone(),
+            base: "main".into(),
+            branch: "work/opencode".into(),
+            directory: String::new(),
+        }))
+    else {
+        panic!("expected a worktree on the OpenCode connection");
+    };
+    assert_eq!(
+        PathBuf::from(child),
+        crate::worktrees::destination_preview(&listing, "work/opencode")
+    );
+    let scope = Scope {
+        project,
+        provider: Provider::OpenCode,
+    };
+    assert!(!starts.exists(), "Git access must not start a provider");
+    let failure = home.join("fail-start");
+    fs::write(&failure, "").unwrap();
+    let error = desktop
+        .try_request(Command::Choices(scope.clone()))
+        .unwrap_err();
+    assert!(
+        error.starts_with("Could not start OpenCode on 127.0.0.1."),
+        "{error}"
+    );
+    assert!(error.contains("opencode service start"), "{error}");
+    // Retrying on the existing SSH link must rediscover the provider.
+    fs::remove_file(failure).unwrap();
+    let Reply::Choices(choices) = desktop.request(Command::Choices(scope.clone())) else {
         panic!("could not attach to the host-owned OpenCode service");
     };
     assert!(
@@ -259,25 +411,44 @@ fn native_personal_opencode_over_openssh() {
         "{:?}",
         choices.models
     );
-    assert!(
-        !fixture().join("local-credential-read").exists(),
-        "personal OpenCode must not read laptop provider credentials"
+    drop(desktop);
+    assert_eq!(fs::read_to_string(&starts).unwrap(), "start\n");
+    assert!(matches!(
+        connect().request(Command::Choices(scope.clone())),
+        Reply::Choices(_)
+    ));
+    assert_eq!(
+        fs::read_to_string(&starts).unwrap(),
+        "start\n",
+        "reuse the live service"
     );
 
-    drop(desktop);
-    fs::remove_file(fixture().join("state/opencode/service.json")).unwrap();
-    let mut missing = attach_with("127.0.0.1", &root, Some(port), true, "ssh-fixture/opencode");
-    missing.connected();
-    let scope = Scope {
-        project: missing.binding.project.clone(),
-        provider: Provider::OpenCode,
-    };
-    let error = missing.try_request(Command::Choices(scope)).unwrap_err();
+    let mut reg: serde_json::Value =
+        serde_json::from_slice(&fs::read(&registration).unwrap()).unwrap();
+    reg["pid"] = i32::MAX.into();
+    fs::write(&registration, reg.to_string()).unwrap();
+    assert!(matches!(
+        connect().request(Command::Choices(scope.clone())),
+        Reply::Choices(_)
+    ));
+    assert_eq!(fs::read_to_string(&starts).unwrap(), "start\nstart\n");
+
+    fs::write(&registration, "broken").unwrap();
+    let error = connect().try_request(Command::Choices(scope)).unwrap_err();
     assert!(
-        error.contains("OpenCode is not running on 127.0.0.1"),
+        error.contains("registration") && error.contains("127.0.0.1"),
         "{error}"
     );
-    assert!(error.contains("Start OpenCode"), "{error}");
+    assert_eq!(
+        fs::read_to_string(&starts).unwrap(),
+        "start\nstart\n",
+        "never replace an unverified service"
+    );
+    assert!(!home.join("ran-v1").exists());
+    assert!(
+        !home.join("local-credential-read").exists(),
+        "personal OpenCode must not read laptop provider credentials"
+    );
 }
 
 fn browse(machine: SshMachine, directory: Option<String>) -> Result<SshDirectory, String> {

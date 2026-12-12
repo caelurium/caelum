@@ -1,42 +1,173 @@
 # Native workspace design
 
-Caelum uses flush conversation surfaces, quiet sidebar selection, system-font
-typography and a rounded composer. Rune supplies native text editing, animated
+Caelum defaults to Vercel. A [solo conversation](previews/rune-dark-vercel-solo.png)
+uses a centred reading column on a black or white canvas. The composer aligns
+with the edges of the conversation. At Comfortable density, prose is 15/24 pt,
+controls are 13/20 pt and metadata is 12/16 pt.
+
+The desktop bundles Inter for the interface and conversation and OpenMono for
+code, diffs, terminal output, branch names and timestamps. Both have native
+font fallbacks. Rune supplies native text editing, animated
 split panes, Markdown and windowed diffs. Local sessions have model, effort and
-agent controls; the [remote composer](../remote-machines.md) shows its Boat
-destination, provider, model and any supported reasoning effort.
+agent controls; the [remote composer](../remote-machines.md) shows its Boat or
+SSH destination, provider, model and any supported reasoning effort.
 Files and changes share the side inspector. Settings is a full-window page with
-its own left section list, search and Back to app; worktree creation uses a
-focus-scoped dialog. Session actions use row-anchored popovers.
-PR review occupies the main screen.
+its own left section list, search and Back button. Worktree creation opens
+inline in the manager or Overview. Session actions use row-anchored popovers.
+Full-window Overview and PR review temporarily set the docks aside. Reopen
+the [sidebar in Overview](previews/rune-dark-overview-sidebar.png) to resize
+it beside the dashboard, even in a [compact window](previews/rune-light-overview-sidebar-small.png).
+Returning to a thread restores its layout, including the running terminal.
 
 ## Visual reference
 
-The polished web-client captures remain the historical design reference. Native
-captures use the actual live views with offline data from [`workspace.json`](workspace.json).
-Screens are 1280 × 1000 at one pixel per point, except the 800 × 620 compact/crowded scenes.
-The sidebar omits the branding row to give projects and sessions more space, with
-the collapse button beside Open project in the Projects header. Native views use
-browser-equivalent unsmoothed system text.
-The inspector sits below the shared toolbar; pane widths adapt to compact windows
-while retaining the user's preferred sizes. Branch and **Local** (or the VM name)
-sit immediately left of the context meter below the composer. The transcript
-leaves room for that row and the editor. On Home, choosing a project or worktree
-in the sidebar or [launcher](previews/rune-light-home-projects-small.png) (⇧⌘N)
-targets the unsent draft. The Home heading shows the destination; choosing
-**General** in the launcher clears it.
+| Conversation | Pull request review |
+| --- | --- |
+| ![Single conversation and aligned draft](previews/rune-light-vercel-solo.png) | ![Full-width file review with searchable navigation](previews/rune-dark-review.png) |
 
-Inside the card, **+** opens attachments, prompt templates and workspace actions.
+| Conversation and terminal | Compact workspace |
+| --- | --- |
+| ![Vercel workspace with grouped edits and a background approval](previews/rune-dark-vercel-workspace.png) | ![Light workspace at 800 points with the sidebar tucked away](previews/rune-light-vercel-workspace-small.png) |
+
+The web-client captures and the [earlier native Vercel workspace](previews/rune-dark-vercel.png)
+show the previous designs. Native captures use the live views with offline data
+from [`workspace.json`](workspace.json).
+Screens are 1280 × 1000 at one pixel per point, except the 800 × 620 compact/crowded scenes.
+
+The [sidebar](previews/rune-light-session-feed.png) names the selected project
+in the switcher and marks its heading with a check.
+[General](previews/rune-dark-session-feed-colours.png) uses a stepped G to
+distinguish it from projects with the same initial. Sticky project headings
+follow activity until you [drag a heading](previews/rune-dark-session-feed-drag-small.png)
+or use the [project menu](previews/rune-light-session-feed-reorder-small.png).
+Threads stay in activity order within each group. Pinned threads stay above
+the groups and show the project name, as do search results.
+[Search](previews/rune-dark-session-feed-search-small.png)
+looks inside folded groups and combines words from the title, provider,
+project, branch, machine and checkout path. The first available result is
+highlighted. Use ↑/↓ to browse and Enter to switch in the focused pane.
+[Remote sessions](previews/rune-dark-ssh-session-hover-small.png) show a machine
+icon and name beneath the title. Hover over either for the SSH address,
+checkout path and branch.
+[Session actions](previews/rune-light-session-feed-hover.png)
+replace the timestamp on hover or keyboard focus, keeping the title and status
+in place. Hovering a truncated title shows the full text beside the row.
+
+The titlebar aligns with the sidebar and gives a lone
+thread room for its title. If Files or Terminal would
+crowd the conversation, the sidebar opens as an overlay. With the sidebar hidden,
+Home and Overview move into the titlebar and background approvals move from
+below the session list to a strip beneath the workspace.
+
+The [terminal](previews/rune-dark-terminal-single-small.png) groups the checkout
+name, tabs and shell in one rounded pane. A soft shadow separates the pane from
+the [light canvas](previews/rune-light-terminal-single.png), and its bottom edge
+aligns with the composer. Hover over the left edge to reveal the resize grip.
+
+Recorded edits sit above the reply actions and timing. Three or more files fold
+into one row. A file opens in the adjacent inspector, or as a page below 1100
+points. **Review all** carries the selected lines into a full-window review.
+The draft accepts the original patch or selected lines even if the checkout
+has changed. Closing review restores the reading position and focus.
+
+| Recorded file | Turn review |
+| --- | --- |
+| ![Recorded diff beside its reply](previews/rune-dark-turn-summary-diff.png) | ![Compact review of all edited files](previews/rune-light-turn-summary-review-small.png) |
+
+Thread tabs shrink to 132 points before scrolling. When they no longer fit, a
+chevron next to **+** lists open threads by title, checkout and provider.
+SSH threads include the host and folder. The clock opens the selected
+thread’s timeline. Files uses the same switcher for
+crowded tabs or duplicate names, with parent folders below the filenames.
+Long filenames shorten in the middle, keeping the start and extension together.
+
+The leaf beside the clock changes from [outlined](previews/rune-dark-work-fold-exit-small.png)
+to [filled](previews/rune-dark-work-fold-exit-peaceful-small.png) when **Peaceful mode**
+is on. It hides routine tool calls and reasoning but keeps failed commands visible.
+
+| Open threads | Open files |
+| --- | --- |
+| ![Thread switcher with project and provider names](previews/rune-dark-thread-switcher-small.png) | ![File switcher with the full filename and parent directory](previews/rune-light-file-switcher-small.png) |
+
+In **Files**, the highlight stays on the open file as you browse with the
+arrow keys. Use ←/→ to close and open folders, type to jump to a name, and
+press Enter to open a file. Git status sits beside changed files. A dot marks
+collapsed folders with changes. Drag the divider above the tabs to give the
+tree or preview more room. Double-click it to reset.
+
+Press ⌘P to search **Paths** or ⇧⌘F to find **Text** in this checkout.
+Use ↑/↓ to choose a result and Enter to open it at the matching line.
+Escape clears the search and reveals the file in the tree.
+
+**Add to prompt** sends a snapshot of the file or selection to the focused
+conversation. In a split, opening a file link keeps both panes in place.
+On Home, Files follows the draft’s chosen checkout, including over SSH.
+
+| Project files | Search inside files |
+| --- | --- |
+| ![Nested folders, a modified file and the selected main.rs](previews/rune-dark-files-tree.png) | ![Compact text search with highlighted matches and line numbers](previews/rune-light-files-search-small.png) |
+
+The command palette (⌘K) puts recent sessions just below **New session**,
+**New session in…** and **New general chat**. Type to search the full
+session history, including archived conversations and saved
+VM threads. Exact titles come first. Combine terms such as `build-box main`
+to find a branch on a specific host, or type `rune #42` to narrow a
+[pull request search](previews/rune-dark-command-pr.png) to one repository.
+The highlight follows the result when activity changes its position. If the
+result disappears, use ↑/↓ to choose another before pressing Enter.
+
+| Command shortcuts | Find a session by machine and branch |
+| --- | --- |
+| ![Compact commands and shortcuts](previews/rune-dark-command-palette-small.png) | ![SSH result with the checkout path, branch and provider](previews/rune-light-command-search-small.png) |
+
+From a conversation, press ⇧↵ on **Overview**, a session or a checkout to
+open it in a split. To choose the layout first, run **Split right…** or
+[**Split below…**](previews/rune-light-command-split-small.png).
+**Split right…** also accepts pull requests. New splits stack vertically
+below 1100 points. Use ⌥⌘ with an arrow key to focus a
+pane, ⌘L to focus the composer, or `⌥⌘[` and `⌥⌘]` to rotate through the
+other open panes.
+The switcher and shortcuts skip parked reviews until both columns fit.
+Home and managed VM conversations temporarily hide the split. Open a
+project conversation to return to the other panes.
+
+Both conversations share the composer. The highlighted title shows where
+Send will go. Each conversation keeps its own draft, attachments, reading
+position and `/btw` side question. Escape dismisses the focused side question
+without interrupting the main turn.
+
+| Switch between split panes | Ask a side question |
+| --- | --- |
+| ![Open conversations by project and branch](previews/rune-light-split-switcher-small.png) | ![Side question in the lower conversation](previews/rune-dark-split-side-question-small.png) |
+
+On [Home](previews/rune-dark-home.png), the geometric Caelum wordmark takes
+its colour from the active theme. Choosing a project or worktree
+in the sidebar or [launcher](previews/rune-light-home-projects-small.png) (⇧⌘N)
+targets the unsent draft. The composer shows the destination; choosing
+**General** in the launcher clears it.
+In the project switcher, click the count to see a project’s worktrees and VMs,
+or press → to expand and ← to collapse with the search field empty. A query
+such as `rune fix/ navigation` finds a branch inside a folded project. The
+[New session launcher](previews/rune-light-launcher-search-small.png) accepts
+the same search terms.
+Click [**…** beside Search](previews/rune-dark-project-switcher-menu-small.png)
+to manage projects and worktrees. The pointer and arrow keys share a
+[single row highlight](previews/rune-light-project-switcher-menu-small.png).
+
+In the composer, **+** opens attachments, prompt templates and workspace actions.
 The agent selector beside it shows the current provider and, when available,
-its agent. Click it to switch providers or choose Build, Plan or a custom agent;
-⇧Tab cycles through the current provider’s agents. The combined model and effort
-control sits beside Send/Queue and Stop. In narrow panes those actions use icons
-and the two groups can sit on separate lines.
-Settings lives in the toolbar’s **…** workspace menu, archive
-filtering sits beside Sessions, and session actions belong to the clicked row.
-Archive Undo is a temporary bottom-centred notice above the composer, pausing on
-hover or keyboard focus. Files attach through mentions, the inspector or drops;
-images also support paste.
+its agent. Click it to switch providers or choose Build, Plan, Orchestrator or
+a custom agent. ⇧Tab cycles through the current provider’s agents. The combined
+model and effort control includes the context meter and sits beside the square
+Send/Queue and Stop actions. These controls move together to a second row when
+space is tight.
+Settings opens from the sidebar footer or the toolbar’s **…** menu.
+Session actions belong to the clicked row.
+The archive notice sits above the composer and pauses on hover or keyboard
+focus. **Archived** has its own count, disclosure and search. The trash action
+on an archived session opens a confirmation naming the conversation and its
+machine, even if another pane is active. Files attach through mentions, the
+inspector or drops; images also support paste.
 The final TypeScript tree at `82ca39d`, its regression tests and historical UI
 captures are the parity reference. `388d09e` adds the follow-intent unread repair.
 Shared controls now cover command panels, questions, dialogs and dropdowns, with
@@ -45,8 +176,8 @@ explicit loading, empty and error surfaces. Default surfaces stay neutral;
 colour is carried by markers, underlines, focus borders, links and solid actions.
 Active tool, reasoning, compaction, background-command, PR-check and update labels
 share a restrained 2.2-second text sheen; icon-only progress uses the same effect.
-Thinking uses a brain glyph, while compact generic activity markers use a clock.
-Compaction and general composer activity rely on their labels to keep them quiet.
+Thinking uses a brain glyph. Active threads and the composer use a small matrix
+drawn from the wordmark’s geometry.
 Reduced motion holds the highlight still. Tool details focus on output and errors,
 with raw arguments and successful exit codes omitted. Routine metadata belongs in
 expanded details; non-zero exits and failures remain visible. Compaction is a quiet
@@ -63,8 +194,11 @@ result, and full-output expansion preserves reading position.
 The model popover has tabs for the providers available on the current target.
 Browsing a tab leaves the draft alone until you choose a model. Search matches names,
 IDs, companies, connections and context sizes; stars pin favourites at the top.
-Use ↑/↓ and Enter to choose, or Escape to return to the editor. The effort half
-of the pill opens a slider with the model’s advertised levels. Click a stop,
+Mixed results name each connection. When all results share a connection, its
+name appears once. ↑/↓ skips unavailable models. Enter chooses the highlighted
+model and Escape returns to the editor. **Save as default** applies the current
+model, effort and agent to new sessions. Permissions are set separately.
+The effort control opens a slider with the model’s advertised levels. Click a stop,
 drag the thumb or use the arrow keys to change the next message’s effort.
 Inline patch previews open by
 default and size to their visible file headers, code and unchanged-line gaps. Short
@@ -75,22 +209,33 @@ stay in the diff headers. Headers use the conversation background, and selection
 and hunk gaps follow the theme accent. Settings uses a left section list with
 search, aligned label/control rows and page-specific heights with scrollable
 overflow. Switching sections resets scrolling and dismisses the previous page's
-dropdown. Restore defaults preserves provider credentials and worktree storage.
+dropdown. The **…** menu beside Appearance holds JSON export, import and
+appearance reset. Settings search can focus those actions directly.
+Restore defaults preserves provider credentials and worktree storage.
 Provider model fields show their friendly names.
+In Remote machines, **Add SSH machine** sits beside the list of saved hosts
+and **Create VM** beside the Boat connection. Settings search can jump to a
+saved host or a matching checkout. SSH details pair the host and endpoint
+with harness selection and saved paths. Expand **Machine stats** to see
+the same CPU history and memory usage as Overview. Boat machine stats show
+thread status, capacity and process usage above the auto-stop controls.
 Settings sections have quiet icons. About uses a theme-aware Orbit mark, a compact
 version/platform line, grouped project links and a dedicated update-status panel.
 Checking, current, available, newer-build and error states share the same panel;
 downloads appear only for an available update, with a release-page fallback when
 no matching download exists. Legacy preferences import has its own labelled row.
-The docked composer uses smoky/milky tint, a subtle gradient, a top-lit hairline and
-soft shadow. The edge stays neutral when editing; text and controls stay crisp.
-The transcript viewport ends above the composer. The flat background needs
-no backdrop-blur pass. A compact activity label follows session state between output
-events, and the queue count expands into bounded controls with per-session disclosure.
+The transcript ends above the docked composer. Its rounded surface uses a
+subtle tonal gradient and a hairline border that strengthens on focus.
+A compact activity label follows session state between output events. The queue
+count expands into one numbered list, with OpenCode inbox messages first and
+local follow-ups next. Rows reveal actions on hover or keyboard focus. The count
+and divider stay in place as messages scroll above the draft.
 Slash commands, templates, custom commands and `@`/`#` choices float above the
 editor in grouped sections with quiet glyphs and right-aligned hints. A single
 compact bar keeps the execution target, context meter, model controls and Send
-together; branch and worktree actions live in the target menu.
+together. The target menu groups machines above branches and worktrees, with
+the current checkout and **New worktree…** first in the Git section. A search
+field appears when the choices exceed the available height.
 The docked editor grows naturally with its draft, up to a window-aware 420-point
 limit, and shrinks as text is removed. It preserves native selection and undo;
 each session keeps its scroll position. The height budget reserves conversation
@@ -101,58 +246,96 @@ filename/path header, the Files syntax palette, original line numbers and a quie
 snapshot/Copy footer. Longer captures scroll in the code surface. Image previews
 share the zoom/pan reader. Reads and failures
 are named per file in the originating draft.
-PR review restores Overview /
-Files changed, searchable file/thread navigation, inline feedback and a
-selected-feedback bar naming its destination session.
-The overview has a centred 960-point reading column, separate review/check/branch
-rows, expandable checks and a joined GitHub-green merge button and method dropdown.
-Filename tabs in the conversation inspector have an active underline, integrated
-hover/focus close controls and a compact Add to prompt / Add selection toolbar.
+PR review has Overview and Files changed tabs, searchable file/thread navigation,
+inline feedback and a selected-feedback bar naming its destination session.
+In **Files changed**, ⌘F focuses the [file filter](previews/rune-light-review-file-search-small.png).
+Combine parts of a path, a previous filename or a status such as `renamed`.
+Renamed files show their previous path. Use ↑/↓ to browse without moving
+the diff, then Enter to jump to the file.
+With the diff focused, press `n` or `p` to move between
+[review threads](previews/rune-dark-review-thread-navigation-small.png)
+in patch order. The toolbar counts threads in loaded files. The file list
+shows up to three nearby links, including the current thread. A jump opens
+resolved threads and reveals outdated or file-level comments below their file.
+Switching PRs preserves each review’s tab, file filter, reading position and
+pending comment. A new revision invalidates comments on the previous head.
+On wide windows, choose **Split right** in review or press ⇧↵ on a pull
+request in ⌘K. The conversation and [review](previews/rune-light-review-split.png)
+each have an editor in their own column. **Expand review** and **Back to split**
+keep the same diff, pending comment and conversation draft.
+The [PR overview](previews/rune-dark-overview-image.png) gives the description
+and discussion their own reading column. At 936 points and wider, merge actions
+and checks scroll independently on the right. In a narrow pane they move above
+the description. **Checks** names the first failing job even when collapsed.
+Cancelled runs have a separate count and keep their link to GitHub.
+The merge action and method dropdown share the theme’s primary fill.
+The source viewer keeps Add to prompt / Add selection, refresh and find in its
+sticky header. Changes and PR navigation put the filename before the directory.
 Shared dropdowns keep field controls distinct from quiet
 inline composer choices. Worktree creation provides a selected suggested branch,
-searchable base and automatic location preview. Background commands show three
-visual lines and open a captured-session output reader. Hide/Show collapses them to
-a command-count row, remembered per session during the app run. Sessions waiting on
+searchable base and automatic location preview. The manager separates current
+activity from branch, PR and cleanup information. The row’s **…** menu and
+right-click menu share split, path, rename and deletion actions.
+Background commands show three visual lines and open a captured-session output
+reader. Hide/Show collapses them to a command-count row, remembered per session
+during the app run. Sessions waiting on
 background commands show a waiting label in the workspace accent until foreground
-work resumes or the last command finishes. User messages use
-content-sized neutral Markdown bubbles with grouped attachments and copy actions.
-Statistics uses summary/chart/token/model sections; timeline has date groups,
-excerpts, highlighted search and stable prompt jumps.
+work resumes or the last command finishes. Prompts use a left rule and a
+neutral fill. Response actions appear on hover or keyboard focus.
+Statistics pairs the summary metrics at narrow widths. The daily chart supports
+hover and arrow keys, with the step count and peak for the visible range below
+it. Proportional bars show the token mix; model rows align tokens, steps and
+cost.
+
+Timeline connects turns along a thin line. The filled dot tracks the reading
+position while the row highlight follows keyboard selection. Prompts wrap above
+muted reply excerpts. Local day breaks and times use recorded timestamps;
+undated turns stay in sequence. Search and bookmarks open the matching message
+in its original pane.
 
 | | Historical polished reference | Native Caelum |
 | --- | --- | --- |
 | Dark workspace | ![Reference dark](previews/react-dark.png) | ![Native dark](previews/rune-dark.png) |
 | Light inspector | ![Reference inspector](previews/react-light-inspector.png) | ![Native inspector](previews/rune-light-inspector.png) |
 
-The project-tinted conversation heading opens the prompt timeline. Beside it,
-**Needs input** takes precedence over a link to requested PR changes. The
-toolbar's tiled button opens the conversation overview (⌘J); **…** still opens
-the workspace menu.
-
-The overview shows conversations with running or queued work, or a question or
-approval waiting for the reader. Cards disappear when conversations go idle;
-those still active keep their relative order. They share the sidebar's project
-colours and sit over a still version of Home's ASCII sky. A running card gives
-its two lines to the current exchange; a small status label carries the elapsed
-time. **Needs input** moves
-between pending requests. When all work finishes, the [idle overview](previews/rune-light-conversation-overview-idle-small.png)
-explains which conversations will appear.
+Overview (⌘J) groups sessions into **Waiting for you**, **Running** and
+**Settled**. Questions and approvals have inline actions. The counts above
+the tabs navigate pending requests or filter the list. When there is active
+work, three or more settled sessions start folded. [Search](previews/rune-dark-overview-search-small.png)
+reveals matches inside folded groups. Clear the field to restore the previous
+disclosures. The archive button switches the tab to [Archived](previews/rune-light-overview-archive-small.png)
+with its own count. Selecting a live status returns to active sessions.
+Search can also combine a project with a [pull request number](previews/rune-light-overview-pr-search-small.png)
+or a [worktree branch](previews/rune-dark-overview-worktree-search-small.png).
+Use ↑/↓ in the search field to move through any of the three lists, then
+Enter to open the highlighted result. In a [split](previews/rune-dark-split-overview.png),
+⌘J opens Overview in the focused pane or focuses the existing Overview.
+The other conversation stays in view, even in a
+[stacked layout](previews/rune-light-split-overview-small.png).
+From **Pull requests**, Back or Escape returns to the same filter and highlighted
+PR. On wide windows, press ⇧↵ to [review beside the list](previews/rune-dark-overview-review.png).
+Choosing another PR updates that column. At 800 points the
+[review fills the window](previews/rune-light-overview-review-small.png).
 
 | Conversation overview | Compact overview |
 | --- | --- |
-| ![Active conversations with a question, a running turn, an approval and a queued prompt](previews/rune-dark-conversation-overview.png) | ![The same active conversations in two columns in light mode](previews/rune-light-conversation-overview-small.png) |
+| ![Active conversations with a question, a running turn, an approval and a queued prompt](previews/rune-dark-conversation-overview.png) | ![The same session groups in compact light mode](previews/rune-light-conversation-overview-small.png) |
 
 | Requested PR changes · compact | Workspace menu · compact |
 | --- | --- |
 | ![Session title with a link to requested changes](previews/rune-dark-session-review-feedback-small.png) | ![File search and local changes in the workspace menu](previews/rune-light-workspace-menu-small.png) |
 
-| Frosted composer · working and queued | Frosted composer · idle |
+| Composer · working and queued | Composer · idle |
 | --- | --- |
-| ![Smoky docked composer](previews/rune-dark-composer-queued.png) | ![Milky docked composer](previews/rune-light-composer-empty.png) |
+| ![Dark docked composer](previews/rune-dark-composer-queued.png) | ![Light docked composer](previews/rune-light-composer-empty.png) |
 
-| Expanded queue · compact | Attachments · compact |
+| Local queue · compact | Attachments · compact |
 | --- | --- |
-| ![Expanded queue controls](previews/rune-dark-composer-queue-expanded-small.png) | ![Wrapped attachment chips](previews/rune-light-composer-attachments-small.png) |
+| ![Numbered local follow-ups with a pause action](previews/rune-dark-composer-queue-expanded-small.png) | ![Wrapped attachment chips](previews/rune-light-composer-attachments-small.png) |
+
+| OpenCode queue · compact | Scrolled queue · compact |
+| --- | --- |
+| ![Five visible follow-ups above the draft](previews/rune-dark-composer-inbox-expanded-small.png) | ![The queue count stays visible as the hovered message reveals its remove action](previews/rune-light-composer-inbox-scrolled-small.png) |
 
 | Natural prompt growth | Long prompt · compact |
 | --- | --- |
@@ -201,9 +384,9 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Native crowded](previews/rune-dark-crowded.png) | ![Native images](previews/rune-light-images.png) |
 
-| Caret-aware PR mentions | Check status and timing |
+| Caret-aware PR mentions | Selected review feedback |
 | --- | --- |
-| ![Native mentions](previews/rune-dark-mentions.png) | ![Native checks](previews/rune-dark-checks.png) |
+| ![Native mentions](previews/rune-dark-mentions.png) | ![Selected comment and destination session](previews/rune-dark-checks.png) |
 
 | Searchable models | Compact session actions |
 | --- | --- |
@@ -212,6 +395,10 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | Company and connection search | Compact settings catalogue |
 | --- | --- |
 | ![Grouped model search](previews/rune-dark-models-search-small.png) | ![Settings model picker](previews/rune-light-models-settings-small.png) |
+
+| Saved model defaults | Saved SSH checkout in Settings |
+| --- | --- |
+| ![Selected model with Saved as default in the footer](previews/rune-dark-models-saved-small.png) | ![Machine, endpoint and matching path](previews/rune-light-ssh-settings-search-small.png) |
 
 | Project/provider launcher | Background commands |
 | --- | --- |
@@ -229,9 +416,13 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Native provider error](previews/rune-light-provider-error.png) | ![Native questions](previews/rune-dark-questions-small.png) |
 
-| Populated statistics | Prompt timeline |
+| Populated statistics | Timeline · compact |
 | --- | --- |
-| ![Native statistics](previews/rune-light-stats.png) | ![Native timeline](previews/rune-dark-timeline-small.png) |
+| ![Native statistics](previews/rune-light-stats.png) | ![Current turn and local day break](previews/rune-dark-timeline-small.png) |
+
+| Timeline · conversation drawer | Timeline · bookmarks |
+| --- | --- |
+| ![Wrapped prompts, reply excerpts and turn status](previews/rune-dark-vercel-timeline.png) | ![A saved prompt and a saved reply](previews/rune-light-timeline-bookmarks-small.png) |
 
 | Compact PR workspace | In-session working indicator |
 | --- | --- |
@@ -239,7 +430,7 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 
 | Compact token/model breakdown | Timeline search |
 | --- | --- |
-| ![Native statistics details](previews/rune-dark-stats-details-small.png) | ![Native prompt search](previews/rune-light-timeline-search-small.png) |
+| ![Native statistics details](previews/rune-dark-stats-details-small.png) | ![Highlighted reply match with its prompt](previews/rune-light-timeline-search-small.png) |
 
 | Readable PR overview | Temporary archive Undo |
 | --- | --- |
@@ -269,17 +460,21 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Custom session actions](previews/rune-dark-context-session.png) | ![Custom editing actions](previews/rune-light-context-editor-small.png) |
 
-| Caelum worktrees | Compact project navigation |
+| Worktree activity | Branch search |
 | --- | --- |
-| ![Caelum worktree folders and activity](previews/rune-dark-sidebar-worktrees.png) | ![Worktrees inside their parent project](previews/rune-light-sidebar-worktrees-small.png) |
+| ![Working and queued sessions across worktrees](previews/rune-dark-sidebar-worktrees-vercel.png) | ![Matching worktree inside its parent project](previews/rune-light-project-switcher-search-small.png) |
 
-| Multiple project groups | Project-scoped worktree manager |
+| Project switcher | Project-scoped worktree manager |
 | --- | --- |
-| ![Worktree ownership across projects](previews/rune-dark-sidebar-worktrees-projects.png) | ![Compact Caelum worktree manager](previews/rune-light-worktree-manager-small.png) |
+| ![Project initials and worktree counts](previews/rune-dark-project-switcher-small.png) | ![Compact Caelum worktree manager](previews/rune-light-worktree-manager-small.png) |
 
-| Vercel worktrees | Compact Vercel worktrees |
+| Discard local worktree changes | Confirm the checkout path |
 | --- | --- |
-| ![Flat Vercel worktree hierarchy](previews/rune-dark-sidebar-worktrees-vercel.png) | ![Light Vercel worktrees](previews/rune-light-sidebar-worktrees-vercel-small.png) |
+| ![Discard and delete in dark mode](previews/rune-dark-worktree-discard-small.png) | ![Discard and delete in light mode](previews/rune-light-worktree-discard-small.png) |
+
+| New session: search by machine and folder | Matching checkout |
+| --- | --- |
+| ![Saved host found by name and path](previews/rune-dark-ssh-launcher-search-small.png) | ![Highlighted checkout with its branch and harness](previews/rune-light-ssh-launcher-match-small.png) |
 
 | Compact file tabs | Tool icons and details |
 | --- | --- |
@@ -293,9 +488,33 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Native check details](previews/rune-light-check-details.png) | ![Native branch behind](previews/rune-dark-merge-behind-small.png) |
 
-| Vercel workspace | Vercel appearance setting |
+| Appearance · light | Appearance · dark |
 | --- | --- |
-| ![Native Vercel workspace](previews/rune-dark-vercel.png) | ![Native Vercel settings](previews/rune-dark-vercel-settings-small.png) |
+| ![Light appearance preferences](previews/rune-light-vercel-select-small.png) | ![Dark appearance preferences](previews/rune-dark-vercel-settings-small.png) |
+
+| Remote machines | SSH checkout |
+| --- | --- |
+| ![Saved SSH hosts and Boat connection settings](previews/rune-light-ssh-machines-small.png) | ![Harness, checkout folder and saved checkouts on an SSH host](previews/rune-dark-ssh-machine-detail-small.png) |
+
+| Project execution target | SSH branch and worktree choices |
+| --- | --- |
+| ![Choose a personal machine for a local project](previews/rune-dark-ssh-project-target-small.png) | ![Return to the laptop or create an SSH worktree](previews/rune-light-ssh-active-target-small.png) |
+
+| Branch and worktree search | SSH folder search |
+| --- | --- |
+| ![Matching branches and a linked worktree](previews/rune-dark-ssh-target-search-small.png) | ![Filtering the current directory on the host](previews/rune-light-ssh-folder-search-small.png) |
+
+| Archive a remote session | Permanent deletion |
+| --- | --- |
+| ![Undo with the archived session and host](previews/rune-light-ssh-archive-small.png) | ![Confirmation identifying the session, machine and provider](previews/rune-dark-ssh-delete-small.png) |
+
+| Laptop and SSH activity | SSH stats in Settings |
+| --- | --- |
+| ![Recent CPU and memory for each machine](previews/rune-dark-ssh-stats-overview.png) | ![Machine stats before opening an SSH checkout](previews/rune-light-ssh-stats-settings-small.png) |
+
+| Boat machine stats | Appearance actions |
+| --- | --- |
+| ![Machine activity and auto-stop controls](previews/rune-light-remote-machine-small.png) | ![Import selected from Settings search](previews/rune-dark-settings-search-import-small.png) |
 
 | About Caelum | Available update |
 | --- | --- |
@@ -313,25 +532,24 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Native hidden commands](previews/rune-dark-shells-hide-small.png) | ![Native reopened commands](previews/rune-light-shells-reopen-small.png) |
 
-| Projects and pull requests | Compact sidebar |
+| Sessions across projects | Compact sidebar |
 | --- | --- |
 | ![Native populated sidebar](previews/rune-light-sidebar-projects.png) | ![Native compact sidebar](previews/rune-dark-sidebar-projects-small.png) |
 
-Projects and Pull requests receive content-aware shares of sidebar height and
-independent scrollbars. Two-line project cards keep branch/status information and
-visible worktree/close actions. Closing a project retains its sessions, drafts and
-running work for reopening; arrow keys navigate the lists and project actions.
+Each session has a title line and a second line for branch or pull request,
+status and age. The project appears there only when it isn't already in the
+group heading. Actions appear on hover or keyboard focus, leaving the full
+title width available at rest. Closing a project retains its sessions, drafts
+and running work for reopening.
 
 [Earlier before/after comparison (`6e56970` → `9281793`)](previews/rune-refinement-comparison.png)
 records the previous composer, Files inspector, merge panel and tool-header pass
 using matching fixture content.
 
-Five theme families and six accent colours (plus the theme default) apply across
-the workspace. **Vercel** uses a pure-black workspace and sidebar, subtly raised panels,
-a soft hairline sidebar divider with fading ends and monochrome controls, with a
-corresponding light palette.
-Existing Black backgrounds preferences migrate to Vercel. Theme cards wrap in
-compact Settings and preview the current light/dark appearance.
+Settings offers six theme families and six accent colours plus the theme default.
+The light and dark menus each have a live preview. **Vercel** uses a pure-black
+dark workspace, a white light workspace, hairline dividers and monochrome controls.
+Saved choices take precedence. Existing Black backgrounds preferences migrate to Vercel.
 Rune follows system reduced-motion preferences. Use the running
 application to judge focus, typing, scrolling, pane motion and OS context menus;
 headless replays provide deterministic interaction coverage.
@@ -343,6 +561,7 @@ or inside `nix develop`:
 
 ```sh
 python3 apps/desktop/preview/capture.py
+python3 apps/desktop/preview/capture.py --only vercel-solo --only vercel-workspace --only review
 python3 apps/desktop/preview/capture.py --only mermaid --only markdown-preview
 cargo run --locked -p caelum-desktop -- --design-fixture
 

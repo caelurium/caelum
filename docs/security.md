@@ -35,13 +35,19 @@ The OpenCode adapter first discovers the registered background service, accepts 
 **Settings → Remote machines → Add SSH machine…** stores only a display name,
 an OpenSSH destination, an optional port and the checkout paths chosen for that
 machine. It does not store a key, password or provider credential. The address
-may be an SSH config alias or `[user@]host`; Caelum does not resolve or contact
-it until the user browses, creates or opens a checkout.
+may be an SSH config alias or `[user@]host`. Saving or editing the endpoint
+does not connect. Caelum contacts the host to read machine stats or when you
+browse, create or open a checkout.
 
 - Caelum runs the system `ssh` with the user's own configuration, identity
   files, agent and `known_hosts`. It uses strict host-key checking and does not
   add unknown hosts or accept changed host keys automatically. Authentication
   failures and host-key problems are reported with a manual diagnostic command.
+- Expanding **Overview → Activity & usage** samples the visible SSH rows.
+  **Machine stats** also requests readings for the selected host. Caelum reads
+  aggregate CPU and memory every five seconds over a verified SSH connection.
+  Sampling needs no repository or provider, and the short CPU history stays
+  in memory. Leaving the view or putting Caelum in the background stops sampling.
 - Checkout paths must be absolute and normalized. The connection verifies over
   SSH that the selected directory is the Git top-level directory before any
   provider work starts. Remote file and Git operations stay under that checkout.
@@ -52,6 +58,11 @@ it until the user browses, creates or opens a checkout.
 - Codex or OpenCode must already be installed and configured on the host.
   Caelum uses the host’s provider credentials and extensions. It does not copy
   local provider credentials or install host packages.
+- For OpenCode, Caelum starts the SSH user’s installed v2 service when its
+  registration is missing or the registered process has exited. It reads the
+  registration over SFTP, forwards only a loopback listener, and verifies the
+  live PID, version and session API. An incompatible live service is never
+  replaced. Disconnecting leaves the shared service running.
 - Ordinary LAN and SSH reachability is used. A Tailscale address requires only
   that the user's existing SSH configuration and key work; Caelum has no
   Tailscale account or API integration.

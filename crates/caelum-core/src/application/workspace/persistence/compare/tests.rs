@@ -74,6 +74,7 @@ fn every_persisted_field_participates_in_change_detection() {
         ("codeFont", json!("MonoLisa")),
         ("peacefulMode", json!(true)),
         ("sessionScope", json!("currentProject")),
+        ("projectOrder", json!(["/b", "", "/a"])),
         ("defaultProvider", json!("opencode")),
         ("worktreeDirectory", json!("checkouts")),
         ("worktreeExpanded", json!({"/a":true})),

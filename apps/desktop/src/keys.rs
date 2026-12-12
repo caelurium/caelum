@@ -48,6 +48,13 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.live.as_ref().is_some_and(|l| l.models.is_open()) {
         return models::key(s, ev, tx);
     }
+    if ev.key == Key::Escape
+        && s.live.is_some()
+        && (tx.focus_within("ssh-browser") || tx.focused() == Some("ssh-browse"))
+        && remote::dismiss_ssh_browser(s, tx)
+    {
+        return true;
+    }
     if s.live.is_some() && live::live(s).panels.modal().is_some() {
         return runner::on_key(s, ev, tx) || panels::on_key(s, ev, tx);
     }
@@ -72,7 +79,7 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 && !l.base_obscured()
                 && !tx.focus_within("workspace-route")
             {
-                if completion::on_key(s, ev, tx) {
+                if completion::on_key(s, ev, tx) || commands::side_key(s, ev, tx) {
                     return true;
                 }
                 if s.working() {
@@ -100,6 +107,7 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         && (overview::on_key(s, ev, tx)
             || questions::on_key(s, ev, tx)
             || split::on_key(s, ev, tx)
+            || panels::review_file_shortcut(s, ev, tx)
             || live::sidebar_key(s, ev, tx)
             || completion::on_key(s, ev, tx)
             || panels::on_key(s, ev, tx)

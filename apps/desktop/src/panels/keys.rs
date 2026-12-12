@@ -49,7 +49,7 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         live_mut(s).panels.searching_sessions = false;
     } else if ev.key == Key::Escape && live(s).panels.screen == Screen::Review {
         if !review::close_editor(s, tx) {
-            live_mut(s).panels.screen = Screen::Conversation;
+            review::return_to_workspace(s, tx);
         }
     } else {
         return false;

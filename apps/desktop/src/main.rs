@@ -43,8 +43,7 @@ mod tests;
 
 use app::spec;
 use rune::{
-    Cx, El, Icon, Key, KeyEvent, ScrollSpec, Spring, TextStyle, Tx, col, icon, row, text,
-    text_input,
+    Cx, El, Icon, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, icon, row, text, text_input,
 };
 use rune_kit::diff::{DiffMode, DiffView};
 use rune_kit::shell::{
@@ -187,7 +186,7 @@ fn transcript(
     }
     let mut content = col()
         .w_full()
-        .max_w(840.0)
+        .max_w(theme::READING_WIDTH)
         .px(padding)
         .pt(28.0)
         .pb(28.0 + composer::clearance())
@@ -421,39 +420,23 @@ fn peaceful_toggle(s: &Workspace, k: &Kit) -> Option<El> {
     }
     let active = l.app.preferences.peaceful_mode;
     let button = if active {
-        k.interactive(
-            row()
-                .h(28.0)
-                .px(8.0)
-                .gap(5.0)
-                .center_y()
-                .radius(6.0)
-                .fill(k.alpha(k.c.bg_accent, 0.14))
-                .border(1.0, k.alpha(k.c.text_accent, 0.25))
-                .child(icon(&ui::PEACEFUL, 13.0).color(k.c.text_accent))
-                .child(
-                    text("Peaceful")
-                        .font(k.ty.small_medium)
-                        .color(k.c.text_accent),
-                ),
-        )
-        .role("button")
-        .label("Disable peaceful mode")
-        .help("Show tool calls and reasoning")
-        .focusable(true)
-        .focus_ring(1.5, 0.0, k.c.border_focus)
-        .on_press(|s: &mut Workspace| {
-            live::live_mut(s).app.preferences.peaceful_mode = false;
-        })
+        quiet_button(&ui::PEACEFUL_FILLED, "Peaceful mode")
+            .variant(IconButtonVariant::Ghost)
+            .help("Peaceful mode · Show tools and reasoning")
     } else {
-        quiet_button(&ui::PEACEFUL, "Enable peaceful mode")
+        quiet_button(&ui::PEACEFUL, "Peaceful mode")
+            .help("Peaceful mode · Hide tools and reasoning")
+    };
+    Some(
+        button
             .on_press(|s: &mut Workspace| {
-                live::live_mut(s).app.preferences.peaceful_mode = true;
+                let p = &mut live::live_mut(s).app.preferences;
+                p.peaceful_mode = !p.peaceful_mode;
             })
             .build(k)
-            .help("Hide tool calls and reasoning")
-    };
-    Some(button.key("peaceful-mode-toggle"))
+            .checked(active)
+            .key("peaceful-mode-toggle"),
+    )
 }
 
 fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
@@ -479,7 +462,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     if settings::is_open(s) {
         return settings::window(s, &k, cx.titlebar_inset(), &mut layers);
     }
-    // Both the split view and the activity rail use the outer window's breakpoint.
+    // Pane placement uses the outer window, independent of the current dock widths.
     let window_width = cx
         .layout_size("workspace-root")
         .map_or(1280.0, |size| size[0]);
@@ -496,16 +479,9 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let main_rect = cx.layout("main-pane");
     let width = main_rect.map_or(840.0, |r| r[2]);
     let height = main_rect.map_or(720.0, |r| r[3]);
-    let split_visible = s
-        .live
-        .as_ref()
-        .is_some_and(|l| l.split.is_visible(window_width));
+    let split_visible = s.live.as_ref().is_some_and(|l| l.shows_split(window_width));
     let padding = if width < 540.0 { 16.0 } else { 32.0 };
-    let transcript_padding = if split_visible
-        && s.live
-            .as_ref()
-            .is_some_and(|l| l.split.orientation == split::SplitOrientation::Vertical)
-    {
+    let transcript_padding = if s.live.as_ref().is_some_and(|l| l.shows_columns()) {
         20.0
     } else {
         padding
@@ -539,13 +515,9 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                     transcript_padding,
                     &mut layers,
                 ))
-                .child(composer::overlay(composer(
-                    s,
-                    &k,
-                    padding,
-                    width > 760.0,
-                    &mut layers,
-                )))
+                .children((!split_visible).then(|| {
+                    composer::overlay(composer(s, &k, padding, width > 760.0, &mut layers))
+                }))
                 .child(
                     col()
                         .pin(Some(0.0), Some(1.0), Some(0.0), Some(0.0))
@@ -598,7 +570,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             pane_border,
             &mut layers,
         );
-        if has_composer {
+        if has_composer && split::composer_column(live::live(s)).is_none() {
             split::dock_composer(
                 live::live(s),
                 panes,
@@ -618,11 +590,11 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     } else {
         main
     };
-    let main = main.children((vercel && sidebar_pane.is_open()).then(|| {
+    let sidebar_divider = |left, right| {
         rune::el()
             .key("sidebar-divider")
             .w(1.0)
-            .pin(Some(0.0), Some(8.0), None, Some(12.0))
+            .pin(left, Some(8.0), right, Some(12.0))
             .linear_gradient(
                 std::f32::consts::PI,
                 [
@@ -633,7 +605,9 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 ],
             )
             .a11y_hidden()
-    }));
+    };
+    let main =
+        main.children((vercel && sidebar_pane.is_open()).then(|| sidebar_divider(Some(0.0), None)));
     // In the live workspace the single global titlebar above covers this band; the shell
     // keeps it only as the reserved drag/traffic-light height. Fixture views keep the
     // standalone header.
@@ -664,6 +638,10 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let mut shell_kit = k.clone();
     shell_kit.radius.lg = 0.0;
     shell_kit.c.border_muted = k.c.bg_base;
+    if vercel && layout.peek_sidebar {
+        // Rune's peek surface already paints the same bg_deep as the dock.
+        shell_kit.elevation.floating.clear();
+    }
     let translucent = cfg!(target_os = "macos")
         && sidebar_pane.is_open()
         && s.live
@@ -689,12 +667,18 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             &sidebar_pane,
             move |s: &mut Workspace| {
                 if layout.peek_sidebar {
-                    &mut s.terminal_sidebar
+                    &mut s.compact_sidebar
                 } else {
                     &mut s.sidebar
                 }
             },
-            if sidebar_pane.is_open() || sidebar_pane.is_peeking() {
+            if vercel && sidebar_pane.is_peeking() {
+                sidebar(s, &k, false).child(sidebar_divider(None, Some(0.0)))
+            } else if sidebar_pane.is_peeking() {
+                sidebar(s, &k, false)
+                    .fill(k.c.layer_01)
+                    .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_base)
+            } else if sidebar_pane.is_open() {
                 sidebar(s, &k, translucent)
             } else {
                 rune::el()
@@ -722,7 +706,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .frame_inset(0.0)
         .sidebar_padding(inset, inset)
         .sidebar_toggle(SidebarToggle::new())
-        .pane_motion(PaneMotion::new().spring(Spring::new(0.22, 0.0)))
+        .pane_motion(PaneMotion::new().spring(k.motion.disclosure))
         .reduced_motion(cx.is_reduced_motion());
     let shell = if layout.peek_sidebar {
         shell.sidebar_peek(shell::SidebarPeek::new().edge(0.0, std::time::Duration::ZERO))
@@ -742,15 +726,8 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         context::overlay(s, &k, &mut layers);
         live::delete_confirmation(s, &k, &mut layers);
     }
-    let titlebar = ui::titlebar::view(
-        s,
-        &k,
-        cx,
-        window_width,
-        sidebar_pane.is_open() || sidebar_pane.is_peeking(),
-        pane_border,
-    );
-    let body = layout.columns(s, &k, shell, window_width);
+    let titlebar = ui::titlebar::view(s, &k, cx, window_width, sidebar_pane, pane_border);
+    let body = layout.columns(s, &k, shell, pane_border);
     col()
         .key("workspace-root")
         .w_full()
@@ -772,6 +749,12 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .a11y_hidden()
         }))
         .child(body)
+        .children(
+            s.live
+                .as_ref()
+                .filter(|_| !s.sidebar_visible())
+                .and_then(|_| live::background_approval(s, &k, false)),
+        )
         .children(titlebar)
         .children(layers)
 }

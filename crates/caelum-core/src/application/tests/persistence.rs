@@ -241,6 +241,7 @@ fn archive_delete_and_worktree_removal_do_not_wait_for_in_flight_saves() {
     app.task(Task::RemoveWorktree {
         project: "/a".into(),
         path: "/worktrees/a".into(),
+        discard: None,
     });
     let commands = app.commands();
     assert!(commands

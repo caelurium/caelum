@@ -8,8 +8,25 @@ use crate::{
     select::Select,
     ui,
 };
-use rune::{Color, El, SurfaceFit, TextStyle, col, el, icon, text_input};
+use rune::{Color, El, Shape, SurfaceFit, TextStyle, canvas, col, el, text_input};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
+
+pub(crate) fn wordmark(k: &Kit, scale: f32) -> El {
+    // One outline per letter on a nine-unit grid, with reverse contours for the counters.
+    const CAELUM: &str = "
+        M9 18H47V29H11V54H47V65H9V56H0V27H9Z
+        M57 18H95V27H104V65H66V56H57V45H66V36H93V29H57Z M68 47V54H93V47Z
+        M123 18H152V27H161V47H125V54H161V65H123V56H114V27H123Z M125 29V36H150V29Z
+        M171 0H191V54H200V65H189V56H180V11H171Z
+        M210 18H221V54H246V18H257V65H219V56H210Z
+        M267 18H296V27H303V18H323V27H332V65H321V29H305V65H294V29H278V65H267Z";
+    let shape = Shape::new()
+        .view_box(332.0, 65.0)
+        .fill_svg(CAELUM, k.c.text_base);
+    canvas(shape)
+        .size(332.0 * scale, 65.0 * scale)
+        .label("Caelum")
+}
 
 pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) -> El {
     let l = live(s);
@@ -44,13 +61,9 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
         .w_full()
         .max_w(688.0)
         .px(if size[2] < 540.0 { 20.0 } else { 24.0 })
-        .gap(22.0)
+        .gap(if compact { 14.0 } else { 18.0 })
         .items_center()
-        .child(
-            icon(&crate::ORBIT, if compact { 32.0 } else { 42.0 })
-                .color(k.c.text_base)
-                .a11y_hidden(),
-        )
+        .child(wordmark(k, if compact { 0.4 } else { 0.5 }).key("home-wordmark"))
         .child(composer(s, k, layers))
         .children(crate::starters::home(s, k))
         .children(
@@ -68,24 +81,12 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
                 .or(l.app.error.as_ref())
                 .map(|error| ui::notice("Workspace error", error, k).role("alert")),
         );
-    let scrim = if is_default {
-        k.dark.then(|| {
-            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .gradient(Color::BLACK.alpha(0.06), Color::BLACK.alpha(0.55))
-                .a11y_hidden()
-        })
+    let (top, bottom) = if is_default && k.dark {
+        (Color::BLACK.alpha(0.18), Color::BLACK.alpha(0.65))
     } else if k.dark {
-        Some(
-            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .gradient(Color::BLACK.alpha(0.28), Color::BLACK.alpha(0.62))
-                .a11y_hidden(),
-        )
+        (Color::BLACK.alpha(0.28), Color::BLACK.alpha(0.62))
     } else {
-        Some(
-            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .gradient(k.alpha(k.c.bg_base, 0.36), k.alpha(k.c.bg_base, 0.62))
-                .a11y_hidden(),
-        )
+        (k.alpha(k.c.bg_base, 0.36), k.alpha(k.c.bg_base, 0.62))
     };
     col()
         .key("home")
@@ -94,7 +95,11 @@ pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) 
         .min_h(0.0)
         .clip_rounded(0.0)
         .child(background)
-        .children(scrim)
+        .child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .gradient(top, bottom)
+                .a11y_hidden(),
+        )
         .child(
             col()
                 .key("home-scroll")
@@ -134,7 +139,7 @@ fn destination(s: &Workspace, k: &Kit) -> El {
         .on_toggle(super::destination_picker)
         .trigger(k)
         .self_start()
-        .help(path.unwrap_or("General (no project)"))
+        .help(path.unwrap_or("Change destination"))
 }
 
 fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
@@ -146,13 +151,13 @@ fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .label("Home message")
         .placeholder(
             if l.app.home_provider() == caelum_core::application::Provider::OpenCode {
-                "Describe a task, ask a question, or use $ for skills…"
+                "Ask anything or use $ for skills…"
             } else {
-                "Describe a task or ask a question…"
+                "Ask anything…"
             },
             k.c.text_muted,
         )
-        .help("Enter to start a new session · Shift+Enter for a new line")
+        .description("Enter to start a new session · Shift+Enter for a new line")
         .color(k.c.text_base)
         .selection_color(k.selection())
         .w_full()
@@ -178,7 +183,7 @@ fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .role("form")
         .label("Start a new session")
         .w_full()
-        .gap(10.0)
+        .gap(6.0)
         .child(destination(s, k))
         .children(
             (l.app.home.attaching > 0 || !l.app.home.draft.attachments.is_empty())
@@ -213,7 +218,8 @@ fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .on_press_tx(super::send)
                 .build_composer_action(k)
                 .key("home-send")
-                .label("Start session"),
+                .label("Start session")
+                .help("Start session · Enter\nShift+Enter for a new line"),
             None,
         ));
     chrome::dock(s, k, ui::composer_surface(card, k), None, layers)

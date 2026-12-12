@@ -290,12 +290,20 @@ fn general_chat_starts_from_home_and_attaches_to_a_project_from_heading() {
     assert_destination(&rt, "caelum");
     choose_destination(&mut rt, "launch-general");
     assert_destination(&rt, "General");
+    assert_eq!(
+        element(&rt, "sidebar-project-name").text.as_deref(),
+        Some("General")
+    );
     click(&mut rt, "home-send");
     advance(&mut rt, 0.2);
 
     let index = live(&rt.state).app.selected.unwrap();
     assert_eq!(live(&rt.state).panels.screen, Screen::Conversation);
     assert!(live(&rt.state).app.sessions[index].unbound);
+    assert_eq!(
+        element(&rt, "sidebar-project-name").text.as_deref(),
+        Some("General")
+    );
     assert!(rt.find("attach-project").is_some());
 
     // Complete the initial Start command so the session is idle and can be attached to an open project.
@@ -344,6 +352,10 @@ fn general_chat_starts_from_home_and_attaches_to_a_project_from_heading() {
     let l = live(&rt.state);
     assert!(!l.app.sessions[index].unbound);
     assert_eq!(l.app.sessions[index].scope.project, target);
+    assert_eq!(
+        element(&rt, "sidebar-project-name").text.as_deref(),
+        Some("caelum")
+    );
     assert!(rt.find("attach-project").is_none());
 
     // Returning to Home with General selected shows only General chats in the sidebar;
@@ -624,18 +636,12 @@ fn home_background_presets_decode_swap_and_persist() {
         advance(&mut rt, 0.2);
         let bg = live(&rt.state).home.background.as_ref().unwrap();
         assert_eq!(bg.id, preset.id);
-        assert!(
-            bg.dark.error().is_none(),
-            "preset {} failed dark decode: {:?}",
-            preset.id,
-            bg.dark.error()
-        );
-        assert!(
-            bg.light.error().is_none(),
-            "preset {} failed light decode: {:?}",
-            preset.id,
-            bg.light.error()
-        );
+        bg.dark
+            .wait()
+            .unwrap_or_else(|e| panic!("{} dark: {e}", preset.id));
+        bg.light
+            .wait()
+            .unwrap_or_else(|e| panic!("{} light: {e}", preset.id));
         assert_eq!(
             rt.find("home-ascii").is_some(),
             preset.id == crate::home::backgrounds::DEFAULT

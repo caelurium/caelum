@@ -45,10 +45,8 @@ impl Live {
         {
             marks.push(mark);
         }
-        if self.split.is_visible(self.window_width.get())
-            && let Some(crate::split::SecondaryPane::Session(index)) =
-                self.split.visible_secondary()
-            && let Some(mark) = self.reading_bookmark_for("split", *index)
+        if let Some(index) = self.last_secondary
+            && let Some(mark) = self.reading_bookmark_for("split", index)
         {
             marks.push(mark);
         }
@@ -59,6 +57,14 @@ impl Live {
     pub(super) fn capture_density_anchor(&self) {
         let current = self.current_reading_marks();
         if !self.density_reanchor {
+            // A resize may lay out the workspace more than once before poll.
+            // Keep the last readable frame until the disappearing pane is parked.
+            if self.last_secondary.is_some()
+                && self.last_secondary != self.secondary_session()
+                && !current.iter().any(|m| m.prefix == "split")
+            {
+                return;
+            }
             *self.reading_anchor.borrow_mut() = current;
             return;
         }
@@ -78,24 +84,15 @@ impl Live {
     }
 
     fn settle_density_reading(&mut self) {
-        for prefix in ["live", "split"] {
-            if prefix == "split" && !self.split.is_visible(self.window_width.get()) {
-                continue;
-            }
-            let index = if prefix == "split" {
-                match self.split.visible_secondary() {
-                    Some(crate::split::SecondaryPane::Session(index)) => *index,
-                    _ => continue,
-                }
-            } else if let Some(index) = self.app.selected {
-                index
-            } else {
-                continue;
-            };
-            if let Some(mark) = self
-                .reading
-                .get_mut(index)
-                .and_then(|p| p.bookmark.as_mut())
+        for (prefix, owner) in [
+            ("live", self.app.selected),
+            ("split", self.secondary_session()),
+        ] {
+            if let Some(index) = owner
+                && let Some(mark) = self
+                    .reading
+                    .get_mut(index)
+                    .and_then(|p| p.bookmark.as_mut())
                 && mark.prefix == prefix
             {
                 mark.settled = true;

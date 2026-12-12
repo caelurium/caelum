@@ -1,6 +1,7 @@
 use super::*;
 
 mod markdown;
+mod tree;
 
 #[test]
 fn file_tree_uses_the_inspector_height_without_pinching_the_source_view() {
@@ -66,16 +67,73 @@ fn changes_status_badges_are_semantic_and_long_paths_truncate() {
             status.visible[2] >= status.rect[2] - 1.0,
             "{path} badge is clipped: {status:?}"
         );
-        let text = element(&rt, &format!("change-path-{path}"));
+        let label = element(&rt, &format!("change-path-{path}"));
+        let text = rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                !e.exiting
+                    && e.path.starts_with(&label.path)
+                    && e.text.as_deref() == path.rsplit('/').next()
+            })
+            .expect("filename leads the row");
         assert!(text.truncate, "{path} should truncate");
-        if path.contains("deeply") || path.contains("fresh-untracked") {
-            assert!(text.text_cut, "{path} should cut at the narrow width");
-        }
+        assert!((label.rect[0] - text.rect[0]).abs() < 1.0);
         assert!(
             text.visible[2] >= 1.0 && text.rect[0] + text.rect[2] <= 800.0,
             "{path} escape the inspector: {text:?}"
         );
     }
+}
+
+#[test]
+fn narrow_file_switcher_distinguishes_same_named_files_and_returns_focus() {
+    let mut rt = design_runtime("files-tabs", (800.0, 620.0));
+    let project = "/projects/caelum";
+    rt.update(|s, _| {
+        let c = s
+            .live
+            .as_mut()
+            .unwrap()
+            .app
+            .services
+            .checkouts
+            .get_mut(project)
+            .unwrap();
+        c.tabs
+            .extend(["client/main.rs".to_owned(), "server/main.rs".to_owned()]);
+    });
+    advance(&mut rt, 0.3);
+    click(&mut rt, "file-switcher-trigger");
+    let entry = element(&rt, "file-switcher-4");
+    assert_eq!(entry.label.as_deref(), Some("main.rs"));
+    assert_eq!(entry.description.as_deref(), Some("server"));
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, "file-switcher-trigger").focused);
+    click(&mut rt, "file-switcher-trigger");
+    click(&mut rt, "file-switcher-4");
+    advance(&mut rt, 0.3);
+    let c = &rt.state.live.as_ref().unwrap().app.services.checkouts[project];
+    assert_eq!(c.selected_file.as_deref(), Some("server/main.rs"));
+    let tab = element(
+        &rt,
+        &format!(
+            "file-tab-{}",
+            crate::code_view::source_key(project, "server/main.rs")
+        ),
+    );
+    assert!(tab.visible[2] >= tab.rect[2] - 1.0);
+    click(&mut rt, "file-tree-Cargo.toml");
+    advance(&mut rt, 0.3);
+    let first = element(
+        &rt,
+        &format!(
+            "file-tab-{}",
+            crate::code_view::source_key(project, "Cargo.toml")
+        ),
+    );
+    assert!(first.item_selected && first.visible[2] >= first.rect[2] - 1.0);
 }
 
 #[test]
@@ -89,6 +147,15 @@ fn file_tabs_reveal_keyboard_selection_and_restore_focus_after_closing() {
     ];
     let tabs =
         paths.map(|path| format!("file-tab-{}", crate::code_view::source_key(project, path)));
+    for tab in &tabs {
+        let e = element(&rt, tab);
+        assert!(
+            (e.visible[2] - e.rect[2]).abs() < 1.0,
+            "{tab} clipped: {e:?}"
+        );
+    }
+    rt.update(|s, _| s.inspector.set_width(s.inspector.min_width()));
+    advance(&mut rt, 0.4);
     click(&mut rt, &tabs[0]);
     for i in [1, 2] {
         key(&mut rt, Key::Right, Mods::default());
@@ -138,7 +205,7 @@ fn file_tabs_reveal_keyboard_selection_and_restore_focus_after_closing() {
         click(&mut rt, &close);
         advance(&mut rt, 0.3);
     }
-    assert!(element(&rt, "find-files").focused);
+    assert!(element(&rt, "file-search").focused);
     assert!(
         rt.state.live.as_ref().unwrap().app.services.checkouts[project]
             .selected_file
@@ -325,7 +392,7 @@ fn native_file_preview_attaches_an_immutable_snapshot_to_the_originating_draft()
     let gutter = rt
         .elements()
         .into_iter()
-        .find(|e| e.path.contains("source-") && e.path.ends_with("/df0.c1/gutter/nn"))
+        .find(|e| e.path.contains("source-") && e.path.ends_with("/df0.c1/new/n"))
         .unwrap();
     let [x, y, w, h] = gutter.rect;
     rt.pointer_down(x + w / 2.0, y + h / 2.0);

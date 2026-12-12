@@ -87,6 +87,7 @@ impl Output {
 /// survives a tunnel loss. An uncertain mutation is reconciled from native history, never retried.
 pub struct Client {
     runner: bool,
+    host: Host,
     root: String,
     /// Only the connection whose Connected notice the desktop has observed can accept commands.
     link: Option<Link>,
@@ -128,9 +129,11 @@ impl Client {
         }
         let root = target.root()?;
         machine.validate()?;
-        Self::with_tunnel(root, runner, wake, async move || {
+        let mut client = Self::with_tunnel(root, runner, wake, async move || {
             ssh::personal(&target, &machine, &parent_store).await
-        })
+        })?;
+        client.host = Host::Ssh;
+        Ok(client)
     }
 
     pub(super) fn with_tunnel(
@@ -148,7 +151,7 @@ impl Client {
                 .expect("new VM attachment")
                 .runner = runner;
             tokio::select! {
-                _=tunnel.child.wait()=>"SSH disconnected. Reconnect to verify the VM’s address and host key.".to_owned(),
+                _=tunnel.child.wait()=>"SSH disconnected. Reconnect to verify the machine’s address and host key.".to_owned(),
                 e=session(tunnel.access.clone(),attempt,out)=>e,
             }
         })?;
@@ -191,6 +194,7 @@ impl Client {
             .map_err(|e| e.to_string())?;
         Ok(Self {
             runner: false,
+            host: Host::Boat,
             root,
             link: None,
             terminal: None,
@@ -206,22 +210,22 @@ impl Client {
     /// this connection's SSH master; close the terminal when the tab closes.
     pub fn terminal(&self) -> Result<crate::remote::native::terminal::Launch, String> {
         if self.link.is_none() {
-            return Err("The VM is disconnected. Reconnect before opening a terminal.".into());
+            return Err("SSH is disconnected. Reconnect before opening a terminal.".into());
         }
-        self.terminal.clone().ok_or_else(|| {
-            "The VM terminal transport is unavailable. Reconnect and try again.".into()
-        })
+        self.terminal
+            .clone()
+            .ok_or_else(|| "The SSH terminal is unavailable. Reconnect and try again.".into())
     }
 
     pub fn submit(&self, id: u64, command: Command) -> Result<(), String> {
-        if !commands::admitted(&command, &self.root, self.runner) {
-            return Err("This action is not available in a native VM workspace.".into());
+        if !commands::admitted(&command, &self.root, self.runner, self.host) {
+            return Err("This action is not available on this remote checkout.".into());
         }
-        let offline = "The VM is disconnected. Reconnect before trying again.";
+        let offline = "SSH is disconnected. Reconnect before trying again.";
         let writer = self.link.as_ref().ok_or(offline)?;
         writer
             .try_send((id, command))
-            .map_err(|_| "The VM connection is busy or closed. Try again.".into())
+            .map_err(|_| "The SSH connection is busy or closed. Try again.".into())
     }
     pub fn reconnect(&self) {
         let _ = self.retry.try_send(());
@@ -277,7 +281,7 @@ async fn supervise(
         out.publish(Message::Disconnected(problem)).await;
         if let Some(pending) = retired {
             for id in pending {
-                let error = "VM connection lost. Delivery is unconfirmed; check the session history before retrying.";
+                let error = "SSH connection lost. Delivery is unconfirmed; check the session history before retrying.";
                 out.event(Event::Completed(id, Err(error.into()))).await;
             }
             // Try a fresh, independently authenticated connection once; a stopped VM or revoked
