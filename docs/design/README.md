@@ -345,6 +345,10 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Saved SSH hosts and Boat connection settings](previews/rune-light-ssh-machines-small.png) | ![Harness, checkout folder and saved checkouts on an SSH host](previews/rune-dark-ssh-machine-detail-small.png) |
 
+| Project execution target | SSH branch and worktree choices |
+| --- | --- |
+| ![Choose a personal machine for a local project](previews/rune-dark-ssh-project-target-small.png) | ![Return to the laptop or create an SSH worktree](previews/rune-light-ssh-active-target-small.png) |
+
 | Boat machine stats | Appearance actions |
 | --- | --- |
 | ![Machine activity and auto-stop controls](previews/rune-light-remote-machine-small.png) | ![Import selected from Settings search](previews/rune-dark-settings-search-import-small.png) |

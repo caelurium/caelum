@@ -149,41 +149,65 @@ on this computer. No Boat account, local clone or GitHub origin is required.
 - Use ordinary LAN or SSH reachability. A Tailscale address works when your SSH
   configuration and key already do; Caelum has no Tailscale account integration.
 
-### Add and open a machine
+### Add a machine
 
 1. Open **Settings → Remote machines**. SSH machines are stored locally and stay
    listed while signed out, offline or without a project open.
 2. Click **Add SSH machine…**.
 3. Enter a name, the host or SSH alias and an optional port, then click
    **Save machine**. This only saves the endpoint; Caelum does not connect.
-4. Choose **Codex** or **OpenCode** and click **Create checkout**. From Settings,
-   this initializes `~/.caelum/checkouts/workspace` on the host. To use an
-   existing repository, click **Browse…** or enter its absolute top-level path
-   (for example, `/srv/project`), then click **Open checkout**.
-5. Select a folder under **Saved checkouts**, browse to it, or enter the same
-   path to reopen its remembered session and draft. Choosing a different
-   harness opens that provider’s session for the same checkout. In the session’s
-   machine details, use **Copy checkout path** beside the remote folder to copy
-   its full path.
 
-To use the machine from **Home**, click **Local**, choose the machine, then
-**Create checkout** or select a saved checkout. With no project selected,
-Caelum uses the host’s `workspace` checkout. Your message and attachments stay
-in the composer; **Send** starts the session.
+### Switch a project between your laptop and a host
 
-From a local Git project’s composer or **Open on remote machine…** action,
-**Create checkout** copies that worktree’s committed `HEAD` and its history
-over SSH into a separate checkout. Unpublished commits are included; staged,
-unstaged and untracked files stay local. Each local worktree gets its own
-remote checkout, even when two worktrees share a repository. Opening it again
-keeps remote edits and commits. The copies have independent Git configuration;
-to publish from the host, configure a remote there. A shallow clone needs its
-full history before it can seed a new checkout.
+In **Home** with a Git project selected, or in a project conversation, click
+**Local** beneath the composer and choose the machine. Caelum opens the matching
+checkout in that pane. Click the machine name and choose **Local machine** to
+return to the exact worktree you started from. If that worktree is closed or
+unavailable, **Local machine** opens **General**.
+
+| Choose a machine | Work on the host |
+| --- | --- |
+| ![Local project with a saved SSH target](design/previews/rune-dark-ssh-project-target-small.png) | ![SSH target with the original local worktree and remote Git actions](design/previews/rune-light-ssh-active-target-small.png) |
+
+On first use, **Copy HEAD** sends the worktree’s committed `HEAD` and its history
+over SSH. This includes unpublished commits. Staged, unstaged and untracked
+changes stay on the laptop. Each local worktree gets a separate checkout per
+host. Click **Opening…** to cancel the switch. If preparation fails, you can
+retry or browse to an existing folder.
+
+Later switches reopen the same checkout, preserving edits and commits on the
+host. The two copies do not sync. To publish from the host, configure a Git
+remote there. A shallow clone needs its full history before it can seed a new
+checkout.
+
+An unsent draft keeps its message, attachments and supported provider when you
+switch. An existing conversation stays on the machine where it started, with
+its own draft. Both machines’ sessions appear under the project while it’s open.
+
+Choose **Codex** or **OpenCode** in the composer. Files, Terminal and Git use
+the selected host and checkout. Open the machine menu to switch branches or
+choose **New worktree…**. If another worktree already has the branch checked
+out, Caelum opens it instead. New worktrees live under
+`~/.caelum/worktrees/ssh-<key>` on the host.
+
+![Creating a linked worktree on an SSH machine](design/previews/rune-dark-ssh-new-worktree-small.png)
+
+### Open a folder on the host
+
+In **Settings → Remote machines**, or from **Home** with no project selected,
+choose the machine and **Codex** or **OpenCode**. Click **Create checkout** to
+initialize `~/.caelum/checkouts/workspace`, or click **Browse…** and select an
+existing repository. You can also enter an absolute top-level path such as
+`/srv/project` and click **Open checkout**.
+
+To use another folder for a project, select the active machine again in the
+execution target menu. Pick a saved checkout or browse to another repository.
+The project will reopen that folder next time. **Connection details…** includes
+**Copy checkout path** for the full remote path.
 
 The project switcher and the **New session** launcher also list saved hosts.
 In **Overview**, expand **Activity & usage** to find them under **Machines**.
-From a conversation, choosing a saved checkout reopens its session and leaves
-the previous conversation’s draft in place.
+Choosing a saved checkout reopens its remembered provider, session and draft.
 
 Editing the name or endpoint keeps the saved checkout IDs, so sessions and
 drafts continue to open at the same paths. Changing the endpoint does not move
