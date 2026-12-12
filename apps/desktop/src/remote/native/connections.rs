@@ -265,6 +265,8 @@ impl Connections {
                 | Command::Resume(_)
                 | Command::List(_)
                 | Command::ListArchived(_)
+                | Command::Archive(..)
+                | Command::DeleteSession(_)
                 | Command::History(..)
                 | Command::CodexControlHistory(..)
                 | Command::Export(..)

@@ -105,6 +105,8 @@ fn runner_owner(command: &Command) -> Option<&str> {
         | Command::Resume(k)
         | Command::History(k, _)
         | Command::Details(k)
+        | Command::Archive(k, _)
+        | Command::DeleteSession(k)
         | Command::Rename(k, _)
         | Command::RegenerateTitle(k)
         | Command::Cancel(k)

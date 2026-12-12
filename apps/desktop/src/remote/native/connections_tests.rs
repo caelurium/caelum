@@ -255,14 +255,24 @@ fn incomplete_personal_checkouts_never_start_a_boat_connection() {
 
 #[test]
 fn editing_a_saved_ssh_endpoint_retires_queued_work_and_requires_reconnect() {
+    assert_retired_on_edit(Provider::Codex, |key| Command::History(key, None));
+    assert_retired_on_edit(Provider::OpenCode, |key| Command::Archive(key, true));
+    assert_retired_on_edit(Provider::OpenCode, |key| Command::Archive(key, false));
+    assert_retired_on_edit(Provider::OpenCode, Command::DeleteSession);
+}
+
+fn assert_retired_on_edit(provider: Provider, command: fn(SessionKey) -> Command) {
     let mut app = Workspace::default();
     let machine = app
         .save_ssh_machine(None, "Workstation", "old.example.com", Some(2222))
         .unwrap();
-    let id = app
-        .register_ssh_checkout(&machine, "/srv/project", Provider::Codex)
+    let checkout = app
+        .register_ssh_checkout(&machine, "/srv/project", provider)
         .unwrap();
-    let target = app.remote.saved.checkouts[&id].native_target().unwrap();
+    let target = app.remote.saved.checkouts[&checkout]
+        .native_target()
+        .unwrap();
+    let id = super::super::personal_lane(&app, &checkout, Some(provider));
     let binding = Binding::new(&id, &target).unwrap();
     let connection = Connection {
         binding,
@@ -280,24 +290,18 @@ fn editing_a_saved_ssh_endpoint_retires_queued_work_and_requires_reconnect() {
     let key = SessionKey {
         scope: Scope {
             project: caelum_core::remote::native::project_key(&id),
-            provider: Provider::Codex,
+            provider,
         },
-        id: "thread".into(),
+        id: "ses_remote".into(),
     };
     connections
-        .submit(
-            &mut local,
-            &app,
-            None,
-            17,
-            Command::History(key.clone(), None),
-        )
+        .submit(&mut local, &app, None, 17, command(key.clone()))
         .unwrap();
 
     app.save_ssh_machine(Some(&machine), "Workstation", "new.example.com", Some(2222))
         .unwrap();
     let error = connections
-        .submit(&mut local, &app, None, 18, Command::History(key, None))
+        .submit(&mut local, &app, None, 18, command(key))
         .unwrap_err();
     assert!(error.contains("address changed"), "{error}");
     assert!(!connections.lanes.contains_key(&id));

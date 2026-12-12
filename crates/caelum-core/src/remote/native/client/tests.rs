@@ -60,7 +60,7 @@ fn only_the_owning_personal_connection_accepts_git_changes() {
 }
 
 #[test]
-fn runner_dispatch_rejects_codex_commands_on_opencode_runner() {
+fn runner_dispatch_requires_the_owning_opencode_checkout() {
     let target = NativeTarget {
         machine: MachineId {
             host: Host::Boat,
@@ -71,6 +71,36 @@ fn runner_dispatch_rejects_codex_commands_on_opencode_runner() {
         checkout_root: "/vm/project".into(),
     };
     let runner = Binding::new("one/opencode", &target).unwrap();
+    let other = Binding::new("two/opencode", &target).unwrap();
+    for (project, provider, allowed) in [
+        (&runner.project, Provider::OpenCode, true),
+        (&runner.project, Provider::Codex, false),
+        (&other.project, Provider::OpenCode, false),
+    ] {
+        let key = SessionKey {
+            scope: Scope {
+                project: project.clone(),
+                provider,
+            },
+            id: "ses_remote".into(),
+        };
+        for command in [
+            Command::Archive(key.clone(), true),
+            Command::Archive(key.clone(), false),
+            Command::DeleteSession(key),
+        ] {
+            let result = runner.outgoing(command);
+            if allowed {
+                let mut forwarded = result.unwrap();
+                assert_eq!(
+                    Binding::owner(&mut forwarded).unwrap(),
+                    &target.checkout_root
+                );
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
     assert!(runner
         .outgoing(Command::Start(
             Scope {

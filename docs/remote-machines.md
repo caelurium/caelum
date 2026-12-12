@@ -249,6 +249,15 @@ endpoint, its checkout paths, and the drafts and session links for those
 checkouts on this computer. The host’s files, Git history, provider sessions and
 credentials are untouched, and Caelum sends no remote command.
 
+## Delete a remote session
+
+For a Codex or OpenCode session on a personal SSH machine or Boat VM, wait for
+the turn to finish and choose **Archive session** from the session menu.
+Select **Show archived sessions** in the sidebar, then open the session menu
+again to **Restore session** or **Delete session permanently**. Confirming
+deletion removes the conversation from the remote provider and leaves the
+checkout and its files in place.
+
 ## Connected, but Create VM returns 403
 
 Connecting checks that the key can read the account and list VMs. Creating a VM

@@ -279,6 +279,48 @@ fn native_personal_provider_turn() {
 
 #[test]
 #[ignore = "run scripts/dev/smoke_native_workspace.py with the OpenCode fixture"]
+fn native_ssh_opencode_archive_restore_and_delete() {
+    let root = environment("CAELUM_NATIVE_SSH_REMOTE_ROOT");
+    let port = environment("CAELUM_NATIVE_SSH_PORT").parse().unwrap();
+    let mut desktop = attach_with("127.0.0.1", &root, Some(port), true, "ssh-fixture/opencode");
+    desktop.connected();
+    let scope = Scope {
+        project: desktop.binding.project.clone(),
+        provider: Provider::OpenCode,
+    };
+    let Reply::Session(session) =
+        desktop.request(Command::Start(scope.clone(), Options::default()))
+    else {
+        panic!("expected a new remote OpenCode session");
+    };
+    let key = session.key;
+    assert_eq!(key.scope, scope);
+    let listed = |desktop: &mut Desktop, command| {
+        let Reply::Sessions(sessions) = desktop.request(command) else {
+            panic!("expected a remote session list");
+        };
+        sessions.iter().any(|s| s.key == key)
+    };
+    assert!(listed(&mut desktop, Command::List(scope.clone())));
+    desktop.request(Command::Archive(key.clone(), true));
+    assert!(!listed(&mut desktop, Command::List(scope.clone())));
+    assert!(listed(&mut desktop, Command::ListArchived(scope.clone())));
+    desktop.request(Command::Archive(key.clone(), false));
+    assert!(listed(&mut desktop, Command::List(scope.clone())));
+    assert!(!listed(&mut desktop, Command::ListArchived(scope.clone())));
+    let error = desktop
+        .try_request(Command::DeleteSession(key.clone()))
+        .unwrap_err();
+    assert!(error.contains("only archived"), "{error}");
+
+    desktop.request(Command::Archive(key.clone(), true));
+    desktop.request(Command::DeleteSession(key.clone()));
+    assert!(!listed(&mut desktop, Command::ListArchived(scope.clone())));
+    assert!(!listed(&mut desktop, Command::List(scope)));
+}
+
+#[test]
+#[ignore = "run scripts/dev/smoke_native_workspace.py with the OpenCode fixture"]
 fn native_personal_opencode_over_openssh() {
     let root = environment("CAELUM_NATIVE_SSH_REMOTE_ROOT");
     let port = environment("CAELUM_NATIVE_SSH_PORT").parse().unwrap();

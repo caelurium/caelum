@@ -34,7 +34,8 @@ OPENAPI = {
                 }
             },
         },
-        "/api/session/{sessionID}": {"get": {}},
+        "/api/session/active": {"get": {}},
+        "/api/session/{sessionID}": {"get": {}, "patch": {}, "delete": {}},
         "/api/session/{sessionID}/move": {"post": {}},
         "/api/session/{sessionID}/prompt": {"post": {}},
         "/api/session/{sessionID}/message": {"get": {}},
@@ -92,7 +93,17 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 return
         elif path == "/api/session":
-            self.send_json({"data": [], "cursor": {"next": None}})
+            archived = query.get("archived") == ["true"]
+            sessions = [
+                s for s in self.server.sessions.values()
+                if ("archived" in s["time"]) == archived
+                and query.get("directory") == [s["location"]["directory"]]
+            ]
+            self.send_json({"data": sessions, "cursor": {"next": None}})
+        elif path == "/api/session/active":
+            self.send_json({"data": {}})
+        elif path in self.server.sessions:
+            self.send_json({"data": self.server.sessions[path]})
         elif path == "/api/form":
             directory = location(query)
             self.send_json({"location": {"directory": directory}, "data": []})
@@ -122,9 +133,37 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def do_POST(self):
+        if not self.authorized():
+            return
+        if self.path != "/api/session":
+            return self.send_error(404)
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        session = {"id": "ses_ssh", "location": body["location"], "time": {}}
+        self.server.sessions[f"/api/session/{session['id']}"] = session
+        self.send_json({"data": session})
+
+    def do_PATCH(self):
+        if not self.authorized():
+            return
+        session = self.server.sessions.get(self.path)
+        if not session:
+            return self.send_error(404)
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        session["time"] = {"archived": 1} if body["archived"] else {}
+        self.send_json({"data": session})
+
+    def do_DELETE(self):
+        if not self.authorized():
+            return
+        if self.server.sessions.pop(self.path, None) is None:
+            return self.send_error(404)
+        self.send_json({"data": True})
+
 
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.sessions = {}
     directory = Path(os.environ["XDG_STATE_HOME"]) / "opencode"
     directory.mkdir(parents=True, exist_ok=True)
     os.chmod(directory, 0o700)
