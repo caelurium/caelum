@@ -34,7 +34,7 @@ pub(super) fn view(
         .filter(|checkout| checkout.ssh_machine_id().is_some());
     let mut ssh = None;
     let (project, branch) = if session.unbound {
-        ("General", "No project".to_owned())
+        ("General", String::new())
     } else if let Some(checkout) = personal {
         let group = app.session_group(&session.scope.project);
         let project = crate::checkouts::project_name(app, group);
@@ -214,9 +214,11 @@ pub(super) fn view(
             .a11y_hidden()
     });
     let age = super::age(session.last_activity, l.feed.displayed_at()).0;
+    let provider = session.scope.provider.name();
     let mut description = match &ssh {
-        Some(location) => format!("{location}, {}", session.scope.provider.name()),
-        None => format!("{project}, {branch}, {}", session.scope.provider.name()),
+        Some(location) => format!("{location}, {provider}"),
+        None if branch.is_empty() => format!("{project}, {provider}"),
+        None => format!("{project}, {branch}, {provider}"),
     };
     for detail in [status, age.as_str(), error.unwrap_or_default()] {
         if !detail.is_empty() {
@@ -231,6 +233,7 @@ pub(super) fn view(
             let host = checkout.title();
             ((!projects || host != project).then_some(host), "")
         }
+        _ if session.unbound && super::Feed::for_view(l) == super::Feed::General => (None, ""),
         _ => ((!projects).then_some(project), branch.as_str()),
     };
     let item = super::row::Card {

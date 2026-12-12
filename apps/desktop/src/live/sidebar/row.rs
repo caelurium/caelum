@@ -54,13 +54,73 @@ fn trailing(age: &str, actions: Option<(El, bool)>, k: &Kit) -> El {
 }
 
 impl Card<'_> {
-    pub fn build(self, k: &Kit, selected: bool, position: usize, count: usize) -> El {
-        let title = self
-            .title
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .unwrap_or_else(|| self.title.trim());
+    pub fn build(mut self, k: &Kit, selected: bool, position: usize, count: usize) -> El {
+        let title = ui::tabs::title_line(self.title);
+        let heading = row()
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .child(
+                row()
+                    .size(14., 20.)
+                    .center()
+                    .children(self.mark.take())
+                    .children(self.glyph.take()),
+            )
+            .child(
+                text(title)
+                    .font(rune::TextStyle {
+                        weight: if selected {
+                            600.0
+                        } else {
+                            k.ty.ui_medium.weight
+                        },
+                        ..crate::theme::row_title(k)
+                    })
+                    .color(k.c.text_base)
+                    .truncate()
+                    .help_when_truncated(title)
+                    .help_side(Side::Right)
+                    .min_w(0.0)
+                    .grow(1.0),
+            );
+        let content = if self.project.is_none()
+            && self.detail.is_empty()
+            && self.ssh.is_none()
+            && self.pull_request.is_none()
+            && self.status.is_none()
+        {
+            heading.h(32.).child(trailing(self.age, self.actions, k))
+        } else {
+            col()
+                .w_full()
+                .h(HEIGHT - 4.0)
+                .py(6.0)
+                .gap(2.0)
+                .child(heading)
+                .child(self.metadata(k))
+        };
+        let hover =
+            k.c.hover
+                .alpha(k.c.hover.a * if selected { 0.3 } else { 0.7 });
+        k.interactive_with(
+            content
+                .px(8.0)
+                .hover_group()
+                .hover_motion(k.motion.control, k.motion.control),
+            hover,
+            k.c.pressed,
+        )
+        .role("listitem")
+        .label(title)
+        .focusable(true)
+        .focus_selected(selected)
+        .focus_group()
+        .focus_ring(1.5, -1.5, k.c.border_focus)
+        .position_in_set(position + 1, count)
+    }
+
+    fn metadata(self, k: &Kit) -> El {
         let show_branch = !self.detail.is_empty()
             && self.pull_request.is_none()
             && self
@@ -118,7 +178,7 @@ impl Card<'_> {
             .children(status)
             .children(separate_branch.then(separator));
         let end = trailing(self.age, self.actions, k);
-        let meta = if show_branch {
+        if show_branch {
             let detail = ui::metadata(self.detail, k).truncate().min_w(0.0).grow(1.0);
             if let Some(endpoint) = self.ssh {
                 meta.child(detail.help(endpoint).help_side(Side::Right))
@@ -128,59 +188,6 @@ impl Card<'_> {
             .child(end)
         } else {
             meta.child(end.grow(1.0))
-        };
-        let hover =
-            k.c.hover
-                .alpha(k.c.hover.a * if selected { 0.3 } else { 0.7 });
-        k.interactive_with(
-            col()
-                .w_full()
-                .h(HEIGHT - 4.0)
-                .px(8.0)
-                .py(6.0)
-                .gap(2.0)
-                .hover_group()
-                .hover_motion(k.motion.control, k.motion.control)
-                .child(
-                    row()
-                        .w_full()
-                        .gap(6.0)
-                        .center_y()
-                        .child(
-                            row()
-                                .size(14., 20.)
-                                .center()
-                                .children(self.mark)
-                                .children(self.glyph),
-                        )
-                        .child(
-                            text(title)
-                                .font(rune::TextStyle {
-                                    weight: if selected {
-                                        600.0
-                                    } else {
-                                        k.ty.ui_medium.weight
-                                    },
-                                    ..crate::theme::row_title(k)
-                                })
-                                .color(k.c.text_base)
-                                .truncate()
-                                .help_when_truncated(title)
-                                .help_side(Side::Right)
-                                .min_w(0.0)
-                                .grow(1.0),
-                        ),
-                )
-                .child(meta),
-            hover,
-            k.c.pressed,
-        )
-        .role("listitem")
-        .label(title)
-        .focusable(true)
-        .focus_selected(selected)
-        .focus_group()
-        .focus_ring(1.5, -1.5, k.c.border_focus)
-        .position_in_set(position + 1, count)
+        }
     }
 }

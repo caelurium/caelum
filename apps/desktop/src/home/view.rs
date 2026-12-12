@@ -139,7 +139,7 @@ fn destination(s: &Workspace, k: &Kit) -> El {
         .on_toggle(super::destination_picker)
         .trigger(k)
         .self_start()
-        .help(path.unwrap_or("General (no project)"))
+        .help(path.unwrap_or("Change destination"))
 }
 
 fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
