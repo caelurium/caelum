@@ -143,11 +143,24 @@ on this computer. No Boat account, local clone or GitHub origin is required.
   never accepts an unknown key or replaces a changed one. Run the `ssh` command
   shown in the error in Terminal, compare the host key fingerprint with the
   machine owner, and fix the `known_hosts` entry yourself before retrying.
-- Install Git on the host. Sign in to Codex there, or run a compatible OpenCode
-  service there under the SSH account. Caelum uses that account’s provider
-  credentials. The provider need not be installed on this computer.
+- Install Git and either Codex or [OpenCode v2](https://opencode.ai/docs/) on
+  the host. Sign in to your provider there as the SSH user. Caelum uses that
+  account’s credentials. The provider need not be installed on this computer.
 - Use ordinary LAN or SSH reachability. A Tailscale address works when your SSH
   configuration and key already do; Caelum has no Tailscale account integration.
+
+### OpenCode on a personal machine
+
+Choose **OpenCode** in the remote checkout. Caelum reuses the SSH user’s
+background service or runs `opencode service start` if it’s stopped. You can
+close the terminal. A standalone `opencode serve` doesn’t register a shared
+service and isn’t needed.
+
+If Caelum asks for v2, run `opencode --version` on the host. Caelum looks on
+the non-interactive SSH `PATH` and in common install locations, including
+`~/.opencode/bin` and Homebrew. After installing v2, click **Retry** in the
+conversation. If a running service fails verification, run
+`opencode service status` on the host. Caelum leaves that service running.
 
 ### Add a machine
 

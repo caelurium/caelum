@@ -58,6 +58,11 @@ browse, create or open a checkout.
 - Codex or OpenCode must already be installed and configured on the host.
   Caelum uses the host’s provider credentials and extensions. It does not copy
   local provider credentials or install host packages.
+- For OpenCode, Caelum starts the SSH user’s installed v2 service when its
+  registration is missing or the registered process has exited. It reads the
+  registration over SFTP, forwards only a loopback listener, and verifies the
+  live PID, version and session API. An incompatible live service is never
+  replaced. Disconnecting leaves the shared service running.
 - Ordinary LAN and SSH reachability is used. A Tailscale address requires only
   that the user's existing SSH configuration and key work; Caelum has no
   Tailscale account or API integration.

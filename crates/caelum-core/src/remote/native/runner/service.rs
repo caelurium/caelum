@@ -1,4 +1,5 @@
 use super::{Access, VERSION};
+use crate::remote::Host;
 use reqwest::{Client, Url};
 use russh_sftp::client::SftpSession;
 use serde::Deserialize;
@@ -22,7 +23,7 @@ struct Registration {
 }
 
 fn listener(value: &str) -> Result<SocketAddr, String> {
-    let bad = "OpenCode must register a loopback HTTP listener on this VM.";
+    let bad = "OpenCode must register a loopback HTTP listener.";
     let url = Url::parse(value).map_err(|_| bad)?;
     if url.scheme() != "http" || !url.username().is_empty() || url.password().is_some() {
         return Err(bad.into());
@@ -71,6 +72,40 @@ impl<'a> Service<'a> {
         })
     }
 
+    /// A personal host owns its CLI, credentials and shared service. Only a missing
+    /// registration or a dead process permits startup, never a failed verification.
+    pub(super) async fn personal_endpoint(
+        &self,
+        host: &str,
+        state: &str,
+    ) -> Result<(u16, String), String> {
+        let probe = || async {
+            self.endpoint()
+                .await
+                .map_err(|e| format!("{e} Check `opencode service status` on {host}."))
+        };
+        if let Some(endpoint) = probe().await? {
+            return Ok(endpoint);
+        }
+
+        // `service start` coordinates concurrent clients and waits for registration.
+        // Always rediscover over SFTP rather than trusting a command's printed URL.
+        let state_env = format!("XDG_STATE_HOME={state}");
+        let start = self
+            .access
+            .exec("env", &[&state_env, "sh", "-c", include_str!("start.sh")])
+            .await
+            .map_err(|e| format!("Could not start OpenCode on {host}. {e}"))?;
+        if let Some(endpoint) = probe().await? {
+            return Ok(endpoint);
+        }
+        Err(match start.code {
+            127 => format!("Install OpenCode v2 on {host} or add it to the SSH account’s PATH."),
+            126 => format!("Upgrade OpenCode to v2 on {host}."),
+            _ => format!("Could not start OpenCode on {host}. Run `opencode service start` there for details."),
+        })
+    }
+
     pub(super) async fn endpoint(&self) -> Result<Option<(u16, String)>, String> {
         let unreadable = "Could not read the OpenCode service registration.";
         if !self
@@ -104,7 +139,7 @@ impl<'a> Service<'a> {
             return Ok(None);
         }
         let local = self.access.forward(listener(&reg.url)?).await?;
-        verify(&self.client, local, &reg).await?;
+        verify(&self.client, local, &reg, self.access.host_kind()).await?;
         Ok(Some((local, reg.password)))
     }
 }
@@ -130,12 +165,21 @@ async fn read(client: &Client, port: u16, password: &str, path: &str) -> Result<
     serde_json::from_slice(&data).map_err(|_| error.into())
 }
 
-async fn verify(client: &Client, port: u16, reg: &Registration) -> Result<(), String> {
+async fn verify(client: &Client, port: u16, reg: &Registration, host: Host) -> Result<(), String> {
     let info = read(client, port, &reg.password, "/api/info").await?;
-    if info["pid"] != reg.pid || info["version"] != VERSION || reg.version != VERSION {
-        return Err(format!(
-            "OpenCode registration and live service must both identify v{VERSION}."
-        ));
+    if info["pid"] != reg.pid || info["version"] != reg.version {
+        return Err(
+            "OpenCode registration and live service disagree on the PID or version.".into(),
+        );
+    }
+    match host {
+        Host::Boat if reg.version != VERSION => {
+            return Err(format!("The OpenCode runner requires v{VERSION}."));
+        }
+        Host::Ssh if !semver::Version::parse(&reg.version).is_ok_and(|v| v.major == 2) => {
+            return Err("This SSH connection requires OpenCode v2.".into());
+        }
+        _ => {}
     }
     let doc = read(client, port, &reg.password, "/openapi.json").await?;
     let paths = &doc["paths"];

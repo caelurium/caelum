@@ -706,6 +706,8 @@ pub enum OpenCodeError {
     PortAssignment(#[source] io::Error),
     #[error("OpenCode server did not become ready: {0}")]
     ServerNotReady(String),
+    #[error("{0}")]
+    RemoteService(String),
     #[error("could not obtain the OpenCode server password: {0}")]
     ServerPasswordUnavailable(String),
     #[error("OpenCode rejected the credentials Caelum obtained. Check OPENCODE_SERVER_PASSWORD and restart Caelum.")]

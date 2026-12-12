@@ -210,7 +210,7 @@ scenes += ("fork",)
 scenes += ("checkpoints",)
 scenes += ("remote-working", "remote-creating", "remote-setup-failed", "remote-stopped")
 scenes += ("remote-machine", "remote-changes", "remote-picker", "remote-settings", "remote-create")
-scenes += ("ssh-machines", "ssh-machine-form", "ssh-machine-detail", "ssh-machine-forget", "ssh-checkout-picker")
+scenes += ("ssh-machines", "ssh-machine-form", "ssh-machine-detail", "ssh-machine-forget", "ssh-checkout-picker", "ssh-opencode-v1")
 scenes += ("native-connected", "native-offline")
 scenes += ("remote-runner",)
 scenes += ("edit-branch", "rewind-checkpoint", "rename-session")
@@ -250,6 +250,10 @@ EXPECTATIONS = {
     ),
     "ssh-project-target": Expect(texts=("Execution target", "Local machine", "Copy HEAD · dev@build-box.local")),
     "ssh-active-target": Expect(texts=("Execution target", "Local machine", "Machine stats…", "Create on this SSH machine", "/srv/caelum")),
+    "ssh-opencode-v1": Expect(
+        (("button", "Retry"),),
+        texts=("Connect OpenCode", "Upgrade OpenCode to v2 on dev@build-box.local."),
+    ),
     "ssh-stats-overview": Expect(texts=("Machines", "MacBook Pro", "build-box", "18/64 GB", "38%", "Last 36%")),
     "ssh-stats-details": Expect(texts=("Machine stats", "CPU", "38%", "Memory", "18.4 / 64.0 GB", "/srv/caelum")),
     "ssh-stats-settings": Expect(texts=("Remote machines", "CPU", "38%", "Memory", "18.4 / 64.0 GB", "Saved checkouts")),

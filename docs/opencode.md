@@ -2,6 +2,8 @@
 
 Caelum integrates with the local OpenCode v2 server API and `/api/event` SSE stream. It attaches to a healthy registered background service so sessions running in other OpenCode clients update live. If no healthy service is available, it starts an owned `opencode serve` process per project, bound to `127.0.0.1` on an available local port.
 
+On a [personal SSH machine](remote-machines.md#opencode-on-a-personal-machine), Caelum reuses or starts the SSH user’s shared OpenCode v2 service. Install OpenCode and sign in on that machine. Caelum connects over SSH and leaves the service running when you disconnect.
+
 Session operations validate the current session ID and checkout from fresh
 metadata. Activity is fetched separately for history, resume, session lists and
 busy-state checks. Ownership-only operations such as prompts, cancellation,

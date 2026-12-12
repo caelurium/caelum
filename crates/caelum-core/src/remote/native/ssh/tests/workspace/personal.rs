@@ -282,8 +282,37 @@ fn native_personal_provider_turn() {
 fn native_personal_opencode_over_openssh() {
     let root = environment("CAELUM_NATIVE_SSH_REMOTE_ROOT");
     let port = environment("CAELUM_NATIVE_SSH_PORT").parse().unwrap();
-    let mut desktop = attach_with("127.0.0.1", &root, Some(port), true, "ssh-fixture/opencode");
-    desktop.connected();
+    let connect = || {
+        let mut desktop = attach_with("127.0.0.1", &root, Some(port), true, "ssh-fixture/opencode");
+        desktop.connected();
+        desktop
+    };
+    let home = fixture();
+    let registration = home.join("state/opencode/service.json");
+    let starts = home.join("opencode-starts");
+    // The HTTP fixture stays alive. Only `service start` can publish its registration.
+    fs::rename(&registration, home.join("ready.json")).unwrap();
+    crate::test_support::write_executable(
+        &home.join(".local/bin/opencode"),
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.18.21; else touch \"$HOME/ran-v1\"; fi\n",
+    );
+    fs::create_dir_all(home.join(".opencode/bin")).unwrap();
+    crate::test_support::write_executable(
+        &home.join(".opencode/bin/opencode"),
+        r#"#!/bin/sh
+set -eu
+case "$*" in
+    --version) echo 'opencode v2.5.1' ;;
+    'service start')
+        [ ! -e "$HOME/fail-start" ] || exit 1
+        echo start >> "$HOME/opencode-starts"
+        cp "$HOME/ready.json" "$XDG_STATE_HOME/opencode/service.json"
+        echo 'http://127.0.0.1:1' ;;
+    *) exit 1 ;;
+esac
+"#,
+    );
+    let mut desktop = connect();
     assert_eq!(desktop.client.terminal().unwrap().root(), root);
     let project = desktop.binding.project.clone();
     let Reply::Task(TaskReply::SshBranches {
@@ -316,7 +345,20 @@ fn native_personal_opencode_over_openssh() {
         project,
         provider: Provider::OpenCode,
     };
-    let Reply::Choices(choices) = desktop.request(Command::Choices(scope)) else {
+    assert!(!starts.exists(), "Git access must not start a provider");
+    let failure = home.join("fail-start");
+    fs::write(&failure, "").unwrap();
+    let error = desktop
+        .try_request(Command::Choices(scope.clone()))
+        .unwrap_err();
+    assert!(
+        error.starts_with("Could not start OpenCode on 127.0.0.1."),
+        "{error}"
+    );
+    assert!(error.contains("opencode service start"), "{error}");
+    // Retrying on the existing SSH link must rediscover the provider.
+    fs::remove_file(failure).unwrap();
+    let Reply::Choices(choices) = desktop.request(Command::Choices(scope.clone())) else {
         panic!("could not attach to the host-owned OpenCode service");
     };
     assert!(
@@ -327,25 +369,44 @@ fn native_personal_opencode_over_openssh() {
         "{:?}",
         choices.models
     );
-    assert!(
-        !fixture().join("local-credential-read").exists(),
-        "personal OpenCode must not read laptop provider credentials"
+    drop(desktop);
+    assert_eq!(fs::read_to_string(&starts).unwrap(), "start\n");
+    assert!(matches!(
+        connect().request(Command::Choices(scope.clone())),
+        Reply::Choices(_)
+    ));
+    assert_eq!(
+        fs::read_to_string(&starts).unwrap(),
+        "start\n",
+        "reuse the live service"
     );
 
-    drop(desktop);
-    fs::remove_file(fixture().join("state/opencode/service.json")).unwrap();
-    let mut missing = attach_with("127.0.0.1", &root, Some(port), true, "ssh-fixture/opencode");
-    missing.connected();
-    let scope = Scope {
-        project: missing.binding.project.clone(),
-        provider: Provider::OpenCode,
-    };
-    let error = missing.try_request(Command::Choices(scope)).unwrap_err();
+    let mut reg: serde_json::Value =
+        serde_json::from_slice(&fs::read(&registration).unwrap()).unwrap();
+    reg["pid"] = i32::MAX.into();
+    fs::write(&registration, reg.to_string()).unwrap();
+    assert!(matches!(
+        connect().request(Command::Choices(scope.clone())),
+        Reply::Choices(_)
+    ));
+    assert_eq!(fs::read_to_string(&starts).unwrap(), "start\nstart\n");
+
+    fs::write(&registration, "broken").unwrap();
+    let error = connect().try_request(Command::Choices(scope)).unwrap_err();
     assert!(
-        error.contains("OpenCode is not running on 127.0.0.1"),
+        error.contains("registration") && error.contains("127.0.0.1"),
         "{error}"
     );
-    assert!(error.contains("Start OpenCode"), "{error}");
+    assert_eq!(
+        fs::read_to_string(&starts).unwrap(),
+        "start\nstart\n",
+        "never replace an unverified service"
+    );
+    assert!(!home.join("ran-v1").exists());
+    assert!(
+        !home.join("local-credential-read").exists(),
+        "personal OpenCode must not read laptop provider credentials"
+    );
 }
 
 fn browse(machine: SshMachine, directory: Option<String>) -> Result<SshDirectory, String> {

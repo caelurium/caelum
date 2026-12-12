@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal host-owned OpenCode 2.4.2 loopback service for the SSH smoke."""
+"""Host-owned OpenCode v2 service, independent of the Boat release pin."""
 import base64
 import json
 import os
@@ -8,7 +8,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-VERSION = "2.4.2"
+VERSION = "2.5.1"
 PASSWORD = "fixture-secret"
 SENTINEL = os.environ.get("CAELUM_OPENCODE_SENTINEL")
 OPENAPI = {

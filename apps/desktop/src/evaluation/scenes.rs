@@ -53,6 +53,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("ssh-overview", |s| remote::scene(s, "ssh-overview")),
     ("ssh-project", |s| remote::scene(s, "ssh-project")),
     ("ssh-worktree", |s| remote::scene(s, "ssh-worktree")),
+    ("ssh-opencode-v1", |s| remote::scene(s, "ssh-opencode-v1")),
     ("ssh-checkout-picker", |s| {
         remote::scene(s, "ssh-checkout-picker")
     }),

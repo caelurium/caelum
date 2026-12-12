@@ -1,5 +1,41 @@
 use super::*;
 
+fn connection_action(s: &Workspace, index: usize, k: &Kit) -> Option<El> {
+    let l = live(s);
+    let scope = &l.app.sessions[index].scope;
+    let provider = scope.provider;
+    let action = if provider == caelum_core::application::Provider::OpenCode
+        && caelum_core::remote::native::checkout_id(&scope.project)
+            .is_some_and(|id| l.app.personal_checkout(id))
+    {
+        // The workspace already offers Reconnect when the SSH link itself is down.
+        if !crate::remote::native::project_ready(l, &scope.project) {
+            return None;
+        }
+        let scope = scope.clone();
+        Button::new("Retry").on_press(move |s: &mut Workspace| {
+            let app = &mut live_mut(s).app;
+            app.discover_sessions(scope.clone());
+            app.refresh_choices_for(scope.clone());
+        })
+    } else {
+        Button::new("Provider settings").on_press(move |s: &mut Workspace| {
+            let l = live_mut(s);
+            l.panels.settings_page = crate::settings::Page::Providers;
+            l.panels.settings_provider = provider;
+            crate::panels::show(s, crate::panels::Screen::Settings);
+        })
+    };
+    Some(
+        action
+            .variant(ButtonVariant::Neutral)
+            .build(k)
+            .h(28.0)
+            .px(10.0)
+            .key(format!("provider-notice-action-{index}")),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn timeline_row(
     s: &Workspace,
@@ -79,20 +115,7 @@ pub(super) fn timeline_row(
                     dismissible_notice(
                         &format!("Connect {}", ui::provider_name(session.scope.provider)),
                         error,
-                        Some(
-                            Button::new("Provider settings")
-                                .variant(ButtonVariant::Neutral)
-                                .on_press(move |s: &mut Workspace| {
-                                    let l = live_mut(s);
-                                    l.panels.settings_page = crate::settings::Page::Providers;
-                                    l.panels.settings_provider =
-                                        l.app.sessions[index].scope.provider;
-                                    crate::panels::show(s, crate::panels::Screen::Settings);
-                                })
-                                .build(k)
-                                .h(28.0)
-                                .px(10.0),
-                        ),
+                        connection_action(s, index, k),
                         "Dismiss connection notice",
                         format!("dismiss-provider-notice-{index}"),
                         move |s: &mut Workspace| {

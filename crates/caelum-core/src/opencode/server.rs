@@ -164,7 +164,9 @@ impl OpenCodeProvider {
             return Err(OpenCodeError::Closed);
         }
         if let Some(vm) = &self.inner.remote {
-            let (port, password) = vm.opencode_endpoint().map_err(OpenCodeError::Protocol)?;
+            let (port, password) = vm
+                .opencode_endpoint()
+                .map_err(OpenCodeError::RemoteService)?;
             let mut server =
                 OpenCodeServer::new(None, format!("http://127.0.0.1:{port}"), Some(password))?;
             server.attachment = Some(vm.live.clone());

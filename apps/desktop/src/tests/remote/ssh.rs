@@ -241,6 +241,53 @@ fn projects_picker_opens_the_host_found_by_its_checkout() {
 }
 
 #[test]
+fn retrying_opencode_on_ssh_refreshes_only_that_host_without_sending_the_draft() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| crate::remote::scene(s, "ssh-opencode-v1"));
+    advance(&mut rt, 0.2);
+    let l = live_mut(&mut rt.state);
+    let index = l.app.selected.unwrap();
+    let scope = l.app.sessions[index].scope.clone();
+    assert_eq!(scope.provider, Provider::OpenCode);
+    assert!(scope.project.starts_with("ssh://checkout/"));
+    l.app.commands();
+    fill(
+        &mut rt,
+        &format!("live-draft-{index}"),
+        "Keep this unsent draft",
+    );
+    let action = format!("provider-notice-action-{index}");
+    assert_eq!(element(&rt, &action).label.as_deref(), Some("Retry"));
+    click(&mut rt, &action);
+    advance(&mut rt, 0.2);
+    assert!(rt.find(&format!("provider-notice-{index}")).is_none());
+    let l = live_mut(&mut rt.state);
+    assert_eq!(l.panels.screen, Screen::Conversation);
+    assert_eq!(l.app.selected, Some(index));
+    assert_eq!(l.drafts[index].text, "Keep this unsent draft");
+    let commands = l.app.commands();
+    assert!(
+        commands
+            .iter()
+            .any(|(_, c)| matches!(c, Command::List(s) if s == &scope)),
+        "{commands:?}"
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|(_, c)| matches!(c, Command::Choices(s) if s == &scope)),
+        "{commands:?}"
+    );
+    assert!(
+        commands.iter().all(|(_, c)| matches!(c,
+            Command::List(s) | Command::ListArchived(s) | Command::Choices(s) | Command::Commands(s)
+                if s == &scope
+        )),
+        "{commands:?}"
+    );
+}
+
+#[test]
 fn home_can_select_an_offline_opencode_folder_and_switch_back_to_local() {
     let mut rt = design_runtime("", (800., 620.));
     ssh_scene(&mut rt);
