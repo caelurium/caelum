@@ -14,8 +14,8 @@ SSH destination, provider, model and any supported reasoning effort.
 Files and changes share the side inspector. Settings is a full-window page with
 its own left section list, search and Back button. Worktree creation opens
 inline in the manager or Overview. Session actions use row-anchored popovers.
-Overview and PR review temporarily set the docks aside. Returning to a thread
-restores its layout, including the running terminal.
+Full-window Overview and PR review temporarily set the docks aside. Returning
+to a thread restores its layout, including the running terminal.
 
 ## Visual reference
 
@@ -37,8 +37,9 @@ in the switcher and marks its heading with a check. Threads sit under sticky
 project headings in activity order, with pinned threads first. Pinned threads
 and search results include the project. [Search](previews/rune-dark-session-feed-search-small.png)
 looks inside folded groups and combines words from the title, provider,
-project, branch, machine and checkout path. Use ↑/↓ to browse results and
-Enter to switch. SSH rows keep the machine visible beside activity labels;
+project, branch, machine and checkout path. The first available result is
+highlighted. Use ↑/↓ to browse and Enter to switch in the focused pane.
+SSH rows keep the machine visible beside activity labels;
 the server glyph reveals the address and full path.
 [Session actions](previews/rune-light-session-feed-hover.png)
 replace the timestamp on hover or keyboard focus, keeping the title and status
@@ -61,8 +62,9 @@ has changed. Closing review restores the reading position and focus.
 | ![Recorded diff beside its reply](previews/rune-dark-turn-summary-diff.png) | ![Compact review of all edited files](previews/rune-light-turn-summary-review-small.png) |
 
 Thread tabs shrink to 132 points before scrolling. When they no longer fit, a
-chevron next to **+** lists open threads by title, project and provider. The
-clock opens the selected thread’s timeline. Files uses the same switcher for
+chevron next to **+** lists open threads by title, checkout and provider.
+SSH threads include the host and folder. The clock opens the selected
+thread’s timeline. Files uses the same switcher for
 crowded tabs or duplicate names, with parent folders below the filenames.
 Long filenames shorten in the middle, keeping the start and extension together.
 
@@ -73,6 +75,39 @@ is on. It hides routine tool calls and reasoning but keeps failed commands visib
 | Open threads | Open files |
 | --- | --- |
 | ![Thread switcher with project and provider names](previews/rune-dark-thread-switcher-small.png) | ![File switcher with the full filename and parent directory](previews/rune-light-file-switcher-small.png) |
+
+The command palette (⌘K) puts recent sessions just below **New session**,
+**New session in…** and **New general chat**. Type to search the full
+session history, including archived conversations and saved
+VM threads. Exact titles come first. Combine terms such as `build-box main`
+to find a branch on a specific host, or type `rune #42` to narrow a
+[pull request search](previews/rune-dark-command-pr.png) to one repository.
+The highlight follows the result when activity changes its position. If the
+result disappears, use ↑/↓ to choose another before pressing Enter.
+
+| Command shortcuts | Find a session by machine and branch |
+| --- | --- |
+| ![Compact commands and shortcuts](previews/rune-dark-command-palette-small.png) | ![SSH result with the checkout path, branch and provider](previews/rune-light-command-search-small.png) |
+
+From a conversation, press ⇧↵ on **Overview**, a session or a checkout to
+open it in a split. To choose the layout first, run **Split right…** or
+[**Split below…**](previews/rune-light-command-split-small.png).
+**Split right…** also accepts pull requests. New splits stack vertically
+below 1100 points. Use ⌥⌘ with an arrow key to focus a
+pane, ⌘L to focus the composer, or `⌥⌘[` and `⌥⌘]` to rotate through the
+other open panes.
+The switcher and shortcuts skip parked reviews until both columns fit.
+Home and managed VM conversations temporarily hide the split. Open a
+project conversation to return to the other panes.
+
+Both conversations share the composer. The highlighted title shows where
+Send will go. Each conversation keeps its own draft, attachments, reading
+position and `/btw` side question. Escape dismisses the focused side question
+without interrupting the main turn.
+
+| Switch between split panes | Ask a side question |
+| --- | --- |
+| ![Open conversations by project and branch](previews/rune-light-split-switcher-small.png) | ![Side question in the lower conversation](previews/rune-dark-split-side-question-small.png) |
 
 On [Home](previews/rune-dark-home.png), the geometric Caelum wordmark takes
 its colour from the active theme. Choosing a project or worktree
@@ -176,6 +211,21 @@ share the zoom/pan reader. Reads and failures
 are named per file in the originating draft.
 PR review has Overview and Files changed tabs, searchable file/thread navigation,
 inline feedback and a selected-feedback bar naming its destination session.
+In **Files changed**, ⌘F focuses the [file filter](previews/rune-light-review-file-search-small.png).
+Combine parts of a path, a previous filename or a status such as `renamed`.
+Renamed files show their previous path. Use ↑/↓ to browse without moving
+the diff, then Enter to jump to the file.
+With the diff focused, press `n` or `p` to move between
+[review threads](previews/rune-dark-review-thread-navigation-small.png)
+in patch order. The toolbar counts threads in loaded files. The file list
+shows up to three nearby links, including the current thread. A jump opens
+resolved threads and reveals outdated or file-level comments below their file.
+Switching PRs preserves each review’s tab, file filter, reading position and
+pending comment. A new revision invalidates comments on the previous head.
+On wide windows, choose **Split right** in review or press ⇧↵ on a pull
+request in ⌘K. The conversation and [review](previews/rune-light-review-split.png)
+each have an editor in their own column. **Expand review** and **Back to split**
+keep the same diff, pending comment and conversation draft.
 The overview has a centred 960-point reading column. Readiness rows keep
 failures and pending checks visible and collapse successful checks to a line.
 The merge action and method dropdown share the theme’s primary fill.
@@ -211,8 +261,21 @@ in its original pane.
 Overview (⌘J) groups sessions into **Waiting for you**, **Running** and
 **Settled**. Questions and approvals have inline actions. The counts above
 the tabs navigate pending requests or filter the list. When there is active
-work, three or more settled sessions start folded. Searching or filtering for
-settled sessions reveals the matching history.
+work, three or more settled sessions start folded. [Search](previews/rune-dark-overview-search-small.png)
+reveals matches inside folded groups. Clear the field to restore the previous
+disclosures. The archive button switches the tab to [Archived](previews/rune-light-overview-archive-small.png)
+with its own count. Selecting a live status returns to active sessions.
+Search can also combine a project with a [pull request number](previews/rune-light-overview-pr-search-small.png)
+or a [worktree branch](previews/rune-dark-overview-worktree-search-small.png).
+Use ↑/↓ in the search field to move through any of the three lists, then
+Enter to open the highlighted result. In a [split](previews/rune-dark-split-overview.png),
+⌘J opens Overview in the focused pane or focuses the existing Overview.
+The other conversation stays in view, even in a
+[stacked layout](previews/rune-light-split-overview-small.png).
+From **Pull requests**, Back or Escape returns to the same filter and highlighted
+PR. On wide windows, press ⇧↵ to [review beside the list](previews/rune-dark-overview-review.png).
+Choosing another PR updates that column. At 800 points the
+[review fills the window](previews/rune-light-overview-review-small.png).
 
 | Conversation overview | Compact overview |
 | --- | --- |

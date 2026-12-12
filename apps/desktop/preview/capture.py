@@ -16,6 +16,36 @@ interactions = {
     "window-chrome": ("inspector", []),
     "window-chrome-collapsed": ("inspector", [{"t": 0.25, "key": "sidebar-toggle"}]),
     "thread-switcher": ("thread-tabs", [{"t": 0.35, "key": "thread-switcher-trigger"}]),
+    "split-switcher": ("composer-split-many", [{"t": 0.35, "key": "split-switcher-trigger"}]),
+    "split-overview": ("composer-split", [
+        {"t": 0.25, "key": "split-toggle-orientation"},
+        {"t": 0.55, "type": "key", "name": "j", "cmd": True},
+        {"t": 0.85, "paste": "review"},
+    ]),
+    "command-palette": ("session-feed", [{"t": 0.25, "type": "key", "name": "k", "cmd": True}]),
+    "command-search": ("ssh-worktree", [
+        {"t": 0.25, "type": "key", "name": "k", "cmd": True},
+        {"t": 0.5, "paste": "build-box main"},
+    ]),
+    "command-pr": ("session-feed", [
+        {"t": 0.25, "type": "key", "name": "k", "cmd": True},
+        {"t": 0.5, "paste": "#42"},
+    ]),
+    "command-split": ("sidebar-worktrees-projects", [
+        {"t": 0.25, "type": "key", "name": "k", "cmd": True},
+        {"t": 0.5, "paste": "split horizontal"},
+        {"t": 0.7, "type": "key", "name": "Enter"},
+    ]),
+    "command-empty": ("session-feed", [
+        {"t": 0.25, "type": "key", "name": "k", "cmd": True},
+        {"t": 0.5, "paste": "unlisted project"},
+    ]),
+    "split-side-question": ("composer-split", [
+        {"t": 0.25, "type": "key", "name": "k", "cmd": True},
+        {"t": 0.5, "paste": "Side question"},
+        {"t": 0.7, "type": "key", "name": "Enter"},
+        {"t": 1.0, "paste": "Which shortcut takes me back to the first pane?"},
+    ]),
     "file-switcher": ("files-tabs", [{"t": 0.35, "key": "file-switcher-trigger"}]),
     "project-switcher": ("project-destinations", [{"t": 0.25, "key": "open-launcher"}]),
     "project-switcher-search": ("project-destinations", [
@@ -60,6 +90,29 @@ interactions = {
     "question-invalid": ("questions", [{"t": 0.25, "key": "question-fixture-target-0"}, {"t": 0.5, "key": "question-submit-fixture"}]),
     "question-pending": ("questions", [{"t": 0.25, "key": "question-submit-fixture"}]),
     "conversation-overview-idle": ("session-feed", [{"t": 0.25, "key": "nav-overview"}]),
+    "overview-search": ("ssh-worktree", [
+        {"t": 0.25, "type": "key", "name": "j", "cmd": True},
+        {"t": 0.5, "paste": "build-box /srv"},
+    ]),
+    "overview-archive": ("ssh-archive", [
+        {"t": 0.2, "key": "dismiss-archive"},
+        {"t": 0.4, "type": "key", "name": "j", "cmd": True},
+        {"t": 0.65, "key": "overview-archived"},
+        {"t": 0.85, "type": "move", "x": 0, "y": 0},
+    ]),
+    "overview-worktree-search": ("sidebar-worktrees-projects", [
+        {"t": 0.25, "key": "nav-overview"}, {"t": 0.45, "key": "overview-tab-worktrees"},
+        {"t": 0.65, "key": "overview-search"}, {"t": 0.85, "paste": "rune fix/ navigation"},
+    ]),
+    "overview-pr-search": ("session-feed", [
+        {"t": 0.25, "key": "nav-overview"}, {"t": 0.45, "key": "overview-tab-prs"},
+        {"t": 0.65, "key": "overview-search"}, {"t": 0.85, "paste": "rune #42"},
+    ]),
+    "overview-review": ("review-inbox", [
+        {"t": 0.25, "key": "nav-pull-requests"},
+        {"t": 0.6, "type": "key", "name": "Enter", "shift": True},
+        {"t": 0.9, "key": "review-tab-1"},
+    ]),
     "overview-activity-usage": ("conversation-overview", [{"t": 0.25, "key": "overview-summary-toggle"}]),
     "session-feed-hover": ("session-feed", [{"t": 0.7, "type": "move", "key": "live-session-4"}]),
     "session-feed-search": ("session-feed", [
@@ -175,6 +228,20 @@ interactions = {
     "timeline-search": ("timeline", [{"t": 0.25, "key": "timeline-search"}, {"t": 0.3, "paste": "tab strip"}]),
     "timeline-bookmarks": ("vercel-timeline", [{"t": 0.25, "key": "timeline-filter-bookmarked"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
     "review-navigation": ("review", [{"t": 0.25, "key": "review-nav-toggle"}]),
+    "review-thread-navigation": ("review", [
+        {"t": 0.25, "key": "review-thread-prev"},
+        {"t": 0.5, "type": "move", "x": 0, "y": 0},
+    ]),
+    "review-file-search": ("review", [
+        {"t": 0.25, "type": "key", "name": "f", "cmd": True},
+        {"t": 0.5, "paste": "renamed input"},
+    ]),
+    "review-split": ("review", [
+        {"t": 0.25, "key": "review-split-right"},
+        {"t": 0.52, "key": "review-composer-toggle"},
+        {"t": 0.68, "key": "review-summary-input"},
+        {"t": 0.78, "paste": "The draft now survives a workspace switch."},
+    ]),
     "review-threads-overview": ("review-threads", [
         {"t": 0.3, "key": "review-tab-0"},
         {"t": 0.55, "type": "scroll", "key": "review-overview-scroll", "dy": -650, "dur": 0.2},
@@ -268,7 +335,29 @@ class Expect(NamedTuple):
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 EXPECTATIONS = {
+    # Let Home's background decode during real frames, as it does at launch.
+    "home": Expect((("image", "Caelum"), ("form", "Start a new session"))),
+    "home-empty": Expect((("image", "Caelum"), ("textbox", "Home message"))),
+    "home-draft": Expect((("button", "Remove src/workspace.rs"),), texts=("Help me make a little room",)),
+    "home-projects": Expect((("dialog", "Choose a destination"), ("button", "Use project caelum for this draft"))),
     "thread-switcher": Expect((("menu", "Open threads"), ("menuitemcheckbox", "Restore the worktree sidebar"))),
+    "split-switcher": Expect((("menu", "Split panes"), ("menuitemcheckbox", "Review keyboard navigation"), ("menuitemcheckbox", "Keep keyboard focus in the editor"))),
+    "split-overview": Expect((("region", "Overview"), ("region", "Conversation")), texts=("review", "Review keyboard navigation")),
+    "command-palette": Expect(texts=("Command palette", "New session", "New session in…", "New general chat", "Recent sessions", "rune · fix/editor-focus · Codex")),
+    "command-search": Expect((("button", "Check the desktop build"),), texts=("build-box · /srv/caelum · main · Codex",)),
+    "command-empty": Expect((("status", "No matching results"),)),
+    "command-pr": Expect(texts=("#42 Keep keyboard focus in the editor", "rune · into main", "website · into main")),
+    "review-split": Expect((("region", "Review summary"),), texts=("The draft now survives a workspace switch.",)),
+    "review-file-search": Expect((("button", "src/composer.rs"), ("button", "Clear search")), texts=("renamed input", "renamed from src/input.rs")),
+    "review-thread-navigation": Expect(
+        (("button", "Next thread"), ("button", "Line 3 thread by reviewer"), ("button", "Collapse resolved thread")),
+        texts=("Thread 2 of 2", "Reading position now survives refresh. Looks good."),
+    ),
+    "command-split": Expect((("button", "Overview"),), texts=("Open below", "rune / key-navigation", "fix/key-navigation · /worktrees/rune/key-navigation")),
+    "split-side-question": Expect(
+        (("region", "Side question"), ("tab", "Send to secondary pane: Review keyboard navigation")),
+        texts=("Which shortcut takes me back to the first pane?",),
+    ),
     "file-switcher": Expect((("menu", "Open files"), ("menuitemcheckbox", "independent_session_workspace.rs"))),
     "vm-session-sidebar": Expect(
         (("listitem", "New VM session"), ("listitem", "Add a health check and show me the changes."))
@@ -334,6 +423,11 @@ EXPECTATIONS = {
         texts=("Refine session navigation", "Changes requested"),
     ),
     "overview-activity-usage": Expect((("button", "Session statistics"),), texts=("Machines", "Allowances")),
+    "overview-search": Expect((("button", "Clear search"),), texts=("build-box · /srv/caelum · main",)),
+    "overview-archive": Expect((("button", "Show active sessions"),), texts=("Archived", "build-box · /srv/caelum")),
+    "overview-worktree-search": Expect(texts=("New worktree", "fix/key-navigation")),
+    "overview-pr-search": Expect(texts=("Keep keyboard focus in the editor", "rune · #42 · into main")),
+    "overview-review": Expect(texts=("Refine session navigation", "feat/session-navigation", "src/workspace.rs")),
     "project-switcher": Expect(
         (("dialog", "Projects"), ("button", "Open project caelum"), ("button", "Open project rune"),
          ("button", "Show 15 worktrees for caelum"), ("button", "Choose a checkout on build-box")),
@@ -377,6 +471,9 @@ def capture_plan(binary, output, only=()):
                 if only and label not in only:
                     continue
                 scene, events = interactions.get(label, (label, None))
+                # The side-by-side layout is available only when both columns fit.
+                if compact and label in ("review-split", "split-overview"):
+                    events = events[1:]
                 # The inspector starts with the sidebar tucked away on small windows.
                 if compact and label in ("window-chrome", "window-chrome-collapsed"):
                     events = [{"t": 0.25, "key": "sidebar-toggle"}] if label == "window-chrome" else []
