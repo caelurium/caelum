@@ -52,16 +52,9 @@ pub(super) fn owner(l: &Live) -> Option<&str> {
             machine,
         } if (l.panels.screen == Screen::Remote
             && l.app.remote.saved.selected.as_ref() == Some(id))
-            || (l.panels.screen == Screen::Conversation
-                && super::native::selected(l) == Some(id))
-            || (l.panels.screen == Screen::Home
-                && l.app
-                    .home
-                    .draft
-                    .project
-                    .as_deref()
-                    .and_then(caelum_core::remote::native::checkout_id)
-                    == Some(id)) =>
+            || crate::checkouts::focused_project(l)
+                .and_then(caelum_core::remote::native::checkout_id)
+                == Some(id) =>
         {
             let current = l.app.remote.saved.checkouts.get(id)?;
             (current.machine().map(|m| &m.key) == machine.as_ref()).then_some(id)

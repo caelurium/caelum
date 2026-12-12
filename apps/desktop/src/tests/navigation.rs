@@ -317,13 +317,30 @@ fn launcher_keeps_uniform_rows_and_shows_hints_and_empty_state() {
         );
     }
     assert!(element(&rt, "launcher-hints").visible[2] > 0.0);
-
+    let dialog = element(&rt, "workspace-dialog").rect;
+    let footer = element(&rt, "launch-open-folder").rect;
+    assert!(
+        footer[1] + footer[3] <= dialog[1] + dialog[3] - 12.,
+        "footer {footer:?} escapes dialog {dialog:?}"
+    );
+    let y = element(&rt, "launch-search").rect[1];
     fill(&mut rt, "launch-search", "no such destination");
     let empty = element(&rt, "launcher-empty");
     assert!(empty.visible[3] > 0.0);
+    assert!((element(&rt, "launch-open-folder").rect[1] - footer[1]).abs() < 1.);
+    assert!((element(&rt, "launch-search").rect[1] - y).abs() < 1.);
     assert!(
         rt.find(&crate::code_view::source_key("/projects/caelum", "launch"))
             .is_none()
+    );
+    click(&mut rt, "launch-search-clear");
+    assert!(element(&rt, "launch-search").focused);
+    fill(&mut rt, "launch-search", "RUNE fix/ navigation");
+    assert!((element(&rt, "launch-search").rect[1] - y).abs() < 1.);
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(
+        live(&rt.state).app.active_project.as_deref(),
+        Some("/worktrees/rune/key-navigation")
     );
 }
 
@@ -375,7 +392,7 @@ fn project_picker_shows_project_folders_and_searches_collapsed_worktrees() {
         rt.find(&target).is_none(),
         "a project-name search does not unfold its worktrees"
     );
-    fill(&mut rt, "launch-search", "key-navigation");
+    fill(&mut rt, "launch-search", "rune navigation fix/");
     assert!(
         rt.find(&target).is_some(),
         "search reaches worktrees while their project is collapsed"
@@ -386,6 +403,39 @@ fn project_picker_shows_project_folders_and_searches_collapsed_worktrees() {
         Some("/worktrees/rune/key-navigation")
     );
     assert!(live(&rt.state).panels.overlay().is_none());
+}
+
+#[test]
+fn keyboard_project_disclosure_and_selection_survive_destination_changes() {
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
+    click(&mut rt, "open-launcher");
+    let children = crate::code_view::source_key("/projects/caelum", "picker-children");
+    key(&mut rt, Key::Right, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(rt.find(&children).is_some());
+    key(&mut rt, Key::Down, Mods::default());
+    key(&mut rt, Key::Left, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(rt.find(&children).is_none());
+    assert!(element(&rt, "launch-search").focused);
+    key(&mut rt, Key::Right, Mods::default());
+    key(&mut rt, Key::Down, Mods::default());
+    rt.update(|s, _| {
+        live_mut(s)
+            .app
+            .projects
+            .retain(|p| p.path != "/projects/caelum-native");
+    });
+    advance(&mut rt, 0.2);
+    key(&mut rt, Key::Enter, Mods::default());
+    assert!(
+        rt.find("project-picker").is_some(),
+        "a disappearing checkout must not open its neighbour"
+    );
+    fill(&mut rt, "launch-search", "fix/ rune key");
+    click(&mut rt, "launch-search-clear");
+    assert!(element(&rt, "launch-search").focused);
+    assert!(rt.find(&children).is_none());
 }
 
 #[test]

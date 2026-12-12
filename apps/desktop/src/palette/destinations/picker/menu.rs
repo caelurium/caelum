@@ -164,7 +164,7 @@ pub(super) fn activate(s: &mut Workspace, tx: &mut Tx, action: &Action) {
             crate::remote::open_create(s);
         }
         Action::RemoteSettings => {
-            live_mut(s).panels.settings_page = crate::settings::Page::Remote;
+            crate::remote::show_machine_list(live_mut(s));
             close_and_settle(s);
             crate::settings::open(live_mut(s));
         }
@@ -212,7 +212,9 @@ pub(super) fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
             tx.focus(targets[next], true);
             true
         }
-        Key::Enter if tx.focused() == Some("picker-manage") => false,
+        Key::Enter if matches!(tx.focused(), Some("picker-manage" | "launch-search-clear")) => {
+            false
+        }
         Key::Enter => {
             if !tx.key_repeat()
                 && let Some(row) = rows

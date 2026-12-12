@@ -98,6 +98,7 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
                 ("effort-trigger", "effort-content"),
                 ("agent-trigger", "agent-popover"),
                 ("composer-add", "composer-context-menu"),
+                ("composer-target", "composer-context-menu"),
             ] {
                 click(&mut rt, trigger);
                 if trigger == "model-trigger" && working {

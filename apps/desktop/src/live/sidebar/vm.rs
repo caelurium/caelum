@@ -40,6 +40,7 @@ pub(super) fn view(
         pull_request: None,
         status: None,
         detail: &destination,
+        ssh: None,
         title,
         age: &age,
         mark,

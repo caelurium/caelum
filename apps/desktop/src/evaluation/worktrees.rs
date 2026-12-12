@@ -12,9 +12,17 @@ pub(super) fn destinations(l: &mut crate::live::Live) {
         .app
         .save_ssh_machine(None, "build-box", "dev@build-box.local", None)
         .unwrap();
-    l.app
+    let checkout = l
+        .app
         .register_ssh_checkout(&host, "/srv/caelum", Provider::Codex)
         .unwrap();
+    l.app
+        .services
+        .checkouts
+        .entry(caelum_core::remote::native::project_key(&checkout))
+        .or_default()
+        .ssh_worktrees
+        .insert("feat/desktop".into(), "/srv/caelum".into());
 }
 
 pub(super) fn seed(live: &mut crate::live::Live, listing: caelum_protocol::GitWorktrees) {

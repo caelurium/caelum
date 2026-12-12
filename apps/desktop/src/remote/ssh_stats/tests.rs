@@ -77,7 +77,7 @@ fn overview_monitors_visible_hosts_once_and_follows_the_open_machine() {
     assert!(matches!(reading(l, &third), Some(Reading::Live(h)) if h.cpu_history == [23., 31.]));
     assert!(has_text(&rt, "19.2 / 32.0 GB") && has_text(&rt, "31%"));
     assert!(rt.find("ssh-checkout-path").is_some());
-    assert!(rt.find("ssh-show-stats").is_none());
+    assert_eq!(element(&rt, "ssh-show-stats").expanded, Some(true));
     click(&mut rt, "workspace-back");
     click(&mut rt, "overview-summary-toggle");
     assert!(live(&rt.state).remote.ssh_stats.is_empty());
@@ -140,6 +140,65 @@ fn home_inspects_the_selected_ssh_host_without_leaving_the_draft() {
 }
 
 #[test]
+fn machine_stats_and_reconnect_belong_to_the_focused_split_provider() {
+    use caelum_core::{application::Scope, remote::native::project_key};
+    let mut rt = design_runtime("", (1280., 900.));
+    let l = live_mut(&mut rt.state);
+    let primary = l.app.selected.unwrap();
+    let host = add(l, "builder");
+    let checkout = l
+        .app
+        .register_ssh_checkout(&host, "/srv/work", Provider::OpenCode)
+        .unwrap();
+    let runner = format!("{checkout}/opencode");
+    let project = project_key(&runner);
+    let secondary = l.app.new_session(Scope {
+        project: project.clone(),
+        provider: Provider::OpenCode,
+    });
+    l.app.select(primary);
+    l.sync_editors();
+    let target = l.app.remote.saved.checkouts[&checkout]
+        .native_target()
+        .unwrap();
+    l.native.fixture(&checkout, target.clone(), false);
+    l.native.fixture(&runner, target, true);
+    l.app
+        .services
+        .checkouts
+        .entry(project)
+        .or_default()
+        .ssh_worktrees
+        .insert("feat/build".into(), "/srv/work".into());
+    rt.update(|s, _| split::open_session(s, secondary, SplitOrientation::Vertical));
+    advance(&mut rt, 0.2);
+    // A different entry point can remember Codex for the same physical folder.
+    let l = live_mut(&mut rt.state);
+    l.app
+        .remote
+        .saved
+        .ssh_providers
+        .insert(checkout.clone(), caelum_core::remote::VmProvider::Codex);
+    l.app.active_project = Some(l.app.sessions[primary].scope.project.clone());
+    click(&mut rt, "composer-target");
+    click(&mut rt, "target-machine-stats");
+    advance(&mut rt, 0.4);
+    assert!(has_text(&rt, "SSH disconnected") && has_text(&rt, "OpenCode"));
+    assert_eq!(
+        element(&rt, "ssh-stats-branch").text.as_deref(),
+        Some("feat/build")
+    );
+    click(&mut rt, "ssh-reconnect");
+    let l = live(&rt.state);
+    assert!(l.native.status(&runner).is_none());
+    assert!(l.native.status(&checkout).is_some());
+    click(&mut rt, "workspace-back");
+    let l = live(&rt.state);
+    assert_eq!(l.app.selected, Some(primary));
+    assert_eq!(split::composer_target(l), Some(secondary));
+}
+
+#[test]
 fn saving_does_not_connect_and_stats_failures_leave_the_folder_usable() {
     let mut rt = design_runtime("", (800., 620.));
     rt.update(|s, _| {
@@ -187,6 +246,27 @@ fn saving_does_not_connect_and_stats_failures_leave_the_folder_usable() {
     );
     sample(&mut rt, &id, 37.);
     assert!(has_text(&rt, "37%"));
+    fill(&mut rt, "settings-search", "appearance");
+    assert!(live(&rt.state).remote.ssh_stats.is_empty());
+    click(&mut rt, "settings-search-clear");
+    assert!(element(&rt, "settings-search").focused);
+    assert!(matches!(
+        reading(live(&rt.state), &id),
+        Some(Reading::Sampling)
+    ));
+    click(&mut rt, "ssh-show-stats");
+    assert_eq!(element(&rt, "ssh-show-stats").expanded, Some(false));
+    assert!(live(&rt.state).remote.ssh_stats.is_empty());
+    assert!(rt.find("ssh-machine-stats").is_none());
+    assert_eq!(
+        element(&rt, "ssh-checkout-path").text.as_deref(),
+        Some("/srv/keep")
+    );
+    click(&mut rt, "ssh-show-stats");
+    assert!(matches!(
+        reading(live(&rt.state), &id),
+        Some(Reading::Sampling)
+    ));
     click(&mut rt, "ssh-edit-machine");
     assert!(live(&rt.state).remote.ssh_stats.is_empty());
     fill(&mut rt, "ssh-machine-port", "2022");

@@ -10,6 +10,7 @@ use rune_kit::{ButtonVariant, Kit, glyphs};
 
 fn header(l: &Live, k: &Kit, id: &str, machine: &caelum_core::remote::SshMachine) -> El {
     let picker = super::in_picker(l);
+    let stats = super::active(l).show_stats;
     let identity = super::super::machine_identity(
         &machine.name,
         &machine.display_address(),
@@ -31,13 +32,20 @@ fn header(l: &Live, k: &Kit, id: &str, machine: &caelum_core::remote::SshMachine
                 .key("ssh-back")
         }))
         .child(identity)
-        .children((!super::active(l).show_stats).then(|| {
+        .child(
             ui::Button::new("Machine stats")
                 .variant(ButtonVariant::GhostMuted)
-                .on_press(|s: &mut Workspace| super::active_mut(live_mut(s)).show_stats = true)
+                .on_press(|s: &mut Workspace| {
+                    let state = super::active_mut(live_mut(s));
+                    state.show_stats = !state.show_stats;
+                })
                 .build(k)
-                .key("ssh-show-stats")
-        }));
+                .gap(4.)
+                .px(8.)
+                .child(ui::disclosure(stats, k))
+                .expanded(stats)
+                .key("ssh-show-stats"),
+        );
     if picker {
         return header;
     }
@@ -136,6 +144,7 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                                     super::browse::toggle(s, &browse_owner)
                                 })
                                 .build(k)
+                                .expanded(browsing)
                                 .key("ssh-browse"),
                         )
                         .child(if creating {
@@ -176,7 +185,7 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                 .as_ref()
                 .map(|error| ui::notice("Couldn’t open the SSH checkout", error, k).role("alert")),
         );
-    let checkouts: Vec<_> = l
+    let mut checkouts: Vec<_> = l
         .app
         .remote
         .saved
@@ -184,6 +193,7 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
         .iter()
         .filter(|(_, checkout)| checkout.ssh_machine_id() == Some(id))
         .collect();
+    checkouts.sort_by_key(|(_, c)| c.root.as_deref().unwrap_or(&c.source.repository));
     if !checkouts.is_empty() {
         let mut rows = col()
             .w_full()
@@ -200,8 +210,16 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                 .unwrap_or(&checkout.source.repository);
             let provider = super::checkout_provider(&l.app, Some(checkout_id), p.provider);
             let lane = crate::remote::native::personal_lane(&l.app, checkout_id, Some(provider));
+            let branch = crate::checkouts::branch_label(
+                &l.app,
+                &caelum_core::remote::native::project_key(&lane),
+            )
+            .or_else(|| checkout.branch())
+            .filter(|b| Some(*b) != checkout.personal_folder());
             let connection = l.native.status(&lane);
             let owner = checkout_id.clone();
+            let key = format!("ssh-checkout-{checkout_id}");
+            let focused = l.focus_key.as_deref() == Some(&key);
             rows = rows.child(
                 k.interactive(
                     row()
@@ -210,6 +228,11 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                         .py(7.0)
                         .px(8.0)
                         .radius(k.radius.md)
+                        .fill(if focused {
+                            k.c.hover
+                        } else {
+                            rune::Color::TRANSPARENT
+                        })
                         .hover_group()
                         .gap(10.0)
                         .center_y()
@@ -220,9 +243,17 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                                 .color(k.c.text_base)
                                 .min_w(0.0)
                                 .grow(1.0)
-                                .truncate()
+                                .truncate_middle()
                                 .help_when_truncated(root),
                         )
+                        .children(branch.map(|branch| {
+                            ui::metadata(branch, k)
+                                .max_w(144.)
+                                .min_w(0.)
+                                .shrink()
+                                .truncate_middle()
+                                .help_when_truncated(branch)
+                        }))
                         .children(connection.map(|status| {
                             crate::remote::status::status_with(
                                 &l.app.remote,
@@ -242,10 +273,10 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                 )
                 .role("button")
                 .label(format!("Open {root} with {}", provider.name()))
-                .description(root)
+                .description(branch.map_or_else(|| root.to_owned(), |b| format!("{root} · {b}")))
                 .focusable(true)
                 .focus_ring(1.5, -1.5, k.c.border_focus)
-                .key(format!("ssh-checkout-{checkout_id}"))
+                .key(key)
                 .on_press(move |s: &mut Workspace| super::open_saved(s, &owner)),
             );
         }

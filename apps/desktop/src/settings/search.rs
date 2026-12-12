@@ -1,4 +1,4 @@
-//! Settings search over section and control names.
+//! Settings search over section names, controls and saved SSH hosts.
 use super::{Page, is_open, row_key, settings_project, settings_provider};
 use crate::{
     Workspace,
@@ -9,9 +9,10 @@ use caelum_core::application::{Provider, Scope};
 use rune::{El, Key, KeyEvent, Tx, col, icon, row, text};
 use rune_kit::Kit;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, PartialEq)]
 enum Target {
     Section,
+    Machine(String, Option<String>),
     Row(&'static str),
     AppearanceAction(&'static str),
     Key {
@@ -329,6 +330,13 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
     },
     SearchEntry {
         page: Page::Remote,
+        title: "Add SSH machine",
+        terms: "remote machine add host alias destination port",
+        target: Target::control("add-ssh-machine"),
+        available: None,
+    },
+    SearchEntry {
+        page: Page::Remote,
         title: "Boat API key",
         terms: "remote boat api key credential connection",
         target: Target::control("boat-api-key"),
@@ -490,22 +498,71 @@ fn page_order(page: Page) -> usize {
     Page::ALL.iter().position(|p| *p == page).unwrap_or(0)
 }
 
-fn matching_entries(s: &Workspace, query: &str) -> Vec<&'static SearchEntry> {
+struct Hit {
+    page: Page,
+    title: String,
+    detail: String,
+    target: Target,
+}
+
+// Dynamic targets can move or disappear while Settings is open.
+pub(crate) struct Cursor(Page, Target);
+
+fn selected(s: &Workspace, entries: &[Hit]) -> Option<usize> {
+    match &live(s).panels.settings_search_cursor {
+        Some(Cursor(page, target)) => entries
+            .iter()
+            .position(|e| e.page == *page && e.target == *target),
+        None => (!entries.is_empty()).then_some(0),
+    }
+}
+
+fn matching_entries(s: &Workspace, query: &str) -> Vec<Hit> {
     let trimmed = query.trim().to_lowercase();
     let tokens: Vec<&str> = trimmed.split_whitespace().collect();
     if tokens.is_empty() {
         return Vec::new();
     }
-    let mut entries: Vec<(usize, &'static SearchEntry)> = SEARCH_ENTRIES
+    let mut entries: Vec<_> = SEARCH_ENTRIES
         .iter()
-        .enumerate()
-        .filter(|(_, entry)| {
+        .filter(|entry| {
             let haystack = format!("{} {}", entry.title, entry.terms).to_lowercase();
             tokens.iter().all(|token| haystack.contains(token))
         })
-        .filter(|(_, entry)| entry.available.is_none_or(|available| available(s)))
+        .filter(|entry| entry.available.is_none_or(|available| available(s)))
+        .map(|entry| Hit {
+            page: entry.page,
+            title: entry.title.into(),
+            detail: entry.page.label().into(),
+            target: entry.target.clone(),
+        })
         .collect();
-    entries.sort_by_key(|(index, entry)| {
+    entries.extend(
+        crate::remote::matching_ssh_machines(live(s), &trimmed).map(|hit| {
+            let machine = hit.machine;
+            let endpoint = machine.display_address();
+            let mut detail = if endpoint == machine.name {
+                "SSH".into()
+            } else {
+                format!("SSH · {endpoint}")
+            };
+            if let Some(path) = hit
+                .checkout
+                .and_then(|id| live(s).app.remote.saved.checkouts.get(id))
+                .and_then(|c| c.root.as_deref())
+            {
+                detail.push_str(" · ");
+                detail.push_str(path);
+            }
+            Hit {
+                page: Page::Remote,
+                title: machine.name.clone(),
+                detail,
+                target: Target::Machine(hit.id.into(), hit.checkout.map(str::to_owned)),
+            }
+        }),
+    );
+    entries.sort_by_cached_key(|entry| {
         let title = entry.title.to_lowercase();
         let rank = if title == trimmed {
             0
@@ -516,29 +573,45 @@ fn matching_entries(s: &Workspace, query: &str) -> Vec<&'static SearchEntry> {
         } else {
             3
         };
-        (rank, page_order(entry.page), *index)
+        (rank, page_order(entry.page))
     });
-    entries.into_iter().map(|(_, entry)| entry).collect()
+    entries
 }
 
-fn choose_result(s: &mut Workspace, entry: &SearchEntry, tx: &mut Tx) {
+fn choose_result(s: &mut Workspace, entry: &Hit, tx: &mut Tx) {
     let l = live_mut(s);
     l.panels.settings_page = entry.page;
     l.panels.settings_menu = None;
     l.panels.settings_search.clear();
     l.panels.settings_search.focused = false;
-    l.panels.settings_search_cursor = 0;
-    if entry.page == Page::Remote && !matches!(entry.target, Target::Section) && !l.fixture {
-        l.app.list_machines();
-        l.schedule();
+    l.panels.settings_search_cursor = None;
+    if entry.page == Page::Remote && !matches!(entry.target, Target::Machine(..)) {
+        crate::remote::show_machine_list(l);
+        if matches!(
+            entry.target,
+            Target::Key {
+                focus: "boat-api-key" | "settings-create-vm",
+                ..
+            }
+        ) && !l.fixture
+        {
+            l.app.list_machines();
+            l.schedule();
+        }
     }
     match entry.target {
+        Target::Machine(ref id, ref checkout) => {
+            if checkout.is_none() {
+                tx.scroll_to_y("settings-scroll", 0.);
+            }
+            crate::remote::show_ssh_match(s, id, checkout.as_deref());
+        }
         Target::Section => {
             tx.scroll_to_y("settings-scroll", 0.0);
             tx.focus_when_shown(entry.page.key(), true);
         }
         Target::Row(focus) => {
-            tx.scroll_center_in("settings-scroll", row_key(entry.title));
+            tx.scroll_center_in("settings-scroll", row_key(&entry.title));
             tx.focus_when_shown(focus, true);
         }
         Target::AppearanceAction(focus) => {
@@ -561,10 +634,7 @@ pub(super) fn results(s: &Workspace, k: &Kit, query: &str) -> El {
             .py(12.0)
             .child(ui::caption("No matching settings", k));
     }
-    let cursor = live(s)
-        .panels
-        .settings_search_cursor
-        .min(entries.len().saturating_sub(1));
+    let cursor = selected(s, &entries);
     let mut list = col()
         .w_full()
         .gap(2.0)
@@ -574,7 +644,7 @@ pub(super) fn results(s: &Workspace, k: &Kit, query: &str) -> El {
         .key("settings-results");
     for (index, entry) in entries.into_iter().enumerate() {
         let page = entry.page;
-        let selected = index == cursor;
+        let selected = Some(index) == cursor;
         list = list.child(
             k.interactive(
                 row()
@@ -597,20 +667,26 @@ pub(super) fn results(s: &Workspace, k: &Kit, query: &str) -> El {
                             .min_w(0.0)
                             .gap(1.0)
                             .child(
-                                text(entry.title)
+                                text(&entry.title)
                                     .font(k.ty.ui_medium)
                                     .color(k.c.text_base)
+                                    .help_when_truncated(&entry.title)
                                     .truncate(),
                             )
-                            .child(ui::caption(page.label(), k)),
+                            .child(
+                                ui::caption(&entry.detail, k)
+                                    .truncate_middle()
+                                    .help_when_truncated(&entry.detail),
+                            ),
                     ),
             )
             .role("button")
             .label(format!("{} in {}", entry.title, page.label()))
+            .description(&entry.detail)
             .focusable(true)
             .focus_selected(selected)
             .focus_ring(1.5, 0.0, k.c.border_focus)
-            .on_press_tx(move |s: &mut Workspace, tx| choose_result(s, entry, tx))
+            .on_press_tx(move |s: &mut Workspace, tx| choose_result(s, &entry, tx))
             .key(format!("settings-result-{index}")),
         );
     }
@@ -626,7 +702,7 @@ pub(super) fn input_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Escape && !query.is_empty() {
         let l = live_mut(s);
         l.panels.settings_search.clear();
-        l.panels.settings_search_cursor = 0;
+        l.panels.settings_search_cursor = None;
         return true;
     }
     if query.is_empty() {
@@ -639,24 +715,25 @@ pub(super) fn input_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if entries.is_empty() {
         return false;
     }
-    let current = live(s)
-        .panels
-        .settings_search_cursor
-        .min(entries.len().saturating_sub(1));
+    let current = selected(s, &entries);
     match ev.key {
         Key::Down | Key::Up => {
             let next = if ev.key == Key::Down {
-                (current + 1) % entries.len()
+                current.map_or(0, |i| (i + 1) % entries.len())
             } else {
-                current.checked_sub(1).unwrap_or(entries.len() - 1)
+                (current.unwrap_or(0) + entries.len() - 1) % entries.len()
             };
-            live_mut(s).panels.settings_search_cursor = next;
+            let hit = &entries[next];
+            live_mut(s).panels.settings_search_cursor = Some(Cursor(hit.page, hit.target.clone()));
             reveal_result(tx, next);
             true
         }
         Key::Enter => {
-            let entry = entries[current];
-            choose_result(s, entry, tx);
+            if let Some(i) = current
+                && !tx.key_repeat()
+            {
+                choose_result(s, &entries[i], tx);
+            }
             true
         }
         _ => false,

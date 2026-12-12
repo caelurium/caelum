@@ -105,11 +105,13 @@ pub(crate) enum SshList {
 /// Keep one row per saved host, even when every local project is closed.
 pub(crate) fn ssh_group<'a>(
     k: &Kit,
-    ids: impl Iterator<Item = &'a str>,
+    ids: impl Iterator<Item = (&'a str, Option<&'a str>)>,
     focused: Option<&str>,
     layout: SshList,
 ) -> Option<El> {
-    let ids: Vec<_> = ids.map(str::to_owned).collect();
+    let ids: Vec<_> = ids
+        .map(|(id, folder)| (id.to_owned(), folder.map(str::to_owned)))
+        .collect();
     let focused = focused.map(str::to_owned);
     if ids.is_empty() {
         return None;
@@ -131,32 +133,50 @@ pub(crate) fn ssh_group<'a>(
                 SshList::Launcher => 44.0,
                 SshList::Projects { .. } => 32.0,
             },
-            move |_: &Workspace, i| format!("launch-ssh-{}", keys[i]).into(),
+            move |_: &Workspace, i| format!("launch-ssh-{}", keys[i].0).into(),
             move |s: &Workspace, i| {
                 let app = &live(s).app;
-                let id = &ids[i];
+                let (id, matched) = &ids[i];
                 let Some(machine) = app.remote.saved.ssh_machines.get(id) else {
                     return col();
                 };
-                let mut folders = app
-                    .remote
-                    .saved
-                    .checkouts
-                    .iter()
-                    .filter(|(_, checkout)| checkout.ssh_machine_id() == Some(id.as_str()));
                 let destination = machine.display_address();
-                let detail = match (folders.next(), folders.count()) {
-                    (None, _) => destination.clone(),
-                    (Some((checkout_id, _)), 0) => format!(
-                        "{} · {destination}",
-                        super::native::personal_provider(app, checkout_id).name()
-                    ),
-                    (_, remaining) => format!("{} folders · {destination}", remaining + 1),
-                };
+                let duplicate = ids.len() > 1 && super::shared_ssh_name(live(s), id, &machine.name);
+                let folder = matched.as_ref().and_then(|key| {
+                    let c = app.remote.saved.checkouts.get(key)?;
+                    (c.ssh_machine_id() == Some(id.as_str()))
+                        .then(|| (key, c.root.as_deref().unwrap_or(&c.source.repository)))
+                });
+                let detail =
+                    if let Some((key, path)) = folder {
+                        let provider = super::native::personal_provider(app, key);
+                        if duplicate {
+                            format!("{destination} · {path} · {}", provider.name())
+                        } else {
+                            format!("{path} · {} · {destination}", provider.name())
+                        }
+                    } else {
+                        let mut folders =
+                            app.remote.saved.checkouts.iter().filter(|(_, checkout)| {
+                                checkout.ssh_machine_id() == Some(id.as_str())
+                            });
+                        match (folders.next(), folders.count()) {
+                            (None, _) => destination.clone(),
+                            (Some((checkout_id, _)), 0) => format!(
+                                "{} · {destination}",
+                                super::native::personal_provider(app, checkout_id).name()
+                            ),
+                            (_, remaining) => format!("{} folders · {destination}", remaining + 1),
+                        }
+                    };
                 let choice = match layout {
                     SshList::Launcher => ui::choice(&machine.name, &detail, false, &kit),
                     SshList::Projects { searching } => {
-                        let hint = if searching {
+                        let hint = if duplicate {
+                            &destination
+                        } else if let Some((_, path)) = folder {
+                            path
+                        } else if searching {
                             &detail
                         } else if ids.len() > 1 {
                             &destination
@@ -169,6 +189,7 @@ pub(crate) fn ssh_group<'a>(
                     }
                 };
                 let owner = id.clone();
+                let matched = matched.clone();
                 choice
                     .fill(if focused.as_ref() == Some(id) {
                         kit.c.hover
@@ -176,7 +197,9 @@ pub(crate) fn ssh_group<'a>(
                         rune::Color::TRANSPARENT
                     })
                     .label(format!("Choose a checkout on {}", machine.name))
-                    .on_press(move |s: &mut Workspace| crate::remote::open_ssh_machine(s, &owner))
+                    .on_press(move |s: &mut Workspace| {
+                        super::show_ssh_match(s, &owner, matched.as_deref())
+                    })
             },
         )
         .virtual_rows_version(version.finish());

@@ -33,8 +33,13 @@ pub(crate) use inspection::clear as close_inspection;
 pub(crate) use inspection::inspect_remote as inspect_machine;
 pub(crate) use inspection::machine;
 pub(crate) use launcher::{SshList, group as launcher_group, ssh_group as launcher_ssh_group};
+pub(crate) use personal::dismiss_ssh_browser;
+pub(crate) use personal::matching_ssh_machines;
 pub(crate) use personal::open_machine as open_ssh_machine;
 pub(crate) use personal::open_stats as open_ssh_stats;
+pub(crate) use personal::show_machine_list;
+pub(crate) use personal::show_match as show_ssh_match;
+pub(crate) use personal::ssh_machines;
 pub(crate) use personal::switching as ssh_target;
 pub(crate) use picker::{open, picker};
 pub(crate) use scene::scene;
@@ -45,7 +50,7 @@ pub(crate) use threads::start_displayed as new_thread;
 
 use crate::{
     Workspace,
-    live::{live, live_mut},
+    live::{Live, live, live_mut},
     settings::heading,
     ui,
 };
@@ -134,6 +139,15 @@ fn machine_dot_color(state: &str, k: &Kit) -> rune::Color {
     }
 }
 
+pub(crate) fn shared_ssh_name(l: &Live, id: &str, name: &str) -> bool {
+    l.app
+        .remote
+        .saved
+        .ssh_machines
+        .iter()
+        .any(|(other, machine)| other != id && machine.name.eq_ignore_ascii_case(name))
+}
+
 fn machine_identity(name: &str, address: &str, title: rune::TextStyle, k: &Kit) -> El {
     col()
         .min_w(0.0)
@@ -148,7 +162,7 @@ fn machine_identity(name: &str, address: &str, title: rune::TextStyle, k: &Kit) 
         )
         .children((!address.is_empty() && address != name).then(|| {
             ui::metadata(address, k)
-                .truncate()
+                .truncate_middle()
                 .help_when_truncated(address)
         }))
 }
@@ -185,8 +199,12 @@ pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
     let mut view = col()
         .w_full()
         .gap(16.0)
-        .child(heading("Remote machines", "", k))
-        .child(personal::settings(s, k))
+        .child(heading("Remote machines", "", k));
+    if let Some(machine) = personal::machine_settings(s, k) {
+        return view.child(machine);
+    }
+    view = view
+        .child(personal::list(s, k))
         .child(ui::divider(k))
         .child(connection(s, k));
     if let Some(list) = &live(s).app.remote.inventory {

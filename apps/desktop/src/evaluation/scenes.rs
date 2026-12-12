@@ -6,18 +6,10 @@ use caelum_core::application::TranscriptDensity;
 type Scene = (&'static str, fn(&mut Workspace));
 
 pub(crate) const SCENES: &[Scene] = &[
-    ("native-connected", |s| {
-        crate::remote::scene(s, "native-connected")
-    }),
-    ("native-offline", |s| {
-        crate::remote::scene(s, "native-offline")
-    }),
-    ("remote-creating", |s| {
-        crate::remote::scene(s, "remote-creating")
-    }),
-    ("remote-working", |s| {
-        crate::remote::scene(s, "remote-working")
-    }),
+    ("native-connected", |s| remote::scene(s, "native-connected")),
+    ("native-offline", |s| remote::scene(s, "native-offline")),
+    ("remote-creating", |s| remote::scene(s, "remote-creating")),
+    ("remote-working", |s| remote::scene(s, "remote-working")),
     ("remote-trace", |s| crate::remote::scene(s, "remote-trace")),
     ("remote-setup-failed", |s| {
         crate::remote::scene(s, "remote-setup-failed")
@@ -53,6 +45,10 @@ pub(crate) const SCENES: &[Scene] = &[
     ("ssh-overview", |s| remote::scene(s, "ssh-overview")),
     ("ssh-project", |s| remote::scene(s, "ssh-project")),
     ("ssh-worktree", |s| remote::scene(s, "ssh-worktree")),
+    ("ssh-branches", |s| remote::scene(s, "ssh-branches")),
+    ("ssh-folders", |s| remote::scene(s, "ssh-folders")),
+    ("ssh-archive", |s| remote::scene(s, "ssh-archive")),
+    ("ssh-delete", |s| remote::scene(s, "ssh-delete")),
     ("ssh-opencode-v1", |s| remote::scene(s, "ssh-opencode-v1")),
     ("ssh-checkout-picker", |s| {
         remote::scene(s, "ssh-checkout-picker")

@@ -1,16 +1,15 @@
 //! Caelum's shared visual vocabulary, used by live views and deterministic previews.
 mod composer;
 pub(crate) mod navigation;
+pub(crate) mod picker;
 pub(crate) mod slider;
 pub(crate) mod tabs;
 pub(crate) mod titlebar;
 pub(crate) mod workspace;
 
-pub(crate) use composer::composer;
-pub(crate) use composer::composer_card;
-pub(crate) use composer::composer_dock;
-pub(crate) use composer::composer_editor;
-pub(crate) use composer::composer_surface;
+pub(crate) use composer::{
+    composer, composer_card, composer_dock, composer_editor, composer_surface,
+};
 use rune::{El, Icon, TextStyle, col, icon, row, text};
 use rune_kit::{Kit, shell::SidebarRow};
 
@@ -123,20 +122,14 @@ pub fn field(editor: &rune::TextEdit, label: &str, placeholder: &str, k: &Kit) -
 }
 
 pub fn search_field(editor: &rune::TextEdit, label: &str, placeholder: &str, k: &Kit) -> El {
-    field(editor, label, placeholder, k)
-        .fill(if editor.focused {
-            k.c.bg_base
-        } else {
-            tonal_fill(k)
-        })
-        .border(
-            1.0,
-            if editor.focused {
-                k.c.border_focus
-            } else {
-                rune::Color::TRANSPARENT
-            },
-        )
+    let input = field(editor, label, placeholder, k);
+    if editor.focused {
+        input
+    } else {
+        input
+            .fill(tonal_fill(k))
+            .border(1.0, rune::Color::TRANSPARENT)
+    }
 }
 
 pub fn card(k: &Kit) -> El {
@@ -267,9 +260,13 @@ pub fn choice(title: &str, detail: &str, selected: bool, k: &Kit) -> El {
                         text(title)
                             .font(crate::theme::row_title(k))
                             .color(k.c.text_base)
+                            .help_when_truncated(title)
                             .truncate(),
                     )
-                    .children((!detail.is_empty()).then(|| caption(detail, k).truncate())),
+                    .children(
+                        (!detail.is_empty())
+                            .then(|| caption(detail, k).truncate().help_when_truncated(detail)),
+                    ),
             )
             .child(
                 icon(k.glyph.check_small, 13.0)
@@ -585,6 +582,11 @@ pub static ARCHIVE: Icon = Icon {
     name: "archive",
     view: 16.0,
     body: r#"<path d="M2 2h12v3H2zM3 5v9h10V5M6 8h4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>"#,
+};
+pub static TRASH: Icon = Icon {
+    name: "trash",
+    view: 16.0,
+    body: r#"<path d="M2 4h12M6 4V2h4v2M3.5 4l.7 9a1 1 0 0 0 1 1h5.6a1 1 0 0 0 1-1l.7-9M6.5 7v4m3-4v4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 pub static MORE: Icon = Icon {
     name: "more",

@@ -10,13 +10,12 @@ mod vm;
 use std::rc::Rc;
 
 use caelum_core::application::{FeedSession, Workspace as Application};
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text, text_input};
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{Kit, ScrollBar, ScrollBarStyle, glyphs};
 
 use super::{live, live_mut};
 use crate::{
     PLUS, Workspace,
-    context::EditMenu,
     panels::{Panels, Screen},
     quiet_button, ui,
 };
@@ -49,6 +48,7 @@ pub struct State {
     collapsed: std::collections::HashSet<group::Group>,
     visible: list::Visible,
     query: Option<(Feed, String, bool)>,
+    search_cursor: Option<FeedSession>,
     refreshed_projects: std::collections::HashSet<String>,
     reveal_selected: bool,
     selected: Option<FeedSession>,
@@ -65,6 +65,7 @@ impl Default for State {
             collapsed: Default::default(),
             visible: Default::default(),
             query: None,
+            search_cursor: None,
             refreshed_projects: Default::default(),
             reveal_selected: false,
             selected: None,
@@ -189,6 +190,7 @@ impl State {
         if self.query.as_ref().is_none_or(|(scope, text, archive)| {
             *scope != feed || text != query || *archive != archived
         }) {
+            self.search_cursor = None;
             let rows = feed.rows(app, query, archived);
             self.visible.retain(&rows);
             if self.reveal_selected {
@@ -259,7 +261,7 @@ impl super::Live {
 
 fn search_query(panels: &Panels) -> &str {
     if panels.searching_sessions {
-        panels.sessions.text.as_str()
+        panels.sessions.text.trim()
     } else {
         ""
     }
@@ -339,7 +341,9 @@ fn threads(s: &Workspace, k: &Kit) -> El {
         // Always show matches, even in a project the user explicitly folded.
         rows.into_iter().map(Item::Thread).collect()
     });
-    let empty = if !query.is_empty() {
+    let empty = if !query.is_empty() && l.panels.archived {
+        "No matching archived sessions"
+    } else if !query.is_empty() {
         "No matching sessions"
     } else if l.panels.archived {
         "No archived sessions"
@@ -352,7 +356,7 @@ fn threads(s: &Workspace, k: &Kit) -> El {
         .children(
             l.panels
                 .searching_sessions
-                .then(|| search_field(&l.panels.sessions, false, k)),
+                .then(|| search_field(&l.panels.sessions, false, l.panels.archived, k)),
         )
         .child(scroll(
             "sidebar-scroll",
@@ -380,7 +384,7 @@ fn scoped_sidebar(
         "No matching sessions"
     };
     root.child(filter.header(live(s), rows.len(), k))
-        .child(search_field(&filter.search, true, k))
+        .child(search_field(&filter.search, true, false, k))
         .children(filter.notice(live(s)).map(|msg| ui::caption(msg, k).wrap()))
         .child(scroll(
             "scoped-sidebar-scroll",
@@ -534,66 +538,86 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
         )
 }
 
-fn search_field(search: &TextEdit, scoped: bool, k: &Kit) -> El {
-    row()
-        .key("session-search-field")
-        .w_full()
-        .h(32.0)
-        .px(10.0)
-        .gap(7.0)
-        .center_y()
-        .radius(6.0)
-        .fill(if search.focused {
-            k.c.bg_base
-        } else {
-            ui::tonal_fill(k)
-        })
-        .border(
-            1.0,
-            if search.focused {
-                k.c.border_focus
-            } else {
-                rune::Color::TRANSPARENT
+fn search_field(search: &TextEdit, scoped: bool, archived: bool, k: &Kit) -> El {
+    let label = if archived {
+        "Search archived sessions"
+    } else {
+        "Search sessions"
+    };
+    let input = ui::picker::input(search, label, label, k).on_input_key(on_key);
+    let field = if scoped {
+        ui::picker::sidebar(
+            input,
+            "scoped-session-search",
+            search,
+            |s| Some(&mut live_mut(s).commands.sessions.as_mut()?.search),
+            |s, tx| {
+                if let Some(f) = &mut live_mut(s).commands.sessions {
+                    f.cursor = None;
+                    tx.scroll_to_instant("scoped-sidebar-scroll", 0., 0.);
+                }
             },
+            k,
         )
-        .child(
-            icon(&glyphs::SEARCH, 13.0)
-                .color(k.c.icon_muted)
-                .a11y_hidden(),
+    } else {
+        ui::picker::sidebar(
+            input,
+            "session-search",
+            search,
+            |s| Some(&mut live_mut(s).panels.sessions),
+            |s, _| live_mut(s).feed.search_cursor = None,
+            k,
         )
-        .child(
-            text_input(search, k.ty.ui)
-                .single_line()
-                .label("Search sessions")
-                .placeholder("Search sessions", k.c.text_faint)
-                .color(k.c.text_base)
-                .selection_color(k.selection())
-                .grow(1.0)
-                .min_w(0.0)
-                .h(30.0)
-                .py(5.0)
-                .edit_menu_changed(
-                    if scoped {
-                        "scoped-session-search"
-                    } else {
-                        "session-search"
-                    },
-                    |s| {
-                        let l = live_mut(s);
-                        Some(match &mut l.commands.sessions {
-                            Some(f) => &mut f.search,
-                            None => &mut l.panels.sessions,
-                        })
-                    },
-                    |s, tx| {
-                        if let Some(f) = &mut live_mut(s).commands.sessions {
-                            f.cursor = None;
-                            tx.scroll_to_instant("scoped-sidebar-scroll", 0., 0.);
-                        }
-                    },
-                )
-                .on_input_key(on_key),
-        )
+    };
+    field.key("session-search-field")
+}
+
+fn search_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let l = live(s);
+    let query = search_query(&l.panels);
+    if query.is_empty()
+        || ev.mods != Default::default()
+        || !matches!(ev.key, Key::Up | Key::Down | Key::Enter)
+    {
+        return false;
+    }
+    let rows = Feed::for_view(l).rows(&l.app, query, l.panels.archived);
+    let enabled = |row: &FeedSession| match row {
+        FeedSession::Local(_) => true,
+        FeedSession::Vm(link) => l.app.can_open_vm_thread(link),
+    };
+    let cursor = l.feed.search_cursor.as_ref();
+    let current = rows.iter().position(|r| Some(r) == cursor);
+    if ev.key == Key::Enter {
+        // A result can disappear while the provider refreshes. Never open its neighbour.
+        if tx.key_repeat() || (cursor.is_some() && current.is_none()) {
+            return true;
+        }
+        let target = match current {
+            Some(i) => rows.get(i).filter(|row| enabled(row)),
+            None => rows.iter().find(|row| enabled(row)),
+        };
+        if let Some(target) = target {
+            match target {
+                FeedSession::Local(i) => select(s, *i),
+                FeedSession::Vm(link) => crate::remote::open_session_row(s, link),
+            }
+            close_search(s, tx);
+        }
+    } else {
+        let next = if ev.key == Key::Up {
+            (0..current.unwrap_or(rows.len()))
+                .rev()
+                .find(|&i| enabled(&rows[i]))
+        } else {
+            (current.map_or(0, |i| i + 1)..rows.len()).find(|&i| enabled(&rows[i]))
+        };
+        if let Some(i) = next {
+            tx.scroll_center_in_instant("sidebar-scroll", row::key(&rows[i]));
+            live_mut(s).feed.search_cursor = Some(rows[i].clone());
+        }
+    }
+    true
 }
 
 /// The sidebar's primary New session action targets the active project's
@@ -717,10 +741,13 @@ fn select_at(s: &mut Workspace, index: usize, record: bool) {
 }
 
 pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let l = live(s);
-    if l.commands.sessions.is_some() {
+    if live(s).commands.sessions.is_some() {
         return crate::commands::sessions::key(s, ev, tx);
     }
+    if tx.focused() == Some("session-search") && search_key(s, ev, tx) {
+        return true;
+    }
+    let l = live(s);
     if ev.is_command('f')
         && !ev.mods.shift
         && (l.panels.searching_sessions

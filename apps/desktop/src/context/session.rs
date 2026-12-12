@@ -127,7 +127,7 @@ fn open(s: &mut Workspace, anchor: Anchor, index: usize, place: Place) {
         menu = menu.separator().item(
             Item::new("delete", "Delete session permanently")
                 .key("delete-session")
-                .icon(&glyphs::CLOSE)
+                .icon(&ui::TRASH)
                 .danger(true)
                 .enabled(!archive_disabled),
         );

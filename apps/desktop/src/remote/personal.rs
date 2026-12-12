@@ -19,10 +19,13 @@ mod browse;
 mod create;
 mod detail;
 mod scene;
+mod search;
 pub(crate) mod switching;
 
+pub(crate) use browse::dismiss as dismiss_ssh_browser;
 use detail::folders;
 pub(crate) use scene::scene;
+pub(crate) use search::{matching_ssh_machines, ssh_machines};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -65,6 +68,9 @@ fn active_mut(l: &mut Live) -> &mut State {
 
 pub(super) fn stats_owner(l: &Live) -> Option<&str> {
     browse::Surface::current(l)?;
+    if !in_picker(l) && !l.panels.settings_search.text.trim().is_empty() {
+        return None;
+    }
     let state = active(l);
     match &state.view {
         View::Detail(id) if state.show_stats => Some(id),
@@ -129,6 +135,24 @@ pub(crate) fn open_machine(s: &mut Workspace, id: &str) {
     open_machine_for(live_mut(s), id, project.as_deref(), None);
 }
 
+pub(crate) fn show_match(s: &mut Workspace, id: &str, checkout: Option<&str>) {
+    open_machine(s, id);
+    let l = live_mut(s);
+    if let Some(key) = checkout
+        && active(l).view.machine_id() == Some(id)
+        && l.app
+            .remote
+            .saved
+            .checkouts
+            .get(key)
+            .and_then(|c| c.ssh_machine_id())
+            == Some(id)
+    {
+        // Reveal the match without connecting or replacing the typed folder.
+        l.panels.reveal_route(format!("ssh-checkout-{key}"));
+    }
+}
+
 /// Overview opens the live readings even if the very first sample is pending.
 pub(crate) fn open_stats(s: &mut Workspace, id: &str) {
     open_machine(s, id);
@@ -146,7 +170,9 @@ fn open_machine_for(l: &mut Live, id: &str, project: Option<&str>, owner: Option
     if l.panels.overlay() == Some(Screen::Settings) {
         l.panels.settings_page = Page::Remote;
         l.panels.settings_menu = None;
-        l.remote.personal.select(id);
+        if !matches!(&l.remote.personal.view, View::Detail(current) if current == id) {
+            l.remote.personal.select(id);
+        }
     } else {
         super::Setup::Ssh.open(l);
         l.remote.ssh_picker.select(id);
@@ -180,19 +206,24 @@ pub(super) fn folder_picker(s: &Workspace, k: &Kit) -> El {
         .scroll_bar(k)
 }
 
-pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
-    let p = &live(s).remote.personal;
-    match &p.view {
-        View::Form(draft) => form(s, k, draft),
-        View::Forget(id) => forget(s, k, id),
-        View::Detail(id) if live(s).app.remote.saved.ssh_machines.contains_key(id) => {
-            folders(s, k, id)
+pub(crate) fn show_machine_list(l: &mut Live) {
+    l.panels.settings_page = Page::Remote;
+    l.remote.personal.show(View::List);
+}
+
+pub(super) fn machine_settings(s: &Workspace, k: &Kit) -> Option<El> {
+    let l = live(s);
+    match &l.remote.personal.view {
+        View::Form(draft) => Some(form(s, k, draft)),
+        View::Forget(id) => Some(forget(s, k, id, l.app.remote.saved.ssh_machines.get(id)?)),
+        View::Detail(id) if l.app.remote.saved.ssh_machines.contains_key(id) => {
+            Some(folders(s, k, id))
         }
-        View::Detail(_) | View::List => list(s, k),
+        View::Detail(_) | View::List => None,
     }
 }
 
-fn list(s: &Workspace, k: &Kit) -> El {
+pub(super) fn list(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     let mut rows = col()
         .w_full()
@@ -207,7 +238,7 @@ fn list(s: &Workspace, k: &Kit) -> El {
                 .child(ui::caption("No SSH machines yet", k)),
         );
     } else {
-        for (index, (id, machine)) in l.app.remote.saved.ssh_machines.iter().enumerate() {
+        for (index, (id, machine)) in ssh_machines(l).enumerate() {
             if index > 0 {
                 rows = rows.child(ui::divider(k));
             }
@@ -370,11 +401,8 @@ fn form(s: &Workspace, k: &Kit, personal: &Form) -> El {
         )
 }
 
-fn forget(s: &Workspace, k: &Kit, id: &str) -> El {
+fn forget(s: &Workspace, k: &Kit, id: &str, machine: &SshMachine) -> El {
     let l = live(s);
-    let Some(machine) = l.app.remote.saved.ssh_machines.get(id) else {
-        return list(s, k);
-    };
     let owner = id.to_owned();
     col()
         .w_full()
@@ -499,7 +527,7 @@ fn cancel(s: &mut Workspace) {
 fn back(s: &mut Workspace) {
     let l = live_mut(s);
     if let Some(id) = l.remote.personal.view.machine_id() {
-        l.panels.focus_route(format!("ssh-machine-{id}"));
+        l.panels.reveal_route(format!("ssh-machine-{id}"));
     }
     l.remote.personal.show(View::List);
 }

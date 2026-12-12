@@ -22,6 +22,7 @@ use rune_kit::{Kit, ScrollBar};
 pub struct State {
     pub query: TextEdit,
     pub active: usize,
+    destination: Option<destinations::Choice>,
     mode: Mode,
 }
 
@@ -38,6 +39,7 @@ impl State {
         Self {
             query,
             active: 0,
+            destination: None,
             mode,
         }
     }

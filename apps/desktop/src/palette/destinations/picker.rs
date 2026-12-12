@@ -1,14 +1,14 @@
 //! The project switcher shared by the sidebar and Home's draft destination.
 use std::collections::BTreeSet;
 
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, icon, row, text_input};
-use rune_kit::{Dialog, Kit, Placement, ScrollBar, glyphs};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col};
+use rune_kit::{Dialog, Kit, Placement, ScrollBar};
 
 mod menu;
 mod results;
 mod rows;
 
-use results::{Choice, Results};
+use results::Results;
 
 use crate::panels::Screen;
 use crate::{
@@ -17,7 +17,7 @@ use crate::{
     quiet_button, ui,
 };
 
-use super::{Mode, State, switch};
+use super::{Choice, Mode, State, switch};
 
 const PICKER_WIDTH: f32 = 320.0;
 
@@ -137,12 +137,11 @@ pub(crate) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> bool {
 
 fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, height: f32) -> El {
     let results = Results::new(l, picker, &state.query.text);
-    let active = state.active.min(results.choices.len().saturating_sub(1));
-    let focused = results.choices.get(active);
+    let focused = super::focused_index(state, &results.choices).map(|i| &results.choices[i]);
     let machines = crate::remote::launcher_ssh_group(
         k,
-        results.choices.iter().filter_map(Choice::ssh_id),
-        focused.and_then(Choice::ssh_id),
+        results.choices.iter().filter_map(Choice::ssh),
+        focused.and_then(Choice::ssh).map(|(id, _)| id),
         crate::remote::SshList::Projects {
             searching: !state.query.text.trim().is_empty(),
         },
@@ -188,17 +187,6 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
 
 fn view(s: &Workspace, k: &Kit, state: &State, picker: &Picker, outer: f32, height: f32) -> El {
     let width = (outer - 12.0).max(1.0);
-    let search = super::bind_search(
-        text_input(&state.query, k.ty.ui)
-            .single_line()
-            .label("Find a project, worktree or machine")
-            .placeholder("Search…", k.c.text_muted)
-            .color(k.c.text_base)
-            .selection_color(k.selection())
-            .h(30.0)
-            .py(5.0)
-            .autofocus(),
-    );
     let manage = quiet_button(&ui::MORE, "Manage projects, worktrees and remote machines")
         .expanded(picker.menu)
         .on_press_tx(|s: &mut Workspace, tx| {
@@ -213,19 +201,10 @@ fn view(s: &Workspace, k: &Kit, state: &State, picker: &Picker, outer: f32, heig
         })
         .build(k)
         .key("picker-manage");
-    let controls = row()
-        .w_full()
-        .h(32.0)
+    let controls = super::search(state, k)
         .pl(10.0)
         .pr(2.0)
         .gap(9.0)
-        .center_y()
-        .child(
-            icon(&glyphs::SEARCH, 14.0)
-                .color(k.c.icon_muted)
-                .a11y_hidden(),
-        )
-        .child(search.grow(1.0).min_w(0.0))
         .child(manage);
     let list = if picker.menu {
         menu::view(k, live(s), height)
@@ -250,7 +229,7 @@ fn activate(s: &mut Workspace, choice: &Choice) {
         Choice::General => switch::general(s),
         Choice::Project(path) | Choice::Local(path) => switch::local(s, path),
         Choice::Vm(id) => switch::vm(s, id),
-        Choice::Ssh(id) => crate::remote::open_ssh_machine(s, id),
+        Choice::Ssh(id, folder) => crate::remote::show_ssh_match(s, id, folder.as_deref()),
     }
     if live(s).panels.overlay() == Some(Screen::Palette) {
         close(s);
@@ -271,28 +250,41 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Enter && tx.focused().is_some_and(|key| key != "launch-search") {
         return false;
     }
+    let disclosure = matches!(ev.key, Key::Left | Key::Right)
+        && tx.focused() == Some("launch-search")
+        && state.query.text.is_empty()
+        && ev.mods == Default::default();
+    if !disclosure && !matches!(ev.key, Key::Enter | Key::Up | Key::Down) {
+        return false;
+    }
     let results = Results::new(l, picker, &state.query.text);
-    let count = results.choices.len();
-    if count == 0 {
-        return matches!(ev.key, Key::Enter | Key::Up | Key::Down);
-    }
-    let current = state.active.min(count - 1);
-    let next = match ev.key {
-        Key::Down => (current + 1) % count,
-        Key::Up => (current + count - 1) % count,
-        Key::Enter => {
-            if !tx.key_repeat() {
-                activate(s, &results.choices[current]);
-            }
-            return true;
+    if disclosure {
+        let Some(i) = super::focused_index(state, &results.choices) else {
+            return false;
+        };
+        let choice = &results.choices[i];
+        let Some(group) = results.groups.iter().find(|g| {
+            g.disclosure.is_some()
+                && match choice {
+                    Choice::Project(path) => g.project == *path,
+                    _ => g.children.iter().any(|c| c.choice() == *choice),
+                }
+        }) else {
+            return false;
+        };
+        let state = live_mut(s).panels.palette_mut().unwrap();
+        let Mode::Projects(picker) = &mut state.mode else {
+            return false;
+        };
+        if ev.key == Key::Right {
+            picker.expanded.insert(group.project.clone());
+        } else {
+            picker.expanded.remove(&group.project);
+            let project = Choice::Project(group.project.clone());
+            tx.scroll_into_view(project.key());
+            state.destination = group.available.then_some(project);
         }
-        _ => return false,
-    };
-    let key = results.choices[next].key();
-    if let Some(p) = live_mut(s).panels.palette_mut() {
-        p.active = next;
+        return true;
     }
-    tx.focus("launch-search", false);
-    tx.scroll_center_in_instant("launcher-projects-scroll", key);
-    true
+    super::navigate(s, ev, tx, &results.choices, activate)
 }

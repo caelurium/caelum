@@ -36,17 +36,43 @@ pub(super) fn view(
     let personal = app
         .native_checkout(&session.scope.project)
         .filter(|checkout| checkout.ssh_machine_id().is_some());
+    let mut ssh = None;
     let (project, branch) = if session.unbound {
         ("General", "No project".to_owned())
     } else if let Some(checkout) = personal {
-        let endpoint = checkout
+        let group = app.session_group(&session.scope.project);
+        let project = crate::checkouts::project_name(app, group);
+        let address = checkout
             .ssh_machine_id()
             .and_then(|machine| app.remote.saved.ssh_machines.get(machine))
-            .map(|machine| format!("SSH · {}", machine.display_address()))
-            .unwrap_or_else(|| "SSH".to_owned());
-        let project =
-            crate::checkouts::project_name(app, app.session_group(&session.scope.project));
-        (project, endpoint)
+            .map(|machine| machine.display_address())
+            .unwrap_or_else(|| checkout.title().to_owned());
+        let root = checkout
+            .root
+            .as_deref()
+            .unwrap_or(&checkout.source.repository);
+        // A standalone SSH checkout is already grouped by its host. Paired
+        // checkouts share the local project's heading, so show the host there.
+        let folder = checkout
+            .personal_folder()
+            .filter(|folder| !folder.is_empty() && *folder != project);
+        let branch = if session.archived() {
+            app.session_branch(session)
+        } else {
+            crate::checkouts::branch_label(app, &session.scope.project)
+                .or_else(|| app.session_branch(session))
+        };
+        let location = if app.native_checkout(group).is_some() {
+            folder.or(branch).unwrap_or("SSH")
+        } else {
+            checkout.title()
+        };
+        let detail = match branch.or(folder) {
+            Some(branch) if branch != location => format!("{location} · {branch}"),
+            _ => location.to_owned(),
+        };
+        ssh = Some(format!("{project} · {detail}\nSSH · {address}\n{root}"));
+        (project, detail)
     } else {
         let project = crate::checkouts::project_name(app, app.group_path(&session.scope.project));
         let branch = app
@@ -123,13 +149,13 @@ pub(super) fn view(
             .key(action_key),
     );
     if !super::super::archive_disabled(l, index) {
-        let label = if session.archived() {
-            "Delete session permanently"
+        let (glyph, label) = if session.archived() {
+            (&ui::TRASH, "Delete session permanently")
         } else {
-            "Archive session"
+            (&glyphs::CLOSE, "Archive session")
         };
         actions = actions.child(
-            quiet_button(&glyphs::CLOSE, label)
+            quiet_button(glyph, label)
                 .control_size(ControlSize::Small)
                 .help(label)
                 .on_press(move |s: &mut Workspace| {
@@ -166,6 +192,8 @@ pub(super) fn view(
         Some((
             if pending || subagents {
                 status
+            } else if personal.is_some() {
+                "Waiting"
             } else {
                 "Waiting on commands"
             },
@@ -190,19 +218,32 @@ pub(super) fn view(
             .a11y_hidden()
     });
     let age = super::age(session.last_activity, l.feed.displayed_at()).0;
-    let mut description = format!("{project}, {branch}, {}", session.scope.provider.name());
+    let mut description = match &ssh {
+        Some(location) => format!("{location}, {}", session.scope.provider.name()),
+        None => format!("{project}, {branch}, {}", session.scope.provider.name()),
+    };
     for detail in [status, age.as_str(), error.unwrap_or_default()] {
         if !detail.is_empty() {
             description.push_str(", ");
             description.push_str(detail);
         }
     }
+    // Status and PR labels can crowd the remote host out of the second line.
+    // Keep the owner in the project slot, with full context on the server glyph.
+    let (project, detail) = match personal {
+        Some(checkout) if badge.is_some() || pull_request.is_some() => {
+            let host = checkout.title();
+            ((!projects || host != project).then_some(host), "")
+        }
+        _ => ((!projects).then_some(project), branch.as_str()),
+    };
     let item = super::row::Card {
         glyph,
-        project: (!projects).then_some(project),
+        project,
         pull_request,
         status: badge,
-        detail: &branch,
+        detail,
+        ssh: ssh.as_deref(),
         title: &session.title,
         age: &age,
         mark,

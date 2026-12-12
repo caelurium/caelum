@@ -292,6 +292,169 @@ fn branch_popover_omits_prunable_unavailable_and_unopened_worktrees() {
 }
 
 #[test]
+fn large_target_menu_searches_across_machines_and_worktrees_without_editing_the_draft() {
+    use caelum_core::application::{Command, Task};
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| crate::remote::scene(s, "ssh-branches"));
+    advance(&mut rt, 0.2);
+    let l = live(&rt.state);
+    let index = l.app.selected.unwrap();
+    let project = l.app.sessions[index].scope.project.clone();
+    let original = l.drafts[index].text.clone();
+    click(&mut rt, "composer-target");
+    assert!(element(&rt, "composer-menu-search").focused);
+    let field = element(&rt, "composer-menu-search").rect;
+    let menu = element(&rt, "composer-context-menu").rect;
+    assert!(menu[0] >= element(&rt, "main-pane").rect[0]);
+    assert!(rt.find("branch-switch-work/session-110").is_none());
+    key(&mut rt, Key::Up, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, "branch-switch-fix/sidebar-scroll").visible[3] >= 31.);
+    fill(&mut rt, "composer-menu-search", "DEV@BUILD");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.label.as_deref() == Some("build-box") && e.visible[3] > 0.)
+    );
+    assert!(rt.find("checkout-new").is_none());
+    fill(&mut rt, "composer-menu-search", "not-a-result");
+    key(&mut rt, Key::Enter, Mods::default());
+    assert!(element(&rt, "composer-menu-search").focused);
+    click(&mut rt, "composer-menu-search-clear");
+    assert!(element(&rt, "composer-menu-search").focused);
+    assert!(element(&rt, "target-local").visible[3] > 0.);
+    fill(&mut rt, "composer-menu-search", "sidebar /srv");
+    assert!(element(&rt, "branch-checkout-/srv/worktrees/sidebar-search").visible[3] > 0.);
+    assert!(rt.find("branch-switch-fix/sidebar-focus").is_none());
+    assert!((element(&rt, "composer-menu-search").rect[1] - field[1]).abs() < 1.);
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, &format!("live-draft-{index}")).focused);
+    click(&mut rt, "composer-target");
+    assert!(rt.find("composer-menu-search-clear").is_none());
+    fill(&mut rt, "composer-menu-search", "sidebar");
+    key(&mut rt, Key::Down, Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    let l = live_mut(&mut rt.state);
+    assert_eq!(l.drafts[index].text, original);
+    assert_eq!(l.app.selected, Some(index));
+    assert!(l.app.commands().iter().any(|(_, c)| matches!(c,
+        Command::Task(Task::SwitchBranch { project: owner, branch })
+        if owner == &project && branch == "fix/sidebar-focus"
+    )));
+}
+
+#[test]
+fn target_selection_follows_the_branch_across_refreshes_and_skips_disabled_worktrees() {
+    use caelum_core::application::{Command, Task};
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| crate::remote::scene(s, "ssh-branches"));
+    advance(&mut rt, 0.2);
+    let l = live(&rt.state);
+    let project = l.app.sessions[l.app.selected.unwrap()]
+        .scope
+        .project
+        .clone();
+    click(&mut rt, "composer-target");
+    fill(&mut rt, "composer-menu-search", "sidebar");
+    key(&mut rt, Key::Down, Mods::default());
+    rt.update(|s, _| {
+        let checkout = live_mut(s)
+            .app
+            .services
+            .checkouts
+            .get_mut(&project)
+            .unwrap();
+        let listing = checkout.worktrees.as_mut().unwrap();
+        listing.branches.insert(0, "sidebar/before".into());
+        listing.branches.retain(|name| name != "fix/sidebar-focus");
+        listing.worktrees.push(serde_json::from_value(serde_json::json!({
+            "path": "/external/sidebar", "project": {"name":"External","path":"/external/sidebar"},
+            "branch":"sidebar/before", "main":false, "available":true
+        })).unwrap());
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find("branch-external-sidebar/before").is_some());
+    key(&mut rt, Key::Enter, Mods::default());
+    assert!(
+        element(&rt, "composer-menu-search").focused,
+        "a vanished choice must not switch to its neighbour"
+    );
+    key(&mut rt, Key::Down, Mods::default());
+    key(&mut rt, Key::Down, Mods::default());
+    rt.update(|s, _| {
+        let checkout = live_mut(s)
+            .app
+            .services
+            .checkouts
+            .get_mut(&project)
+            .unwrap();
+        checkout
+            .worktrees
+            .as_mut()
+            .unwrap()
+            .branches
+            .insert(0, "sidebar/new".into());
+    });
+    advance(&mut rt, 0.2);
+    key(&mut rt, Key::Enter, Mods::default());
+    assert!(
+        live_mut(&mut rt.state)
+            .app
+            .commands()
+            .iter()
+            .any(|(_, c)| matches!(c,
+                Command::Task(Task::SwitchBranch { project: owner, branch })
+                if owner == &project && branch == "fix/sidebar-scroll"
+            ))
+    );
+}
+
+#[test]
+fn ssh_branch_choices_follow_git_when_discovery_still_points_at_the_previous_branch() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| {
+        crate::remote::scene(s, "ssh-worktree");
+        let l = live_mut(s);
+        let project = &l.app.sessions[l.app.selected.unwrap()].scope.project;
+        l.app.services.checkouts.get_mut(project).unwrap().git =
+            Some(caelum_protocol::GitRepositoryStatus {
+                project_path: project.clone(),
+                repository_root: Some("/srv/caelum".into()),
+                branch: None,
+                changes: vec![],
+            });
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "composer-target");
+    assert_eq!(
+        element(&rt, "branch-current").label.as_deref(),
+        Some("Detached HEAD")
+    );
+    assert!(rt.find("branch-checkout-/srv/caelum").is_none());
+    assert!(rt.find("branch-switch-main").is_some());
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        let project = &l.app.sessions[l.app.selected.unwrap()].scope.project;
+        l.app
+            .services
+            .checkouts
+            .get_mut(project)
+            .unwrap()
+            .git
+            .as_mut()
+            .unwrap()
+            .branch = Some("fix/navigation".into());
+    });
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        element(&rt, "branch-checkout-/srv/caelum").label.as_deref(),
+        Some("fix/navigation")
+    );
+    assert!(rt.find("branch-switch-main").is_some());
+}
+
+#[test]
 fn branch_popover_switches_branches_in_current_checkout_and_shows_errors() {
     use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
     let mut rt = live_runtime_size((1280., 900.));
@@ -375,12 +538,11 @@ fn branch_popover_switches_branches_in_current_checkout_and_shows_errors() {
     assert!(rt.find("composer-branch-error").is_none());
     assert!(rt.find("composer-branch").is_none());
     click(&mut rt, "composer-target");
-    assert_eq!(
-        element(&rt, "branch-switch-feat/switch-me")
-            .description
-            .as_deref(),
-        Some("Current checkout")
-    );
+    let current = element(&rt, &format!("branch-checkout-{project}"));
+    assert_eq!(current.label.as_deref(), Some("feat/switch-me"));
+    assert!(current.item_selected);
+    assert!(rt.find("branch-switch-feat/switch-me").is_none());
+    assert!(rt.find("branch-switch-main").is_some());
     key(&mut rt, Key::Escape, Mods::default());
     assert!(live_mut(&mut rt.state).app.commands().iter().any(
         |(_, c)| matches!(c, Command::Task(Task::Worktrees { project: p, .. }) if p == &project)

@@ -18,15 +18,17 @@ pub(crate) enum Temporal {
     Today,
     Yesterday,
     Earlier,
+    Archived,
 }
 
 impl Temporal {
-    pub(super) const ALL: [Self; 5] = [
+    pub(super) const ALL: [Self; 6] = [
         Self::Pinned,
         Self::Recent,
         Self::Today,
         Self::Yesterday,
         Self::Earlier,
+        Self::Archived,
     ];
 
     pub(super) const fn index(self) -> usize {
@@ -36,6 +38,7 @@ impl Temporal {
             Self::Today => 2,
             Self::Yesterday => 3,
             Self::Earlier => 4,
+            Self::Archived => 5,
         }
     }
 
@@ -46,6 +49,7 @@ impl Temporal {
             Self::Today => "today",
             Self::Yesterday => "yesterday",
             Self::Earlier => "earlier",
+            Self::Archived => "archived",
         }
     }
 
@@ -56,6 +60,7 @@ impl Temporal {
             Self::Today => "Today",
             Self::Yesterday => "Yesterday",
             Self::Earlier => "Earlier",
+            Self::Archived => "Archived",
         }
     }
 }
@@ -138,8 +143,12 @@ pub(super) fn group_of(
     now: u64,
     projects: bool,
 ) -> Group {
-    let pinned = !archived
-        && matches!(session, FeedSession::Local(index) if app.sessions.get(*index).is_some_and(|s| s.pinned));
+    // Activity timestamps don't tell us when a thread was archived. Give the
+    // archive its own disclosure so folding Recent can't hide archived sessions.
+    if archived {
+        return Group::Time(Temporal::Archived);
+    }
+    let pinned = matches!(session, FeedSession::Local(index) if app.sessions.get(*index).is_some_and(|s| s.pinned));
     if projects && !pinned {
         Group::Project(project(app, session).into())
     } else {
@@ -291,7 +300,8 @@ pub(super) fn header(
     k: &Kit,
 ) -> El {
     let active = group.current(current);
-    let count_label = collapsed.then(|| ui::metadata(count.to_string(), k));
+    let count_label = (collapsed || matches!(group, Group::Time(Temporal::Archived)))
+        .then(|| ui::metadata(count.to_string(), k));
     let disclosure = ui::disclosure(!collapsed, k);
     let title = row().w_full().center_y().radius(6.);
     let (name, title) = match group {

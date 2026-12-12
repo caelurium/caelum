@@ -171,6 +171,10 @@ fn machine_panel(name: &str, detail: &str, state: El, k: &Kit) -> El {
 }
 
 fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout, machine_id: &str) -> El {
+    use caelum_core::{
+        application::Provider,
+        remote::native::{Status, checkout_id, runner_project},
+    };
     let l = live(s);
     let app = &l.app;
     let endpoint = app
@@ -180,9 +184,42 @@ fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout, machine_id: &str)
         .get(machine_id)
         .map(|machine| machine.display_address())
         .unwrap_or_default();
-    let provider = super::native::personal_provider(app, id);
+    let project = crate::checkouts::focused_project(l).filter(|p| checkout_id(p) == Some(id));
+    let provider = match project {
+        Some(p) if runner_project(p) => Provider::OpenCode,
+        Some(_) => Provider::Codex,
+        None => super::native::personal_provider(app, id),
+    };
     let lane = super::native::personal_lane(app, id, Some(provider));
-    let status = super::status::status_with(&app.remote, id, c, l.native.status(&lane));
+    let connection = l.native.status(&lane);
+    let status = super::status::status_with(&app.remote, id, c, connection);
+    let route = l.panels.route_id();
+    let target = id.to_owned();
+    let reconnect = move |s: &mut Workspace| {
+        let l = live_mut(s);
+        if l.panels.route_id() == route && super::inspection::owner(l) == Some(&target) {
+            l.native.retry(&lane);
+        }
+    };
+    let action = match connection {
+        Some(Status::Connected) => Some(
+            crate::quiet_button(&ui::REFRESH, "Reconnect over SSH")
+                .on_press(reconnect)
+                .build(k),
+        ),
+        Some(Status::Disconnected(_)) => Some(
+            ui::Button::new("Reconnect")
+                .variant(ButtonVariant::Neutral)
+                .on_press(reconnect)
+                .build(k),
+        ),
+        _ => None,
+    };
+    let header = row()
+        .center_y()
+        .gap(6.)
+        .child(status.view(k))
+        .children(action.map(|a| a.key("ssh-reconnect")));
     let path = c.root.as_deref().unwrap_or(&c.source.repository);
     let copy_key = crate::code_view::source_key(id, "ssh-copy-root");
     let copy = crate::copy_feedback::button(s, &copy_key, "Copy checkout path")
@@ -195,7 +232,7 @@ fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout, machine_id: &str)
         })
         .build(k)
         .key(copy_key);
-    machine_panel(c.title(), &endpoint, status.view(k), k)
+    machine_panel(c.title(), &endpoint, header, k)
         .child(super::ssh_stats::details(l, machine_id, k))
         .child(ui::divider(k))
         .child(info(
@@ -206,7 +243,7 @@ fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout, machine_id: &str)
                 .child(
                     ui::metadata(path, k)
                         .color(k.c.text_base)
-                        .truncate()
+                        .truncate_middle()
                         .min_w(0.0)
                         .shrink()
                         .help_when_truncated(path),
@@ -214,6 +251,21 @@ fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout, machine_id: &str)
                 .child(copy),
             k,
         ))
+        .children(
+            project
+                .and_then(|p| crate::checkouts::branch_label(app, p))
+                .map(|branch| {
+                    info(
+                        "Branch",
+                        ui::metadata(branch, k)
+                            .color(k.c.text_base)
+                            .truncate_middle()
+                            .help_when_truncated(branch)
+                            .key("ssh-stats-branch"),
+                        k,
+                    )
+                }),
+        )
         .child(info(
             "Harness",
             text(provider.name())
@@ -221,20 +273,6 @@ fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout, machine_id: &str)
                 .color(k.c.text_base),
             k,
         ))
-        .child(ui::divider(k))
-        .child(
-            row().w_full().justify_end().child(
-                ui::Button::new("Reconnect")
-                    .variant(ButtonVariant::Neutral)
-                    .disabled(matches!(
-                        l.native.status(&lane),
-                        Some(caelum_core::remote::native::Status::Connecting)
-                    ))
-                    .on_press(move |s: &mut Workspace| live_mut(s).native.retry(&lane))
-                    .build(k)
-                    .key("ssh-reconnect"),
-            ),
-        )
 }
 
 pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {

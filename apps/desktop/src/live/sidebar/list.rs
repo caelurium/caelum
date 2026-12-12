@@ -200,6 +200,17 @@ fn window(
                         crate::commands::sessions::choose(s, &target, tx)
                     });
                 }
+                let l = live(s);
+                if l.panels.sessions.focused
+                    && let Some(cursor) = &l.feed.search_cursor
+                {
+                    let chosen = builders[i].thread() == Some(cursor);
+                    return item.focus_selected(chosen).fill(if chosen {
+                        kit.c.hover
+                    } else {
+                        rune::Color::TRANSPARENT
+                    });
+                }
                 item
             },
         )

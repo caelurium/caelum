@@ -48,6 +48,13 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.live.as_ref().is_some_and(|l| l.models.is_open()) {
         return models::key(s, ev, tx);
     }
+    if ev.key == Key::Escape
+        && s.live.is_some()
+        && (tx.focus_within("ssh-browser") || tx.focused() == Some("ssh-browse"))
+        && remote::dismiss_ssh_browser(s, tx)
+    {
+        return true;
+    }
     if s.live.is_some() && live::live(s).panels.modal().is_some() {
         return runner::on_key(s, ev, tx) || panels::on_key(s, ev, tx);
     }

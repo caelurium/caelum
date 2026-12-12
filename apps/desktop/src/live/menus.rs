@@ -1,5 +1,5 @@
 use rune::{El, col, icon, row, text};
-use rune_kit::{ButtonVariant, Dialog, Kit, Placement, glyphs};
+use rune_kit::{ButtonVariant, Dialog, Kit, Placement, ScrollBar, glyphs};
 
 use crate::ui::Button;
 use crate::{Workspace, quiet_button, ui};
@@ -50,16 +50,33 @@ pub(crate) fn archive_disabled(live: &Live, index: usize) -> bool {
         })
 }
 
+/// A background session can belong to a different machine than the focused pane.
+fn session_machine(l: &Live, project: &str) -> Option<String> {
+    let checkout = l.app.native_checkout(project)?;
+    let name = &checkout.machine()?.name;
+    if let Some(id) = checkout.ssh_machine_id()
+        && let Some(host) = l.app.remote.saved.ssh_machines.get(id)
+        && crate::remote::shared_ssh_name(l, id, name)
+    {
+        return Some(format!("{name} ({})", host.display_address()));
+    }
+    Some(name.clone())
+}
+
 pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     let l = live(s);
     if let Some(index) = l.app.last_archived() {
         let session = &l.app.sessions[index];
+        let heading = session_machine(l, &session.scope.project).map_or_else(
+            || "Session archived".to_owned(),
+            |machine| format!("Session archived on {machine}"),
+        );
         let width =
             rune::memo::window_layout("main-pane").map_or(480.0, |r| (r[2] - 32.0).min(480.0));
         let toast = row()
             .key("archive-toast")
             .role("status")
-            .label("Session archived")
+            .label(&heading)
             .w(width)
             .padding(10.0)
             .gap(10.0)
@@ -72,11 +89,17 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                     .min_w(0.0)
                     .gap(3.0)
                     .child(
-                        text("Session archived")
+                        text(&heading)
                             .font(k.ty.ui_medium)
-                            .color(k.c.text_base),
+                            .color(k.c.text_base)
+                            .truncate()
+                            .help_when_truncated(heading),
                     )
-                    .child(ui::caption(&session.title, k).truncate())
+                    .child(
+                        ui::caption(&session.title, k)
+                            .truncate()
+                            .help_when_truncated(&session.title),
+                    )
                     .children(
                         session
                             .error
@@ -218,26 +241,55 @@ fn attach_folder(index: usize, tx: &mut rune::Tx) {
 }
 
 pub fn delete_confirmation(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
-    let Some(index) = live(s).delete_confirmation else {
+    let l = live(s);
+    let Some(index) = l.delete_confirmation else {
         return;
     };
-    let Some(session) = live(s).app.sessions.get(index) else {
+    let Some(session) = l.app.sessions.get(index) else {
         return;
     };
-    let title = session.title.clone();
-    let description = if session.remote_id.is_some() {
-        format!(
-            "Delete “{title}”, its provider history and any child sessions? This cannot be undone."
+    let title = &session.title;
+    let machine = session_machine(l, &session.scope.project);
+    let (subject, kind, contents) = if session.remote_id.is_some() {
+        let location = machine.map_or_else(String::new, |m| format!(" on {m}"));
+        let provider = session.scope.provider.name();
+        (
+            format!("“{title}”{location}"),
+            format!("the session{location}"),
+            format!("its {provider} history and any child sessions"),
         )
     } else {
-        format!(
-            "Permanently remove “{title}” and its unsent draft and attachments? This cannot be undone."
+        let target = machine.map_or_else(String::new, |m| format!(" for {m}"));
+        (
+            format!("the unsent draft “{title}”{target}"),
+            format!("the unsent draft{target}"),
+            "its attachments".into(),
         )
     };
-    Dialog::new("delete-session", "Delete session permanently?")
+    // The kit header is single-line. Keep long titles and hosts intact in the wrapping body.
+    const WIDTH: f32 = 460.;
+    let shell = rune::memo::window_layout("shell");
+    let width = shell.map_or(WIDTH, |r| WIDTH.min(r[2] - 32.));
+    let heading = format!("Delete {subject}?");
+    let (heading, description) = if !heading.contains(['\n', '\r'])
+        && rune::text::measure(&heading, &[], k.ty.ui_medium, None).0 <= width - 64.
+    {
+        (
+            heading,
+            format!("This removes {contents}. This cannot be undone."),
+        )
+    } else {
+        (
+            "Delete session permanently?".into(),
+            format!(
+                "This removes {kind}, including {contents}. This cannot be undone.\n\n“{title}”"
+            ),
+        )
+    };
+    Dialog::new("delete-session", heading)
         .open(true)
         .click_outside(false)
-        .width(460.0)
+        .width(width)
         .fit()
         .on_close(|s: &mut Workspace| live_mut(s).cancel_delete_session())
         .child(
@@ -247,12 +299,21 @@ pub fn delete_confirmation(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                 .px(16.0)
                 .pb(16.0)
                 .child(
-                    text(description)
-                        .key("delete-session-description")
-                        .font(k.ty.ui.lh(20.0))
-                        .color(k.c.text_muted)
-                        .wrap()
-                        .w_full(),
+                    col()
+                        .w_full()
+                        .max_h(shell.map_or(320., |r| (r[3] - 160.).clamp(60., 320.)))
+                        .scroll(rune::ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .child(
+                            text(description)
+                                .key("delete-session-description")
+                                .font(k.ty.ui.lh(20.0))
+                                .color(k.c.text_muted)
+                                .wrap()
+                                .w_full(),
+                        )
+                        .scroll_bar(k),
                 )
                 .child(
                     row()
@@ -268,7 +329,7 @@ pub fn delete_confirmation(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                         )
                         .child(
                             crate::ui::Button::new("Delete permanently")
-                                .variant(ButtonVariant::Contrast)
+                                .variant(ButtonVariant::Danger)
                                 .on_press(move |s: &mut Workspace| {
                                     live_mut(s).confirm_delete_session(index)
                                 })

@@ -124,7 +124,7 @@ pub(crate) fn choose_view(s: &Workspace, k: &Kit) -> El {
     }
     list = list.children(super::launcher_ssh_group(
         k,
-        l.app.remote.saved.ssh_machines.keys().map(String::as_str),
+        super::ssh_machines(l).map(|(id, _)| (id.as_str(), None)),
         None,
         super::SshList::Launcher,
     ));
@@ -184,8 +184,7 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
                             ui::Button::new("Connection settings")
                                 .variant(ButtonVariant::GhostMuted)
                                 .on_press(|s: &mut Workspace| {
-                                    let l = live_mut(s);
-                                    l.panels.settings_page = crate::settings::Page::Remote;
+                                    super::show_machine_list(live_mut(s));
                                     crate::panels::show(s, Screen::Settings);
                                 })
                                 .build(k)

@@ -1,8 +1,8 @@
 use rune::{El, Icon, col, el, icon, row, text};
 use rune_kit::Kit;
 
-use super::activate;
-use super::results::{Child, Choice, Group};
+use super::results::{Child, Group};
+use super::{Choice, activate};
 use crate::{
     Workspace,
     code_view::source_key,
@@ -124,6 +124,12 @@ fn project(l: &Live, k: &Kit, group: &Group, focused: Option<&Choice>) -> El {
     };
     let detail = if !group.available {
         Some(format!("Unavailable · {}", group.project))
+    } else if let Some(branch) = &group.matched_branch {
+        Some(if group.duplicate_name {
+            format!("{branch} · {}", group.project)
+        } else {
+            branch.clone()
+        })
     } else {
         group.duplicate_name.then(|| group.project.clone())
     };
@@ -178,7 +184,7 @@ fn project(l: &Live, k: &Kit, group: &Group, focused: Option<&Choice>) -> El {
     ));
     if let Some((count, kind)) = group.disclosure {
         let path = group.project.clone();
-        let first_choice = group.first_choice;
+        let available = group.available;
         let verb = if group.expanded { "Hide" } else { "Show" };
         let plural = if count == 1 { "" } else { "s" };
         let summary = format!("{count} {kind}{plural}");
@@ -214,7 +220,7 @@ fn project(l: &Live, k: &Kit, group: &Group, focused: Option<&Choice>) -> El {
                     if !picker.expanded.remove(&path) {
                         picker.expanded.insert(path.clone());
                     }
-                    state.active = first_choice;
+                    state.destination = available.then(|| Choice::Project(path.clone()));
                 }
             });
         header = header.child(match &group.current_child {

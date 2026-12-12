@@ -152,7 +152,7 @@ fn actions(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
                 if let Some(host) = &host {
                     super::open_ssh_machine(s, host);
                 } else {
-                    live_mut(s).panels.settings_page = crate::settings::Page::Remote;
+                    super::show_machine_list(live_mut(s));
                     crate::settings::open(live_mut(s));
                 }
             })

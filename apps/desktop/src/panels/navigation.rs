@@ -81,7 +81,7 @@ pub(super) struct Navigation {
     pub(super) stack: Vec<Route>,
     generation: u64,
     returning: Option<Origin>,
-    focus: Option<String>,
+    focus: Option<(String, bool)>,
     was_page: bool,
 }
 
@@ -134,7 +134,12 @@ impl Panels {
     }
 
     pub(crate) fn focus_route(&mut self, key: impl Into<String>) {
-        self.navigation.focus = Some(key.into());
+        self.navigation.focus = Some((key.into(), false));
+    }
+
+    /// Search can land on a control far below the initial route viewport.
+    pub(crate) fn reveal_route(&mut self, key: impl Into<String>) {
+        self.navigation.focus = Some((key.into(), true));
     }
 
     pub(crate) fn return_focus_to(&mut self, key: String) {
@@ -257,8 +262,11 @@ pub(crate) fn sync_routes(l: &mut Live, tx: &mut Tx) -> bool {
             tx.scroll_to_instant("diff/scroll", pos[0], pos[1]);
         }
     }
-    if let Some(key) = l.panels.navigation.focus.take() {
-        tx.focus_when_shown(key, false);
+    if let Some((key, reveal)) = l.panels.navigation.focus.take() {
+        if reveal {
+            tx.scroll_into_view(&key);
+        }
+        tx.focus_when_shown(key, reveal);
         changed = true;
     }
     if let Some(origin) = l

@@ -163,6 +163,28 @@ pub(crate) fn navigation_path(l: &Live) -> Option<&str> {
     }
 }
 
+/// A split's focused checkout can differ from the selected primary tab.
+pub(crate) fn focused_project(l: &Live) -> Option<&str> {
+    match l.panels.screen {
+        Screen::Home => l.app.home.draft.project.as_deref(),
+        _ => {
+            let session = l.app.sessions.get(crate::split::composer_target(l)?)?;
+            (!session.unbound).then_some(session.scope.project.as_str())
+        }
+    }
+}
+
+/// A display label only: a detached checkout has no branch to pass to Git.
+pub(crate) fn branch_label<'a>(app: &'a Application, project: &str) -> Option<&'a str> {
+    if let Some(git) = app.services.checkouts.get(project)?.git.as_ref() {
+        return git
+            .branch
+            .as_deref()
+            .or(git.repository_root.as_ref().map(|_| "Detached HEAD"));
+    }
+    app.ssh_worktree_branch(project)
+}
+
 /// Checkout shown by Home, the focused conversation pane, or the remote screen.
 /// Boat runners use the base VM's terminal. Personal machines use the open
 /// provider's verified transport, including on an OpenCode-only host.
@@ -170,11 +192,8 @@ pub(crate) fn displayed_checkout(l: &Live) -> Option<String> {
     use caelum_core::remote::native::{checkout_id, lane, project_key};
     let project = match l.panels.screen {
         Screen::Remote => return l.app.remote.saved.selected.as_deref().map(project_key),
-        Screen::Home => l.app.home.draft.project.as_deref(),
-        Screen::Conversation => {
-            let session = l.app.sessions.get(crate::split::composer_target(l)?)?;
-            (!session.unbound).then_some(session.scope.project.as_str())
-        }
+        Screen::Home | Screen::Conversation => focused_project(l),
+        _ if crate::split::composer_target(l).is_some() => focused_project(l),
         _ if l
             .app
             .selected

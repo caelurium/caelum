@@ -3,9 +3,8 @@ mod providers;
 mod search;
 mod sections;
 
-pub(crate) use search::key;
+pub(crate) use search::{Cursor as SearchCursor, key};
 
-use crate::context::EditMenu;
 use crate::{
     Workspace,
     live::{live, live_mut},
@@ -13,8 +12,8 @@ use crate::{
 };
 use crate::{select::Select, ui::Button};
 use caelum_core::application::{Preferences, Provider};
-use rune::{El, ScrollSpec, col, el, icon, row, text, text_input};
-use rune_kit::{Kit, ScrollBar, SelectAppearance, glyphs, shell::Page as WindowPage};
+use rune::{El, ScrollSpec, col, el, icon, row, text};
+use rune_kit::{Kit, ScrollBar, SelectAppearance, shell::Page as WindowPage};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Page {
@@ -109,7 +108,7 @@ pub(crate) fn open(l: &mut crate::live::Live) {
         };
         l.panels.settings_search.clear();
         l.panels.settings_search.focused = false;
-        l.panels.settings_search_cursor = 0;
+        l.panels.settings_search_cursor = None;
         panels::open_page(l, panels::Screen::Settings);
     }
 }
@@ -246,49 +245,19 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
     let query = &l.panels.settings_search;
     let compact = rune::memo::window_layout("shell").is_some_and(|r| r[2] < 960.0);
     let width = if compact { 196.0 } else { 232.0 };
-    let search = row()
-        .key("settings-search-field")
-        .w_full()
-        .h(32.0)
-        .px(9.0)
-        .gap(7.0)
-        .center_y()
-        .radius(6.0)
-        .fill(if query.focused {
-            k.c.bg_base
-        } else {
-            ui::tonal_fill(k)
-        })
-        .border(
-            1.0,
-            if query.focused {
-                k.c.border_focus
-            } else {
-                rune::Color::TRANSPARENT
-            },
-        )
-        .child(
-            icon(&glyphs::SEARCH, 13.0)
-                .color(k.c.icon_muted)
-                .a11y_hidden(),
-        )
-        .child(
-            text_input(query, k.ty.ui)
-                .single_line()
-                .label("Search settings")
-                .placeholder("Search settings…", k.c.text_faint)
-                .color(k.c.text_base)
-                .selection_color(k.selection())
-                .grow(1.0)
-                .min_w(0.0)
-                .h(30.0)
-                .py(5.0)
-                .key("settings-search")
-                .edit_menu("settings-search", |s| {
-                    Some(&mut live_mut(s).panels.settings_search)
-                })
-                .on_input_key(search::input_key),
-        );
+    let search = ui::picker::sidebar(
+        ui::picker::input(query, "Search settings", "Search settings…", k)
+            .on_input_key(search::input_key),
+        "settings-search",
+        query,
+        |s| Some(&mut live_mut(s).panels.settings_search),
+        |s, tx| {
+            live_mut(s).panels.settings_search_cursor = None;
+            tx.scroll_to_y("settings-scroll", 0.);
+        },
+        k,
+    )
+    .key("settings-search-field");
     let mut sections = col()
         .w_full()
         .gap(2.0)
@@ -348,7 +317,7 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
                 l.panels.settings_menu = None;
                 l.panels.settings_search.clear();
                 l.panels.settings_search.focused = false;
-                l.panels.settings_search_cursor = 0;
+                l.panels.settings_search_cursor = None;
                 tx.scroll_to_y("settings-scroll", 0.0);
             })
             .key(target.key()),

@@ -1,5 +1,7 @@
 //! Inline remote folder browser for saved personal SSH machines. The SSH work
 //! stays in caelum-core; this module only keeps the transient picker state.
+mod folders;
+
 use crate::{
     Workspace,
     live::{Live, live, live_mut},
@@ -10,8 +12,8 @@ use crate::{
 #[cfg(not(test))]
 use caelum_core::remote::native::{SshDirectoryRequest as Request, browse_ssh_directory};
 use caelum_core::remote::{SshMachine, native::SshDirectory};
-use rune::{El, ScrollSpec, Waker, col, row, text};
-use rune_kit::{ButtonVariant, Kit, ScrollBar};
+use rune::{El, Tx, Waker, col, row, text};
+use rune_kit::{ButtonVariant, Kit};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Surface {
@@ -51,7 +53,7 @@ enum Phase {
         request: Request,
         requested: Option<String>,
     },
-    Ready(SshDirectory),
+    Ready(Box<folders::Listing>),
     Failed {
         requested: Option<String>,
         error: String,
@@ -188,7 +190,46 @@ fn navigate(s: &mut Workspace, machine_id: &str, directory: Option<String>) {
 }
 
 pub(super) fn path_edited(s: &mut Workspace) {
-    super::active_mut(live_mut(s)).browse.close();
+    let state = super::active_mut(live_mut(s));
+    state.browse.close();
+    state.error = None;
+}
+
+pub(crate) fn dismiss(s: &mut Workspace, tx: &mut Tx) -> bool {
+    let l = live_mut(s);
+    if Surface::current(l).is_none() || !super::active_mut(l).browse.close() {
+        return false;
+    }
+    tx.focus("ssh-checkout-path", true);
+    true
+}
+
+pub(super) fn scene(l: &mut Live, machine_id: &str) {
+    let directory = SshDirectory {
+        path: "/srv/projects".into(),
+        folders: [
+            "api",
+            "caelum",
+            "caelum-desktop",
+            "caelum-web",
+            "docs",
+            "rune",
+            "tools",
+        ]
+        .map(String::from)
+        .into(),
+        truncated: false,
+    };
+    let browser = Browser {
+        machine_id: machine_id.into(),
+        machine: l.app.remote.saved.ssh_machines[machine_id].clone(),
+        surface: Surface::current(l).unwrap(),
+        expected: directory.path.clone(),
+        phase: Phase::Ready(folders::Listing::new(directory)),
+    };
+    let state = super::active_mut(l);
+    state.path.replace_text(&browser.expected);
+    state.browse.browser = Some(browser);
 }
 
 pub(super) fn poll(
@@ -215,8 +256,9 @@ pub(super) fn poll(
     browser.phase = match result {
         Ok(directory) => {
             personal.path.replace_text(&directory.path);
+            personal.error = None;
             browser.expected.clone_from(&directory.path);
-            Phase::Ready(directory)
+            Phase::Ready(folders::Listing::new(directory))
         }
         Err(error) => Phase::Failed {
             requested: requested.take(),
@@ -233,7 +275,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, machine_id: &str) -> Option<El> {
         .browser
         .as_ref()
         .filter(|browser| browser.machine_id == machine_id)?;
-    Some(panel(browser, k))
+    Some(panel(browser, k).key("ssh-browser"))
 }
 
 fn panel(browser: &Browser, k: &Kit) -> El {
@@ -278,93 +320,7 @@ fn panel(browser: &Browser, k: &Kit) -> El {
                     })),
             );
         }
-        Phase::Ready(listing) => {
-            let mut rows = col().w_full().gap(0.0);
-            let mut first = true;
-            if let Some(parent) = parent(&listing.path) {
-                let owner = browser.machine_id.clone();
-                rows = rows.child(
-                    k.interactive(
-                        row()
-                            .w_full()
-                            .min_h(32.0)
-                            .py(4.0)
-                            .gap(8.0)
-                            .center_y()
-                            .child(text("..").font(k.ty.ui_medium).color(k.c.text_muted)),
-                    )
-                    .role("button")
-                    .label("Parent folder")
-                    .description(&parent)
-                    .help(&parent)
-                    .focusable(true)
-                    .focus_ring(1.5, 0.0, k.c.border_focus)
-                    .key("ssh-browse-up")
-                    .on_press(move |s: &mut Workspace| navigate(s, &owner, Some(parent.clone()))),
-                );
-                first = false;
-            }
-            if listing.folders.is_empty() {
-                rows = rows.child(
-                    ui::caption("No subfolders", k)
-                        .role("status")
-                        .key("ssh-browse-empty"),
-                );
-            } else {
-                if !first {
-                    rows = rows.child(ui::divider(k));
-                }
-                for (index, name) in listing.folders.iter().enumerate() {
-                    if index > 0 {
-                        rows = rows.child(ui::divider(k));
-                    }
-                    let owner = browser.machine_id.clone();
-                    let path = join(&listing.path, name);
-                    rows = rows.child(
-                        k.interactive(
-                            row()
-                                .w_full()
-                                .min_h(32.0)
-                                .py(4.0)
-                                .gap(8.0)
-                                .center_y()
-                                .child(
-                                    text(name)
-                                        .font(k.ty.ui)
-                                        .color(k.c.text_base)
-                                        .truncate()
-                                        .help(&path),
-                                ),
-                        )
-                        .role("button")
-                        .label(format!("Open folder {name}"))
-                        .description(&path)
-                        .help(&path)
-                        .focusable(true)
-                        .focus_ring(1.5, 0.0, k.c.border_focus)
-                        .key(format!("ssh-browse-dir-{name}"))
-                        .on_press(move |s: &mut Workspace| navigate(s, &owner, Some(path.clone()))),
-                    );
-                }
-            }
-            body = body.child(
-                col()
-                    .w_full()
-                    .min_h(0.0)
-                    .max_h(176.0)
-                    .scroll(ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .key("ssh-browse-list")
-                    .child(rows)
-                    .scroll_bar(k),
-            );
-            if listing.truncated {
-                body = body.child(
-                    ui::caption("Showing the first folders.", k).key("ssh-browse-truncated"),
-                );
-            }
-        }
+        Phase::Ready(listing) => return listing.view(&browser.machine_id, k),
     }
     body
 }
@@ -577,6 +533,7 @@ mod tests {
         assert_eq!(path_text(&rt), "/home/dev");
         assert_eq!(checkout_count(&rt), 0);
         assert!(rt.find("ssh-browse-dir-project one").is_some());
+        assert!(rt.find("ssh-browse-search").is_none());
         for key in ["ssh-checkout-path", "ssh-browse", "ssh-open-checkout"] {
             assert_visible(&mut rt, key);
         }
@@ -625,6 +582,53 @@ mod tests {
                 .values()
                 .any(|checkout| { checkout.root.as_deref() == Some("/home/dev/project one") })
         );
+    }
+
+    #[test]
+    fn large_folder_search_is_local_and_enter_only_browses_the_selected_folder() {
+        let mut rt = personal_runtime("ssh-machine-detail");
+        let saved = checkout_count(&rt);
+        click(&mut rt, "ssh-browse");
+        let dir = SshDirectory {
+            path: "/".into(),
+            folders: (0..500).map(|i| format!("Project {i}")).collect(),
+            truncated: true,
+        };
+        assert!(deliver(&mut rt, Ok(dir)));
+        assert!(rt.find("ssh-browse-dir-Project 499").is_none());
+        assert!(rt.find("ssh-browse-up").is_none());
+        assert!(rt.find("ssh-browse-truncated").is_some());
+        click(&mut rt, "ssh-browse-search");
+        key(&mut rt, Key::Up, Mods::default());
+        advance(&mut rt, 0.2);
+        assert!(element(&rt, "ssh-browse-dir-Project 499").visible[3] >= 31.);
+        fill(&mut rt, "ssh-browse-search", "missing");
+        key(&mut rt, Key::Enter, Mods::default());
+        assert!(rt.find("ssh-browse-empty").is_some());
+        click(&mut rt, "ssh-browse-search-clear");
+        assert!(element(&rt, "ssh-browse-search").focused);
+        assert!(element(&rt, "ssh-browse-dir-Project 0").visible[3] >= 31.);
+        fill(&mut rt, "ssh-browse-search", "49 PROJECT");
+        assert!(rt.find("ssh-browse-dir-Project 0").is_none());
+        key(&mut rt, Key::Down, Mods::default());
+        key(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(requested(&rt).as_deref(), Some("/Project 149"));
+        assert_eq!(path_text(&rt), "/");
+        assert!(deliver(&mut rt, listing("/Project 149", &[], false)));
+        assert_eq!(path_text(&rt), "/Project 149");
+        assert_eq!(checkout_count(&rt), saved);
+        assert_no_work(&mut rt);
+    }
+
+    #[test]
+    fn escape_closes_the_folder_browser_before_leaving_the_machine() {
+        let mut rt = personal_runtime("ssh-folders");
+        fill(&mut rt, "ssh-browse-search", "desktop");
+        key(&mut rt, Key::Escape, Mods::default());
+        advance(&mut rt, 0.2);
+        assert!(!browse_is_open(&rt));
+        assert!(element(&rt, "ssh-checkout-path").focused);
+        assert_eq!(path_text(&rt), "/srv/projects");
     }
 
     #[test]

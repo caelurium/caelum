@@ -229,15 +229,161 @@ fn projects_picker_opens_the_host_found_by_its_checkout() {
     advance(&mut rt, 0.2);
     fill(&mut rt, "launch-search", "OpenCode /home/dev/webshop");
     advance(&mut rt, 0.2);
-    assert!(rt.find(&format!("launch-ssh-{laptop}")).is_some());
+    let row = element(&rt, &format!("launch-ssh-{laptop}"));
+    assert_eq!(
+        row.description.as_deref(),
+        Some("/home/dev/webshop · OpenCode · work-laptop")
+    );
     assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some("OpenCode · work-laptop"))
+        rt.elements().iter().any(
+            |e| e.path.starts_with(&row.path) && e.text.as_deref() == Some("/home/dev/webshop")
+        )
     );
     key(&mut rt, Key::Enter, Mods::default());
     advance(&mut rt, 0.2);
-    assert!(rt.find(&format!("ssh-checkout-{checkout}")).is_some());
+    assert!(element(&rt, &format!("ssh-checkout-{checkout}")).focused);
+    assert!(
+        live(&rt.state)
+            .app
+            .active_project
+            .as_deref()
+            .is_none_or(|path| !path.starts_with("ssh://"))
+    );
+}
+
+#[test]
+fn matching_identically_named_hosts_shows_the_endpoint_and_reveals_the_exact_branch() {
+    let mut rt = design_runtime("project-destinations", (800., 620.));
+    let checkout = checkout_for(&rt, "build-box");
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        let other = app
+            .save_ssh_machine(None, "build-box", "ci@another-host", None)
+            .unwrap();
+        app.register_ssh_checkout(&other, "/srv/caelum", Provider::Codex)
+            .unwrap();
+    });
+    click(&mut rt, "open-launcher");
+    fill(&mut rt, "launch-search", "build-box /srv/caelum");
+    for endpoint in ["ci@another-host", "dev@build-box.local"] {
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.visible[2] > 0. && e.text.as_deref() == Some(endpoint))
+        );
+    }
+    fill(&mut rt, "launch-search", "build-box feat/desktop");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    let row = element(&rt, &format!("ssh-checkout-{checkout}"));
+    assert!(row.focused && row.focus_visible);
+    assert_eq!(
+        row.description.as_deref(),
+        Some("/srv/caelum · feat/desktop")
+    );
+    assert!(rt.elements().iter().any(|e| e.path.starts_with(&row.path)
+        && e.text.as_deref() == Some("feat/desktop")
+        && !e.text_cut));
+}
+
+#[test]
+fn deleting_from_the_archive_identifies_the_background_session_owner() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| crate::remote::scene(s, "ssh-archive"));
+    advance(&mut rt, 0.2);
+    let app = &live(&rt.state).app;
+    let index = app.last_archived().unwrap();
+    let key = app.sessions[index].key().unwrap();
+    assert_ne!(app.selected, Some(index));
+    assert_eq!(
+        element(&rt, "archive-toast").label.as_deref(),
+        Some("Session archived on build-box")
+    );
+    click(&mut rt, "dismiss-archive");
+    click(&mut rt, "thread-group-recent");
+    click(&mut rt, "toggle-archived");
+    assert_eq!(element(&rt, "thread-group-archived").expanded, Some(true));
+    close_session(&mut rt, index);
+    assert_eq!(
+        element(&rt, "delete-session-dialog").label.as_deref(),
+        Some("Delete “Check the desktop build” on build-box?")
+    );
+    assert!(
+        element(&rt, "delete-session-description")
+            .text
+            .unwrap()
+            .contains("OpenCode history")
+    );
+    click(&mut rt, "confirm-delete-session");
+    let app = &mut live_mut(&mut rt.state).app;
+    assert_eq!(app.selected, Some(0));
+    assert!(
+        app.commands()
+            .iter()
+            .any(|(_, c)| matches!(c, Command::DeleteSession(owner) if owner == &key))
+    );
+}
+
+#[test]
+fn duplicate_host_names_and_long_titles_identify_the_exact_archive_owner() {
+    let mut rt = design_runtime("", (800., 620.));
+    let title = "Verify that a long session title still identifies the owning machine before permanent deletion";
+    rt.update(|s, _| {
+        crate::remote::scene(s, "ssh-delete");
+        let app = &mut live_mut(s).app;
+        app.save_ssh_machine(None, "build-box", "ci@another-host", None)
+            .unwrap();
+        let archived = app.sessions.iter_mut().find(|s| s.archived()).unwrap();
+        archived.title = title.into();
+    });
+    advance(&mut rt, 0.2);
+    let description = element(&rt, "delete-session-description").text.unwrap();
+    assert!(description.contains(title));
+    assert!(description.contains("build-box (dev@build-box.local)"));
+    assert!(!description.contains("another-host"));
+    let action = element(&rt, "confirm-delete-session");
+    assert!(action.visible[3] >= action.rect[3] - 1.);
+    rt.update(|s, _| {
+        let sessions = &mut live_mut(s).app.sessions;
+        sessions.iter_mut().find(|s| s.archived()).unwrap().title = title.repeat(32);
+    });
+    advance(&mut rt, 0.3);
+    let action = element(&rt, "confirm-delete-session");
+    assert!(action.visible[3] >= action.rect[3] - 1. && action.rect[1] + action.rect[3] < 620.);
+    assert!(element(&rt, "delete-session-description").rect[3] > 620.);
+    click(&mut rt, "cancel-delete-session");
+    assert!(
+        !live_mut(&mut rt.state)
+            .app
+            .commands()
+            .iter()
+            .any(|(_, c)| matches!(c, Command::DeleteSession(_)))
+    );
+}
+
+#[test]
+fn working_ssh_sessions_keep_the_host_visible_beside_the_status() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| {
+        crate::remote::scene(s, "ssh-worktree");
+        let app = &mut live_mut(s).app;
+        let index = app.selected.unwrap();
+        app.sessions[index].conversation.set_working(true);
+    });
+    advance(&mut rt, 0.2);
+    let index = live(&rt.state).app.selected.unwrap();
+    let row = element(&rt, &format!("live-session-{index}"));
+    for label in ["build-box", "Working…"] {
+        assert!(
+            rt.elements().iter().any(|e| {
+                e.path.starts_with(&row.path)
+                    && e.text.as_deref() == Some(label)
+                    && e.visible[2] >= e.rect[2] - 1.
+            }),
+            "missing {label}"
+        );
+    }
+    assert!(row.description.unwrap().contains("/srv/caelum"));
 }
 
 #[test]
@@ -682,7 +828,17 @@ fn personal_sessions_stay_in_the_thread_feed_without_boat_controls() {
         l.app.sessions[index].scope.project,
         caelum_core::remote::native::project_key(&id)
     );
-    assert!(rt.find(&format!("live-session-{index}")).is_some());
+    let row = element(&rt, &format!("live-session-{index}"));
+    let description = row.description.unwrap();
+    assert!(description.contains("dev@build-box.local:2222"));
+    assert!(description.contains("/srv/caelum"));
+    assert!(rt.elements().iter().all(|e| {
+        !e.path.starts_with(&row.path)
+            || !e
+                .text
+                .as_deref()
+                .is_some_and(|text| text.contains("dev@build-box.local"))
+    }));
     assert!(rt.find(&format!("remove-remote-{id}")).is_none());
 
     let checkout = &l.app.remote.saved.checkouts[&id];

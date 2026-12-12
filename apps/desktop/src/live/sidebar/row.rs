@@ -18,6 +18,7 @@ pub(super) struct Card<'a> {
     pub pull_request: Option<El>,
     pub status: Option<(&'a str, &'a str, Color, Option<String>)>,
     pub detail: &'a str,
+    pub ssh: Option<&'a str>,
     pub title: &'a str,
     pub age: &'a str,
     pub mark: Option<El>,
@@ -83,12 +84,22 @@ impl Card<'_> {
         });
         let separator = || text("·").font(k.ty.small).color(k.c.text_faint);
         let separate_branch = show_branch && (self.project.is_some() || status.is_some());
+        let gap = if show_branch { 4.0 } else { 2.0 };
         let meta = row()
             .w_full()
             .h(16.0)
-            .gap(if show_branch { 4.0 } else { 2.0 })
+            .gap(gap)
             .center_y()
-            .pl(20.)
+            .pl(if self.ssh.is_some() { 0. } else { 20. })
+            .children(self.ssh.map(|endpoint| {
+                row()
+                    .w(20. - gap)
+                    .pl(1.)
+                    .child(rune::icon(&ui::SERVER, 12.).color(k.c.icon_muted))
+                    .help(endpoint)
+                    .help_side(Side::Right)
+                    .a11y_hidden()
+            }))
             .children(self.project.map(|project| {
                 text(project)
                     .font(k.ty.small)
@@ -108,13 +119,12 @@ impl Card<'_> {
             .children(separate_branch.then(separator));
         let end = trailing(self.age, self.actions, k);
         let meta = if show_branch {
-            meta.child(
-                ui::metadata(self.detail, k)
-                    .truncate()
-                    .help_when_truncated(self.detail)
-                    .min_w(0.0)
-                    .grow(1.0),
-            )
+            let detail = ui::metadata(self.detail, k).truncate().min_w(0.0).grow(1.0);
+            if let Some(endpoint) = self.ssh {
+                meta.child(detail.help(endpoint).help_side(Side::Right))
+            } else {
+                meta.child(detail.help_when_truncated(self.detail))
+            }
             .child(end)
         } else {
             meta.child(end.grow(1.0))

@@ -329,15 +329,12 @@ pub(crate) fn poll(l: &mut Live) -> bool {
 
 pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
     let l = live(s);
-    let project = match l.panels.screen {
-        Screen::Conversation => {
-            &l.app.sessions[crate::split::composer_target(l)?]
-                .scope
-                .project
-        }
-        Screen::Home if !l.base_obscured() => l.app.home.draft.project.as_deref()?,
-        _ => return None,
-    };
+    if l.panels.screen != Screen::Conversation
+        && (l.panels.screen != Screen::Home || l.base_obscured())
+    {
+        return None;
+    }
+    let project = crate::checkouts::focused_project(l)?;
     let id = checkout_id(project)?;
     let checkout = l.app.remote.saved.checkouts.get(id)?;
     let job = l.app.remote.jobs.get(id);

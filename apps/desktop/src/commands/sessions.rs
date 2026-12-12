@@ -43,15 +43,11 @@ impl Filter {
         let has_local = local.clone().next().is_some();
         let local = local
             .filter(|(_, session)| {
-                format!(
-                    "{} {} {} {}",
-                    session.title,
-                    session.scope.project,
-                    session.scope.provider.name(),
-                    session.remote_id.as_deref().unwrap_or_default()
-                )
-                .to_lowercase()
-                .contains(&query)
+                l.app.session_matches(session, &query)
+                    || session
+                        .remote_id
+                        .as_deref()
+                        .is_some_and(|id| id.to_lowercase().contains(&query))
             })
             .map(|(i, _)| FeedSession::Local(i));
         let Source::Machine(id) = &self.source else {

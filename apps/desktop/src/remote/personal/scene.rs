@@ -7,7 +7,13 @@ use caelum_core::{
 pub(crate) fn scene(s: &mut Workspace, name: &str) {
     if matches!(
         name,
-        "ssh-project" | "ssh-worktree" | "ssh-overview" | "ssh-opencode-v1"
+        "ssh-project"
+            | "ssh-worktree"
+            | "ssh-branches"
+            | "ssh-overview"
+            | "ssh-opencode-v1"
+            | "ssh-archive"
+            | "ssh-delete"
     ) {
         if name == "ssh-overview" {
             crate::evaluation::scene(s, "conversation-overview");
@@ -26,8 +32,8 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
         l.app.sessions[0].remote_id = Some("local-thread".into());
         s.inspector.set_open(false);
         let provider = match name {
-            "ssh-opencode-v1" => Provider::OpenCode,
-            "ssh-worktree" => Provider::Codex,
+            "ssh-opencode-v1" | "ssh-archive" | "ssh-delete" => Provider::OpenCode,
+            "ssh-worktree" | "ssh-branches" => Provider::Codex,
             _ => return,
         };
         let l = live_mut(s);
@@ -43,7 +49,22 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
         );
         let index = l.app.selected.unwrap();
         let scope = l.app.sessions[index].scope.clone();
-        if provider == Provider::OpenCode {
+        if matches!(name, "ssh-archive" | "ssh-delete") {
+            use caelum_core::application::{Command, Event, Reply};
+            l.app.sessions[index].remote_id = Some("build-thread".into());
+            l.app.sessions[index].title = "Check the desktop build".into();
+            l.app.select(0);
+            l.archive(index, true);
+            let (request, _) = l.app.commands().into_iter().find(
+                |(_, command)| matches!(command, Command::Archive(key, true) if key.scope == scope),
+            ).unwrap();
+            l.apply(Event::Completed(request, Ok(Reply::Done)));
+            if name == "ssh-delete" {
+                l.app.dismiss_archive(index);
+                l.panels.archived = true;
+                l.request_delete_session(index);
+            }
+        } else if provider == Provider::OpenCode {
             l.app.choices.insert(
                 scope.clone(),
                 caelum_protocol::ProviderChoices {
@@ -75,6 +96,22 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
             checkout
                 .ssh_worktrees
                 .insert("main".into(), "/srv/caelum".into());
+            if name == "ssh-branches" {
+                let branches = &mut checkout.worktrees.as_mut().unwrap().branches;
+                branches.extend((1..=120).map(|i| format!("work/session-{i}")));
+                branches.extend(
+                    [
+                        "feat/sidebar-search",
+                        "fix/sidebar-focus",
+                        "fix/sidebar-scroll",
+                    ]
+                    .map(String::from),
+                );
+                checkout.ssh_worktrees.insert(
+                    "feat/sidebar-search".into(),
+                    "/srv/worktrees/sidebar-search".into(),
+                );
+            }
             l.app.sessions[index].title = "Check the desktop build".into();
             l.app.sessions[index].draft = "Run the workspace checks on this machine.".into();
             l.drafts[index].replace_text(&l.app.sessions[index].draft);
@@ -122,6 +159,10 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
     match name {
         "ssh-machine-form" => {
             super::start_add(s);
+        }
+        "ssh-folders" => {
+            super::select(s, &first);
+            super::browse::scene(live_mut(s), &first);
         }
         "ssh-machine-detail" => {
             super::select(s, &first);

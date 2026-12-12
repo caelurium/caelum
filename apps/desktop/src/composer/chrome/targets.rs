@@ -10,26 +10,21 @@ pub(super) fn branch<'a>(l: &'a Live, draft: &Draft) -> Option<&'a str> {
         return vm.branch();
     }
     let path = draft.project(l)?;
-    let checkout = l.app.services.checkouts.get(path);
-    if let Some(root) = draft.checkout(l).and_then(|c| c.root.as_ref())
-        && let Some((branch, _)) =
-            checkout.and_then(|c| c.ssh_worktrees.iter().find(|(_, p)| *p == root))
+    let branch = crate::checkouts::branch_label(&l.app, path);
+    if branch.is_some()
+        || l.app
+            .services
+            .checkouts
+            .get(path)
+            .is_some_and(|c| c.git.is_some())
     {
-        return Some(branch);
+        return branch;
     }
-    checkout
-        .and_then(|c| c.git.as_ref())
-        .and_then(|g| g.branch.as_deref())
-        .or_else(|| {
-            l.app
-                .services
-                .worktrees(l.app.group_path(path))?
-                .worktrees
-                .iter()
-                .find(|t| t.project.path == path)?
-                .branch
-                .as_deref()
-        })
+    l.app
+        .services
+        .worktrees(l.app.group_path(path))
+        .and_then(|listing| listing.worktrees.iter().find(|t| t.project.path == path))
+        .and_then(|tree| tree.branch.as_deref())
         .or_else(|| match draft {
             Draft::Session(i) => l.app.session_branch(&l.app.sessions[*i]),
             _ => None,
@@ -48,7 +43,7 @@ fn navigate(s: &mut Workspace, draft: &Draft, path: &str) {
     live_mut(s).focus();
 }
 
-pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
+pub(super) fn machines(s: &Workspace, owner: &Draft) -> Vec<Item> {
     let l = live(s);
     let checkout = owner.checkout(l);
     let ssh = checkout.and_then(|c| c.ssh_machine_id());
@@ -83,7 +78,7 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
                 || local_source.is_some_and(|p| l.app.checkout_available(p)),
         ),
     ];
-    for (id, machine) in &l.app.remote.saved.ssh_machines {
+    for (id, machine) in crate::remote::ssh_machines(l) {
         let host = id.clone();
         let current = ssh == Some(id.as_str());
         let project = local_source
@@ -91,11 +86,15 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
             .map(str::to_owned);
         let draft = owner.clone();
         let address = machine.display_address();
-        let detail = if !current
+        let copy = !current
             && project.as_deref().is_some_and(|p| {
                 owner.provider(l) != caelum_core::application::Provider::Antigravity
                     && l.app.ssh_target(id, p).is_none()
-            }) {
+            });
+        let compact = address == machine.name;
+        let detail = if copy && compact {
+            "Copy HEAD".into()
+        } else if copy {
             format!("Copy HEAD · {address}")
         } else {
             address
@@ -109,7 +108,8 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
                     crate::remote::ssh_target::open(live_mut(s), &draft, &host, project.as_deref());
                 },
             )
-            .current(current),
+            .current(current)
+            .compact(compact && !copy),
         );
     }
     if let Some(vm) = checkout {
@@ -122,12 +122,17 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
         if let Some(id) = id {
             if matches!(owner, Draft::Session(_)) {
                 let machine = id.to_owned();
-                items.push(Item::new(
-                    "target-machine-conversations",
-                    "Conversations…",
-                    vm.title(),
-                    move |s, tx| crate::commands::sessions::open_machine(s, machine.clone(), tx),
-                ));
+                items.push(
+                    Item::new(
+                        "target-machine-conversations",
+                        "Conversations…",
+                        vm.title(),
+                        move |s, tx| {
+                            crate::commands::sessions::open_machine(s, machine.clone(), tx)
+                        },
+                    )
+                    .compact(true),
+                );
             }
             let id = id.to_owned();
             let (label, detail) = if ssh.is_some() {
@@ -139,7 +144,8 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
                 Item::new("target-machine-stats", label, detail, move |s, _| {
                     crate::remote::inspect_machine(live_mut(s), &id)
                 })
-                .current(ssh.is_none()),
+                .current(ssh.is_none())
+                .compact(ssh.is_some()),
             );
         }
     } else {
@@ -169,17 +175,18 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
                 }),
                 move |s, _| crate::remote::handoff(s, source),
             )
-            .enabled(blocker.is_none()),
+            .enabled(blocker.is_none())
+            .compact(blocker.is_none()),
         );
-    }
-    if !matches!(owner, Draft::Boat(..)) && owner.project(l).is_some() {
-        items.extend(branches(s, owner));
     }
     items
 }
 
 pub(super) fn branches(s: &Workspace, owner: &Draft) -> Vec<Item> {
     let l = live(s);
+    if matches!(owner, Draft::Boat(..)) {
+        return vec![];
+    }
     let Some(project) = owner.project(l) else {
         return vec![];
     };
@@ -217,14 +224,19 @@ pub(super) fn branches(s: &Workspace, owner: &Draft) -> Vec<Item> {
                 }
                 continue;
             }
-            if let Some(branch) = tree.branch.as_deref() {
+            let branch = if current {
+                current_branch
+            } else {
+                tree.branch.as_deref()
+            };
+            if let Some(branch) = branch {
                 shown_branches.push(branch);
             }
             let owned = owner.clone();
             items.push(
                 Item::new(
                     format!("branch-checkout-{path}"),
-                    tree.branch.as_deref().unwrap_or("Detached HEAD"),
+                    branch.unwrap_or("Detached HEAD"),
                     path.clone(),
                     move |s, _| navigate(s, &owned, &path),
                 )
@@ -252,13 +264,19 @@ pub(super) fn branches(s: &Workspace, owner: &Draft) -> Vec<Item> {
             let checkout = project.to_owned();
             let name = base.clone();
             if ssh.is_some()
-                && let Some(path) = l
-                    .app
-                    .services
-                    .checkouts
-                    .get(project)
-                    .and_then(|c| c.ssh_worktrees.get(base))
-                    .cloned()
+                && let Some(path) = if is_current {
+                    owner.checkout(l).and_then(|c| c.root.clone())
+                } else {
+                    // A late worktree listing can still map the previous branch to this root.
+                    let root = owner.checkout(l).and_then(|c| c.root.as_ref());
+                    l.app
+                        .services
+                        .checkouts
+                        .get(project)
+                        .and_then(|c| c.ssh_worktrees.get(base))
+                        .filter(|path| Some(*path) != root)
+                        .cloned()
+                }
             {
                 let owned = owner.clone();
                 items.push(
@@ -301,19 +319,23 @@ pub(super) fn branches(s: &Workspace, owner: &Draft) -> Vec<Item> {
                     },
                 )
                 .current(is_current)
+                .compact(true)
                 .enabled(!switching && ready),
             );
         }
     }
-    if items.is_empty() {
+    if items.is_empty()
+        || (ssh.is_some() && current_branch.is_some() && !items.iter().any(|i| i.selected))
+    {
         items.push(
             Item::new(
                 "branch-current",
-                branch(l, owner).unwrap_or("No branch"),
+                current_branch.unwrap_or("No branch"),
                 "Current checkout",
                 |_, _| {},
             )
-            .current(true),
+            .current(true)
+            .compact(true),
         );
     }
     let root = root.to_owned();
@@ -330,11 +352,12 @@ pub(super) fn branches(s: &Workspace, owner: &Draft) -> Vec<Item> {
         },
         move |s, _| crate::worktree::open_from(s, root.clone(), provider, None),
     )
+    .compact(vm.is_none())
     .enabled(enabled && !switching);
-    if ssh.is_some() {
-        items.insert(0, create);
-    } else {
-        items.push(create);
+    // Keep both actions in reach even in repositories with hundreds of branches.
+    if let Some(current) = items.iter().position(|item| item.selected) {
+        items[..=current].rotate_right(1);
     }
+    items.insert(usize::from(items[0].selected), create);
     items
 }
