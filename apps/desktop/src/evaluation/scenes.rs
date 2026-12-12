@@ -630,13 +630,12 @@ pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
     use caelum_core::application::Provider;
     use serde_json::json;
 
-    if name == "timeline" || name == "vercel-timeline" {
-        if name == "vercel-timeline" {
-            l.app.preferences.theme_family = "vercel".into();
-            l.app.preferences.accent_color = "theme".into();
-        }
+    if name == "vercel-timeline" {
+        super::turns::timeline_page(l);
+    } else if name == "timeline" {
         let session = &mut l.app.sessions[0];
         session.conversation = Default::default();
+        let end = super::turns::timeline_clock();
         let turns: Vec<_> = (0..48)
             .map(|n| {
                 let (prompt, reply) = super::turns::timeline_exchange(n);
@@ -668,8 +667,7 @@ pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
                 }));
                 json!({
                     "id": format!("turn-{n}"),
-                    "createdAt": caelum_core::application::presentation::now()
-                        .saturating_sub((48 - n) * 3_600_000),
+                    "createdAt": end - (47 - n) * 660_000 - if n < 41 { 72_000_000 } else { 0 },
                     "status": "completed",
                     "items": items
                 })

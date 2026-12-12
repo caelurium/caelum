@@ -140,6 +140,7 @@ interactions = {
     "stats-details": ("stats", [{"t": 0.25, "type": "scroll", "key": "command-results", "dy": -420, "dur": 0.2}]),
     "stats-projects": ("stats", [{"t": 0.25, "key": "stats-project-trigger"}]),
     "timeline-search": ("timeline", [{"t": 0.25, "key": "timeline-search"}, {"t": 0.3, "paste": "tab strip"}]),
+    "timeline-bookmarks": ("vercel-timeline", [{"t": 0.25, "key": "timeline-filter-bookmarked"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
     "review-navigation": ("review", [{"t": 0.25, "key": "review-nav-toggle"}]),
     "review-threads-overview": ("review-threads", [
         {"t": 0.3, "key": "review-tab-0"},
@@ -297,6 +298,8 @@ EXPECTATIONS = {
         (("button", "Open worktree key-navigation"),), texts=("Worktrees", "fix/key-navigation")
     ),
     "timeline-search": Expect(texts=("The tab strip now restores the selected thread.", "continue")),
+    "vercel-timeline": Expect((("button", "Earlier turns"),), texts=("5 turns", "Error", "Running", "Updated the sidebar in PR #42.")),
+    "timeline-bookmarks": Expect((("button", "Show all turns"),), texts=("2 bookmarks", "Updated the sidebar in PR #42.")),
     "diagram-inspector": Expect((("region", "Mermaid diagram"), ("img", "Mermaid diagram"))),
     "mermaid": Expect(MERMAID),
     "mermaid-architecture": Expect(MERMAID),

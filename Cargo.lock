@@ -675,6 +675,7 @@ dependencies = [
  "bytemuck",
  "caelum-core",
  "caelum-protocol",
+ "chrono",
  "futures-util",
  "libc",
  "mermaid-svg",

@@ -10,6 +10,7 @@ description = "Caelum's native coding workspace"
 [dependencies]
 blake3 = "1"
 bytemuck = { version = "1.25", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 mermaid-svg = "0.8"
 portable-pty = "0.9"
 pulldown-cmark = { version = "0.13", default-features = false }

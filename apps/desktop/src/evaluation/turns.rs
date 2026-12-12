@@ -13,6 +13,106 @@ pub(super) fn show(s: &mut Workspace, name: &str) -> bool {
     true
 }
 
+pub(super) fn timeline_clock() -> u64 {
+    chrono::Local::now()
+        .date_naive()
+        .and_hms_opt(14, 52, 0)
+        .unwrap()
+        .and_local_timezone(chrono::Local)
+        .unwrap()
+        .timestamp_millis() as u64
+}
+
+/// A partial history page with an orphan reply, mixed timestamps and ongoing work.
+pub(super) fn timeline_page(l: &mut crate::live::Live) {
+    use caelum_core::application::{Command, Event, Reply, Summary};
+    use serde_json::json;
+
+    let end = timeline_clock();
+    let turns = [
+        (
+            "",
+            "The workspace now has separate layouts for a single conversation, a busy project and review.",
+        ),
+        (
+            "Show which project each conversation belongs to, even when the sidebar is narrow.",
+            "I grouped threads under their projects and kept the project name on pinned threads.",
+        ),
+        (
+            "Check keyboard navigation.",
+            "Focus jumped to the first thread after filtering the list.",
+        ),
+        (
+            "Keep the title in place when I hover over a conversation to see its actions.",
+            "Updated the sidebar in [PR #42](https://github.com/caelurium/caelum/pull/42). The actions now replace the timestamp.",
+        ),
+        (
+            "Can you check that in both themes?",
+            "I’m checking the compact layout in light and dark mode.",
+        ),
+    ];
+    let data = turns.iter().enumerate().map(|(i, (prompt, reply))| {
+        let mut items = Vec::new();
+        if !prompt.is_empty() {
+            items.push(json!({"id":format!("prompt-{i}"), "type":"userMessage", "content":[{"text":prompt}]}));
+        }
+        items.push(json!({"id":format!("answer-{i}"), "type":"agentMessage", "text":reply}));
+        json!({
+            "id":format!("turn-{i}"), "items":items,
+            "createdAt":(i < 3).then(|| end - (4 - i as u64) * 420_000),
+            "status":if i == 4 { "inProgress" } else { "completed" }
+        })
+    }).collect();
+    l.app.preferences.theme_family = "vercel".into();
+    l.app.preferences.accent_color = "theme".into();
+    let session = &mut l.app.sessions[0];
+    session.remote_id = Some("timeline-page".into());
+    session.conversation = Default::default();
+    session.invalidate_history();
+    let title = session.title.clone();
+    l.app.refresh(0);
+    let (request, key) = l
+        .app
+        .commands()
+        .into_iter()
+        .find_map(|(request, command)| match command {
+            Command::Resume(key) if key.id == "timeline-page" => Some((request, key)),
+            _ => None,
+        })
+        .unwrap();
+    l.app.apply(Event::Completed(
+        request,
+        Ok(Reply::Resumed(
+            Summary {
+                key,
+                title,
+                options: Default::default(),
+                updated_at: None,
+                working: true,
+                parent_id: None,
+            },
+            caelum_protocol::SessionHistoryPage {
+                data,
+                next_cursor: Some("earlier".into()),
+                is_working: Some(true),
+                model: None,
+                effort: None,
+                agent: None,
+            },
+        )),
+    ));
+    let entries = &mut l.app.sessions[0].conversation.entries;
+    entries
+        .iter_mut()
+        .find(|e| e.id == "codex-answer-2")
+        .unwrap()
+        .error = "Focus check failed".into();
+    l.app.toggle_bookmark(0, "codex-prompt-1".into());
+    l.app.toggle_bookmark(0, "codex-answer-3".into());
+    l.current_prompt = Some("codex-prompt-3".into());
+    crate::commands::browse_turns(l, 0, None);
+}
+
 pub(super) fn timeline_exchange(n: u64) -> (&'static str, &'static str) {
     const TURNS: &[(&str, &str)] = &[
         (
@@ -37,13 +137,48 @@ pub(super) fn timeline_exchange(n: u64) -> (&'static str, &'static str) {
             "Focus returns to the control that opened the pane.",
         ),
     ];
-    if n == 42 {
-        (
+    match n {
+        38 => (
+            "Where is the current file saved?",
+            "The review panel stores the path with the conversation.",
+        ),
+        39 => (
+            "Keep the file open when I switch branches.",
+            "The review returns to the same file if it exists on the new branch.",
+        ),
+        40 => (
+            "Test switching projects.",
+            "Each project now has an independent draft and reading position.",
+        ),
+        41 => (
+            "Restore the last open conversation on launch.",
+            "The active thread is saved alongside the window layout.",
+        ),
+        42 => (
             "continue",
             "The tab strip now restores the selected thread.",
-        )
-    } else {
-        TURNS[n as usize % TURNS.len()]
+        ),
+        43 => (
+            "What if two files share a name?",
+            "Both entries show their parent directories.",
+        ),
+        44 => (
+            "Make it easier to find a previous prompt or reply in a long conversation.",
+            "Search now highlights matching text and opens the exact message.",
+        ),
+        45 => (
+            "Can I bookmark a response?",
+            "Use the bookmark next to Copy below a reply.",
+        ),
+        46 => (
+            "Keep bookmarks when the window closes.",
+            "Bookmarks are saved with the conversation.",
+        ),
+        47 => (
+            "Check the compact layout.",
+            "All three controls fit at 800 pixels.",
+        ),
+        _ => TURNS[n as usize % TURNS.len()],
     }
 }
 

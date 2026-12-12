@@ -368,9 +368,13 @@ Side questions preserve the main draft, attachments and history. Codex uses a
 disposable read-only thread; Antigravity uses a sandboxed plan-mode session in
 a temporary project and profile. Both receive at most 12 recent user/assistant
 excerpts plus the question and its own attachments. Escape closes the question.
-OpenCode uses its existing session-context generation API. Timeline groups
-turns by date. Search the loaded prompts and replies, or filter to bookmarked
-messages. Use ↑/↓ and Enter to jump to a match. **Earlier turns** loads more history.
+OpenCode uses its existing session-context generation API.
+
+**Timeline** opens at your reading position. The filled dot marks the current
+turn. Times and day breaks use your local time zone when the provider records
+a timestamp. Search loaded prompts and replies, or use the bookmark icon in
+the search field to show only saved messages. Press ↑/↓ and Enter to jump to
+the selected message. **Earlier turns** at the top loads more history.
 
 Use `/stats` or **Statistics** in the command palette to filter by date, project
 and provider, including Boat. OpenCode server history takes precedence over

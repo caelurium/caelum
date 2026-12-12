@@ -178,7 +178,13 @@ neutral fill. Response actions appear on hover or keyboard focus.
 Statistics pairs the summary metrics at narrow widths. The daily chart supports
 hover and arrow keys, with the step count and peak for the visible range below
 it. Proportional bars show the token mix; model rows align tokens, steps and
-cost. Timeline has date groups, excerpts, highlighted search and stable prompt jumps.
+cost.
+
+Timeline connects turns along a thin line. The filled dot tracks the reading
+position while the row highlight follows keyboard selection. Prompts wrap above
+muted reply excerpts. Local day breaks and times use recorded timestamps;
+undated turns stay in sequence. Search and bookmarks open the matching message
+in its original pane.
 
 | | Historical polished reference | Native Caelum |
 | --- | --- | --- |
@@ -282,9 +288,13 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Native provider error](previews/rune-light-provider-error.png) | ![Native questions](previews/rune-dark-questions-small.png) |
 
-| Populated statistics | Prompt timeline |
+| Populated statistics | Timeline · compact |
 | --- | --- |
-| ![Native statistics](previews/rune-light-stats.png) | ![Native timeline](previews/rune-dark-timeline-small.png) |
+| ![Native statistics](previews/rune-light-stats.png) | ![Current turn and local day break](previews/rune-dark-timeline-small.png) |
+
+| Timeline · conversation drawer | Timeline · bookmarks |
+| --- | --- |
+| ![Wrapped prompts, reply excerpts and turn status](previews/rune-dark-vercel-timeline.png) | ![A saved prompt and a saved reply](previews/rune-light-timeline-bookmarks-small.png) |
 
 | Compact PR workspace | In-session working indicator |
 | --- | --- |
@@ -292,7 +302,7 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 
 | Compact token/model breakdown | Timeline search |
 | --- | --- |
-| ![Native statistics details](previews/rune-dark-stats-details-small.png) | ![Native prompt search](previews/rune-light-timeline-search-small.png) |
+| ![Native statistics details](previews/rune-dark-stats-details-small.png) | ![Highlighted reply match with its prompt](previews/rune-light-timeline-search-small.png) |
 
 | Readable PR overview | Temporary archive Undo |
 | --- | --- |
