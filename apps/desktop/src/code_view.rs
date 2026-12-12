@@ -339,6 +339,20 @@ fn quoted(prefix: &str, path: &str) -> String {
     serde_json::to_string(&format!("{prefix}/{path}")).expect("string")
 }
 
+// A rename's old path can also be another file's current path. Check all
+// current paths before following a rename, and never follow a copy.
+pub fn file_index(state: &DiffState, path: &str) -> Option<usize> {
+    state
+        .files()
+        .iter()
+        .position(|f| f.path() == path)
+        .or_else(|| {
+            state.files().iter().position(|f| {
+                f.status == diff::FileStatus::Renamed && f.old_path.as_deref() == Some(path)
+            })
+        })
+}
+
 pub fn replace_files(state: &mut DiffState, files: Vec<FileDiff>) {
     let collapsed: Vec<_> = state
         .files()
@@ -352,12 +366,12 @@ pub fn replace_files(state: &mut DiffState, files: Vec<FileDiff>) {
         .and_then(|s| state.files().get(s.file).map(|f| (f.path().to_owned(), s)));
     state.set_files(files);
     for path in collapsed {
-        if let Some(i) = state.file_index(&path) {
+        if let Some(i) = file_index(state, &path) {
             state.set_collapsed(i, true);
         }
     }
     if let Some((path, mut selection)) = selection
-        && let Some(i) = state.file_index(&path)
+        && let Some(i) = file_index(state, &path)
     {
         selection.file = i;
         state.set_selection(Some(selection));
@@ -401,10 +415,9 @@ pub fn review_files(files: &[caelum_protocol::GitHubPullRequestFile]) -> Vec<Fil
         .collect()
 }
 
-pub fn has_line(file: &FileDiff, side: diff::Side, line: u64) -> bool {
-    file.hunks.iter().any(|h| {
-        h.lines
-            .iter()
-            .any(|row| row.number(side).is_some_and(|n| u64::from(n) == line))
-    })
+pub fn patch_row(file: &FileDiff, at: diff::LineRef) -> Option<usize> {
+    file.hunks
+        .iter()
+        .flat_map(|h| &h.lines)
+        .position(|row| row.number(at.side) == Some(at.line))
 }

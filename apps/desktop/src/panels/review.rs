@@ -11,19 +11,19 @@ pub(super) use composer::comment_on_line;
 pub(super) use composer::inline_editor;
 pub(crate) use files::shortcut as review_file_shortcut;
 pub(crate) use header::navigation as review_navigation;
-pub(super) use threads::thread_actions;
+pub(super) use threads::{ThreadLocation, jump_thread, thread_actions, thread_key};
 
 use caelum_core::application::Task;
-use caelum_protocol::GitHubFeedbackKind;
+use caelum_protocol::{GitHubFeedbackKind, GitHubReviewThread};
 use rune::{El, ScrollSpec, col, row, text};
-use rune_kit::{ButtonVariant, Kit, Markdown, ScrollBar, diff, glyphs};
+use rune_kit::{ButtonVariant, Kit, Markdown, ScrollBar};
 
 use crate::live::{live, live_mut};
 use crate::ui::Button;
 use crate::{Workspace, quiet_button, theme, ui};
 
 use super::changes::diff_view;
-use super::feedback::{comment_view, jump_thread, thread_view};
+use super::feedback::{comment_view, thread_view};
 use super::{Screen, action, label, scroll};
 
 pub fn open_review(s: &mut Workspace, project: String, url: String) {
@@ -378,12 +378,15 @@ fn review_files_view(
                 let r = &live(s).app.services.reviews[&lookup];
                 let f = &r.files()[indices[i]];
                 let path = f.path.clone();
-                let count = r.threads.iter().filter(|t| t.path == path).count();
                 let view = &live(s).panels.review_view;
+                let mut links: Vec<_> = view
+                    .file_threads(&r.threads, &path)
+                    .map(|(_, t)| t)
+                    .collect();
                 let selected = view.highlighted_file() == Some(path.as_str());
                 let target = lookup.clone();
                 let mut item = col().w_full().child(
-                    review_file_row(f, count, selected, &kit)
+                    review_file_row(f, links.len(), selected, &kit)
                         .on_press_tx(move |s: &mut Workspace, tx| {
                             if live(s).panels.review.as_ref() == Some(&target) {
                                 files::select(s, &path, tx);
@@ -392,13 +395,13 @@ fn review_files_view(
                         .h(48.0)
                         .w_full(),
                 );
-                for thread in r
-                    .threads
-                    .iter()
-                    .filter(|t| t.path == f.path && !t.is_resolved)
-                    .take(3)
-                {
-                    item = item.child(review_thread_link(thread, &kit));
+                // Show nearby open threads, keeping the current stop even if resolved.
+                let active = |t: &GitHubReviewThread| view.active_thread.as_ref() == Some(&t.id);
+                links.retain(|t| !t.is_resolved || active(t));
+                let current = links.iter().copied().position(active).unwrap_or_default();
+                let start = current.saturating_sub(1).min(links.len().saturating_sub(3));
+                for thread in links.into_iter().skip(start).take(3) {
+                    item = item.child(review_thread_link(thread, active(thread), &kit));
                 }
                 item
             },
@@ -448,41 +451,17 @@ fn review_files_view(
     } else {
         diff_view(s, k, true)
     };
-    if let Some(file) = review
-        .files()
-        .iter()
-        .find(|f| live(s).panels.review_view.file.as_ref() == Some(&f.path))
-    {
-        let mut fallback = col().w_full().gap(6.0);
-        let mut has_fallback = false;
-        if file.patch.is_none() {
-            has_fallback = true;
-            fallback = fallback.child(ui::caption(
-                "Patch unavailable: binary or omitted by GitHub. Open GitHub for the full file.",
-                k,
-            ));
-        }
-        for thread in review.threads.iter().filter(|t| {
-            t.path == file.path
-                && (t.is_outdated
-                    || t.line.is_none_or(|line| {
-                        let side = if t.diff_side == "LEFT" {
-                            diff::Side::Old
-                        } else {
-                            diff::Side::New
-                        };
-                        let diff = &live(s).panels.review_view.diff;
-                        diff.file_index(&file.path).is_none_or(|i| {
-                            !crate::code_view::has_line(&diff.files()[i], side, line)
-                        })
-                    }))
-        }) {
-            has_fallback = true;
-            fallback = fallback.child(thread_view(s, k, project, url, thread));
-        }
-        if has_fallback {
+    if let Some(path) = &view.file {
+        let mut notes = view
+            .file_threads(&review.threads, path)
+            .filter_map(|(location, thread)| location.at.is_none().then_some(thread))
+            .peekable();
+        if notes.peek().is_some() {
             code = code.child(
-                fallback
+                col()
+                    .w_full()
+                    .gap(6.)
+                    .children(notes.map(|thread| thread_view(s, k, project, url, thread)))
                     .max_h(220.0)
                     .scroll(ScrollSpec {
                         stick_bottom: false,
@@ -505,7 +484,7 @@ fn review_files_view(
         .key("review-nav-toggle");
     // Keep the toggle on the same focus path when the search field comes and goes.
     let files_control = row().center_y().gap(8.).child(toggle);
-    let mut toolbar = row()
+    let toolbar = row()
         .w_full()
         .center_y()
         .gap(12.0)
@@ -519,49 +498,8 @@ fn review_files_view(
                 .files_loaded()
                 .then(|| super::changes::mode_toggle(s, k, true)),
         )
-        .child(rune::el().grow(1.0));
-    for (label, backwards) in [("Previous thread", true), ("Next thread", false)] {
-        toolbar = toolbar.child(
-            quiet_button(
-                if backwards {
-                    &ui::BACK
-                } else {
-                    &glyphs::CARET_RIGHT
-                },
-                label,
-            )
-            .disabled(review.threads.is_empty())
-            .on_press_tx(move |s: &mut Workspace, tx| {
-                let l = live(s);
-                let Some(r) = l
-                    .panels
-                    .review
-                    .as_ref()
-                    .and_then(|key| l.app.services.reviews.get(key))
-                else {
-                    return;
-                };
-                let current = r.threads.iter().position(|t| {
-                    l.panels
-                        .review_view
-                        .expanded_threads
-                        .contains(&format!("active:{}", t.id))
-                });
-                let next = if backwards {
-                    current
-                        .unwrap_or(0)
-                        .checked_sub(1)
-                        .unwrap_or(r.threads.len().saturating_sub(1))
-                } else {
-                    current.map_or(0, |i| (i + 1) % r.threads.len().max(1))
-                };
-                if let Some(id) = r.threads.get(next).map(|t| t.id.clone()) {
-                    jump_thread(s, &id, tx);
-                }
-            })
-            .build(k),
-        );
-    }
+        .child(rune::el().grow(1.0))
+        .children(threads::navigation(view, k).filter(|_| review.files_loaded()));
     let mut body = col()
         .w_full()
         .grow(1.0)
@@ -600,10 +538,13 @@ fn review_files_view(
     body
 }
 
-fn review_thread_link(thread: &caelum_protocol::GitHubReviewThread, k: &Kit) -> El {
+fn review_thread_link(thread: &GitHubReviewThread, active: bool, k: &Kit) -> El {
     let id = thread.id.clone();
     let press = id.clone();
-    let line = thread.line.or(thread.original_line).unwrap_or(0);
+    let location = thread
+        .line
+        .or(thread.original_line)
+        .map_or_else(|| "File".into(), |line| format!("Line {line}"));
     let author = thread
         .comments
         .first()
@@ -620,10 +561,19 @@ fn review_thread_link(thread: &caelum_protocol::GitHubReviewThread, k: &Kit) -> 
             .gap(6.0)
             .radius(5.0)
             .center_y()
+            .fill(if active {
+                ui::tonal_fill(k)
+            } else {
+                rune::Color::TRANSPARENT
+            })
             .child(
-                text(format!("Line {line}"))
+                text(&location)
                     .font(k.ty.small)
-                    .color(k.c.text_muted)
+                    .color(if active {
+                        k.c.text_base
+                    } else {
+                        k.c.text_muted
+                    })
                     .shrink(),
             )
             .child(rune::el().w(1.0).h(10.0).fill(k.c.border_weak))
@@ -634,11 +584,13 @@ fn review_thread_link(thread: &caelum_protocol::GitHubReviewThread, k: &Kit) -> 
                     .truncate()
                     .min_w(0.0)
                     .grow(1.0),
-            ),
+            )
+            .children(thread.is_resolved.then(|| ui::caption("Resolved", k))),
     )
     .role("button")
-    .label(format!("Line {line} thread by {author}"))
+    .label(format!("{location} thread by {author}"))
     .focusable(true)
+    .focus_selected(active)
     .focus_ring(1.0, 0.0, k.c.border_focus)
     .on_press_tx(move |s: &mut Workspace, tx| jump_thread(s, &press, tx))
     .key(format!("thread-link-{id}"))
@@ -650,12 +602,22 @@ fn review_file_row(
     selected: bool,
     k: &Kit,
 ) -> El {
-    let detail = format!("{} · +{} −{}", file.status, file.additions, file.deletions);
+    let status = match &file.previous_path {
+        Some(path) => format!("{} from {path}", file.status),
+        None => file.status.clone(),
+    };
+    let detail = format!("{status} · +{} −{}", file.additions, file.deletions);
     let mut meta = row()
         .w_full()
         .center_y()
         .gap(6.0)
-        .children((file.status != "modified").then(|| ui::caption(&file.status, k)))
+        .children((file.status != "modified").then(|| {
+            ui::caption(&status, k)
+                .min_w(0.)
+                .shrink()
+                .truncate()
+                .help_when_truncated(&status)
+        }))
         .children(
             (file.additions > 0)
                 .then(|| ui::metadata(format!("+{}", file.additions), k).color(k.c.success.fg)),
@@ -674,7 +636,7 @@ fn review_file_row(
         );
     }
     if file.patch.is_none() {
-        meta = meta.child(ui::caption("Binary", k));
+        meta = meta.child(ui::caption("No patch", k));
     }
     k.interactive(
         col()

@@ -128,6 +128,8 @@ pub(crate) struct ReviewView {
     file: Option<String>,
     search: TextEdit,
     cursor: Option<String>,
+    thread_order: Vec<review::ThreadLocation>,
+    active_thread: Option<String>,
     expanded_threads: HashSet<String>,
     editor: Option<review::Editor>,
 }
@@ -521,10 +523,14 @@ impl Panels {
                 });
             }
             let mut hash = std::collections::hash_map::DefaultHasher::new();
+            review.files_loaded().hash(&mut hash);
+            review.next_page().hash(&mut hash);
             for thread in &review.threads {
                 (
                     &thread.id,
+                    &thread.path,
                     thread.line,
+                    thread.original_line,
                     &thread.diff_side,
                     thread.is_resolved,
                     thread.is_outdated,
@@ -534,26 +540,7 @@ impl Panels {
             }
             let revision = hash.finish();
             if view.annotations_hash != revision {
-                let notes = review
-                    .threads
-                    .iter()
-                    .filter(|t| !t.is_outdated)
-                    .filter_map(|t| {
-                        Some(diff::Annotation::new(
-                            view.diff.file_index(&t.path)?,
-                            diff::LineRef::new(
-                                if t.diff_side == "LEFT" {
-                                    diff::Side::Old
-                                } else {
-                                    diff::Side::New
-                                },
-                                t.line?.try_into().ok()?,
-                            ),
-                            &t.id,
-                        ))
-                    })
-                    .collect();
-                view.set_review_annotations(notes);
+                view.sync_threads(review);
                 view.annotations_hash = revision;
                 changed = true;
             }

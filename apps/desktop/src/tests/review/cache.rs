@@ -115,6 +115,123 @@ fn a_refresh_cannot_redirect_enter_to_a_different_changed_file() {
 }
 
 #[test]
+fn thread_navigation_follows_the_patch_and_keeps_typing_in_the_reply() {
+    let mut rt = design_runtime("review", (800., 620.));
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        let r = l
+            .app
+            .services
+            .reviews
+            .get_mut(l.panels.review.as_ref().unwrap())
+            .unwrap();
+        // The later thread arrived first, and the third file hasn't loaded.
+        r.threads.reverse();
+        let mut other = r.threads[0].clone();
+        other.id = "later-page".into();
+        other.path = "src/not-loaded.rs".into();
+        r.threads.push(other);
+        l.app.services.revision += 1;
+    });
+    advance(&mut rt, 0.2);
+    let count = |rt: &Runtime<Workspace>| element(rt, "review-thread-count").text.unwrap();
+    assert_eq!(count(&rt), "2 threads");
+    click(&mut rt, "review-file-src/composer.rs");
+    key(&mut rt, Key::Text("n".into()), Mods::default());
+    advance(&mut rt, 0.3);
+    assert_eq!(count(&rt), "Thread 1 of 2");
+    assert!(element(&rt, "thread-link-thread-0").item_selected);
+    assert!(element(&rt, "select-comment-comment-0").visible[3] > 0.);
+    key(&mut rt, Key::Text("p".into()), Mods::default());
+    advance(&mut rt, 0.3);
+    assert_eq!(count(&rt), "Thread 2 of 2");
+    let resolved = element(&rt, "thread-thread-1");
+    assert!(resolved.visible[3] >= resolved.rect[3] - 1., "{resolved:?}");
+    assert!(element(&rt, "thread-link-thread-1").item_selected);
+    assert!(element(&rt, "select-comment-comment-1").visible[3] > 0.);
+    click(&mut rt, "thread-collapse-thread-1");
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, "thread-thread-1").focused);
+    assert!(rt.find("select-comment-comment-1").is_none());
+    click(&mut rt, "review-thread-next");
+    assert_eq!(count(&rt), "Thread 1 of 2");
+    click(&mut rt, "thread-reply-thread-0");
+    key(&mut rt, Key::Text("p".into()), Mods::default());
+    key(&mut rt, Key::Text("n".into()), Mods::default());
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        element(&rt, "thread-reply-input").text.as_deref(),
+        Some("pn")
+    );
+    assert_eq!(count(&rt), "Thread 1 of 2");
+}
+
+#[test]
+fn opening_a_thread_location_overrides_the_old_patch_bookmark() {
+    let mut rt = design_runtime("review", (800., 620.));
+    rt.update(|_, tx| tx.scroll_to_y("diff/scroll", 2100.));
+    advance(&mut rt, 0.3);
+    assert!(diff_offset(&rt) > 2000.);
+    click(&mut rt, "review-tab-0");
+    reveal(&mut rt, "thread-location-thread-0");
+    click(&mut rt, "thread-location-thread-0");
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "diff").focused);
+    assert!(element(&rt, "select-comment-comment-0").visible[3] > 0.);
+    assert_eq!(selected_file(&rt).as_deref(), Some("src/workspace.rs"));
+}
+
+#[test]
+fn a_file_note_follows_a_rename_only_when_no_current_path_matches() {
+    let mut rt = design_runtime("review", (800., 620.));
+    for (loading, reused, path) in [
+        (true, false, ""),
+        (false, false, "src/composer.rs"),
+        (false, true, "src/input.rs"),
+    ] {
+        rt.update(|s, _| {
+            let l = crate::live::live_mut(s);
+            let r = l
+                .app
+                .services
+                .reviews
+                .get_mut(l.panels.review.as_ref().unwrap())
+                .unwrap();
+            r.threads.truncate(1);
+            let t = &mut r.threads[0];
+            t.path = "src/input.rs".into();
+            t.line = None;
+            t.original_line = None;
+            let mut files = r.files().to_vec();
+            if reused {
+                files[3].path = "src/input.rs".into();
+            }
+            crate::evaluation::seed_review_files(r, files, loading.then_some(2));
+            l.app.services.revision += 1;
+        });
+        advance(&mut rt, 0.2);
+        if loading {
+            assert!(rt.find("review-thread-nav").is_none());
+            click(&mut rt, "review-tab-0");
+            reveal(&mut rt, "thread-location-thread-0");
+            assert!(!element(&rt, "thread-location-thread-0").focusable);
+            click(&mut rt, "review-tab-1");
+            continue;
+        }
+        click(&mut rt, "review-thread-next");
+        advance(&mut rt, 0.3);
+        assert_eq!(selected_file(&rt).as_deref(), Some(path));
+        let link = element(&rt, "thread-link-thread-0");
+        let file = element(&rt, &format!("review-file-{path}"));
+        assert!(link.path.starts_with(&file.path), "{link:?}");
+        assert_eq!(link.label.as_deref(), Some("File thread by reviewer"));
+        let note = element(&rt, "thread-location-thread-0");
+        assert_eq!(note.label.as_deref(), Some("src/input.rs"));
+        assert!(note.visible[3] > 0.);
+    }
+}
+
+#[test]
 fn expanding_a_scrolled_diff_and_escaping_restores_the_same_place() {
     let mut rt = design_runtime("overview-cached", (1280., 840.));
     click(&mut rt, "review-tab-1");

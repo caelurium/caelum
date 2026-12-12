@@ -486,6 +486,8 @@ fn review_and_changes_empty_states_use_shared_treatment() {
             .any(|e| e.text.as_deref() == Some("No discussion yet") && e.visible[3] > 0.0),
         "review should explain an empty discussion"
     );
+    click(&mut overview, "review-tab-1");
+    assert!(overview.find("review-thread-nav").is_none());
     let mut rt = design_runtime("review-threads", (1280.0, 1000.0));
     fill(&mut rt, "review-file-search", "does-not-exist");
     assert!(
@@ -548,6 +550,16 @@ fn large_review_files_are_windowed_while_streams_continue() {
         notes.visible[3] > 0.0 && notes.rect[1] + notes.rect[3] <= 1000.0,
         "outdated threads remain accessible alongside the patch"
     );
+    click(&mut rt, "review-thread-prev");
+    advance(&mut rt, 0.3);
+    let last = element(&rt, "thread-outdated-11");
+    assert!(last.visible[3] >= last.rect[3] - 1., "{last:?}");
+    let link = element(&rt, "thread-link-outdated-11");
+    assert!(
+        link.item_selected && link.visible[3] >= link.rect[3] - 1.,
+        "{link:?}"
+    );
+    assert!(rt.find("thread-link-outdated-0").is_none());
     assert!(
         rt.elements()
             .iter()

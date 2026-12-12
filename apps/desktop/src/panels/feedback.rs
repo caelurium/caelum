@@ -1,51 +1,12 @@
 use caelum_core::application::Task;
 use caelum_protocol::GitHubFeedbackKind;
 use rune::{El, Tx, col, row, text};
-use rune_kit::{ButtonVariant, Kit, Markdown, diff};
+use rune_kit::{Kit, Markdown};
 
 use crate::live::{live, live_mut};
-use crate::ui::Button;
 use crate::{Workspace, quiet_button, theme, ui};
 
-use super::action;
-
-pub(super) fn jump_thread(s: &mut Workspace, id: &str, tx: &mut Tx) {
-    let l = live_mut(s);
-    let Some(thread) = l
-        .panels
-        .review
-        .as_ref()
-        .and_then(|key| l.app.services.reviews.get(key))
-        .and_then(|r| r.threads.iter().find(|t| t.id == id))
-    else {
-        return;
-    };
-    let view = &mut l.panels.review_view;
-    view.tab = 1;
-    view.restore = None;
-    view.file = Some(thread.path.clone());
-    view.expanded_threads.retain(|t| !t.starts_with("active:"));
-    view.expanded_threads.insert(format!("active:{id}"));
-    view.expanded_threads.insert(id.into());
-    if let Some(i) = view.diff.file_index(&thread.path) {
-        if let Some(line) = thread.line.filter(|_| !thread.is_outdated) {
-            view.diff.scroll_to_line(
-                i,
-                diff::LineRef::new(
-                    if thread.diff_side == "LEFT" {
-                        diff::Side::Old
-                    } else {
-                        diff::Side::New
-                    },
-                    line as u32,
-                ),
-                tx,
-            );
-        } else {
-            view.diff.scroll_to_file(i, tx);
-        }
-    }
-}
+use super::{action, review::jump_thread};
 
 pub(super) fn comment_view(
     s: &Workspace,
@@ -66,8 +27,8 @@ pub(super) fn comment_view(
     let link = comment.url.clone();
     let header = row()
         .w_full()
-        .px(if inline { 10.0 } else { 0.0 })
-        .py(if inline { 7.0 } else { 2.0 })
+        .px(if inline { 9.0 } else { 0.0 })
+        .py(if inline { 6.0 } else { 2.0 })
         .gap(8.0)
         .center_y()
         .child(
@@ -123,6 +84,7 @@ pub(super) fn comment_view(
     }
     col()
         .w_full()
+        .padding(1.)
         .radius(10.0)
         .fill(k.c.layer_01)
         .border(
@@ -140,50 +102,52 @@ pub(super) fn comment_view(
             k.c.layer_02
         }))
         .child(ui::divider(k))
-        .child(col().w_full().padding(10.0).child(body))
+        .child(col().w_full().px(9.).py(10.).child(body))
 }
 
 /// A quiet location row whose path can shrink instead of widening the thread.
 fn location_row(
     id: &str,
     path: &str,
-    line: u64,
+    line: Option<u64>,
     tags: &[&str],
     k: &Kit,
-    on_press: impl Fn(&mut Workspace, &mut Tx) + 'static,
+    on_press: Option<impl Fn(&mut Workspace, &mut Tx) + 'static>,
 ) -> El {
-    let location = format!("{path}:{line}");
+    let location = line.map_or_else(|| path.to_owned(), |line| format!("{path}:{line}"));
     let mut label = location.clone();
     for tag in tags {
         label.push_str(" · ");
         label.push_str(tag);
     }
-    k.interactive(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .px(6.0)
-            .py(3.0)
-            .gap(8.0)
-            .radius(5.0)
-            .center_y()
-            .child(
-                text(&location)
-                    .font(k.ty.small)
-                    .color(k.c.text_muted)
-                    .truncate()
-                    .min_w(0.0)
-                    .grow(1.0),
-            )
-            .children(tags.iter().map(|tag| ui::caption(*tag, k).shrink())),
-    )
-    .role("button")
-    .label(&label)
-    .focusable(true)
-    .focus_ring(1.0, 0.0, k.c.border_focus)
-    .on_press_tx(on_press)
-    .key(format!("thread-location-{id}"))
-    .help(&location)
+    let location = row()
+        .w_full()
+        .min_w(0.0)
+        .px(6.0)
+        .py(3.0)
+        .gap(8.0)
+        .radius(5.0)
+        .center_y()
+        .child(
+            text(&location)
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .truncate()
+                .min_w(0.0)
+                .grow(1.0),
+        )
+        .children(tags.iter().map(|tag| ui::caption(*tag, k).shrink()))
+        .label(&label)
+        .key(format!("thread-location-{id}"))
+        .help(&location);
+    let Some(press) = on_press else {
+        return location;
+    };
+    k.interactive(location)
+        .role("button")
+        .focusable(true)
+        .focus_ring(1.0, 0.0, k.c.border_focus)
+        .on_press_tx(press)
 }
 
 pub(super) fn thread_view(
@@ -196,34 +160,38 @@ pub(super) fn thread_view(
     let view = &live(s).panels.review_view;
     let inline = view.tab == 1;
     let open = !thread.is_resolved || view.expanded_threads.contains(&thread.id);
-    let line = thread.line.or(thread.original_line).unwrap_or(0);
+    let line = thread.line.or(thread.original_line);
     if !open {
         let id = thread.id.clone();
         let expand = id.clone();
         let count = thread.comments.len();
-        let replies = format!("{count} {}", if count == 1 { "reply" } else { "replies" });
+        let comments = format!(
+            "{count} {}",
+            if count == 1 { "comment" } else { "comments" }
+        );
         return location_row(
             &id,
             &thread.path,
             line,
-            &["Resolved", &replies],
+            &["Resolved", &comments],
             k,
-            move |s: &mut Workspace, _| {
+            Some(move |s: &mut Workspace, _: &mut Tx| {
                 live_mut(s)
                     .panels
                     .review_view
                     .expanded_threads
                     .insert(expand.clone());
-            },
+            }),
         )
         .key(format!("thread-{}", thread.id));
     }
     let id = thread.id.clone();
-    let mut content = col().w_full().gap(8.0);
+    let mut content = col().key(format!("thread-{id}")).w_full().gap(8.0);
     if inline {
         content = content.py(6.0);
     }
-    if !inline || thread.is_outdated {
+    let location = view.thread_location(&id);
+    if !inline || location.is_none_or(|loc| loc.at.is_none()) {
         let mut tags = Vec::new();
         if thread.is_resolved {
             tags.push("Resolved");
@@ -238,7 +206,9 @@ pub(super) fn thread_view(
             line,
             &tags,
             k,
-            move |s: &mut Workspace, tx| jump_thread(s, &jump, tx),
+            location
+                .is_some()
+                .then_some(move |s: &mut Workspace, tx: &mut Tx| jump_thread(s, &jump, tx)),
         ));
     }
     if live(s).panels.review_view.tab == 0
@@ -262,21 +232,17 @@ pub(super) fn thread_view(
                 ),
         );
     }
-    for comment in &thread.comments {
-        content = content.child(comment_view(s, k, project, url, comment));
-    }
-    content = content.children(super::review::thread_actions(s, k, thread));
-    if thread.is_resolved {
-        let id = thread.id.clone();
+    for (i, comment) in thread.comments.iter().enumerate() {
+        let comment = comment_view(s, k, project, url, comment);
         content = content.child(
-            Button::new("Collapse resolved thread")
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(move |s: &mut Workspace| {
-                    live_mut(s).panels.review_view.expanded_threads.remove(&id);
-                })
-                .build(k),
+            if inline && i == 0 && view.active_thread.as_ref() == Some(&id) {
+                comment.border(1., k.c.text_muted)
+            } else {
+                comment
+            },
         );
     }
+    content = content.children(super::review::thread_actions(s, k, thread));
     if let Some(cursor) = &thread.next_cursor
         && let Some(head) = live(s)
             .app

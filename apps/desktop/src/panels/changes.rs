@@ -105,7 +105,10 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
                 let view = DiffView::new(
                     |s: &Workspace| &live(s).panels.review_view.diff,
                     |s| &mut live_mut(s).panels.review_view.diff,
-                );
+                )
+                .labels(|label| {
+                    matches!(label, diff::DiffLabel::BinaryFile).then(|| "Patch unavailable".into())
+                });
                 if let Some(owner) = Owner::current(live(s)).filter(|o| !o.busy(live(s))) {
                     // The gutter reports a file index; a refresh may replace that file list.
                     let patch = live(s).panels.review_view.diff_hash;
@@ -155,7 +158,7 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
                     && file.patch.is_none()
                 {
                     let url = format!("{}/files", key.1);
-                    return Button::new("Patch unavailable")
+                    return Button::new("Open on GitHub")
                         .icon(&ui::EXTERNAL)
                         .variant(ButtonVariant::GhostMuted)
                         .on_press_tx(move |_: &mut Workspace, tx| {
@@ -265,6 +268,9 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
                         || tx.focus_within("thread-reply-form"))
                 {
                     return ev.key == rune::Key::Escape && crate::on_key(s, ev, tx);
+                }
+                if review && super::review::thread_key(s, ev, tx) {
+                    return true;
                 }
                 let p = &mut live_mut(s).panels;
                 crate::code_view::key(

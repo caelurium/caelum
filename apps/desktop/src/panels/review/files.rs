@@ -24,6 +24,11 @@ pub(super) fn matching<'a>(review: &'a Review, query: &str) -> impl Iterator<Ite
 }
 
 impl ReviewView {
+    // A rename's previous path can also be a different file's current path.
+    pub(super) fn file_index(&self, path: &str) -> Option<usize> {
+        self.diff.files().iter().position(|f| f.path() == path)
+    }
+
     // Browsing matches must not move the diff or its inline comments until Enter.
     pub(super) fn highlighted_file(&self) -> Option<&str> {
         if self.search.focused && self.cursor.is_some() {
@@ -144,10 +149,12 @@ fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 pub(super) fn select(s: &mut Workspace, path: &str, tx: &mut Tx) {
     let view = &mut live_mut(s).panels.review_view;
-    if let Some(index) = view.diff.file_index(path) {
+    if let Some(index) = view.file_index(path) {
         view.restore = None;
         view.cursor = None;
+        view.active_thread = None;
         view.file = Some(path.into());
+        view.diff.set_collapsed(index, false);
         view.diff.scroll_to_file(index, tx);
         tx.focus("diff", false);
     }

@@ -145,13 +145,9 @@ impl ReviewView {
         }
     }
 
-    pub(in crate::panels) fn set_review_annotations(&mut self, mut notes: Vec<diff::Annotation>) {
+    pub(super) fn set_review_annotations(&mut self, mut notes: Vec<diff::Annotation>) {
         if let Some(Field::Line { path, side, line }) = self.editor.as_ref().map(|e| &e.field)
-            && let Some(file) = self
-                .diff
-                .files()
-                .iter()
-                .position(|file| file.path() == path)
+            && let Some(file) = self.file_index(path)
         {
             let side = match side {
                 GitHubDiffSide::Left => diff::Side::Old,

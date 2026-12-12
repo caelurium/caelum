@@ -54,7 +54,7 @@ pub(in crate::panels) fn comment_on_line(
         return;
     };
     let at = range.end;
-    if !crate::code_view::has_line(file, at.side, at.line.into()) {
+    if crate::code_view::patch_row(file, at).is_none() {
         return;
     }
     let field = Field::Line {
