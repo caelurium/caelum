@@ -114,6 +114,11 @@ interactions = {
         {"t": 0.9, "key": "review-tab-1"},
     ]),
     "overview-activity-usage": ("conversation-overview", [{"t": 0.25, "key": "overview-summary-toggle"}]),
+    "overview-sidebar": ("conversation-overview", [
+        {"t": 0.25, "key": "overview-summary-toggle"},
+        {"t": 0.5, "key": "sidebar-toggle"},
+        {"t": 0.75, "type": "move", "x": 0, "y": 0},
+    ]),
     "session-feed-hover": ("session-feed", [{"t": 0.7, "type": "move", "key": "live-session-4"}]),
     "session-feed-search": ("session-feed", [
         {"t": 0.2, "key": "search-sessions"},
@@ -449,6 +454,10 @@ EXPECTATIONS = {
         texts=("Refine session navigation", "Changes requested"),
     ),
     "overview-activity-usage": Expect((("button", "Session statistics"),), texts=("Machines", "Allowances")),
+    "overview-sidebar": Expect(
+        (("navigation", "Workspace navigation"), ("separator", "Resize sidebar"), ("region", "Overview")),
+        texts=("Machines", "Allowances"),
+    ),
     "overview-search": Expect((("button", "Clear search"),), texts=("build-box · /srv/caelum · main",)),
     "overview-archive": Expect((("button", "Show active sessions"),), texts=("Archived", "build-box · /srv/caelum")),
     "overview-worktree-search": Expect(texts=("New worktree", "fix/key-navigation")),

@@ -590,11 +590,11 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     } else {
         main
     };
-    let main = main.children((vercel && sidebar_pane.is_open()).then(|| {
+    let sidebar_divider = |left, right| {
         rune::el()
             .key("sidebar-divider")
             .w(1.0)
-            .pin(Some(0.0), Some(8.0), None, Some(12.0))
+            .pin(left, Some(8.0), right, Some(12.0))
             .linear_gradient(
                 std::f32::consts::PI,
                 [
@@ -605,7 +605,9 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 ],
             )
             .a11y_hidden()
-    }));
+    };
+    let main =
+        main.children((vercel && sidebar_pane.is_open()).then(|| sidebar_divider(Some(0.0), None)));
     // In the live workspace the single global titlebar above covers this band; the shell
     // keeps it only as the reserved drag/traffic-light height. Fixture views keep the
     // standalone header.
@@ -636,6 +638,10 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let mut shell_kit = k.clone();
     shell_kit.radius.lg = 0.0;
     shell_kit.c.border_muted = k.c.bg_base;
+    if vercel && layout.peek_sidebar {
+        // Rune's peek surface already paints the same bg_deep as the dock.
+        shell_kit.elevation.floating.clear();
+    }
     let translucent = cfg!(target_os = "macos")
         && sidebar_pane.is_open()
         && s.live
@@ -666,7 +672,9 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                     &mut s.sidebar
                 }
             },
-            if sidebar_pane.is_peeking() {
+            if vercel && sidebar_pane.is_peeking() {
+                sidebar(s, &k, false).child(sidebar_divider(None, Some(0.0)))
+            } else if sidebar_pane.is_peeking() {
                 sidebar(s, &k, false)
                     .fill(k.c.layer_01)
                     .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_base)

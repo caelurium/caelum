@@ -93,6 +93,45 @@ fn overview_borrows_the_canvas_and_returns_the_saved_docks() {
 }
 
 #[test]
+fn reopening_the_sidebar_gives_overview_its_own_resizable_column() {
+    for (size, open) in [((800., 620.), false), ((1280., 1000.), true)] {
+        let mut rt = design_runtime("session-feed", size);
+        rt.update(|s, _| {
+            s.sidebar.set_width(300.);
+            s.sidebar.set_open(open);
+        });
+        advance(&mut rt, 0.4);
+        click(&mut rt, "nav-overview");
+        advance(&mut rt, 0.4);
+        assert!(!rt.state.sidebar_visible());
+        click(&mut rt, "sidebar-toggle");
+        advance(&mut rt, 0.4);
+        assert_eq!(element(&rt, "sidebar-pane").rect[2], 300.);
+        let (x, y) = rt.find("sidebar-grip").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_move(x - 40., y);
+        rt.pointer_up(x - 40., y);
+        advance(&mut rt, 0.4);
+        assert_eq!(element(&rt, "sidebar-pane").rect[2], 260.);
+        assert_eq!(element(&rt, "conversation-overview").rect[0], 260.);
+        assert!(element(&rt, "overview-requests").visible[0] >= 260.);
+        let draft = if open {
+            click(&mut rt, "sidebar-toggle");
+            advance(&mut rt, 0.4);
+            click(&mut rt, "overview-back");
+            "live-draft-0"
+        } else {
+            click(&mut rt, "live-session-3");
+            "live-draft-3"
+        };
+        advance(&mut rt, 0.4);
+        assert_eq!(rt.state.sidebar_visible(), open);
+        assert_eq!(rt.state.sidebar.width(), 300.);
+        assert!(element(&rt, draft).focused);
+    }
+}
+
+#[test]
 fn reopening_the_inspector_does_not_reopen_a_temporary_sidebar() {
     for docked in [false, true] {
         let mut rt = design_runtime("changes-statuses", (800., 620.));

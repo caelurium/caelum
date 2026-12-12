@@ -103,6 +103,13 @@ impl Session {
     }
 }
 
+struct ParkedDocks {
+    sidebar: PaneState,
+    inspector: PaneState,
+    tab: crate::panels::Screen,
+    terminal: bool,
+}
+
 pub struct Workspace {
     pub handle: Option<rune::AppHandle<Self>>,
     pub live: Option<crate::live::Live>,
@@ -115,7 +122,7 @@ pub struct Workspace {
     /// Temporarily floats over the conversation when the docked panes don't fit.
     pub(crate) compact_sidebar: PaneState,
     pub inspector: PaneState,
-    parked_docks: Option<(PaneState, crate::panels::Screen, bool)>,
+    parked_docks: Option<ParkedDocks>,
     pub detail_inspector: PaneState,
     pub diff: DiffState,
 }
@@ -209,6 +216,14 @@ impl Workspace {
         }
     }
 
+    pub(crate) fn finish_sidebar_navigation(&mut self) {
+        // A temporary sidebar may disappear when the thread's docks return.
+        if self.compact_sidebar.is_peeking() || self.parked_docks.is_some() {
+            self.compact_sidebar.end_peek();
+            self.focus();
+        }
+    }
+
     pub fn active(&self) -> &Session {
         &self.sessions[self.selected]
     }
@@ -284,28 +299,34 @@ impl Workspace {
 pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     s.clock = now;
     let feedback_expired = s.copy_feedback.expire(now);
-    // Overview and PR review start with the full canvas. Explicit Files or
-    // Terminal actions still work there, independently of the thread's docks.
+    // Overview and PR review start with the full canvas. Reopening or resizing
+    // a dock there is independent of the thread's layout.
     let mut docks_changed = false;
     if let Some(l) = &mut s.live {
         if l.dedicated_workspace() {
             if s.parked_docks.is_none() {
-                s.parked_docks =
-                    Some((s.inspector, l.panels.inspector, l.panels.terminal.is_open()));
+                s.parked_docks = Some(ParkedDocks {
+                    sidebar: s.sidebar,
+                    inspector: s.inspector,
+                    tab: l.panels.inspector,
+                    terminal: l.panels.terminal.is_open(),
+                });
+                s.sidebar.set_open(false);
                 s.inspector.set_open(false);
                 l.panels.terminal.restore_visibility(false);
                 docks_changed = true;
             }
-        } else if let Some((pane, tab, terminal)) = s.parked_docks.take() {
+        } else if let Some(docks) = s.parked_docks.take() {
+            s.sidebar = docks.sidebar;
             // Home and remote checkout entry choose their own inspector.
             if !matches!(
                 l.panels.screen,
                 crate::panels::Screen::Home | crate::panels::Screen::Remote
             ) {
-                s.inspector = pane;
-                l.panels.inspector = tab;
+                s.inspector = docks.inspector;
+                l.panels.inspector = docks.tab;
             }
-            l.panels.terminal.restore_visibility(terminal);
+            l.panels.terminal.restore_visibility(docks.terminal);
             docks_changed = true;
         }
     }

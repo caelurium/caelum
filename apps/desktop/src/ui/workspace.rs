@@ -55,28 +55,21 @@ impl Workspace {
     pub(crate) fn toggle_sidebar(&mut self) {
         self.set_sidebar_visible(!self.sidebar_visible());
     }
-
-    pub(crate) fn finish_sidebar_navigation(&mut self) {
-        if self.compact_sidebar.is_peeking() {
-            self.compact_sidebar.end_peek();
-            self.focus();
-        }
-    }
 }
 
 impl Layout {
     pub(crate) fn new(s: &Workspace, window: f32, route: Option<panels::Placement>) -> Self {
         let room = window;
-        // Review has its own file navigator; Overview is itself a list of sessions.
-        // Keep the dock and terminal settings for when the user returns to their draft.
-        let dedicated = s.live.as_ref().is_some_and(|l| {
+        // Review has its own file navigator. Overview can use the normal dock
+        // when reopened, with the same space constraints as a conversation.
+        let overlay_only = s.live.as_ref().is_some_and(|l| {
             (route == Some(panels::Placement::Page)
                 && l.panels.route_screen() == Some(panels::Screen::Recorded))
                 || matches!(
                     l.panels.route_screen(),
                     Some(panels::Screen::Stats | panels::Screen::Worktrees)
                 )
-                || l.dedicated_workspace()
+                || (l.panels.screen == panels::Screen::Review && l.dedicated_workspace())
         });
         let workspace = s.live.as_ref().filter(|_| route.is_none());
         let terminal = workspace.filter(|l| l.panels.terminal.is_open());
@@ -103,7 +96,7 @@ impl Layout {
         } else {
             0.0
         };
-        let peek_sidebar = dedicated
+        let peek_sidebar = overlay_only
             || workspace.is_some()
                 && (columns || terminal.is_some() || inspector.is_open())
                 && room - sidebar.width() - files_min < min_main;

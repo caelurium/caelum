@@ -66,8 +66,10 @@ more settled sessions start collapsed. Expand **Settled** or search to find them
 Expand **Activity & usage** for the 14-day activity chart, machines and provider
 allowances. Select a session to return to its reading position, or press Escape
 to go back without changing your draft. Overview and pull request review
-temporarily tuck away the sidebar, inspector and terminal. You can still open
-Files or Terminal there. Your previous layout returns with the conversation.
+temporarily tuck away the sidebar, inspector and terminal. In Overview, use
+the sidebar toggle to reopen the session list beside the dashboard. You can
+resize it or open Files or Terminal. Returning to the conversation restores
+the previous layout.
 
 When the titlebar fills up, scroll the tabs or open the chevron beside **+** to
 choose a thread by title, project and provider. Closing a tab keeps the session

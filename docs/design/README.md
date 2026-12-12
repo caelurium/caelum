@@ -14,8 +14,10 @@ SSH destination, provider, model and any supported reasoning effort.
 Files and changes share the side inspector. Settings is a full-window page with
 its own left section list, search and Back button. Worktree creation opens
 inline in the manager or Overview. Session actions use row-anchored popovers.
-Full-window Overview and PR review temporarily set the docks aside. Returning
-to a thread restores its layout, including the running terminal.
+Full-window Overview and PR review temporarily set the docks aside. Reopen
+the [sidebar in Overview](previews/rune-dark-overview-sidebar.png) to resize
+it beside the dashboard, even in a [compact window](previews/rune-light-overview-sidebar-small.png).
+Returning to a thread restores its layout, including the running terminal.
 
 ## Visual reference
 
