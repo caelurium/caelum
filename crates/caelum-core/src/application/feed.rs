@@ -207,28 +207,57 @@ impl Workspace {
                         .is_some_and(|id| hidden_subagents.contains(&(&session.scope, id)))
                     && session.archived() == archived
                     && ((session.unbound && include_unbound) || includes(&session.scope.project))
-                    && (query.is_empty()
-                        || format!(
-                            "{} {} {} {} {} {} {}",
-                            session.title,
-                            session.scope.provider.as_str(),
-                            session.scope.project,
-                            if session.unbound {
-                                "General"
-                            } else {
-                                self.projects
-                                    .iter()
-                                    .find(|p| p.path == self.session_group(&session.scope.project))
-                                    .map_or("", |p| &p.name)
-                            },
-                            self.session_branch(session).unwrap_or_default(),
-                            self.session_worktree(session).unwrap_or_default(),
-                            self.native_checkout(&session.scope.project)
-                                .map_or("", |c| c.title()),
-                        )
-                        .to_lowercase()
-                        .contains(query))
+                    && self.session_matches(session, query)
             })
+    }
+
+    /// Search the same names as the thread row and the full SSH details behind it.
+    pub fn session_matches(&self, session: &Session, lowercase_query: &str) -> bool {
+        if lowercase_query.is_empty() {
+            return true;
+        }
+        let path = &session.scope.project;
+        let project = if session.unbound {
+            "General"
+        } else {
+            let group = self.session_group(path);
+            self.projects
+                .iter()
+                .find(|p| p.path == group)
+                .map_or("", |p| p.name.as_str())
+        };
+        let checkout = self.native_checkout(path);
+        let address = checkout
+            .and_then(|c| c.ssh_machine_id())
+            .and_then(|id| self.remote.saved.ssh_machines.get(id))
+            .map(|m| m.display_address())
+            .unwrap_or_default();
+        let fields = format!(
+            "{} {} {path} {project} {} {} {} {address} {}",
+            session.title,
+            session.scope.provider.as_str(),
+            self.session_branch(session).unwrap_or_default(),
+            self.session_worktree(session).unwrap_or_default(),
+            checkout.map_or("", |c| c.title()),
+            checkout.and_then(|c| c.root.as_deref()).unwrap_or_default(),
+        )
+        .to_lowercase();
+        lowercase_query
+            .split_whitespace()
+            .all(|term| fields.contains(term))
+    }
+
+    /// SSH worktree discovery can finish before Git status for this provider lane.
+    pub fn ssh_worktree_branch(&self, project: &str) -> Option<&str> {
+        let checkout = self.services.checkouts.get(project)?;
+        if checkout.ssh_worktrees.is_empty() {
+            return None;
+        }
+        let root = self.native_checkout(project)?.root.as_deref()?;
+        checkout
+            .ssh_worktrees
+            .iter()
+            .find_map(|(branch, path)| (path == root).then_some(branch.as_str()))
     }
 
     pub fn session_branch<'a>(&'a self, session: &'a Session) -> Option<&'a str> {
@@ -240,6 +269,9 @@ impl Workspace {
                 .and_then(|checkout| checkout.git.as_ref())
             {
                 return git.branch.as_deref();
+            }
+            if let Some(branch) = self.ssh_worktree_branch(&session.scope.project) {
+                return Some(branch);
             }
         }
         session

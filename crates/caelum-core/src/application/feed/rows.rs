@@ -155,10 +155,10 @@ impl Workspace {
             .collect();
         if !archived {
             for (id, c) in &self.remote.saved.checkouts {
-                if !includes(&c.source.project) {
+                if !includes(&c.source.project) || c.ssh_machine_id().is_some() {
                     continue;
                 }
-                let matches_vm = query.is_empty() || {
+                let machine = (!query.is_empty()).then(|| {
                     let root = self.group_path(&c.source.project);
                     let project = self
                         .projects
@@ -173,18 +173,11 @@ impl Workspace {
                         c.branch().unwrap_or("")
                     )
                     .to_lowercase()
-                    .contains(&query)
-                };
-                let personal = c.ssh_machine_id().is_some();
+                });
                 for t in c.threads() {
                     let active = t.turn() != &Turn::Idle;
                     let activity_order = matches!(feed, Feed::Sidebar { .. }) && active;
                     if active_only && !active {
-                        continue;
-                    }
-                    // Personal checkouts have no managed Boat/Pi chat row; their
-                    // drafts and sessions live in the native session slots.
-                    if personal {
                         continue;
                     }
                     if t.is_blank()
@@ -197,10 +190,14 @@ impl Workspace {
                     {
                         continue;
                     }
-                    if matches_vm
-                        || t.title().to_lowercase().contains(&query)
-                        || t.provider.as_str().contains(&query)
-                    {
+                    if machine.as_ref().is_none_or(|machine| {
+                        let title = t.title().to_lowercase();
+                        query.split_whitespace().all(|term| {
+                            machine.contains(term)
+                                || title.contains(term)
+                                || t.provider.as_str().contains(term)
+                        })
+                    }) {
                         rows.push((
                             Reverse((false, activity_order, t.last_activity)),
                             FeedSession::vm(id, t),
