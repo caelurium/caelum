@@ -339,6 +339,9 @@ EXPECTATIONS = {
     "home": Expect((("image", "Caelum"), ("form", "Start a new session"))),
     "home-empty": Expect((("image", "Caelum"), ("textbox", "Home message"))),
     "home-draft": Expect((("button", "Remove src/workspace.rs"),), texts=("Help me make a little room",)),
+    "home-continue-on-vm": Expect(
+        (("region", "Continue on VM"), ("button", "Home draft"), ("button", "Refine the session workspace")),
+    ),
     "home-projects": Expect((("dialog", "Choose a destination"), ("button", "Use project caelum for this draft"))),
     "thread-switcher": Expect((("menu", "Open threads"), ("menuitemcheckbox", "Restore the worktree sidebar"))),
     "split-switcher": Expect((("menu", "Split panes"), ("menuitemcheckbox", "Review keyboard navigation"), ("menuitemcheckbox", "Keep keyboard focus in the editor"))),
