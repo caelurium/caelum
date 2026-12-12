@@ -14,7 +14,8 @@ use crate::{
 mod view;
 pub(crate) use view::pane;
 
-const SCREEN_PAD: f32 = 12.0;
+const SCREEN_PAD_X: f32 = 12.0;
+const SCREEN_PAD_Y: f32 = 8.0;
 const MIN_COLS: u16 = 20;
 const MIN_ROWS: u16 = 4;
 
@@ -223,8 +224,9 @@ fn live_id(l: &Live, owner: &str) -> Option<TerminalId> {
 }
 
 fn grid([_, _, width, height]: [f32; 4], cell_width: f32, scale: f32) -> PtySize {
-    let cols = (((width - SCREEN_PAD * 2.0) / cell_width) as u16).clamp(MIN_COLS, MAX_COLS);
-    let rows = (((height - SCREEN_PAD * 2.0) / terminal::CELL_H) as u16).clamp(MIN_ROWS, MAX_ROWS);
+    let cols = (((width - SCREEN_PAD_X * 2.0) / cell_width) as u16).clamp(MIN_COLS, MAX_COLS);
+    let rows =
+        (((height - SCREEN_PAD_Y * 2.0) / terminal::CELL_H) as u16).clamp(MIN_ROWS, MAX_ROWS);
     PtySize {
         cols,
         rows,

@@ -59,6 +59,11 @@ crowd the conversation, the sidebar opens as an overlay. With the sidebar hidden
 Home and Overview move into the titlebar and background approvals move from
 below the session list to a strip beneath the workspace.
 
+The [terminal](previews/rune-dark-terminal-single-small.png) groups the checkout
+name, tabs and shell in one rounded pane. A soft shadow separates the pane from
+the [light canvas](previews/rune-light-terminal-single.png), and its bottom edge
+aligns with the composer. Hover over the left edge to reveal the resize grip.
+
 Recorded edits sit above the reply actions and timing. Three or more files fold
 into one row. A file opens in the adjacent inspector, or as a page below 1100
 points. **Review all** carries the selected lines into a full-window review.

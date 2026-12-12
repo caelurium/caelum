@@ -727,7 +727,7 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         live::delete_confirmation(s, &k, &mut layers);
     }
     let titlebar = ui::titlebar::view(s, &k, cx, window_width, sidebar_pane, pane_border);
-    let body = layout.columns(s, &k, shell);
+    let body = layout.columns(s, &k, shell, pane_border);
     col()
         .key("workspace-root")
         .w_full()

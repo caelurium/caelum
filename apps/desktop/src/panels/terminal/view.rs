@@ -5,12 +5,12 @@ use rune_kit::{Kit, ScrollBar, glyphs};
 use crate::{Workspace, live::live_mut, quiet_button, ui};
 
 use super::{
-    SCREEN_PAD, active_id, availability, close_terminal, grid, hide, new_terminal, resize,
-    scroll_terminal, select_terminal, terminal_key, terminal_owner,
+    SCREEN_PAD_X, SCREEN_PAD_Y, active_id, availability, close_terminal, grid, hide, new_terminal,
+    resize, scroll_terminal, select_terminal, terminal_key, terminal_owner,
 };
 
-const HANDLE_W: f32 = 10.0;
-const HEADER_H: f32 = 44.0;
+const HANDLE_W: f32 = 16.0;
+const HEADER_H: f32 = 42.0;
 const MIN_PANE_W: f32 = 300.0;
 const MIN_WORKSPACE_W: f32 = 320.0;
 
@@ -32,7 +32,11 @@ fn pane_width(chosen: f32, available_width: f32, bounds: (f32, f32)) -> f32 {
 }
 
 fn status_label(message: impl Into<String>, color: rune::Color, k: &Kit) -> El {
-    ui::caption(message, k).color(color).padding(10.0).wrap()
+    ui::caption(message, k)
+        .color(color)
+        .px(SCREEN_PAD_X)
+        .py(SCREEN_PAD_Y)
+        .wrap()
 }
 
 pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
@@ -69,6 +73,7 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
         .as_deref()
         .and_then(|owner| l.panels.terminals.get(active_id(l, owner)?));
     let single = tabs.len() == 1;
+    let tab_pad = if single { 4.0 } else { 2.0 };
     let mut strip = row().center_y().role("tablist").label("Terminal sessions");
     for tab in &tabs {
         let id = tab.id;
@@ -82,7 +87,7 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
         };
         let mut button = ui::tab(label, selected, k)
             .fill(rune::Color::TRANSPARENT)
-            .px(2.0)
+            .px(tab_pad)
             .gap(2.0)
             .min_w(if single { 0.0 } else { 24.0 })
             .shrink()
@@ -131,16 +136,16 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
         strip = strip.child(slot);
     }
     if single {
-        strip = strip.shrink().min_w(0.0);
+        // Align the checkout name with the prompt, including when it is a tab.
+        strip = strip.ml(-tab_pad).shrink().min_w(0.0);
     }
 
     let spawn_owner = owner.clone();
     let header = row()
         .w_full()
         .h(HEADER_H)
-        .pl(SCREEN_PAD)
-        .pr(4.0)
-        .gap(2.0)
+        .pl(SCREEN_PAD_X)
+        .pr(8.0)
         .center_y()
         .children((!single).then(|| {
             text(&project)
@@ -213,31 +218,14 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
         col().w_full().grow(1.0).min_h(0.0)
     };
 
-    let mut surface = col()
-        .key("terminal-surface")
-        .grow(1.0)
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .clip_rounded(0.0)
-        .fill(k.c.bg_base)
-        .focus_ring_for("terminal-screen", 1.5, 0.0, k.c.border_focus)
-        .on_press(|_: &mut Workspace| {})
-        .role("region")
-        .label("Checkout terminal")
-        .child(ui::divider(k))
-        .child(header)
-        .child(ui::divider(k));
-    if let Some(status) = status {
-        surface = surface.child(status);
-    }
-
+    // Centre the hit target on the visible edge, clear of the first text cell.
     let handle = col()
         .key("terminal-resize")
         .w(HANDLE_W)
-        .h_full()
+        .pin(Some(0.0), Some(0.0), None, Some(0.0))
         .justify_center()
         .items_center()
+        .hover_group()
         .cursor(Cursor::ResizeColumn)
         .preserve_focus_on_press(true)
         .role("separator")
@@ -245,9 +233,10 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
         .help("Drag to resize · Double-click to reset")
         .child(
             rune::el()
-                .w(1.0)
-                .h_full()
-                .fill(k.c.border_weak)
+                .size(3.0, 36.0)
+                .radius(1.5)
+                .fill(k.c.icon_faint)
+                .group_opacity(0.0, 1.0)
                 .a11y_hidden(),
         )
         .on_drag(move |s: &mut Workspace, drag: &mut Drag, tx: &mut Tx| {
@@ -277,9 +266,50 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
         .w(width)
         .h_full()
         .min_h(0.0)
+        .pl(HANDLE_W * 0.5)
+        .pr(14.0)
+        .pt(14.0)
+        .pb(18.0)
         .fill(k.c.bg_base)
+        .child(terminal_surface(header, status, screen, k))
         .child(handle)
-        .child(surface.child(screen))
+}
+
+fn terminal_surface(header: El, status: Option<El>, screen: El, k: &Kit) -> El {
+    let radius = k.radius.lg * 2.0;
+    // Clip the contents, leaving the frame free to cast a shadow into the gutter.
+    let content = col()
+        .w_full()
+        .h_full()
+        .clip_rounded(radius)
+        .continuous_corners()
+        .child(header)
+        .child(col().w_full().px(SCREEN_PAD_X).child(ui::divider(k)))
+        .children(status)
+        .child(screen);
+    // A faint ambient edge keeps the elevation visible even on a black canvas.
+    let (fill, edge, ambient) = if k.dark {
+        (k.c.layer_01, k.c.border_base, 0.05)
+    } else {
+        (k.c.bg_base, k.c.border_weak, 0.08)
+    };
+    let surface = col()
+        .key("terminal-surface")
+        .grow(1.0)
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .radius(radius)
+        .continuous_corners()
+        .fill(fill)
+        .border(1.0, edge)
+        .shadow(0.0, 18.0, k.alpha(k.c.text_base, ambient))
+        .focus_ring_for("terminal-screen", 1.5, -1.5, k.c.border_focus)
+        .on_press(|_: &mut Workspace| {})
+        .role("region")
+        .label("Checkout terminal")
+        .child(content);
+    k.elevate(surface, &k.elevation.md)
 }
 
 fn terminal_screen(
@@ -323,7 +353,8 @@ fn terminal_screen(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .padding(SCREEN_PAD)
+        .px(SCREEN_PAD_X)
+        .py(SCREEN_PAD_Y)
         .role("log")
         .label("Terminal output")
         .focusable(true)

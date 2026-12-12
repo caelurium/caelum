@@ -163,6 +163,11 @@ interactions = {
         {"t": 0.5, "type": "move", "x": 0, "y": 0},
     ]),
     "workspace-menu": ("", [{"t": 0.25, "key": "workspace-trigger"}]),
+    "terminal-single": ("terminal", [
+        {"t": 0.2, "key": "terminal-tab-1"},
+        {"t": 0.5, "key": "terminal-close"},
+        {"t": 0.7, "type": "move", "x": 0, "y": 0},
+    ]),
     "overview-inspector": ("overview", [{"t": 0.25, "key": "workspace-trigger"}, {"t": 0.5, "key": "workspace-item0"}]),
     "provider-dropdown": ("providers", [{"t": 0.25, "key": "Default effort-trigger"}]),
     "model-hover": ("models", [{"t": 0.25, "type": "move", "key": "model-favorite-opencode-go/minimax-m2"}]),
@@ -376,6 +381,7 @@ class Expect(NamedTuple):
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 EXPECTATIONS = {
+    "terminal-single": Expect((("tab", "Terminal 1"), ("log", "Terminal output")), texts=("$ git status",)),
     "composer-queue-expanded": Expect((("region", "Queued messages"), ("button", "Pause queue"))),
     "composer-queue-hover": Expect((("region", "Queued messages"), ("button", "Move queued message earlier"))),
     "composer-queue-retry": Expect((("button", "Retry now"), ("button", "Switch model"), ("button", "Cancel"))),

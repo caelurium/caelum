@@ -413,10 +413,10 @@ Unpriced turns are marked and excluded from cost totals.
 
 Press **Control + backtick** or choose **… → Open Terminal** to focus a shell in
 the current checkout. **Open Terminal** is also in the command palette. The pane
-opens to the right of the workspace. Drag the vertical divider left or right to
-resize the pane, or double-click it to reset the width. In a narrow window,
-opening Terminal or the inspector temporarily tucks the sidebar away. Use the
-sidebar toggle to show it over the left column. Your previous sidebar layout
+opens on the right. Drag its left edge to resize it or double-click that edge
+to reset the width. In a narrow window, opening Terminal or the inspector
+temporarily tucks the sidebar away. Use the sidebar toggle to show it over
+the left column. Your previous sidebar layout
 returns when there is room again. With Terminal open, Files and Changes can
 use the left column. Press the shortcut again to hide the terminal. The shell
 keeps running and retains its scrollback.

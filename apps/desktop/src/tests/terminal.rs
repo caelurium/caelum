@@ -489,6 +489,18 @@ fn terminal_pane_docks_beside_the_workspace_at_compact_and_wide_sizes() {
             "the default split leaves the workspace wider"
         );
         assert_inside(&rt, "message-composer", main);
+        assert_inside(&rt, "terminal-surface", pane);
+        let surface = element(&rt, "terminal-surface").rect;
+        let composer = element(&rt, "message-composer").rect;
+        assert!((rect_bottom(surface) - rect_bottom(composer)).abs() <= 1.0);
+        assert_inside(&rt, "terminal-resize", pane);
+        let grip = element(&rt, "terminal-resize").rect;
+        assert!(
+            grip[0] < surface[0]
+                && rect_right(grip) > surface[0]
+                && rect_right(grip) < element(&rt, "terminal-line-0").rect[0],
+            "the resize target must straddle the edge and leave the first cell selectable"
+        );
 
         let ids = terminal_ids(&rt, "/projects/caelum");
         let (rows, cols) = tab_size(&rt, ids[0]);
@@ -514,9 +526,8 @@ fn terminal_pane_docks_beside_the_workspace_at_compact_and_wide_sizes() {
             "terminal-new".into(),
             "terminal-close".into(),
             "terminal-hide".into(),
-            "terminal-resize".into(),
         ] {
-            assert_inside(&rt, &item, pane);
+            assert_inside(&rt, &item, surface);
         }
     }
 }
@@ -640,6 +651,12 @@ fn terminal_horizontal_drag_resizes_columns_and_keeps_rows_and_focus() {
     advance(&mut rt, 0.3);
     assert_eq!(tab_size(&rt, ids[1]), (rows_narrow, cols_narrow));
     assert_screen_fits(&rt, ids[1]);
+
+    click(&mut rt, "terminal-resize");
+    click(&mut rt, "terminal-resize");
+    advance(&mut rt, 0.3);
+    assert_eq!(tab_size(&rt, ids[1]), (rows_before, cols_before));
+    assert!(element(&rt, "terminal-screen").focused);
 }
 
 #[test]

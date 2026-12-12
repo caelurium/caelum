@@ -123,7 +123,7 @@ impl Layout {
         }
     }
 
-    pub(crate) fn columns(self, s: &Workspace, k: &Kit, shell: El) -> El {
+    pub(crate) fn columns(self, s: &Workspace, k: &Kit, shell: El, pane_border: rune::Color) -> El {
         row()
             .w_full()
             .grow(1.0)
@@ -135,7 +135,10 @@ impl Layout {
                     .h_full()
                     .pt(shell::TOOLBAR_HEIGHT)
                     .fill(k.c.bg_deep)
-                    .child(panels::terminal_pane(s, k, space))
+                    .child(
+                        panels::terminal_pane(s, k, space)
+                            .border_sides([1.0, 0.0, 0.0, 0.0], pane_border),
+                    )
             }))
     }
 }
