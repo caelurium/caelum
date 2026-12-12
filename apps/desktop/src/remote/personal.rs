@@ -27,6 +27,7 @@ pub(crate) use scene::scene;
 #[derive(Default)]
 pub(crate) struct State {
     view: View,
+    show_stats: bool,
     error: Option<String>,
     path: TextEdit,
     /// Only a deliberate harness choice overrides a checkout's saved provider.
@@ -59,6 +60,15 @@ fn active_mut(l: &mut Live) -> &mut State {
         &mut l.remote.ssh_picker
     } else {
         &mut l.remote.personal
+    }
+}
+
+pub(super) fn stats_owner(l: &Live) -> Option<&str> {
+    browse::Surface::current(l)?;
+    let state = active(l);
+    match &state.view {
+        View::Detail(id) if state.show_stats => Some(id),
+        _ => None,
     }
 }
 
@@ -117,6 +127,15 @@ pub(crate) fn open_machine(s: &mut Workspace, id: &str) {
             None
         };
     open_machine_for(live_mut(s), id, project.as_deref(), None);
+}
+
+/// Overview opens the live readings even if the very first sample is pending.
+pub(crate) fn open_stats(s: &mut Workspace, id: &str) {
+    open_machine(s, id);
+    let state = active_mut(live_mut(s));
+    if state.view.machine_id() == Some(id) {
+        state.show_stats = true;
+    }
 }
 
 /// Only a project chooser or a project-bound composer supplies a source.
@@ -644,6 +663,7 @@ impl State {
     fn show(&mut self, view: View) {
         self.browse.close();
         self.create.cancel();
+        self.show_stats = false;
         self.source = None;
         self.owner = None;
         if self.view.machine_id() != view.machine_id() {

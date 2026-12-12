@@ -11,6 +11,7 @@ mod picker;
 mod scene;
 mod setup;
 mod sidebar;
+pub(crate) mod ssh_stats;
 mod stats;
 mod status;
 mod threads;
@@ -33,6 +34,7 @@ pub(crate) use inspection::inspect_remote as inspect_machine;
 pub(crate) use inspection::machine;
 pub(crate) use launcher::{group as launcher_group, ssh_group as launcher_ssh_group};
 pub(crate) use personal::open_machine as open_ssh_machine;
+pub(crate) use personal::open_stats as open_ssh_stats;
 pub(crate) use personal::switching as ssh_target;
 pub(crate) use picker::{open, picker};
 pub(crate) use scene::scene;
@@ -60,6 +62,7 @@ pub(crate) struct State {
     personal: personal::State,
     ssh_picker: Box<personal::State>,
     pub(crate) ssh_switch: Option<ssh_target::Pending>,
+    ssh_stats: std::collections::HashMap<String, ssh_stats::Watch>,
     folders: create::Folders,
     restored: bool,
     editors: std::collections::HashMap<String, conversation::Editors>,

@@ -5,15 +5,24 @@ use caelum_core::{
 };
 
 pub(crate) fn scene(s: &mut Workspace, name: &str) {
-    if matches!(name, "ssh-project" | "ssh-worktree") {
+    if matches!(name, "ssh-project" | "ssh-worktree" | "ssh-overview") {
+        if name == "ssh-overview" {
+            crate::evaluation::scene(s, "conversation-overview");
+        }
         let l = live_mut(s);
         let machine = l
             .app
             .save_ssh_machine(None, "build-box", "dev@build-box.local", None)
             .unwrap();
+        if name == "ssh-overview" {
+            l.app.remote.saved.checkouts.remove("build-01");
+            super::super::ssh_stats::scene(l, &machine);
+            return;
+        }
         let path = l.app.projects[0].path.clone();
         l.app.sessions[0].remote_id = Some("local-thread".into());
         if name == "ssh-worktree" {
+            super::super::ssh_stats::scene(l, &machine);
             let id = l
                 .app
                 .register_ssh_target(&machine, "/srv/caelum", Provider::Codex, &path)
@@ -90,7 +99,10 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
         "ssh-machine-form" => {
             super::start_add(s);
         }
-        "ssh-machine-detail" => super::select(s, &first),
+        "ssh-machine-detail" => {
+            super::select(s, &first);
+            super::super::ssh_stats::scene(live_mut(s), &first);
+        }
         "ssh-machine-forget" => {
             super::select(s, &first);
             super::start_forget(s, &first);

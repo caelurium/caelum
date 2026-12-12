@@ -105,12 +105,14 @@ pub enum Tab {
 #[derive(Default)]
 pub(super) struct Frame {
     turns: HashSet<usize>,
+    ssh_rows: Vec<String>,
     next_age: Option<u64>,
 }
 
 impl Frame {
     pub(super) fn reset(&mut self) {
         self.turns.clear();
+        self.ssh_rows.clear();
         self.next_age = None;
     }
 
@@ -337,13 +339,22 @@ pub(crate) fn close(s: &mut Workspace, tx: &mut Tx) {
     l.focus();
 }
 
+pub(crate) fn visible_ssh(l: &Live) -> Vec<String> {
+    if l.overview.summary_open && !l.base_obscured() {
+        l.overview.frame.borrow().ssh_rows.clone()
+    } else {
+        Vec::new()
+    }
+}
+
 pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
     if let Some(mark) = l.overview.captured_bookmark.get_mut().take() {
         l.park_reading(mark);
         l.clear_visible_entries();
     }
     let shown = (l.panels.screen == Screen::Overview
-        || l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Overview))
+        || (l.split.is_visible(l.window_width.get())
+            && l.split.visible_secondary() == Some(&crate::split::SecondaryPane::Overview)))
         && !l.base_obscured();
     if !shown {
         l.overview.hold_approval_position.set(false);
@@ -412,6 +423,7 @@ fn request_usage(l: &mut Live) {
 
 pub(super) fn refresh_all(s: &mut Workspace) {
     let l = live_mut(s);
+    crate::remote::ssh_stats::retry_failed(l);
     l.app.refresh_project();
     l.app.refresh_feed_pull_requests(None);
     l.app.discover_open_sessions();

@@ -1,6 +1,6 @@
 use std::{future::Future, sync::mpsc};
 
-/// A one-shot SSH operation. Dropping the request cancels the operation and
+/// A cancellable SSH operation. Dropping the request cancels the operation and
 /// drops its OpenSSH master. The desktop is woken when a result is available.
 #[derive(Debug)]
 pub struct SshRequest<T> {
@@ -14,7 +14,21 @@ impl<T: Send + 'static> SshRequest<T> {
         work: impl Future<Output = Result<T, String>> + Send + 'static,
         wake: impl FnOnce() + Send + 'static,
     ) -> Result<Self, String> {
-        let (send, receiver) = mpsc::channel();
+        Self::with_updates(name, |_| work, wake)
+    }
+
+    /// A monitor can publish readings while keeping its verified master open.
+    /// Bound the mailbox even if the desktop stops consuming updates.
+    pub(super) fn with_updates<F>(
+        name: &'static str,
+        work: impl FnOnce(mpsc::SyncSender<Result<T, String>>) -> F,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> Result<Self, String>
+    where
+        F: Future<Output = Result<T, String>> + Send + 'static,
+    {
+        let (send, receiver) = mpsc::sync_channel(1);
+        let work = work(send.clone());
         let (cancel, cancelled) = tokio::sync::oneshot::channel();
         std::thread::Builder::new()
             .name(name.into())

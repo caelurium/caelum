@@ -157,6 +157,23 @@ on this computer. No Boat account, local clone or GitHub origin is required.
 3. Enter a name, the host or SSH alias and an optional port, then click
    **Save machine**. This only saves the endpoint; Caelum does not connect.
 
+### Check machine stats
+
+In **Overview**, expand **Activity & usage**. **Machines** shows your laptop
+and each saved SSH host once, even if it has several checkouts. Click a host
+to see its CPU percentage, recent CPU history and memory used out of total.
+You can also select the host in **Settings → Remote machines** and click
+**Machine stats**, or choose **Machine stats…** from its composer menu.
+
+| Overview | Active SSH machine |
+| --- | --- |
+| ![Laptop and SSH host usage side by side in Machines](design/previews/rune-dark-ssh-stats-overview.png) | ![CPU history, memory usage and checkout on the active host](design/previews/rune-light-ssh-stats-details-small.png) |
+
+Caelum samples visible Linux and macOS hosts over SSH every five seconds.
+You can check usage before opening a checkout or installing a provider. If
+stats are unavailable, hover over the status for the SSH error, then use
+**Retry machine stats** on the host or refresh Overview.
+
 ### Switch a project between your laptop and a host
 
 In **Home** with a Git project selected, or in a project conversation, click
@@ -202,11 +219,10 @@ existing repository. You can also enter an absolute top-level path such as
 
 To use another folder for a project, select the active machine again in the
 execution target menu. Pick a saved checkout or browse to another repository.
-The project will reopen that folder next time. **Connection details…** includes
+The project will reopen that folder next time. **Machine stats…** includes
 **Copy checkout path** for the full remote path.
 
 The project switcher and the **New session** launcher also list saved hosts.
-In **Overview**, expand **Activity & usage** to find them under **Machines**.
 Choosing a saved checkout reopens its remembered provider, session and draft.
 
 Editing the name or endpoint keeps the saved checkout IDs, so sessions and

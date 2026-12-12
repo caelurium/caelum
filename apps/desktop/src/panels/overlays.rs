@@ -247,17 +247,6 @@ impl Overlay {
                 StandardOverlay::Fork => "Confirm rewind",
                 StandardOverlay::Stats => "Overview / Statistics",
             },
-            Self::VmStats(crate::remote::Inspection::Remote { checkout, .. })
-                if live(s)
-                    .app
-                    .remote
-                    .saved
-                    .checkouts
-                    .get(checkout)
-                    .is_some_and(|c| c.ssh_machine_id().is_some()) =>
-            {
-                "SSH machine"
-            }
             Self::VmStats(_) => "Machine stats",
             Self::RemoveVm(removal) if removal.machine.is_some() => "Delete VM on Boat?",
             Self::RemoveVm(_) => "Remove VM setup?",

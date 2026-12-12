@@ -50,6 +50,7 @@ pub(crate) const SCENES: &[Scene] = &[
         crate::remote::scene(s, "remote-settings")
     }),
     ("ssh-machines", |s| remote::scene(s, "ssh-machines")),
+    ("ssh-overview", |s| remote::scene(s, "ssh-overview")),
     ("ssh-project", |s| remote::scene(s, "ssh-project")),
     ("ssh-worktree", |s| remote::scene(s, "ssh-worktree")),
     ("ssh-checkout-picker", |s| {

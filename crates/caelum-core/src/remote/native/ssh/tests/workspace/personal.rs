@@ -3,7 +3,8 @@ use crate::{
     application::{Command, Event, Options, Provider, Reply, Scope, Task, TaskReply},
     remote::{
         native::{
-            browse_ssh_directory, Binding, Client, NativeTarget, Notice, SshDirectory, Status,
+            browse_ssh_directory, monitor_ssh_machine, Binding, Client, NativeTarget, Notice,
+            SshDirectory, Status,
         },
         Host, MachineId, SshMachine,
     },
@@ -105,6 +106,45 @@ fn native_ssh_alias_over_openssh() {
     let mut desktop = attach("caelum-fixture", &root, None);
     desktop.connected();
     parity::checkout(&mut desktop);
+}
+
+#[test]
+#[ignore = "run scripts/dev/smoke_native_workspace.py with the loopback SSH fixture"]
+fn native_ssh_stats_without_a_checkout_over_openssh() {
+    let watch = |destination: &str| {
+        let (wake, woken) = mpsc::channel();
+        let monitor = monitor_ssh_machine(
+            SshMachine {
+                name: "Build server".into(),
+                destination: destination.into(),
+                port: None,
+            },
+            move || {
+                let _ = wake.send(());
+            },
+        )
+        .unwrap();
+        move || {
+            woken.recv_timeout(Duration::from_secs(30)).unwrap();
+            monitor.try_recv().expect("monitor woke without a result")
+        }
+    };
+    let read = watch("caelum-fixture");
+    for _ in 0..2 {
+        let sample = read().unwrap();
+        assert_eq!(sample.name, "Build server");
+        assert!(sample.total_gb > 0.0);
+        assert!((0.0..=sample.total_gb).contains(&sample.used_gb));
+        assert!((0.0..=100.0).contains(&sample.cpu_percent));
+    }
+    drop(read);
+    for host in ["caelum-untrusted", "caelum-changed"] {
+        let error = watch(host)().unwrap_err();
+        assert!(
+            error.contains(host) && error.contains("host key"),
+            "{error}"
+        );
+    }
 }
 
 #[test]

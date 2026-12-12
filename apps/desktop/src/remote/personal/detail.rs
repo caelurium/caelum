@@ -2,13 +2,14 @@
 //! source/default hint and the saved checkout rows.
 use crate::{
     Workspace,
-    live::{live, live_mut},
+    live::{Live, live, live_mut},
     ui,
 };
 use rune::{El, Key, col, icon, row, text};
 use rune_kit::{ButtonVariant, Kit, glyphs};
 
-fn header(k: &Kit, id: &str, machine: &caelum_core::remote::SshMachine, picker: bool) -> El {
+fn header(l: &Live, k: &Kit, id: &str, machine: &caelum_core::remote::SshMachine) -> El {
+    let picker = super::in_picker(l);
     let identity = super::super::machine_identity(
         &machine.name,
         &machine.display_address(),
@@ -19,20 +20,30 @@ fn header(k: &Kit, id: &str, machine: &caelum_core::remote::SshMachine, picker: 
         },
         k,
     );
-    let header = row().w_full().center_y().gap(6.0);
+    let header = row()
+        .w_full()
+        .center_y()
+        .gap(6.0)
+        .children((!picker).then(|| {
+            crate::quiet_button(&ui::BACK, "All SSH machines")
+                .on_press(super::back)
+                .build(k)
+                .key("ssh-back")
+        }))
+        .child(identity)
+        .children((!super::active(l).show_stats).then(|| {
+            ui::Button::new("Machine stats")
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(|s: &mut Workspace| super::active_mut(live_mut(s)).show_stats = true)
+                .build(k)
+                .key("ssh-show-stats")
+        }));
     if picker {
-        return header.child(identity);
+        return header;
     }
     let edit = id.to_owned();
     let forget = id.to_owned();
     header
-        .child(
-            crate::quiet_button(&ui::BACK, "All SSH machines")
-                .on_press(super::back)
-                .build(k)
-                .key("ssh-back"),
-        )
-        .child(identity)
         .child(
             ui::Button::new("Edit")
                 .variant(ButtonVariant::Neutral)
@@ -71,7 +82,11 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
     let mut view = col()
         .w_full()
         .gap(if super::in_picker(l) { 16.0 } else { 10.0 })
-        .child(header(k, id, machine, super::in_picker(l)))
+        .child(header(l, k, id, machine))
+        .children(
+            p.show_stats
+                .then(|| super::super::ssh_stats::details(l, id, k)),
+        )
         .child(ui::divider(k))
         .child(super::harness(s, k, id))
         .child(

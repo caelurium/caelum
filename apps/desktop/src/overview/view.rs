@@ -22,7 +22,9 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         l.overview.pending_bookmark.set(None);
         *l.overview.captured_bookmark.borrow_mut() = Some(mark);
     }
-    let pane = rune::memo::window_layout("main-pane").unwrap_or([0.0, 0.0, 980.0, 900.0]);
+    let pane = rune::memo::window_layout("conversation-overview")
+        .or_else(|| rune::memo::window_layout("main-pane"))
+        .unwrap_or([0.0, 0.0, 980.0, 900.0]);
     let pane_width = pane[2];
     let compact = pane_width < 700.0 || pane[3] < 680.0;
     let all_sessions = l.app.dashboard_sessions("", false);

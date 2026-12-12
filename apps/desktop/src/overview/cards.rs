@@ -2,10 +2,12 @@ use super::{LAPTOP, usage};
 use crate::{
     Workspace,
     live::{Live, live},
+    remote::ssh_stats::{self, Reading},
     ui,
 };
 use caelum_core::{
     application::Task,
+    host_stats::HostHistory,
     remote::{Activity, Checkout, Monitor, SshMachine},
 };
 use rune::{El, ScrollSpec, TextStyle, col, el, icon, row, text};
@@ -27,7 +29,7 @@ pub(super) fn view(s: &Workspace, pane_width: f32, compact: bool, k: &Kit) -> El
         .focusable(true)
         .focus_ring(1.5, 0.0, k.c.border_focus)
         .on_press(crate::commands::open_stats);
-    let machines = section_card("Machines", machines_card(s, narrow_card, k), k);
+    let machines = section_card("Machines", machines_card(s, pane_width, k), k);
     let usage = section_card("Allowances", usage::card(s, narrow_card, k), k);
     let gap = if compact { 8.0 } else { 12.0 };
     let cards = if pane_width >= SINGLE_ROW_WIDTH {
@@ -131,26 +133,32 @@ fn activity_card(s: &Workspace, compact: bool, k: &Kit) -> El {
         .child(bars)
 }
 
-fn machines_card(s: &Workspace, compact: bool, k: &Kit) -> El {
+// A row may be clipped by the two-row machine list or by the outer scroll
+// area when Overview is stacked in a narrow split.
+fn machine_viewport(width: f32, scrolling: bool) -> Option<std::ops::Range<f32>> {
+    let viewport = if width < SINGLE_ROW_WIDTH {
+        "overview-scroll"
+    } else {
+        "conversation-overview"
+    };
+    let [_, y, _, h] = rune::memo::window_layout(viewport)?;
+    if !scrolling {
+        return Some(y..y + h);
+    }
+    let [_, top, _, height] = rune::memo::window_layout("overview-machines-remotes")?;
+    Some(y.max(top)..(y + h).min(top + height))
+}
+
+fn machines_card(s: &Workspace, width: f32, k: &Kit) -> El {
     let l = live(s);
+    let compact = width < 900.;
     let mut rows = col()
         .key("overview-card-machines")
         .w_full()
         .gap(if compact { 6.0 } else { 10.0 });
     if let Some(host) = &l.app.services.host {
-        let mem = format!("{:.0}/{:.0} GB", host.used_gb, host.total_gb);
-        let cpu = format!("{:.0}%", host.cpu_percent);
-        rows = rows.child(
-            machine_row(
-                &LAPTOP,
-                &host.name,
-                (!compact).then_some(mem.as_str()),
-                (!compact && !host.cpu_history.is_empty()).then(|| sparkline(&host.cpu_history, k)),
-                &cpu,
-                k,
-            )
-            .help(format!("{} · {mem} RAM · {cpu} CPU", host.name)),
-        );
+        let (row, usage) = host_row(&LAPTOP, host, width, k);
+        rows = rows.child(row.help(format!("{} · {usage}", host.name)));
     } else {
         let name = if cfg!(target_os = "macos") {
             "Local Mac"
@@ -188,11 +196,22 @@ fn machines_card(s: &Workspace, compact: bool, k: &Kit) -> El {
         )
         .collect();
     remotes.sort_by(|a, b| a.label().cmp(b.label()));
+    let clip = machine_viewport(width, remotes.len() > 2);
     let remote_rows: Vec<El> = remotes
         .into_iter()
         .map(|remote| match remote {
             RemoteMachine::Boat(id, checkout) => boat_row(l, id, checkout, compact, k),
-            RemoteMachine::Ssh(id, machine) => ssh_row(id, machine, compact, k),
+            RemoteMachine::Ssh(id, machine) => {
+                let key = format!("overview-ssh-{id}");
+                if let Some(bounds) = clip.clone()
+                    && rune::memo::window_layout_with(&key, move |[_, y, _, h]| {
+                        h > 0. && bounds.contains(&(y + h / 2.))
+                    }) == Some(true)
+                {
+                    l.overview.frame.borrow_mut().ssh_rows.push(id.to_owned());
+                }
+                ssh_row(l, id, machine, key, width, k)
+            }
         })
         .collect();
     if remote_rows.is_empty() {
@@ -298,23 +317,55 @@ fn boat_row(l: &Live, id: &str, checkout: &Checkout, compact: bool, k: &Kit) -> 
     )
 }
 
-fn ssh_row(id: &str, machine: &SshMachine, compact: bool, k: &Kit) -> El {
+fn host_row(glyph: &'static rune::Icon, host: &HostHistory, width: f32, k: &Kit) -> (El, String) {
+    let mem = format!("{:.0}/{:.0} GB", host.used_gb, host.total_gb);
+    let cpu = format!("{:.0}%", host.cpu_percent);
+    let row = machine_row(
+        glyph,
+        &host.name,
+        (width >= 720.).then_some(mem.as_str()),
+        (width >= 900.).then(|| ui::cpu_history(host, k)),
+        &cpu,
+        k,
+    );
+    (row, format!("{mem} RAM · {cpu} CPU"))
+}
+
+fn ssh_row(l: &Live, id: &str, machine: &SshMachine, key: String, width: f32, k: &Kit) -> El {
     let address = machine.display_address();
+    let identity = format!("{} · SSH · {address}", machine.name);
+    let (row, help) = match ssh_stats::reading(l, id) {
+        Some(Reading::Live(host)) => {
+            let (row, usage) = host_row(&ui::SERVER, host, width, k);
+            (row, format!("{identity}\n{usage}"))
+        }
+        reading => {
+            let (status, help) = match reading {
+                Some(Reading::Failed(error)) => ("Unavailable", format!("{identity}\n{error}")),
+                Some(Reading::Sampling) => ("Sampling…", identity),
+                _ => ("SSH", identity),
+            };
+            (
+                machine_row(
+                    &ui::SERVER,
+                    &machine.name,
+                    (width >= 900.).then_some(address.as_str()),
+                    None,
+                    status,
+                    k,
+                ),
+                help,
+            )
+        }
+    };
     let owner = id.to_owned();
     remote_button(
-        machine_row(
-            &ui::SERVER,
-            &machine.name,
-            (!compact).then_some(address.as_str()),
-            None,
-            "SSH",
-            k,
-        ),
-        format!("overview-ssh-{id}"),
+        row,
+        key,
         format!("Open SSH machine {}", machine.name),
-        format!("{} · SSH · {address}", machine.name),
+        help,
         k,
-        move |s: &mut Workspace| crate::remote::open_ssh_machine(s, &owner),
+        move |s: &mut Workspace| crate::remote::open_ssh_stats(s, &owner),
     )
 }
 
@@ -330,6 +381,7 @@ fn remote_button(
         .key(key)
         .role("button")
         .label(label)
+        .description(&help)
         .help(help)
         .focusable(true)
         .focus_ring(1.5, 0.0, k.c.border_focus)
@@ -372,19 +424,4 @@ fn machine_row(
                 .justify_end()
                 .child(text(right).font(k.ty.small_medium).color(k.c.text_muted)),
         )
-}
-
-fn sparkline(values: &std::collections::VecDeque<f32>, k: &Kit) -> El {
-    let mut bars = row().w(44.0).h(16.0).gap(1.5).items_end();
-    for &pct in values.iter().skip(values.len().saturating_sub(10)) {
-        let h = ((pct / 100.0).clamp(0.0, 1.0) * 14.0).max(2.0);
-        bars = bars.child(
-            el().grow(1.0)
-                .min_w(1.0)
-                .h(h)
-                .radius(1.0)
-                .fill(k.alpha(k.c.text_accent, 0.8)),
-        );
-    }
-    bars
 }

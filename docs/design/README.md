@@ -127,7 +127,8 @@ Restore defaults preserves provider credentials and worktree storage.
 Provider model fields show their friendly names.
 In Remote machines, **Add SSH machine** sits beside the list of saved hosts
 and **Create VM** beside the Boat connection. SSH details pair the host and
-endpoint with harness selection and saved paths. Boat machine stats show
+endpoint with harness selection and saved paths. **Machine stats** reveals
+the same CPU history and memory usage as Overview. Boat machine stats show
 thread status, capacity and process usage above the auto-stop controls.
 Settings sections have quiet icons. About uses a theme-aware Orbit mark, a compact
 version/platform line, grouped project links and a dedicated update-status panel.
@@ -348,6 +349,10 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | Project execution target | SSH branch and worktree choices |
 | --- | --- |
 | ![Choose a personal machine for a local project](previews/rune-dark-ssh-project-target-small.png) | ![Return to the laptop or create an SSH worktree](previews/rune-light-ssh-active-target-small.png) |
+
+| Laptop and SSH activity | SSH stats in Settings |
+| --- | --- |
+| ![Recent CPU and memory for each machine](previews/rune-dark-ssh-stats-overview.png) | ![Machine stats before opening an SSH checkout](previews/rune-light-ssh-stats-settings-small.png) |
 
 | Boat machine stats | Appearance actions |
 | --- | --- |

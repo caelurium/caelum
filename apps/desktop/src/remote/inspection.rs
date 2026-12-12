@@ -155,6 +155,7 @@ pub(crate) fn machine(s: &Workspace, k: &Kit) -> El {
     }
     if matches!(l.panels.vm_stats(), Some(Inspection::Remote { .. }))
         && l.panels.screen == Screen::Home
+        && c.ssh_machine_id().is_none()
     {
         let id = id.to_owned();
         body = body.child(

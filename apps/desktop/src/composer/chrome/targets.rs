@@ -119,7 +119,7 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
                 .project(l)
                 .and_then(caelum_core::remote::native::checkout_id),
         };
-        if let Some(id) = id.filter(|_| !personal || !matches!(owner, Draft::Home(_))) {
+        if let Some(id) = id {
             if matches!(owner, Draft::Session(_)) {
                 let machine = id.to_owned();
                 items.push(Item::new(
@@ -131,7 +131,7 @@ pub(super) fn target(s: &Workspace, owner: &Draft) -> Vec<Item> {
             }
             let id = id.to_owned();
             let (label, detail) = if ssh.is_some() {
-                ("Connection details…", vm.title())
+                ("Machine stats…", vm.title())
             } else {
                 (vm.title(), "Remote VM · machine stats")
             };

@@ -281,6 +281,7 @@ pub(crate) fn sync(l: &mut Live, tx: &mut Tx) -> bool {
     changed |= l.app.dismiss_other_vm_tool();
     let now = Instant::now();
     super::stats::sync(l, tx, now);
+    changed |= super::ssh_stats::sync(l);
     if let Some(at) = l.app.feed_deadline(now) {
         tx.wake_after(at.saturating_duration_since(now));
     }

@@ -170,12 +170,14 @@ fn machine_panel(name: &str, detail: &str, state: El, k: &Kit) -> El {
         .child(header)
 }
 
-fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
+fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout, machine_id: &str) -> El {
     let l = live(s);
     let app = &l.app;
-    let endpoint = c
-        .ssh_machine_id()
-        .and_then(|machine| app.remote.saved.ssh_machines.get(machine))
+    let endpoint = app
+        .remote
+        .saved
+        .ssh_machines
+        .get(machine_id)
         .map(|machine| machine.display_address())
         .unwrap_or_default();
     let provider = super::native::personal_provider(app, id);
@@ -194,6 +196,7 @@ fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
         .build(k)
         .key(copy_key);
     machine_panel(c.title(), &endpoint, status.view(k), k)
+        .child(super::ssh_stats::details(l, machine_id, k))
         .child(ui::divider(k))
         .child(info(
             "Checkout",
@@ -235,8 +238,8 @@ fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
 }
 
 pub(super) fn details(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {
-    if c.ssh_machine_id().is_some() {
-        return ssh_details(s, k, id, c);
+    if let Some(machine_id) = c.ssh_machine_id() {
+        return ssh_details(s, k, id, c, machine_id);
     }
     let r = &live(s).app.remote;
     let machine = c.machine().unwrap();

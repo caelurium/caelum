@@ -4,6 +4,7 @@ mod browse;
 mod create;
 mod exec;
 mod request;
+mod stats;
 use crate::remote::{
     boat::{api, Boat},
     credentials, SshMachine,
@@ -13,6 +14,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use boat_sdk::access::models::{SshKeyRequest, SshKeyResponse};
 pub use browse::{browse_ssh_directory, SshDirectory, SshDirectoryRequest};
 pub use create::{create_ssh_checkout, SshCheckoutRequest};
+pub use stats::{monitor_ssh_machine, SshStatsRequest};
 use std::{
     fs,
     net::{IpAddr, SocketAddr},

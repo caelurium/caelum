@@ -670,6 +670,27 @@ pub fn metadata(value: impl Into<String>, k: &Kit) -> El {
         .color(k.c.text_muted)
 }
 
+pub fn cpu_history(host: &caelum_core::host_stats::HostHistory, k: &Kit) -> El {
+    let mut bars = row()
+        .w(44.)
+        .h(16.)
+        .gap(1.5)
+        .items_end()
+        .justify_end()
+        .a11y_hidden();
+    let values = &host.cpu_history;
+    for &pct in values.iter().skip(values.len().saturating_sub(10)) {
+        bars = bars.child(
+            rune::el()
+                .w(3.)
+                .h((pct / 100. * 14.).max(2.))
+                .radius(1.)
+                .fill(k.alpha(k.c.text_accent, 0.8)),
+        );
+    }
+    bars
+}
+
 pub fn section(title: &str, description: &str, k: &Kit) -> El {
     col()
         .w_full()
