@@ -347,7 +347,7 @@ fn threads(s: &Workspace, k: &Kit) -> El {
         feed.empty_label()
     };
     let checkout = crate::checkouts::displayed_checkout(l);
-    let project = checkout.as_deref().map(|path| l.app.group_path(path));
+    let project = checkout.as_deref().map(|path| l.app.session_group(path));
     root.child(action_bar(s, k, project, &feed))
         .children(
             l.panels
@@ -700,7 +700,7 @@ fn select_at(s: &mut Workspace, index: usize, record: bool) {
     l.latency.track(trace, Some(index), true);
     let group = l
         .app
-        .group_path(&l.app.sessions[index].scope.project)
+        .session_group(&l.app.sessions[index].scope.project)
         .to_owned();
     l.app.select(index);
     if record {

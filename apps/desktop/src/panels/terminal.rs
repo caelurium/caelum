@@ -95,6 +95,9 @@ fn owned_local_checkout<'a>(
     project: Option<&'a str>,
 ) -> Result<&'a str, &'static str> {
     let project = project.ok_or("No checkout is selected.")?;
+    if project.starts_with("ssh://") {
+        return Err("This checkout runs over SSH. Local terminals are unavailable.");
+    }
     if caelum_core::remote::native::checkout_id(project).is_some() {
         return Err("This checkout runs on a VM. Local terminals are unavailable.");
     }
@@ -273,7 +276,10 @@ fn connecting(l: &Live, owner: &str) -> bool {
     if !crate::remote::native::project_ready(l, owner) {
         return false;
     }
-    match l.native.status(id) {
+    match l
+        .native
+        .status(caelum_core::remote::native::lane(owner).unwrap_or(id))
+    {
         Some(caelum_core::remote::native::Status::Connecting) => true,
         Some(_) => false,
         None => l

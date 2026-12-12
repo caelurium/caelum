@@ -98,6 +98,9 @@ interactions = {
     "worktree-prune-preview": ("worktrees", [{"t": 0.25, "key": "prune-worktrees"}]),
     "composer-add": ("composer-options", [{"t": 0.25, "key": "composer-add"}]),
     "composer-target": ("composer-options", [{"t": 0.25, "key": "composer-target"}]),
+    "ssh-project-target": ("ssh-project", [{"t": 0.25, "key": "composer-target"}]),
+    "ssh-active-target": ("ssh-worktree", [{"t": 0.25, "key": "composer-target"}]),
+    "ssh-new-worktree": ("ssh-worktree", [{"t": 0.25, "key": "composer-target"}, {"t": 0.5, "key": "checkout-new"}]),
     "composer-agent": ("composer-options", [{"t": 0.25, "key": "agent-trigger"}]),
     "composer-effort": ("composer-options", [{"t": 0.25, "key": "effort-trigger"}]),
     "composer-queue-expanded": ("composer-queued", [{"t": 0.25, "key": "toggle-queued-messages"}]),
@@ -240,6 +243,12 @@ EXPECTATIONS = {
     "ssh-checkout-picker": Expect(
         (("textbox", "Checkout folder"), ("button", "Browse…"), ("button", "Create checkout"), ("button", "Open /srv/caelum with Codex")),
         texts=("Open SSH checkout", "build-box", "Default workspace"),
+    ),
+    "ssh-project-target": Expect(texts=("Execution target", "Local machine", "Copy HEAD · dev@build-box.local")),
+    "ssh-active-target": Expect(texts=("Execution target", "Local machine", "Create on this SSH machine", "/srv/caelum")),
+    "ssh-new-worktree": Expect(
+        (("textbox", "New branch"), ("button", "Create worktree")),
+        texts=("caelum · build-box · Codex", "/home/dev/.caelum/worktrees/ssh-"),
     ),
     "approval-floating": Expect(
         (("alertdialog", "Approval needed"), ("button", "Approve"), ("button", "Deny"))

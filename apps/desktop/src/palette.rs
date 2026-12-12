@@ -220,15 +220,31 @@ fn build_entries(s: &Workspace, query: &str) -> Vec<Entry> {
     if crate::panels::terminal_owner(l).is_some() {
         inspector::append_terminal(&mut entries);
     }
-    if has_project {
-        entries.extend([
-            Entry::cmd(
-                "Manage worktrees",
-                "Create, rename, or remove Caelum worktrees",
+    if let Some(project) = crate::checkouts::navigation_path(l)
+        && l.app
+            .native_checkout(project)
+            .is_some_and(|c| c.ssh_machine_id().is_some())
+    {
+        if crate::remote::native::git_ready(l, project) {
+            entries.push(Entry::cmd(
+                "New worktree…",
+                "Create on this SSH machine",
                 None,
                 "git branch checkout",
                 Action::Worktrees,
-            ),
+            ));
+        }
+    } else if has_project {
+        entries.push(Entry::cmd(
+            "Manage worktrees",
+            "Create, rename, or remove Caelum worktrees",
+            None,
+            "git branch checkout",
+            Action::Worktrees,
+        ));
+    }
+    if has_project {
+        entries.extend([
             Entry::cmd(
                 "Project files",
                 "Browse and search files in the current project",

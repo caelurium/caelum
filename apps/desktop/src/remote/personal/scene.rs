@@ -5,6 +5,49 @@ use caelum_core::{
 };
 
 pub(crate) fn scene(s: &mut Workspace, name: &str) {
+    if matches!(name, "ssh-project" | "ssh-worktree") {
+        let l = live_mut(s);
+        let machine = l
+            .app
+            .save_ssh_machine(None, "build-box", "dev@build-box.local", None)
+            .unwrap();
+        let path = l.app.projects[0].path.clone();
+        l.app.sessions[0].remote_id = Some("local-thread".into());
+        if name == "ssh-worktree" {
+            let id = l
+                .app
+                .register_ssh_target(&machine, "/srv/caelum", Provider::Codex, &path)
+                .unwrap();
+            let project = caelum_core::remote::native::project_key(&id);
+            let checkout = l.app.services.checkouts.entry(project.clone()).or_default();
+            checkout.worktrees = Some(caelum_protocol::GitWorktrees {
+                project: caelum_protocol::ProjectInfo {
+                    name: "caelum".into(),
+                    path: project.clone(),
+                },
+                storage_directory: "/home/dev/.caelum/worktrees/ssh-23c7fa88".into(),
+                branches: vec!["main".into(), "fix/navigation".into()],
+                default_base: "main".into(),
+                suggested_branch: None,
+                worktrees: vec![],
+            });
+            checkout
+                .ssh_worktrees
+                .insert("main".into(), "/srv/caelum".into());
+            super::super::native::open_ssh_checkout(
+                l,
+                &id,
+                Provider::Codex,
+                caelum_core::remote::native::SessionIntent::New,
+            );
+            let index = l.app.selected.unwrap();
+            l.app.sessions[index].title = "Check the desktop build".into();
+            l.app.sessions[index].draft = "Run the workspace checks on this machine.".into();
+            l.drafts[index].replace_text(&l.app.sessions[index].draft);
+        }
+        s.inspector.set_open(false);
+        return;
+    }
     let first = {
         let l = live_mut(s);
         l.app.projects.clear();

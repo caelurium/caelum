@@ -150,6 +150,12 @@ pub fn open(s: &mut Workspace, project: String, provider: Provider) {
 }
 
 pub(crate) fn provider(l: &Live, project: &str) -> Provider {
+    if l.app
+        .native_checkout(project)
+        .is_some_and(|c| c.ssh_machine_id().is_some())
+    {
+        return l.app.default_provider_for(Some(project));
+    }
     if l.panels.screen == Screen::Home {
         return l.app.home_provider();
     }
@@ -378,6 +384,12 @@ fn submit_rename(s: &mut Workspace) {
 
 fn submit(s: &mut Workspace) {
     let l = live_mut(s);
+    if l.panels
+        .worktree()
+        .is_some_and(|form| !crate::remote::native::git_ready(l, &form.project))
+    {
+        return;
+    }
     let Some(form) = l.panels.worktree_mut() else {
         return;
     };
@@ -423,8 +435,13 @@ impl Completion {
         {
             return Some(Self::OpenedPrimary(l.app.selected));
         }
-        let Event::Completed(id, Ok(Reply::Task(TaskReply::Worktree(tree)))) = event else {
+        let Event::Completed(id, Ok(Reply::Task(reply))) = event else {
             return None;
+        };
+        let path = match reply {
+            TaskReply::Worktree(tree) => &tree.project.path,
+            TaskReply::SshWorktree(root) => root,
+            _ => return None,
         };
         if !matches!(form.phase, Phase::Submitted(request, _) if request == *id) {
             return None;
@@ -434,7 +451,7 @@ impl Completion {
             Destination::Secondary(owner) if crate::split::composer_target(l) == Some(owner) => {
                 Some(Self::CreatedSecondary {
                     index: l.app.sessions.len(),
-                    path: tree.project.path.clone(),
+                    path: path.clone(),
                 })
             }
             _ => None,
@@ -462,13 +479,14 @@ impl Completion {
                 if l.app
                     .sessions
                     .get(index)
-                    .is_some_and(|s| s.scope.project == path) =>
+                    .is_some_and(|s| l.app.checkout_directory(&s.scope.project) == path) =>
             {
                 l.split.push_pane(
                     crate::split::SecondaryPane::Session(index),
                     l.split.orientation,
                 );
-                l.app.focus_project_context(&path);
+                l.app
+                    .focus_project_context(&l.app.sessions[index].scope.project.clone());
             }
             _ => return,
         }
@@ -484,10 +502,11 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let Some(form) = l.panels.worktree() else {
         return col();
     };
+    let standalone = l.app.native_checkout(&form.project).is_some();
     let task = form.create(&l.app).map(|create| create.task(&form.project));
     let busy = matches!(form.phase, Phase::Submitted(..))
         || task.as_ref().is_some_and(|task| l.app.services.busy(task));
-    let editable = task.is_some() && !busy;
+    let editable = task.is_some() && !busy && crate::remote::native::git_ready(l, &form.project);
     let refresh = Task::Worktrees {
         project: form.project.clone(),
         directory: l.app.preferences.worktree_directory.clone(),
@@ -501,7 +520,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let mut fields = col().w_full().gap(10.0).child(ui::caption(
         format!(
             "{} · {}",
-            form.project.rsplit('/').next().unwrap_or(&form.project),
+            crate::checkouts::checkout_label(&l.app, &form.project),
             ui::provider_name(form.provider)
         ),
         k,
@@ -671,7 +690,13 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .child(
                 ui::Button::new("Cancel")
                     .variant(ButtonVariant::GhostMuted)
-                    .on_press(|s: &mut Workspace| cancel(live_mut(s)))
+                    .on_press_tx(move |s: &mut Workspace, tx| {
+                        if standalone {
+                            crate::panels::back(s, tx);
+                        } else {
+                            cancel(live_mut(s));
+                        }
+                    })
                     .build(k)
                     .key("cancel-worktree"),
             )

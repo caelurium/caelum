@@ -41,6 +41,13 @@ pub fn new_session_dir() -> String {
 impl Workspace {
     /// Creates and selects a new unbound General session backed by an isolated scratch directory.
     pub fn new_general_session(&mut self, provider: Provider) -> usize {
+        let index = self.new_background_general_session(provider);
+        self.select(index);
+        index
+    }
+
+    /// Create a General composer for a split without selecting it in the primary pane.
+    pub fn new_background_general_session(&mut self, provider: Provider) -> usize {
         let scope = Scope {
             project: new_session_dir(),
             provider,
@@ -57,7 +64,6 @@ impl Workspace {
         }
         let index = self.sessions.len();
         self.sessions.push(session);
-        self.select(index);
         self.refresh_choices_for(scope);
         index
     }

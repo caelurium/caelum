@@ -76,6 +76,13 @@ impl Form {
 /// Offer saved SSH hosts before looking up a project on Boat.
 pub(crate) fn open(s: &mut Workspace, project: Option<String>) {
     let l = live_mut(s);
+    let project = project.map(|p| {
+        l.app
+            .ssh_source(&p)
+            .filter(|source| l.app.checkout_available(source))
+            .map(str::to_owned)
+            .unwrap_or(p)
+    });
     let project = project.filter(|p| {
         !p.trim().is_empty()
             && !p.starts_with("ssh:")

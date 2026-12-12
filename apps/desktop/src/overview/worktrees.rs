@@ -17,11 +17,17 @@ pub(super) fn count(l: &Live) -> usize {
 }
 
 pub(crate) fn scoped(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
-    let rows = project_list(s, k, layers, live(s).checkouts.project.as_deref(), "")
-        .max_w(944.0)
-        .px(12.0)
-        .pt(16.0)
-        .self_center();
+    let l = live(s);
+    let owner = l.checkouts.project.as_deref();
+    let rows = if owner.and_then(|p| l.app.native_checkout(p)).is_some() {
+        crate::worktree::view(s, k, layers)
+    } else {
+        project_list(s, k, layers, owner, "")
+    }
+    .max_w(944.0)
+    .px(12.0)
+    .pt(16.0)
+    .self_center();
     crate::panels::scroll(rows)
         .key("worktrees-scroll")
         .scroll_bar(k)

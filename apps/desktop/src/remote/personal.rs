@@ -2,6 +2,7 @@
 //! and the local session links; authentication stays with OpenSSH.
 use crate::{
     Workspace,
+    composer::chrome::Draft,
     live::{Live, live, live_mut},
     panels::Screen,
     settings::Page,
@@ -18,6 +19,7 @@ mod browse;
 mod create;
 mod detail;
 mod scene;
+pub(crate) mod switching;
 
 use detail::folders;
 pub(crate) use scene::scene;
@@ -33,6 +35,8 @@ pub(crate) struct State {
     /// The exact local project this host flow may seed a checkout from. It is
     /// captured when the host is opened and never re-derived later.
     source: Option<create::Source>,
+    /// A fallback folder choice belongs to the composer that requested it.
+    owner: Option<Draft>,
     create: create::State,
 }
 
@@ -112,15 +116,14 @@ pub(crate) fn open_machine(s: &mut Workspace, id: &str) {
         } else {
             None
         };
-    open_machine_for(s, id, project.as_deref());
+    open_machine_for(live_mut(s), id, project.as_deref(), None);
 }
 
 /// Only a project chooser or a project-bound composer supplies a source.
-pub(crate) fn open_machine_for(s: &mut Workspace, id: &str, project: Option<&str>) {
-    if !live(s).app.remote.saved.ssh_machines.contains_key(id) {
+fn open_machine_for(l: &mut Live, id: &str, project: Option<&str>, owner: Option<&Draft>) {
+    if !l.app.remote.saved.ssh_machines.contains_key(id) {
         return;
     }
-    let l = live_mut(s);
     if l.panels.overlay() == Some(Screen::Settings) {
         l.panels.settings_page = Page::Remote;
         l.panels.settings_menu = None;
@@ -128,6 +131,11 @@ pub(crate) fn open_machine_for(s: &mut Workspace, id: &str, project: Option<&str
     } else {
         super::Setup::Ssh.open(l);
         l.remote.ssh_picker.select(id);
+        l.remote.ssh_picker.owner = match owner {
+            Some(Draft::Session(_)) => owner.cloned(),
+            _ if l.panels.screen == Screen::Home => Draft::current(l),
+            _ => None,
+        };
         l.remote.ssh_picker.source = project
             .filter(|path| caelum_core::remote::native::checkout_id(path).is_none())
             .map(|path| create::Source {
@@ -589,6 +597,10 @@ fn activate_checkout_live(
     if root.is_empty() {
         return Err("The SSH checkout has no directory.".into());
     }
+    let owner = active(l).owner.clone();
+    if owner.is_some() && owner != Draft::current(l) {
+        return Err("The original composer is no longer active.".into());
+    }
     let saved = l.app.ssh_checkout_at(machine_id, root);
     let provider = checkout_provider(&l.app, saved, selected);
     let intent = if saved.is_some() {
@@ -596,17 +608,23 @@ fn activate_checkout_live(
     } else {
         SessionIntent::New
     };
-    let checkout_id = l.app.register_ssh_checkout(machine_id, root, provider)?;
+    let checkout_id = if in_picker(l)
+        && let Some(source) = &l.remote.ssh_picker.source
+    {
+        l.app
+            .register_ssh_target(machine_id, root, provider, &source.path)?
+    } else {
+        l.app.register_ssh_checkout(machine_id, root, provider)?
+    };
 
     let p = active_mut(l);
     p.error = None;
     // The choice now belongs to this checkout, not the next folder opened in Settings.
     p.provider = None;
     p.path.replace_text(root);
-    if in_picker(l) && l.panels.screen == Screen::Home {
+    if let Some(owner) = owner {
         let lane = super::native::personal_lane(&l.app, &checkout_id, Some(provider));
-        let project = caelum_core::remote::native::project_key(&lane);
-        crate::home::select_destination(l, Some(&project));
+        switching::switch(l, &owner, &caelum_core::remote::native::project_key(&lane));
         return Ok(());
     }
     if crate::remote::native::open_ssh_checkout(l, &checkout_id, provider, intent) {
@@ -627,6 +645,7 @@ impl State {
         self.browse.close();
         self.create.cancel();
         self.source = None;
+        self.owner = None;
         if self.view.machine_id() != view.machine_id() {
             self.path.clear();
         }
@@ -655,5 +674,6 @@ pub(super) fn poll(l: &mut Live) -> bool {
     }
     let browse = browse::poll(visible, surface, &l.app);
     let create = create::poll(l);
-    browse || create
+    let target = switching::poll(l);
+    browse || create || target
 }

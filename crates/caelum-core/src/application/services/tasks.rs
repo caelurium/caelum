@@ -228,6 +228,16 @@ pub enum TaskReply {
     CheckpointRestored(Vec<String>),
     Worktrees(Option<GitWorktrees>),
     Worktree(GitWorktree),
+    /// Branches checked out elsewhere on this host are navigation choices,
+    /// never filesystem paths for the laptop's worktree manager.
+    #[serde(skip)]
+    SshBranches {
+        listing: GitWorktrees,
+        checked_out: BTreeMap<String, String>,
+    },
+    /// A new physical directory on the request's SSH host, never a local project.
+    #[serde(skip)]
+    SshWorktree(String),
     WorktreeLifecycle(WorktreeLifecycleSnapshot),
     WorktreePruned(WorktreePruneReport),
     Discovered(Option<GitHubPullRequest>),

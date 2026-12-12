@@ -33,7 +33,7 @@ pub(crate) use inspection::inspect_remote as inspect_machine;
 pub(crate) use inspection::machine;
 pub(crate) use launcher::{group as launcher_group, ssh_group as launcher_ssh_group};
 pub(crate) use personal::open_machine as open_ssh_machine;
-pub(crate) use personal::open_machine_for as open_ssh_machine_for;
+pub(crate) use personal::switching as ssh_target;
 pub(crate) use picker::{open, picker};
 pub(crate) use scene::scene;
 pub(crate) use sidebar::{finish_removals, removal, request_removal};
@@ -59,6 +59,7 @@ pub(crate) struct State {
     pub(crate) setup: Setup,
     personal: personal::State,
     ssh_picker: Box<personal::State>,
+    pub(crate) ssh_switch: Option<ssh_target::Pending>,
     folders: create::Folders,
     restored: bool,
     editors: std::collections::HashMap<String, conversation::Editors>,

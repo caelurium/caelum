@@ -104,7 +104,7 @@ fn project<'a>(app: &'a Application, session: &FeedSession) -> &'a str {
             .sessions
             .get(*i)
             .filter(|s| !s.unbound)
-            .map(|s| app.group_path(&s.scope.project)),
+            .map(|s| app.session_group(&s.scope.project)),
         FeedSession::Vm(link) => link
             .resolve(&app.remote.saved)
             .map(|(c, _)| app.group_path(&c.source.project)),

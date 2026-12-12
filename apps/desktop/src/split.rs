@@ -198,8 +198,7 @@ pub fn open_checkout(s: &mut Workspace, path: &str, orientation: SplitOrientatio
 }
 
 /// Choose a checkout for the focused composer, retaining the opposite pane and its editor.
-pub(crate) fn choose_checkout(s: &mut Workspace, path: &str) {
-    let l = live_mut(s);
+pub(crate) fn choose_checkout(l: &mut crate::live::Live, path: &str) {
     let Some(index) = l.app.checkout_session_for_split(path) else {
         return;
     };
@@ -217,7 +216,7 @@ pub(crate) fn choose_checkout(s: &mut Workspace, path: &str) {
         l.app.select(index);
         ActivePane::Primary
     };
-    focus_pane(s, pane);
+    focus_pane_live(l, pane);
 }
 
 pub fn open_review(s: &mut Workspace, project: String, url: String) {
@@ -338,7 +337,10 @@ pub fn close(s: &mut Workspace) {
 }
 
 pub fn focus_pane(s: &mut Workspace, pane: ActivePane) {
-    let l = live_mut(s);
+    focus_pane_live(live_mut(s), pane);
+}
+
+fn focus_pane_live(l: &mut crate::live::Live, pane: ActivePane) {
     if pane == ActivePane::Secondary && !l.split.is_open() {
         return;
     }

@@ -1,7 +1,6 @@
 //! Native preview registrations, shared by the app and interaction harness.
-use super::scene;
-use super::turns;
-use crate::{Workspace, panels};
+use super::{scene, turns};
+use crate::{Workspace, panels, remote};
 use caelum_core::application::TranscriptDensity;
 
 type Scene = (&'static str, fn(&mut Workspace));
@@ -50,18 +49,18 @@ pub(crate) const SCENES: &[Scene] = &[
     ("remote-settings", |s| {
         crate::remote::scene(s, "remote-settings")
     }),
-    ("ssh-machines", |s| crate::remote::scene(s, "ssh-machines")),
+    ("ssh-machines", |s| remote::scene(s, "ssh-machines")),
+    ("ssh-project", |s| remote::scene(s, "ssh-project")),
+    ("ssh-worktree", |s| remote::scene(s, "ssh-worktree")),
     ("ssh-checkout-picker", |s| {
-        crate::remote::scene(s, "ssh-checkout-picker")
+        remote::scene(s, "ssh-checkout-picker")
     }),
-    ("ssh-machine-form", |s| {
-        crate::remote::scene(s, "ssh-machine-form")
-    }),
+    ("ssh-machine-form", |s| remote::scene(s, "ssh-machine-form")),
     ("ssh-machine-detail", |s| {
-        crate::remote::scene(s, "ssh-machine-detail")
+        remote::scene(s, "ssh-machine-detail")
     }),
     ("ssh-machine-forget", |s| {
-        crate::remote::scene(s, "ssh-machine-forget")
+        remote::scene(s, "ssh-machine-forget")
     }),
     ("subagent-running", |s| {
         crate::subagents::scene(s, "running")

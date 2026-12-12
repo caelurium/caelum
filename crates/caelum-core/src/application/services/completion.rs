@@ -199,14 +199,26 @@ impl Services {
                 });
             }
             (_, TaskReply::Worktrees(listing)) => {
+                checkout.ssh_worktrees.clear();
                 checkout.worktrees = listing;
+                checkout.worktrees_revision = id;
+            }
+            (
+                Task::Worktrees { .. },
+                TaskReply::SshBranches {
+                    listing,
+                    checked_out,
+                },
+            ) => {
+                checkout.ssh_worktrees = checked_out;
+                checkout.worktrees = Some(listing);
                 checkout.worktrees_revision = id;
             }
             (
                 Task::CreateWorktree {
                     directory, project, ..
                 },
-                TaskReply::Worktree(_),
+                TaskReply::Worktree(_) | TaskReply::SshWorktree(_),
             ) => next.push(Task::Worktrees {
                 project: project.clone(),
                 directory: directory.clone(),

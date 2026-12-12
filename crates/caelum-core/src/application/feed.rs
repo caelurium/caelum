@@ -43,6 +43,15 @@ impl Workspace {
         }
     }
 
+    /// Show paired SSH sessions with their project while it is open. Files,
+    /// Git and providers still use the separate SSH checkout, even in Home.
+    pub fn session_group<'a>(&'a self, path: &'a str) -> &'a str {
+        let source = self
+            .ssh_source(path)
+            .filter(|source| self.projects.iter().any(|p| p.path == *source));
+        self.group_path(source.unwrap_or(path))
+    }
+
     /// A VM has its own checkout, but its feed scope belongs to the source project group.
     pub fn feed_project<'a>(&'a self, filter: Option<&'a str>) -> Option<&'a str> {
         filter
@@ -55,14 +64,14 @@ impl Workspace {
                     Some(self.remote.saved.checkouts.get(id)?.source.project.as_str())
                 })
             })
-            .map(|p| self.group_path(p))
+            .map(|p| self.session_group(p))
     }
 
     /// Shared scope for the session feed and its pull requests, including linked checkouts.
     pub fn feed_includes_project(&self, path: &str, project: Option<&str>) -> bool {
         self.project_is_open(path)
             && match self.feed_project(project) {
-                Some(project) => self.group_path(path) == project,
+                Some(project) => self.session_group(path) == project,
                 // A personal checkout needs no local project group; keep it
                 // visible when the current project filter has nothing to name.
                 None => {
@@ -200,7 +209,7 @@ impl Workspace {
                     && ((session.unbound && include_unbound) || includes(&session.scope.project))
                     && (query.is_empty()
                         || format!(
-                            "{} {} {} {} {} {}",
+                            "{} {} {} {} {} {} {}",
                             session.title,
                             session.scope.provider.as_str(),
                             session.scope.project,
@@ -209,11 +218,13 @@ impl Workspace {
                             } else {
                                 self.projects
                                     .iter()
-                                    .find(|p| p.path == self.group_path(&session.scope.project))
+                                    .find(|p| p.path == self.session_group(&session.scope.project))
                                     .map_or("", |p| &p.name)
                             },
                             self.session_branch(session).unwrap_or_default(),
                             self.session_worktree(session).unwrap_or_default(),
+                            self.native_checkout(&session.scope.project)
+                                .map_or("", |c| c.title()),
                         )
                         .to_lowercase()
                         .contains(query))

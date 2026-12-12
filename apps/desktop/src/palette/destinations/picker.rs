@@ -74,15 +74,11 @@ fn close(s: &mut Workspace) {
 }
 
 fn context_project(l: &Live) -> Option<String> {
-    crate::checkouts::displayed_checkout(l).map(|path| l.app.group_path(path.as_str()).to_owned())
+    crate::checkouts::displayed_checkout(l).map(|path| l.app.worktree_project(&path).to_owned())
 }
 
 fn project_name(l: &Live, path: &str) -> String {
-    l.app
-        .projects
-        .iter()
-        .find(|project| project.path == path)
-        .map_or_else(|| path.to_owned(), |project| project.name.clone())
+    crate::checkouts::checkout_label(&l.app, path)
 }
 
 pub(crate) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> bool {

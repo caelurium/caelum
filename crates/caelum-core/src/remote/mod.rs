@@ -22,6 +22,7 @@ pub(crate) use checkout::valid_root;
 pub use checkout::BranchPublication;
 pub use checkout::ProviderDefaults;
 pub use checkout::PublishedBase;
+pub(crate) use checkout::SshSource;
 pub use checkout::VmLink;
 pub use checkout::{valid_branch, Checkout, Job, Phase, Picker, Plan, Saved, Size, Source, Target};
 pub use git::{Changes, GitAction, Review, Revision};

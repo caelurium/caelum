@@ -1,5 +1,4 @@
-//! One explicit, cancellable default-checkout request for a personal host.
-//! Nothing here runs until the user presses the blank-path primary action.
+//! Cancellable checkout preparation shared by folder pickers and the composer.
 use super::browse::Surface;
 use crate::{
     Workspace,
@@ -8,9 +7,9 @@ use crate::{
 use caelum_core::{application::Provider, remote::SshMachine};
 
 #[cfg(not(test))]
-use caelum_core::remote::native::{SshCheckoutRequest as Request, create_ssh_checkout as request};
-#[cfg(test)]
-use test_support::Request;
+pub(super) use caelum_core::remote::native::{
+    SshCheckoutRequest as Request, create_ssh_checkout as request,
+};
 
 pub(super) struct Source {
     pub path: String,
@@ -125,7 +124,7 @@ pub(super) fn poll(l: &mut Live) -> bool {
 }
 
 #[cfg(test)]
-fn request(
+pub(super) fn request(
     _: SshMachine,
     _: Option<String>,
     _: impl FnOnce() + Send + 'static,
@@ -134,14 +133,12 @@ fn request(
 }
 
 #[cfg(test)]
-mod test_support {
-    #[derive(Default)]
-    pub(super) struct Request(pub(super) Option<Result<String, String>>);
+pub(super) struct Request(pub(super) Option<Result<String, String>>);
 
-    impl Request {
-        pub(super) fn try_recv(&self) -> Option<Result<String, String>> {
-            self.0.clone()
-        }
+#[cfg(test)]
+impl Request {
+    pub(super) fn try_recv(&self) -> Option<Result<String, String>> {
+        self.0.clone()
     }
 }
 
@@ -242,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_project_composer_supplies_its_unavailable_worktree() {
+    fn launcher_does_not_borrow_the_project_behind_it() {
         let mut rt = design_runtime("home", (800., 620.));
         let path = crate::live::live(&rt.state).app.projects[0].path.clone();
         let machine = {
@@ -252,33 +249,15 @@ mod tests {
                 .save_ssh_machine(None, "Workbench", "workbench", None)
                 .unwrap()
         };
-        let before = checkout_count(&rt);
         rt.update(|s, _| crate::panels::open_launcher(s));
         advance(&mut rt, 0.2);
         click(&mut rt, &format!("launch-ssh-{machine}"));
         let picker = &crate::live::live(&rt.state).remote.ssh_picker;
         assert!(picker.source.is_none());
 
-        rt.update(|s, _| {
-            crate::live::live_mut(s).panels.clear_routes();
-            crate::home::open(s);
-        });
-        advance(&mut rt, 0.2);
-        click(&mut rt, "composer-target");
-        click(&mut rt, &format!("target-ssh-{machine}"));
-        rt.update(|s, _| crate::live::live_mut(s).app.projects.clear());
-        assert!(!crate::live::live(&rt.state).app.home_project_available());
         click(&mut rt, "ssh-create-checkout");
         let state = &crate::live::live(&rt.state).remote.ssh_picker.create;
-        assert_eq!(
-            state.pending.as_ref().unwrap().snapshot.project.as_deref(),
-            Some(path.as_str())
-        );
-        assert!(deliver(
-            &mut rt,
-            Err("The selected project is unavailable.".into())
-        ));
-        assert_eq!(checkout_count(&rt), before);
+        assert!(state.pending.as_ref().unwrap().snapshot.project.is_none());
     }
 
     #[test]

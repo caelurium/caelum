@@ -306,6 +306,76 @@ impl Workspace {
         self.new_session(scope)
     }
 
+    /// An unsent composer can change machines without losing its editor, model
+    /// or attachments. A provider thread always stays on its original machine.
+    pub fn retarget_ssh_draft(&mut self, index: usize, project: &str) -> bool {
+        let Some(s) = self.sessions.get(index) else {
+            return false;
+        };
+        if !s.unsent_thread()
+            || !s.can_send()
+            || s.native_handoff.is_some()
+            || s.vm_link.is_some()
+            || s.failed_prompt.is_some()
+            || !s.queue.is_empty()
+            || s.loading_pastes().next().is_some()
+            || !self.checkout_available(project)
+            || s.scope.project == project
+            || self
+                .ssh_source(&s.scope.project)
+                .unwrap_or(&s.scope.project)
+                != self.ssh_source(project).unwrap_or(project)
+        {
+            return false;
+        }
+        // A blank placeholder should yield to a remembered conversation.
+        if s.unused_thread_draft()
+            && self.sessions.iter().any(|other| {
+                other.scope.project == project && !other.archived() && !other.forgotten()
+            })
+        {
+            return false;
+        }
+        let change_provider = !self
+            .selectable_providers(Some(project))
+            .contains(&s.scope.provider);
+        let scope = Scope {
+            project: project.into(),
+            provider: if change_provider {
+                self.default_provider_for(Some(project))
+            } else {
+                s.scope.provider
+            },
+        };
+        let options = change_provider.then(|| self.project_options(&scope));
+        self.cancel_mentions(index);
+        let s = &mut self.sessions[index];
+        s.scope = scope.clone();
+        if let Some(options) = options {
+            s.options = options;
+            s.options_dirty = false;
+        }
+        s.error = None;
+        s.revision += 1;
+        self.remember_changed_checkout(index);
+        self.refresh_choices_for(scope);
+        true
+    }
+
+    pub(super) fn remember_changed_checkout(&mut self, index: usize) {
+        let project = self.sessions[index].scope.project.clone();
+        self.navigation += 1;
+        self.remembered.retain(|_, i| *i != index);
+        self.remembered_checkouts.retain(|_, i| *i != index);
+        self.remembered_checkouts.insert(project.clone(), index);
+        self.active_project = Some(project);
+        if self.selected == Some(index) {
+            self.select(index);
+        } else {
+            self.remember_personal_provider(index);
+        }
+    }
+
     /// The General equivalent of [`Self::new_thread`]. A displayed nonempty
     /// General draft keeps its slot instead of spawning another scratch session.
     pub fn new_general_thread(&mut self, provider: Provider, displayed: Option<usize>) -> usize {

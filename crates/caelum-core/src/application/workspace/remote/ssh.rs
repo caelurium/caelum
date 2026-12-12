@@ -1,10 +1,10 @@
 use super::{super::persistence::State, Workspace};
 use crate::{
-    application::Provider,
+    application::{Provider, Scope},
     remote::{
         native::{checkout_id, project_key},
-        valid_root, Checkout, Host, Machine, MachineId, Phase, Source, SshMachine, Thread,
-        VmProvider,
+        valid_root, Checkout, Host, Machine, MachineId, Phase, Source, SshMachine, SshSource,
+        Thread, VmProvider,
     },
 };
 
@@ -179,6 +179,119 @@ impl Workspace {
                         == root)
                     .then_some(id.as_str())
             })
+    }
+
+    /// Both provider lanes return to the same worktree, not the repository's
+    /// most recently used branch or another folder with the same name.
+    pub fn ssh_source(&self, project: &str) -> Option<&str> {
+        let id = checkout_id(project)?;
+        self.remote.saved.checkouts.get(id)?.ssh_machine_id()?;
+        let path = &self.remote.saved.ssh_sources.get(id)?.project;
+        valid_root(path).then_some(path.as_str())
+    }
+
+    pub fn ssh_target(&self, machine: &str, project: &str) -> Option<&str> {
+        let saved = &self.remote.saved;
+        saved.ssh_sources.iter().find_map(|(id, source)| {
+            if !source.primary || source.project != project {
+                return None;
+            }
+            let checkout = saved.checkouts.get(id)?;
+            (checkout.ssh_machine_id() == Some(machine)).then_some(id.as_str())
+        })
+    }
+
+    /// A project-bound choice pairs one worktree with one folder per machine.
+    /// Choosing another folder never removes the previous checkout or its sessions.
+    pub fn register_ssh_target(
+        &mut self,
+        machine: &str,
+        root: &str,
+        provider: Provider,
+        project: &str,
+    ) -> Result<String, String> {
+        if !valid_root(project) {
+            return Err("Choose a local worktree for this SSH machine.".into());
+        }
+        let id = self.register_ssh_checkout(machine, root, provider)?;
+        let saved = &mut self.remote.saved;
+        saved.ssh_sources.retain(|other, source| {
+            !source.primary
+                || source.project != project
+                || saved
+                    .checkouts
+                    .get(other)
+                    .and_then(Checkout::ssh_machine_id)
+                    != Some(machine)
+        });
+        saved.ssh_sources.insert(
+            id.clone(),
+            SshSource {
+                project: project.to_owned(),
+                primary: true,
+            },
+        );
+        Ok(id)
+    }
+
+    /// Resolve a Git worktree reported by a verified personal connection using
+    /// the same machine and provider lane. Never treat its root as a local path.
+    pub fn register_ssh_worktree(&mut self, owner: &str, root: &str) -> Result<Scope, String> {
+        let machine = self
+            .native_checkout(owner)
+            .and_then(Checkout::ssh_machine_id)
+            .ok_or("The SSH checkout is no longer available.")?
+            .to_owned();
+        let provider = Provider::for_project(Some(owner))[0];
+        let id = self.register_ssh_checkout(&machine, root, provider)?;
+        if let Some(project) = self.ssh_source(owner).map(str::to_owned) {
+            self.remote
+                .saved
+                .ssh_sources
+                .entry(id.clone())
+                .or_insert(SshSource {
+                    project,
+                    primary: false,
+                });
+        }
+        Ok(Self::personal_scope(&id, provider))
+    }
+
+    pub(in crate::application::workspace) fn personal_scope(id: &str, provider: Provider) -> Scope {
+        let project = match provider {
+            Provider::OpenCode => project_key(&format!("{id}/opencode")),
+            _ => project_key(id),
+        };
+        Scope { project, provider }
+    }
+
+    /// Allow the catalogue to load on an explicitly requested SSH lane without
+    /// changing which provider will reopen the checkout.
+    pub fn enable_personal_lane(&mut self, scope: &Scope) {
+        if scope.provider != Provider::OpenCode || !scope.provider_available() {
+            return;
+        }
+        if let Some(checkout) = checkout_id(&scope.project)
+            .and_then(|id| self.remote.saved.checkouts.get_mut(id))
+            .filter(|c| c.ssh_machine_id().is_some())
+        {
+            checkout.opencode_runner = true;
+        }
+    }
+
+    pub(in crate::application::workspace) fn home_ssh_scope(
+        &mut self,
+        provider: Provider,
+    ) -> Option<Scope> {
+        let id = checkout_id(self.home.draft.project.as_deref()?)?;
+        if !self.personal_checkout(id) {
+            return None;
+        }
+        let choice = personal_provider_choice(provider)?;
+        self.remote.saved.ssh_providers.insert(id.into(), choice);
+        let scope = Self::personal_scope(id, provider);
+        self.enable_personal_lane(&scope);
+        Some(scope)
     }
 
     /// Register or reuse a personal checkout by its exact, case-sensitive Git

@@ -82,14 +82,9 @@ impl Owner {
         match self {
             Self::Session(_, s) | Self::Home(s, _) => l
                 .app
-                .available_providers(Some(&s.project))
+                .composer_scopes(&s.project)
                 .into_iter()
-                .map(|provider| {
-                    Source::Native(Scope {
-                        provider,
-                        project: s.project.clone(),
-                    })
-                })
+                .map(Source::Native)
                 .collect(),
             Self::Boat { checkout, .. } => VmProvider::CHOICES
                 .iter()

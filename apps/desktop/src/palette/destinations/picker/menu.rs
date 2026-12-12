@@ -33,6 +33,11 @@ pub(super) fn rows(l: &Live) -> Vec<Row> {
         .as_deref()
         .map_or_else(String::new, |project| project_name(l, project));
     let has_hosts = !l.app.remote.saved.ssh_machines.is_empty();
+    let ssh = project.as_deref().filter(|p| {
+        l.app
+            .native_checkout(p)
+            .is_some_and(|c| c.ssh_machine_id().is_some())
+    });
     let key = |name: &str, suffix: &str| {
         project.as_deref().map_or_else(
             || suffix.to_owned(),
@@ -54,7 +59,8 @@ pub(super) fn rows(l: &Live) -> Vec<Row> {
                 format!("New worktree for {name}…")
             },
             key: key("launch-worktree", "launch-worktree"),
-            enabled: project.is_some(),
+            enabled: project.is_some()
+                && ssh.is_none_or(|p| crate::remote::native::git_ready(l, p)),
         },
         Row {
             action: Action::ManageWorktrees(project.clone()),
@@ -64,7 +70,7 @@ pub(super) fn rows(l: &Live) -> Vec<Row> {
                 format!("Manage worktrees for {name}…")
             },
             key: key("launch-manage-worktrees", "launch-manage-worktrees"),
-            enabled: project.is_some(),
+            enabled: project.is_some() && ssh.is_none(),
         },
         Row {
             action: Action::Remote(project.clone()),
@@ -104,10 +110,12 @@ pub(super) fn view(k: &Kit, l: &Live, height: f32) -> El {
             list = list.child(ui::divider(k));
         }
         let action = entry.action;
-        list = list.child(
-            menu_row(&entry.title, &entry.key, entry.enabled, k)
-                .on_press_tx(move |s: &mut Workspace, tx| activate(s, tx, &action)),
-        );
+        let row = menu_row(&entry.title, &entry.key, entry.enabled, k);
+        list = list.child(if entry.enabled {
+            row.on_press_tx(move |s: &mut Workspace, tx| activate(s, tx, &action))
+        } else {
+            row
+        });
     }
     col()
         .w_full()

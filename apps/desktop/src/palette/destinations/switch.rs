@@ -42,7 +42,7 @@ pub(super) fn local(s: &mut Workspace, path: &str) {
         if split {
             // Changing the focused composer's checkout keeps the other pane and
             // its independent draft intact.
-            crate::split::choose_checkout(s, path);
+            crate::split::choose_checkout(live_mut(s), path);
         } else {
             crate::checkouts::select(s, path);
         }

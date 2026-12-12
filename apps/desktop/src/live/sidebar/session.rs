@@ -44,12 +44,9 @@ pub(super) fn view(
             .and_then(|machine| app.remote.saved.ssh_machines.get(machine))
             .map(|machine| format!("SSH · {}", machine.display_address()))
             .unwrap_or_else(|| "SSH".to_owned());
-        (
-            checkout
-                .machine()
-                .map_or("SSH machine", |machine| machine.name.as_str()),
-            endpoint,
-        )
+        let project =
+            crate::checkouts::project_name(app, app.session_group(&session.scope.project));
+        (project, endpoint)
     } else {
         let project = crate::checkouts::project_name(app, app.group_path(&session.scope.project));
         let branch = app

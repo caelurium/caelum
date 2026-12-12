@@ -178,7 +178,7 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32) -> El {
     {
         Some(status_label(&notice.message, k.c.danger.fg, k))
     } else if pending {
-        Some(status_label("Connecting to the VM…", k.c.text_muted, k))
+        Some(status_label("Connecting over SSH…", k.c.text_muted, k))
     } else if let Err(reason) = &available {
         Some(status_label(reason, k.c.text_faint, k))
     } else {

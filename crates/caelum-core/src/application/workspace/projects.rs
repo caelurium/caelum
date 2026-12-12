@@ -231,7 +231,8 @@ impl Workspace {
     /// Update `active_project` to match a focused split pane without changing `selected`.
     pub fn focus_project_context(&mut self, path: &str) {
         if self.active_project.as_deref() != Some(path)
-            && self.projects.iter().any(|project| project.path == path)
+            && (self.projects.iter().any(|project| project.path == path)
+                || self.native_checkout(path).is_some())
         {
             self.active_project = Some(path.to_owned());
         }
@@ -407,6 +408,19 @@ impl Workspace {
             .unwrap_or(path)
     }
 
+    /// Local worktrees share their root's catalogue. A personal machine runs
+    /// Git on the exact checkout and provider connection shown in the composer.
+    pub fn worktree_project<'a>(&'a self, path: &'a str) -> &'a str {
+        if self
+            .native_checkout(path)
+            .is_some_and(|c| c.ssh_machine_id().is_some())
+        {
+            path
+        } else {
+            self.group_path(path)
+        }
+    }
+
     pub fn refresh_project(&mut self) {
         if let Some(path) = self.active_project.clone() {
             self.refresh_checkout(&path);
@@ -417,7 +431,7 @@ impl Workspace {
         self.task(Task::Git {
             project: path.into(),
         });
-        if crate::remote::native::checkout_id(path).is_none() {
+        if crate::remote::native::checkout_id(path).is_none_or(|id| self.personal_checkout(id)) {
             self.refresh_project_config(path);
             self.task(Task::Worktrees {
                 project: path.into(),

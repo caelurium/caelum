@@ -493,6 +493,7 @@ pub struct Checkout {
     pub checkpoint_diff: Option<(String, crate::checkpoints::CheckpointDiff)>,
     pub checkpoint_restored: Option<(String, Vec<String>)>,
     pub worktrees: Option<GitWorktrees>,
+    pub ssh_worktrees: BTreeMap<String, String>,
     worktrees_revision: u64,
     pub pull_requests: Vec<GitHubPullRequest>,
     pub project_config: Option<crate::project_config::ProjectConfig>,

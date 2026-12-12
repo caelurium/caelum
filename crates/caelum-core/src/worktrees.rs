@@ -638,7 +638,7 @@ pub fn suggested_branch(listing: &GitWorktrees) -> String {
     )
 }
 
-fn slug(value: &str) -> String {
+pub(crate) fn slug(value: &str) -> String {
     let result: String = value
         .chars()
         .map(|c| {

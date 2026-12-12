@@ -47,6 +47,7 @@ impl Source {
     pub(super) fn refresh(&self, app: &mut Workspace) {
         match self {
             Self::Native(scope) if scope.provider_available() && self.models(app).is_empty() => {
+                app.enable_personal_lane(scope);
                 app.refresh_choices_for(scope.clone())
             }
             Self::Boat(..) if !matches!(app.remote.models, ModelCatalogue::Ready(_)) => {

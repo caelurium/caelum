@@ -89,18 +89,14 @@ pub(crate) fn selected(l: &Live) -> Option<&str> {
 }
 
 pub(crate) fn ready(l: &Live) -> bool {
-    let project = if l.panels.screen == Screen::Home {
-        l.app.home.draft.project.as_deref()
-    } else {
-        if l.app
-            .selected
-            .is_some_and(|i| !l.app.sessions[i].scope.provider_available())
-        {
-            return false;
-        }
-        l.app.active_project.as_deref()
-    };
-    project.is_none_or(|p| project_ready(l, p))
+    if l.remote.ssh_switch.is_some() {
+        return false;
+    }
+    if let Some(i) = crate::split::composer_target(l) {
+        let scope = &l.app.sessions[i].scope;
+        return scope.provider_available() && project_ready(l, &scope.project);
+    }
+    crate::checkouts::navigation_path(l).is_none_or(|p| project_ready(l, p))
 }
 
 pub(crate) fn project_ready(l: &Live, project: &str) -> bool {
@@ -114,6 +110,13 @@ pub(crate) fn project_ready(l: &Live, project: &str) -> bool {
                 l.native.status(lane(project).unwrap_or(id)),
                 Some(Status::Disconnected(_))
             )
+    })
+}
+
+/// Unlike draft submissions, Git changes aren't queued while SSH connects.
+pub(crate) fn git_ready(l: &Live, project: &str) -> bool {
+    lane(project).is_none_or(|key| {
+        project_ready(l, project) && matches!(l.native.status(key), Some(Status::Connected))
     })
 }
 
@@ -327,7 +330,11 @@ pub(crate) fn poll(l: &mut Live) -> bool {
 pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
     let l = live(s);
     let project = match l.panels.screen {
-        Screen::Conversation => l.app.active_project.as_deref()?,
+        Screen::Conversation => {
+            &l.app.sessions[crate::split::composer_target(l)?]
+                .scope
+                .project
+        }
         Screen::Home if !l.base_obscured() => l.app.home.draft.project.as_deref()?,
         _ => return None,
     };
@@ -355,8 +362,8 @@ pub(crate) fn banner(s: &Workspace, k: &Kit) -> Option<El> {
             true,
         ),
         _ if l.panels.screen == Screen::Conversation
-            && l.app
-                .selected
+            && crate::split::composer_target(l)
+                .or(l.app.selected)
                 .is_some_and(|i| !l.app.sessions[i].scope.provider_available()) =>
         {
             (

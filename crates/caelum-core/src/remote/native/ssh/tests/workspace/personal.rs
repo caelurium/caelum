@@ -244,8 +244,36 @@ fn native_personal_opencode_over_openssh() {
     let port = environment("CAELUM_NATIVE_SSH_PORT").parse().unwrap();
     let mut desktop = attach_with("127.0.0.1", &root, Some(port), true, "ssh-fixture/opencode");
     desktop.connected();
+    assert_eq!(desktop.client.terminal().unwrap().root(), root);
+    let project = desktop.binding.project.clone();
+    let Reply::Task(TaskReply::SshBranches {
+        listing,
+        checked_out,
+    }) = desktop.request(Command::Task(Task::Worktrees {
+        project: project.clone(),
+        directory: String::new(),
+    }))
+    else {
+        panic!("expected Git branches on the OpenCode connection");
+    };
+    assert_eq!(listing.project.path, project);
+    assert_eq!(checked_out["main"], root);
+    let Reply::Task(TaskReply::SshWorktree(child)) =
+        desktop.request(Command::Task(Task::CreateWorktree {
+            project: project.clone(),
+            base: "main".into(),
+            branch: "work/opencode".into(),
+            directory: String::new(),
+        }))
+    else {
+        panic!("expected a worktree on the OpenCode connection");
+    };
+    assert_eq!(
+        PathBuf::from(child),
+        crate::worktrees::destination_preview(&listing, "work/opencode")
+    );
     let scope = Scope {
-        project: desktop.binding.project.clone(),
+        project,
         provider: Provider::OpenCode,
     };
     let Reply::Choices(choices) = desktop.request(Command::Choices(scope)) else {

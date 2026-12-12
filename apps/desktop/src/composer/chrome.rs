@@ -21,14 +21,14 @@ static COMPUTER: Icon = Icon {
 };
 
 #[derive(Clone, PartialEq, Eq)]
-enum Draft {
+pub(crate) enum Draft {
     Home(u64),
     Session(usize),
     Boat(String, String),
 }
 
 impl Draft {
-    fn current(l: &Live) -> Option<Self> {
+    pub(crate) fn current(l: &Live) -> Option<Self> {
         match l.panels.screen {
             Screen::Home => Some(Self::Home(l.app.home.generation())),
             Screen::Remote => {
@@ -49,7 +49,7 @@ impl Draft {
         }
     }
 
-    fn project<'a>(&self, l: &'a Live) -> Option<&'a str> {
+    pub(crate) fn project<'a>(&self, l: &'a Live) -> Option<&'a str> {
         match self {
             Self::Home(_) => l.app.home.draft.project.as_deref(),
             Self::Session(i) => {
@@ -66,7 +66,7 @@ impl Draft {
         }
     }
 
-    fn provider(&self, l: &Live) -> Provider {
+    pub(crate) fn provider(&self, l: &Live) -> Provider {
         match self {
             Self::Home(_) => l.app.home_provider(),
             Self::Session(i) => l.app.sessions[*i].scope.provider,
@@ -110,7 +110,21 @@ pub(super) struct Menu(Draft, Kind);
 
 fn open(s: &mut Workspace, kind: Kind) {
     let l = live_mut(s);
-    l.composer.menu = Draft::current(l).map(|o| Menu(o, kind));
+    let owner = Draft::current(l);
+    if matches!(kind, Kind::Target)
+        && let Some(draft) = &owner
+        && draft
+            .checkout(l)
+            .is_some_and(|c| c.ssh_machine_id().is_some())
+        && let Some(project) = draft.project(l)
+        && crate::remote::native::project_ready(l, project)
+    {
+        l.app.task(caelum_core::application::Task::Worktrees {
+            project: project.into(),
+            directory: String::new(),
+        });
+    }
+    l.composer.menu = owner.map(|o| Menu(o, kind));
 }
 
 fn close(s: &mut Workspace) {
@@ -211,7 +225,8 @@ fn popup(s: &Workspace, k: &Kit, draft: &Draft, layers: &mut Vec<El>) {
                     .disabled(!item.enabled)
                     .focusable(item.enabled)
                     .on_press_tx(move |s: &mut Workspace, tx| {
-                        if Draft::current(live(s)).as_ref() == Some(&draft)
+                        if actions[i].enabled
+                            && Draft::current(live(s)).as_ref() == Some(&draft)
                             && live(s).composer.menu.as_ref().is_some_and(|m| m.1 == kind)
                         {
                             close(s);
@@ -297,6 +312,15 @@ fn chip(kind: Kind, glyph: &'static Icon, value: &str, k: &Kit) -> El {
 fn target_chip(s: &Workspace, k: &Kit) -> Option<El> {
     let l = live(s);
     let draft = Draft::current(l)?;
+    if let Some(pending) = &l.remote.ssh_switch {
+        let label = format!("Opening {}…", pending.name());
+        return Some(
+            chip(Kind::Target, &ui::SERVER, &label, k)
+                .label("Cancel target switch")
+                .help(format!("{label} Click to cancel"))
+                .on_press(crate::remote::ssh_target::cancel),
+        );
+    }
     let vm = draft.checkout(l);
     let switching = draft.project(l).is_some_and(|project| {
         l.app

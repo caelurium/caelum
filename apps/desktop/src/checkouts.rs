@@ -79,6 +79,16 @@ fn refresh_task(app: &Application, project: &str) -> Task {
 
 pub fn manage(s: &mut Workspace, project: String) {
     let l = live_mut(s);
+    if l.app
+        .native_checkout(&project)
+        .is_some_and(|c| c.ssh_machine_id().is_some())
+    {
+        if crate::remote::native::git_ready(l, &project) {
+            let provider = crate::worktree::provider(l, &project);
+            crate::worktree::open(s, project, provider);
+        }
+        return;
+    }
     let project = l.app.group_path(&project).to_owned();
     l.checkouts.provider = crate::worktree::provider(l, &project);
     refresh(l, &project);
@@ -154,9 +164,10 @@ pub(crate) fn navigation_path(l: &Live) -> Option<&str> {
 }
 
 /// Checkout shown by Home, the focused conversation pane, or the remote screen.
-/// Native runner lanes share their owning checkout for navigation and shells.
+/// Boat runners use the base VM's terminal. Personal machines use the open
+/// provider's verified transport, including on an OpenCode-only host.
 pub(crate) fn displayed_checkout(l: &Live) -> Option<String> {
-    use caelum_core::remote::native::{checkout_id, project_key};
+    use caelum_core::remote::native::{checkout_id, lane, project_key};
     let project = match l.panels.screen {
         Screen::Remote => return l.app.remote.saved.selected.as_deref().map(project_key),
         Screen::Home => l.app.home.draft.project.as_deref(),
@@ -174,7 +185,11 @@ pub(crate) fn displayed_checkout(l: &Live) -> Option<String> {
         }
         _ => navigation_path(l),
     }?;
-    Some(checkout_id(project).map_or_else(|| project.to_owned(), project_key))
+    Some(match checkout_id(project) {
+        Some(id) if l.app.personal_checkout(id) => project_key(lane(project).unwrap_or(id)),
+        Some(id) => project_key(id),
+        None => project.to_owned(),
+    })
 }
 
 pub fn select_project(s: &mut Workspace, path: &str) {
@@ -191,7 +206,10 @@ pub fn select_project(s: &mut Workspace, path: &str) {
 }
 
 pub fn select(s: &mut Workspace, path: &str) {
-    let l = live_mut(s);
+    select_live(live_mut(s), path);
+}
+
+pub(crate) fn select_live(l: &mut Live, path: &str) {
     if l.panels.screen == Screen::Home {
         crate::home::select_destination(l, Some(path));
         return;
@@ -298,6 +316,15 @@ pub fn project_name<'a>(app: &'a Application, project: &'a str) -> &'a str {
 
 /// The exact checkout shown in the Home destination and its Terminal.
 pub(crate) fn checkout_label(app: &Application, path: &str) -> String {
+    if let Some(source) = app.ssh_source(path)
+        && app.projects.iter().any(|p| p.path == source)
+    {
+        return format!(
+            "{} · {}",
+            checkout_label(app, source),
+            project_name(app, path)
+        );
+    }
     let root = app.group_path(path);
     let project = project_name(app, root);
     if let Some(personal) = app

@@ -130,6 +130,14 @@ impl Workspace {
     }
 
     pub fn home_set_provider(&mut self, provider: Provider) {
+        if let Some(scope) = self.home_ssh_scope(provider) {
+            if self.home.draft.project.as_ref() != Some(&scope.project) {
+                self.home.draft.options = self.project_options(&scope);
+                self.home.draft.provider = Some(provider);
+                self.home_select_project(scope.project);
+                return;
+            }
+        }
         let available = self.available_providers(self.home.draft.project.as_deref());
         if !available.is_empty() && !available.contains(&provider) {
             return;
@@ -179,7 +187,7 @@ impl Workspace {
             self.refresh_choices_for(scope);
         }
         self.task(Task::Worktrees {
-            project: self.group_path(&project).into(),
+            project: self.worktree_project(&project).into(),
             directory: self.preferences.worktree_directory.clone(),
         });
     }

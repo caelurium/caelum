@@ -165,7 +165,12 @@ impl Results {
                 name: project.name.clone(),
                 duplicate_name: names[project.name.as_str()] > 1,
                 available,
-                selected: selected.as_deref() == Some(project.path.as_str()),
+                selected: selected.as_deref().is_some_and(|path| {
+                    path == project.path
+                        || app
+                            .ssh_source(path)
+                            .is_some_and(|source| app.group_path(source) == project.path)
+                }),
                 parent_matches: parent_match,
                 expanded,
                 disclosure,
