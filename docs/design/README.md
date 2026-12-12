@@ -62,6 +62,10 @@ clock opens the selected thread’s timeline. Files uses the same switcher for
 crowded tabs or duplicate names, with parent folders below the filenames.
 Long filenames shorten in the middle, keeping the start and extension together.
 
+The leaf beside the clock changes from [outlined](previews/rune-dark-work-fold-exit-small.png)
+to [filled](previews/rune-dark-work-fold-exit-peaceful-small.png) when **Peaceful mode**
+is on. It hides routine tool calls and reasoning but keeps failed commands visible.
+
 | Open threads | Open files |
 | --- | --- |
 | ![Thread switcher with project and provider names](previews/rune-dark-thread-switcher-small.png) | ![File switcher with the full filename and parent directory](previews/rune-light-file-switcher-small.png) |

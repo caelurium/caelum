@@ -420,39 +420,23 @@ fn peaceful_toggle(s: &Workspace, k: &Kit) -> Option<El> {
     }
     let active = l.app.preferences.peaceful_mode;
     let button = if active {
-        k.interactive(
-            row()
-                .h(28.0)
-                .px(8.0)
-                .gap(5.0)
-                .center_y()
-                .radius(6.0)
-                .fill(k.alpha(k.c.bg_accent, 0.14))
-                .border(1.0, k.alpha(k.c.text_accent, 0.25))
-                .child(icon(&ui::PEACEFUL, 13.0).color(k.c.text_accent))
-                .child(
-                    text("Peaceful")
-                        .font(k.ty.small_medium)
-                        .color(k.c.text_accent),
-                ),
-        )
-        .role("button")
-        .label("Disable peaceful mode")
-        .help("Show tool calls and reasoning")
-        .focusable(true)
-        .focus_ring(1.5, 0.0, k.c.border_focus)
-        .on_press(|s: &mut Workspace| {
-            live::live_mut(s).app.preferences.peaceful_mode = false;
-        })
+        quiet_button(&ui::PEACEFUL_FILLED, "Peaceful mode")
+            .variant(IconButtonVariant::Ghost)
+            .help("Peaceful mode · Show tools and reasoning")
     } else {
-        quiet_button(&ui::PEACEFUL, "Enable peaceful mode")
+        quiet_button(&ui::PEACEFUL, "Peaceful mode")
+            .help("Peaceful mode · Hide tools and reasoning")
+    };
+    Some(
+        button
             .on_press(|s: &mut Workspace| {
-                live::live_mut(s).app.preferences.peaceful_mode = true;
+                let p = &mut live::live_mut(s).app.preferences;
+                p.peaceful_mode = !p.peaceful_mode;
             })
             .build(k)
-            .help("Hide tool calls and reasoning")
-    };
-    Some(button.key("peaceful-mode-toggle"))
+            .checked(active)
+            .key("peaceful-mode-toggle"),
+    )
 }
 
 fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {

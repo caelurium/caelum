@@ -116,8 +116,8 @@ pub(crate) fn view(
     {
         trailing = trailing
             .children(crate::subagents::parent_back_button(s, k, index))
-            .children(live::browse_button(s, k, index))
-            .child(live::session_badges(s, k, index, false));
+            .child(live::session_badges(s, k, index, false))
+            .children(live::browse_button(s, k, index));
     }
     let bar = shell::WindowTitlebar::from_insets(cx.chrome_insets())
         .key("workspace-titlebar")

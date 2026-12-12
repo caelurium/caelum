@@ -614,7 +614,12 @@ pub static BOOKMARK: Icon = Icon {
 pub static PEACEFUL: Icon = Icon {
     name: "peaceful",
     view: 16.0,
-    body: r#"<path d="M13 3C7.5 3 3.5 6.5 3 13c6.5-.5 10-4.5 10-10ZM3 13l4.5-4.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    body: r#"<path d="M13.4 2.3C10.7 4.2 7.3 3.1 4.7 5.5a4.3 4.3 0 0 0-.5 5.9c1.7 1.9 5 1.8 7-.3 2.2-2.3 2.6-5.9 2.2-8.8ZM2.3 13.7c1.6-3.1 4-5.3 7-6.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+pub static PEACEFUL_FILLED: Icon = Icon {
+    name: "peaceful-filled",
+    view: 16.0,
+    body: r#"<path d="M14 2.2a.6.6 0 0 0-.95-.4c-2.5 1.7-6 .7-8.75 3.25a4.9 4.9 0 0 0-.85 6.35l-1.7 2.1a.6.6 0 0 0 1.05.6C4.4 10.8 7 8.3 10.3 6.9c-2.5 1.8-4.2 3.7-5.4 5.7 2.1 1.2 5 .7 6.75-1.1C14.1 9 14.4 5.2 14 2.2Z" fill="currentColor"/>"#,
 };
 
 pub fn provider_name(provider: caelum_core::application::Provider) -> &'static str {
