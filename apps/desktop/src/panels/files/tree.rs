@@ -344,18 +344,9 @@ fn item(l: &Live, project: &str, node: &Node, mut r: TreeRow<'_>, k: &Kit) -> El
     if let Some(description) = description {
         row = row.description(description);
     }
-    if let Node::Entry(path) = node {
-        row = crate::context::path(
-            row.label(path).help(path),
-            project.into(),
-            path.clone(),
-            r.expanded.is_some(),
-            r.id.into(),
-        );
-    }
     let cursor = r.id.to_owned();
     let owner = project.to_owned();
-    row.on_press_tx(move |s: &mut Workspace, tx| {
+    let press = move |s: &mut Workspace, tx: &mut Tx| {
         let l = live_mut(s);
         if context_project(l).as_ref() != Some(&owner) {
             return;
@@ -368,7 +359,19 @@ fn item(l: &Live, project: &str, node: &Node, mut r: TreeRow<'_>, k: &Kit) -> El
         }
         tx.focus(LIST, false);
         activate(l, &cursor);
-    })
+    };
+    if let Node::Entry(path) = node {
+        crate::context::path(
+            row.label(path).help(path),
+            project.into(),
+            path.clone(),
+            r.expanded.is_some(),
+            r.id.into(),
+            press,
+        )
+    } else {
+        row.on_press_tx(press)
+    }
 }
 
 fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {

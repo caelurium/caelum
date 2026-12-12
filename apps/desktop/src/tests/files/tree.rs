@@ -6,6 +6,101 @@ use caelum_protocol::{ProjectEntryKind, ProjectFileEntry, ProjectSearchMode as M
 const PROJECT: &str = "/projects/caelum";
 
 #[test]
+fn file_links_and_attachments_follow_the_focused_split_without_replacing_a_pane() {
+    use crate::split::{self, ActivePane, SplitOrientation};
+
+    let mut rt = design_runtime("files-tree", (1440., 950.));
+    rt.update(|s, _| split::open_session(s, 1, SplitOrientation::Vertical));
+    advance(&mut rt, 0.3);
+    click(&mut rt, "attach-preview");
+    let l = live(&rt.state);
+    assert!(l.app.sessions[0].attachments.is_empty());
+    assert_eq!(l.app.sessions[1].attachments[0].path, "src/main.rs");
+
+    secondary(&mut rt, "file-tree-src/theme.rs");
+    choose_context(&mut rt, "Add to prompt");
+    let app = &live(&rt.state).app;
+    assert!(app.attachment_reads(0).is_empty());
+    assert_eq!(app.attachment_reads(1)[0].1, "src/theme.rs");
+
+    rt.update(|s, tx| {
+        split::focus_pane(s, ActivePane::Primary);
+        crate::panels::open_link(s, 1, "tests/restore.rs#L8", tx);
+    });
+    advance(&mut rt, 0.3);
+    let l = live(&rt.state);
+    assert_eq!(l.app.selected, Some(0));
+    assert_eq!(l.secondary_session(), Some(1));
+    assert_eq!(split::composer_target(l), Some(1));
+    assert!(element(&rt, "file-tree-tests/restore.rs").item_selected);
+}
+
+#[test]
+fn parking_a_split_shows_the_visible_checkout_and_restores_the_other_when_widened() {
+    let mut rt = design_runtime("files-tree", (1440., 950.));
+    rt.update(|s, _| {
+        live_mut(s).app.projects.push(caelum_protocol::ProjectInfo {
+            name: "other".into(),
+            path: "/other".into(),
+        });
+        crate::split::open_checkout(s, "/other", crate::split::SplitOrientation::Vertical);
+    });
+    advance(&mut rt, 0.3);
+    assert!(rt.find("file-tree-src/main.rs").is_none());
+    assert!(live_mut(&mut rt.state).app.commands().iter().any(|(_, cmd)| matches!(
+        cmd, Command::Task(Task::Directory { project, path, .. }) if project == "/other" && path.is_empty()
+    )));
+    rt.set_viewport((800., 620.), 1.);
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "file-tree-src/main.rs").item_selected);
+    click(&mut rt, "attach-preview");
+    assert_eq!(
+        live(&rt.state).app.sessions[0].attachments[0].path,
+        "src/main.rs"
+    );
+    rt.set_viewport((1440., 950.), 1.);
+    advance(&mut rt, 0.3);
+    assert!(rt.find("file-tree-src/main.rs").is_none());
+    assert_eq!(
+        crate::panels::inspector_project(live(&rt.state)).as_deref(),
+        Some("/other")
+    );
+}
+
+#[test]
+fn home_browses_and_attaches_from_its_destination_instead_of_the_last_session() {
+    let mut rt = design_runtime("files-tree", (1280., 900.));
+    rt.update(|s, _| {
+        crate::home::open(s);
+        let l = live_mut(s);
+        l.app.active_project = Some("/previous".into());
+        l.app.home_select_project(PROJECT.into());
+        l.app.commands();
+        crate::panels::show(s, crate::panels::Screen::Files);
+    });
+    advance(&mut rt, 0.3);
+    let commands = live_mut(&mut rt.state).app.commands();
+    assert!(commands.iter().any(|(_, cmd)| matches!(
+        cmd, Command::Task(Task::Directory { project, path, .. }) if project == PROJECT && path.is_empty()
+    )));
+    assert!(element(&rt, "file-tree-src/main.rs").item_selected);
+    click(&mut rt, "attach-preview");
+    let app = &live(&rt.state).app;
+    assert_eq!(app.home.draft.attachments[0].path, "src/main.rs");
+    assert!(
+        app.home.draft.attachments[0]
+            .content
+            .contains("Workspace::restore")
+    );
+    assert!(app.sessions[0].attachments.is_empty());
+    assert_eq!(app.active_project.as_deref(), Some("/previous"));
+    rt.update(|s, _| live_mut(s).app.home_select_general());
+    advance(&mut rt, 0.3);
+    assert!(rt.find("file-tree-src/main.rs").is_none());
+    assert!(rt.find("attach-preview").is_none());
+}
+
+#[test]
 fn folder_navigation_keeps_the_open_file_until_activation() {
     let mut rt = design_runtime("files-tree", (800., 620.));
     let main = "file-tree-src/main.rs";
@@ -259,6 +354,23 @@ fn reply(rt: &mut Runtime<Workspace>, id: u64, matches: serde_json::Value) {
 }
 
 #[test]
+fn opening_a_search_match_from_its_menu_keeps_the_chosen_line() {
+    let mut rt = design_runtime("files-search", (800., 620.));
+    let hit = "file-result-src/application/workspace.rs-28";
+    secondary(&mut rt, hit);
+    choose_context(&mut rt, "Open file");
+    assert!(element(&rt, hit).item_selected);
+    assert_eq!(
+        live(&rt.state).panels.pending_line,
+        Some((PROJECT.into(), "src/application/workspace.rs".into(), 28))
+    );
+    secondary(&mut rt, hit);
+    choose_context(&mut rt, "Close file");
+    assert!(live(&rt.state).panels.pending_line.is_none());
+    assert!(rt.find("attach-preview").is_some());
+}
+
+#[test]
 fn a_late_or_replaced_search_result_cannot_open_the_wrong_file() {
     let mut rt = design_runtime("files-tree", (800., 620.));
     fill(&mut rt, "file-search", "main");
@@ -374,13 +486,11 @@ fn search_debounces_and_only_opens_a_result_from_the_current_mode_and_checkout()
 
     fill(&mut rt, "file-search", "private");
     rt.update(|s, _| {
-        let l = live_mut(s);
-        l.app.active_project = Some("/another".into());
-        l.app
-            .services
-            .checkouts
-            .entry("/another".into())
-            .or_default();
+        live_mut(s).app.projects.push(caelum_protocol::ProjectInfo {
+            name: "another".into(),
+            path: "/another".into(),
+        });
+        crate::checkouts::select(s, "/another");
     });
     advance(&mut rt, 0.4);
     assert_eq!(element(&rt, "file-search").text.as_deref(), Some(""));

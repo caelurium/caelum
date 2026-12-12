@@ -44,7 +44,7 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
             live_mut(s).app.preferences.density = density;
             live_mut(s).focus();
         }
-        Action::Files => panels::show(s, Screen::Files),
+        Action::Files => panels::find_files(s, false),
         Action::Changes => panels::show(s, Screen::Changes),
         Action::Terminal => panels::open_terminal(s, tx),
         Action::Runner => crate::runner::open(s),

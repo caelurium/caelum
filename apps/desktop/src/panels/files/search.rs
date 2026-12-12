@@ -279,31 +279,31 @@ impl Search {
             k.interactive(ui::selected_row(result, selected, k))
                 .role("button")
                 .label(label)
-                .focus_selected(selected)
-                .on_press_tx(move |s: &mut Workspace, tx| {
-                    let l = live_mut(s);
-                    if super::context_project(l).as_ref() != Some(&owner) {
-                        return;
-                    }
-                    let search = &mut l.panels.browser.search;
-                    let Some(results) = search.matches(&l.app, &owner) else {
-                        return;
-                    };
-                    if !results
-                        .matches
-                        .iter()
-                        .any(|r| r.path == path && r.line == line)
-                    {
-                        return;
-                    }
-                    search.cursor = Some((path.clone(), line));
-                    open(l, &owner, &path, line);
-                    tx.focus(FIELD, false);
-                }),
+                .focus_selected(selected),
             project.into(),
             hit.path.clone(),
             false,
             key,
+            move |s, tx| {
+                let l = live_mut(s);
+                if super::context_project(l).as_ref() != Some(&owner) {
+                    return;
+                }
+                let search = &mut l.panels.browser.search;
+                let Some(results) = search.matches(&l.app, &owner) else {
+                    return;
+                };
+                if !results
+                    .matches
+                    .iter()
+                    .any(|r| r.path == path && r.line == line)
+                {
+                    return;
+                }
+                search.cursor = Some((path.clone(), line));
+                open(l, &owner, &path, line);
+                tx.focus(FIELD, false);
+            },
         )
     }
 }

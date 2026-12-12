@@ -20,16 +20,11 @@ pub(super) struct Browser {
     height: f32,
 }
 
-pub(super) fn project(app: &Application, screen: Screen) -> Option<String> {
-    if screen == Screen::Remote {
-        let id = app.remote.saved.selected.as_deref()?;
-        return Some(caelum_core::remote::native::project_key(id));
+pub(crate) fn context_project(l: &Live) -> Option<String> {
+    if l.panels.screen == Screen::Remote {
+        return crate::checkouts::displayed_checkout(l);
     }
-    app.active_project.clone()
-}
-
-fn context_project(l: &Live) -> Option<String> {
-    project(&l.app, l.panels.screen)
+    crate::checkouts::displayed_project(l).map(str::to_owned)
 }
 
 fn sync_owner(l: &mut Live) -> bool {
@@ -41,6 +36,25 @@ fn sync_owner(l: &mut Live) -> bool {
     browser.project = owner;
     browser.tree = Default::default();
     browser.search = Default::default();
+    // A pane or Home destination can change while the inspector stays open.
+    if l.panels.screen != Screen::Remote
+        && let Some(project) = &browser.project
+        && !l
+            .app
+            .services
+            .checkouts
+            .get(project)
+            .is_some_and(|c| c.directories.contains_key(""))
+    {
+        let root = Task::Directory {
+            project: project.clone(),
+            path: String::new(),
+            offset: 0,
+        };
+        if !l.app.services.busy(&root) && l.app.services.error(&root).is_none() {
+            refresh_tree(&mut l.app, project);
+        }
+    }
     true
 }
 
@@ -50,6 +64,9 @@ pub(crate) fn poll(l: &mut Live, tx: &mut Tx) -> bool {
     let Some(project) = &browser.project else {
         return changed;
     };
+    if changed {
+        tx.wake_after(std::time::Duration::ZERO);
+    }
     if browser.search.active() {
         browser.search.poll(&mut l.app, project, l.clock, tx) || changed
     } else {
@@ -96,6 +113,26 @@ fn select_tab(s: &mut Workspace, path: &str, tx: &mut Tx) {
     }
     l.app.open_file(project, path.to_owned());
     l.panels.browser.tree.reveal(path);
+}
+
+pub(crate) fn close_file(l: &mut Live, project: &str, path: &str) {
+    let Some(checkout) = l.app.services.checkouts.get_mut(project) else {
+        return;
+    };
+    checkout.tabs.retain(|p| p != path);
+    if checkout.selected_file.as_deref() == Some(path) {
+        checkout.selected_file = checkout.tabs.last().cloned();
+    }
+    let panels = &mut l.panels;
+    panels
+        .source_selections
+        .remove(&(project.into(), path.into()));
+    panels
+        .selection
+        .take_if(|s| s.project == project && s.path == path);
+    panels
+        .pending_line
+        .take_if(|(p, f, _)| p == project && f == path);
 }
 
 fn tab_switcher(s: &Workspace, k: &Kit) -> El {
@@ -229,9 +266,8 @@ pub(super) fn controls(l: &Live, k: &Kit) -> Option<El> {
 }
 
 pub(super) fn files(s: &Workspace, k: &Kit) -> El {
-    let project = live(s).app.active_project.clone();
-    match project {
-        Some(project) => files_at(s, k, &project),
+    match crate::checkouts::displayed_project(live(s)) {
+        Some(project) => files_at(s, k, project),
         None => ui::empty(
             "No project open",
             "Open a project to browse, search and read its files.",
@@ -376,28 +412,7 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
         let name = path.rsplit('/').next().unwrap_or(&path);
         let width = natural.min(limit);
         let close = quiet_button(&glyphs::CLOSE, "Close file")
-            .on_press(move |s: &mut Workspace| {
-                {
-                    let c = live_mut(s)
-                        .app
-                        .services
-                        .checkouts
-                        .get_mut(&close_project)
-                        .unwrap();
-                    c.tabs.retain(|p| p != &close_path);
-                    if c.selected_file.as_ref() == Some(&close_path) {
-                        c.selected_file = c.tabs.last().cloned();
-                    }
-                }
-                let target = (close_project.clone(), close_path.clone());
-                let panels = &mut live_mut(s).panels;
-                panels.source_selections.remove(&target);
-                if panels.selection.as_ref().is_some_and(|selection| {
-                    selection.project == target.0 && selection.path == target.1
-                }) {
-                    panels.selection = None;
-                }
-            })
+            .on_press(move |s: &mut Workspace| close_file(live_mut(s), &close_project, &close_path))
             .build(k)
             .key(close_key)
             .label(format!("Close {path}"))
@@ -446,12 +461,12 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
             })
             .focusable(true)
             .focus_selected(selected)
-            .focus_ring(1.5, -1.5, k.c.border_focus)
-            .on_press_tx(move |s, tx| select_tab(s, &path, tx)),
+            .focus_ring(1.5, -1.5, k.c.border_focus),
             context_project,
             context_path,
             false,
             context_key,
+            move |s, tx| select_tab(s, &path, tx),
         ));
     }
     if !checkout.tabs.is_empty() {

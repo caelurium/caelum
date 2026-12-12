@@ -180,13 +180,11 @@ pub(crate) fn worktree_branch<'a>(app: &'a Application, tree: &'a GitWorktree) -
     })
 }
 
-/// Checkout shown by Home, the focused conversation pane, or the remote screen.
-/// Boat runners use the base VM's terminal. Personal machines use the open
-/// provider's verified transport, including on an OpenCode-only host.
-pub(crate) fn displayed_checkout(l: &Live) -> Option<String> {
-    use caelum_core::remote::native::{checkout_id, lane, project_key};
-    let project = match l.panels.screen {
-        Screen::Remote => return l.app.remote.saved.selected.as_deref().map(project_key),
+/// The exact project owning the visible draft. A parked split can leave
+/// `active_project` pointing at the hidden pane until the window widens.
+pub(crate) fn displayed_project(l: &Live) -> Option<&str> {
+    match l.panels.screen {
+        Screen::Remote => None,
         Screen::Home | Screen::Conversation => focused_project(l),
         _ if crate::split::composer_target(l).is_some() => focused_project(l),
         _ if l
@@ -198,7 +196,17 @@ pub(crate) fn displayed_checkout(l: &Live) -> Option<String> {
             None
         }
         _ => navigation_path(l),
-    }?;
+    }
+}
+
+/// Boat runners use the base VM's terminal. Personal machines use the open
+/// provider's verified transport, including on an OpenCode-only host.
+pub(crate) fn displayed_checkout(l: &Live) -> Option<String> {
+    use caelum_core::remote::native::{checkout_id, lane, project_key};
+    if l.panels.screen == Screen::Remote {
+        return l.app.remote.saved.selected.as_deref().map(project_key);
+    }
+    let project = displayed_project(l)?;
     Some(match checkout_id(project) {
         Some(id) if l.app.personal_checkout(id) => project_key(lane(project).unwrap_or(id)),
         Some(id) => project_key(id),

@@ -75,7 +75,11 @@ fn open(s: &mut Workspace, project: &str, base: Option<&str>, url: &str, index: 
         let live = live_mut(s);
         live.panels.clear_routes();
         if let Some(index) = index {
-            live.app.select(index);
+            if live.shows_split(live.window_width.get()) {
+                crate::split::choose_session(live, index);
+            } else {
+                live.app.select(index);
+            }
         }
         super::files::open(live, project, &path, line);
         live.panels.inspector = Screen::Files;

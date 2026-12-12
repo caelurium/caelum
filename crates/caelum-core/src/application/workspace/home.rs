@@ -45,6 +45,28 @@ impl Home {
         matches!(self.target, Target::Opening(_))
     }
 
+    fn has_attachment_room(&mut self) -> bool {
+        if self.attaching + self.draft.attachments.len() >= 16 {
+            self.error = Some("Attach at most 16 items per message".into());
+            return false;
+        }
+        true
+    }
+
+    /// A preview already has the exact file or selection the user saw.
+    pub fn attach(&mut self, attachment: Attachment) {
+        self.draft.attachments.retain(|a| {
+            !(a.kind == attachment.kind
+                && a.path == attachment.path
+                && a.start_line == attachment.start_line
+                && a.end_line == attachment.end_line
+                && a.content == attachment.content)
+        });
+        if self.has_attachment_room() {
+            self.draft.attachments.push(attachment);
+        }
+    }
+
     pub(super) fn forget_project(&mut self, project: &str) {
         if self.draft.project.as_deref() == Some(project) {
             *self = Self {
@@ -234,8 +256,7 @@ impl Workspace {
     }
 
     fn home_attachment(&mut self, name: String, task: Task) {
-        if self.home.attaching + self.home.draft.attachments.len() >= 16 {
-            self.home.error = Some("Attach at most 16 items per message".into());
+        if !self.home.has_attachment_room() {
             return;
         }
         self.home.attaching += 1;
@@ -305,12 +326,7 @@ impl Workspace {
                         return;
                     }
                 };
-                self.home.draft.attachments.retain(|a| {
-                    !(a.kind == attachment.kind
-                        && a.path == attachment.path
-                        && a.content == attachment.content)
-                });
-                self.home.draft.attachments.push(attachment);
+                self.home.attach(attachment);
             }
         }
     }

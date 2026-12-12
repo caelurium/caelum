@@ -17,6 +17,7 @@ use std::rc::Rc;
 
 use crate::{
     Workspace,
+    composer::chrome::Draft,
     live::{Live, live, live_mut},
     panels, ui,
 };
@@ -98,6 +99,7 @@ struct Scope {
 impl Scope {
     fn of(l: &Live) -> Self {
         let session = crate::split::composer_target(l).or(l.app.selected);
+        let project = panels::inspector_project(l);
         Self {
             session,
             remote: l.app.remote.saved.selected.as_ref().and_then(|id| {
@@ -108,7 +110,6 @@ impl Scope {
                     .get(id)
                     .map(|c| (id.clone(), c.thread.editor_key(id).to_owned()))
             }),
-            project: l.app.active_project.clone(),
             screen: l.panels.screen,
             inspector: l.panels.inspector,
             overlay: l.panels.overlay(),
@@ -118,12 +119,11 @@ impl Scope {
             side: session.filter(|i| l.commands.side_editors.contains_key(i)),
             question: session
                 .and_then(|index| crate::questions::active(l, index).map(|p| p.request_id.clone())),
-            file: l
-                .app
-                .active_project
+            file: project
                 .as_ref()
                 .and_then(|p| l.app.services.checkouts.get(p))
                 .and_then(|c| c.selected_file.clone()),
+            project,
             review: l.panels.review.clone(),
             background: l.app.window_background,
         }
@@ -559,7 +559,7 @@ pub fn file(
     origin: String,
 ) -> El {
     el.on_secondary_press(move |s: &mut Workspace, at, _| {
-        let owner = live(s).app.selected;
+        let owner = Draft::for_file(live(s), &project);
         let project = project.clone();
         let path = path.clone();
         let content = content.clone();
@@ -581,9 +581,7 @@ pub fn file(
             .item(
                 Item::new("attach", "Add to prompt")
                     .icon(&ui::FILE)
-                    .enabled(
-                        owner.is_some_and(|i| live(s).app.sessions[i].scope.project == project),
-                    ),
+                    .enabled(owner.is_some()),
             )
             .item(
                 Item::new("reveal", "Reveal in Finder")
@@ -598,12 +596,12 @@ pub fn file(
                     .join(&path)
                     .to_string_lossy(),
             ),
-            "attach" if live(s).app.selected == owner => {
-                if let Some(i) = owner.filter(|&i| live(s).app.sessions[i].scope.project == project)
-                {
-                    live_mut(s).app.attach(
-                        i,
-                        Attachment::new(path.clone(), content.clone(), range, false),
+            "attach" => {
+                if let Some(draft) = owner {
+                    draft.attach_snapshot(
+                        live_mut(s),
+                        &project,
+                        Attachment::new(path, content, range, false),
                     );
                 }
             }

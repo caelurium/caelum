@@ -1,21 +1,30 @@
 use super::{Item, Menu, show};
 use crate::{
     Workspace,
+    composer::chrome::Draft,
     live::{live, live_mut},
-    panels, ui,
+    ui,
 };
 use caelum_core::application::Task;
-use rune::El;
+use rune::{El, Tx};
 use rune_kit::glyphs;
 
-pub(crate) fn path(el: El, project: String, path: String, directory: bool, origin: String) -> El {
+/// The menu's Open action should use the same target (including a search
+/// result's line number) as a primary click. A folder always opens.
+pub(crate) fn path(
+    el: El,
+    project: String,
+    path: String,
+    directory: bool,
+    origin: String,
+    press: impl Fn(&mut Workspace, &mut Tx) + Clone + 'static,
+) -> El {
     el.key(&origin)
+        .on_press_tx(press.clone())
         .on_secondary_press(move |s: &mut Workspace, at, _| {
             let l = live(s);
-            let owner = l.app.selected;
-            let home = (l.panels.screen == panels::Screen::Home
-                && l.app.home.draft.project.as_ref() == Some(&project))
-            .then(|| l.app.home.generation());
+            let press = press.clone();
+            let owner = Draft::for_file(l, &project);
             let project = project.clone();
             let path = path.clone();
             let opened = l
@@ -48,11 +57,7 @@ pub(crate) fn path(el: El, project: String, path: String, directory: bool, origi
                 menu = menu.separator().item(
                     Item::new("attach", "Add to prompt")
                         .icon(&ui::EDIT)
-                        .enabled(
-                            home.is_some()
-                                || owner
-                                    .is_some_and(|i| l.app.sessions[i].scope.project == project),
-                        ),
+                        .enabled(owner.is_some()),
                 );
             }
             if opened {
@@ -74,10 +79,7 @@ pub(crate) fn path(el: El, project: String, path: String, directory: bool, origi
                         offset: 0,
                     });
                 }
-                "open" => {
-                    live_mut(s).app.open_file(project, path);
-                    panels::show(s, panels::Screen::Files);
-                }
+                "open" => press(s, tx),
                 "relative" => tx.copy(path),
                 "full" => tx.copy(
                     std::path::Path::new(live(s).app.checkout_directory(&project).as_ref())
@@ -85,29 +87,15 @@ pub(crate) fn path(el: El, project: String, path: String, directory: bool, origi
                         .to_string_lossy(),
                 ),
                 "reveal" => live_mut(s).app.task(Task::Reveal { project, path }),
-                "attach" if home.is_some() => {
+                "attach" if Draft::for_file(live(s), &project) == owner => {
                     let l = live_mut(s);
-                    if l.panels.screen == panels::Screen::Home
-                        && home == Some(l.app.home.generation())
-                    {
-                        l.app.home_attach_file(path);
+                    match owner {
+                        Some(Draft::Home(_)) => l.app.home_attach_file(path),
+                        Some(Draft::Session(i)) => l.app.attach_file(i, path),
+                        _ => {}
                     }
                 }
-                "attach" if live(s).app.selected == owner => {
-                    if let Some(i) =
-                        owner.filter(|&i| live(s).app.sessions[i].scope.project == project)
-                    {
-                        live_mut(s).app.attach_file(i, path);
-                    }
-                }
-                "close" => {
-                    if let Some(c) = live_mut(s).app.services.checkouts.get_mut(&project) {
-                        c.tabs.retain(|p| p != &path);
-                        if c.selected_file.as_ref() == Some(&path) {
-                            c.selected_file = c.tabs.last().cloned();
-                        }
-                    }
-                }
+                "close" => crate::panels::close_file(live_mut(s), &project, &path),
                 _ => {}
             });
         })

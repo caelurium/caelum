@@ -8,6 +8,7 @@ use rune_kit::{
 };
 
 use crate::code_view::{self, FileView};
+use crate::composer::chrome::Draft;
 use crate::context::EditMenu;
 use crate::live::{live, live_mut};
 use crate::ui::Button;
@@ -133,6 +134,7 @@ pub(super) fn file(
 }
 
 fn actions(s: &Workspace, k: &Kit, project: &str, path: &str) -> El {
+    let draft = Draft::for_file(live(s), project);
     let has_selection = live(s)
         .panels
         .selection
@@ -156,18 +158,10 @@ fn actions(s: &Workspace, k: &Kit, project: &str, path: &str) -> El {
             })
             .variant(ButtonVariant::GhostMuted)
             .icon(&crate::PLUS)
-            .disabled(live(s).app.selected.is_none_or(|i| {
-                live(s).app.sessions[i].scope.project != project
-                    || live(s).app.sessions[i].archived()
-                    || live(s).app.sessions[i].forgotten()
-            }))
+            .disabled(draft.is_none())
             .on_press(move |s: &mut Workspace| {
                 let live = live_mut(s);
-                let Some(index) = live
-                    .app
-                    .selected
-                    .filter(|i| live.app.sessions[*i].scope.project == project_attach)
-                else {
+                let Some(draft) = &draft else {
                     return;
                 };
                 let Some(file) = live
@@ -191,7 +185,7 @@ fn actions(s: &Workspace, k: &Kit, project: &str, path: &str) -> El {
                     range,
                     file.truncated,
                 );
-                live.app.attach(index, attachment);
+                draft.attach_snapshot(live, &project_attach, attachment);
             })
             .build(k)
             .self_center()

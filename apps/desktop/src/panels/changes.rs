@@ -287,7 +287,7 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
 }
 
 pub(super) fn changes(s: &Workspace, k: &Kit) -> El {
-    let Some(project) = &live(s).app.active_project else {
+    let Some(project) = crate::checkouts::displayed_project(live(s)) else {
         return ui::empty(
             "No project open",
             "Open a project to review its working tree and patches.",
@@ -295,7 +295,7 @@ pub(super) fn changes(s: &Workspace, k: &Kit) -> El {
         );
     };
     let task = Task::Git {
-        project: project.clone(),
+        project: project.into(),
     };
     let busy = live(s).app.services.busy(&task);
     let name = std::path::Path::new(project)
@@ -357,7 +357,7 @@ pub(super) fn changes(s: &Workspace, k: &Kit) -> El {
     if let Some(git) = git {
         let mut files = col().w_full().px(8.0).gap(2.0);
         for change in &git.changes {
-            let project = project.clone();
+            let project = project.to_owned();
             let path = change.path.clone();
             let selected =
                 live(s).panels.change_file.as_ref() == Some(&(project.clone(), path.clone()));

@@ -86,6 +86,10 @@ Press ⌘P to search **Paths** or ⇧⌘F to find **Text** in this checkout.
 Use ↑/↓ to choose a result and Enter to open it at the matching line.
 Escape clears the search and reveals the file in the tree.
 
+**Add to prompt** sends a snapshot of the file or selection to the focused
+conversation. In a split, opening a file link keeps both panes in place.
+On Home, Files follows the draft’s chosen checkout, including over SSH.
+
 | Project files | Search inside files |
 | --- | --- |
 | ![Nested folders, a modified file and the selected main.rs](previews/rune-dark-files-tree.png) | ![Compact text search with highlighted matches and line numbers](previews/rune-light-files-search-small.png) |

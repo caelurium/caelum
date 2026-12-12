@@ -277,7 +277,7 @@ fn commands(s: &Workspace, entries: &mut Vec<Entry>) {
             Action::Worktrees,
         ));
     }
-    if has_project {
+    if crate::panels::inspector_project(l).is_some() {
         entries.extend([
             Entry::cmd(
                 "Project files",
@@ -293,14 +293,16 @@ fn commands(s: &Workspace, entries: &mut Vec<Entry>) {
                 "diff status review",
                 Action::Changes,
             ),
-            Entry::cmd(
-                "Git checkpoints",
-                "Inspect per-turn Git snapshots and restore checkout files",
-                None,
-                "checkpoint snapshot rewind restore undo diff",
-                Action::Checkpoints,
-            ),
         ]);
+    }
+    if has_project {
+        entries.push(Entry::cmd(
+            "Git checkpoints",
+            "Inspect per-turn Git snapshots and restore checkout files",
+            None,
+            "checkpoint snapshot rewind restore undo diff",
+            Action::Checkpoints,
+        ));
         if crate::runner::active_project(s).is_some() {
             entries.push(Entry::cmd(
                 "Run checkout command",

@@ -44,7 +44,9 @@ pub use changes::select_change;
 pub use context_breakdown::context_meter;
 pub use context_breakdown::context_pill;
 use files::find_next;
-pub(crate) use files::{file_search_scene, poll as poll_files};
+pub(crate) use files::{
+    close_file, context_project as inspector_project, file_search_scene, poll as poll_files,
+};
 pub use links::open_link;
 pub use overlays::overlays;
 pub use queue::composer_context;
@@ -352,7 +354,7 @@ impl Panels {
             self.pending_line = None;
         }
     }
-    fn sync(&mut self, app: &Application, review_visible: bool) -> bool {
+    fn sync(&mut self, app: &Application, project: Option<String>, review_visible: bool) -> bool {
         let mut form_changed = self.worktree_mut().is_some_and(|form| form.sync(app));
         form_changed |= self.terminal.retain_open(app, &mut self.terminals);
         form_changed |= self.terminals.poll();
@@ -376,7 +378,6 @@ impl Panels {
             self.change_diff = DiffState::default();
             self.change_hash = 0;
         }
-        let project = files::project(app, self.screen);
         let document = project.as_ref().and_then(|p| {
             app.services
                 .checkouts
@@ -577,7 +578,9 @@ impl crate::live::Live {
         if stale {
             self.panels.review_view.set_review_editor(None);
         }
-        self.panels.sync(&self.app, visible) || stale
+        self.panels
+            .sync(&self.app, inspector_project(self), visible)
+            || stale
     }
 }
 
@@ -678,7 +681,7 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         Screen::Fork | Screen::Timeline => live.panels.set_overlay(Some(screen)),
         _ => live.panels.screen = screen,
     }
-    let Some(project) = live.app.active_project.clone() else {
+    let Some(project) = inspector_project(live) else {
         return;
     };
     match screen {
@@ -710,10 +713,11 @@ pub(crate) fn find_files(s: &mut Workspace, content: bool) {
 }
 
 fn checkout_error(s: &Workspace) -> Option<&str> {
-    let app = &live(s).app;
-    app.services
+    let l = live(s);
+    l.app
+        .services
         .checkouts
-        .get(app.active_project.as_ref()?)?
+        .get(crate::checkouts::displayed_project(l)?)?
         .error
         .as_deref()
 }
