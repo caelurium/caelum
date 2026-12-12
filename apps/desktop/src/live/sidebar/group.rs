@@ -320,16 +320,13 @@ pub(super) fn header(
                 .children(count_label),
         ),
         Group::Project(path) => {
-            let name = if path.is_empty() {
-                "General"
-            } else {
-                crate::checkouts::project_name(&l.app, path)
-            };
+            let project = (!path.is_empty()).then_some(path.as_str());
+            let name = project.map_or("General", |p| crate::checkouts::project_name(&l.app, p));
             let title = title
                 .h(PROJECT_HEIGHT)
                 .px(6.)
                 .gap(7.)
-                .children((!path.is_empty()).then(|| l.feed.project_badge(&l.app, path, k)))
+                .child(l.feed.project_badge(&l.app, project, k))
                 .child(
                     text(name)
                         .font(if active {

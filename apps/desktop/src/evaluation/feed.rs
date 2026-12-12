@@ -150,6 +150,17 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
     if name == "session-feed-current" {
         l.app.preferences.session_scope = SessionScope::CurrentProject;
     }
+    if name == "session-feed-colours" {
+        // Put General beside glance, a project with the same initial.
+        let i = l.app.new_session(Scope {
+            project: "/scratch/workshop".into(),
+            provider: Provider::Codex,
+        });
+        let chat = &mut l.app.sessions[i];
+        chat.unbound = true;
+        chat.title = "Workshop notes".into();
+        chat.last_activity = Some(NOW - 30_000);
+    }
     if name == "session-feed-empty" {
         l.panels.searching_sessions = true;
         l.panels.sessions.replace_text("No matching session");

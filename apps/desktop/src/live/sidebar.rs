@@ -78,7 +78,7 @@ impl State {
         self.badges.ink(app, path, k)
     }
 
-    pub(crate) fn project_badge(&self, app: &Application, path: &str, k: &Kit) -> El {
+    pub(crate) fn project_badge(&self, app: &Application, path: Option<&str>, k: &Kit) -> El {
         self.badges.view(app, path, k)
     }
 
@@ -467,9 +467,8 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
                         ui::tonal_fill(k)
                     })
                     .children(
-                        project
-                            .filter(|_| s.sidebar.width() >= 232.)
-                            .map(|path| l.feed.project_badge(&l.app, path, k)),
+                        (s.sidebar.width() >= 232.)
+                            .then(|| l.feed.project_badge(&l.app, project, k)),
                     )
                     .child(
                         text(name)

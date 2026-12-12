@@ -33,7 +33,9 @@ from [`workspace.json`](workspace.json).
 Screens are 1280 × 1000 at one pixel per point, except the 800 × 620 compact/crowded scenes.
 
 The [sidebar](previews/rune-light-session-feed.png) names the selected project
-in the switcher and marks its heading with a check. Threads sit under sticky
+in the switcher and marks its heading with a check.
+[General](previews/rune-dark-session-feed-colours.png) uses a stepped G to
+distinguish it from projects with the same initial. Threads sit under sticky
 project headings in activity order, with pinned threads first. Pinned threads
 and search results include the project. [Search](previews/rune-dark-session-feed-search-small.png)
 looks inside folded groups and combines words from the title, provider,

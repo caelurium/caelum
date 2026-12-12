@@ -1,4 +1,4 @@
-use rune::{El, Icon, col, el, icon, row, text};
+use rune::{El, col, el, icon, row, text};
 use rune_kit::Kit;
 
 use super::results::{Child, Group};
@@ -9,12 +9,6 @@ use crate::{
     live::{Live, live_mut},
     panels::Screen,
     ui,
-};
-
-const CHAT: Icon = Icon {
-    name: "general-chat",
-    view: 16.0,
-    body: r#"<path d="M2 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6l-4 2V4Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>"#,
 };
 
 fn title(name: &str, selected: bool, k: &Kit) -> El {
@@ -40,11 +34,11 @@ pub(super) fn general(l: &Live, k: &Kit, focused: Option<&Choice>) -> El {
         row()
             .w_full()
             .h(32.0)
-            .px(10.0)
-            .gap(9.0)
+            .px(8.0)
+            .gap(7.0)
             .radius(6.0)
             .center_y()
-            .child(icon(&CHAT, 14.0).color(k.c.icon_muted).a11y_hidden())
+            .child(l.feed.project_badge(&l.app, None, k))
             .child(title("General", selected, k)),
     )
     .key("launch-general")
@@ -150,7 +144,7 @@ fn project(l: &Live, k: &Kit, group: &Group, focused: Option<&Choice>) -> El {
         .gap(7.0)
         .radius(6.0)
         .center_y()
-        .child(l.feed.project_badge(&l.app, &group.project, k))
+        .child(l.feed.project_badge(&l.app, Some(&group.project), k))
         .child(label);
     let mut header = row().w_full().center_y().radius(6.0);
     let primary = if group.parent_matches {
