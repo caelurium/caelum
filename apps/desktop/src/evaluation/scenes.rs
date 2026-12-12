@@ -108,8 +108,12 @@ pub(crate) const SCENES: &[Scene] = &[
     ("composer-paste", pasted_context),
     ("composer-multiline", |s| scene(s, "composer-multiline")),
     ("composer-queued", |s| scene(s, "composer-queued")),
+    ("composer-inbox", |s| scene(s, "composer-inbox")),
     ("checkpoints", checkpoints),
     ("composer-queue-error", |s| scene(s, "composer-queue-error")),
+    ("composer-queue-waiting", |s| {
+        scene(s, "composer-queue-waiting")
+    }),
     ("composer-attachments", |s| scene(s, "composer-attachments")),
     ("composer-long", |s| scene(s, "composer-long")),
     ("composer-attachment-status", |s| {
@@ -681,27 +685,6 @@ pub(super) fn apply_timeline(l: &mut crate::live::Live, name: &str) {
     } else if name == "timeline-empty" {
         l.app.sessions[0].conversation = Default::default();
         crate::commands::browse_turns(l, 0, None);
-    }
-}
-
-pub(super) fn composer_queue(session: &mut caelum_core::application::Session, name: &str) {
-    if matches!(name, "composer-queued" | "composer-queue-error") {
-        session.conversation.set_working(name == "composer-queued");
-        session.queue = [
-            "Review keyboard focus and session switching.",
-            "Check attachments and multiline drafts.",
-        ]
-        .map(|text| caelum_core::application::QueuedPrompt {
-            skills: Vec::new(),
-            provider_command: false,
-            text: text.into(),
-            options: session.options.clone(),
-        })
-        .into();
-        if name == "composer-queue-error" {
-            session.pause_queue();
-            session.error = Some("The provider is unavailable. Resume when it reconnects.".into());
-        }
     }
 }
 

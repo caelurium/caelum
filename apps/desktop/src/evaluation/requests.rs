@@ -1,10 +1,63 @@
 use crate::live::Live;
 use caelum_core::{
-    application::{Command, Event, Provider, Reply},
+    application::{Command, Event, Provider, QueuedPrompt, Reply, Session},
     templates::{Catalog, Target, Template},
 };
 use caelum_protocol::{ApprovalPrompt, ApprovalRule, QuestionPrompt};
 use serde_json::json;
+
+pub(super) fn composer_queue(session: &mut Session, name: &str) {
+    if name == "composer-inbox" {
+        session.remote_id = Some("ses_fixture".into());
+        session.conversation.set_working(true);
+        let items = [
+            "Keep the sidebar open when I switch projects.",
+            "Check the keyboard shortcuts in Overview.",
+            "Make sure the draft survives switching between two worktrees on different machines.",
+            "Try a long file name in the inspector.",
+            "Show me the changes in light mode.",
+            "Update the screenshots in the desktop guide.",
+            "Summarize the changes for the pull request.",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| json!({"id":format!("inbox-{i}"),"type":"user","payload":{"text":text}}))
+        .collect::<Vec<_>>();
+        session.inbox.snapshot(session.inbox.revision, &items);
+    } else if matches!(
+        name,
+        "composer-queued" | "composer-queue-error" | "composer-queue-waiting"
+    ) {
+        session.conversation.set_working(name == "composer-queued");
+        session.queue = [
+            "Review keyboard focus and session switching.",
+            "Check attachments and multiline drafts.",
+        ]
+        .map(|text| QueuedPrompt {
+            skills: Vec::new(),
+            provider_command: false,
+            text: text.into(),
+            options: session.options.clone(),
+        })
+        .into();
+        if name == "composer-queue-error" {
+            session.pause_queue();
+            session.error = Some("The provider is unavailable. Resume when it reconnects.".into());
+        } else if name == "composer-queue-waiting" {
+            use caelum_core::application::{AutoResumeReason, QueueState, WaitingResume};
+            let reset = caelum_core::application::presentation::now() + 14 * 60_000;
+            session.queue_state = QueueState::Waiting(WaitingResume {
+                attempt: 1,
+                reason: AutoResumeReason::RateLimited {
+                    reset_at_ms: Some(reset),
+                },
+                resume_at_ms: reset,
+                retries: 0,
+                detail: "The current model has reached its usage limit.".into(),
+            });
+        }
+    }
+}
 
 pub(super) fn scene(l: &mut Live, project: &str, name: &str) -> bool {
     if matches!(name, "commands" | "prompt-templates") {

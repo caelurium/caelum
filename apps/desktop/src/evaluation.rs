@@ -441,7 +441,9 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "composer-empty"
             | "composer-multiline"
             | "composer-queued"
+            | "composer-inbox"
             | "composer-queue-error"
+            | "composer-queue-waiting"
             | "composer-attachments"
             | "composer-long"
             | "composer-attachment-status"
@@ -465,7 +467,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             choices.models[0].name = "GPT-5.1".into();
             choices.default_model = Some("gpt-5.1".into());
             let prompt = match name {
-                "composer-empty" => "",
+                "composer-empty" | "composer-inbox" => "",
                 "composer-multiline" => {
                     "Refine the composer’s surface and spacing.\nKeep the conversation above it.\n\nMake Send, Queue and Stop easy to tell apart.\nKeep this draft while I switch sessions."
                 }
@@ -473,7 +475,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
                 _ => "Then check the compact layout in both themes.",
             };
             session.draft = prompt.into();
-            scenes::composer_queue(session, name);
+            requests::composer_queue(session, name);
             if matches!(
                 name,
                 "composer-attachments"

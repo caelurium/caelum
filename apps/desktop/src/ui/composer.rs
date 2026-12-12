@@ -1,5 +1,5 @@
 use rune::{El, col};
-use rune_kit::{Kit, ScrollBar};
+use rune_kit::{Kit, ScrollBar, ScrollBarStyle};
 
 impl super::Button {
     pub(crate) fn build_composer_action(mut self, k: &Kit) -> El {
@@ -41,7 +41,7 @@ pub(crate) fn composer_card(input: El, controls: El, context: El, k: &Kit) -> El
                     .scroll(rune::ScrollSpec {
                         stick_bottom: false,
                     })
-                    .scroll_bar(k),
+                    .scroll_bar_styled(ScrollBarStyle::from_kit(k).webkit_parts(6., 1., 2.)),
             )
             .child(input)
             .child(rune::el().h(6.))

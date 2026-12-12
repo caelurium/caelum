@@ -217,8 +217,10 @@ downloads appear only for an available update, with a release-page fallback when
 no matching download exists. Legacy preferences import has its own labelled row.
 The transcript ends above the docked composer. Its rounded surface uses a
 subtle tonal gradient and a hairline border that strengthens on focus.
-A compact activity label follows session state between output
-events, and the queue count expands into bounded controls with per-session disclosure.
+A compact activity label follows session state between output events. The queue
+count expands into one numbered list, with OpenCode inbox messages first and
+local follow-ups next. Rows reveal actions on hover or keyboard focus. The count
+and divider stay in place as messages scroll above the draft.
 Slash commands, templates, custom commands and `@`/`#` choices float above the
 editor in grouped sections with quiet glyphs and right-aligned hints. A single
 compact bar keeps the execution target, context meter, model controls and Send
@@ -318,9 +320,13 @@ Choosing another PR updates that column. At 800 points the
 | --- | --- |
 | ![Dark docked composer](previews/rune-dark-composer-queued.png) | ![Light docked composer](previews/rune-light-composer-empty.png) |
 
-| Expanded queue · compact | Attachments · compact |
+| Local queue · compact | Attachments · compact |
 | --- | --- |
-| ![Expanded queue controls](previews/rune-dark-composer-queue-expanded-small.png) | ![Wrapped attachment chips](previews/rune-light-composer-attachments-small.png) |
+| ![Numbered local follow-ups with a pause action](previews/rune-dark-composer-queue-expanded-small.png) | ![Wrapped attachment chips](previews/rune-light-composer-attachments-small.png) |
+
+| OpenCode queue · compact | Scrolled queue · compact |
+| --- | --- |
+| ![Five visible follow-ups above the draft](previews/rune-dark-composer-inbox-expanded-small.png) | ![The queue count stays visible as the hovered message reveals its remove action](previews/rune-light-composer-inbox-scrolled-small.png) |
 
 | Natural prompt growth | Long prompt · compact |
 | --- | --- |

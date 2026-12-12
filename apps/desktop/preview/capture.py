@@ -214,7 +214,26 @@ interactions = {
     "ssh-new-worktree": ("ssh-worktree", [{"t": 0.25, "key": "composer-target"}, {"t": 0.5, "key": "checkout-new"}]),
     "composer-agent": ("composer-options", [{"t": 0.25, "key": "agent-trigger"}]),
     "composer-effort": ("composer-options", [{"t": 0.25, "key": "effort-trigger"}]),
-    "composer-queue-expanded": ("composer-queued", [{"t": 0.25, "key": "toggle-queued-messages"}]),
+    "composer-queue-expanded": ("composer-queued", [
+        {"t": 0.25, "key": "toggle-queued-messages"},
+        {"t": 0.5, "type": "move", "x": 0, "y": 0},
+    ]),
+    "composer-queue-hover": ("composer-queued", [
+        {"t": 0.25, "key": "toggle-queued-messages"},
+        {"t": 0.7, "type": "move", "key": "move-queued-0-1"},
+    ]),
+    "composer-queue-retry": ("composer-queue-waiting", [
+        {"t": 0.25, "key": "toggle-queued-messages"},
+        {"t": 0.5, "type": "move", "x": 0, "y": 0},
+    ]),
+    "composer-inbox-expanded": ("composer-inbox", [
+        {"t": 0.25, "key": "toggle-queued-messages"},
+        {"t": 0.5, "type": "move", "x": 0, "y": 0},
+    ]),
+    "composer-inbox-scrolled": ("composer-inbox", [
+        {"t": 0.25, "key": "toggle-queued-messages"},
+        {"t": 0.7, "type": "scroll", "key": "composer-context-0", "dy": -240, "dur": 0.15},
+    ]),
     "turn-timing-expanded": ("turn-timing", [{"t": 0.25, "key": "output-details-0-reply"}]),
     "turn-summary-files": ("turn-summary", [{"t": 0.25, "key": "turn-summary-toggle-0-reply"}]),
     "turn-summary-diff": ("turn-summary", [
@@ -357,6 +376,11 @@ class Expect(NamedTuple):
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 EXPECTATIONS = {
+    "composer-queue-expanded": Expect((("region", "Queued messages"), ("button", "Pause queue"))),
+    "composer-queue-hover": Expect((("region", "Queued messages"), ("button", "Move queued message earlier"))),
+    "composer-queue-retry": Expect((("button", "Retry now"), ("button", "Switch model"), ("button", "Cancel"))),
+    "composer-inbox-expanded": Expect((("region", "Queued messages"), ("button", "7 queued"))),
+    "composer-inbox-scrolled": Expect((("button", "7 queued"),), texts=("Summarize the changes for the pull request.",)),
     # Let Home's background decode during real frames, as it does at launch.
     "home": Expect((("image", "Caelum"), ("form", "Start a new session"))),
     "home-empty": Expect((("image", "Caelum"), ("textbox", "Home message"))),

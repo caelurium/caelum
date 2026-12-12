@@ -137,19 +137,14 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         .child(submit);
     let activity =
         caelum_core::application::presentation::activity(session, live.app.needs_input(session))
-            .filter(|a| a.kind != caelum_core::application::presentation::ActivityKind::Input);
+            .filter(|a| a.kind != caelum_core::application::presentation::ActivityKind::Input)
+            .map(|a| crate::activity::indicator(&a, session.options.agent.as_deref(), k));
     let has_queue = !session.queue.is_empty() || !session.inbox.items.is_empty();
-    let status =
-        row()
-            .w_full()
-            .flex_wrap()
-            .center_y()
-            .gap(6.0)
-            .children(activity.as_ref().map(|a| {
-                crate::activity::indicator(a, session.options.agent.as_deref(), k).grow(1.0)
-            }))
-            .children((activity.is_none() && has_queue).then(|| rune::el().grow(1.0)))
-            .children(has_queue.then(|| crate::panels::queue_summary(s, k, index)));
+    let status = if has_queue {
+        Some(crate::panels::queue_section(s, k, index, activity))
+    } else {
+        activity.map(El::w_full)
+    };
     let strip = crate::subagents::composer_strip(s, k, index);
     let strip_gap = 4.0;
     let strip_space = strip
@@ -160,11 +155,11 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         .key(format!("composer-context-{index}"))
         .w_full()
         .max_h((280.0 - strip_space).clamp(0.0, 180.0))
+        .scroll_margin(if has_queue { 28. } else { 0. })
         .gap(6.0)
         .children(crate::split::composer_target_bar(s, k))
         .children(crate::worktree::setup_banner(s, k, &session.scope.project))
-        .children((activity.is_some() || has_queue).then_some(status))
-        .children(crate::panels::queue_details(s, k, index))
+        .children(status)
         .children((!session.shells.is_empty()).then(|| crate::activity::shells(s, k, index)))
         .child(crate::panels::composer_context(s, k, index));
     let pinned = crate::remote::pinned_for_project(s, k, &session.scope.project);

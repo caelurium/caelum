@@ -188,16 +188,18 @@ independently above the settings and actions. Shortening the draft reclaims spac
 for the conversation. Caret, selection and undo history stay in the native editor;
 each session remembers its editor position during the app run. The transcript
 stays above the dock and a subtle border marks focus.
-Click **2 queued** (or focus it and
-press Space) to expand queued messages; each session remembers its disclosure state.
-Paused, saving and failed queues remain identifiable when collapsed. Local queue
+Click **2 queued** or focus it and press Space to see messages in delivery order.
+Hover a row or press Tab to reach its actions. The count stays visible as you
+scroll. With focus in the queue, Escape collapses it and returns focus to the
+count. Each session remembers whether its queue is open.
+Paused, saving, removing and failed states stay visible when collapsed. Local queue
 entries capture their own settings and context; edit, reorder, remove, pause or
 resume them. Failed entries return to the front with their original options.
 OpenCode uses its provider-owned inbox during execution when settings are unchanged.
 Those entries restore by message ID and support removal and admission/removal retry.
-**Stop** or Escape interrupts the active turn and pauses its queue. Dropdowns,
-dialogs, mentions, focused code selections and search surfaces consume Escape
-before it reaches session cancellation.
+**Stop** or Escape interrupts the active turn and pauses its queue. An expanded
+queue with focus, dropdowns, dialogs, mentions, focused code selections and
+search surfaces consume Escape before it reaches session cancellation.
 
 Failed submissions stay separate from newer typing. Recovery retries once;
 **Refresh session** explicitly retries again. Approvals and question

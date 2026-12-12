@@ -1,4 +1,4 @@
-use rune::{El, Key, TextEdit, col, icon, row, text};
+use rune::{Align, El, Key, TextEdit, col, row, text};
 use rune_kit::{ButtonVariant, Kit, glyphs};
 
 use crate::live::{live, live_mut};
@@ -43,84 +43,82 @@ pub fn poll_auto_resume(live: &mut crate::live::Live, now: u64, tx: &mut rune::T
     changed
 }
 
-pub fn queue_summary(s: &Workspace, k: &Kit, index: usize) -> El {
-    let l = live(s);
-    let session = &l.app.sessions[index];
-    let count = session.queue.len() + session.inbox.items.len();
-    if count == 0 {
-        return rune::el();
-    }
+fn queue_summary(s: &Workspace, k: &Kit, index: usize, open: bool, activity: Option<El>) -> El {
+    let session = &live(s).app.sessions[index];
+    let inbox = &session.inbox.items;
+    let count = format!("{} queued", session.queue.len() + inbox.len());
     let waiting = session.waiting_resume();
-    let failed = session
-        .inbox
-        .items
-        .iter()
-        .any(|item| item.error().is_some())
-        || (!session.queue.is_empty() && session.error.is_some());
     let paused = session.queue_paused() && !session.queue.is_empty();
-    let now = caelum_core::application::presentation::now();
-    let title = if let Some(waiting) = waiting {
-        let remaining = format_countdown(waiting.remaining_ms(now));
-        if waiting.is_rate_limited() {
-            format!("Rate-limited · Resumes in {remaining}")
+    let (status, ink) = if let Some(waiting) = waiting {
+        let now = caelum_core::application::presentation::now();
+        let reason = if waiting.is_rate_limited() {
+            "Rate-limited"
         } else {
-            format!("Waiting for network · {count} queued")
-        }
-    } else {
-        let status = if failed {
-            " · Needs attention"
-        } else if paused {
-            " · Paused"
-        } else if session.inbox.items.iter().any(|item| item.pending()) {
-            " · Saving…"
-        } else {
-            ""
+            "Offline"
         };
-        format!("{count} queued{status}")
-    };
-    let open = l.panels.expanded_queues.contains(&index);
-    let (fill, border, fg, icon_fg) = if failed {
-        (
-            k.alpha(k.c.danger.fg, 0.12),
-            k.alpha(k.c.danger.fg, 0.28),
-            k.c.danger.fg,
-            k.c.danger.fg,
-        )
-    } else if waiting.is_some() || paused {
-        (
-            k.alpha(k.c.warning.fg, 0.12),
-            k.alpha(k.c.warning.fg, 0.28),
-            k.c.warning.fg,
-            k.c.warning.fg,
-        )
-    } else if open {
-        (
-            ui::tonal_fill(k),
-            rune::Color::TRANSPARENT,
-            k.c.text_base,
-            k.c.text_base,
-        )
+        let remaining = format_countdown(waiting.remaining_ms(now));
+        (format!("{reason} · Retry {remaining}"), k.c.warning.fg)
+    } else if inbox.iter().any(|item| item.error().is_some()) {
+        ("Needs attention".into(), k.c.danger.fg)
+    } else if paused {
+        ("Paused".into(), k.c.warning.fg)
+    } else if !session.queue.is_empty() && session.error.is_some() {
+        ("Needs attention".into(), k.c.danger.fg)
+    } else if inbox.iter().any(|item| item.pending() && item.removing()) {
+        ("Removing…".into(), k.c.text_muted)
+    } else if inbox.iter().any(|item| item.pending()) {
+        ("Saving…".into(), k.c.text_muted)
     } else {
-        (
-            k.c.layer_01,
-            k.c.border_base,
-            k.c.text_muted,
-            k.c.icon_muted,
-        )
+        (String::new(), k.c.text_muted)
     };
-    let pill = k
+    let title = if status.is_empty() {
+        count.clone()
+    } else {
+        format!("{count} · {status}")
+    };
+    // Keep the count anchored at the right. Use the activity slot for
+    // queue status only when there isn't a running turn to show there.
+    let inline = activity.is_some() && !status.is_empty();
+    let leading = activity.unwrap_or_else(|| {
+        if status.is_empty() {
+            return rune::el();
+        }
+        row()
+            .center_y()
+            .px(6.)
+            .gap(6.)
+            .a11y_hidden()
+            .child(rune::el().size(6., 6.).radius(3.).fill(ink))
+            .child(
+                text(&status)
+                    .font(k.ty.small_medium)
+                    .color(ink)
+                    .truncate()
+                    .help_when_truncated(&status),
+            )
+    });
+    let header = row()
+        .w_full()
+        .center_y()
+        .gap(6.)
+        .child(leading.grow(1.).min_w(0.));
+    let fg = if inline {
+        ink
+    } else if open {
+        k.c.text_base
+    } else {
+        k.c.text_muted
+    };
+    let toggle = k
         .interactive(
             row()
                 .center_y()
-                .gap(5.0)
+                .gap(4.0)
                 .h(24.0)
                 .px(8.0)
-                .radius(12.0)
-                .fill(fill)
-                .border(1.0, border)
-                .child(icon(&ui::QUEUE, 12.0).color(icon_fg).a11y_hidden())
+                .radius(k.radius.md)
                 .child(
-                    text(&title)
+                    text(if inline { &title } else { &count })
                         .font(k.ty.small_medium)
                         .color(fg)
                         .truncate()
@@ -138,65 +136,79 @@ pub fn queue_summary(s: &Workspace, k: &Kit, index: usize) -> El {
         })
         .expanded(open)
         .focusable(true)
-        .focus_ring(1.5, 0.0, k.c.border_focus)
+        .focus_ring(1.5, -1.5, k.c.border_focus)
         .on_press(move |s: &mut Workspace| {
             let expanded = &mut live_mut(s).panels.expanded_queues;
             if !expanded.remove(&index) {
                 expanded.insert(index);
             }
-        })
-        .on_key(move |s: &mut Workspace, ev, _| {
-            ev.key == Key::Escape && live_mut(s).panels.expanded_queues.remove(&index)
         });
-    let pause_action = (open && waiting.is_none() && !session.queue.is_empty()).then(|| {
-        if paused {
-            Button::new("Resume")
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(move |s: &mut Workspace| live_mut(s).app.resume_queue(index))
-                .build(k)
-                .h(24.0)
-                .px(8.0)
-                .label("Resume queued messages")
-                .key("resume-queued-messages")
-        } else {
-            Button::new("Pause")
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(move |s: &mut Workspace| {
-                    live_mut(s).app.sessions[index].pause_queue();
-                })
-                .build(k)
-                .h(24.0)
-                .px(8.0)
-                .label("Pause queue")
-                .key("pause-queued-messages")
-        }
-    });
-    if let Some(action) = pause_action {
-        row().center_y().gap(4.0).child(action).child(pill)
-    } else {
-        pill
+    if !open || waiting.is_some() || session.queue.is_empty() {
+        return header.child(toggle);
     }
+    let action = if paused {
+        Button::new("Resume")
+            .variant(ButtonVariant::GhostMuted)
+            .on_press(move |s: &mut Workspace| live_mut(s).app.resume_queue(index))
+            .build(k)
+            .label("Resume queued messages")
+            .key("resume-queued-messages")
+    } else {
+        Button::new("Pause")
+            .variant(ButtonVariant::GhostMuted)
+            .on_press(move |s: &mut Workspace| live_mut(s).app.sessions[index].pause_queue())
+            .build(k)
+            .label("Pause queue")
+            .key("pause-queued-messages")
+    };
+    header
+        .child(action.h(24.).px(8.).focus_ring(1.5, -1.5, k.c.border_focus))
+        .child(toggle)
 }
 
-pub fn queue_details(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
-    let l = live(s);
-    let session = &l.app.sessions[index];
-    (l.panels.expanded_queues.contains(&index)
-        && !(session.queue.is_empty() && session.inbox.items.is_empty()))
-    .then(|| {
-        queued_messages(s, k, index)
-            .key("queued-messages")
-            .role("region")
-            .label("Queued messages")
-            .on_key(move |s: &mut Workspace, ev, tx| {
-                if ev.key == Key::Escape {
-                    live_mut(s).panels.expanded_queues.remove(&index);
-                    tx.focus("toggle-queued-messages", true);
-                    return true;
-                }
-                false
-            })
-    })
+pub fn queue_section(s: &Workspace, k: &Kit, index: usize, activity: Option<El>) -> El {
+    let open = live(s).panels.expanded_queues.contains(&index);
+    let status = queue_summary(s, k, index, open, activity);
+    // Keep the toggle on the same focus path when its rows appear.
+    let section = col().w_full().key("composer-queue");
+    if !open {
+        return section.child(status);
+    }
+    // Share the context scroller with attachments, but keep the disclosure
+    // and the edge of the editor in place while the messages pass underneath.
+    section
+        .mb(-6.) // Include the context gap in the sticky divider's background.
+        .child(status.pb(4.).fill(k.c.layer_02).sticky_top(0.))
+        .child(
+            col()
+                .w_full()
+                .key("queued-messages")
+                .role("region")
+                .label("Queued messages")
+                .children(
+                    live(s).app.sessions[index]
+                        .waiting_resume()
+                        .map(|waiting| auto_resume_banner(waiting, index, k)),
+                )
+                .child(queued_messages(s, k, index)),
+        )
+        .child(
+            col()
+                .w_full()
+                .pt(5.)
+                .pb(6.)
+                .fill(k.c.layer_01)
+                .sticky_bottom(0.)
+                .child(ui::divider(k)),
+        )
+        .on_key(move |s: &mut Workspace, ev, tx| {
+            if ev.key != Key::Escape {
+                return false;
+            }
+            live_mut(s).panels.expanded_queues.remove(&index);
+            tx.focus("toggle-queued-messages", true);
+            true
+        })
 }
 
 pub fn composer_context(s: &Workspace, k: &Kit, index: usize) -> El {
@@ -210,207 +222,210 @@ pub fn composer_context(s: &Workspace, k: &Kit, index: usize) -> El {
 pub(crate) fn queued_preview(text: &str) -> &str {
     text.lines()
         .next()
-        .filter(|line| !line.trim().is_empty())
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
         .unwrap_or("Attached context")
+}
+
+fn message_row(prompt: &str, number: usize, total: usize, k: &Kit) -> El {
+    let preview = queued_preview(prompt);
+    row()
+        .w_full()
+        .h(28.)
+        .pr(6.)
+        .gap(6.)
+        .center_y()
+        .role("listitem")
+        .position_in_set(number, total)
+        .radius(k.radius.md)
+        .hover_group()
+        .hover_fill(k.c.hover)
+        .hover_motion(k.motion.control, k.motion.control)
+        .child(
+            ui::metadata(number.to_string(), k)
+                .w(18.)
+                .align(Align::Center)
+                .color(k.c.text_faint)
+                .a11y_hidden(),
+        )
+        .child(
+            text(preview)
+                .font(k.ty.ui)
+                .color(k.c.text_base)
+                .truncate()
+                .help_when_truncated(preview)
+                .grow(1.)
+                .min_w(0.),
+        )
+}
+
+fn row_action(
+    k: &Kit,
+    icon: &'static rune::Icon,
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut Workspace) + 'static,
+) -> El {
+    quiet_button(icon, label)
+        .disabled(disabled)
+        .on_press(press)
+        .build(k)
+        .focus_ring(1.5, -1.5, k.c.border_focus)
 }
 
 fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
     let session = &live(s).app.sessions[index];
-    let total = session.queue.len() + session.inbox.items.len();
-    let waiting = session.waiting_resume();
-
-    let mut list = col().w_full().gap(4.0);
-    if let Some(waiting) = waiting {
-        list = list.child(auto_resume_banner(waiting, total, index, k));
-    }
-    for item in &session.inbox.items {
+    let inbox = &session.inbox.items;
+    let total = session.queue.len() + inbox.len();
+    let mut list = col().w_full().role("list");
+    for (position, item) in inbox.iter().enumerate() {
         let id = item.id.clone();
-        let retry = id.clone();
-        let mut entry = row()
-            .w_full()
-            .min_h(32.0)
-            .gap(6.0)
-            .px(6.0)
-            .py(2.0)
-            .center_y()
-            .child(
-                label(
-                    format!(
-                        "{}{}",
-                        if item.pending() {
-                            "Saving… "
-                        } else {
-                            "Queued: "
-                        },
-                        queued_preview(&item.text)
-                    ),
-                    k,
-                )
-                .help(queued_preview(&item.text))
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-            )
-            .child(
-                Button::new("Remove")
-                    .variant(ButtonVariant::GhostMuted)
-                    .disabled(item.pending())
-                    .on_press(move |s: &mut Workspace| {
-                        let l = live_mut(s);
-                        l.app.remove_queued(index, &id);
-                    })
-                    .build(k)
-                    .h(24.0)
-                    .px(6.0)
-                    .key(format!("remove-queued-{}", item.id)),
-            );
-        let mut item_view = col().w_full().gap(4.0);
-        if let Some(error) = item.error() {
+        let mut entry =
+            message_row(&item.text, position + 1, total, k).key(format!("queued-inbox-{id}"));
+        if item.pending() {
+            entry = entry.child(ui::busy_icon(&ui::MATRIX, 12., k).mx(6.));
+        }
+        if item.error().is_some() {
+            let retry = id.clone();
             entry = entry.child(
                 Button::new("Retry")
                     .variant(ButtonVariant::GhostMuted)
-                    .disabled(item.pending())
                     .on_press(move |s: &mut Workspace| live_mut(s).app.retry_queued(index, &retry))
                     .build(k)
                     .h(24.0)
                     .px(8.0)
+                    .focus_ring(1.5, -1.5, k.c.border_focus)
                     .key(format!("retry-queued-{}", item.id)),
             );
-            item_view = item_view.child(queue_notice("Couldn't queue message", error, k));
         }
-        list = list.child(item_view.child(entry));
+        if !item.removing() {
+            entry = entry.child(
+                row_action(
+                    k,
+                    &glyphs::CLOSE,
+                    "Remove queued message",
+                    item.pending(),
+                    move |s| {
+                        live_mut(s).app.remove_queued(index, &id);
+                    },
+                )
+                .group_opacity(0., 1.)
+                .key(format!("remove-queued-{}", item.id)),
+            );
+        }
+        list = list.child(entry);
+        if let Some(error) = item.error() {
+            let action = if item.removing() { "remove" } else { "queue" };
+            list = list.child(
+                ui::caption(format!("Couldn’t {action} message: {error}"), k)
+                    .color(k.c.danger.fg)
+                    .selectable(true)
+                    .pl(24.)
+                    .pb(4.)
+                    .role("alert"),
+            );
+        }
     }
-    if !session.queue.is_empty()
-        && let Some(error) = &session.error
-    {
-        list = list.child(queue_notice("Queue needs attention", error, k));
-    }
-    let count = session.queue.len();
     for (position, queued) in session.queue.iter().enumerate() {
-        // A provider update can drain the front of the queue between layout and press.
-        let snapshot = std::rc::Rc::new(queued.clone());
-        let earlier = snapshot.clone();
-        let later = snapshot.clone();
-        let edit = snapshot.clone();
         list = list.child(
-            row()
-                .w_full()
-                .min_h(32.0)
-                .center_y()
-                .gap(6.0)
-                .px(6.0)
-                .py(3.0)
-                .radius(6.0)
-                .child(
-                    text(format!("{}", position + 1))
-                        .font(k.ty.mono)
-                        .color(k.c.text_faint)
-                        .w(16.0),
-                )
-                .child(
-                    text(queued_preview(&queued.text))
-                        .font(k.ty.small)
-                        .color(k.c.text_base)
-                        .help(queued_preview(&queued.text))
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
-                .child(
-                    quiet_button(&glyphs::CHEVRON_UP, "Move queued message earlier")
-                        .disabled(position == 0)
-                        .on_press(move |s: &mut Workspace| {
-                            let queue = &mut live_mut(s).app.sessions[index].queue;
-                            if position > 0 && queue.get(position) == Some(&*earlier) {
-                                queue.swap(position, position - 1);
-                            }
-                        })
-                        .build(k)
-                        .key(format!("move-queued-{index}-{position}")),
-                )
-                .child(
-                    quiet_button(&glyphs::CHEVRON_DOWN, "Move queued message later")
-                        .disabled(position + 1 >= count)
-                        .on_press(move |s: &mut Workspace| {
-                            let queue = &mut live_mut(s).app.sessions[index].queue;
-                            if position + 1 < queue.len() && queue.get(position) == Some(&*later) {
-                                queue.swap(position, position + 1);
-                            }
-                        })
-                        .build(k)
-                        .key(format!("move-queued-down-{index}-{position}")),
-                )
-                .child(
-                    Button::new("Edit")
-                        .variant(ButtonVariant::GhostMuted)
-                        .disabled(
-                            !live(s).drafts[index].text.is_empty()
-                                || !session.attachments.is_empty()
-                                || session.attaching > 0,
-                        )
-                        .on_press(move |s: &mut Workspace| {
-                            let live = live_mut(s);
-                            if live.app.sessions[index].queue.get(position) == Some(&*edit)
-                                && live.drafts[index].text.is_empty()
-                                && live.app.sessions[index].attachments.is_empty()
-                                && live.app.sessions[index].attaching == 0
-                            {
-                                let queued = live.app.sessions[index].queue.remove(position);
-                                let (text, attachments) =
-                                    caelum_core::application::split_context(&queued.text);
-                                live.drafts[index] = TextEdit::new(text);
-                                live.app.sessions[index].attachments = attachments;
-                                live.app.sessions[index].options = queued.options;
-                                live.app.options_changed(index);
-                                live.panels.expanded_queues.remove(&index);
-                                live.drafts[index].focused = true;
-                            }
-                        })
-                        .build(k)
-                        .h(24.0)
-                        .px(6.0)
-                        .key(format!("edit-queued-{index}-{position}")),
-                )
-                .child(
-                    Button::new("Remove")
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press(move |s: &mut Workspace| {
-                            let live = live_mut(s);
-                            let queue = &mut live.app.sessions[index].queue;
-                            if queue.get(position) == Some(&*snapshot) {
-                                queue.remove(position);
-                            }
-                        })
-                        .build(k)
-                        .h(24.0)
-                        .px(6.0)
-                        .key(format!("remove-local-queued-{index}-{position}")),
-                ),
+            message_row(&queued.text, inbox.len() + position + 1, total, k)
+                .child(local_actions(s, k, index, position)),
         );
     }
+    list
+}
 
-    list.child(ui::divider(k).opacity(0.6).mt(4.0))
+fn local_actions(s: &Workspace, k: &Kit, index: usize, position: usize) -> El {
+    let queue = &live(s).app.sessions[index].queue;
+    // A provider update can drain the front of the queue between layout and press.
+    let snapshot = std::rc::Rc::new(queue[position].clone());
+    let mut actions = row().center_y().group_opacity(0., 1.);
+    if queue.len() > 1 {
+        let reorder = |icon, label: &str, target: Option<usize>| {
+            let expected = snapshot.clone();
+            row_action(k, icon, label, target.is_none(), move |s| {
+                let queue = &mut live_mut(s).app.sessions[index].queue;
+                if let Some(target) = target
+                    && target < queue.len()
+                    && queue.get(position) == Some(&*expected)
+                {
+                    queue.swap(position, target);
+                }
+            })
+        };
+        actions = actions
+            .child(
+                reorder(
+                    &glyphs::CHEVRON_UP,
+                    "Move queued message earlier",
+                    position.checked_sub(1),
+                )
+                .key(format!("move-queued-{index}-{position}")),
+            )
+            .child(
+                reorder(
+                    &glyphs::CHEVRON_DOWN,
+                    "Move queued message later",
+                    (position + 1 < queue.len()).then_some(position + 1),
+                )
+                .key(format!("move-queued-down-{index}-{position}")),
+            );
+    }
+    let can_edit = move |s: &Workspace| {
+        let l = live(s);
+        let session = &l.app.sessions[index];
+        l.drafts[index].text.is_empty() && session.attachments.is_empty() && session.attaching == 0
+    };
+    let edit = snapshot.clone();
+    actions
+        .child(
+            row_action(
+                k,
+                &ui::EDIT,
+                "Edit queued message",
+                !can_edit(s),
+                move |s| {
+                    if !can_edit(s)
+                        || live(s).app.sessions[index].queue.get(position) != Some(&*edit)
+                    {
+                        return;
+                    }
+                    let l = live_mut(s);
+                    let queued = l.app.sessions[index].queue.remove(position);
+                    let (text, attachments) = caelum_core::application::split_context(&queued.text);
+                    l.drafts[index] = TextEdit::new(text);
+                    l.app.sessions[index].attachments = attachments;
+                    l.app.sessions[index].options = queued.options;
+                    l.app.options_changed(index);
+                    l.panels.expanded_queues.remove(&index);
+                    l.drafts[index].focused = true;
+                },
+            )
+            .key(format!("edit-queued-{index}-{position}")),
+        )
+        .child(
+            row_action(
+                k,
+                &glyphs::CLOSE,
+                "Remove queued message",
+                false,
+                move |s| {
+                    let queue = &mut live_mut(s).app.sessions[index].queue;
+                    if queue.get(position) == Some(&*snapshot) {
+                        queue.remove(position);
+                    }
+                },
+            )
+            .key(format!("remove-local-queued-{index}-{position}")),
+        )
 }
 
 fn auto_resume_banner(
     waiting: &caelum_core::application::WaitingResume,
-    total: usize,
     index: usize,
     k: &Kit,
 ) -> El {
-    let now = caelum_core::application::presentation::now();
-    let remaining = format_countdown(waiting.remaining_ms(now));
-    let heading = if waiting.is_rate_limited() {
-        format!("Resumes in {remaining} — rate limit active")
-    } else {
-        let turns = if total == 1 {
-            "1 queued turn".into()
-        } else {
-            format!("{total} queued turns")
-        };
-        format!("Waiting for network — {turns} (retry in {remaining})")
-    };
-    let mut actions = row().w_full().center_y().gap(6.0).child(
+    let mut actions = row().w_full().flex_wrap().center_y().gap(6.0).child(
         Button::new("Retry now")
             .variant(ButtonVariant::Neutral)
             .on_press(move |s: &mut Workspace| {
@@ -453,30 +468,13 @@ fn auto_resume_banner(
     col()
         .key("auto-resume-banner")
         .w_full()
-        .padding(8.0)
-        .gap(6.0)
-        .radius(6.0)
-        .fill(k.alpha(k.c.warning.fg, 0.10))
-        .border(1.0, k.alpha(k.c.warning.fg, 0.24))
-        .child(
-            text(heading)
-                .font(k.ty.small_medium)
-                .color(k.c.warning.fg)
-                .wrap(),
-        )
+        .px(6.)
+        .pb(4.)
+        .gap(4.)
         .children(
-            (!waiting.detail.trim().is_empty())
-                .then(|| ui::caption(waiting.detail.trim(), k).wrap()),
+            (!waiting.detail.trim().is_empty()).then(|| ui::caption(waiting.detail.trim(), k)),
         )
         .child(actions)
-}
-
-fn queue_notice(title: &str, detail: &str, k: &Kit) -> El {
-    ui::notice(title, detail, k)
-        .gap(2.0)
-        .padding(8.0)
-        .radius(8.0)
-        .role("alert")
 }
 
 fn format_countdown(ms: u64) -> String {
@@ -484,18 +482,18 @@ fn format_countdown(ms: u64) -> String {
     if secs == 0 {
         "now".into()
     } else if secs < 60 {
-        format!("{secs}s")
+        format!("in {secs}s")
     } else if secs < 3_600 {
         let mins = secs / 60;
         let rem = secs % 60;
         if rem == 0 {
-            format!("{mins}m")
+            format!("in {mins}m")
         } else {
-            format!("{mins}m {rem}s")
+            format!("in {mins}m {rem}s")
         }
     } else {
         let hrs = secs / 3_600;
         let mins = (secs % 3_600) / 60;
-        format!("{hrs}h {mins}m")
+        format!("in {hrs}h {mins}m")
     }
 }
