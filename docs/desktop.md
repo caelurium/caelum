@@ -52,6 +52,8 @@ Active sessions follow the checkout’s current Git branch, including external
 switches; archived sessions keep their recorded branch.
 
 The sidebar also lists chats on [Boat VMs and SSH machines](remote-machines.md).
+For SSH chats, hover over the [machine icon or name](design/previews/rune-dark-ssh-session-hover-small.png)
+to see the full address, checkout path and branch.
 A new VM chat appears before you send its first message. Select a chat to
 return to its transcript and draft. In **Settings → Remote machines**, use
 **Add SSH machine…** for a host you manage or **Create VM…** under **Boat**.

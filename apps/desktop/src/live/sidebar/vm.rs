@@ -36,7 +36,7 @@ pub(super) fn view(
                 .color(k.c.icon_muted)
                 .a11y_hidden()
         }),
-        project: (!projects).then_some(project),
+        owner: (!projects).then_some(project),
         pull_request: None,
         status: None,
         detail: &destination,

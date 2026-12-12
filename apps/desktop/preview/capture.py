@@ -183,6 +183,7 @@ interactions = {
         {"t": 0.35, "paste": "/srv/caelum"},
         {"t": 0.5, "type": "move", "x": 0, "y": 0},
     ]),
+    "ssh-session-hover": ("ssh-worktree", [{"t": 0.7, "type": "move", "key": "live-session-3"}]),
     "ssh-active-target": ("ssh-worktree", [{"t": 0.25, "key": "composer-target"}]),
     "ssh-folder-search": ("ssh-folders", [
         {"t": 0.2, "key": "ssh-browse-search"},

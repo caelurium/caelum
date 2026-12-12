@@ -14,7 +14,7 @@ pub(super) fn key(session: &FeedSession) -> String {
 
 pub(super) struct Card<'a> {
     pub glyph: Option<El>,
-    pub project: Option<&'a str>,
+    pub owner: Option<&'a str>,
     pub pull_request: Option<El>,
     pub status: Option<(&'a str, &'a str, Color, Option<String>)>,
     pub detail: &'a str,
@@ -84,7 +84,7 @@ impl Card<'_> {
                     .min_w(0.0)
                     .grow(1.0),
             );
-        let content = if self.project.is_none()
+        let content = if self.owner.is_none()
             && self.detail.is_empty()
             && self.ssh.is_none()
             && self.pull_request.is_none()
@@ -121,7 +121,7 @@ impl Card<'_> {
     }
 
     fn metadata(self, k: &Kit) -> El {
-        let show_branch = !self.detail.is_empty()
+        let show_detail = !self.detail.is_empty()
             && self.pull_request.is_none()
             && self
                 .status
@@ -143,8 +143,8 @@ impl Card<'_> {
             }
         });
         let separator = || text("·").font(k.ty.small).color(k.c.text_faint);
-        let separate_branch = show_branch && (self.project.is_some() || status.is_some());
-        let gap = if show_branch { 4.0 } else { 2.0 };
+        let separate_detail = show_detail && (self.owner.is_some() || status.is_some());
+        let gap = if show_detail { 4.0 } else { 2.0 };
         let meta = row()
             .w_full()
             .h(16.0)
@@ -152,33 +152,40 @@ impl Card<'_> {
             .center_y()
             .pl(if self.ssh.is_some() { 0. } else { 20. })
             .children(self.ssh.map(|endpoint| {
-                row()
-                    .w(20. - gap)
-                    .pl(1.)
-                    .child(rune::icon(&ui::SERVER, 12.).color(k.c.icon_muted))
+                rune::icon(&ui::SERVER, 14.)
+                    .color(k.c.icon_muted)
+                    .mr(6. - gap)
                     .help(endpoint)
                     .help_side(Side::Right)
                     .a11y_hidden()
             }))
-            .children(self.project.map(|project| {
-                text(project)
+            .children(self.owner.map(|owner| {
+                let mut label = text(owner)
                     .font(k.ty.small)
                     .color(k.c.text_muted)
-                    .max_w(100.0)
-                    .help_when_truncated(project)
-                    .truncate()
                     .min_w(0.0)
-                    .shrink()
+                    .shrink();
+                if show_detail || self.pull_request.is_some() || status.is_some() {
+                    label = label.max_w(100.);
+                }
+                if let Some(endpoint) = self.ssh {
+                    label
+                        .truncate_middle()
+                        .help(endpoint)
+                        .help_side(Side::Right)
+                } else {
+                    label.truncate().help_when_truncated(owner)
+                }
             }))
             .children(
-                (self.project.is_some() && self.pull_request.is_none() && status.is_some())
+                (self.owner.is_some() && self.pull_request.is_none() && status.is_some())
                     .then(separator),
             )
             .children(self.pull_request)
             .children(status)
-            .children(separate_branch.then(separator));
+            .children(separate_detail.then(separator));
         let end = trailing(self.age, self.actions, k);
-        if show_branch {
+        if show_detail {
             let detail = ui::metadata(self.detail, k).truncate().min_w(0.0).grow(1.0);
             if let Some(endpoint) = self.ssh {
                 meta.child(detail.help(endpoint).help_side(Side::Right))

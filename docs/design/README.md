@@ -44,8 +44,9 @@ the groups and show the project name, as do search results.
 looks inside folded groups and combines words from the title, provider,
 project, branch, machine and checkout path. The first available result is
 highlighted. Use ↑/↓ to browse and Enter to switch in the focused pane.
-SSH rows keep the machine visible beside activity labels;
-the server glyph reveals the address and full path.
+[Remote sessions](previews/rune-dark-ssh-session-hover-small.png) show a machine
+icon and name beneath the title. Hover over either for the SSH address,
+checkout path and branch.
 [Session actions](previews/rune-light-session-feed-hover.png)
 replace the timestamp on hover or keyboard focus, keeping the title and status
 in place. Hovering a truncated title shows the full text beside the row.

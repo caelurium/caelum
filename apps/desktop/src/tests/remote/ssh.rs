@@ -362,6 +362,47 @@ fn duplicate_host_names_and_long_titles_identify_the_exact_archive_owner() {
 }
 
 #[test]
+fn sidebar_shows_the_host_but_keeps_the_login_and_checkout_on_hover() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| crate::remote::scene(s, "ssh-worktree"));
+    let machine = machine_for(&rt, "build-box");
+    let index = live(&rt.state).app.selected.unwrap();
+    let key = format!("live-session-{index}");
+    rt.update(|s, _| {
+        s.sidebar.set_width(200.);
+        live_mut(s)
+            .app
+            .save_ssh_machine(Some(&machine), "dev@builder", "dev@builder", Some(2222))
+            .unwrap();
+    });
+    advance(&mut rt, 0.3);
+    let row = element(&rt, &key);
+    let label = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path.starts_with(&row.path) && e.text.as_deref() == Some("builder"))
+        .unwrap();
+    assert!(!label.text_cut);
+    let [x, y, w, h] = label.rect;
+    rt.pointer_move(x + w / 2., y + h / 2.);
+    advance(&mut rt, 1.);
+    let (help, _) = rt.help_tooltip().unwrap();
+    assert!(
+        help.contains("dev@builder:2222") && help.contains("/srv/caelum") && help.contains("main")
+    );
+    assert!(element(&rt, &format!("session-actions-{index}")).rect[0] >= x + w);
+
+    click(&mut rt, "search-sessions");
+    fill(&mut rt, "session-search", "dev@builder main");
+    let result = element(&rt, &key);
+    for label in ["builder", "caelum"] {
+        assert!(rt.elements().iter().any(|e| {
+            e.path.starts_with(&result.path) && e.text.as_deref() == Some(label) && !e.text_cut
+        }));
+    }
+}
+
+#[test]
 fn working_ssh_sessions_keep_the_host_visible_beside_the_status() {
     let mut rt = design_runtime("", (800., 620.));
     rt.update(|s, _| {
@@ -832,6 +873,9 @@ fn personal_sessions_stay_in_the_thread_feed_without_boat_controls() {
     let description = row.description.unwrap();
     assert!(description.contains("dev@build-box.local:2222"));
     assert!(description.contains("/srv/caelum"));
+    assert!(rt.elements().iter().any(|e| {
+        e.path.starts_with(&row.path) && e.text.as_deref() == Some("build-box") && !e.text_cut
+    }));
     assert!(rt.elements().iter().all(|e| {
         !e.path.starts_with(&row.path)
             || !e
