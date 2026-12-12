@@ -109,7 +109,8 @@ Git root and origin, then forwards a loopback port to the VM’s Codex WebSocket
 (Codex CLI `0.171.0` does). Caelum starts the server if needed. It uses the VM’s
 Codex settings and credentials. Drafts and session settings are kept
 on this computer, scoped to their account, machine and repository. **Save as
-default** sets the model and effort for new Codex sessions on that checkout.
+default** sets the model, effort and agent for new Codex sessions on that
+checkout. Permissions are configured separately.
 Earlier VM sessions, favourites and drafts are preserved. If you open a saved
 native OpenCode session, its ID, settings and draft stay with that session.
 Its provider history stays on the VM. **New Codex session** opens a separate
@@ -177,6 +178,8 @@ and each saved SSH host once, even if it has several checkouts. Click a host
 to see its CPU percentage, recent CPU history and memory used out of total.
 You can also select the host in **Settings → Remote machines** and click
 **Machine stats**, or choose **Machine stats…** from its composer menu.
+Collapse **Machine stats** in Settings to stop sampling there. The checkout
+path and harness selection stay in place.
 
 | Overview | Active SSH machine |
 | --- | --- |
@@ -186,6 +189,9 @@ Caelum samples visible Linux and macOS hosts over SSH every five seconds.
 You can check usage before opening a checkout or installing a provider. If
 stats are unavailable, hover over the status for the SSH error, then use
 **Retry machine stats** on the host or refresh Overview.
+In a split, the composer’s **Machine stats…** follows the focused pane.
+Check the path, branch, harness and SSH status there. If the connection
+drops, click **Reconnect** beside the status to retry that checkout.
 
 ### Switch a project between your laptop and a host
 
@@ -215,9 +221,11 @@ switch. An existing conversation stays on the machine where it started, with
 its own draft. Both machines’ sessions appear under the project while it’s open.
 
 Choose **Codex** or **OpenCode** in the composer. Files, Terminal and Git use
-the selected host and checkout. Open the machine menu to switch branches or
-choose **New worktree…**. If another worktree already has the branch checked
-out, Caelum opens it instead. New worktrees live under
+the selected host and checkout. In the machine menu, look under **Branches &
+worktrees** to switch branches or choose **New worktree…**. Long lists have
+[search](design/previews/rune-dark-ssh-target-search-small.png). If another
+worktree already has the branch checked out, Caelum opens it instead.
+New worktrees live under
 `~/.caelum/worktrees/ssh-<key>` on the host.
 
 ![Creating a linked worktree on an SSH machine](design/previews/rune-dark-ssh-new-worktree-small.png)
@@ -230,13 +238,24 @@ initialize `~/.caelum/checkouts/workspace`, or click **Browse…** and select an
 existing repository. You can also enter an absolute top-level path such as
 `/srv/project` and click **Open checkout**.
 
+In [Browse](design/previews/rune-light-ssh-folder-search-small.png), filter a
+long directory listing by typing part of a folder name. Filtering uses the
+current listing. Use ↑/↓ and Enter to enter a folder, **Parent folder** to go
+up, or Escape to close the browser. Click **Open checkout** when the path is right.
+
 To use another folder for a project, select the active machine again in the
 execution target menu. Pick a saved checkout or browse to another repository.
 The project will reopen that folder next time. **Machine stats…** includes
 **Copy checkout path** for the full remote path.
 
-The project switcher and the **New session** launcher also list saved hosts.
-Choosing a saved checkout reopens its remembered provider, session and draft.
+Search [Settings](design/previews/rune-light-ssh-settings-search-small.png),
+the [project switcher](design/previews/rune-dark-ssh-switcher-search-small.png)
+or **New session** by host, address, provider, path or branch. For example,
+`build-box /srv` finds saved folders on `build-box` without connecting. If just
+one folder matches, selecting the host [highlights that checkout](design/previews/rune-light-ssh-switcher-match-small.png)
+and shows its branch when known. Press Enter again or click the row to reopen
+the session and draft. The checkout uses its remembered provider unless you
+select a different harness.
 
 Editing the name or endpoint keeps the saved checkout IDs, so sessions and
 drafts continue to open at the same paths. Changing the endpoint does not move
@@ -253,10 +272,14 @@ credentials are untouched, and Caelum sends no remote command.
 
 For a Codex or OpenCode session on a personal SSH machine or Boat VM, wait for
 the turn to finish and choose **Archive session** from the session menu.
-Select **Show archived sessions** in the sidebar, then open the session menu
-again to **Restore session** or **Delete session permanently**. Confirming
-deletion removes the conversation from the remote provider and leaves the
-checkout and its files in place.
+The [archive notice](design/previews/rune-light-ssh-archive-small.png) names
+the machine and offers **Undo**. Later, select **Show archived sessions** in
+the sidebar. Search **Archived** by title, machine or checkout path. Use the
+session menu to **Restore session** or the trash button to **Delete session
+permanently**. The [confirmation](design/previews/rune-dark-ssh-delete-small.png)
+names the session and its machine. If two saved hosts share a name, it also
+shows the SSH address. Confirming removes the conversation from the remote
+provider and leaves the checkout and its files in place.
 
 ## Connected, but Create VM returns 403
 

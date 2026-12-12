@@ -35,8 +35,12 @@ Screens are 1280 × 1000 at one pixel per point, except the 800 × 620 compact/c
 The [sidebar](previews/rune-light-session-feed.png) names the selected project
 in the switcher and marks its heading with a check. Threads sit under sticky
 project headings in activity order, with pinned threads first. Pinned threads
-and search results show their project names. Search includes matches in
-folded groups. [Session actions](previews/rune-light-session-feed-hover.png)
+and search results include the project. [Search](previews/rune-dark-session-feed-search-small.png)
+looks inside folded groups and combines words from the title, provider,
+project, branch, machine and checkout path. Use ↑/↓ to browse results and
+Enter to switch. SSH rows keep the machine visible beside activity labels;
+the server glyph reveals the address and full path.
+[Session actions](previews/rune-light-session-feed-hover.png)
 replace the timestamp on hover or keyboard focus, keeping the title and status
 in place. Hovering a truncated title shows the full text beside the row.
 
@@ -75,6 +79,11 @@ its colour from the active theme. Choosing a project or worktree
 in the sidebar or [launcher](previews/rune-light-home-projects-small.png) (⇧⌘N)
 targets the unsent draft. The composer shows the destination; choosing
 **General** in the launcher clears it.
+In the project switcher, click the count to see a project’s worktrees and VMs,
+or press → to expand and ← to collapse with the search field empty. A query
+such as `rune fix/ navigation` finds a branch inside a folded project. The
+[New session launcher](previews/rune-light-launcher-search-small.png) accepts
+the same search terms.
 
 In the composer, **+** opens attachments, prompt templates and workspace actions.
 The agent selector beside it shows the current provider and, when available,
@@ -84,9 +93,11 @@ control includes the context meter and sits beside the square Send/Queue and
 Stop actions. These controls move together to a second row when space is tight.
 Settings opens from the sidebar footer or the toolbar’s **…** menu.
 Session actions belong to the clicked row.
-Archive Undo is a temporary bottom-centred notice above the composer, pausing on
-hover or keyboard focus. Files attach through mentions, the inspector or drops;
-images also support paste.
+The archive notice sits above the composer and pauses on hover or keyboard
+focus. **Archived** has its own count, disclosure and search. The trash action
+on an archived session opens a confirmation naming the conversation and its
+machine, even if another pane is active. Files attach through mentions, the
+inspector or drops; images also support paste.
 The final TypeScript tree at `82ca39d`, its regression tests and historical UI
 captures are the parity reference. `388d09e` adds the follow-intent unread repair.
 Shared controls now cover command panels, questions, dialogs and dropdowns, with
@@ -113,8 +124,11 @@ result, and full-output expansion preserves reading position.
 The model popover has tabs for the providers available on the current target.
 Browsing a tab leaves the draft alone until you choose a model. Search matches names,
 IDs, companies, connections and context sizes; stars pin favourites at the top.
-Use ↑/↓ and Enter to choose, or Escape to return to the editor. The effort half
-of the pill opens a slider with the model’s advertised levels. Click a stop,
+Mixed results name each connection. When all results share a connection, its
+name appears once. ↑/↓ skips unavailable models. Enter chooses the highlighted
+model and Escape returns to the editor. **Save as default** applies the current
+model, effort and agent to new sessions. Permissions are set separately.
+The effort control opens a slider with the model’s advertised levels. Click a stop,
 drag the thumb or use the arrow keys to change the next message’s effort.
 Inline patch previews open by
 default and size to their visible file headers, code and unchanged-line gaps. Short
@@ -130,8 +144,9 @@ appearance reset. Settings search can focus those actions directly.
 Restore defaults preserves provider credentials and worktree storage.
 Provider model fields show their friendly names.
 In Remote machines, **Add SSH machine** sits beside the list of saved hosts
-and **Create VM** beside the Boat connection. SSH details pair the host and
-endpoint with harness selection and saved paths. **Machine stats** reveals
+and **Create VM** beside the Boat connection. Settings search can jump to a
+saved host or a matching checkout. SSH details pair the host and endpoint
+with harness selection and saved paths. Expand **Machine stats** to see
 the same CPU history and memory usage as Overview. Boat machine stats show
 thread status, capacity and process usage above the auto-stop controls.
 Settings sections have quiet icons. About uses a theme-aware Orbit mark, a compact
@@ -146,7 +161,9 @@ events, and the queue count expands into bounded controls with per-session discl
 Slash commands, templates, custom commands and `@`/`#` choices float above the
 editor in grouped sections with quiet glyphs and right-aligned hints. A single
 compact bar keeps the execution target, context meter, model controls and Send
-together; branch and worktree actions live in the target menu.
+together. The target menu groups machines above branches and worktrees, with
+the current checkout and **New worktree…** first in the Git section. A search
+field appears when the choices exceed the available height.
 The docked editor grows naturally with its draft, up to a window-aware 420-point
 limit, and shrinks as text is removed. It preserves native selection and undo;
 each session keeps its scroll position. The height budget reserves conversation
@@ -272,6 +289,10 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Grouped model search](previews/rune-dark-models-search-small.png) | ![Settings model picker](previews/rune-light-models-settings-small.png) |
 
+| Saved model defaults | Saved SSH checkout in Settings |
+| --- | --- |
+| ![Selected model with Saved as default in the footer](previews/rune-dark-models-saved-small.png) | ![Machine, endpoint and matching path](previews/rune-light-ssh-settings-search-small.png) |
+
 | Project/provider launcher | Background commands |
 | --- | --- |
 | ![Native launcher](previews/rune-light-launcher-small.png) | ![Native shells](previews/rune-dark-shells-small.png) |
@@ -340,6 +361,10 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Project initials, worktree counts and a saved SSH machine](previews/rune-dark-project-switcher-small.png) | ![Compact Caelum worktree manager](previews/rune-light-worktree-manager-small.png) |
 
+| Search by machine and folder | Matching checkout |
+| --- | --- |
+| ![Saved host found by name and path](previews/rune-dark-ssh-switcher-search-small.png) | ![Highlighted checkout with its branch and harness](previews/rune-light-ssh-switcher-match-small.png) |
+
 | Compact file tabs | Tool icons and details |
 | --- | --- |
 | ![Native compact files](previews/rune-dark-files-tabs-small.png) | ![Native collapsed tools](previews/rune-dark-tools-collapsed.png) |
@@ -363,6 +388,14 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | Project execution target | SSH branch and worktree choices |
 | --- | --- |
 | ![Choose a personal machine for a local project](previews/rune-dark-ssh-project-target-small.png) | ![Return to the laptop or create an SSH worktree](previews/rune-light-ssh-active-target-small.png) |
+
+| Branch and worktree search | SSH folder search |
+| --- | --- |
+| ![Matching branches and a linked worktree](previews/rune-dark-ssh-target-search-small.png) | ![Filtering the current directory on the host](previews/rune-light-ssh-folder-search-small.png) |
+
+| Archive a remote session | Permanent deletion |
+| --- | --- |
+| ![Undo with the archived session and host](previews/rune-light-ssh-archive-small.png) | ![Confirmation identifying the session, machine and provider](previews/rune-dark-ssh-delete-small.png) |
 
 | Laptop and SSH activity | SSH stats in Settings |
 | --- | --- |

@@ -19,7 +19,19 @@ interactions = {
     "file-switcher": ("files-tabs", [{"t": 0.35, "key": "file-switcher-trigger"}]),
     "project-switcher": ("project-destinations", [{"t": 0.25, "key": "open-launcher"}]),
     "project-switcher-search": ("project-destinations", [
-        {"t": 0.25, "key": "open-launcher"}, {"t": 0.5, "paste": "fix/key-navigation"},
+        {"t": 0.25, "key": "open-launcher"}, {"t": 0.5, "paste": "rune fix/ navigation"},
+    ]),
+    "ssh-switcher-search": ("project-destinations", [
+        {"t": 0.25, "key": "open-launcher"}, {"t": 0.5, "paste": "build-box /srv"},
+    ]),
+    "ssh-switcher-match": ("project-destinations", [
+        {"t": 0.25, "key": "open-launcher"}, {"t": 0.5, "paste": "build-box /srv"},
+        {"t": 0.75, "type": "key", "name": "Enter"},
+        {"t": 0.95, "type": "move", "x": 0, "y": 0},
+    ]),
+    "launcher-search": ("project-destinations", [
+        {"t": 0.2, "type": "key", "name": "n", "cmd": True, "shift": True},
+        {"t": 0.45, "paste": "rune fix/ navigation"},
     ]),
     "checkpoint-restore": ("checkpoints", [{"t": 0.25, "key": "checkpoint-restore"}]),
     "context-usage-details": ("messages", [{"t": 0.25, "key": "context-usage"}]),
@@ -79,10 +91,14 @@ interactions = {
     "workspace-menu": ("", [{"t": 0.25, "key": "workspace-trigger"}]),
     "overview-inspector": ("overview", [{"t": 0.25, "key": "workspace-trigger"}, {"t": 0.5, "key": "workspace-item0"}]),
     "provider-dropdown": ("providers", [{"t": 0.25, "key": "Default effort-trigger"}]),
-    "model-hover": ("models", [{"t": 0.25, "type": "move", "key": "model-favorite-1"}]),
+    "model-hover": ("models", [{"t": 0.25, "type": "move", "key": "model-favorite-opencode-go/minimax-m2"}]),
     "model-focus": ("models", [{"t": 0.25, "type": "key", "name": "Tab"}]),
     "models-connection": ("models", [{"t": 0.25, "key": "model-filter-connection-opencode-go"}]),
     "models-favorites": ("models", [{"t": 0.25, "key": "model-filter-favorites"}]),
+    "models-saved": ("models", [
+        {"t": 0.25, "key": "save-provider-defaults"},
+        {"t": 0.45, "type": "move", "x": 0, "y": 0},
+    ]),
     "models-search": ("models", [
         {"t": 0.25, "key": "model-search"},
         {"t": 0.4, "paste": "moonshot go"},
@@ -99,7 +115,24 @@ interactions = {
     "composer-add": ("composer-options", [{"t": 0.25, "key": "composer-add"}]),
     "composer-target": ("composer-options", [{"t": 0.25, "key": "composer-target"}]),
     "ssh-project-target": ("ssh-project", [{"t": 0.25, "key": "composer-target"}]),
+    "ssh-settings-search": ("ssh-machines", [
+        {"t": 0.2, "key": "settings-search"},
+        {"t": 0.35, "paste": "/srv/caelum"},
+        {"t": 0.5, "type": "move", "x": 0, "y": 0},
+    ]),
     "ssh-active-target": ("ssh-worktree", [{"t": 0.25, "key": "composer-target"}]),
+    "ssh-folder-search": ("ssh-folders", [
+        {"t": 0.2, "key": "ssh-browse-search"},
+        {"t": 0.4, "paste": "caelum"},
+        {"t": 0.55, "type": "key", "name": "Down"},
+        {"t": 0.7, "type": "move", "x": 0, "y": 0},
+    ]),
+    "ssh-target-search": ("ssh-branches", [
+        {"t": 0.2, "key": "composer-target"},
+        {"t": 0.45, "paste": "sidebar"},
+        {"t": 0.6, "type": "key", "name": "Down"},
+        {"t": 0.7, "type": "move", "x": 0, "y": 0},
+    ]),
     "ssh-stats-overview": ("ssh-overview", [{"t": 0.25, "key": "overview-summary-toggle"}]),
     "ssh-stats-details": ("ssh-worktree", [{"t": 0.25, "key": "composer-target"}, {"t": 0.5, "key": "target-machine-stats"}]),
     "ssh-stats-settings": ("ssh-machine-detail", [{"t": 0.25, "key": "ssh-show-stats"}]),
@@ -210,7 +243,7 @@ scenes += ("fork",)
 scenes += ("checkpoints",)
 scenes += ("remote-working", "remote-creating", "remote-setup-failed", "remote-stopped")
 scenes += ("remote-machine", "remote-changes", "remote-picker", "remote-settings", "remote-create")
-scenes += ("ssh-machines", "ssh-machine-form", "ssh-machine-detail", "ssh-machine-forget", "ssh-checkout-picker", "ssh-opencode-v1")
+scenes += ("ssh-machines", "ssh-machine-form", "ssh-machine-detail", "ssh-machine-forget", "ssh-checkout-picker", "ssh-opencode-v1", "ssh-archive", "ssh-delete")
 scenes += ("native-connected", "native-offline")
 scenes += ("remote-runner",)
 scenes += ("edit-branch", "rewind-checkpoint", "rename-session")
@@ -248,8 +281,15 @@ EXPECTATIONS = {
         (("textbox", "Checkout folder"), ("button", "Browse…"), ("button", "Create checkout"), ("button", "Open /srv/caelum with Codex")),
         texts=("Open SSH checkout", "build-box", "Default workspace"),
     ),
-    "ssh-project-target": Expect(texts=("Execution target", "Local machine", "Copy HEAD · dev@build-box.local")),
-    "ssh-active-target": Expect(texts=("Execution target", "Local machine", "Machine stats…", "Create on this SSH machine", "/srv/caelum")),
+    "models-saved": Expect(texts=("Saved as default", "GPT-5.4")),
+    "launcher-search": Expect(texts=("New session", "key-navigation", "fix/key-navigation")),
+    "ssh-settings-search": Expect(texts=("build-box", "SSH · dev@build-box.local:2222 · /srv/caelum")),
+    "ssh-project-target": Expect(texts=("Machine", "Local machine", "Copy HEAD · dev@build-box.local", "Branches & worktrees")),
+    "ssh-active-target": Expect(texts=("Machine stats…", "Branches & worktrees", "New worktree…", "/srv/caelum", "fix/navigation")),
+    "ssh-folder-search": Expect((("textbox", "Filter folders"), ("button", "Parent folder")), texts=("caelum-desktop", "caelum-web")),
+    "ssh-target-search": Expect(texts=("Branches & worktrees", "feat/sidebar-search", "/srv/worktrees/sidebar-search", "fix/sidebar-focus", "fix/sidebar-scroll")),
+    "ssh-archive": Expect((("button", "Undo"),), texts=("Session archived on build-box", "Check the desktop build")),
+    "ssh-delete": Expect((("button", "Delete permanently"),), texts=("“Check the desktop build” on build-box", "OpenCode history")),
     "ssh-opencode-v1": Expect(
         (("button", "Retry"),),
         texts=("Connect OpenCode", "Upgrade OpenCode to v2 on dev@build-box.local."),
@@ -302,6 +342,8 @@ EXPECTATIONS = {
     "project-switcher-search": Expect(
         (("heading", "rune"), ("button", "Open worktree key-navigation")), texts=("fix/key-navigation",),
     ),
+    "ssh-switcher-search": Expect((("button", "Choose a checkout on build-box"),), texts=("/srv/caelum",)),
+    "ssh-switcher-match": Expect((("button", "Open /srv/caelum with Codex"),), texts=("Saved checkouts", "feat/desktop")),
     "timeline-search": Expect(texts=("The tab strip now restores the selected thread.", "continue")),
     "vercel-timeline": Expect((("button", "Earlier turns"),), texts=("5 turns", "Error", "Running", "Updated the sidebar in PR #42.")),
     "timeline-bookmarks": Expect((("button", "Show all turns"),), texts=("2 bookmarks", "Updated the sidebar in PR #42.")),
