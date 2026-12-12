@@ -74,6 +74,25 @@ impl Services {
         matches!(self.requests.get(&task.slot()), Some(Slot::Running(_)))
     }
 
+    /// Worktree operations are keyed by the original Git path, which can differ
+    /// from the project directory used for session navigation.
+    pub fn pending_worktree_change(&self, project: &str, path: &str) -> Option<Task> {
+        let remove = Task::RemoveWorktree {
+            project: project.into(),
+            path: path.into(),
+        };
+        if self.busy(&remove) {
+            return Some(remove);
+        }
+        let rename = Task::RenameWorktree {
+            project: project.into(),
+            path: path.into(),
+            name: String::new(),
+            directory: String::new(),
+        };
+        self.busy(&rename).then_some(rename)
+    }
+
     pub fn review_mutating(&self, project: &str, url: &str) -> bool {
         matches!(
             self.requests.get(&Task::mutation_slot(project, url)),

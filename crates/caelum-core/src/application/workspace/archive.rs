@@ -269,9 +269,7 @@ impl Workspace {
 
     pub(super) fn archived_notice(&mut self, index: usize, revision: u64) -> bool {
         let project = &self.sessions[index].scope.project;
-        if self.closed_projects.contains_key(self.group_path(project))
-            && !self.project_is_open(project)
-        {
+        if self.project_is_closed(project) {
             return false;
         }
         if revision < self.archive_notice_revision {

@@ -96,6 +96,16 @@ fn vm_feed_scopes_and_sorts_drafts_with_local_sessions_without_reordering_on_swi
     );
     assert!(app.sidebar_sessions(None, "", true).is_empty());
 
+    let switcher = |app: &Workspace, query: &str| {
+        app.switcher_sessions(query)
+            .map(|(id, ..)| id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        switcher(&app, "réviser /root dev workspace/checkout codex"),
+        std::slice::from_ref(&prior)
+    );
+    assert_eq!(switcher(&app, "/other"), [FeedSession::Local(1)]);
     assert!(app.overview_sessions("").is_empty());
     app.remote
         .saved
@@ -105,6 +115,9 @@ fn vm_feed_scopes_and_sorts_drafts_with_local_sessions_without_reordering_on_swi
         .thread
         .begin_submission();
     assert_eq!(app.overview_sessions(""), std::slice::from_ref(&fresh));
+    // A busy VM can be revisited, but not switched to a parked editor.
+    assert_eq!(switcher(&app, "feat/boat"), std::slice::from_ref(&fresh));
+    assert!(switcher(&app, "réviser").is_empty());
     app.remote
         .saved
         .checkouts

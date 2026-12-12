@@ -25,12 +25,22 @@ enum Feed<'a> {
 
 type FeedRow = (Reverse<(bool, bool, Option<u64>)>, FeedSession);
 
+fn vm_link(checkout: &str, thread: &Thread) -> VmLink {
+    VmLink {
+        checkout: checkout.to_owned(),
+        thread: thread.editor_key(checkout).to_owned(),
+    }
+}
+
 impl FeedSession {
-    fn vm(checkout: &str, thread: &Thread) -> Self {
-        Self::Vm(VmLink {
-            checkout: checkout.to_owned(),
-            thread: thread.editor_key(checkout).to_owned(),
-        })
+    pub fn can_open(&self, app: &Workspace) -> bool {
+        match self {
+            Self::Local(i) => app
+                .sessions
+                .get(*i)
+                .is_some_and(|s| !s.forgotten() && !s.archiving() && !s.deleting()),
+            Self::Vm(link) => app.can_open_vm_thread(link),
+        }
     }
 
     pub fn last_activity(&self, app: &Workspace) -> Option<u64> {
@@ -48,7 +58,7 @@ impl Workspace {
         }
         let checkout = self.remote.saved.selected.as_ref()?;
         let c = self.remote.saved.checkouts.get(checkout)?;
-        Some(FeedSession::vm(checkout, &c.thread))
+        Some(FeedSession::Vm(vm_link(checkout, &c.thread)))
     }
 
     /// Active conversations come first across local and VM sessions, newest activity first within each group.
@@ -84,6 +94,32 @@ impl Workspace {
         rows.into_iter().map(|(_, row)| row).collect()
     }
 
+    /// The global switcher also reaches history outside the selected project.
+    /// Only offer managed threads that can actually be selected, and keep a
+    /// thread that has moved into a native slot under that slot's identity.
+    pub fn switcher_sessions<'a>(
+        &'a self,
+        lowercase_query: &'a str,
+    ) -> impl Iterator<Item = (FeedSession, &'a str, Option<u64>)> + 'a {
+        let local = self
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(move |&(i, s)| {
+                FeedSession::Local(i).can_open(self)
+                    && (!s.archived() || !lowercase_query.is_empty())
+                    && self.session_matches(s, lowercase_query)
+            })
+            .map(|(i, s)| (FeedSession::Local(i), s.display_title(), s.last_activity));
+        let managed = self
+            .matching_vm_threads(lowercase_query, |path| self.project_is_open(path))
+            .filter(|(link, _)| {
+                self.local_for_vm_thread(link).is_none() && self.can_open_vm_thread(link)
+            })
+            .map(|(link, thread)| (FeedSession::Vm(link), thread.title(), thread.last_activity));
+        local.chain(managed)
+    }
+
     /// Count of non-archived dashboard sessions currently waiting for input.
     pub fn waiting_session_count(&self) -> usize {
         let includes = |path: &str| self.project_is_open(path);
@@ -93,32 +129,11 @@ impl Workspace {
                 self.session_bucket(&FeedSession::Local(*i)) == super::SessionBucket::Waiting
             })
             .count();
-        let mut vm = 0;
-        for (id, c) in &self.remote.saved.checkouts {
-            if !includes(&c.source.project) {
-                continue;
-            }
-            let personal = c.ssh_machine_id().is_some();
-            for t in c.threads() {
-                // Personal checkouts have no managed Boat/Pi chat rows at all.
-                if personal {
-                    continue;
-                }
-                if t.is_blank()
-                    && t.local_id.is_none()
-                    && self.sessions.iter().any(|s| {
-                        !s.forgotten()
-                            && crate::remote::native::checkout_id(&s.scope.project)
-                                == Some(id.as_str())
-                    })
-                {
-                    continue;
-                }
-                if self.session_bucket(&FeedSession::vm(id, t)) == super::SessionBucket::Waiting {
-                    vm += 1;
-                }
-            }
-        }
+        let vm = self
+            .matching_vm_threads("", includes)
+            .map(|(link, _)| FeedSession::Vm(link))
+            .filter(|row| self.session_bucket(row) == super::SessionBucket::Waiting)
+            .count();
         local + vm
     }
 
@@ -154,10 +169,32 @@ impl Workspace {
             })
             .collect();
         if !archived {
-            for (id, c) in &self.remote.saved.checkouts {
-                if !includes(&c.source.project) || c.ssh_machine_id().is_some() {
+            for (link, t) in self.matching_vm_threads(&query, includes) {
+                let active = t.turn() != &Turn::Idle;
+                if active_only && !active {
                     continue;
                 }
+                let activity_order = matches!(feed, Feed::Sidebar { .. }) && active;
+                rows.push((
+                    Reverse((false, activity_order, t.last_activity)),
+                    FeedSession::Vm(link),
+                ));
+            }
+        }
+        rows
+    }
+
+    fn matching_vm_threads<'a>(
+        &'a self,
+        query: &'a str,
+        includes: impl Fn(&str) -> bool + 'a,
+    ) -> impl Iterator<Item = (VmLink, &'a Thread)> + 'a {
+        self.remote
+            .saved
+            .checkouts
+            .iter()
+            .filter(move |(id, c)| !c.is_personal(id) && includes(&c.source.project))
+            .flat_map(move |(id, c)| {
                 let machine = (!query.is_empty()).then(|| {
                     let root = self.group_path(&c.source.project);
                     let project = self
@@ -166,20 +203,16 @@ impl Workspace {
                         .find(|p| p.path == root)
                         .map_or("", |p| p.name.as_str());
                     format!(
-                        "VM {} {} {} {} {project}",
+                        "VM {} {} {} {} {} {project}",
                         c.title(),
                         c.source.repository,
                         c.source.project,
+                        c.root.as_deref().unwrap_or_default(),
                         c.branch().unwrap_or("")
                     )
                     .to_lowercase()
                 });
-                for t in c.threads() {
-                    let active = t.turn() != &Turn::Idle;
-                    let activity_order = matches!(feed, Feed::Sidebar { .. }) && active;
-                    if active_only && !active {
-                        continue;
-                    }
+                c.threads().filter_map(move |t| {
                     if t.is_blank()
                         && t.local_id.is_none()
                         && self.sessions.iter().any(|s| {
@@ -188,24 +221,20 @@ impl Workspace {
                                     == Some(id.as_str())
                         })
                     {
-                        continue;
+                        return None;
                     }
-                    if machine.as_ref().is_none_or(|machine| {
-                        let title = t.title().to_lowercase();
-                        query.split_whitespace().all(|term| {
-                            machine.contains(term)
-                                || title.contains(term)
-                                || t.provider.as_str().contains(term)
+                    machine
+                        .as_ref()
+                        .is_none_or(|machine| {
+                            let title = t.title().to_lowercase();
+                            query.split_whitespace().all(|term| {
+                                machine.contains(term)
+                                    || title.contains(term)
+                                    || t.provider.as_str().contains(term)
+                            })
                         })
-                    }) {
-                        rows.push((
-                            Reverse((false, activity_order, t.last_activity)),
-                            FeedSession::vm(id, t),
-                        ));
-                    }
-                }
-            }
-        }
-        rows
+                        .then(|| (vm_link(id, t), t))
+                })
+            })
     }
 }

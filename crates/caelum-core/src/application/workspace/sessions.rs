@@ -251,6 +251,18 @@ impl Workspace {
     }
 
     pub(super) fn new_session_slot(&mut self, scope: Scope) -> usize {
+        let index = self.append_session(scope);
+        self.select(index);
+        index
+    }
+
+    /// Opening a second editor must not transiently select it, which would
+    /// dismiss a side answer or invalidate navigation in the first editor.
+    pub(super) fn new_background_session(&mut self, scope: Scope) -> usize {
+        self.append_session(scope.for_new_session())
+    }
+
+    fn append_session(&mut self, scope: Scope) -> usize {
         let mut session = Session::new(scope.clone());
         session.record_activity(crate::application::presentation::now());
         session.options = self.project_options(&scope);
@@ -261,25 +273,29 @@ impl Workspace {
         }
         let index = self.sessions.len();
         self.sessions.push(session);
-        self.select(index);
         index
     }
 
     pub fn project_draft(&mut self, scope: Scope) -> usize {
+        let index = self.project_draft_slot(scope);
+        self.select(index);
+        index
+    }
+
+    /// Resolve a launch destination without moving the other pane's selection.
+    pub fn project_draft_slot(&mut self, scope: Scope) -> usize {
         let scope = scope.for_new_session();
-        if let Some(i) = self.sessions.iter().rposition(|s| {
-            s.scope == scope
-                && s.remote_id.is_none()
-                && s.provider_switch.threads.is_empty()
-                && !s.archived()
-                && !s.forgotten()
-                && !s.working()
-        }) {
-            self.select(i);
-            i
-        } else {
-            self.new_session(scope)
-        }
+        self.sessions
+            .iter()
+            .rposition(|s| {
+                s.scope == scope
+                    && s.remote_id.is_none()
+                    && s.provider_switch.threads.is_empty()
+                    && !s.archived()
+                    && !s.forgotten()
+                    && !s.working()
+            })
+            .unwrap_or_else(|| self.append_session(scope))
     }
 
     /// Starts a thread from the titlebar or shortcut. The displayed local draft
@@ -413,13 +429,23 @@ impl Workspace {
     }
 
     pub fn select(&mut self, index: usize) {
+        self.select_session(index, false);
+    }
+
+    /// Swapping or rotating split panes keeps the previous conversation open,
+    /// including the independent answer it may still be receiving.
+    pub fn promote_split_session(&mut self, index: usize) {
+        self.select_session(index, true);
+    }
+
+    fn select_session(&mut self, index: usize, keep_previous: bool) {
         self.notifications.cancel();
         if index >= self.sessions.len() || self.sessions[index].forgotten() {
             return;
         }
         self.remote.saved.selected = None;
         if self.selected != Some(index) {
-            if let Some(previous) = self.selected {
+            if let Some(previous) = self.selected.filter(|_| !keep_previous) {
                 self.dismiss_side_question(previous);
             }
             self.navigation += 1;

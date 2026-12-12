@@ -26,6 +26,16 @@ pub enum SessionScope {
     CurrentProject,
 }
 
+impl Session {
+    pub fn display_title(&self) -> &str {
+        if self.title.trim().is_empty() {
+            "Untitled session"
+        } else {
+            &self.title
+        }
+    }
+}
+
 impl Workspace {
     pub fn discover_open_sessions(&mut self) {
         let scopes: Vec<_> = self
@@ -227,19 +237,25 @@ impl Workspace {
                 .map_or("", |p| p.name.as_str())
         };
         let checkout = self.native_checkout(path);
+        let machine = match checkout {
+            Some(c) if c.ssh_machine_id().is_some() => "SSH",
+            Some(_) => "VM",
+            None => "",
+        };
         let address = checkout
             .and_then(|c| c.ssh_machine_id())
             .and_then(|id| self.remote.saved.ssh_machines.get(id))
             .map(|m| m.display_address())
             .unwrap_or_default();
         let fields = format!(
-            "{} {} {path} {project} {} {} {} {address} {}",
-            session.title,
+            "{} {} {path} {project} {} {} {machine} {} {address} {} {}",
+            session.display_title(),
             session.scope.provider.as_str(),
             self.session_branch(session).unwrap_or_default(),
             self.session_worktree(session).unwrap_or_default(),
             checkout.map_or("", |c| c.title()),
             checkout.and_then(|c| c.root.as_deref()).unwrap_or_default(),
+            checkout.map_or("", |c| &c.source.repository),
         )
         .to_lowercase();
         lowercase_query
