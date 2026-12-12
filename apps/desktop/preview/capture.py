@@ -48,6 +48,10 @@ interactions = {
     ]),
     "file-switcher": ("files-tabs", [{"t": 0.35, "key": "file-switcher-trigger"}]),
     "project-switcher": ("project-destinations", [{"t": 0.25, "key": "open-launcher"}]),
+    "project-switcher-menu": ("project-destinations", [
+        {"t": 0.25, "key": "open-launcher"}, {"t": 0.5, "key": "picker-manage"},
+        {"t": 0.75, "type": "move", "key": "launch-remote-settings"},
+    ]),
     "project-switcher-search": ("project-destinations", [
         {"t": 0.25, "key": "open-launcher"}, {"t": 0.5, "paste": "rune fix/ navigation"},
     ]),
@@ -505,6 +509,9 @@ EXPECTATIONS = {
     "project-switcher": Expect(
         (("dialog", "Projects"), ("button", "Open project caelum"), ("button", "Open project rune"),
          ("button", "Show 15 worktrees for caelum"), ("button", "Open project website")),
+    ),
+    "project-switcher-menu": Expect(
+        (("menu", "Project management"), ("menuitem", "Open folder…"), ("menuitem", "Remote machine settings…")),
     ),
     "project-switcher-search": Expect(
         (("heading", "rune"), ("button", "Open worktree key-navigation")), texts=("fix/key-navigation",),

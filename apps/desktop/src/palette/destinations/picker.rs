@@ -184,7 +184,7 @@ fn view(s: &Workspace, k: &Kit, state: &State, picker: &Picker, outer: f32, heig
             if let Some(picker) = picker_mut(s) {
                 picker.menu = !picker.menu;
                 if picker.menu {
-                    tx.focus_when_shown("launch-open-folder", true);
+                    tx.focus_when_shown("launch-open-folder", tx.by_keys());
                 } else {
                     tx.focus("launch-search", true);
                 }

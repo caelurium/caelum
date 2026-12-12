@@ -107,12 +107,13 @@ pub(super) fn view(k: &Kit, l: &Live, height: f32) -> El {
     let mut list = col().w_full().gap(1.0);
     for (index, entry) in rows(l).into_iter().enumerate() {
         if index == 4 {
-            list = list.child(ui::divider(k));
+            list = list.child(ui::divider(k).my(3.0));
         }
         let action = entry.action;
         let row = menu_row(&entry.title, &entry.key, entry.enabled, k);
         list = list.child(if entry.enabled {
-            row.on_press_tx(move |s: &mut Workspace, tx| activate(s, tx, &action))
+            row.focus_highlight(k.c.hover)
+                .on_press_tx(move |s: &mut Workspace, tx| activate(s, tx, &action))
         } else {
             row
         });
@@ -123,6 +124,7 @@ pub(super) fn view(k: &Kit, l: &Live, height: f32) -> El {
         .min_h(0.0)
         .key("picker-manage-menu")
         .role("menu")
+        .focus_group()
         .label("Project management")
         .scroll(ScrollSpec {
             stick_bottom: false,
@@ -184,14 +186,16 @@ pub(super) fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if !open {
         return false;
     }
-    let rows = rows(live(s));
     match ev.key {
         Key::Escape => {
             close_menu(s);
             tx.focus("launch-search", true);
             true
         }
+        // Rune moves and activates the same highlight the pointer sees inside the menu.
+        Key::Down | Key::Up if tx.focus_within("picker-manage-menu") => false,
         Key::Tab | Key::Down | Key::Up => {
+            let rows = rows(live(s));
             let targets: Vec<_> = ["launch-search", "picker-manage"]
                 .into_iter()
                 .filter(|_| ev.key == Key::Tab)
@@ -212,49 +216,33 @@ pub(super) fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
             tx.focus(targets[next], true);
             true
         }
-        Key::Enter if matches!(tx.focused(), Some("picker-manage" | "launch-search-clear")) => {
-            false
-        }
-        Key::Enter => {
-            if !tx.key_repeat()
-                && let Some(row) = rows
-                    .iter()
-                    .find(|r| r.enabled && Some(r.key.as_str()) == tx.focused())
-            {
-                activate(s, tx, &row.action);
-            }
-            true
-        }
+        Key::Enter => tx.focused() == Some("launch-search"),
         _ => false,
     }
 }
 
 fn menu_row(title: &str, key: &str, enabled: bool, k: &Kit) -> El {
-    k.interactive(
-        row()
-            .w_full()
-            .h(32.0)
-            .px(8.0)
-            .gap(8.0)
-            .center_y()
-            .radius(6.0)
-            .child(
-                text(title)
-                    .font(k.ty.ui)
-                    .color(if enabled {
-                        k.c.text_base
-                    } else {
-                        k.c.text_faint
-                    })
-                    .truncate(),
-            ),
-    )
-    .key(key)
-    .role("menuitem")
-    .label(title)
-    .focusable(enabled)
-    .disabled(!enabled)
-    .focus_ring(1.0, -1.0, k.c.border_focus)
+    row()
+        .w_full()
+        .h(32.0)
+        .px(8.0)
+        .center_y()
+        .radius(6.0)
+        .key(key)
+        .role("menuitem")
+        .label(title)
+        .focusable(enabled)
+        .disabled(!enabled)
+        .child(
+            text(title)
+                .font(k.ty.ui)
+                .color(if enabled {
+                    k.c.text_base
+                } else {
+                    k.c.text_faint
+                })
+                .truncate(),
+        )
 }
 
 fn close_menu(s: &mut Workspace) {

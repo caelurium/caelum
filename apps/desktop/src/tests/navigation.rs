@@ -743,22 +743,27 @@ fn a_crowded_project_only_reveals_usable_worktrees_on_request() {
 }
 
 #[test]
-fn project_picker_management_keyboard_restores_the_chooser() {
+fn project_picker_management_shares_one_highlight_and_restores_the_chooser() {
     let mut rt = design_runtime("sidebar-worktrees-projects", (800.0, 620.0));
     click(&mut rt, "open-launcher");
     click(&mut rt, "picker-manage");
     assert!(rt.find("picker-manage-menu").is_some());
+    let highlighted = |rt: &Runtime<Workspace>| {
+        rt.elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.role == "menuitem" && e.hover > 0.0)
+            .filter_map(|e| e.key)
+            .collect::<Vec<_>>()
+    };
+    assert!(highlighted(&rt).is_empty());
     key(&mut rt, Key::Down, Mods::default());
-    let focused = rt
-        .elements()
-        .into_iter()
-        .find(|element| element.focused && !element.exiting)
-        .and_then(|element| element.key)
-        .unwrap_or_default();
-    assert!(
-        focused.starts_with("source-") || focused == "launch-worktree",
-        "management keyboard focus stays on a management row: {focused}"
-    );
+    assert_eq!(highlighted(&rt), ["launch-open-folder"]);
+    let (x, y) = rt.find("launch-create-vm").unwrap();
+    rt.pointer_move(x, y);
+    advance(&mut rt, 0.1);
+    assert_eq!(highlighted(&rt), ["launch-create-vm"]);
+    key(&mut rt, Key::Down, Mods::default());
+    assert_eq!(highlighted(&rt), ["launch-remote-settings"]);
     key(&mut rt, Key::Escape, Mods::default());
     assert!(
         rt.find("picker-manage-menu").is_none(),
@@ -790,7 +795,11 @@ fn home_general_picker_marks_the_actual_general_destination() {
 fn project_picker_management_fits_the_compact_picker_and_keeps_tab_focus() {
     let mut rt = design_runtime("sidebar-worktrees-projects", (800.0, 620.0));
     click(&mut rt, "open-launcher");
-    click(&mut rt, "picker-manage");
+    key(&mut rt, Key::Tab, Mods::default());
+    assert!(element(&rt, "picker-manage").focused);
+    key(&mut rt, Key::Text(" ".into()), Mods::default());
+    advance(&mut rt, 0.1);
+    assert!(element(&rt, "launch-open-folder").focus_visible);
     let menu = element(&rt, "picker-manage-menu");
     assert!(menu.visible[3] > 0.0);
     assert!(

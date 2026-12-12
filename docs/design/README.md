@@ -150,6 +150,9 @@ or press → to expand and ← to collapse with the search field empty. A query
 such as `rune fix/ navigation` finds a branch inside a folded project. The
 [New session launcher](previews/rune-light-launcher-search-small.png) accepts
 the same search terms.
+Click [**…** beside Search](previews/rune-dark-project-switcher-menu-small.png)
+to manage projects and worktrees. The pointer and arrow keys share a
+[single row highlight](previews/rune-light-project-switcher-menu-small.png).
 
 In the composer, **+** opens attachments, prompt templates and workspace actions.
 The agent selector beside it shows the current provider and, when available,
