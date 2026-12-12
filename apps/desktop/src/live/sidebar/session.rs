@@ -3,7 +3,7 @@ use crate::{Workspace, quiet_button, ui};
 use caelum_core::application::presentation::ActivityKind;
 use caelum_protocol::GitHubPullRequest;
 use rune::{El, icon, row};
-use rune_kit::{Kit, glyphs};
+use rune_kit::{ControlSize, Kit, glyphs};
 
 pub(super) fn view(
     s: &Workspace,
@@ -106,6 +106,7 @@ pub(super) fn view(
                 .size(6.0, 6.0)
                 .radius(3.0)
                 .fill(ink)
+                .help(error.unwrap_or_default())
                 .a11y_hidden(),
         )
     } else {
@@ -117,27 +118,23 @@ pub(super) fn view(
         .as_ref()
         .is_some_and(|key| key.ends_with(&action_key))
         || crate::context::is_open_for(s, &action_key);
-    let mut actions = row()
-        .gap(2.0)
-        .pl(4.0)
-        .center_y()
-        .radius(k.radius.md)
-        .fill(
-            k.c.bg_deep
-                .mix(k.c.text_base, if selected { 0.10 } else { 0.05 }),
-        )
-        .group_motion(k.motion.control, k.motion.control)
-        .group_opacity(if action_visible { 1.0 } else { 0.0 }, 1.0)
-        .child(
-            quiet_button(&ui::MORE, "Session actions")
-                .on_press(move |s: &mut Workspace| crate::context::session_button(s, index))
-                .build(k)
-                .size(20.0, 20.0)
-                .key(action_key),
-        );
+    let mut actions = row().center_y().child(
+        quiet_button(&ui::MORE, "Session actions")
+            .control_size(ControlSize::Small)
+            .on_press(move |s: &mut Workspace| crate::context::session_button(s, index))
+            .build(k)
+            .key(action_key),
+    );
     if !super::super::archive_disabled(l, index) {
+        let label = if session.archived() {
+            "Delete session permanently"
+        } else {
+            "Archive session"
+        };
         actions = actions.child(
-            quiet_button(&glyphs::CLOSE, "Close")
+            quiet_button(&glyphs::CLOSE, label)
+                .control_size(ControlSize::Small)
+                .help(label)
                 .on_press(move |s: &mut Workspace| {
                     let l = super::live_mut(s);
                     if l.app.sessions[index].archived() {
@@ -147,7 +144,7 @@ pub(super) fn view(
                     }
                 })
                 .build(k)
-                .size(20.0, 20.0)
+                .help_side(rune::Side::Right)
                 .key("close")
                 .focusable(false),
         );
@@ -196,6 +193,13 @@ pub(super) fn view(
             .a11y_hidden()
     });
     let age = super::age(session.last_activity, l.feed.displayed_at()).0;
+    let mut description = format!("{project}, {branch}, {}", session.scope.provider.name());
+    for detail in [status, age.as_str(), error.unwrap_or_default()] {
+        if !detail.is_empty() {
+            description.push_str(", ");
+            description.push_str(detail);
+        }
+    }
     let item = super::row::Card {
         glyph,
         project: (!projects).then_some(project),
@@ -205,19 +209,10 @@ pub(super) fn view(
         title: &session.title,
         age: &age,
         mark,
-        actions: Some(actions),
+        actions: Some((actions, action_visible)),
     }
     .build(k, selected, position, count)
-    .description(format!(
-        "{project}, {branch}, {}, {status}, {age}",
-        session.scope.provider.name()
-    ))
-    .help(format!(
-        "{}\n{branch}\n{} · {status}\n{}",
-        app.checkout_directory(&session.scope.project),
-        session.scope.provider.name(),
-        error.unwrap_or("")
-    ))
+    .description(description)
     .key(format!("live-session-{index}"))
     .on_press(move |s: &mut Workspace| {
         super::select(s, index);

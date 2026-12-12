@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use caelum_core::application::{FeedSession, Workspace as Application};
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text, text_input};
-use rune_kit::{Kit, ScrollBar, glyphs};
+use rune_kit::{Kit, ScrollBar, ScrollBarStyle, glyphs};
 
 use super::{live, live_mut};
 use crate::{
@@ -395,9 +395,14 @@ fn scoped_sidebar(
 }
 
 fn scroll(key: &str, body: El, k: &Kit, projects: bool) -> El {
+    // Keep the track in the inner half of the 12pt gutter, between the
+    // session actions and the sidebar's resize grip.
+    let bar = ScrollBarStyle::from_kit(k).webkit_parts(6., 1., 2.);
     col()
         .key(key)
-        .w_full()
+        .self_stretch()
+        .mr(-bar.strip())
+        .pr(bar.strip())
         .grow(1.0)
         .min_h(80.0)
         .scroll(ScrollSpec {
@@ -405,7 +410,7 @@ fn scroll(key: &str, body: El, k: &Kit, projects: bool) -> El {
         })
         .scroll_margin(if projects { group::PROJECT_HEIGHT } else { 0. })
         .child(body)
-        .scroll_bar(k)
+        .scroll_bar_styled(bar)
 }
 
 fn empty_state(title: &str, k: &Kit) -> El {

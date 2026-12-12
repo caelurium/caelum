@@ -117,6 +117,93 @@ fn long_project_names_leave_room_for_the_sidebar_actions_at_minimum_width() {
 }
 
 #[test]
+fn session_hover_swaps_the_age_for_actions_without_covering_the_title_or_pr() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    let (x, y) = rt.find("live-session-1").unwrap();
+    rt.pointer_move(x, y);
+    advance(&mut rt, 1.);
+    assert!(
+        rt.help_tooltip().is_none(),
+        "a short title needs no tooltip"
+    );
+
+    rt.update(|s, _| s.sidebar.set_width(200.));
+    advance(&mut rt, 0.3);
+    let owner = element(&rt, "live-session-3");
+    let child = |rt: &Runtime<Workspace>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.path.starts_with(&owner.path) && e.key.as_deref() == Some(key))
+            .unwrap()
+    };
+    let age = |rt: &Runtime<Workspace>| child(rt, "session-age").opacity;
+    let title = |rt: &Runtime<Workspace>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.path.starts_with(&owner.path) && e.text == owner.label)
+            .unwrap()
+            .rect
+    };
+    let initial = title(&rt);
+    let pr = element(&rt, "session-pull-request-3").rect;
+    assert!(age(&rt) > 0.99);
+    assert!(element(&rt, "session-actions-3").opacity < 0.01);
+
+    rt.pointer_move(initial[0] + 8., initial[1] + 8.);
+    advance(&mut rt, 1.);
+    assert_eq!(title(&rt), initial);
+    assert_eq!(element(&rt, "session-pull-request-3").rect, pr);
+    let actions = element(&rt, "session-actions-3");
+    assert!(actions.opacity > 0.99 && age(&rt) < 0.01);
+    assert!(actions.rect[1] >= initial[1] + initial[3]);
+    assert!(actions.rect[0] >= pr[0] + pr[2]);
+    let (hint, bounds) = rt.help_tooltip().expect("full truncated title");
+    assert_eq!(Some(hint), owner.label.as_deref());
+    assert!(bounds[0] >= initial[0] + initial[2]);
+
+    // Keep the rightmost button reachable even after the scrollbar appears.
+    let [x, y, w, h] = child(&rt, "close").rect;
+    rt.pointer_move(x + w / 2., y + h / 2.);
+    advance(&mut rt, 1.);
+    assert_eq!(
+        rt.help_tooltip().map(|(text, _)| text),
+        Some("Archive session")
+    );
+    assert!(element(&rt, "session-actions-3").opacity > 0.99);
+
+    click(&mut rt, "session-actions-3");
+    rt.pointer_move(0., 0.);
+    advance(&mut rt, 0.3);
+    assert!(rt.find("session-menu").is_some());
+    assert!(element(&rt, "session-actions-3").opacity > 0.99 && age(&rt) < 0.01);
+    assert_eq!(crate::live::live(&rt.state).app.selected, Some(0));
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "session-actions-3").focused && age(&rt) < 0.01);
+    click(&mut rt, "live-draft-0");
+    advance(&mut rt, 0.3);
+    assert!(age(&rt) > 0.99 && element(&rt, "session-actions-3").opacity < 0.01);
+}
+
+#[test]
+fn dragging_between_the_session_and_resize_grip_scrolls_the_list() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    let [left, top, width, height] = element(&rt, "live-session-4").rect;
+    let grip = element(&rt, "sidebar-grip").rect;
+    let x = (left + width + grip[0]) / 2.;
+    let y = top + height / 2.;
+    rt.pointer_move(x, y);
+    advance(&mut rt, 0.3);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, y + 40.);
+    rt.pointer_up(x, y + 40.);
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "live-session-4").rect[1] < top);
+    assert_eq!(element(&rt, "sidebar-grip").rect, grip);
+    assert_eq!(crate::live::live(&rt.state).app.selected, Some(0));
+}
+
+#[test]
 fn session_row_center_does_not_open_the_nested_pull_request_button() {
     let rt = design_runtime("session-feed", (800.0, 620.0));
     let row = element(&rt, "live-session-3");
@@ -222,10 +309,10 @@ fn session_rows_refresh_cached_branch_labels_without_remounting_the_draft() {
         for index in 0..2 {
             let row = element(&rt, &format!("live-session-{index}"));
             assert!(
-                row.help
+                row.description
                     .as_deref()
                     .unwrap()
-                    .contains(&format!("\n{expected}\n"))
+                    .contains(&format!(", {expected}, "))
             );
             assert!(rt.elements().iter().any(|e| {
                 !e.exiting && e.path.starts_with(&row.path) && e.text.as_deref() == Some(expected)
@@ -352,7 +439,7 @@ fn waiting_sessions_remain_visible_until_their_last_background_command_finishes(
             assert_eq!(l.drafts[1].text, "Keep this other draft");
             assert!(
                 !element(&rt, "live-session-0")
-                    .help
+                    .description
                     .unwrap()
                     .contains("Waiting for background commands")
             );

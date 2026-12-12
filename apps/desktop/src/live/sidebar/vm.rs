@@ -47,16 +47,16 @@ pub(super) fn view(
     }
     .build(k, selected, position, count)
     .description(format!("{project}, VM {destination}, {provider}"))
-    .help(if available {
-        format!(
-            "{title}\nVM {destination}\n{} · {provider}",
-            c.source.repository
-        )
-    } else {
-        format!("Finish the current VM operation to switch to {title}.")
-    })
     .disabled(!available)
     .focusable(available);
+    let card = if available {
+        card
+    } else {
+        card.help(format!(
+            "Finish the current VM operation to switch to {title}."
+        ))
+        .help_side(rune::Side::Right)
+    };
     let target = link.clone();
     let card = card.on_press(move |s: &mut Workspace| {
         crate::remote::open_session_row(s, &target);

@@ -1,6 +1,6 @@
 use crate::ui;
 use caelum_core::application::FeedSession;
-use rune::{Color, El, col, row, text};
+use rune::{Align, Anim, Color, El, Side, col, row, text};
 use rune_kit::Kit;
 
 pub(super) const HEIGHT: f32 = 54.0;
@@ -21,7 +21,35 @@ pub(super) struct Card<'a> {
     pub title: &'a str,
     pub age: &'a str,
     pub mark: Option<El>,
-    pub actions: Option<El>,
+    pub actions: Option<(El, bool)>,
+}
+
+fn trailing(age: &str, actions: Option<(El, bool)>, k: &Kit) -> El {
+    let age = ui::metadata(age, k)
+        .key("session-age")
+        .align(Align::End)
+        .color(k.c.text_faint);
+    let Some((actions, revealed)) = actions else {
+        return age;
+    };
+    // Let the wider of the timestamp and controls size one shared slot.
+    // Clear the outgoing content before fading in its replacement.
+    row()
+        .equal_columns(1)
+        .center_y()
+        .child(
+            age.grid_cell(0)
+                .group_opacity(if revealed { 0.0 } else { 1.0 }, 0.0)
+                .group_motion(Anim::INSTANT, k.motion.control),
+        )
+        .child(
+            actions
+                .grid_cell(0)
+                .justify_end()
+                .mr(-6.) // Align the last glyph with the project disclosure.
+                .group_opacity(if revealed { 1.0 } else { 0.0 }, 1.0)
+                .group_motion(k.motion.control, Anim::INSTANT),
+        )
 }
 
 impl Card<'_> {
@@ -44,6 +72,7 @@ impl Card<'_> {
                 .color(ink)
                 .max_w(128.0)
                 .truncate()
+                .help_when_truncated(label)
                 .shrink()
                 .role("status")
                 .label(label);
@@ -57,7 +86,7 @@ impl Card<'_> {
         let meta = row()
             .w_full()
             .h(16.0)
-            .gap(4.0)
+            .gap(if show_branch { 4.0 } else { 2.0 })
             .center_y()
             .pl(20.)
             .children(self.project.map(|project| {
@@ -76,25 +105,24 @@ impl Card<'_> {
             )
             .children(self.pull_request)
             .children(status)
-            .children(separate_branch.then(separator))
-            .child(
-                if show_branch {
-                    ui::metadata(self.detail, k)
-                        .truncate()
-                        .help_when_truncated(self.detail)
-                } else {
-                    rune::el()
-                }
-                .min_w(0.0)
-                .grow(1.0),
+            .children(separate_branch.then(separator));
+        let end = trailing(self.age, self.actions, k);
+        let meta = if show_branch {
+            meta.child(
+                ui::metadata(self.detail, k)
+                    .truncate()
+                    .help_when_truncated(self.detail)
+                    .min_w(0.0)
+                    .grow(1.0),
             )
-            .child(
-                ui::metadata(self.age, k)
-                    .key("session-age")
-                    .color(k.c.text_faint)
-                    .shrink(),
-            );
-        k.interactive(
+            .child(end)
+        } else {
+            meta.child(end.grow(1.0))
+        };
+        let hover =
+            k.c.hover
+                .alpha(k.c.hover.a * if selected { 0.3 } else { 0.7 });
+        k.interactive_with(
             col()
                 .w_full()
                 .h(HEIGHT - 4.0)
@@ -102,6 +130,7 @@ impl Card<'_> {
                 .py(6.0)
                 .gap(2.0)
                 .hover_group()
+                .hover_motion(k.motion.control, k.motion.control)
                 .child(
                     row()
                         .w_full()
@@ -127,15 +156,14 @@ impl Card<'_> {
                                 .color(k.c.text_base)
                                 .truncate()
                                 .help_when_truncated(title)
+                                .help_side(Side::Right)
                                 .min_w(0.0)
                                 .grow(1.0),
-                        )
-                        .children(
-                            self.actions
-                                .map(|actions| actions.pin(None, Some(0.0), Some(0.0), None)),
                         ),
                 )
                 .child(meta),
+            hover,
+            k.c.pressed,
         )
         .role("listitem")
         .label(title)
