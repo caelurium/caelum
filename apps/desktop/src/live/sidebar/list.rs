@@ -4,7 +4,7 @@ use caelum_core::application::FeedSession;
 use rune::{El, col, el};
 use rune_kit::Kit;
 
-use super::{Item, group, live, live_mut, row, session, vm};
+use super::{Item, group, live, live_mut, reorder, row, session, vm};
 use crate::{Workspace, live::Live};
 
 // Rune reports a range within each virtual list even when its entire
@@ -71,16 +71,14 @@ pub(super) fn threads(
     l: &Live,
     k: &Kit,
     items: Rc<Vec<Item>>,
-    projects: bool,
+    order: &Rc<reorder::Projects>,
     current: Option<&str>,
 ) -> El {
-    if !projects {
-        return flat(k, items, false);
-    }
     // A sticky header needs a parent as tall as its section. Window the
     // sessions inside each section, keeping one order for arrow navigation.
     let mut root = list().gap(4.);
     let mut i = 0;
+    let mut project = 0;
     while let Some(Item::Header {
         group,
         count,
@@ -90,8 +88,23 @@ pub(super) fn threads(
         let collapsed = resume.is_some();
         let rows = items.clone();
         let owner = group.clone();
-        let heading = group::header(l, group, *count, collapsed, current, k)
+        let mut heading = group::header(l, group, *count, collapsed, current, k)
             .on_key_preview(move |s, ev, tx| group::on_key(s, ev, tx, &rows, i));
+        let mut tail = None;
+        if let group::Group::Project(path) = group {
+            heading = order.heading(l, heading, project, collapsed, k);
+            if let Some(drag) = &l.feed.project_drag
+                && let Some((after, line)) = drag.marker(path, k)
+            {
+                // Sticky headings paint above the section and its overlays.
+                if after && !collapsed {
+                    tail = Some(line.sticky_bottom(0.));
+                } else {
+                    heading = heading.child(line);
+                }
+            }
+            project += 1;
+        }
         let mut section = col()
             .w_full()
             .key(format!("section-{}", group.key()))
@@ -140,7 +153,7 @@ pub(super) fn threads(
             });
             i = end;
         }
-        root = root.child(section);
+        root = root.child(section.children(tail));
     }
     root
 }

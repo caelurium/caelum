@@ -30,11 +30,55 @@ impl Workspace {
         self.project_step(path, direction).is_some()
     }
 
-    /// The visible root order is persisted in `projects`; worktrees are grouped by path.
+    /// The switcher shows all local roots, including projects with no threads.
     pub fn move_project(&mut self, path: &str, direction: ProjectMove) {
         if let Some((i, neighbor)) = self.project_step(path, direction) {
             self.projects.swap(i, neighbor);
+            let roots: Vec<_> = self
+                .projects
+                .iter()
+                .filter(|p| self.group_path(&p.path) == p.path)
+                .map(|p| p.path.clone())
+                .collect();
+            self.remember_project_order(&roots);
         }
+    }
+
+    /// Only reorder the switcher slots represented in the sidebar. Worktrees,
+    /// empty projects and projects with only pinned threads keep their places.
+    pub fn order_project_groups(&mut self, paths: &[String]) {
+        let ranks: std::collections::HashMap<_, _> =
+            paths.iter().enumerate().map(|(i, p)| (p, i)).collect();
+        let mut roots: Vec<_> = self
+            .projects
+            .iter()
+            .filter(|p| ranks.contains_key(&p.path))
+            .cloned()
+            .collect();
+        roots.sort_by_key(|p| ranks[&p.path]);
+        let slots = self
+            .projects
+            .iter_mut()
+            .filter(|p| ranks.contains_key(&p.path));
+        for (slot, root) in slots.zip(roots) {
+            *slot = root;
+        }
+        self.remember_project_order(paths);
+    }
+
+    // The switcher omits General and standalone SSH groups; the sidebar can
+    // temporarily omit any root. Keep absent groups in their saved slots.
+    fn remember_project_order(&mut self, paths: &[String]) {
+        let saved = &mut self.preferences.project_order;
+        let mut ordered = paths.iter();
+        for (slot, next) in saved
+            .iter_mut()
+            .filter(|p| paths.contains(p))
+            .zip(&mut ordered)
+        {
+            slot.clone_from(next);
+        }
+        saved.extend(ordered.cloned());
     }
 
     pub fn opening_project(&self) -> bool {
@@ -96,7 +140,19 @@ impl Workspace {
             return;
         }
         if !self.projects.iter().any(|p| p.path == project.path) {
-            self.projects.push(project.clone());
+            // On reopen the sidebar remembers this root's slot. Insert it
+            // before the same neighbour in the switcher.
+            let order = &self.preferences.project_order;
+            let slot = order
+                .iter()
+                .position(|p| *p == project.path)
+                .and_then(|i| {
+                    self.projects
+                        .iter()
+                        .position(|p| order[i + 1..].contains(&p.path))
+                })
+                .unwrap_or(self.projects.len());
+            self.projects.insert(slot, project.clone());
         }
         let details = self
             .sessions

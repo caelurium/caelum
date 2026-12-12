@@ -1,3 +1,4 @@
+mod reorder;
 mod search;
 
 use super::*;

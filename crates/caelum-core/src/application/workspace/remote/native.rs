@@ -409,6 +409,9 @@ impl Workspace {
         self.provider_commands
             .retain(|scope, _| scope.project != project);
         self.preferences.files.remove(&project);
+        self.preferences
+            .project_order
+            .retain(|path| path != &project);
         self.approvals.retain(|p| p.project_path != project);
         self.questions.retain(|p| p.project_path != project);
     }

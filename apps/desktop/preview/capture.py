@@ -125,6 +125,16 @@ interactions = {
         {"t": 0.35, "type": "key", "name": "Left"},
         {"t": 0.5, "type": "move", "x": 0, "y": 0},
     ]),
+    "session-feed-drag": ("session-feed-colours", [
+        {"t": 0.2, "type": "down", "key": "thread-group-project-"},
+        {"t": 0.35, "type": "move", "key": "thread-group-project-/projects/rune"},
+    ]),
+    "session-feed-reorder": ("session-feed-colours", [
+        {"t": 0.2, "type": "down", "key": "thread-group-project-/projects/rune"},
+        {"t": 0.35, "type": "move", "key": "thread-group-project-/projects/glance"},
+        {"t": 0.45, "type": "up", "key": "thread-group-project-/projects/glance"},
+        {"t": 0.8, "type": "secondary-click", "key": "thread-group-project-/projects/rune"},
+    ]),
     "session-feed-pr": ("session-review-feedback", [
         {"t": 0.25, "key": "session-pull-request-0"},
         {"t": 0.4, "type": "move", "x": 0, "y": 0},
@@ -422,6 +432,10 @@ EXPECTATIONS = {
     "session-feed-group-collapsed": Expect(
         (("button", "rune threads"),),
         collapsed="thread-group-project-/projects/rune",
+    ),
+    "session-feed-reorder": Expect(
+        (("menuitem", "Move project up"), ("menuitem", "Move project down"),
+         ("menuitem", "Sort projects by activity")),
     ),
     "session-feed-pr": Expect(
         (("tab", "Overview"), ("tab", "Files changed (12)")),

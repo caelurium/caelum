@@ -86,20 +86,33 @@ impl Group {
 
 impl Feed {
     pub(super) fn by_project(&self, app: &Application, archived: bool) -> bool {
-        !archived
-            && matches!(
+        if archived
+            || !matches!(
                 self,
                 Self::Workspace {
                     scope: SessionScope::AllProjects,
                     ..
                 }
             )
-            && app.projects.first().is_some_and(|first| {
-                app.projects
-                    .iter()
-                    .skip(1)
-                    .any(|p| app.group_path(&p.path) != app.group_path(&first.path))
-            })
+        {
+            return false;
+        }
+        // General and standalone SSH checkouts can be the second group even
+        // when the switcher has just one local project.
+        let local = app.projects.iter().map(|p| app.group_path(&p.path));
+        let others = app.sessions.iter().filter_map(|session| {
+            if session.pinned || session.archived() || session.forgotten() {
+                return None;
+            }
+            if session.unbound {
+                return Some("");
+            }
+            let path = &session.scope.project;
+            app.native_checkout(path)?.ssh_machine_id()?;
+            Some(app.session_group(path))
+        });
+        let mut roots = local.chain(others);
+        roots.next().is_some_and(|first| roots.any(|p| p != first))
     }
 }
 
@@ -128,6 +141,16 @@ pub(super) enum Item {
 }
 
 impl Item {
+    pub(super) fn project(&self) -> Option<&str> {
+        match self {
+            Self::Header {
+                group: Group::Project(path),
+                ..
+            } => Some(path),
+            _ => None,
+        }
+    }
+
     pub(super) fn thread(&self) -> Option<&FeedSession> {
         match self {
             Self::Thread(id) => Some(id),
@@ -182,19 +205,25 @@ pub(super) fn build(
     rows: Vec<FeedSession>,
     archived: bool,
     now: u64,
-    projects: bool,
+    project_order: Option<&[String]>,
     collapsed: &HashSet<Group>,
     selected: Option<&FeedSession>,
 ) -> Vec<Item> {
-    // Keep pinned work first. Project order follows the first (most active)
-    // thread of each checkout family, not the order its directory was opened.
+    // Pinned work stays first. Seed manual slots before adding new families
+    // in activity order. Empty buckets don't produce headings.
     let mut buckets: Vec<_> = Temporal::ALL
         .into_iter()
         .map(|time| (Group::Time(time), Vec::new()))
         .collect();
     let mut indices = HashMap::new();
+    if let Some(order) = project_order {
+        for path in order {
+            indices.insert(path.clone(), buckets.len());
+            buckets.push((Group::Project(path.clone()), Vec::new()));
+        }
+    }
     for session in rows {
-        let i = match group_of(app, &session, archived, now, projects) {
+        let i = match group_of(app, &session, archived, now, project_order.is_some()) {
             Group::Time(time) => time.index(),
             Group::Project(path) => *indices.entry(path.clone()).or_insert_with(|| {
                 buckets.push((Group::Project(path), Vec::new()));
@@ -237,7 +266,27 @@ pub(super) fn on_key(
     i: usize,
 ) -> bool {
     let l = live(s);
-    if ev.mods != Default::default() || tx.focused() != Some(&key(&rows[i], false)) {
+    if tx.focused() != Some(&key(&rows[i], false)) {
+        return false;
+    }
+    if ev.mods.alt
+        && !ev.mods.cmd
+        && !ev.mods.ctrl
+        && !ev.mods.shift
+        && matches!(ev.key, Key::Up | Key::Down)
+        && let Some(path) = rows[..=i].iter().rev().find_map(Item::project)
+    {
+        use caelum_core::application::ProjectMove;
+        let direction = if ev.key == Key::Up {
+            ProjectMove::Up
+        } else {
+            ProjectMove::Down
+        };
+        super::reorder::step(s, path, direction);
+        tx.scroll_into_view(key(&rows[i], false));
+        return true;
+    }
+    if ev.mods != Default::default() {
         return false;
     }
     match (&ev.key, &rows[i]) {
@@ -369,7 +418,11 @@ pub(super) fn header(
             format!("{count} threads")
         })
         .help(match &group {
-            Group::Project(path) if !path.is_empty() => path.as_str(),
+            Group::Project(path) if !path.is_empty() => {
+                l.app.native_checkout(path).map_or(path.as_str(), |c| {
+                    c.root.as_deref().unwrap_or(&c.source.repository)
+                })
+            }
             _ => "Click to toggle · Left/Right toggles the selected thread's group",
         })
         .expanded(!collapsed)
@@ -449,7 +502,7 @@ mod tests {
             .map(FeedSession::Local)
             .to_vec();
 
-        let items = build(&app, rows.clone(), false, now, false, &HashSet::new(), None);
+        let items = build(&app, rows.clone(), false, now, None, &HashSet::new(), None);
         let groups: Vec<_> = items
             .iter()
             .filter_map(|item| match item {
@@ -485,7 +538,7 @@ mod tests {
             rows,
             false,
             now,
-            false,
+            None,
             &HashSet::from([Group::Time(Temporal::Today)]),
             None,
         );
@@ -506,7 +559,7 @@ mod tests {
             vec![FeedSession::Local(pinned)],
             true,
             now,
-            false,
+            None,
             &HashSet::new(),
             None,
         );

@@ -3,6 +3,7 @@ mod badge;
 mod feed;
 mod group;
 mod list;
+mod reorder;
 mod row;
 mod session;
 mod vm;
@@ -46,6 +47,7 @@ pub struct State {
     discovered: std::collections::HashSet<caelum_core::application::Scope>,
     recency: Recency,
     collapsed: std::collections::HashSet<group::Group>,
+    project_drag: Option<reorder::ProjectDrag>,
     visible: list::Visible,
     query: Option<(Feed, String, bool)>,
     search_cursor: Option<FeedSession>,
@@ -63,6 +65,7 @@ impl Default for State {
                 displayed_at: caelum_core::application::presentation::now(),
             },
             collapsed: Default::default(),
+            project_drag: None,
             visible: Default::default(),
             query: None,
             search_cursor: None,
@@ -122,6 +125,7 @@ impl State {
     }
     pub fn hidden(&mut self) {
         self.visible = Default::default();
+        self.project_drag = None;
         self.set_display_clock(self.displayed_at());
     }
     pub fn poll(
@@ -314,6 +318,25 @@ pub fn sidebar(s: &Workspace, k: &Kit, translucent: bool) -> El {
     }
 }
 
+fn grouped(l: &super::Live, rows: Vec<FeedSession>, projects: bool) -> Vec<Item> {
+    // Streaming activity can change recency under the pointer. Keep the
+    // headings in their starting order until the drag ends.
+    let order = l
+        .feed
+        .project_drag
+        .as_ref()
+        .map_or(&l.app.preferences.project_order, |drag| &drag.order);
+    group::build(
+        &l.app,
+        rows,
+        l.panels.archived,
+        l.feed.displayed_at(),
+        projects.then_some(order),
+        &l.feed.collapsed,
+        l.feed.selected.as_ref(),
+    )
+}
+
 fn threads(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     let root = col()
@@ -333,15 +356,7 @@ fn threads(s: &Workspace, k: &Kit) -> El {
     let rows = feed.rows(&l.app, query, l.panels.archived);
     let projects = query.is_empty() && feed.by_project(&l.app, l.panels.archived);
     let items = Rc::new(if query.is_empty() {
-        group::build(
-            &l.app,
-            rows,
-            l.panels.archived,
-            l.feed.displayed_at(),
-            projects,
-            &l.feed.collapsed,
-            l.feed.selected.as_ref(),
-        )
+        grouped(l, rows, projects)
     } else {
         // Always show matches, even in a project the user explicitly folded.
         rows.into_iter().map(Item::Thread).collect()
@@ -357,22 +372,21 @@ fn threads(s: &Workspace, k: &Kit) -> El {
     };
     let checkout = crate::checkouts::displayed_checkout(l);
     let project = checkout.as_deref().map(|path| l.app.session_group(path));
+    let order = projects.then(|| reorder::Projects::new(&items));
+    let body = if items.is_empty() {
+        empty_state(empty, k)
+    } else if let Some(order) = &order {
+        list::threads(l, k, items, order, project)
+    } else {
+        list::flat(k, items, false)
+    };
     root.child(action_bar(s, k, project, &feed))
         .children(
             l.panels
                 .searching_sessions
                 .then(|| search_field(&l.panels.sessions, false, l.panels.archived, k)),
         )
-        .child(scroll(
-            "sidebar-scroll",
-            if items.is_empty() {
-                empty_state(empty, k)
-            } else {
-                list::threads(l, k, items, projects, project)
-            },
-            k,
-            projects,
-        ))
+        .child(scroll("sidebar-scroll", body, k, order))
 }
 
 fn scoped_sidebar(
@@ -399,15 +413,15 @@ fn scoped_sidebar(
                 list::flat(k, items, true)
             },
             k,
-            false,
+            None,
         ))
 }
 
-fn scroll(key: &str, body: El, k: &Kit, projects: bool) -> El {
+fn scroll(key: &str, body: El, k: &Kit, order: Option<Rc<reorder::Projects>>) -> El {
     // Keep the track in the inner half of the 12pt gutter, between the
     // session actions and the sidebar's resize grip.
     let bar = ScrollBarStyle::from_kit(k).webkit_parts(6., 1., 2.);
-    col()
+    let mut viewport = col()
         .key(key)
         .self_stretch()
         .mr(-bar.strip())
@@ -417,9 +431,11 @@ fn scroll(key: &str, body: El, k: &Kit, projects: bool) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .scroll_margin(if projects { group::PROJECT_HEIGHT } else { 0. })
-        .child(body)
-        .scroll_bar_styled(bar)
+        .child(body);
+    if let Some(order) = order {
+        viewport = order.viewport(viewport.scroll_margin(group::PROJECT_HEIGHT));
+    }
+    viewport.scroll_bar_styled(bar)
 }
 
 fn empty_state(title: &str, k: &Kit) -> El {

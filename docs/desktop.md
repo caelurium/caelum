@@ -25,7 +25,15 @@ its sessions, drafts, attachments, queues and running work.
 The sidebar shows all open projects by default. Pinned sessions come first
 and show their project names. Other sessions, including those on worktrees
 and VMs, sit under [project headings](design/previews/rune-light-session-feed.png)
-in activity order. With one project, sessions are grouped by time.
+in activity order. General and standalone SSH checkouts count as groups too.
+With just one project, the headings show time periods instead.
+
+[Drag a heading](design/previews/rune-dark-session-feed-drag-small.png), including
+**General**, or [right-click it](design/previews/rune-light-session-feed-reorder-small.png)
+and choose **Move project up** or **Move project down**. With a heading or one
+of its sessions focused, use **⌥↑** or **⌥↓** (**Alt** on Linux). Caelum saves
+the order across restarts. To restore automatic ordering, right-click a heading
+and choose **Sort projects by activity**.
 
 A check marks the selected project, even when its
 [group is folded](design/previews/rune-dark-session-feed-group-collapsed-small.png).
@@ -533,6 +541,7 @@ a project through the CLI brings it back. **⌘Q** quits and saves the latest dr
 | ⌘K | Search sessions |
 | ⌘L | Focus composer |
 | ⌘\\ / ⇧⌘B | Toggle sidebar |
+| ⌥↑ / ⌥↓ | Move the focused sidebar project up / down |
 | ⌥⌘I | Toggle inspector |
 | Control + backtick | Show or hide the checkout terminal |
 | ⌘P | Files/search |

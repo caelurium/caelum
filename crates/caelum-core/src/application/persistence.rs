@@ -40,6 +40,10 @@ pub struct Preferences {
     pub peaceful_mode: bool,
     pub dim_inactive_split: bool,
     pub session_scope: super::SessionScope,
+    /// Sidebar group paths in manual order. An empty list follows activity;
+    /// an empty path is General, which has no checkout in `projects`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub project_order: Vec<String>,
     pub default_provider: Provider,
     pub worktree_directory: String,
     pub worktree_expanded: BTreeMap<String, bool>,
@@ -75,6 +79,7 @@ impl Default for Preferences {
             peaceful_mode: false,
             dim_inactive_split: true,
             session_scope: super::SessionScope::default(),
+            project_order: Vec::new(),
             default_provider: Provider::Codex,
             worktree_directory: String::new(),
             worktree_expanded: BTreeMap::new(),

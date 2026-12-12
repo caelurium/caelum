@@ -35,9 +35,12 @@ Screens are 1280 × 1000 at one pixel per point, except the 800 × 620 compact/c
 The [sidebar](previews/rune-light-session-feed.png) names the selected project
 in the switcher and marks its heading with a check.
 [General](previews/rune-dark-session-feed-colours.png) uses a stepped G to
-distinguish it from projects with the same initial. Threads sit under sticky
-project headings in activity order, with pinned threads first. Pinned threads
-and search results include the project. [Search](previews/rune-dark-session-feed-search-small.png)
+distinguish it from projects with the same initial. Sticky project headings
+follow activity until you [drag a heading](previews/rune-dark-session-feed-drag-small.png)
+or use the [project menu](previews/rune-light-session-feed-reorder-small.png).
+Threads stay in activity order within each group. Pinned threads stay above
+the groups and show the project name, as do search results.
+[Search](previews/rune-dark-session-feed-search-small.png)
 looks inside folded groups and combines words from the title, provider,
 project, branch, machine and checkout path. The first available result is
 highlighted. Use ↑/↓ to browse and Enter to switch in the focused pane.
