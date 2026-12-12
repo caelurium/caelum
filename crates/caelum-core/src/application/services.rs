@@ -336,7 +336,11 @@ impl Task {
                 base,
                 directory,
             } => reply!(worktrees.create(project, branch, base, directory), Worktree),
-            Self::RemoveWorktree { project, path } => {
+            Self::RemoveWorktree {
+                project,
+                path,
+                discard,
+            } => {
                 runtime
                     .codex
                     .ensure_checkout_idle(std::path::Path::new(path))
@@ -345,7 +349,15 @@ impl Task {
                     .opencode
                     .ensure_checkout_idle(std::path::Path::new(path))
                     .map_err(|e| e.to_string())?;
-                let removed = worktrees.remove(project, path).map_err(|e| e.to_string())?;
+                let removed = match worktrees
+                    .remove_reviewed(project.as_ref(), path, discard.clone())
+                    .map_err(|e| e.to_string())?
+                {
+                    crate::worktrees::Removal::Confirm(changes) => {
+                        return Ok(TaskReply::WorktreeChanges(changes))
+                    }
+                    crate::worktrees::Removal::Removed(tree) => tree,
+                };
                 runtime.codex.release_checkout(std::path::Path::new(path));
                 runtime
                     .opencode

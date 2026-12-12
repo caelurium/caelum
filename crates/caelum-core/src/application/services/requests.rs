@@ -80,6 +80,7 @@ impl Services {
         let remove = Task::RemoveWorktree {
             project: project.into(),
             path: path.into(),
+            discard: None,
         };
         if self.busy(&remove) {
             return Some(remove);

@@ -465,6 +465,10 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Project initials and worktree counts](previews/rune-dark-project-switcher-small.png) | ![Compact Caelum worktree manager](previews/rune-light-worktree-manager-small.png) |
 
+| Discard local worktree changes | Confirm the checkout path |
+| --- | --- |
+| ![Discard and delete in dark mode](previews/rune-dark-worktree-discard-small.png) | ![Discard and delete in light mode](previews/rune-light-worktree-discard-small.png) |
+
 | New session: search by machine and folder | Matching checkout |
 | --- | --- |
 | ![Saved host found by name and path](previews/rune-dark-ssh-launcher-search-small.png) | ![Highlighted checkout with its branch and harness](previews/rune-light-ssh-launcher-match-small.png) |

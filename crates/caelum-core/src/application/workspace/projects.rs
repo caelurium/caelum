@@ -424,6 +424,8 @@ impl Workspace {
             !self.sessions[i].unbound && self.group_path(&self.sessions[i].scope.project) == root
         });
         self.closed_projects.insert(root.clone(), self.next_request);
+        self.worktree_discards
+            .retain(|(_, project, _)| project != &root && !closed.contains(project));
         self.projects.retain(|p| !closed.contains(&p.path));
         if let Some(index) = self
             .last_archived()

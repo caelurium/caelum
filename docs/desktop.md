@@ -460,6 +460,14 @@ pull request has finished or which have been clean and idle beyond the configure
 Use the **…** menu on a worktree row or right-click a worktree in the picker,
 manager or new-session launcher. You can copy the path, open a split, rename a
 managed worktree or choose **Delete worktree** to remove the checkout.
+If Git finds local changes, untracked files or ignored files, Caelum shows the
+checkout path and branch (or detached HEAD). Choose
+[**Discard and delete**](design/previews/rune-dark-worktree-discard-small.png)
+to permanently remove those files without stashing or committing them. Choose
+**Cancel** or press Escape to keep the checkout. Deleting a worktree keeps its
+branch, including unpushed commits. This also works for worktrees created outside
+Caelum.
+
 Caelum remembers created worktrees across restarts and storage-directory changes,
 and recognises older worktrees in that project's Caelum storage folder.
 Use **Refresh worktrees** to update the list and cleanup eligibility, or
@@ -469,12 +477,13 @@ path, creation and removal actions.
 In the manager, **Prune merged…** captures the current eligible worktrees and
 shows each exact path and branch before anything is removed. **All branches and
 commits are kept**; only the checkout directories are deleted. The preview also
-lists every skipped worktree with its reason, such as uncommitted or ignored
-files, unpushed commits, a running or queued agent turn, a running checkout
+lists every skipped worktree with its reason, such as uncommitted changes,
+untracked files, unpushed commits, a running or queued agent turn, a running checkout
 command, a Git lock or an unavailable checkout. Eligibility is checked again
-immediately before deletion, and ignored files stop a checkout from being
-removed. After a manual or automatic cleanup, the manager reports removed and
-skipped worktrees. Clean merged worktrees can also be pruned weekly from
+immediately before deletion. Files ignored by Git, such as build outputs, do not
+block pruning and are removed with the checkout. After a manual or automatic
+cleanup, the manager reports removed and skipped worktrees. Clean merged
+worktrees can also be pruned weekly from
 **Settings → Worktrees**, which explains the same safety rules and keeps the
 results in the manager. Custom worktree storage locations are supported; Caelum
 only prunes checkouts it created and still owns for the project.
@@ -486,9 +495,9 @@ keeps its original project and provider. The new-session launcher groups Caelum
 worktrees beneath their parent project, including while searching, and offers
 creation and management beside each project. Change the parent directory in Settings;
 the default storage is under
-`~/.caelum/worktrees`. Each checkout keeps its own sessions and drafts. Removing
-a checkout preserves its branch and commits; active work and dirty/locked Git
-checkouts prevent removal.
+`~/.caelum/worktrees`. Each checkout keeps its own sessions and drafts.
+The main checkout, Git-locked worktrees and checkouts with active work,
+queued prompts, drafts or attachments are protected from deletion.
 
 PR review has **Overview** and **Files changed** tabs. Its compact header identifies
 the reviewed repository and PR, with source → destination branches and change counts.
@@ -529,7 +538,7 @@ defaults/favourites, notification visibility and sounds, worktree storage and
 cleanup policy, legacy settings import and persistence retry live here.
 **Worktrees** sets the stale threshold (7, 14 or 30 idle days) and opts into a
 weekly cleanup that removes only clean worktrees whose pull request was merged;
-it never removes dirty, ignored, unpushed, locked or busy worktrees. Unread state persists and clears only when the loaded conversation
+it never removes dirty, unpushed, locked or busy worktrees. Unread state persists and clears only when the loaded conversation
 is visible and following the latest messages.
 About brings together the app version and platform, project links, and a manual
 update check. Available updates open in your browser; the page also offers a

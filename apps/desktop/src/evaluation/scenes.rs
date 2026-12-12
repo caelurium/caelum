@@ -233,6 +233,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("overview-cached", |s| scene(s, "overview-cached")),
     ("worktrees", |s| scene(s, "worktrees")),
     ("worktree-manager", |s| scene(s, "worktree-manager")),
+    ("worktree-discard", |s| scene(s, "vercel-worktree-discard")),
     ("vercel-worktrees", |s| scene(s, "vercel-worktrees")),
     ("vercel-worktrees-empty", |s| {
         scene(s, "vercel-worktrees-empty")

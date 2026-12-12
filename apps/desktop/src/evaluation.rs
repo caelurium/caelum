@@ -349,6 +349,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "worktrees-loading"
             | "worktrees-error"
             | "worktrees-empty"
+            | "worktree-discard"
             | "worktree-create"
     ) {
         if name.starts_with("vercel-") {
@@ -385,11 +386,12 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             )],
         );
         finish_fixture_reads(l);
+        if worktrees == "worktree-discard" {
+            worktrees::discard(l, project);
+        }
         if worktrees == "worktrees-error" {
-            l.app.services.checkouts.get_mut(project).unwrap().error = Some(
-                "This checkout has uncommitted changes. Commit or move them before removing it."
-                    .into(),
-            );
+            l.app.services.checkouts.get_mut(project).unwrap().error =
+                Some("This worktree is locked. Unlock it in Git before removing it.".into());
         }
         if worktrees == "worktree-create" {
             crate::worktree::open(state, project.into(), Provider::OpenCode);

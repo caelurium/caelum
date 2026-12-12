@@ -103,38 +103,6 @@ fn refresh(l: &mut Live, project: &str) {
     lifecycle::refresh(&mut l.app, project);
 }
 
-pub fn removal(app: &Application, project: &str, path: &str) -> Option<Task> {
-    if !app.project_is_open(project)
-        || lifecycle::lifecycle(app, project, path).is_some_and(|tree| {
-            tree.flags.iter().any(|flag| {
-                matches!(
-                    flag,
-                    caelum_protocol::WorktreeLifecycleFlag::Dirty
-                        | caelum_protocol::WorktreeLifecycleFlag::Unpushed
-                        | caelum_protocol::WorktreeLifecycleFlag::Running
-                        | caelum_protocol::WorktreeLifecycleFlag::Queued
-                        | caelum_protocol::WorktreeLifecycleFlag::Runner
-                        | caelum_protocol::WorktreeLifecycleFlag::Locked
-                )
-            })
-        })
-        || !app.services.worktrees(project).is_some_and(|list| {
-            list.worktrees
-                .iter()
-                .any(|tree| !tree.main && tree.path == path && tree.locked.is_none())
-        })
-    {
-        return None;
-    }
-    app.services
-        .pending_worktree_change(project, path)
-        .is_none()
-        .then(|| Task::RemoveWorktree {
-            project: project.into(),
-            path: path.into(),
-        })
-}
-
 pub(crate) fn navigation_path(l: &Live) -> Option<&str> {
     if l.panels.screen == Screen::Home {
         l.app.home.draft.project.as_deref()

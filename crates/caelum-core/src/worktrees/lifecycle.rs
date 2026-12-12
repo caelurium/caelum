@@ -17,8 +17,7 @@ use crate::{
 };
 
 use super::{
-    checked, command_error, git, read_labels, repo_dirs, text, write_labels, WorktreeError,
-    WorktreePaths,
+    checked, git, read_labels, repo_dirs, text, write_labels, WorktreeError, WorktreePaths,
 };
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -500,6 +499,10 @@ fn checkout_identity(
     if root != canonical || actual_common != common {
         return Err(WorktreeError::UnknownWorktree);
     }
+    checkout_revision(path)
+}
+
+pub(super) fn checkout_revision(path: &Path) -> Result<(String, Option<String>), WorktreeError> {
     let head = checked(
         path,
         &["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"],
@@ -513,8 +516,8 @@ fn checkout_identity(
     Ok((text(&head), branch))
 }
 
-pub(super) fn checkout_changes(path: &Path) -> Result<(bool, bool), WorktreeError> {
-    let status = git(
+pub(super) fn checkout_status(path: &Path) -> Result<Vec<u8>, WorktreeError> {
+    checked(
         path,
         &[
             "status",
@@ -523,14 +526,17 @@ pub(super) fn checkout_changes(path: &Path) -> Result<(bool, bool), WorktreeErro
             "--untracked-files=all",
             "--ignored=matching",
         ],
-    )?;
-    if !status.status.success() {
-        return Err(command_error(status));
-    }
+    )
+}
+
+fn checkout_changes(path: &Path) -> Result<(bool, bool), WorktreeError> {
+    Ok(status_flags(&checkout_status(path)?))
+}
+
+pub(super) fn status_flags(status: &[u8]) -> (bool, bool) {
     let mut dirty = false;
     let mut ignored = false;
     for record in status
-        .stdout
         .split(|byte| *byte == 0)
         .filter(|record| !record.is_empty())
     {
@@ -540,7 +546,7 @@ pub(super) fn checkout_changes(path: &Path) -> Result<(bool, bool), WorktreeErro
             dirty = true;
         }
     }
-    Ok((dirty, ignored))
+    (dirty, ignored)
 }
 
 fn default_branch_ref(path: &Path) -> Option<String> {

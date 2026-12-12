@@ -344,7 +344,7 @@ scenes += ("subagent-running", "subagent-completed", "subagent-failed", "subagen
 scenes += ("session-feed", "session-feed-current", "session-feed-empty", "session-feed-many", "session-feed-colours", "session-review-feedback")
 scenes += ("conversation-overview",)
 scenes += ("sidebar-worktrees", "sidebar-worktrees-many", "sidebar-worktrees-projects", "sidebar-worktrees-vercel", "worktrees-empty")
-scenes += ("vercel-worktrees", "vercel-worktrees-empty", "worktree-manager")
+scenes += ("vercel-worktrees", "vercel-worktrees-empty", "worktree-manager", "worktree-discard")
 scenes += ("vercel-timeline",)
 scenes += ("patch-short", "patch-long", "patch-multi", "vercel-patch-short", "vercel-patch-long", "vercel-patch-multi")
 scenes += ("about-checking", "about-current", "about-update", "about-release", "about-ahead", "about-error", "vercel-about", "vercel-about-update")
@@ -425,6 +425,10 @@ EXPECTATIONS = {
     "worktree-manager": Expect(
         (("button", "Actions for caelum-native"), ("button", "Actions for caelum-providers")),
         texts=("1 working", "1 queued"),
+    ),
+    "worktree-discard": Expect(
+        (("dialog", "Delete worktree?"), ("button", "Cancel"), ("button", "Discard and delete")),
+        texts=("feat/native · branch and commits kept", "untracked files and ignored files"),
     ),
     "ssh-checkout-picker": Expect(
         (("textbox", "Checkout folder"), ("button", "Browse…"), ("button", "Create checkout"), ("button", "Open /srv/caelum with Codex")),

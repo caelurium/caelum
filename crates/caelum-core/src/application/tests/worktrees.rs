@@ -358,6 +358,7 @@ fn removing_the_active_linked_checkout_returns_to_the_surviving_project() {
     app.task(Task::RemoveWorktree {
         project: "/linked".into(),
         path: "/linked".into(),
+        discard: None,
     });
     let (id, _) = app.commands().pop().unwrap();
     app.apply(Event::Completed(
@@ -408,6 +409,7 @@ fn removing_a_worktree_selects_existing_context_instead_of_creating_a_draft() {
     app.task(Task::RemoveWorktree {
         project: "/linked".into(),
         path: "/linked".into(),
+        discard: None,
     });
     let request = app.commands().pop().unwrap().0;
     app.apply(Event::Completed(
@@ -495,6 +497,65 @@ fn discovering_worktrees_loads_their_provider_choices() {
 }
 
 #[test]
+fn concurrent_dirty_worktree_prompts_only_discard_the_confirmed_checkout() {
+    let test = crate::worktrees::TestRepository::new();
+    let mut runtime = ProviderRuntime::default();
+    runtime.worktrees = test.client.clone();
+    let mut app = Workspace::default();
+    let project = test.repo.to_str().unwrap();
+    let create = |branch| {
+        let tree = test.client.create(&test.repo, branch, "main", "").unwrap();
+        std::fs::write(std::path::Path::new(&tree.path).join("new"), branch).unwrap();
+        tree.path
+    };
+    let keep = create("keep");
+    let discard = create("discard");
+    let listing = test.client.list(&test.repo, "").unwrap().unwrap();
+    app.projects.push(listing.project.clone());
+    app.services
+        .checkouts
+        .entry(project.into())
+        .or_default()
+        .worktrees = Some(listing);
+    for path in [&discard, &keep] {
+        app.task(Task::RemoveWorktree {
+            project: project.into(),
+            path: path.clone(),
+            discard: None,
+        });
+    }
+    let run = |app: &mut Workspace| {
+        for (id, command) in app.commands().into_iter().rev() {
+            if let Command::Task(task @ Task::RemoveWorktree { .. }) = command {
+                app.apply(Event::Completed(
+                    id,
+                    task.execute(&runtime).map(Reply::Task),
+                ));
+            }
+        }
+    };
+    run(&mut app);
+    let (first, changes) = app.worktree_discard().unwrap();
+    assert_eq!(changes.path, keep);
+    app.answer_worktree_discard(first, false);
+    app.answer_worktree_discard(first, true);
+    let (second, changes) = app.worktree_discard().unwrap();
+    assert_eq!(changes.path, discard);
+    assert!(std::path::Path::new(&discard).exists());
+    app.answer_worktree_discard(second, true);
+    run(&mut app);
+    assert!(app.worktree_discard().is_none());
+    assert!(!std::path::Path::new(&discard).exists());
+    assert_eq!(
+        std::fs::read(std::path::Path::new(&keep).join("new")).unwrap(),
+        b"keep"
+    );
+    assert!(app.commands().iter().any(|(_, command)| matches!(
+        command, Command::Task(Task::Worktrees { project: root, .. }) if root == project
+    )));
+}
+
+#[test]
 fn multiple_worktrees_can_be_removed_concurrently_without_duplicating_the_same_target() {
     let mut app = Workspace::default();
     for path in ["/main", "/linked-a", "/linked-b"] {
@@ -509,14 +570,17 @@ fn multiple_worktrees_can_be_removed_concurrently_without_duplicating_the_same_t
     app.task(Task::RemoveWorktree {
         project: "/main".into(),
         path: "/linked-a".into(),
+        discard: None,
     });
     app.task(Task::RemoveWorktree {
         project: "/main".into(),
         path: "/linked-a".into(),
+        discard: None,
     });
     app.task(Task::RemoveWorktree {
         project: "/main".into(),
         path: "/linked-b".into(),
+        discard: None,
     });
 
     let removals: Vec<_> = app

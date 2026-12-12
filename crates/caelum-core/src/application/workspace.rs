@@ -412,6 +412,7 @@ pub struct Workspace {
     remembered_checkouts: HashMap<String, usize>,
     managed_worktrees: BTreeSet<String>,
     worktree_lifecycle: worktree_lifecycle::State,
+    worktree_discards: std::collections::VecDeque<(u64, String, crate::worktrees::WorktreeChanges)>,
     deferred_lists: HashMap<Scope, (u64, Vec<Summary>)>,
     /// Closing only removes open navigation. Reject earlier discovery/open replies
     /// without invalidating the stable sessions or their in-flight work.

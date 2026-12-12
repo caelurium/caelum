@@ -77,3 +77,42 @@ pub(super) fn seed_lifecycle(
         ));
     }
 }
+
+pub(super) fn discard(l: &mut crate::live::Live, project: &str) {
+    let path = "/Users/oscar/.caelum/worktrees/caelum-7d0420ab/feat-native";
+    seed_lifecycle(
+        l,
+        project,
+        &[(
+            path,
+            "feat/native",
+            42,
+            &[
+                caelum_protocol::WorktreeLifecycleFlag::Dirty,
+                caelum_protocol::WorktreeLifecycleFlag::Unpushed,
+            ],
+        )],
+    );
+    l.app.task(Task::RemoveWorktree {
+        project: project.into(),
+        path: path.into(),
+        discard: None,
+    });
+    let changes = caelum_core::worktrees::WorktreeChanges {
+        path: path.into(),
+        branch: Some("feat/native".into()),
+        head_oid: "0123456789abcdef".into(),
+        ignored_only: false,
+        fingerprint: 1,
+    };
+    let (id, _) = l
+        .app
+        .commands()
+        .into_iter()
+        .find(|(_, c)| matches!(c, Command::Task(Task::RemoveWorktree { .. })))
+        .unwrap();
+    l.apply(Event::Completed(
+        id,
+        Ok(Reply::Task(TaskReply::WorktreeChanges(changes))),
+    ));
+}

@@ -77,6 +77,7 @@ fn pending_worktree_changes_invalidate_the_highlight_and_prevent_stale_split_act
         Task::RemoveWorktree {
             project: root.into(),
             path: path.into(),
+            discard: None,
         },
         Task::RenameWorktree {
             project: root.into(),
@@ -808,6 +809,127 @@ fn leaving_inline_creation_ignores_both_pending_creation_and_pending_open() {
 }
 
 #[test]
+fn dirty_worktree_deletion_requires_a_separate_confirmation_for_the_clicked_path() {
+    use crate::live::live_mut;
+    use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
+
+    let mut rt = design_runtime("worktree-discard", (800., 620.));
+    let project = "/projects/caelum";
+    let changes = live_mut(&mut rt.state)
+        .app
+        .worktree_discard()
+        .unwrap()
+        .1
+        .clone();
+    let path = &changes.path;
+    let actions = crate::code_view::source_key(path, "worktree-actions");
+    let delete = crate::code_view::source_key(path, "remove-worktree");
+    assert!(element(&rt, "cancel-discard-worktree").focused);
+    for cancel in ["escape", "button"] {
+        if cancel == "escape" {
+            key(&mut rt, Key::Escape, Mods::default());
+        } else {
+            click(&mut rt, "cancel-discard-worktree");
+        }
+        advance(&mut rt, 0.3);
+        let app = &mut live_mut(&mut rt.state).app;
+        assert!(app.worktree_discard().is_none());
+        assert!(
+            !app.commands()
+                .iter()
+                .any(|(_, c)| matches!(c, Command::Task(Task::RemoveWorktree { .. })))
+        );
+        assert!(
+            app.managed_worktrees(project)
+                .any(|tree| tree.path == *path)
+        );
+
+        click(&mut rt, &actions);
+        assert!(element(&rt, &delete).focusable);
+        click(&mut rt, &delete);
+        rt.update(|s, _| {
+            let l = live_mut(s);
+            let (id, _) = l.app.commands().into_iter().find(|(_, c)| matches!(
+                c, Command::Task(Task::RemoveWorktree { path: target, discard: None, .. }) if target == path
+            )).unwrap();
+            l.apply(Event::Completed(id, Ok(Reply::Task(TaskReply::WorktreeChanges(changes.clone())))));
+        });
+        advance(&mut rt, 0.3);
+        assert!(rt.elements().iter().any(|e| e.text.as_ref() == Some(path)));
+        assert!(element(&rt, "cancel-discard-worktree").focused);
+    }
+    click(&mut rt, "confirm-discard-worktree");
+    let app = &mut live_mut(&mut rt.state).app;
+    assert!(app.worktree_discard().is_none());
+    assert!(app.commands().iter().any(|(_, c)| matches!(
+        c, Command::Task(Task::RemoveWorktree { project: root, path: target, discard: Some(reviewed) })
+        if root == project && target == path && reviewed == &changes
+    )));
+    assert!(
+        app.managed_worktrees(project)
+            .any(|tree| tree.path == *path)
+    );
+    assert!(
+        app.services
+            .pending_worktree_change(project, path)
+            .is_some()
+    );
+}
+
+#[test]
+fn worktree_discard_rechecks_locks_pending_mutations_and_new_drafts() {
+    use crate::live::live_mut;
+    use caelum_core::application::{Command, Provider, Scope, Task};
+    for change in ["lock", "rename", "draft"] {
+        let mut rt = design_runtime("worktree-discard", (800., 620.));
+        rt.update(|s, _| {
+            let app = &mut live_mut(s).app;
+            let path = app.worktree_discard().unwrap().1.path.clone();
+            let project = "/projects/caelum";
+            match change {
+                "lock" => {
+                    let listing = app
+                        .services
+                        .checkouts
+                        .get_mut(project)
+                        .unwrap()
+                        .worktrees
+                        .as_mut()
+                        .unwrap();
+                    listing
+                        .worktrees
+                        .iter_mut()
+                        .find(|tree| tree.path == path)
+                        .unwrap()
+                        .locked = Some("In use".into());
+                }
+                "rename" => app.task(Task::RenameWorktree {
+                    project: project.into(),
+                    path,
+                    name: "In use".into(),
+                    directory: String::new(),
+                }),
+                _ => {
+                    let session = app.new_session(Scope {
+                        provider: Provider::Codex,
+                        project: path,
+                    });
+                    app.sessions[session].draft = "Keep this".into();
+                }
+            }
+        });
+        click(&mut rt, "confirm-discard-worktree");
+        let app = &mut live_mut(&mut rt.state).app;
+        assert!(app.worktree_discard().is_none());
+        assert!(
+            !app.commands()
+                .iter()
+                .any(|(_, c)| matches!(c, Command::Task(Task::RemoveWorktree { .. })))
+        );
+    }
+}
+
+#[test]
 fn external_and_missing_worktrees_are_removable_in_the_manager() {
     use crate::live::live_mut;
     use caelum_core::application::{Command, Task};
@@ -862,7 +984,7 @@ fn external_and_missing_worktrees_are_removable_in_the_manager() {
                 .iter()
                 .any(|(_, c)| matches!(
                     c,
-                    Command::Task(Task::RemoveWorktree { project, path: target })
+                    Command::Task(Task::RemoveWorktree { project, path: target, discard: None })
                         if project == "/projects/caelum" && target == path
                 )),
             "expected RemoveWorktree for {path}"

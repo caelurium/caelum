@@ -66,7 +66,7 @@ impl Workspace {
                 return;
             }
         }
-        if let Task::RemoveWorktree { path, project } = &task {
+        if let Task::RemoveWorktree { path, project, .. } = &task {
             if self.worktree_lifecycle.guard.is_reserved(path) {
                 self.services
                     .checkouts
@@ -342,6 +342,23 @@ impl Workspace {
             (&task, &result)
         {
             self.attach_check_logs_to_child(url, head, logs);
+        }
+        if let (
+            Task::RemoveWorktree {
+                project,
+                path,
+                discard: None,
+            },
+            Ok(TaskReply::WorktreeChanges(changes)),
+        ) = (&task, &result)
+        {
+            if changes.path == *path
+                && self.project_is_open(project)
+                && !self.closed_since(project, request)
+            {
+                self.worktree_discards
+                    .push_back((request, project.clone(), changes.clone()));
+            }
         }
         if let Ok(TaskReply::Worktree(worktree)) = &result {
             if let Task::CreateWorktree { project, .. } = &task {

@@ -230,6 +230,7 @@ fn attach_folder(index: usize, tx: &mut rune::Tx) {
 pub fn delete_confirmation(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     let l = live(s);
     let Some(index) = l.delete_confirmation else {
+        worktree_confirmation(l, k, layers);
         return;
     };
     let Some(session) = l.app.sessions.get(index) else {
@@ -322,6 +323,96 @@ pub fn delete_confirmation(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
                                 })
                                 .build(k)
                                 .key("confirm-delete-session"),
+                        ),
+                ),
+        )
+        .build(k, layers);
+}
+
+fn worktree_confirmation(l: &Live, k: &Kit, layers: &mut Vec<El>) {
+    let Some((request, changes)) = l.app.worktree_discard() else {
+        return;
+    };
+    let branch = match &changes.branch {
+        Some(branch) => format!("{branch} · branch and commits kept"),
+        None => format!(
+            "Detached HEAD · {}",
+            changes.head_oid.get(..12).unwrap_or(&changes.head_oid)
+        ),
+    };
+    let warning = if changes.ignored_only {
+        "Deleting this worktree permanently removes its ignored files."
+    } else {
+        "Deleting this worktree permanently discards uncommitted changes, untracked files and ignored files."
+    };
+    let cancel = move |s: &mut Workspace| live_mut(s).app.answer_worktree_discard(request, false);
+    Dialog::new(format!("discard-worktree-{request}"), "Delete worktree?")
+        .open(true)
+        .click_outside(false)
+        .width(460.)
+        .fit()
+        .on_close(cancel)
+        .child(
+            col()
+                .w_full()
+                .shrink()
+                .min_h(0.)
+                .gap(16.)
+                .px(16.)
+                .pb(16.)
+                .child(
+                    col()
+                        .w_full()
+                        .shrink()
+                        .min_h(0.)
+                        .gap(4.)
+                        .scroll(rune::ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .child(
+                            text(branch)
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_base)
+                                .w_full()
+                                .wrap(),
+                        )
+                        .child(
+                            ui::metadata(&changes.path, k)
+                                .wrap()
+                                .w_full()
+                                .selectable(true),
+                        )
+                        .child(
+                            text(warning)
+                                .mt(8.)
+                                .font(k.ty.ui.lh(20.))
+                                .color(k.c.text_muted)
+                                .wrap()
+                                .w_full(),
+                        )
+                        .scroll_bar(k),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .justify_end()
+                        .gap(8.)
+                        .child(
+                            Button::new("Cancel")
+                                .variant(ButtonVariant::GhostMuted)
+                                .on_press(cancel)
+                                .build(k)
+                                .autofocus()
+                                .key("cancel-discard-worktree"),
+                        )
+                        .child(
+                            Button::new("Discard and delete")
+                                .variant(ButtonVariant::Danger)
+                                .on_press(move |s: &mut Workspace| {
+                                    live_mut(s).app.answer_worktree_discard(request, true)
+                                })
+                                .build(k)
+                                .key("confirm-discard-worktree"),
                         ),
                 ),
         )

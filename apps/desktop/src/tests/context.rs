@@ -409,7 +409,7 @@ fn context_worktrees_delete_the_clicked_checkout_and_surface_failures() {
                 .collect();
             assert_eq!(removals.len(), 1);
             assert!(
-                matches!(&removals[0].1, Command::Task(Task::RemoveWorktree { project, path: target })
+                matches!(&removals[0].1, Command::Task(Task::RemoveWorktree { project, path: target, discard: None })
                 if project == parent && target == path)
             );
             removals[0].0
@@ -625,6 +625,7 @@ fn context_worktree_deletion_rechecks_locks_mutations_and_catalog_changes() {
                 app.task(Task::RemoveWorktree {
                     project: parent.into(),
                     path: path.into(),
+                    discard: None,
                 });
             } else {
                 let trees = &mut app

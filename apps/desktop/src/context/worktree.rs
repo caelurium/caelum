@@ -52,20 +52,24 @@ fn open(s: &mut Workspace, project: &str, path: &str, origin: String, anchor: An
             .selected
             .is_some_and(|i| app.sessions[i].scope.project != directory);
     let current_name = checkouts::name(tree).to_owned();
+    let blocker = app.worktree_removal_blocker(project, path);
     let mut remove = Item::new("delete", "Delete worktree")
         .key(source_key(path, "remove-worktree"))
         .icon(&glyphs::CLOSE)
         .danger(true)
-        .enabled(checkouts::removal(app, project, path).is_some());
-    remove.detail = tree.locked.clone().or_else(|| {
-        remove.enabled.then(|| {
-            if tree.available {
-                "Keep branch and commits".into()
+        .enabled(blocker.is_none());
+    let detail = tree.locked.as_deref().filter(|s| !s.is_empty()).or(blocker);
+    remove.detail = Some(
+        detail
+            .unwrap_or(if !tree.available {
+                "Remove missing entry only"
+            } else if tree.branch.is_none() {
+                "Detached HEAD"
             } else {
-                "Remove missing entry only".into()
-            }
-        })
-    });
+                "Keep branch and commits"
+            })
+            .into(),
+    );
     let mut menu = Menu::new();
     if can_open {
         menu = menu.split_actions(live(s), false);
@@ -104,8 +108,12 @@ fn open(s: &mut Workspace, project: &str, path: &str, origin: String, anchor: An
         }
         "delete" => {
             let app = &mut live_mut(s).app;
-            if let Some(task) = checkouts::removal(app, &project, &path) {
-                app.task(task);
+            if app.worktree_removal_blocker(&project, &path).is_none() {
+                app.task(Task::RemoveWorktree {
+                    project,
+                    path,
+                    discard: None,
+                });
             }
         }
         _ => {}
