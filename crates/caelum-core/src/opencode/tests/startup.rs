@@ -2,6 +2,24 @@ use super::*;
 
 #[cfg(unix)]
 #[test]
+fn incomplete_server_handshakes_close_without_forwarding_output() {
+    for output in ["unrelated startup text", "server password \nother output"] {
+        let mut child = Command::new("printf")
+            .args(["%s\n", output])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let receiver = transport::capture_server_password(child.stdout.take().unwrap());
+        assert!(child.wait().unwrap().success());
+        assert_eq!(
+            receiver.recv_timeout(Duration::from_secs(5)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn initial_effort_is_admitted_without_a_model_switch_before_the_first_prompt() {
     let directory = TestDirectory::new();
     let project = directory.0.join("project");

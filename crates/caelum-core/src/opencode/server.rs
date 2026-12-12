@@ -5,6 +5,7 @@ use std::{
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
+        mpsc::RecvTimeoutError,
         Arc, Condvar, Mutex,
     },
     thread,
@@ -218,33 +219,22 @@ impl OpenCodeProvider {
                 executable: executable.clone(),
                 source,
             })?;
-        let password_receiver = if configured_password.is_none() {
-            child.stdout.take().map(capture_server_password)
-        } else {
-            None
-        };
+        let password_receiver = child.stdout.take().map(capture_server_password);
         let process_id = self.inner.processes.register(child)?;
         let password = match configured_password {
             Some(password) => password,
             None => {
-                let Some(receiver) = password_receiver else {
-                    let _ = self.inner.processes.terminate(process_id);
-                    return Err(OpenCodeError::ServerPasswordUnavailable(
-                        "OpenCode stdout was not available".to_owned(),
-                    ));
-                };
                 let timeout = startup_deadline.saturating_duration_since(Instant::now());
-                match receiver.recv_timeout(timeout) {
-                    Ok(Ok(password)) => password,
-                    Ok(Err(message)) => {
+                password_receiver
+                    .ok_or(RecvTimeoutError::Disconnected)
+                    .and_then(|receiver| receiver.recv_timeout(timeout))
+                    .map_err(|error| {
                         let _ = self.inner.processes.terminate(process_id);
-                        return Err(OpenCodeError::ServerPasswordUnavailable(message));
-                    }
-                    Err(error) => {
-                        let _ = self.inner.processes.terminate(process_id);
-                        return Err(OpenCodeError::ServerPasswordUnavailable(error.to_string()));
-                    }
-                }
+                        match error {
+                            RecvTimeoutError::Timeout => OpenCodeError::ServerHandshakeTimeout,
+                            RecvTimeoutError::Disconnected => OpenCodeError::ServerHandshakeFailed,
+                        }
+                    })?
             }
         };
         let mut server = OpenCodeServer::new(

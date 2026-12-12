@@ -708,8 +708,10 @@ pub enum OpenCodeError {
     ServerNotReady(String),
     #[error("{0}")]
     RemoteService(String),
-    #[error("could not obtain the OpenCode server password: {0}")]
-    ServerPasswordUnavailable(String),
+    #[error("OpenCode server output closed before startup credentials were available.")]
+    ServerHandshakeFailed,
+    #[error("Timed out waiting for OpenCode server startup credentials.")]
+    ServerHandshakeTimeout,
     #[error("OpenCode rejected the credentials Caelum obtained. Check OPENCODE_SERVER_PASSWORD and restart Caelum.")]
     AuthenticationRequired,
     #[error("OpenCode HTTP request failed: {0}")]
