@@ -165,6 +165,53 @@ fn refresh_open_sessions_reloads_catalogues_for_each_open_scope_once() {
 }
 
 #[test]
+fn agent_updates_during_discovery_coalesce_for_the_owning_checkout() {
+    let mut app = Workspace::default();
+    let owner = scope(Provider::OpenCode, "/worktree");
+    let update = |path: &str| {
+        Event::OpenCode(OpenCodeEvent {
+            project_path: path.into(),
+            event_type: "agent.updated".into(),
+            data: json!({}),
+            id: None,
+            created: None,
+            location: None,
+        })
+    };
+    let catalogue = ProviderChoices {
+        models: vec![],
+        agents: vec![],
+        subagents: vec![],
+        default_model: None,
+    };
+    app.choices
+        .insert(scope(Provider::Codex, "/other"), catalogue.clone());
+    app.refresh_choices_for(owner.clone());
+    let first = app
+        .commands()
+        .into_iter()
+        .find_map(|(id, command)| {
+            matches!(command, Command::Choices(s) if s == owner).then_some(id)
+        })
+        .unwrap();
+    app.apply(update("/other"));
+    app.apply(update("/worktree"));
+    app.apply(update("/worktree"));
+    assert!(app.commands().is_empty());
+    app.apply(Event::Completed(
+        first,
+        Ok(Reply::Choices(catalogue.clone())),
+    ));
+    let commands = app.commands();
+    let [(next, Command::Choices(target))] = commands.as_slice() else {
+        panic!("expected one follow-up agent catalogue");
+    };
+    assert_eq!(target, &owner);
+    app.apply(Event::Completed(*next, Ok(Reply::Choices(catalogue))));
+    assert!(app.commands().is_empty());
+}
+
+#[test]
 fn disconnect_recovery_is_bounded_and_resuming_restored_queues_loads_history_first() {
     let mut app = Workspace::default();
     let index = started(&mut app, scope(Provider::Codex, "/a"), "s");

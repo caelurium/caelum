@@ -783,7 +783,7 @@ fn nested_orchestrator_workers_appear_in_composer_strip_and_drawer() {
     assert!(rt.find("subagents-composer-stop-all").is_some());
     assert!(rt.find("subagents-composer-inspect").is_some());
     let strip = composer_strip_text(&rt);
-    assert!(strip.contains("1 orchestrator"), "{strip}");
+    assert!(strip.contains("1 Orchestrator"), "{strip}");
     assert!(strip.contains("1 worker"), "{strip}");
     assert!(strip.contains("Coordinate calculator build"), "{strip}");
     assert!(strip.contains("Build engine.js"), "{strip}");

@@ -382,6 +382,7 @@ MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 EXPECTATIONS = {
     "terminal-single": Expect((("tab", "Terminal 1"), ("log", "Terminal output")), texts=("$ git status",)),
+    "composer-agent": Expect((("option", "Build"), ("option", "Plan"), ("option", "Orchestrator"))),
     "composer-queue-expanded": Expect((("region", "Queued messages"), ("button", "Pause queue"))),
     "composer-queue-hover": Expect((("region", "Queued messages"), ("button", "Move queued message earlier"))),
     "composer-queue-retry": Expect((("button", "Retry now"), ("button", "Switch model"), ("button", "Cancel"))),

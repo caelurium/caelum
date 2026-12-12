@@ -215,6 +215,63 @@ fn adding_a_template_keeps_the_existing_prompt_as_its_arguments() {
 }
 
 #[test]
+fn a_late_orchestrator_registration_updates_the_open_agent_menu() {
+    use caelum_core::application::{Command, Reply};
+    use caelum_protocol::OpenCodeEvent;
+
+    let mut rt = design_runtime("composer-options", (800., 620.));
+    let l = live_mut(&mut rt.state);
+    let scope = l.app.sessions[0].scope.clone();
+    let catalogue = l.app.choices[&scope].clone();
+    l.app
+        .choices
+        .get_mut(&scope)
+        .unwrap()
+        .agents
+        .retain(|a| a.id != "orchestrator");
+    let draft = l.drafts[0].text.clone();
+    click(&mut rt, "agent-trigger");
+    assert!(rt.find("agent-choice-orchestrator").is_none());
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.apply(Event::OpenCode(OpenCodeEvent {
+            project_path: scope.project.clone(),
+            event_type: "agent.updated".into(),
+            data: serde_json::json!({}),
+            id: None,
+            created: None,
+            location: None,
+        }));
+        let request = l
+            .app
+            .commands()
+            .into_iter()
+            .find_map(|(id, command)| {
+                matches!(command, Command::Choices(owner) if owner == scope).then_some(id)
+            })
+            .unwrap();
+        l.apply(Event::Completed(request, Ok(Reply::Choices(catalogue))));
+    });
+    advance(&mut rt, 0.3);
+    let row = element(&rt, "agent-choice-orchestrator");
+    assert_eq!(row.label.as_deref(), Some("Orchestrator"));
+    assert!(row.visible[3] >= 31. && element(&rt, "agent-choice-build").item_selected);
+    click(&mut rt, "agent-choice-orchestrator");
+    let l = live(&rt.state);
+    assert_eq!(
+        l.app.sessions[0].options.agent.as_deref(),
+        Some("orchestrator")
+    );
+    assert_eq!(l.drafts[0].text, draft);
+    assert!(element(&rt, "live-draft-0").focused);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.text.as_deref() == Some("OpenCode · Orchestrator"))
+    );
+}
+
+#[test]
 fn agent_popover_does_not_duplicate_provider_default_agent() {
     let mut rt = design_runtime("composer-options", (1280., 900.));
     rt.update(|s, _| {

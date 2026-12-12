@@ -18,15 +18,29 @@ pub(crate) fn choice_label(choice: &caelum_protocol::ProviderChoice) -> &str {
         "high" => "High",
         "xhigh" => "Extra high",
         "max" => "Maximum",
+        _ => agent_option_label(&choice.name),
+    }
+}
+
+pub(crate) fn agent_option_label(id: &str) -> &str {
+    match id {
         "build" => "Build",
         "plan" => "Plan",
-        _ => &choice.name,
+        _ => agent_label(id),
+    }
+}
+
+pub(crate) fn agent_label(name: &str) -> &str {
+    match name {
+        caelum_core::opencode::ORCHESTRATOR_AGENT_ID => "Orchestrator",
+        _ => name,
     }
 }
 
 pub struct Select {
     key: String,
     options: Vec<String>,
+    option_label: fn(&str) -> &str,
     current: Option<String>,
     placeholder: String,
     label: String,
@@ -47,6 +61,7 @@ impl Select {
         Self {
             key: key.into(),
             options: options.iter().map(|v| v.as_ref().to_owned()).collect(),
+            option_label: |value| value,
             current: None,
             placeholder: String::new(),
             label: String::new(),
@@ -64,6 +79,10 @@ impl Select {
     }
     pub fn current(mut self, value: Option<&str>) -> Self {
         self.current = value.map(str::to_owned);
+        self
+    }
+    pub fn option_label(mut self, label: fn(&str) -> &str) -> Self {
+        self.option_label = label;
         self
     }
     pub fn placeholder(mut self, value: impl Into<String>) -> Self {
@@ -125,7 +144,11 @@ impl Select {
         self
     }
     fn field(&mut self, k: &Kit) -> El {
-        let value = self.current.as_deref().unwrap_or(&self.placeholder);
+        let value = self
+            .current
+            .as_deref()
+            .map(self.option_label)
+            .unwrap_or(&self.placeholder);
         let display = self.display.as_deref().unwrap_or(value);
         let mut field = k.interactive(
             row()
@@ -210,6 +233,7 @@ impl Select {
             .label(&self.label);
         for (i, choice) in self.options.iter().enumerate() {
             let selected = self.current.as_ref() == Some(choice);
+            let label = (self.option_label)(choice);
             let mut item = k
                 .interactive(
                     row()
@@ -226,7 +250,7 @@ impl Select {
                         })
                         .child(
                             col().min_w(0.0).grow(1.0).child(
-                                text(choice)
+                                text(label)
                                     .font(if selected { k.ty.ui_medium } else { k.ty.ui })
                                     .color(k.c.text_base)
                                     .truncate(),
@@ -240,7 +264,7 @@ impl Select {
                 )
                 .key(format!("option{i}"))
                 .role("option")
-                .label(choice)
+                .label(label)
                 .focusable(true)
                 .focus_selected(selected)
                 .focus_highlight(k.c.hover)

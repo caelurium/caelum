@@ -153,10 +153,11 @@ the same search terms.
 
 In the composer, **+** opens attachments, prompt templates and workspace actions.
 The agent selector beside it shows the current provider and, when available,
-its agent. Click it to switch providers or choose Build, Plan or a custom agent;
-⇧Tab cycles through the current provider’s agents. The combined model and effort
-control includes the context meter and sits beside the square Send/Queue and
-Stop actions. These controls move together to a second row when space is tight.
+its agent. Click it to switch providers or choose Build, Plan, Orchestrator or
+a custom agent. ⇧Tab cycles through the current provider’s agents. The combined
+model and effort control includes the context meter and sits beside the square
+Send/Queue and Stop actions. These controls move together to a second row when
+space is tight.
 Settings opens from the sidebar footer or the toolbar’s **…** menu.
 Session actions belong to the clicked row.
 The archive notice sits above the composer and pauses on hover or keyboard

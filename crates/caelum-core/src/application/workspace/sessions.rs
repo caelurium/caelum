@@ -112,21 +112,43 @@ impl Workspace {
     }
 
     pub fn refresh_choices_for(&mut self, scope: Scope) {
-        if !scope.provider_available()
-            || self
-                .pending
-                .values()
-                .any(|p| matches!(p, Pending::Choices(s) if s == &scope))
-        {
+        if !scope.provider_available() || self.pending_choices(&scope).is_some() {
             return;
         }
         self.notices.remove(&scope);
-        self.request(
-            Command::Choices(scope.clone()),
-            Pending::Choices(scope.clone()),
-        );
+        self.request_choices(scope.clone());
         if matches!(scope.provider, Provider::OpenCode | Provider::Antigravity) {
             self.request(Command::Commands(scope.clone()), Pending::Commands(scope));
+        }
+    }
+
+    fn pending_choices(&mut self, scope: &Scope) -> Option<&mut bool> {
+        self.pending.values_mut().find_map(|pending| match pending {
+            Pending::Choices {
+                scope: owner,
+                stale,
+            } if owner == scope => Some(stale),
+            _ => None,
+        })
+    }
+
+    fn request_choices(&mut self, scope: Scope) {
+        self.request(
+            Command::Choices(scope.clone()),
+            Pending::Choices {
+                scope,
+                stale: false,
+            },
+        );
+    }
+
+    pub(super) fn agents_updated(&mut self, scope: Scope) {
+        if let Some(stale) = self.pending_choices(&scope) {
+            // /api/agent may have returned before the rest of the catalogue.
+            // Coalesce updates into one fresh read after this request finishes.
+            *stale = true;
+        } else if scope.provider_available() && self.choices.contains_key(&scope) {
+            self.request_choices(scope);
         }
     }
 
@@ -154,7 +176,10 @@ impl Workspace {
                 model,
                 effort,
             },
-            Pending::Choices(scope),
+            Pending::Choices {
+                scope,
+                stale: false,
+            },
         );
     }
 
@@ -171,7 +196,7 @@ impl Workspace {
                 {
                     choices.agents.push(caelum_protocol::ProviderChoice {
                         id: crate::opencode::config::ORCHESTRATOR_AGENT_ID.into(),
-                        name: "orchestrator".into(),
+                        name: "Orchestrator".into(),
                     });
                 }
                 if !choices
@@ -204,7 +229,10 @@ impl Workspace {
                 scope: scope.clone(),
                 enabled,
             },
-            Pending::Choices(scope),
+            Pending::Choices {
+                scope,
+                stale: false,
+            },
         );
     }
 

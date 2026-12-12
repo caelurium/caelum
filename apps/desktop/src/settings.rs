@@ -446,6 +446,16 @@ pub(crate) fn picker(
     current: &str,
     change: impl Fn(&mut Workspace, &str) + Clone + 'static,
 ) -> El {
+    picker_field(s, id, values, current, change).build(k, layers)
+}
+
+fn picker_field(
+    s: &Workspace,
+    id: &str,
+    values: &[String],
+    current: &str,
+    change: impl Fn(&mut Workspace, &str) + Clone + 'static,
+) -> Select {
     let menu_id = id.to_owned();
     let toggle_id = menu_id.clone();
     Select::new(id, values)
@@ -467,7 +477,6 @@ pub(crate) fn picker(
             change(s, value);
             live_mut(s).panels.settings_menu = None;
         })
-        .build(k, layers)
 }
 
 fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {

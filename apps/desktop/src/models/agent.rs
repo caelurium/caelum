@@ -2,7 +2,7 @@ use super::{Menu, Owner, Source, blur, close};
 use crate::{
     Workspace,
     live::{Live, live, live_mut},
-    select::{Select, choice_label},
+    select::{Select, agent_option_label, choice_label},
     ui,
 };
 use caelum_protocol::ProviderChoice;
@@ -90,7 +90,10 @@ pub(crate) fn trigger(s: &Workspace, k: &Kit) -> El {
     let value = match current.as_deref() {
         Some(id) => format!(
             "{provider} · {}",
-            agents.iter().find(|a| a.id == id).map_or(id, choice_label)
+            agents
+                .iter()
+                .find(|a| a.id == id)
+                .map_or(agent_option_label(id), choice_label)
         ),
         None if !agents.is_empty() => format!("{provider} · Default"),
         None => provider.into(),

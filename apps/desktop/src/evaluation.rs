@@ -457,7 +457,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         session.options.agent = Some("build".into());
         l.app.choices.insert(session.scope.clone(), serde_json::from_value(json!({
             "models":[{"id":"model-long","name":"A model with a particularly long name","efforts":[{"id":"High","name":"High"},{"id":"Low","name":"Low"}],"defaultEffort":"High"}],
-            "agents":[{"id":"build","name":"Build"},{"id":"plan","name":"Plan"}],"defaultModel":"model-long"
+            "agents":[{"id":"build","name":"Build"},{"id":"plan","name":"Plan"},{"id":"orchestrator","name":"orchestrator"}],"defaultModel":"model-long"
         })).unwrap());
         state.inspector.set_open(name == "composer-options");
         if name != "composer-options" {

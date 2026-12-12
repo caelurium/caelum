@@ -22,6 +22,7 @@ use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 
 pub fn view(s: &Workspace, k: &Kit, index: usize, entry: &Entry, task: &Subagent) -> El {
     let tool = Tool::from_entry(entry, now());
+    let agent = crate::select::agent_label(&task.agent);
     let row_id = live(s).app.sessions[index].transcript_id(entry);
     let disclosure = row_id.to_string();
     let expanded = live(s).expanded.contains(&(index, disclosure.clone()));
@@ -51,8 +52,8 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, entry: &Entry, task: &Subagent
         )
         .children(expanded.then(|| {
             let meta = match &task.model {
-                Some(model) => format!("{} · {model}", task.agent),
-                None => task.agent.clone(),
+                Some(model) => format!("{agent} · {model}"),
+                None => agent.to_owned(),
             };
             ui::caption(&meta, k)
                 .help(&meta)
@@ -63,7 +64,7 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, entry: &Entry, task: &Subagent
         .child(ui::caption(state, k).color(ink))
         .children((!tool.timing.is_empty()).then(|| ui::caption(&tool.timing, k)))
         .child(ui::disclosure(expanded, k))
-        .label(format!("{}: {}", task.agent, task.description))
+        .label(format!("{agent}: {}", task.description))
         .description(state);
     let mut heading = row().w_full().center_y().gap(4.0).child(disclosure_button(
         header,

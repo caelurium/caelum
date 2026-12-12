@@ -221,12 +221,13 @@ fn latency(
     let session = &live(s).app.sessions[index];
     let source = session.previous_scope(entry).unwrap_or(&session.scope);
     let agent = entry.metadata["agent"].as_str().map(|id| {
-        live(s)
+        let name = live(s)
             .app
             .choices
             .get(source)
             .and_then(|choices| choices.agents.iter().find(|agent| agent.id == id))
-            .map_or(id, |agent| agent.name.as_str())
+            .map_or(id, |agent| agent.name.as_str());
+        crate::select::agent_label(name)
     });
     let duration = entry.metadata["outputDurationMs"]
         .as_u64()

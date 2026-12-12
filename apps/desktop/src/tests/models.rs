@@ -749,7 +749,7 @@ fn shift_tab_cycles_agents_in_split_view_unfocused_and_home() {
             opencode_scope,
             serde_json::from_value(serde_json::json!({
                 "models": [{"id":"m1","name":"Model 1","efforts":[],"defaultEffort":null}],
-                "agents": [{"id":"build","name":"Build"},{"id":"plan","name":"Plan"}],
+                "agents": [{"id":"build","name":"Build"},{"id":"plan","name":"Plan"},{"id":"orchestrator","name":"orchestrator"}],
                 "defaultModel": "m1"
             }))
             .unwrap(),
@@ -765,24 +765,17 @@ fn shift_tab_cycles_agents_in_split_view_unfocused_and_home() {
         ..Default::default()
     };
     // Secondary split pane cycles repeatedly without losing focus to the primary pane.
-    key(&mut rt, Key::Tab, shift_tab);
-    assert_eq!(
-        rt.state.live.as_ref().unwrap().app.sessions[1]
-            .options
-            .agent
-            .as_deref(),
-        Some("plan")
-    );
-    assert!(element(&rt, "live-draft-1").focused);
-    key(&mut rt, Key::Tab, shift_tab);
-    assert_eq!(
-        rt.state.live.as_ref().unwrap().app.sessions[1]
-            .options
-            .agent
-            .as_deref(),
-        Some("build")
-    );
-    assert!(element(&rt, "live-draft-1").focused);
+    for expected in ["plan", "orchestrator", "build"] {
+        key(&mut rt, Key::Tab, shift_tab);
+        assert_eq!(
+            rt.state.live.as_ref().unwrap().app.sessions[1]
+                .options
+                .agent
+                .as_deref(),
+            Some(expected)
+        );
+        assert!(element(&rt, "live-draft-1").focused);
+    }
 
     // Works even when the composer input is not focused.
     rt.update(|s, _| {
@@ -929,6 +922,19 @@ fn opencode_provider_settings_routes_subagent_models() {
         } if s == &scope
     )));
     assert!(rt.find("settings-subagent-orchestrator-trigger").is_some());
+    rt.update(|_, tx| tx.scroll_to_y("settings-scroll", 0.0));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "Default agent-trigger");
+    assert_eq!(
+        element(&rt, "option2").label.as_deref(),
+        Some("Orchestrator")
+    );
+    click(&mut rt, "option2");
+    let app = &rt.state.live.as_ref().unwrap().app;
+    assert_eq!(
+        app.provider_options(&scope).unwrap().agent.as_deref(),
+        Some("orchestrator")
+    );
     rt.update(|_, tx| tx.scroll_to_y("settings-scroll", 500.0));
     advance(&mut rt, 0.2);
     click(&mut rt, "settings-subagent-explore-trigger");

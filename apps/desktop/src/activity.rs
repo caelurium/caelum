@@ -67,7 +67,11 @@ pub fn indicator(
         .min_h(24.0)
         .gap(6.0)
         .center_y()
-        .help(format!("{} · {}", agent.unwrap_or("Agent"), activity.label))
+        .help(format!(
+            "{} · {}",
+            agent.map_or("Agent", crate::select::agent_label),
+            activity.label
+        ))
         .child(if activity.kind == ActivityKind::Thinking {
             icon(&ui::BRAIN, 14.0).color(color)
         } else if !waiting {

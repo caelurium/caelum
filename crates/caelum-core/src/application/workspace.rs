@@ -344,7 +344,10 @@ enum Pending {
     Details(usize),
     Open(Option<Provider>, u64),
     List(Scope),
-    Choices(Scope),
+    Choices {
+        scope: Scope,
+        stale: bool,
+    },
     Resume(usize),
     VerifyOpenCodeMove(usize),
     History(usize),

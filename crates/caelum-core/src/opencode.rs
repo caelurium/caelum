@@ -170,11 +170,13 @@ impl OpenCodeProvider {
         let project_path = project_path.as_ref();
         let project = self.project(project_path)?;
         let server = self.server(&project)?;
-        let choices = self.fetch_choices(&project, &server)?;
-        if !server.orchestrator_checked.swap(true, Ordering::AcqRel) {
-            if let Ok(Some(updated)) = self.ensure_orchestrator_agent(&project, &server) {
-                return Ok(updated);
-            }
+        let mut choices = self.fetch_choices(&project, &server)?;
+        if !server.orchestrator_checked.swap(true, Ordering::AcqRel)
+            && self
+                .ensure_orchestrator_agent(&project, &server, &mut choices)
+                .is_err()
+        {
+            server.orchestrator_checked.store(false, Ordering::Release);
         }
         Ok(choices)
     }
@@ -268,6 +270,18 @@ impl OpenCodeProvider {
                 })
             })
             .collect();
+        let (agents, subagents) = Self::agent_choices(&agents)?;
+        Ok(ProviderChoices {
+            models,
+            agents,
+            subagents,
+            default_model,
+        })
+    }
+
+    fn agent_choices(
+        agents: &Value,
+    ) -> Result<(Vec<ProviderChoice>, Vec<SubagentChoice>), OpenCodeError> {
         let agent_entries = agents
             .get("data")
             .and_then(Value::as_array)
@@ -307,12 +321,7 @@ impl OpenCodeProvider {
                 })
             })
             .collect();
-        Ok(ProviderChoices {
-            models,
-            agents: primary_agents,
-            subagents,
-            default_model,
-        })
+        Ok((primary_agents, subagents))
     }
 
     pub fn commands(
