@@ -17,8 +17,8 @@ interactions = {
     "window-chrome-collapsed": ("inspector", [{"t": 0.25, "key": "sidebar-toggle"}]),
     "thread-switcher": ("thread-tabs", [{"t": 0.35, "key": "thread-switcher-trigger"}]),
     "file-switcher": ("files-tabs", [{"t": 0.35, "key": "file-switcher-trigger"}]),
-    "project-switcher": ("sidebar-worktrees-projects", [{"t": 0.25, "key": "open-launcher"}]),
-    "project-switcher-search": ("sidebar-worktrees-projects", [
+    "project-switcher": ("project-destinations", [{"t": 0.25, "key": "open-launcher"}]),
+    "project-switcher-search": ("project-destinations", [
         {"t": 0.25, "key": "open-launcher"}, {"t": 0.5, "paste": "fix/key-navigation"},
     ]),
     "checkpoint-restore": ("checkpoints", [{"t": 0.25, "key": "checkpoint-restore"}]),
@@ -291,11 +291,12 @@ EXPECTATIONS = {
     ),
     "overview-activity-usage": Expect((("button", "Session statistics"),), texts=("Machines", "Allowances")),
     "project-switcher": Expect(
-        (("dialog", "Projects"), ("button", "Open project caelum"), ("button", "Open project rune")),
-        texts=("Worktrees 2",),
+        (("dialog", "Projects"), ("button", "Open project caelum"), ("button", "Open project rune"),
+         ("button", "Show 15 worktrees for caelum"), ("button", "Choose a checkout on build-box")),
+        texts=("SSH", "build-box"),
     ),
     "project-switcher-search": Expect(
-        (("button", "Open worktree key-navigation"),), texts=("Worktrees", "fix/key-navigation")
+        (("heading", "rune"), ("button", "Open worktree key-navigation")), texts=("fix/key-navigation",),
     ),
     "timeline-search": Expect(texts=("The tab strip now restores the selected thread.", "continue")),
     "vercel-timeline": Expect((("button", "Earlier turns"),), texts=("5 turns", "Error", "Running", "Updated the sidebar in PR #42.")),

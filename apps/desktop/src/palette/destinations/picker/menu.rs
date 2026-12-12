@@ -252,7 +252,7 @@ fn menu_row(title: &str, key: &str, enabled: bool, k: &Kit) -> El {
     .label(title)
     .focusable(enabled)
     .disabled(!enabled)
-    .focus_ring(1.5, 0.0, k.c.border_focus)
+    .focus_ring(1.0, -1.0, k.c.border_focus)
 }
 
 fn close_menu(s: &mut Workspace) {

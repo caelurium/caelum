@@ -1,5 +1,21 @@
 //! Worktree and cleanup fixtures shared by sidebar and manager scenes.
-use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
+use caelum_core::application::{Command, Event, Provider, Reply, Task, TaskReply};
+
+pub(super) fn destinations(l: &mut crate::live::Live) {
+    for name in ["singularity", "developer-tools", "website"] {
+        l.app.projects.push(caelum_protocol::ProjectInfo {
+            path: format!("/projects/{name}"),
+            name: name.into(),
+        });
+    }
+    let host = l
+        .app
+        .save_ssh_machine(None, "build-box", "dev@build-box.local", None)
+        .unwrap();
+    l.app
+        .register_ssh_checkout(&host, "/srv/caelum", Provider::Codex)
+        .unwrap();
+}
 
 pub(super) fn seed(live: &mut crate::live::Live, listing: caelum_protocol::GitWorktrees) {
     live.app.task(Task::Worktrees {

@@ -160,6 +160,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "sidebar-worktrees-many"
             | "sidebar-worktrees-projects"
             | "sidebar-worktrees-vercel"
+            | "project-destinations"
             | "worktree-manager"
     ) {
         if name == "sidebar-worktrees-vercel" {
@@ -172,8 +173,13 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             json!({"path":"/projects/caelum-providers","project":{"path":"/projects/caelum-providers","name":"caelum-providers"},"branch":"fix/provider-reconnect","main":false,"locked":null,"prunable":null,"available":true}),
             json!({"path":"/scratch/external-review","project":{"path":"/scratch/external-review","name":"external-review"},"branch":"tool/review","main":false,"locked":null,"prunable":null,"available":true}),
         ];
-        if name == "sidebar-worktrees-many" {
-            for i in 0..12 {
+        if matches!(name, "sidebar-worktrees-many" | "project-destinations") {
+            let count = if name == "project-destinations" {
+                14
+            } else {
+                12
+            };
+            for i in 0..count {
                 let path = format!("/projects/caelum-task-{i}");
                 trees.push(json!({"path":path,"project":{"path":path,"name":format!("task-{i}")},"branch":format!("work/task-{i}"),"main":false,"locked":if i == 10 { Some("Release checkout") } else { None },"prunable":null,"available":i != 11}));
             }
@@ -205,7 +211,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         );
         if matches!(
             name,
-            "sidebar-worktrees-projects" | "sidebar-worktrees-vercel"
+            "sidebar-worktrees-projects" | "sidebar-worktrees-vercel" | "project-destinations"
         ) {
             l.app.projects.push(caelum_protocol::ProjectInfo {
                 path: "/projects/rune".into(),
@@ -222,6 +228,9 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
                 .preferences
                 .worktree_expanded
                 .insert("/projects/rune".into(), true);
+        }
+        if name == "project-destinations" {
+            worktrees::destinations(l);
         }
         l.app.select(0);
         if name == "worktree-manager" {

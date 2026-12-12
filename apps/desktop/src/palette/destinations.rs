@@ -53,27 +53,22 @@ fn resolved_launch_provider(l: &crate::live::Live) -> caelum_core::application::
     }
 }
 
-fn search_field(state: &State, label: &str, k: &Kit) -> El {
-    ui::field(
-        &state.query,
-        label,
-        "Find a project, worktree or machine…",
-        k,
-    )
-    .edit_menu_changed(
-        "launch-search",
-        |s| Some(&mut live_mut(s).panels.palette_mut()?.query),
-        |s, tx| {
-            if let Some(state) = live_mut(s).panels.palette_mut() {
-                state.active = 0;
-                if let Mode::Projects(picker) = &mut state.mode {
-                    picker.reset_for_search();
+fn bind_search(field: El) -> El {
+    field
+        .edit_menu_changed(
+            "launch-search",
+            |s| Some(&mut live_mut(s).panels.palette_mut()?.query),
+            |s, tx| {
+                if let Some(state) = live_mut(s).panels.palette_mut() {
+                    state.active = 0;
+                    if let Mode::Projects(picker) = &mut state.mode {
+                        picker.reset_for_search();
+                    }
                 }
-            }
-            tx.scroll_to_instant("launcher-projects-scroll", 0., 0.);
-        },
-    )
-    .on_input_key(on_key)
+                tx.scroll_to_instant("launcher-projects-scroll", 0., 0.);
+            },
+        )
+        .on_input_key(on_key)
 }
 
 pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
@@ -99,13 +94,19 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
             .child(provider_tabs);
         body = body.child(providers);
     }
-    body = body.child(search_field(state, "Find session destination", k));
+    body = body.child(bind_search(ui::field(
+        &state.query,
+        "Find session destination",
+        "Find a project, worktree or machine…",
+        k,
+    )));
     let results = Results::new(l, &state.query.text);
     let active = results.choices.get(state.active);
     let machines = crate::remote::launcher_ssh_group(
         k,
         results.choices.iter().filter_map(Choice::ssh_id),
         active.and_then(Choice::ssh_id),
+        crate::remote::SshList::Launcher,
     );
     let mut projects = col().w_full().gap(12.0);
     let selected = crate::checkouts::navigation_path(l);

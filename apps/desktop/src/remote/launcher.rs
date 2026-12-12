@@ -1,6 +1,6 @@
 use crate::{Workspace, live::live, ui};
 use caelum_core::remote::Phase;
-use rune::{El, col, row};
+use rune::{El, col, icon, row, text};
 use rune_kit::Kit;
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -96,13 +96,18 @@ pub(crate) fn group(k: &Kit, project: &str, ids: Vec<String>, focused: Option<&s
     )
 }
 
-/// Personal machines belong to no local project, so they stay available in
-/// the launcher even when every project is closed. One row per saved host
-/// chooses a checkout folder; existing folders remain listed in that picker.
+#[derive(Clone, Copy, Hash)]
+pub(crate) enum SshList {
+    Launcher,
+    Projects { searching: bool },
+}
+
+/// Keep one row per saved host, even when every local project is closed.
 pub(crate) fn ssh_group<'a>(
     k: &Kit,
     ids: impl Iterator<Item = &'a str>,
     focused: Option<&str>,
+    layout: SshList,
 ) -> Option<El> {
     let ids: Vec<_> = ids.map(str::to_owned).collect();
     let focused = focused.map(str::to_owned);
@@ -112,6 +117,7 @@ pub(crate) fn ssh_group<'a>(
     let mut version = DefaultHasher::new();
     ids.hash(&mut version);
     focused.hash(&mut version);
+    layout.hash(&mut version);
     let ids = Rc::new(ids);
     let keys = Rc::clone(&ids);
     let kit = k.clone();
@@ -121,8 +127,11 @@ pub(crate) fn ssh_group<'a>(
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
             ids.len(),
-            44.0,
-            move |_: &Workspace, i| format!("launch-ssh-row-{}", keys[i]).into(),
+            match layout {
+                SshList::Launcher => 44.0,
+                SshList::Projects { .. } => 32.0,
+            },
+            move |_: &Workspace, i| format!("launch-ssh-{}", keys[i]).into(),
             move |s: &Workspace, i| {
                 let app = &live(s).app;
                 let id = &ids[i];
@@ -137,38 +146,74 @@ pub(crate) fn ssh_group<'a>(
                     .filter(|(_, checkout)| checkout.ssh_machine_id() == Some(id.as_str()));
                 let destination = machine.display_address();
                 let detail = match (folders.next(), folders.count()) {
-                    (None, _) => destination,
+                    (None, _) => destination.clone(),
                     (Some((checkout_id, _)), 0) => format!(
                         "{} · {destination}",
                         super::native::personal_provider(app, checkout_id).name()
                     ),
                     (_, remaining) => format!("{} folders · {destination}", remaining + 1),
                 };
-                let owner = id.clone();
-                row().w_full().center_y().gap(4.).child(
-                    ui::choice(&machine.name, &detail, false, &kit)
-                        .fill(if focused.as_ref() == Some(id) {
-                            kit.c.hover
+                let choice = match layout {
+                    SshList::Launcher => ui::choice(&machine.name, &detail, false, &kit),
+                    SshList::Projects { searching } => {
+                        let hint = if searching {
+                            &detail
+                        } else if ids.len() > 1 {
+                            &destination
                         } else {
-                            rune::Color::TRANSPARENT
-                        })
-                        .grow(1.)
-                        .min_w(0.)
-                        .label(format!("Choose a checkout on {}", machine.name))
-                        .on_press(move |s: &mut Workspace| {
-                            crate::remote::open_ssh_machine(s, &owner)
-                        })
-                        .key(format!("launch-ssh-{id}")),
-                )
+                            "SSH"
+                        };
+                        compact_host(&machine.name, hint, &kit)
+                            .description(&detail)
+                            .help(&detail)
+                    }
+                };
+                let owner = id.clone();
+                choice
+                    .fill(if focused.as_ref() == Some(id) {
+                        kit.c.hover
+                    } else {
+                        rune::Color::TRANSPARENT
+                    })
+                    .label(format!("Choose a checkout on {}", machine.name))
+                    .on_press(move |s: &mut Workspace| crate::remote::open_ssh_machine(s, &owner))
             },
         )
         .virtual_rows_version(version.finish());
-    Some(
-        col()
+    Some(match layout {
+        SshList::Launcher => col()
             .w_full()
             .pl(24.0)
             .gap(2.0)
             .child(ui::caption("SSH machines", k).px(10.0).py(3.0))
             .child(rows),
+        SshList::Projects { .. } => rows.role("group").label("SSH machines"),
+    })
+}
+
+fn compact_host(name: &str, hint: &str, k: &Kit) -> El {
+    k.interactive(
+        row()
+            .w_full()
+            .h(32.0)
+            .pl(10.0)
+            .pr(8.0)
+            .gap(9.0)
+            .radius(6.0)
+            .center_y()
+            .child(icon(&ui::SERVER, 14.0).color(k.c.icon_muted).a11y_hidden())
+            .child(
+                text(name)
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_base)
+                    .min_w(0.0)
+                    .grow(1.0)
+                    .help_when_truncated(name)
+                    .truncate_middle(),
+            )
+            .child(ui::caption(hint, k).max_w(166.0).truncate_middle()),
     )
+    .role("button")
+    .focusable(true)
+    .focus_ring(1.0, -1.0, k.c.border_focus)
 }

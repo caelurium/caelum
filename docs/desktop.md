@@ -5,10 +5,14 @@
 Open a project with **⌘O** or `caelum /path/to/project`. The
 [project switcher](design/previews/rune-dark-project-switcher-small.png) above
 the session list shows the selected project’s name, or **General** for a chat
-without a project. Click it to see one row per project.
-Choose the project name to resume its main checkout, or expand the count beside
-it to see its worktrees and VMs. Searching by name or branch also finds a
-checkout while its project is collapsed. The **…** menu holds folder, worktree and VM actions.
+without a project. Choose a project name to resume its main checkout. Click
+the count on the right to reveal its worktrees and VMs, or
+[search by branch](design/previews/rune-light-project-switcher-search-small.png)
+without expanding the project.
+
+Saved SSH machines appear below the projects. Hover over a machine for its
+connection details or search by host, provider or checkout path. The **…**
+menu holds folder, worktree and remote machine actions.
 
 On **Home**, the destination control above the draft opens the same picker.
 Choosing a local checkout or **General** keeps the text and attachments in place.

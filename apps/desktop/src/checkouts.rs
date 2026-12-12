@@ -234,10 +234,19 @@ fn show_selected(l: &mut crate::live::Live) {
     l.app.refresh_files();
 }
 
-pub fn status(app: &Application, tree: &GitWorktree) -> String {
+fn status(app: &Application, tree: &GitWorktree) -> String {
     if !tree.available {
         return "Missing checkout".into();
     }
+    let detail = activity(app, tree).unwrap_or_else(|| "No sessions yet".into());
+    if tree.main {
+        format!("Main checkout · {detail}")
+    } else {
+        detail
+    }
+}
+
+pub(crate) fn activity(app: &Application, tree: &GitWorktree) -> Option<String> {
     let path = &tree.project.path;
     let attention = app
         .approvals
@@ -262,7 +271,7 @@ pub fn status(app: &Application, tree: &GitWorktree) -> String {
         .iter()
         .map(|s| s.queue.len() + s.inbox.items.len())
         .sum();
-    let detail = if attention > 0 {
+    Some(if attention > 0 {
         format!("{attention} need attention")
     } else if working > 0 {
         format!("{working} working")
@@ -273,19 +282,14 @@ pub fn status(app: &Application, tree: &GitWorktree) -> String {
     } else if tree.locked.is_some() {
         "Locked".into()
     } else if sessions.is_empty() {
-        "No sessions yet".into()
+        return None;
     } else {
         format!(
             "{} session{}",
             sessions.len(),
             if sessions.len() == 1 { "" } else { "s" }
         )
-    };
-    if tree.main {
-        format!("Main checkout · {detail}")
-    } else {
-        detail
-    }
+    })
 }
 
 pub fn name(tree: &GitWorktree) -> &str {

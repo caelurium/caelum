@@ -357,18 +357,10 @@ fn project_picker_shows_project_folders_and_searches_collapsed_worktrees() {
         inside(picker.rect, selected.rect),
         "the selected row stays inside the picker: row={selected:?} picker={picker:?}"
     );
-    let check = rt
-        .elements()
-        .into_iter()
-        .find(|element| {
-            !element.exiting
-                && element.role == "icon"
-                && element.path.starts_with(&format!("{}/", selected.path))
-        })
-        .expect("selected destination check");
+    let check = element(&rt, "picker-selection");
     assert!(
-        inside(picker.rect, check.rect),
-        "the selected check stays inside the picker: check={check:?} picker={picker:?}"
+        selected.item_selected && inside(selected.rect, check.rect),
+        "the check stays with the selected project: check={check:?} project={selected:?}"
     );
     let target = launch_key("/worktrees/rune/key-navigation");
     for path in ["/projects/caelum-native", "/worktrees/rune/key-navigation"] {
@@ -539,17 +531,9 @@ fn home_general_picker_marks_the_actual_general_destination() {
     rt.update(|s, _| live_mut(s).app.home.draft.project = None);
     click(&mut rt, "home-destination-trigger");
     let general = element(&rt, "launch-general");
-    let check = rt
-        .elements()
-        .into_iter()
-        .find(|element| {
-            !element.exiting
-                && element.role == "icon"
-                && element.path.starts_with(&format!("{}/", general.path))
-        })
-        .expect("General check");
+    let check = element(&rt, "picker-selection");
     assert!(
-        check.opacity > 0.5,
+        general.item_selected && check.path.starts_with(&general.path) && check.opacity > 0.5,
         "General shows its actual selected check: {check:?}"
     );
 }

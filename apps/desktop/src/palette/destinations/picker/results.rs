@@ -44,7 +44,7 @@ pub(super) struct Group {
     pub(super) selected: bool,
     pub(super) parent_matches: bool,
     pub(super) expanded: bool,
-    pub(super) disclosure: Option<String>,
+    pub(super) disclosure: Option<(usize, &'static str)>,
     pub(super) current_child: Option<String>,
     pub(super) first_choice: usize,
     pub(super) children: Vec<Child>,
@@ -65,6 +65,16 @@ impl Child {
         match &self.vm {
             Some(id) => Choice::Vm(id.clone()),
             None => Choice::Local(self.path.clone()),
+        }
+    }
+
+    pub(super) fn description(&self) -> String {
+        if self.detail.is_empty() {
+            self.path.clone()
+        } else if self.detail.ends_with(&self.path) {
+            self.detail.clone()
+        } else {
+            format!("{} · {}", self.detail, self.path)
         }
     }
 }
@@ -131,13 +141,13 @@ impl Results {
             let disclosure = (browse && !children.is_empty()).then(|| {
                 let vms = children.iter().filter(|child| child.vm.is_some()).count();
                 let kind = if vms == 0 {
-                    "Worktrees"
+                    "worktree"
                 } else if vms == children.len() {
-                    "VMs"
+                    "VM"
                 } else {
-                    "Checkouts"
+                    "checkout"
                 };
-                format!("{kind} {}", children.len())
+                (children.len(), kind)
             });
             if browse {
                 if !expanded {
@@ -299,17 +309,18 @@ fn worktree_detail(
     let Some(tree) = tree else {
         return "Saved checkout".to_owned();
     };
-    let branch_hit = tree
+    let status = tree
         .branch
         .as_deref()
-        .filter(|branch| !query.is_empty() && branch.to_lowercase().contains(query));
-    let status = branch_hit.map_or_else(|| crate::checkouts::status(app, tree), str::to_owned);
-    match crate::checkouts::lifecycle::lifecycle(app, project, &tree.path)
+        .filter(|branch| !query.is_empty() && branch.to_lowercase().contains(query))
+        .map(str::to_owned)
+        .or_else(|| crate::checkouts::activity(app, tree));
+    let finished = crate::checkouts::lifecycle::lifecycle(app, project, &tree.path)
         .filter(|state| state.branch == tree.branch)
-        .and_then(crate::checkouts::lifecycle::finished_status)
-    {
-        Some(pr) => format!("{pr} · {status}"),
-        None => status,
+        .and_then(crate::checkouts::lifecycle::finished_status);
+    match (finished, status) {
+        (Some(pr), Some(status)) => format!("{pr} · {status}"),
+        (pr, status) => pr.or(status).unwrap_or_default(),
     }
 }
 
@@ -319,8 +330,8 @@ fn disambiguate(children: &mut [Child]) {
         *names.entry(child.name.clone()).or_default() += 1;
     }
     for child in children.iter_mut() {
-        if names.get(&child.name).is_some_and(|count| *count > 1) && child.detail != child.path {
-            child.detail = format!("{} · {}", child.detail, child.path);
+        if names.get(&child.name).is_some_and(|count| *count > 1) {
+            child.detail = child.description();
         }
     }
 }

@@ -240,6 +240,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("sidebar-worktrees-vercel", |s| {
         scene(s, "sidebar-worktrees-vercel")
     }),
+    ("project-destinations", |s| scene(s, "project-destinations")),
     ("worktrees-empty", |s| scene(s, "worktrees-empty")),
     ("worktrees-loading", |s| scene(s, "worktrees-loading")),
     ("worktrees-error", |s| scene(s, "worktrees-error")),

@@ -182,6 +182,44 @@ fn new_session_lists_a_saved_host_without_a_checkout_and_opens_its_folder_picker
 }
 
 #[test]
+fn projects_picker_reaches_a_saved_host_past_expanded_worktrees() {
+    let mut rt = design_runtime("project-destinations", (800., 620.));
+    let machine = machine_for(&rt, "build-box");
+    let host = format!("launch-ssh-{machine}");
+    let checkout = checkout_for(&rt, "build-box");
+    click(&mut rt, "open-launcher");
+    let row = element(&rt, &host);
+    let detail = "Codex · dev@build-box.local";
+    assert_eq!(row.description.as_deref(), Some(detail));
+    assert_eq!(row.help.as_deref(), Some(detail));
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(detail))
+    );
+
+    click(
+        &mut rt,
+        &crate::code_view::source_key("/projects/caelum", "disclosure"),
+    );
+    assert!(element(&rt, "launcher-projects-scroll").scroll_axes[1]);
+    click(&mut rt, "launch-search");
+    key(&mut rt, Key::Up, Mods::default());
+    advance(&mut rt, 0.2);
+    let row = element(&rt, &host);
+    assert!(row.visible[3] >= row.rect[3] - 1.0, "{row:?}");
+    fill(&mut rt, "launch-search", "dev@build-box.local");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(detail))
+    );
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(rt.find(&format!("ssh-checkout-{checkout}")).is_some());
+}
+
+#[test]
 fn projects_picker_opens_the_host_found_by_its_checkout() {
     let mut rt = design_runtime("", (800., 620.));
     ssh_scene(&mut rt);

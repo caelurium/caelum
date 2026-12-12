@@ -1,8 +1,8 @@
 //! The project switcher shared by the sidebar and Home's draft destination.
 use std::collections::BTreeSet;
 
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row};
-use rune_kit::{Dialog, Kit, Placement, ScrollBar};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, icon, row, text_input};
+use rune_kit::{Dialog, Kit, Placement, ScrollBar, glyphs};
 
 mod menu;
 mod results;
@@ -19,7 +19,7 @@ use crate::{
 
 use super::{Mode, State, switch};
 
-const PICKER_WIDTH: f32 = 360.0;
+const PICKER_WIDTH: f32 = 320.0;
 
 #[derive(Default)]
 pub(crate) struct Picker {
@@ -100,7 +100,7 @@ pub(crate) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> bool {
         let width = rect[2].clamp(PICKER_WIDTH, 420.0);
         let below = shell.map_or(800.0, |shell| shell[3]) - rect[1] - rect[3] - 20.0;
         let above = rect[1] - 20.0;
-        let max_list = (below.max(above) - 46.0).clamp(96.0, 360.0);
+        let max_list = (below.max(above) - 53.0).clamp(96.0, 360.0);
         ui::popup(
             "project-picker",
             anchor,
@@ -143,28 +143,23 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
         k,
         results.choices.iter().filter_map(Choice::ssh_id),
         focused.and_then(Choice::ssh_id),
+        crate::remote::SshList::Projects {
+            searching: !state.query.text.trim().is_empty(),
+        },
     );
     let mut list = col()
         .w_full()
-        .gap(4.0)
+        .gap(2.0)
         .role("list")
         .label("Projects, worktrees and remote machines");
     if results.general {
-        list = list.child(
-            ui::choice(
-                "General",
-                "Continue without a project",
-                l.app.home.draft.project.is_none(),
-                k,
-            )
-            .key("launch-general")
-            .fill(super::focus_fill(focused == Some(&Choice::General), k))
-            .on_press(|s: &mut Workspace| activate(s, &Choice::General)),
-        );
+        list = list.child(rows::general(l, k, focused));
     }
     if results.groups.is_empty() && !results.general && machines.is_none() {
         list = list.child(
-            ui::empty("No matching destinations", "Try another name.", k)
+            ui::caption("No matching destinations", k)
+                .px(8.0)
+                .py(10.0)
                 .key("launcher-empty")
                 .role("status")
                 .label("No matching destinations"),
@@ -172,6 +167,12 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
     }
     for group in &results.groups {
         list = list.child(rows::group(l, k, group, focused));
+    }
+    if let Some(machines) = machines {
+        if results.general || !results.groups.is_empty() {
+            list = list.child(col().w_full().py(2.0).child(ui::divider(k)));
+        }
+        list = list.child(machines);
     }
     col()
         .w(width)
@@ -181,13 +182,23 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(list.children(machines))
+        .child(list)
         .scroll_bar(k)
 }
 
 fn view(s: &Workspace, k: &Kit, state: &State, picker: &Picker, outer: f32, height: f32) -> El {
     let width = (outer - 12.0).max(1.0);
-    let search = super::search_field(state, "Find a project, worktree or machine", k).autofocus();
+    let search = super::bind_search(
+        text_input(&state.query, k.ty.ui)
+            .single_line()
+            .label("Find a project, worktree or machine")
+            .placeholder("Search…", k.c.text_muted)
+            .color(k.c.text_base)
+            .selection_color(k.selection())
+            .h(30.0)
+            .py(5.0)
+            .autofocus(),
+    );
     let manage = quiet_button(&ui::MORE, "Manage projects, worktrees and remote machines")
         .expanded(picker.menu)
         .on_press_tx(|s: &mut Workspace, tx| {
@@ -204,8 +215,16 @@ fn view(s: &Workspace, k: &Kit, state: &State, picker: &Picker, outer: f32, heig
         .key("picker-manage");
     let controls = row()
         .w_full()
-        .gap(6.0)
+        .h(32.0)
+        .pl(10.0)
+        .pr(2.0)
+        .gap(9.0)
         .center_y()
+        .child(
+            icon(&glyphs::SEARCH, 14.0)
+                .color(k.c.icon_muted)
+                .a11y_hidden(),
+        )
         .child(search.grow(1.0).min_w(0.0))
         .child(manage);
     let list = if picker.menu {
@@ -215,7 +234,14 @@ fn view(s: &Workspace, k: &Kit, state: &State, picker: &Picker, outer: f32, heig
     };
     col()
         .w(outer)
-        .child(col().w(width).gap(8.0).child(controls).child(list))
+        .child(
+            col()
+                .w(width)
+                .gap(4.0)
+                .child(controls)
+                .child(ui::divider(k))
+                .child(list),
+        )
         .on_key_preview(menu::key)
 }
 

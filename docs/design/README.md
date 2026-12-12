@@ -336,9 +336,9 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Working and queued sessions across worktrees](previews/rune-dark-sidebar-worktrees-vercel.png) | ![Matching worktree inside its parent project](previews/rune-light-project-switcher-search-small.png) |
 
-| Multiple project groups | Project-scoped worktree manager |
+| Project switcher | Project-scoped worktree manager |
 | --- | --- |
-| ![Worktree ownership across projects](previews/rune-dark-project-switcher-small.png) | ![Compact Caelum worktree manager](previews/rune-light-worktree-manager-small.png) |
+| ![Project initials, worktree counts and a saved SSH machine](previews/rune-dark-project-switcher-small.png) | ![Compact Caelum worktree manager](previews/rune-light-worktree-manager-small.png) |
 
 | Compact file tabs | Tool icons and details |
 | --- | --- |
