@@ -32,6 +32,7 @@ pub(super) struct Card<'a> {
     pub child: Option<Child>,
     pub owner: Option<&'a str>,
     pub pull_request: Option<El>,
+    pub summary: Option<El>,
     pub status: Option<(&'a str, &'a str, Color, Option<String>)>,
     pub detail: &'a str,
     pub machine: Option<&'a str>,
@@ -79,12 +80,13 @@ fn trailing(age: &str, actions: Option<(El, bool)>, k: &Kit) -> El {
 impl Card<'_> {
     pub fn build(mut self, k: &Kit, selected: bool, position: usize, count: usize) -> El {
         let title = ui::tabs::title_line(self.title);
-        let compact = self.child.is_none()
-            && self.owner.is_none()
-            && self.detail.is_empty()
-            && self.machine.is_none()
-            && self.pull_request.is_none()
-            && self.status.is_none();
+        let has_metadata = self.child.is_some()
+            || self.owner.is_some()
+            || !self.detail.is_empty()
+            || self.machine.is_some()
+            || self.pull_request.is_some()
+            || self.status.is_some();
+        let compact = !has_metadata && self.summary.is_none();
         // In a project section the guide doubles as the activity column.
         // A status change must not move the title or compete with its width.
         let mut heading = row().w_full().gap(GUTTER).center_y();
@@ -109,7 +111,9 @@ impl Card<'_> {
         } else {
             heading = heading.child(indicator.children(self.mark.take()));
         }
+        let mut title_inset = if self.grouped { 0. } else { GLYPH + GUTTER };
         if let Some(child) = self.child.as_ref().filter(|child| child.adjacent) {
+            title_inset += GLYPH + GUTTER;
             heading = heading.child(
                 rune::icon(&ui::REPLY, GLYPH)
                     .key("child-connector")
@@ -138,13 +142,27 @@ impl Card<'_> {
         let content = if compact {
             heading.h(32.).child(trailing(self.age, self.actions, k))
         } else {
+            // Give the summary the title's full width. The last line owns the
+            // timestamp and actions, even when there's no checkout metadata.
+            let extra_line = has_metadata && self.summary.is_some();
+            let summary = self.summary.take().map(|summary| {
+                row()
+                    .w_full()
+                    .h(16.)
+                    .pl(title_inset)
+                    .gap(4.)
+                    .center_y()
+                    .child(summary.min_w(0.).grow(1.))
+                    .children((!has_metadata).then(|| trailing(self.age, self.actions.take(), k)))
+            });
             col()
                 .w_full()
-                .h(HEIGHT - 4.0)
+                .min_h(HEIGHT - 4.0)
                 .py(6.0)
-                .gap(2.0)
+                .gap(if extra_line { 1. } else { 2. })
                 .child(heading)
-                .child(self.metadata(k))
+                .children(summary)
+                .children(has_metadata.then(|| self.metadata(k)))
         };
         let hover =
             k.c.hover

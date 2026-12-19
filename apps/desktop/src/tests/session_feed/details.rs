@@ -149,7 +149,7 @@ fn folded_groups_surface_hidden_activity_and_resume_the_selected_session() {
 }
 
 #[test]
-fn active_plan_fits_the_metadata_row_and_yields_to_queue_counts() {
+fn active_plan_keeps_activity_and_checkout_context_and_yields_to_queue_counts() {
     let mut rt = design_runtime("session-feed-details", (800., 620.));
     let task = "Verify narrow layouts on the checkout page before publishing the release";
     rt.update(|s, _| {
@@ -172,10 +172,36 @@ fn active_plan_fits_the_metadata_row_and_yields_to_queue_counts() {
     let row = element(&rt, "live-session-4");
     let progress = element(&rt, "session-focus-4");
     assert_eq!(progress.label.as_deref(), Some(task));
-    assert!(progress.visible[2] > 20. && progress.visible[2] >= progress.rect[2] - 1.);
+    assert!(progress.text_cut && progress.visible[2] >= progress.rect[2] - 1.);
+    let title = row_text(&rt, 4, row.label.as_deref().unwrap());
+    assert_eq!(progress.rect[0], title.rect[0]);
+    assert_eq!(progress.rect[2], title.rect[2]);
+    let pr = element(&rt, "session-pull-request-4");
+    let action = row_text(&rt, 4, "Reading…");
+    assert!(progress.rect[1] + progress.rect[3] <= pr.rect[1]);
+    assert!(!action.text_cut && pr.rect[0] + pr.rect[2] <= action.rect[0]);
     assert!(row.description.unwrap().contains(task));
     assert!(!row_text(&rt, 1, "2 queued").text_cut);
     assert!(rt.find("session-focus-1").is_none());
+
+    let (x, y) = rt.find("session-focus-4").unwrap();
+    rt.pointer_move(x, y);
+    advance(&mut rt, 1.);
+    assert_eq!(rt.help_tooltip().unwrap().0, task);
+    let actions = element(&rt, "session-actions-4");
+    assert!(actions.opacity > 0.99 && action.rect[0] + action.rect[2] <= actions.rect[0]);
+    assert_eq!(element(&rt, "session-focus-4").rect, progress.rect);
+
+    // Without a PR, the checkout branch sits beside the live action.
+    rt.update(|s, _| {
+        s.sidebar.set_width(312.);
+        live_mut(s).app.sessions[4].details = None;
+    });
+    advance(&mut rt, 0.3);
+    assert!(rt.find("session-pull-request-4").is_none());
+    let branch = row_text(&rt, 4, "feat/homepage");
+    assert!(!branch.text_cut && branch.rect[1] == row_text(&rt, 4, "Reading…").rect[1]);
+    assert_eq!(element(&rt, "session-focus-4").label.as_deref(), Some(task));
 }
 
 #[test]

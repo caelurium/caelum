@@ -1,10 +1,18 @@
 use crate::{Workspace, live::Live};
-use caelum_core::application::{Provider, Scope, SessionScope};
+use caelum_core::application::{Provider, Scope, Session, SessionScope, TaskStepStatus};
 use serde_json::json;
 
 mod machines;
 
 const NOW: u64 = 1_800_000_000_000;
+
+fn active_step(session: &mut Session, title: &str) {
+    session.conversation.set_working(true);
+    session
+        .conversation
+        .tasks
+        .replace_steps(vec![(None, title.into(), TaskStepStatus::InProgress)], NOW);
+}
 
 pub(super) fn worktree_sessions(l: &mut Live) {
     for (path, title, provider) in [
@@ -237,7 +245,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
                 {"id":"read","type":"tool","name":"read","state":{"status":"running","input":{"filePath":"src/index.tsx"}}}
             ]
         })], false);
-        site.conversation.set_working(true);
+        active_step(site, "Checking mobile navigation");
     }
     if name == "session-feed-current" {
         l.app.preferences.session_scope = SessionScope::CurrentProject;
@@ -333,14 +341,9 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
             "Check the landing page at laptop widths.".into(),
             false,
         ));
-        l.app.sessions[6].conversation.set_working(true);
-        l.app.sessions[6].conversation.tasks.replace_steps(
-            vec![(
-                None,
-                "Checking chart contrast in dark mode".into(),
-                caelum_core::application::TaskStepStatus::InProgress,
-            )],
-            NOW,
+        active_step(
+            &mut l.app.sessions[6],
+            "Checking chart contrast in dark mode",
         );
     }
     l.app.select(0);
