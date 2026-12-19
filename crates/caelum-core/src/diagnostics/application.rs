@@ -29,6 +29,7 @@ pub(crate) fn command(phase: &'static str, id: u64, command: &Command) {
         Command::Cancel(key) => ("cancel", Some(key)),
         Command::Inbox(key) => ("inbox", Some(key)),
         Command::Shells(key) => ("shells", Some(key)),
+        Command::BackgroundTasks(key) => ("background_tasks", Some(key)),
         Command::Details(key) => ("details", Some(key)),
         Command::Start(..) => ("start", None),
         Command::Save(..) => ("save", None),

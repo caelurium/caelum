@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn idle_watch_refresh_is_single_flight_and_does_not_block_sending() {
+    let mut app = workspace();
+    app.apply(opencode(
+        "session.execution.succeeded",
+        json!({"sessionID":"session-0"}),
+    ));
+    assert!(app.sessions[0].background_dirty);
+    app.commands();
+    app.refresh_background_tasks(0);
+    app.refresh_background_tasks(0);
+    let commands = app.commands();
+    assert!(matches!(&commands[..], [(_, Command::BackgroundTasks(_))]));
+    let watch = crate::opencode::BackgroundTask {
+        name: "Merge watch".into(),
+        ..Default::default()
+    };
+    app.apply(Event::Completed(
+        commands[0].0,
+        Ok(Reply::BackgroundTasks(vec![watch])),
+    ));
+    assert_eq!(app.sessions[0].background_tasks.len(), 1);
+    assert!(!app.sessions[0].working());
+    app.refresh_background_tasks(0);
+    let request = app.commands().pop().unwrap().0;
+    app.apply(Event::Completed(
+        request,
+        Ok(Reply::BackgroundTasks(vec![])),
+    ));
+    assert!(app.sessions[0].background_tasks.is_empty());
+}
+
+#[test]
 fn completed_outputs_keep_the_used_agent_and_full_turn_duration() {
     use caelum_protocol::CodexEvent;
 

@@ -309,7 +309,7 @@ impl Pending {
     fn location_read(&self, index: usize) -> bool {
         matches!(self,
             Self::Resume(i) | Self::History(i) | Self::Details(i)
-            | Self::Shells(i, _) | Self::ShellHistory(i, _) | Self::Inbox(i, _) if *i == index)
+            | Self::BackgroundTasks(i, _) | Self::Shells(i, _) | Self::ShellHistory(i, _) | Self::Inbox(i, _) if *i == index)
             || matches!(self, Self::VerifyOpenCodeMove(i) if *i == index)
     }
 

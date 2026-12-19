@@ -19,6 +19,7 @@ use reqwest::{blocking::Client, Method};
 use serde_json::{json, Value};
 use thiserror::Error;
 
+mod background;
 pub(crate) mod config;
 mod events;
 mod generate;
@@ -35,6 +36,7 @@ mod stats;
 mod tests;
 mod transport;
 
+pub use background::BackgroundTask;
 pub use config::ORCHESTRATOR_AGENT_ID;
 pub use shells::ShellEnd;
 pub use skills::Skill;

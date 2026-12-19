@@ -254,6 +254,13 @@ impl ProviderRuntime {
                     .map(Reply::Skills)
                     .map_err(|e| e.to_string());
             }
+            Command::BackgroundTasks(key) => {
+                return self
+                    .opencode
+                    .background_tasks(&key.scope.project, &key.id)
+                    .map(Reply::BackgroundTasks)
+                    .map_err(|e| e.to_string())
+            }
             Command::Shells(key) => {
                 return self
                     .opencode

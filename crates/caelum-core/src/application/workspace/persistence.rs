@@ -70,6 +70,7 @@ impl Workspace {
                         | Command::Commands(..)
                         | Command::Skills(..)
                         | Command::Shells(..)
+                        | Command::BackgroundTasks(..)
                         | Command::Resume(..)
                         | Command::History(..)
                         | Command::HandoffChat(..)

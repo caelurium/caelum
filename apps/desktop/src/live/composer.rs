@@ -178,6 +178,7 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         .children(crate::worktree::setup_banner(s, k, &session.scope.project))
         .children(crate::composer::overlap::warning(live, index, k))
         .children(status)
+        .children(crate::activity::background(live, index, k))
         .children(shells)
         .child(crate::panels::composer_context(s, k, index));
     let pinned = crate::remote::pinned_for_project(s, k, &session.scope.project);
