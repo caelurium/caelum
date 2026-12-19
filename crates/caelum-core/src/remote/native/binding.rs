@@ -78,6 +78,7 @@ impl Binding {
             | Command::Export(k, ..)
             | Command::Rewind { key: k, .. }
             | Command::Shells(k)
+            | Command::BackgroundTasks(k)
             | Command::Archive(k, _)
             | Command::DeleteSession(k)
             | Command::Details(k)

@@ -261,6 +261,7 @@ impl Workspace {
         let pending_backend = self.pending.values().any(|p| match p {
             Pending::Details(i)
             | Pending::Shells(i, _)
+            | Pending::BackgroundTasks(i, _)
             | Pending::Inbox(i, _)
             | Pending::VerifyOpenCodeMove(i)
             | Pending::RegenerateTitle(i)

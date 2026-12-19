@@ -215,7 +215,7 @@ impl Workspace {
                         self.skills.insert(scope, Err(error));
                     }
                     Pending::Shells(index, read) => self.complete_shells(index, read, Err(error)),
-                    Pending::ShellHistory(..) => {}
+                    Pending::ShellHistory(..) | Pending::BackgroundTasks(..) => {}
                     Pending::Archive(index) => self.complete_archive(index, request, Err(error)),
                     Pending::DeleteSession(index) => {
                         self.complete_delete(index, request, Err(error))
@@ -452,6 +452,12 @@ impl Workspace {
             }
             (Pending::Skills(scope), Reply::Skills(skills)) => {
                 self.skills.insert(scope, Ok(skills));
+            }
+            (Pending::BackgroundTasks(index, owner), Reply::BackgroundTasks(tasks)) => {
+                let session = &mut self.sessions[index];
+                if session.shell_controls_available() && session.key().as_ref() == Some(&owner) {
+                    session.background_tasks = tasks;
+                }
             }
             (Pending::Shells(index, read), Reply::Shells(shells)) => {
                 self.complete_shells(index, read, Ok(shells));

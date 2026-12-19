@@ -454,6 +454,17 @@ impl Workspace {
             ) {
                 session.question_wait = None;
             }
+            if provider == Provider::OpenCode
+                && matches!(
+                    method,
+                    "session.execution.succeeded"
+                        | "session.execution.failed"
+                        | "session.execution.interrupted"
+                        | "session.tool.success"
+                )
+            {
+                session.background_dirty = true;
+            }
             let turn_succeeded = (provider == Provider::OpenCode
                 && method == "session.execution.succeeded")
                 || (provider == Provider::Codex
