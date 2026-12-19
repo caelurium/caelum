@@ -43,7 +43,12 @@ impl Destination {
             }
         };
         if let Some(project) = project {
-            command.args(["--project", project]);
+            if crate::remote::native::checkout_id(project).is_some() {
+                // The saved session owns the remote checkout. --project opens a local directory.
+                command.arg("--restore-session");
+            } else {
+                command.args(["--project", project]);
+            }
         }
         command
     }
@@ -128,6 +133,24 @@ mod tests {
     use super::*;
     use crate::updates::installation::tests::prepared;
     use std::ffi::OsStr;
+
+    #[test]
+    fn remote_restarts_restore_the_session_without_passing_a_directory() {
+        for (kind, before) in [
+            (Kind::Mac, "--args"),
+            (Kind::AppImage, "--appimage-extract-and-run"),
+        ] {
+            let (_dir, prepared) = prepared(kind);
+            for project in ["ssh://checkout/ssh-example/opencode", "boat://checkout/vm"] {
+                let command = prepared.destination.launch_command(Some(project), true);
+                let args: Vec<_> = command.get_args().collect();
+                assert!(args.ends_with(&[before, "--restore-session"].map(OsStr::new)));
+                assert!(!args
+                    .iter()
+                    .any(|arg| *arg == "--project" || *arg == project));
+            }
+        }
+    }
 
     #[test]
     fn mac_restart_opens_the_installed_bundle_and_only_waits_during_startup() {
