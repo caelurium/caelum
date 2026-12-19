@@ -596,7 +596,7 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
 name = "caelum-api"
-version = "0.1.324"
+version = "0.1.325"
 dependencies = [
  "caelum-core",
  "futures-util",
@@ -611,7 +611,7 @@ dependencies = [
 
 [[package]]
 name = "caelum-cli"
-version = "0.1.324"
+version = "0.1.325"
 dependencies = [
  "caelum-api",
  "caelum-core",
@@ -623,7 +623,7 @@ dependencies = [
 
 [[package]]
 name = "caelum-core"
-version = "0.1.324"
+version = "0.1.325"
 dependencies = [
  "base64 0.23.1",
  "boat-sdk",
@@ -654,7 +654,7 @@ dependencies = [
 
 [[package]]
 name = "caelum-desktop"
-version = "0.1.324"
+version = "0.1.325"
 dependencies = [
  "blake3",
  "block2",
@@ -688,7 +688,7 @@ dependencies = [
 
 [[package]]
 name = "caelum-protocol"
-version = "0.1.324"
+version = "0.1.325"
 dependencies = [
  "serde",
  "serde_json",
