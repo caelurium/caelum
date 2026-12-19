@@ -343,21 +343,34 @@ pub(crate) fn prompt_with_context(
     project: &str,
 ) -> String {
     let context = bounded(context.trim(), MAX_CONTEXT_BYTES);
-    let mut rendered = prompt.to_owned();
     let trigger_label = trigger.label();
     let placeholders = [
         ("{{automation}}", name),
         ("{{trigger}}", trigger_label.as_str()),
         ("{{project}}", project),
+        ("{{event}}", context.as_str()),
+        ("{{event_context}}", context.as_str()),
     ];
-    for (placeholder, value) in placeholders {
-        rendered = rendered.replace(placeholder, value);
+    // Scan only the template. A review comment can itself quote placeholders.
+    let mut rendered = String::with_capacity(prompt.len());
+    let mut rest = prompt;
+    while let Some(start) = rest.find("{{") {
+        rendered.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let (key, value) = placeholders
+            .iter()
+            .copied()
+            .find(|(key, _)| rest.starts_with(key))
+            .unwrap_or(("{", "{"));
+        rendered.push_str(value);
+        if rendered.len() > MAX_PROMPT_BYTES {
+            return bounded(&rendered, MAX_PROMPT_BYTES);
+        }
+        rest = &rest[key.len()..];
     }
-    let has_event = rendered.contains("{{event}}") || rendered.contains("{{event_context}}");
-    rendered = rendered
-        .replace("{{event}}", &context)
-        .replace("{{event_context}}", &context);
-    if !has_event && !context.is_empty() {
+    rendered.push_str(rest);
+    if !context.is_empty() && !prompt.contains("{{event}}") && !prompt.contains("{{event_context}}")
+    {
         rendered.push_str("\n\nAutomation event context:\n");
         rendered.push_str(&context);
     }
@@ -431,6 +444,46 @@ mod tests {
         );
 
         assert_eq!(prompt, "audit from Check failure in /repo: check failed");
+    }
+
+    #[test]
+    fn placeholder_values_are_literal_and_only_the_template_selects_event_placement() {
+        let prompt = prompt_with_context(
+            "{{automation}}: {{event}} / {{event_context}} / {{unknown}}",
+            "review {{event_context}}",
+            "audit {{trigger}}",
+            &Trigger::ReviewComment,
+            "/repo",
+        );
+        assert_eq!(
+            prompt,
+            "audit {{trigger}}: review {{event_context}} / review {{event_context}} / {{unknown}}"
+        );
+
+        let prompt = prompt_with_context(
+            "Check {{project}}",
+            "new comment",
+            "audit",
+            &Trigger::ReviewComment,
+            "/repo/{{event}}",
+        );
+        assert_eq!(
+            prompt,
+            "Check /repo/{{event}}\n\nAutomation event context:\nnew comment"
+        );
+    }
+
+    #[test]
+    fn repeated_event_placeholders_respect_the_prompt_byte_limit() {
+        let context = "é".repeat(MAX_CONTEXT_BYTES / 2);
+        let prompt = prompt_with_context(
+            &"{{event}}".repeat(10),
+            &context,
+            "audit",
+            &Trigger::ReviewComment,
+            "/repo",
+        );
+        assert_eq!(prompt, bounded(&context.repeat(10), MAX_PROMPT_BYTES));
     }
 
     #[test]

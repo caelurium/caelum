@@ -29,10 +29,13 @@ impl Conversation {
                 }
             }
         }
-        let count = live.partition_point(|entry| {
+        live.drain(..self.handoff_len(live)).collect()
+    }
+
+    pub(in crate::application) fn handoff_len(&self, rows: &[Entry]) -> usize {
+        rows.partition_point(|entry| {
             entry.previous_thread.is_some()
                 || (self.handoff_prefix.is_some() && entry.id.starts_with("handoff-"))
-        });
-        live.drain(..count).collect()
+        })
     }
 }

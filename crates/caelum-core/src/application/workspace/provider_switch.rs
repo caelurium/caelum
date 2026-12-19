@@ -79,16 +79,44 @@ impl Session {
         }
     }
 
-    pub(super) fn previous_cursor(&self) -> Option<&str> {
+    fn previous_gap(&self) -> Option<usize> {
         self.provider_switch
             .pages
             .iter()
-            .rev()
-            .find_map(|page| match page {
-                Page::Ready(cursor) => Some(cursor.as_str()),
-                Page::Unread => Some(""),
-                _ => None,
-            })
+            .rposition(|page| !matches!(page, Page::Done))
+    }
+
+    pub(super) fn previous_cursor(&self) -> Option<&str> {
+        match &self.provider_switch.pages[self.previous_gap()?] {
+            Page::Ready(cursor) => Some(cursor),
+            Page::Reading(_, cursor) => Some(cursor.as_deref().unwrap_or("")),
+            Page::Unread => Some(""),
+            Page::Done => None,
+        }
+    }
+
+    /// Earlier providers can load independently of the active thread.
+    pub fn loading_transcript(&self) -> bool {
+        self.loading()
+            || self
+                .provider_switch
+                .pages
+                .iter()
+                .any(|p| matches!(p, Page::Reading(..)))
+    }
+
+    /// Offsets from the tail are stable only up to the newest gap. Loading
+    /// another page inserts rows *between* threads, not before the whole chat.
+    pub fn contiguous_history(&self) -> &[Entry] {
+        let rows = &self.conversation.entries;
+        let start = if self.active_cursor().is_some() {
+            self.conversation.handoff_len(rows)
+        } else if let Some(segment) = self.previous_gap() {
+            rows.partition_point(|row| row.previous_thread.is_some_and(|i| i < segment))
+        } else {
+            0
+        };
+        &rows[start..]
     }
 
     pub(super) fn retain_thread(&mut self, key: SessionKey) {
@@ -292,12 +320,7 @@ impl Workspace {
     }
 
     pub(super) fn read_previous_page(&mut self, index: usize) {
-        if let Some(segment) = self.sessions[index]
-            .provider_switch
-            .pages
-            .iter()
-            .rposition(|p| matches!(p, Page::Ready(_) | Page::Unread))
-        {
+        if let Some(segment) = self.sessions[index].previous_gap() {
             self.request_previous_page(index, segment);
         }
     }

@@ -99,6 +99,7 @@ impl Workspace {
             && self.has_question(&self.sessions[index]);
         let session = &mut self.sessions[index];
         if !session.scope.provider_available()
+            || session.question_wait.is_some()
             || session.loading()
             || session.submitting()
             || session.relocation.pending()

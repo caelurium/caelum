@@ -1,4 +1,4 @@
-use super::{Pending, Session, Workspace};
+use super::{submission::QuestionWait, Pending, Session, Workspace};
 use crate::application::{Attachment, FeedSession, Provider, Reply, Scope, TaskReply};
 
 impl Workspace {
@@ -243,6 +243,13 @@ impl Workspace {
                                     .as_ref()
                                     .is_none_or(|id| target.remote_id.as_ref() == Some(id))
                         }) {
+                            if target.question_wait == Some(QuestionWait::AnswerTurn(request)) {
+                                target.question_wait = self
+                                    .questions
+                                    .iter()
+                                    .any(|p| target.owns_question(p))
+                                    .then_some(QuestionWait::Form);
+                            }
                             target.error = Some(error.clone());
                         }
                         if let Some(provider) =
@@ -356,6 +363,8 @@ impl Workspace {
                                     session.queue.insert(0, pending);
                                 }
                                 session.queue_state = match saved.auto_resume {
+                                    // Pause recovered work, not prompts added after startup.
+                                    _ if session.queue.is_empty() => super::QueueState::Active,
                                     super::AutoResume::Waiting(waiting) => {
                                         super::QueueState::Waiting(waiting)
                                     }

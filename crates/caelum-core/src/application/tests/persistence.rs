@@ -155,6 +155,31 @@ fn workspace_roundtrip_keeps_drafts_and_unknown_versions_are_not_imported() {
 }
 
 #[test]
+fn restart_accepts_new_background_prompts_without_replaying_recovered_work() {
+    let mut original = Workspace::default();
+    let sc = scope(Provider::Codex, "/a");
+    let pending = original.new_session(sc.clone());
+    assert!(original.send(pending, "unconfirmed".into()));
+    let idle = original.new_background_session(sc);
+    original.sessions[idle].remote_id = Some("idle".into());
+
+    let mut restored = Workspace::default();
+    restored.enable_store("/unused-in-reducer-test".into());
+    let (load, _) = restored.commands().pop().unwrap();
+    restored.apply(Event::Completed(
+        load,
+        Ok(Reply::Snapshot(Some(Box::new(original.snapshot())))),
+    ));
+    assert!(restored.send_background(pending, "blocked".into()).is_err());
+    restored.send_background(idle, "new work".into()).unwrap();
+    assert!(restored.sessions[idle].loading());
+    assert_eq!(restored.sessions[idle].queue[0].text, "new work");
+    assert_eq!(restored.sessions[pending].queue.len(), 1);
+    assert_eq!(restored.sessions[pending].queue[0].text, "unconfirmed");
+    assert!(!restored.sessions[pending].working());
+}
+
+#[test]
 fn restart_preserves_unsent_and_unacknowledged_prompts_and_pauses_all_queues() {
     let mut original = Workspace::default();
     let index = original.new_session(scope(Provider::Codex, "/a"));

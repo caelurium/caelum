@@ -99,6 +99,7 @@ pub struct Session {
     pub queue: Vec<QueuedPrompt>,
     pub inbox: super::Inbox,
     pub queue_state: QueueState,
+    question_wait: Option<submission::QuestionWait>,
     archive_status: archive::Status,
     pub reading: f32,
     pub unread: bool,
@@ -185,6 +186,7 @@ impl Session {
             queue: Vec::new(),
             inbox: Default::default(),
             queue_state: QueueState::Active,
+            question_wait: None,
             archive_status: Default::default(),
             reading: -1.0,
             unread: false,
@@ -274,6 +276,7 @@ impl Session {
             && !self.rewinding()
             && !self.relocation.pending()
             && !self.working()
+            && self.question_wait.is_none()
             && self.loaded()
             && !self.loading()
             && !self.disconnected

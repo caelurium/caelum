@@ -1,4 +1,4 @@
-use super::{Pending, Workspace};
+use super::{submission::QuestionWait, Pending, Workspace};
 use crate::application::{Command, Event, Notification, Provider, Scope, SessionKey, Task};
 use serde_json::Value;
 
@@ -121,7 +121,23 @@ impl Workspace {
                         Pending::Notify,
                     );
                 }
-                self.questions = prompts;
+                let previous = std::mem::replace(&mut self.questions, prompts);
+                for index in 0..self.sessions.len() {
+                    let session = &self.sessions[index];
+                    if session.scope.provider != Provider::Antigravity
+                        || matches!(session.question_wait, Some(QuestionWait::AnswerTurn(_)))
+                    {
+                        continue;
+                    }
+                    if self.has_question(session) {
+                        self.sessions[index].question_wait = Some(QuestionWait::Form);
+                    } else if previous.iter().any(|p| session.owns_question(p)) {
+                        self.sessions[index].question_wait = None;
+                        if !self.sessions[index].queue.is_empty() {
+                            self.advance_queue(index);
+                        }
+                    }
+                }
                 self.sync_user_wait_timers();
             }
             Event::Codex(event) => self.provider_event(
@@ -281,7 +297,13 @@ impl Workspace {
                 continue;
             }
             if disconnected {
+                // A draft has no thread to resume. A pending Start resolves
+                // through its own completion, including provider failures.
+                if session.remote_id.is_none() {
+                    continue;
+                }
                 session.usage = Default::default();
+                session.question_wait = None;
                 session.interrupt_side_question("Provider disconnected.");
                 let first_disconnect = !session.disconnected;
                 let recover =
@@ -410,6 +432,14 @@ impl Workspace {
             let awaiting_question = provider == Provider::Antigravity
                 && method == "antigravity/turnCompleted"
                 && data["awaitingQuestion"].as_bool().unwrap_or(false);
+            if awaiting_question {
+                session.question_wait.get_or_insert(QuestionWait::Form);
+            } else if matches!(
+                method,
+                "antigravity/turnStarted" | "antigravity/turnCompleted"
+            ) {
+                session.question_wait = None;
+            }
             let turn_succeeded = (provider == Provider::OpenCode
                 && method == "session.execution.succeeded")
                 || (provider == Provider::Codex
@@ -430,16 +460,18 @@ impl Workspace {
             if turn_succeeded {
                 session.title_state.completed_turn();
                 titles_completed.push(index);
-            }
-            session.unread |= activity != session.conversation.activity;
-            if matches!(
-                method,
-                "session.execution.failed" | "session.execution.interrupted"
-            ) || (method == "turn/completed" && !data["turn"]["error"].is_null())
-                || (method == "antigravity/turnCompleted" && !data["error"].is_null())
+            } else if !awaiting_question
+                && matches!(
+                    method,
+                    "session.execution.failed"
+                        | "session.execution.interrupted"
+                        | "turn/completed"
+                        | "antigravity/turnCompleted"
+                )
             {
                 session.pause_queue();
             }
+            session.unread |= activity != session.conversation.activity;
             if was_working && !session.working() && session.loaded() && !awaiting_question {
                 completed.push(index);
             }

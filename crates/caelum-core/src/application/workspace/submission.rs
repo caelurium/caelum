@@ -47,12 +47,27 @@ pub(super) enum Intent {
     Stop,
 }
 
+/// Antigravity ends the asking turn and starts a separate turn for the answer.
+/// The question broker can report the form opening or closing on either side
+/// of those provider events.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum QuestionWait {
+    Form,
+    AnswerTurn(u64),
+}
+
 pub(super) struct NativeCommand {
     request: u64,
     prompt: String,
 }
 
 impl Session {
+    pub(super) fn owns_question(&self, prompt: &QuestionPrompt) -> bool {
+        prompt.project_path == self.scope.project
+            && prompt.provider == self.scope.provider.as_str()
+            && Some(&prompt.session_id) == self.remote_id.as_ref()
+    }
+
     pub fn submitting(&self) -> bool {
         self.pending_prompt().is_some()
     }
@@ -122,6 +137,7 @@ impl Workspace {
     pub fn will_queue(&self, index: usize) -> bool {
         let session = &self.sessions[index];
         session.working()
+            || session.question_wait.is_some()
             || session.loading()
             || !session.queue.is_empty()
             || !session.inbox.items.is_empty()
@@ -279,11 +295,7 @@ impl Workspace {
     }
 
     pub fn has_question(&self, session: &Session) -> bool {
-        self.questions.iter().any(|p| {
-            p.project_path == session.scope.project
-                && p.provider == session.scope.provider.as_str()
-                && Some(&p.session_id) == session.remote_id.as_ref()
-        })
+        self.questions.iter().any(|p| session.owns_question(p))
     }
 
     pub fn review_blocker(&self, index: usize, project: &str) -> Option<&'static str> {
@@ -684,12 +696,24 @@ impl Workspace {
                 return None;
             }
         }
+        let continuation = if answer.is_some()
+            && prompt.provider == Provider::Antigravity.as_str()
+            && self.questions.contains(&prompt)
+        {
+            self.sessions.iter().position(|s| s.owns_question(&prompt))
+        } else {
+            None
+        };
         let owner = Pending::Request {
             approval_attempt: None,
             provider: prompt.provider.clone(),
             project: prompt.project_path.clone(),
             session: Some(prompt.session_id.clone()),
         };
-        Some(self.request(Command::Answer(prompt, answer), owner))
+        let request = self.request(Command::Answer(prompt, answer), owner);
+        if let Some(index) = continuation {
+            self.sessions[index].question_wait = Some(QuestionWait::AnswerTurn(request));
+        }
+        Some(request)
     }
 }

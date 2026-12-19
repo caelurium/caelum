@@ -150,6 +150,41 @@ fn restart_restores_old_transcript_from_its_original_provider_without_another_ro
 }
 
 #[test]
+fn offsets_skip_older_threads_until_the_current_history_gap_is_filled() {
+    let mut app = Workspace::default();
+    let (i, _) = previous(&mut app);
+    assert!(app.switch_provider(i, Provider::Codex));
+    let current = summary(app.sessions[i].scope.clone(), "new");
+    app.sessions[i].remote_id = Some(current.key.id.clone());
+    app.sessions[i].invalidate_history();
+    app.refresh(i);
+    let resume = request(&mut app, |c| matches!(c, Command::Resume(_)));
+    let turn = |id: &str| json!({"items":[{"id":id,"type":"agentMessage","text":id}]});
+    let Reply::History(mut latest) = page(vec![turn("latest")], false) else {
+        unreachable!()
+    };
+    latest.next_cursor = Some("older".into());
+    app.apply(Event::Completed(
+        resume,
+        Ok(Reply::Resumed(current, latest)),
+    ));
+    let tail = app.sessions[i].contiguous_history();
+    assert_eq!(tail.len(), 1);
+    assert_eq!(tail[0].text, "latest");
+    app.older(i);
+    let read = request(&mut app, |c| matches!(c, Command::History(_, Some(_))));
+    app.apply(Event::Completed(
+        read,
+        Ok(page(vec![turn("middle")], false)),
+    ));
+    let tail = app.sessions[i].contiguous_history();
+    assert_eq!(
+        tail.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+        ["Which test fails?", "The timeout test.", "middle", "latest"]
+    );
+}
+
+#[test]
 fn switching_back_keeps_both_providers_turns_and_their_row_identity() {
     let mut app = Workspace::default();
     let (i, _) = previous(&mut app);

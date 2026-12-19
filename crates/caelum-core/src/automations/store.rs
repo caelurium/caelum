@@ -567,32 +567,45 @@ impl Store {
     }
 
     pub fn recover_running(&mut self, now: i64) -> Result<usize, String> {
-        self.connection
-            .execute(
-                "UPDATE automation_runs
-                 SET status = ?1, detail = ?2, terminal = 1, finished_ms = ?3
-                 WHERE status = ?4",
-                params![
-                    STATUS_FAILED,
-                    "Caelum stopped before this run finished.",
-                    now,
-                    STATUS_RUNNING
-                ],
-            )
-            .map_err(|error| error.to_string())
+        self.fail_running(now, None, "Caelum stopped before this run finished.")
     }
 
     pub fn expire_running(&mut self, now: i64, deadline_ms: i64) -> Result<usize, String> {
         let cutoff = now.saturating_sub(deadline_ms);
         let detail = format!("Run exceeded its {} minute deadline.", deadline_ms / 60_000);
-        self.connection
-            .execute(
-                "UPDATE automation_runs
-                 SET status = ?1, detail = ?2, terminal = 1, finished_ms = ?3
-                 WHERE status = ?4 AND COALESCE(started_ms, created_ms) <= ?5",
-                params![STATUS_FAILED, detail, now, STATUS_RUNNING, cutoff],
-            )
-            .map_err(|error| error.to_string())
+        self.fail_running(now, Some(cutoff), &detail)
+    }
+
+    fn fail_running(
+        &mut self,
+        now: i64,
+        cutoff: Option<i64>,
+        detail: &str,
+    ) -> Result<usize, String> {
+        let tx = self.connection.transaction().map_err(|e| e.to_string())?;
+        let definitions = {
+            let mut statement = tx
+                .prepare(
+                    "UPDATE automation_runs
+                     SET status = ?1, detail = ?2, terminal = 1, finished_ms = ?3
+                     WHERE status = ?4 AND (?5 IS NULL OR COALESCE(started_ms, created_ms) <= ?5)
+                     RETURNING definition_id",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = statement
+                .query_map(
+                    params![STATUS_FAILED, detail, now, STATUS_RUNNING, cutoff],
+                    |row| row.get::<_, String>(0),
+                )
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?
+        };
+        for definition in &definitions {
+            prune_runs(&tx, definition)?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(definitions.len())
     }
 
     pub fn claim_next(
@@ -612,54 +625,42 @@ impl Store {
                 |row| row.get(0),
             )
             .map_err(|error| error.to_string())?;
-        if running as usize >= global_limit {
+        if running as usize >= global_limit || definition_limit == 0 {
             return Ok(None);
         }
-        let candidates = {
-            let mut statement = transaction
-                .prepare(
-                    "SELECT id, definition_id FROM automation_runs AS run
-                     WHERE run.status = ?1 AND run.terminal = 0
-                       AND (run.manual = 1 OR EXISTS(
-                           SELECT 1 FROM automation_definitions AS definition
-                           WHERE definition.id = run.definition_id AND definition.paused = 0))
-                     ORDER BY run.created_ms ASC, run.id ASC",
-                )
-                .map_err(|error| error.to_string())?;
-            let rows = statement
-                .query_map([STATUS_QUEUED], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })
-                .map_err(|error| error.to_string())?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(|error| error.to_string())?
+        // One poll inserts all events at the same time. Preserve their insertion
+        // order and skip saturated definitions without scanning each run in Rust.
+        let id: Option<String> = transaction
+            .query_row(
+                "SELECT run.id FROM automation_runs AS run
+                 WHERE run.status = ?1 AND run.terminal = 0
+                   AND (run.manual = 1 OR EXISTS(
+                       SELECT 1 FROM automation_definitions AS definition
+                       WHERE definition.id = run.definition_id AND definition.paused = 0))
+                   AND run.definition_id NOT IN (
+                       SELECT definition_id FROM automation_runs WHERE status = ?2
+                       GROUP BY definition_id HAVING COUNT(*) >= ?3)
+                 ORDER BY run.created_ms, run.rowid LIMIT 1",
+                params![STATUS_QUEUED, STATUS_RUNNING, definition_limit],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        let Some(id) = id else {
+            return Ok(None);
         };
-        for (id, definition_id) in candidates {
-            let active: i64 = transaction
-                .query_row(
-                    "SELECT COUNT(*) FROM automation_runs
-                     WHERE definition_id = ?1 AND status = ?2",
-                    params![definition_id, STATUS_RUNNING],
-                    |row| row.get(0),
-                )
-                .map_err(|error| error.to_string())?;
-            if active as usize >= definition_limit {
-                continue;
-            }
-            transaction
-                .execute(
-                    "UPDATE automation_runs
-                     SET status = ?2, started_ms = ?3, detail = 'Running.'
-                     WHERE id = ?1 AND status = ?4",
-                    params![id, STATUS_RUNNING, now, STATUS_QUEUED],
-                )
-                .map_err(|error| error.to_string())?;
-            let run = run_by_id(&transaction, &id)?
-                .ok_or_else(|| "Claimed automation run disappeared.".to_owned())?;
-            transaction.commit().map_err(|error| error.to_string())?;
-            return Ok(Some(run));
-        }
-        Ok(None)
+        transaction
+            .execute(
+                "UPDATE automation_runs
+                 SET status = ?2, started_ms = ?3, detail = 'Running.'
+                 WHERE id = ?1 AND status = ?4",
+                params![id, STATUS_RUNNING, now, STATUS_QUEUED],
+            )
+            .map_err(|error| error.to_string())?;
+        let run = run_by_id(&transaction, &id)?
+            .ok_or_else(|| "Claimed automation run disappeared.".to_owned())?;
+        transaction.commit().map_err(|error| error.to_string())?;
+        Ok(Some(run))
     }
 
     pub fn finish_run(
@@ -723,15 +724,17 @@ impl Store {
     }
 
     pub fn runs(&self, project: &str) -> Result<Vec<Run>, String> {
+        // A burst of queued events must not hide running work or retained results.
         let mut statement = self
             .connection
             .prepare(&format!(
                 "SELECT {RUN_COLUMNS} FROM automation_runs
-                 WHERE project = ?1 ORDER BY created_ms DESC, id DESC LIMIT 400"
+                 WHERE project = ?1
+                 ORDER BY status = ?2, COALESCE(finished_ms, created_ms) DESC, rowid DESC LIMIT 400"
             ))
             .map_err(|error| error.to_string())?;
         let rows = statement
-            .query_map([project], run_from_row)
+            .query_map(params![project, STATUS_QUEUED], run_from_row)
             .map_err(|error| error.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|error| error.to_string())

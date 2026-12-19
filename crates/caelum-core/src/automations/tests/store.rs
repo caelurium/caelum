@@ -361,6 +361,74 @@ fn model_and_effort_persist_from_definition_to_run() {
 }
 
 #[test]
+fn a_large_event_batch_keeps_the_running_attempt_and_its_result_visible() {
+    let directory = TempDirectory::new("store-backlog");
+    let mut store = Store::open(directory.database()).unwrap();
+    let definition = store
+        .save_definition(
+            "project",
+            None,
+            spec("reviews", Trigger::ReviewComment),
+            None,
+            0,
+        )
+        .unwrap();
+    let first = store.enqueue_manual(&definition, 1).unwrap();
+    store.claim_next(2, 4, 1).unwrap().unwrap();
+    let events: Vec<_> = (1..=500)
+        .map(|n| IncomingEvent {
+            key: format!("review:{n}"),
+            at_ms: n + 2,
+            context: String::new(),
+            repository: None,
+            pull_request: None,
+            base_oid: None,
+        })
+        .collect();
+    store
+        .ingest_events(&definition, &events, 503, 504, false)
+        .unwrap();
+    let visible = |store: &Store, status: &str| {
+        store
+            .runs("project")
+            .unwrap()
+            .iter()
+            .any(|run| run.id == first.id && run.status == status)
+    };
+    assert!(visible(&store, "running"));
+    store
+        .finish_run(&first.id, Ok("done".into()), None, None, 505)
+        .unwrap();
+    assert!(visible(&store, "succeeded"));
+    let next = store.claim_next(506, 4, 1).unwrap().unwrap();
+    assert_eq!(next.event_key.as_deref(), Some("review:1"));
+}
+
+#[test]
+fn cancelling_newer_queued_runs_cannot_prune_a_just_finished_attempt() {
+    let directory = TempDirectory::new("store-long-running");
+    let mut store = Store::open(directory.database()).unwrap();
+    let definition = store
+        .save_definition("project", None, spec("manual", Trigger::Manual), None, 0)
+        .unwrap();
+    let first = store.enqueue_manual(&definition, 1).unwrap();
+    store.claim_next(2, 4, 1).unwrap().unwrap();
+    for i in 0..MAX_RUNS_PER_DEFINITION {
+        let now = i as i64 + 3;
+        let queued = store.enqueue_manual(&definition, now).unwrap();
+        store.cancel(&queued.id, now).unwrap();
+    }
+    store
+        .finish_run(&first.id, Ok("done".into()), None, Some("chat"), 1_000)
+        .unwrap();
+    let runs = store.runs("project").unwrap();
+    assert_eq!(runs.len(), MAX_RUNS_PER_DEFINITION);
+    assert!(runs
+        .iter()
+        .any(|run| run.session_id.as_deref() == Some("chat")));
+}
+
+#[test]
 fn run_history_is_bounded_per_definition() {
     let directory = TempDirectory::new("store-history");
     let mut store = Store::open(directory.database()).expect("open store");
@@ -388,4 +456,20 @@ fn run_history_is_bounded_per_definition() {
     let runs = store.runs("project").unwrap();
     assert_eq!(runs.len(), MAX_RUNS_PER_DEFINITION);
     assert!(runs.iter().all(|run| run.terminal));
+
+    store.enqueue_manual(&definition, now + 200).unwrap();
+    store.claim_next(now + 200, 1, 1).unwrap().unwrap();
+    assert_eq!(store.expire_running(now + 300, 100).unwrap(), 1);
+    assert_eq!(
+        store.runs("project").unwrap().len(),
+        MAX_RUNS_PER_DEFINITION
+    );
+
+    store.enqueue_manual(&definition, now + 400).unwrap();
+    store.claim_next(now + 400, 1, 1).unwrap().unwrap();
+    assert_eq!(store.recover_running(now + 500).unwrap(), 1);
+    assert_eq!(
+        store.runs("project").unwrap().len(),
+        MAX_RUNS_PER_DEFINITION
+    );
 }

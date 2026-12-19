@@ -212,6 +212,24 @@ fn agent_updates_during_discovery_coalesce_for_the_owning_checkout() {
 }
 
 #[test]
+fn provider_exit_does_not_strand_unsent_drafts_in_the_same_checkout() {
+    let mut app = Workspace::default();
+    let sc = scope(Provider::Codex, "/a");
+    let running = started(&mut app, sc.clone(), "thread");
+    let draft = app.new_session(sc.clone());
+    app.sessions[draft].draft = "first turn".into();
+    app.apply(codex("/a", "thread", "codex/processExited", json!({})));
+
+    assert!(app.sessions[running].disconnected);
+    assert_eq!(app.sessions[draft].draft, "first turn");
+    assert!(app.send(draft, "first turn".into()));
+    assert!(app
+        .commands()
+        .iter()
+        .any(|(_, c)| matches!(c, Command::Start(owner, _) if owner == &sc)));
+}
+
+#[test]
 fn disconnect_preserves_queues_and_drafts_while_another_checkout_streams() {
     let mut app = Workspace::default();
     let a = started(&mut app, scope(Provider::Codex, "/a"), "same");

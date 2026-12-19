@@ -50,7 +50,11 @@ impl CronSchedule {
         let hours = parse_field(fields[1], 0, 23, &[])?;
         let days = parse_field(fields[2], 1, 31, &[])?;
         let months = parse_field(fields[3], 1, 12, MONTHS)?;
-        let weekdays = parse_weekdays(fields[4])?;
+        let mut weekdays = parse_field(fields[4], 0, 7, WEEKDAYS)?;
+        // Apply ranges and steps before folding Sunday (7) onto Sunday (0).
+        if weekdays.values & (1 << 7) != 0 {
+            weekdays.values = (weekdays.values & !(1 << 7)) | 1;
+        }
         let schedule = Self {
             minutes: minutes.bits(),
             hours: hours.bits() as u32,
@@ -71,10 +75,10 @@ impl CronSchedule {
 
     /// First matching minute strictly after `after_ms`.
     pub fn next_after_ms(&self, after_ms: i64) -> Option<i64> {
-        let mut timestamp = after_ms.div_euclid(MINUTE_MS) * MINUTE_MS + MINUTE_MS;
-        for _ in 0..MAX_SCAN_MINUTES {
-            let days = timestamp.div_euclid(MINUTE_MS) / 1_440;
-            let minute_of_day = timestamp.div_euclid(MINUTE_MS).rem_euclid(1_440) as u32;
+        let start = after_ms.div_euclid(MINUTE_MS) + 1;
+        for timestamp in start..start + MAX_SCAN_MINUTES {
+            let days = timestamp.div_euclid(1_440);
+            let minute_of_day = timestamp.rem_euclid(1_440) as u32;
             let (_, month, day) = civil_from_days(days);
             let weekday = (days + 4).rem_euclid(7) as u32;
             let hour = minute_of_day / 60;
@@ -92,9 +96,8 @@ impl CronSchedule {
                 && self.hours & (1 << hour) != 0
                 && self.minutes & (1 << minute) != 0
             {
-                return Some(timestamp);
+                return timestamp.checked_mul(MINUTE_MS);
             }
-            timestamp += MINUTE_MS;
         }
         None
     }
@@ -113,45 +116,6 @@ impl Field {
         let mask = range_mask(start, end, 0);
         self.values & mask == mask
     }
-}
-
-fn parse_weekdays(value: &str) -> Result<Field, String> {
-    let mut field = Field { values: 0 };
-    for part in value.split(',') {
-        if part.is_empty() {
-            return Err("Cron day of week contains an empty list item.".into());
-        }
-        let (base, step) = split_step(part)?;
-        let (start, end) = if base == "*" || base == "?" {
-            (0, 7)
-        } else if let Some((start, end)) = split_range(base) {
-            (weekday(start)?, weekday(end)?)
-        } else {
-            let value = weekday(base)?;
-            (value, if step.is_some() { 7 } else { value })
-        };
-        if step.is_some() && end < start {
-            return Err(format!("Cron day of week range '{part}' is reversed."));
-        }
-        for raw in (start..=end).step_by(step.unwrap_or(1) as usize) {
-            field.values |= 1 << (raw % 7);
-        }
-    }
-    Ok(field)
-}
-
-fn weekday(value: &str) -> Result<u32, String> {
-    let upper = value.trim().to_ascii_uppercase();
-    let parsed = WEEKDAYS
-        .iter()
-        .position(|name| *name == upper)
-        .map(|index| index as u32)
-        .or_else(|| upper.parse::<u32>().ok())
-        .ok_or_else(|| format!("Invalid cron day of week '{value}'."))?;
-    if parsed > 7 {
-        return Err(format!("Cron day of week '{value}' is outside 0-7."));
-    }
-    Ok(parsed)
 }
 
 fn parse_field(value: &str, start: u32, end: u32, names: &[&str]) -> Result<Field, String> {
@@ -205,9 +169,9 @@ fn number(value: &str, start: u32, end: u32, names: &[&str]) -> Result<u32, Stri
     let parsed = names
         .iter()
         .position(|name| *name == upper)
-        .map(|index| start as usize + index)
-        .or_else(|| upper.parse::<usize>().ok())
-        .ok_or_else(|| format!("Invalid cron value '{value}'."))? as u32;
+        .map(|index| start + index as u32)
+        .or_else(|| upper.parse::<u32>().ok())
+        .ok_or_else(|| format!("Invalid cron value '{value}'."))?;
     if !(start..=end).contains(&parsed) {
         return Err(format!("Cron value '{value}' is outside {start}-{end}."));
     }
@@ -266,6 +230,21 @@ mod tests {
         assert_eq!(
             cron.next_after_ms(utc(2026, 12, 4, 12, 35)),
             Some(utc(2026, 12, 4, 12, 36))
+        );
+    }
+
+    #[test]
+    fn utc_minutes_before_the_epoch_and_at_timestamp_limits() {
+        let wednesday = CronSchedule::parse("0 12 * * WED").unwrap();
+        assert_eq!(
+            wednesday.next_after_ms(utc(1969, 12, 31, 11, 59)),
+            Some(utc(1969, 12, 31, 12, 0))
+        );
+        let every_minute = CronSchedule::parse("* * * * *").unwrap();
+        assert_eq!(every_minute.next_after_ms(i64::MAX), None);
+        assert_eq!(
+            every_minute.next_after_ms(i64::MIN),
+            Some(i64::MIN / MINUTE_MS * MINUTE_MS)
         );
     }
 
@@ -372,6 +351,10 @@ mod tests {
             "* * 0 * *",
             "* * * 13 *",
             "* * * * 8",
+            "0 9 * * MON,FRI-TUE",
+            "0 9 * * 1,6-2/2",
+            "4294967296 * * * *",
+            "0 0 * 4294967297 *",
             "*/0 * * * *",
             "5-1 * * * *",
             "0 0 31 2 *",

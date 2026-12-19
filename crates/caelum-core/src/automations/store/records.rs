@@ -256,7 +256,7 @@ pub(super) fn prune_runs(transaction: &Transaction<'_>, definition_id: &str) -> 
                  WHERE definition_id = ?1 AND terminal = 1 AND id NOT IN (
                      SELECT id FROM automation_runs
                      WHERE definition_id = ?1 AND terminal = 1
-                     ORDER BY created_ms DESC, id DESC LIMIT ?2
+                     ORDER BY finished_ms DESC, rowid DESC LIMIT ?2
                  )",
                 params![definition_id, MAX_RUNS_PER_DEFINITION as i64],
             )
@@ -267,7 +267,7 @@ pub(super) fn prune_runs(transaction: &Transaction<'_>, definition_id: &str) -> 
             "DELETE FROM automation_runs
              WHERE terminal = 1 AND id NOT IN (
                  SELECT id FROM automation_runs WHERE terminal = 1
-                 ORDER BY created_ms DESC, id DESC LIMIT ?1
+                 ORDER BY finished_ms DESC, rowid DESC LIMIT ?1
              )",
             [MAX_TERMINAL_RUNS as i64],
         )

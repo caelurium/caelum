@@ -76,7 +76,9 @@ impl Request {
                 json!({"path":p.path,"project":app.group_path(&p.path),"available":app.checkout_available(&p.path)})
             ).collect())),
             Self::Create(scope,prompt) => {
-                if !scope.provider_available() || !app.checkout_available(&scope.project) {
+                if !app.checkout_available(&scope.project)
+                    || !app.available_providers(Some(&scope.project)).contains(&scope.provider)
+                {
                     return error(409,"Unavailable worktree or provider");
                 }
                 let i = app.new_background_session(scope);
@@ -119,7 +121,7 @@ fn summary(app: &Workspace, s: &Session) -> Value {
         "disconnected"
     } else if s.working() {
         "working"
-    } else if s.loading() {
+    } else if s.loading_transcript() {
         "loading"
     } else if s.queue_paused() {
         "paused"
@@ -135,19 +137,19 @@ fn summary(app: &Workspace, s: &Session) -> Value {
 
 fn messages(app: &mut Workspace, i: usize, offset: usize) -> Reply {
     let s = &app.sessions[i];
-    let entries = &s.conversation.entries;
+    let entries = s.contiguous_history();
     if !s.loaded() || (offset >= entries.len() && s.next_cursor().is_some()) {
         if let Some(reason) = &s.error {
             return error(409, reason);
         }
-        if !s.loading() {
+        if !s.loading_transcript() {
             if s.loaded() {
                 app.older(i);
             } else {
                 app.refresh_session(i);
             }
         }
-        return if app.sessions[i].loading() {
+        return if app.sessions[i].loading_transcript() {
             (202, json!({"status":"loading","offset":offset}))
         } else {
             error(409, "History unavailable")
@@ -161,7 +163,7 @@ fn messages(app: &mut Workspace, i: usize, offset: usize) -> Reply {
             EntryKind::Tool=>"tool", EntryKind::Compaction=>"compaction",
             EntryKind::Status=>"status", EntryKind::Reasoning=>"reasoning",
         };
-        json!({"id":e.id,"kind":kind,"text":e.text,"name":e.name,"output":e.output,"complete":e.complete()})
+        json!({"id":s.transcript_id(e),"kind":kind,"text":e.text,"name":e.name,"output":e.output,"complete":e.complete()})
     }).collect();
     let next = (start > 0 || s.next_cursor().is_some()).then_some(entries.len() - start);
     (200, json!({"messages":messages,"next_offset":next}))
