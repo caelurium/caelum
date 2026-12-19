@@ -207,6 +207,7 @@ impl Workspace {
         }
         if key.scope.provider == Provider::OpenCode {
             self.sessions[index].shell_poll_failed = false;
+            self.sessions[index].background_dirty = true;
             self.request_shells(index);
             self.refresh_inbox(index);
         }

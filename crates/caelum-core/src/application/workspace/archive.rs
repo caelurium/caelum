@@ -102,6 +102,12 @@ impl Session {
     pub(super) fn observe_archive(&mut self, archived: bool, request: u64) {
         if let Status::Stable(stable) = &mut self.archive_status {
             if request > stable.barrier {
+                // A stopped VM still lists the thread under its old visibility.
+                if self.local_visibility && stable.visibility != Visibility::from_archived(archived)
+                {
+                    return;
+                }
+                self.local_visibility = false;
                 stable.visibility = Visibility::from_archived(archived);
                 stable.barrier = request;
             }
@@ -329,6 +335,7 @@ impl Workspace {
                 && self.sessions[index].scope.project == p.project_path
                 && self.sessions[index].scope.provider.as_str() == p.provider
         });
+        let stopped = self.project_vm_stopped(&self.sessions[index].scope.project);
         let session = &mut self.sessions[index];
         if needs_answer
             || session.control_busy()
@@ -340,7 +347,12 @@ impl Workspace {
         }
         session.error = None;
         self.archive_revision += 1;
-        if let Some(key) = session.key() {
+        // Reversing a local change returns to the provider's existing state,
+        // even if the VM has since restarted.
+        if let Some(key) = session
+            .key()
+            .filter(|_| !stopped && !session.local_visibility)
+        {
             let request = self.request(Command::Archive(key, archived), Pending::Archive(index));
             self.sessions[index].archive_status = Status::Changing {
                 previous,
@@ -349,6 +361,8 @@ impl Workspace {
                 selection: select.then(|| (self.selected.unwrap_or(index), self.navigation)),
             };
         } else {
+            session.local_visibility =
+                stopped && session.remote_id.is_some() && !session.local_visibility;
             session.restore_archive(archived, self.next_request);
             if archived {
                 let owns_notice = self.archived_notice(index, self.archive_revision);
@@ -390,6 +404,7 @@ impl Workspace {
             }
             return;
         }
+        session.local_visibility = false;
         session.archive_status = Status::Stable(Stable {
             visibility: next,
             barrier: self.next_request,

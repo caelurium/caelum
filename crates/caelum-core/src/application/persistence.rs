@@ -307,6 +307,8 @@ pub struct SavedSession {
     #[serde(default)]
     pub inbox: Vec<super::SavedInboxPrompt>,
     pub archived: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) local_visibility: bool,
     pub reading: f32,
     #[serde(default)]
     pub unread: bool,

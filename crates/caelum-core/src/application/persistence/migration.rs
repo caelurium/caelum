@@ -158,6 +158,7 @@ pub(super) fn saved(scope: Scope, remote_id: Option<String>) -> SavedSession {
         auto_resume: Default::default(),
         inbox: vec![],
         archived: false,
+        local_visibility: false,
         reading: -1.0,
         unread: false,
         origin: None,

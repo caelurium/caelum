@@ -109,6 +109,7 @@ fn runner_owner(command: &Command) -> Option<&str> {
         | Command::Enqueue(k, ..)
         | Command::Send(k, ..)
         | Command::Shells(k)
+        | Command::BackgroundTasks(k)
         | Command::Resume(k)
         | Command::History(k, _)
         | Command::Details(k)

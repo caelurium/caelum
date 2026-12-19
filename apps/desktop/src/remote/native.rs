@@ -56,9 +56,7 @@ fn unavailable(app: &caelum_core::application::Workspace, id: &str) -> Option<Bl
     {
         return Some(Blocked::Account);
     }
-    if c.machine()
-        .is_some_and(|m| matches!(m.state.as_str(), "stopped" | "archived" | "archiving"))
-    {
+    if app.vm_stopped(id) {
         return Some(Blocked::Stopped);
     }
     None

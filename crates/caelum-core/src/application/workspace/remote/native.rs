@@ -73,6 +73,19 @@ impl Workspace {
         self.remote.saved.checkouts.get(checkout_id(project)?)
     }
 
+    pub fn vm_stopped(&self, id: &str) -> bool {
+        self.remote.saved.checkouts.get(id).is_some_and(|c| {
+            !c.is_personal(id)
+                && c.machine().is_some_and(|m| {
+                    matches!(m.state.as_str(), "stopped" | "archived" | "archiving")
+                })
+        })
+    }
+
+    pub(in crate::application::workspace) fn project_vm_stopped(&self, project: &str) -> bool {
+        checkout_id(project).is_some_and(|id| self.vm_stopped(id))
+    }
+
     /// Personal SSH checkouts bypass every Boat lifecycle and managed-chat API.
     pub fn personal_checkout(&self, id: &str) -> bool {
         self.remote

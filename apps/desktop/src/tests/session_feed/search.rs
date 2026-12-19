@@ -114,6 +114,44 @@ fn session_search_navigates_distant_results_without_switching_until_enter() {
 }
 
 #[test]
+fn provider_history_keeps_the_highlight_visible_past_taller_progress_rows() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    let first = live(&rt.state).app.sessions.len();
+    rt.update(|s, tx| {
+        let app = &mut live_mut(s).app;
+        let scope = app.sessions[0].scope.clone();
+        for n in 0..16 {
+            let i = app.new_session(scope.clone());
+            let session = &mut app.sessions[i];
+            session.remote_id = Some(format!("worker-{n}"));
+            session.title = format!("Build target {n}");
+            session.conversation.set_working(true);
+            session.conversation.tasks.replace_steps(
+                vec![(
+                    None,
+                    "Running checks".into(),
+                    caelum_core::application::TaskStepStatus::InProgress,
+                )],
+                1,
+            );
+        }
+        app.select(0);
+        crate::commands::sessions::open_history(s, 0, tx);
+    });
+    advance(&mut rt, 0.3);
+    fill(&mut rt, "scoped-session-search", "Build target");
+    for i in first + 1..first + 16 {
+        key(&mut rt, Key::Down, Mods::default());
+        advance(&mut rt, 0.1);
+        let row = element(&rt, &format!("provider-session-{i}"));
+        assert!(
+            row.item_selected && row.visible[3] >= row.rect[3] - 1.,
+            "{row:?}"
+        );
+    }
+}
+
+#[test]
 fn a_refresh_cannot_redirect_the_first_sidebar_match_or_replace_the_other_pane() {
     let mut rt = design_runtime("session-feed", (1280., 900.));
     fill(&mut rt, "live-draft-0", "Keep on the left");

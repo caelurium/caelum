@@ -445,6 +445,17 @@ fn view(s: &Workspace, k: &Kit, owner: &Owner, source: &Source) -> (El, f32) {
                 .help_when_truncated(name)
         }))
         .child(rune::el().grow(1.));
+    if !show_tabs {
+        let location = crate::settings::provider_location(l);
+        footer = footer.child(
+            ui::caption(&location, k)
+                .key("model-settings-location")
+                .min_w(0.)
+                .shrink()
+                .truncate_middle()
+                .help_when_truncated(location),
+        );
+    }
     if matches!(owner, Owner::Session(..))
         && let Some(name) = current_name
     {

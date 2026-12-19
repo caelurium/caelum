@@ -4,6 +4,89 @@ use crate::remote::native::{project_key, Binding};
 use caelum_protocol::{ApprovalDecision, ApprovalPrompt, QuestionPrompt};
 
 #[test]
+fn stopped_vm_archive_survives_restart_and_active_discovery_without_reconnecting() {
+    let mut app = Workspace::default();
+    let (id, req, _) = created(&mut app);
+    app.apply(Event::Completed(
+        req,
+        Ok(Reply::Remote(prepared_vm(machine("vm"), "main"))),
+    ));
+    let i = app
+        .open_vm_session_for(&id, Provider::Codex, SessionIntent::New)
+        .unwrap();
+    let scope = app.sessions[i].scope.clone();
+    app.sessions[i].remote_id = Some("thread".into());
+    app.sessions[i].draft = "keep me".into();
+    app.sessions[i].disconnected = true;
+    let Phase::Ready { machine, .. } = &mut app.remote.saved.checkouts.get_mut(&id).unwrap().phase
+    else {
+        panic!()
+    };
+    machine.state = "stopped".into();
+    app.commands();
+    app.archive(i, true);
+    assert!(app.sessions[i].archived());
+    assert_ne!(app.selected, Some(i));
+    assert!(app.commands().is_empty());
+    let bytes = serde_json::to_vec(&app.snapshot()).unwrap();
+    app.undo_archive();
+    assert_eq!(app.selected, Some(i));
+    assert!(!app.sessions[i].archived());
+    assert!(app.commands().is_empty());
+
+    let mut app = Workspace::default();
+    app.enable_store("workspace.json".into());
+    let load = app.commands().pop().unwrap().0;
+    app.apply(Event::Completed(
+        load,
+        Ok(Reply::Snapshot(Some(
+            serde_json::from_slice(&bytes).unwrap(),
+        ))),
+    ));
+    let key = SessionKey {
+        scope: scope.clone(),
+        id: "thread".into(),
+    };
+    let i = app
+        .sessions
+        .iter()
+        .position(|s| s.key() == Some(key.clone()))
+        .unwrap();
+    app.apply_summaries(
+        100,
+        &scope,
+        vec![Summary {
+            key,
+            title: "Rediscovered".into(),
+            working: false,
+            parent_id: None,
+            options: Options::default(),
+            updated_at: None,
+        }],
+        false,
+    );
+    assert!(app.sessions[i].archived());
+    assert_eq!(app.sessions[i].draft, "keep me");
+    let Phase::Ready { machine, .. } = &mut app.remote.saved.checkouts.get_mut(&id).unwrap().phase
+    else {
+        panic!()
+    };
+    machine.state = "idle".into();
+    app.commands();
+    app.archive(i, false);
+    assert!(!app.sessions[i].archived());
+    assert!(!app
+        .commands()
+        .iter()
+        .any(|(_, cmd)| matches!(cmd, Command::Archive(..))));
+    app.archive(i, true);
+    assert!(app
+        .commands()
+        .iter()
+        .any(|(_, cmd)| matches!(cmd, Command::Archive(_, true))));
+}
+
+#[test]
 fn image_previews_keep_the_owning_ssh_or_vm_checkout_even_with_identical_roots() {
     use crate::application::TaskReply;
     use crate::remote::native::NativeTarget;

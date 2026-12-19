@@ -217,6 +217,7 @@ impl Session {
             auto_resume,
             inbox,
             archived,
+            local_visibility,
             reading,
             unread,
             origin,
@@ -246,6 +247,7 @@ impl Session {
             && self.auto_resume() == *auto_resume
             && self.inbox.matches_saved(inbox)
             && self.archived() == *archived
+            && self.local_visibility == *local_visibility
             && self.reading == *reading
             && self.unread == *unread
             && self.origin == *origin

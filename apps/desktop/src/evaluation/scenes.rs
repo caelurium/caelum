@@ -493,6 +493,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("stats-error", |s| scene(s, "stats-error")),
     ("timeline-empty", |s| scene(s, "timeline-empty")),
     ("working", |s| scene(s, "working")),
+    ("scheduled-watch", super::work::scheduled_watch),
     ("thinking", |s| scene(s, "thinking")),
     ("retrying", |s| scene(s, "retrying")),
     ("stopping", |s| scene(s, "stopping")),

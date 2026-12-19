@@ -11,7 +11,9 @@ use caelum_core::application::{
 use rune::{El, col, icon, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 
+mod background;
 mod detail;
+pub(crate) use background::background;
 pub(crate) mod group;
 use detail::Part;
 
@@ -53,6 +55,28 @@ pub fn session_activity(
             },
             compact: None,
             label,
+        })
+    } else if activity.is_none()
+        && !session.background_tasks.is_empty()
+        && session.shell_controls_available()
+    {
+        let count = session.background_tasks.len();
+        Some(Activity {
+            kind: ActivityKind::Background,
+            compact: Some("Background"),
+            label: if count == 1 {
+                format!(
+                    "{} · {}",
+                    if session.background_tasks[0].running {
+                        "Running"
+                    } else {
+                        "Scheduled"
+                    },
+                    session.background_tasks[0].name
+                )
+            } else {
+                format!("{count} background tasks")
+            },
         })
     } else {
         activity

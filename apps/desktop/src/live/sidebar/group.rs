@@ -572,10 +572,7 @@ fn focus_project(l: &mut Live, target: &Group) {
 pub(super) fn key(item: &Item, scoped: bool) -> String {
     match item {
         Item::Header { group, .. } => group.key(),
-        Item::Thread(id) if scoped => match id {
-            FeedSession::Vm(link) => format!("vm-thread-{}", link.thread),
-            FeedSession::Local(index) => format!("provider-session-{index}"),
-        },
+        Item::Thread(id) if scoped => crate::commands::sessions::row_key(id),
         Item::Thread(id) => thread_row::key(id),
     }
 }

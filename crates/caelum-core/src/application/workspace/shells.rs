@@ -45,6 +45,8 @@ impl Session {
     }
 
     pub(super) fn detach_shells(&mut self, services: &mut Services) {
+        self.background_tasks.clear();
+        self.background_dirty = false;
         if let Some(owner) = self.key() {
             for shell in self.shells.drain(..) {
                 services.release_shell(&owner, &shell.id);
@@ -88,6 +90,23 @@ impl Session {
 }
 
 impl Workspace {
+    pub fn refresh_background_tasks(&mut self, index: usize) {
+        let session = &self.sessions[index];
+        if session.shell_controls_available()
+            && !self
+                .pending
+                .values()
+                .any(|p| matches!(p, Pending::BackgroundTasks(i, _) if *i == index))
+        {
+            let Some(owner) = session.key() else { return };
+            self.sessions[index].background_dirty = false;
+            self.request(
+                Command::BackgroundTasks(owner.clone()),
+                Pending::BackgroundTasks(index, owner),
+            );
+        }
+    }
+
     pub(super) fn shell_owner(&self, project: &str, session: &str, id: &str) -> Option<usize> {
         self.sessions.iter().position(|s| {
             s.scope.project == project

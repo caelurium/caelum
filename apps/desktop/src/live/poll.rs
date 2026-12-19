@@ -131,13 +131,23 @@ impl Live {
             changed |= self
                 .checkouts
                 .sync_runtime(&mut self.app, self.runtime.as_mut().unwrap());
-            if !self.app.window_background
-                && self
+            if !self.app.window_background {
+                let periodic = self
                     .shell_list_refresh
-                    .is_none_or(|at| at.elapsed().as_secs() >= 10)
-            {
-                self.shell_list_refresh = Some(std::time::Instant::now());
-                crate::shells::poll_lists(self);
+                    .is_none_or(|at| at.elapsed().as_secs() >= 10);
+                if periodic {
+                    self.shell_list_refresh = Some(std::time::Instant::now());
+                    crate::shells::poll_lists(self);
+                }
+                for index in 0..self.app.sessions.len() {
+                    let session = &self.app.sessions[index];
+                    if ((periodic && !session.background_tasks.is_empty())
+                        || (session.background_dirty && (periodic || !session.working())))
+                        && crate::remote::native::git_ready(self, &session.scope.project)
+                    {
+                        self.app.refresh_background_tasks(index);
+                    }
+                }
             }
             if let Some(index) = crate::split::composer_target(self)
                 && connected
@@ -288,11 +298,13 @@ impl Live {
         self.last_screen = self.panels.screen;
         if !self.app.window_background
             && crate::remote::native::ready(self)
-            && self
-                .app
-                .sessions
-                .iter()
-                .any(|s| s.working() || (!s.shells.is_empty() && s.shell_controls_available()))
+            && self.app.sessions.iter().any(|s| {
+                s.working()
+                    || ((!s.shells.is_empty()
+                        || !s.background_tasks.is_empty()
+                        || s.background_dirty)
+                        && s.shell_controls_available())
+            })
         {
             tx.wake_after(std::time::Duration::from_secs(1));
         }

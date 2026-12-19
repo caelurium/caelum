@@ -1,6 +1,21 @@
 //! Work grouped before and after the reply arrives.
 use crate::Workspace;
 
+pub(super) fn scheduled_watch(s: &mut Workspace) {
+    super::scene(s, "composer-empty");
+    let session = &mut crate::live::live_mut(s).app.sessions[0];
+    session.scope.provider = caelum_core::application::Provider::OpenCode;
+    session.remote_id = Some("ses_fixture".into());
+    let now = caelum_core::application::presentation::now();
+    session.background_tasks = vec![caelum_core::opencode::BackgroundTask {
+        name: "Merge watch".into(),
+        next: Some(now + 45_000),
+        last: Some(now - 15_000),
+        expires: Some(now + 3_600_000),
+        ..Default::default()
+    }];
+}
+
 pub(super) fn expired_shell(s: &mut Workspace) {
     use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
     use caelum_core::opencode::ShellEnd;

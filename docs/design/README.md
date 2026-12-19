@@ -67,11 +67,11 @@ Long lists fade at the edges, below the sticky heading.
 looks inside folded groups and combines words from the title, provider,
 project, branch, machine and checkout path. The first available result is
 highlighted. Use ↑/↓ to browse and Enter to switch in the focused pane.
-[Session rows](previews/rune-dark-session-feed-details-small.png) share one
-line for activity, drafts and queued messages. Status dots and spinners sit on
-the group guide, clear of the selected row. The PR number and matching branch
-sit below the title. Long branch names keep both ends visible. Hover over the
-title for the provider and model.
+[Session rows](previews/rune-dark-session-feed-details-small.png) give the current
+step or last outcome the width of the title. Activity, drafts and queued messages
+share the bottom line with the branch or PR. Long branch names keep both ends
+visible. Status dots and spinners sit on the group guide, clear of the selected
+row. Hover over the title for the provider and model.
 [SSH](previews/rune-dark-ssh-session-hover-small.png) and
 [VM](previews/rune-light-vm-session-sidebar-small.png) sessions show the machine
 name beneath the title. Hover for the project and branch, plus the address

@@ -501,10 +501,12 @@ impl Workspace {
             }
         }
         self.selected = Some(index);
-        if !session.loaded() || session.disconnected {
-            self.refresh(index);
+        if !self.project_vm_stopped(&session.scope.project) {
+            if !session.loaded() || session.disconnected {
+                self.refresh(index);
+            }
+            self.restore_previous_pages(index);
         }
-        self.restore_previous_pages(index);
         self.remember_personal_provider(index);
     }
 
