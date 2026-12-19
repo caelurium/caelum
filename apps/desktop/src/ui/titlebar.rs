@@ -56,7 +56,7 @@ pub(crate) fn view(
             );
     }
     if !sidebar_open {
-        leading = leading.children(ui::navigation::destinations(l, k, false));
+        leading = leading.children(ui::navigation::titlebar(l, k));
     } else {
         let room = sidebar.width() - cx.chrome_insets().leading - 14.0;
         leading = row()

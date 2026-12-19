@@ -55,7 +55,7 @@ pub(crate) fn key(session: &Session, entry: &Entry) -> String {
     format!("{KEY_PREFIX}{}", session.transcript_id(entry))
 }
 
-fn step(entries: &[Entry], range: &Range<usize>) -> Option<(Step, bool)> {
+fn step(entries: &[Entry], range: &Range<usize>) -> Option<(Step, Outcome)> {
     if range.len() != 1 {
         return None;
     }
@@ -67,7 +67,7 @@ fn step(entries: &[Entry], range: &Range<usize>) -> Option<(Step, bool)> {
     };
     match presentation::entry_outcome(entry) {
         Outcome::Interrupted => None,
-        outcome => Some((kind, outcome == Outcome::Running)),
+        outcome => Some((kind, outcome)),
     }
 }
 

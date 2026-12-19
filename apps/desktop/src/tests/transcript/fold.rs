@@ -36,6 +36,7 @@ fn completed_work_collapses_and_toggles_in_both_directions() {
         Some("1 thought · 1 read · 2 tool calls")
     );
     assert!(visible_text(&rt, "1m 13s"));
+    assert!(!visible_text(&rt, "failed"));
     assert_eq!(button.expanded, Some(false));
     let key = button.key.clone().unwrap();
     let before = button.rect[1];
@@ -352,12 +353,20 @@ fn failed_calls_keep_their_status_without_exposing_model_diagnostics() {
         Some("1 thought · 1 read · 3 tool calls")
     );
     assert!(visible_text(&failed, "59.0s"));
+    assert!(visible_text(&failed, "2 failed"));
+    assert!(
+        fold_button(&failed)
+            .description
+            .unwrap()
+            .contains("2 failed")
+    );
     let search = "tool-0-opencode-tool-search";
     let run = "tool-0-opencode-tool-failed";
     assert!(failed.find(search).is_none() && failed.find(run).is_none());
     let anchor = fold_button(&failed).key.unwrap();
     click(&mut failed, &anchor);
     advance(&mut failed, 0.3);
+    assert!(!visible_text(&failed, "2 failed"));
     for peaceful in [false, true] {
         if peaceful {
             click(&mut failed, "peaceful-mode-toggle");
@@ -408,6 +417,7 @@ fn exit_only_completed_tools_show_failure_details_and_output_in_both_modes() {
     let clipboard = rune::clipboard::memory();
     normal.use_clipboard(&clipboard);
     assert!(normal.find("tool-0-opencode-tool-run").is_none());
+    assert!(visible_text(&normal, "1 failed"));
     let anchor = fold_button(&normal).key.unwrap();
     click(&mut normal, &anchor);
     advance(&mut normal, 0.3);

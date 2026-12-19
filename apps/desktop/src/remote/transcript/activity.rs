@@ -10,6 +10,15 @@ use caelum_core::{
 use rune::{El, ScrollSpec, col, icon, row, text};
 use rune_kit::{Kit, ScrollBar, glyphs};
 
+pub(super) fn tool_status(state: ToolState) -> (Outcome, &'static str) {
+    match state {
+        ToolState::Running => (Outcome::Running, "Running"),
+        ToolState::Complete => (Outcome::Success, "Completed"),
+        ToolState::Failed => (Outcome::Failure, "Failed"),
+        ToolState::Reported => (Outcome::Neutral, "Tool call"),
+    }
+}
+
 pub(super) fn tool(
     s: &Workspace,
     k: &Kit,
@@ -34,12 +43,10 @@ pub(super) fn tool(
         }
         _ => state,
     };
-    let (outcome, label) = match state {
-        ToolState::Running if !following => (Outcome::Neutral, "Last seen running"),
-        ToolState::Running => (Outcome::Running, "Running"),
-        ToolState::Complete => (Outcome::Success, "Completed"),
-        ToolState::Failed => (Outcome::Failure, "Failed"),
-        ToolState::Reported => (Outcome::Neutral, "Tool call"),
+    let (outcome, label) = if state == ToolState::Running && !following {
+        (Outcome::Neutral, "Last seen running")
+    } else {
+        tool_status(state)
     };
     let name = &line.text;
     let glyph = match name.to_ascii_lowercase().as_str() {

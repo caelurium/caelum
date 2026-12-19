@@ -102,7 +102,7 @@ class CaptureTests(unittest.TestCase):
                 Expect(
                     (
                         ("alertdialog", "Approval needed"),
-                        ("button", "Approve"),
+                        ("button", "Allow once"),
                         ("button", "Deny"),
                     )
                 ),

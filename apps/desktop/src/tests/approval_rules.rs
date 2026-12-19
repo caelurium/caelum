@@ -228,7 +228,7 @@ fn floating_approval_queues_same_thread_requests_and_moves_past_a_blocked_one() 
         app.apply(Event::Approvals(vec![second.clone(), release.clone()]));
         app.apply(Event::Completed(first_id, Ok(Reply::Done)));
     });
-    advance(&mut rt, 0.3);
+    advance(&mut rt, 0.6); // A new click, outside the double-click interval.
     assert_eq!(
         element(&rt, "floating-approval-count").text.as_deref(),
         Some("1 of 2")
@@ -275,6 +275,99 @@ fn floating_approval_queues_same_thread_requests_and_moves_past_a_blocked_one() 
     });
     advance(&mut rt, 0.3);
     assert!(rt.find("floating-approval-overlay").is_none());
+}
+
+#[test]
+fn compact_requests_leave_both_projects_in_view_and_keep_decision_targets_still() {
+    let mut rt = design_runtime("approval-floating", (800., 620.));
+    for key in ["live-session-1", "live-session-0"] {
+        let row = element(&rt, key);
+        assert!(row.visible[3] >= row.rect[3] - 1., "{row:?}");
+    }
+    rt.update(|s, _| s.sidebar.set_width(200.));
+    advance(&mut rt, 0.4);
+    click(&mut rt, "search-sessions");
+    advance(&mut rt, 0.4);
+    let actions = |rt: &Runtime<Workspace>| {
+        ["floating-approval-deny", "floating-approval-approve"].map(|key| element(rt, key).rect)
+    };
+    let initial = actions(&rt);
+    for decision in ["floating-approval-approve", "floating-approval-deny"] {
+        click(&mut rt, decision);
+        advance(&mut rt, 0.4);
+        assert_eq!(actions(&rt), initial);
+        for key in ["nav-settings", "nav-provider"] {
+            let button = element(&rt, key);
+            assert!(button.rect[1] + button.rect[3] <= 620., "{button:?}");
+        }
+    }
+    let reason = element(&rt, "floating-approval-blocked");
+    assert!(reason.visible[3] >= reason.rect[3] - 1.);
+    let command = element(&rt, "floating-approval-command");
+    assert!(command.visible[1] + command.visible[3] <= initial[0][1]);
+}
+
+#[test]
+fn a_double_click_cannot_decide_the_next_background_request() {
+    for (button, decision) in [
+        ("floating-approval-approve", ApprovalDecision::AllowOnce),
+        ("floating-approval-deny", ApprovalDecision::Deny),
+    ] {
+        let mut rt = design_runtime("approval-floating", (800., 620.));
+        let draft = live(&rt.state).drafts[0].text.clone();
+        let decisions = |rt: &mut Runtime<Workspace>| {
+            live_mut(&mut rt.state)
+                .app
+                .commands()
+                .into_iter()
+                .filter_map(|(_, command)| match command {
+                    Command::Approve(prompt, decision) => Some((prompt.request_id, decision)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let (x, y) = rt.find(button).unwrap();
+        rt.pointer_move(x, y);
+        for _ in 0..2 {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            advance(&mut rt, 0.11);
+        }
+        assert_eq!(decisions(&mut rt), [("floating-rune".into(), decision)]);
+        assert_eq!(
+            element(&rt, "floating-approval-count").text.as_deref(),
+            Some("2 of 2")
+        );
+        assert!(element(&rt, button).focusable);
+        advance(&mut rt, 0.6);
+        click(&mut rt, button);
+        assert_eq!(
+            decisions(&mut rt),
+            [("floating-rune-clippy".into(), decision)]
+        );
+        assert_eq!(live(&rt.state).drafts[0].text, draft);
+    }
+}
+
+#[test]
+fn keyboard_approval_advances_once_per_space_press() {
+    let mut rt = design_runtime("approval-floating", (800., 620.));
+    rt.update(|_, tx| tx.focus("floating-approval-approve", true));
+    advance(&mut rt, 0.1);
+    key(&mut rt, Key::Text(" ".into()), Mods::default());
+    advance(&mut rt, 0.2);
+    rt.repeat_key(KeyEvent {
+        key: Key::Text(" ".into()),
+        mods: Mods::default(),
+    });
+    advance(&mut rt, 0.1);
+    let app = &live(&rt.state).app;
+    assert!(app.scoped_approval_pending(&app.approvals[0]));
+    assert!(!app.scoped_approval_pending(&app.approvals[1]));
+    key(&mut rt, Key::Text(" ".into()), Mods::default());
+    advance(&mut rt, 0.1);
+    let app = &live(&rt.state).app;
+    assert!(app.scoped_approval_pending(&app.approvals[1]));
 }
 
 #[test]

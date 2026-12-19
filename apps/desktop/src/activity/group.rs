@@ -1,6 +1,6 @@
 //! One disclosure for consecutive work. Open steps stay separate virtual rows.
 use crate::{Workspace, theme::Density, ui};
-use caelum_core::application::presentation;
+use caelum_core::application::presentation::{self, Outcome};
 use rune::{El, col, el, row, text};
 use rune_kit::Kit;
 use std::ops::Range;
@@ -28,21 +28,24 @@ pub(crate) struct Counts {
     thoughts: usize,
     reads: usize,
     tools: usize,
+    failed: usize,
     pub running: Option<usize>,
 }
 
-/// Count a step on arrival so finishing it only changes the running state.
+/// Count each step on arrival; a retry does not erase a previous failed attempt.
 pub(crate) fn runs<T>(
     rows: &[T],
-    step: impl Fn(&T) -> Option<(Step, bool)>,
+    step: impl Fn(&T) -> Option<(Step, Outcome)>,
 ) -> impl Iterator<Item = (Range<usize>, Option<Counts>)> {
     let mut start = 0;
     std::iter::from_fn(move || {
         rows.get(start)?;
         let mut counts = Counts::default();
-        for (kind, running) in rows[start..].iter().map_while(&step) {
-            if running {
-                counts.running = Some(start + counts.len());
+        for (kind, outcome) in rows[start..].iter().map_while(&step) {
+            match outcome {
+                Outcome::Running => counts.running = Some(start + counts.len()),
+                Outcome::Failure => counts.failed += 1,
+                _ => {}
             }
             match kind {
                 Step::Thought => counts.thoughts += 1,
@@ -105,6 +108,8 @@ impl Disclosure {
     ) -> El {
         let open = self.expanded();
         let label = self.counts.label();
+        let failed =
+            (!open && self.counts.failed > 0).then(|| format!("{} failed", self.counts.failed));
         let action = if open { "Hide" } else { "Show" };
         let help = format!("{action} {} steps", self.counts.len());
         let active = running.is_some();
@@ -146,6 +151,10 @@ impl Disclosure {
         } else {
             (None, help)
         };
+        let description = match &failed {
+            Some(failed) => format!("{failed} · {description}"),
+            None => description,
+        };
         let counts = text(&label)
             .font(k.ty.small_medium)
             .color(k.c.text_muted)
@@ -168,6 +177,9 @@ impl Disclosure {
                 } else {
                     counts.grow(1.)
                 })
+                .children(
+                    failed.map(|label| text(label).font(k.ty.small_medium).color(k.c.danger.fg)),
+                )
                 .children(status),
             k,
         )

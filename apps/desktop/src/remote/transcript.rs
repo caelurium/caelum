@@ -72,10 +72,11 @@ pub(crate) fn line_key(line: &Line, index: usize) -> Cow<'_, str> {
         .map_or_else(|| format!("slot-{index}").into(), Cow::Borrowed)
 }
 
-fn step(line: &Line) -> Option<(Step, bool)> {
+fn step(line: &Line) -> Option<(Step, Outcome)> {
     match line.speaker {
-        Speaker::ReasoningSummary => Some((Step::Thought, line.partial)),
-        Speaker::Tool(state) => Some((Step::tool(&line.text)?, state == ToolState::Running)),
+        Speaker::ReasoningSummary if line.partial => Some((Step::Thought, Outcome::Running)),
+        Speaker::ReasoningSummary => Some((Step::Thought, Outcome::Neutral)),
+        Speaker::Tool(state) => Some((Step::tool(&line.text)?, activity::tool_status(state).0)),
         _ => None,
     }
 }

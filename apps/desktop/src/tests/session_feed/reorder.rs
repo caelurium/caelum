@@ -323,12 +323,12 @@ fn holding_a_heading_at_the_edge_scrolls_to_projects_below_the_fold() {
     let [_, top, _, height] = element(&rt, "sidebar-scroll").rect;
     let (x, y0) = rt.find(GLANCE).unwrap();
     let bottom = top + height - 2.;
-    assert!(y(&rt, CAELUM) > bottom);
+    let tools = "thread-group-project-/projects/tools";
+    assert!(y(&rt, tools) > bottom);
     rt.pointer_move(x, y0);
     rt.pointer_down(x, y0);
     rt.pointer_move(x, bottom);
     advance(&mut rt, 1.2);
-    let tools = "thread-group-project-/projects/tools";
     assert!(
         y(&rt, tools) < bottom,
         "drag must keep scrolling with the pointer still"

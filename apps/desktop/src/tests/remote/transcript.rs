@@ -114,6 +114,7 @@ fn vm_work_groups_live_steps_and_fetches_details_on_demand() {
         Some("1 thought · 1 read · 3 tool calls")
     );
     assert!(rt.find(summary).is_none() && rt.find(tool).is_none());
+    assert!(has(&rt, "1 failed"));
     assert!(!has(&rt, "Lint") && !has(&rt, "Check") && has(&rt, "health check test passed"));
     rt.update(|s, _| thread(s).lines[4].speaker = Speaker::Tool(ToolState::Complete));
     advance(&mut rt, 0.2);
@@ -122,9 +123,11 @@ fn vm_work_groups_live_steps_and_fetches_details_on_demand() {
         Some("1 thought · 1 read · 3 tool calls")
     );
     assert!(!has(&rt, "Check"));
+    assert!(has(&rt, "1 failed"));
     click(&mut rt, group);
     advance(&mut rt, 0.4);
     assert!(has(&rt, "Check") && has(&rt, "Lint"));
+    assert!(!has(&rt, "1 failed"));
     assert!(
         live_mut(&mut rt.state)
             .app

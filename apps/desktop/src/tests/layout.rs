@@ -483,6 +483,35 @@ fn two_thousand_entries_and_six_streams_keep_the_native_tree_bounded() {
 }
 
 #[test]
+fn compact_navigation_keeps_its_labels_and_moves_focus_by_row() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    for width in [312., 200.] {
+        rt.update(|s, tx| {
+            s.sidebar.set_width(width);
+            tx.focus("nav-projects", true);
+        });
+        advance(&mut rt, 0.4);
+        let nav = element(&rt, "sidebar-navigation");
+        let labels: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.path.starts_with(&nav.path) && e.text.is_some())
+            .collect();
+        assert_eq!(labels.len(), 6);
+        for label in labels {
+            assert!(!label.text_cut && label.visible[2] > 0., "{label:?}");
+        }
+        key(&mut rt, Key::Up, Mods::default());
+        assert!(element(&rt, "nav-automations").focused);
+        key(&mut rt, Key::Left, Mods::default());
+        assert!(element(&rt, "nav-pull-requests").focused);
+        key(&mut rt, Key::Down, Mods::default());
+        assert!(element(&rt, "nav-chats").focused);
+        assert!(element(&rt, "live-session-0").item_selected);
+    }
+}
+
+#[test]
 fn sidebar_owns_navigation_and_tabs_align_with_the_main_pane() {
     let mut rt = live_runtime_size((1039.0, 800.0));
     for width in [800.0, 1040.0, 1280.0] {

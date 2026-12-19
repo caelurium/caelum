@@ -370,11 +370,16 @@ fn blocker(l: &Live, index: usize, prompt: &ApprovalPrompt) -> Option<&'static s
 
 fn respond(
     s: &mut Workspace,
+    tx: &mut rune::Tx,
     owner: &Option<SessionKey>,
     fallback: usize,
     prompt: ApprovalPrompt,
     decision: ApprovalDecision,
 ) {
+    // The next request can occupy this same button before the gesture ends.
+    if tx.press_clicks() > 1 {
+        return;
+    }
     let l = live_mut(s);
     let index = match owner {
         Some(owner) => {
@@ -395,7 +400,9 @@ fn respond(
     {
         return;
     }
-    l.app.respond_to_approval(index, prompt, decision);
+    if l.app.respond_to_approval(index, prompt, decision) {
+        tx.scroll_to_y("approval-details", 0.);
+    }
 }
 
 /// Pending work in another thread belongs with the session list. When the
@@ -472,13 +479,13 @@ pub(crate) fn background(s: &Workspace, k: &Kit, docked: bool) -> Option<El> {
                 .w_full(),
         );
     let details = col()
-        .max_h(if docked { 120. } else { 84. })
+        .max_h(if docked { 120. } else { 88. })
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .scroll_bar(k)
         .key("approval-details")
         .gap(4.)
+        .children(blocked.map(|reason| ui::caption(reason, k).key("floating-approval-blocked")))
         .children(show_summary.then(|| {
             rune::text(summary)
                 .font(crate::theme::row_title(k))
@@ -497,31 +504,35 @@ pub(crate) fn background(s: &Workspace, k: &Kit, docked: bool) -> Option<El> {
                 .radius(k.radius.md)
                 .fill(k.c.bg_base)
         }))
-        .children(blocked.map(|reason| {
-            ui::caption(reason, k)
-                .key("floating-approval-blocked")
-                .color(k.c.text_muted)
-                .wrap()
-        }));
+        .scroll_bar(k);
     let actions = row()
         .center_y()
-        .flex_wrap()
         .justify_between()
         .gap(4.0)
         .child(if total > 1 {
-            ui::caption(format!("{} of {total}", position + 1), k).key("floating-approval-count")
+            ui::caption(format!("{} of {total}", position + 1), k)
+                .key("floating-approval-count")
+                .min_w(0.)
+                .shrink()
         } else {
             rune::el()
         })
         .child(
             row()
-                .gap(6.0)
+                .gap(4.0)
                 .child(
                     Button::new("Deny")
                         .variant(ButtonVariant::GhostMuted)
                         .disabled(blocked.is_some())
-                        .on_press(move |s: &mut Workspace| {
-                            respond(s, &deny_owner, index, deny.clone(), ApprovalDecision::Deny);
+                        .on_press_tx(move |s: &mut Workspace, tx| {
+                            respond(
+                                s,
+                                tx,
+                                &deny_owner,
+                                index,
+                                deny.clone(),
+                                ApprovalDecision::Deny,
+                            );
                         })
                         .build(k)
                         .h(32.0)
@@ -529,12 +540,13 @@ pub(crate) fn background(s: &Workspace, k: &Kit, docked: bool) -> Option<El> {
                         .key("floating-approval-deny"),
                 )
                 .child(
-                    Button::new("Approve")
+                    Button::new("Allow once")
                         .variant(ButtonVariant::Neutral)
                         .disabled(blocked.is_some())
-                        .on_press(move |s: &mut Workspace| {
+                        .on_press_tx(move |s: &mut Workspace, tx| {
                             respond(
                                 s,
+                                tx,
                                 &allow_owner,
                                 index,
                                 allow.clone(),
