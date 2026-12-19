@@ -118,11 +118,12 @@ saved, and streaming tokens or selecting a session do not change its recency.
 Active sessions follow the checkout’s current Git branch, including external
 switches; archived sessions keep their recorded branch.
 
-The [line below the title](design/previews/rune-dark-session-feed-details-small.png)
-shows the active plan step when available, or activity such as **Reading…** or **Editing…**. After you
+[Session rows](design/previews/rune-dark-session-feed-details-small.png) show the
+current step or last outcome below the title. The bottom line shows the branch
+or PR alongside live activity such as **Reading…** or **Editing…**. After you
 switch away, **Draft** marks unsent text or attachments, and **2 queued** counts
 follow-ups. A dot marks unread replies. Hover over the session title for the
-provider, selected model and activity, or a PR number for its title and branch.
+provider, model and full progress, or a PR number for its title and branch.
 
 For more specific labels, open **Settings → Providers**, choose the provider and
 select a model under **Session titles and progress**. Caelum asks that model for

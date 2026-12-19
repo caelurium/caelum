@@ -50,6 +50,7 @@ pub(super) fn view(
         child: None,
         owner: Some(c.title()),
         pull_request: None,
+        summary: None,
         status: draft.then_some(("Draft", "Draft", k.c.text_muted, None)),
         detail,
         machine: Some(&destination),

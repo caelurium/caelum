@@ -623,7 +623,9 @@ EXPECTATIONS = {
             "No open pull requests",
         ),
     ),
-    "session-feed-details": Expect(texts=("2 queued", "Draft", "fix/editor-focus", "Reading…")),
+    "session-feed-details": Expect(
+        texts=("2 queued", "Draft", "fix/editor-focus", "Checking mobile navigation", "Reading…"),
+    ),
     "session-feed-search": Expect(
         (("listitem", "Keep keyboard focus in the editor"),),
         texts=("Keep keyboard focus in the editor",),

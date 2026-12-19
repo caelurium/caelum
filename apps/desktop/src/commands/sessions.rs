@@ -22,6 +22,13 @@ pub(crate) struct Filter {
     sidebar_was_open: bool,
 }
 
+pub(crate) fn row_key(session: &FeedSession) -> String {
+    match session {
+        FeedSession::Vm(link) => format!("vm-thread-{}", link.thread),
+        FeedSession::Local(index) => format!("provider-session-{index}"),
+    }
+}
+
 impl Filter {
     pub fn rows(&self, l: &Live) -> Vec<FeedSession> {
         let query = self.search.text.trim().to_lowercase();
@@ -370,10 +377,7 @@ pub fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
             choose(s, target, tx);
         } else {
             live_mut(s).commands.sessions.as_mut().unwrap().cursor = Some(target.clone());
-            tx.scroll_key_center_at(
-                "scoped-sidebar-scroll",
-                (at as f32 + 0.5) * crate::live::SESSION_ROW_HEIGHT,
-            );
+            tx.scroll_center_in_instant("scoped-sidebar-scroll", row_key(target));
         }
     }
     true
