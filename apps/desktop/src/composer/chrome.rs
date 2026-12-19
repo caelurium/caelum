@@ -14,13 +14,6 @@ use caelum_core::{application::Provider, remote::Checkout, templates::Target};
 use rune::{El, Icon, TextEdit, Tx, col, icon, row, text};
 use rune_kit::Kit;
 
-/// Local execution target: a computer, distinct from the terminal dock glyph.
-static COMPUTER: Icon = Icon {
-    name: "computer",
-    view: 16.0,
-    body: r#"<rect x="1.5" y="2" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5 14h6M8 11v3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
-};
-
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Draft {
     Home(u64),
@@ -321,7 +314,7 @@ fn target_chip(s: &Workspace, k: &Kit) -> Option<El> {
     let glyph = if checkout.is_some() {
         &ui::SERVER
     } else {
-        &COMPUTER
+        &ui::COMPUTER
     };
     let target = target_button(glyph, &value, k).expanded(
         l.composer

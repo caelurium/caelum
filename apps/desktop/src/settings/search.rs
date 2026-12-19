@@ -54,7 +54,7 @@ fn default_provider_choice(s: &Workspace) -> bool {
     live(s).app.selectable_providers(project.as_deref()).len() > 1
 }
 
-fn codex_vm_permissions(s: &Workspace) -> bool {
+fn codex_remote_permissions(s: &Workspace) -> bool {
     let Some(scope) = scope(s) else {
         return false;
     };
@@ -291,9 +291,9 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
     SearchEntry {
         page: Page::Providers,
         title: "Permissions",
-        terms: "providers permissions approval sandbox codex vm",
-        target: Target::Row("Default VM permissions-trigger"),
-        available: Some(codex_vm_permissions),
+        terms: "providers permissions approval sandbox codex remote vm ssh",
+        target: Target::Row("Default remote permissions-trigger"),
+        available: Some(codex_remote_permissions),
     },
     SearchEntry {
         page: Page::Providers,
@@ -542,7 +542,11 @@ fn matching_entries(s: &Workspace, query: &str) -> Vec<Hit> {
         .map(|entry| Hit {
             page: entry.page,
             title: entry.title.into(),
-            detail: entry.page.label().into(),
+            detail: if entry.page == Page::Providers {
+                format!("Providers · {}", super::provider_location(live(s)))
+            } else {
+                entry.page.label().into()
+            },
             target: entry.target.clone(),
         })
         .collect();

@@ -1,4 +1,7 @@
-use super::{picker, picker_field, row_key, setting_row, settings_project, settings_provider};
+use super::{
+    picker, picker_field, provider_location, row_key, setting_row, settings_project,
+    settings_provider,
+};
 use crate::{
     Workspace,
     live::{live, live_mut},
@@ -7,8 +10,9 @@ use crate::{
 };
 use caelum_core::application::{CodexPermissions, Provider, Scope};
 use caelum_core::opencode::ORCHESTRATOR_AGENT_ID;
+use caelum_core::remote::native::checkout_id;
 use caelum_protocol::{ProviderChoices, ProviderModelChoice, SubagentChoice};
-use rune::{El, col, el, row, text};
+use rune::{El, col, el, icon, row, text};
 use rune_kit::{ButtonVariant, Kit, SelectAppearance, Switch, glyphs};
 
 const MODEL_WIDTH: f32 = 232.0;
@@ -27,18 +31,47 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let project = settings_project(s);
     let provider = settings_provider(s);
     let available = app.selectable_providers(project.as_deref());
+    let remote = project.as_deref().and_then(checkout_id).is_some();
+    let location = provider_location(live(s));
+    let (glyph, ink) = if remote {
+        (&ui::SERVER, k.c.text_accent)
+    } else {
+        (&ui::COMPUTER, k.c.text_muted)
+    };
+    let title = row()
+        .center_y()
+        .gap(6.)
+        .min_w(0.)
+        .shrink()
+        .child(
+            text("Providers")
+                .font(crate::theme::page_title())
+                .color(k.c.text_base)
+                .mr(6.),
+        )
+        .child(icon(glyph, 14.).color(ink).a11y_hidden())
+        .child(
+            text(&location)
+                .key("settings-provider-location")
+                .font(k.ty.ui_medium)
+                .color(ink)
+                .min_w(0.)
+                .shrink()
+                .truncate_middle()
+                .help(if remote {
+                    format!("Provider defaults for this checkout only\n{location}")
+                } else {
+                    "Provider defaults for all local projects".into()
+                }),
+        );
     let mut heading = row()
         .w_full()
         .center_y()
         .justify_between()
-        .flex_wrap()
         .gap(8.)
-        .child(
-            text("Providers")
-                .font(crate::theme::page_title())
-                .color(k.c.text_base),
-        );
+        .child(title);
     if available.len() > 1 {
+        heading = heading.flex_wrap();
         let names: Vec<String> = available
             .iter()
             .map(|&p| ui::provider_name(p).to_owned())
@@ -69,6 +102,9 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .child(ui::caption(title, k))
                 .child(default_select),
         );
+    }
+    if remote {
+        heading = heading.fill(k.c.surface_base).sticky_top(0.);
     }
     let mut body = col().w_full().child(heading.pb(16.));
     let mut tabs = ui::segmented_track().label("Provider settings");
@@ -124,7 +160,10 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .px(8.0)
         .self_center()
         .label("Reset provider defaults")
-        .help(format!("Reset {} defaults", ui::provider_name(provider)))
+        .help(format!(
+            "Reset {} defaults\n{location}",
+            ui::provider_name(provider)
+        ))
         .key("reset-provider-defaults");
     body = body
         .child(
@@ -201,7 +240,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     .build(k, layers);
     let model = model_picker.trigger(k);
     if provider == Provider::OpenCode {
-        if let Some(id) = caelum_core::remote::native::checkout_id(&scope.project)
+        if let Some(id) = checkout_id(&scope.project)
             && crate::remote::login::is_runner(crate::live::live(s), id)
         {
             body = body.child(setting_row(
@@ -253,9 +292,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .child(ui::divider(k))
             .child(setting_row("Reasoning effort", "", effort, k));
     }
-    if provider == Provider::Codex
-        && caelum_core::remote::native::checkout_id(&scope.project).is_some()
-    {
+    if provider == Provider::Codex && remote {
         let perm_scope = scope.clone();
         let labels: Vec<String> = CodexPermissions::ALL
             .iter()
@@ -264,12 +301,12 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         let current = options.permissions.unwrap_or_default().label();
         body = body.child(ui::divider(k)).child(setting_row(
             "Permissions",
-            "Approval and sandbox policy for Codex in this VM",
+            "Approval and sandbox policy for Codex",
             picker(
                 s,
                 k,
                 layers,
-                "Default VM permissions",
+                "Default remote permissions",
                 &labels,
                 current,
                 move |s, value| {

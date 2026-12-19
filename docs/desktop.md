@@ -787,6 +787,12 @@ page-sized panels. Switching sections resets the page's scroll position. Provide
 defaults/favourites, notification visibility and sounds, worktree storage and
 cleanup policy, legacy settings import and persistence retry live here.
 
+The **Providers** heading shows where edits apply. **Local machine** means
+provider defaults are shared across local projects. **Remote (SSH)** or
+**Remote (VM)** shows the machine and checkout with its own defaults. To
+edit local defaults from a remote session, go back, select a local session
+and reopen **Settings → Providers**.
+
 When multiple providers are available, choose **Default for new sessions** at
 the top of [**Providers**](design/previews/rune-dark-provider-agents.png). Switching provider tabs lets you edit
 each provider’s settings independently. Under **OpenCode**, choose a model and

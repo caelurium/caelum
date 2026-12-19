@@ -1,10 +1,15 @@
 use super::*;
 use crate::live::{live, live_mut};
 use caelum_core::application::{Provider, Scope};
+use serde_json::json;
 
 #[test]
 fn background_model_picker_is_independent_of_chat_and_subagents() {
     let mut rt = design_runtime("provider-agents", (800., 620.));
+    assert_eq!(
+        element(&rt, "settings-provider-location").text.as_deref(),
+        Some("Local machine")
+    );
     let mut scope = live(&rt.state).app.sessions[0].scope.clone();
     scope.provider = Provider::OpenCode;
     let defaults = live(&rt.state).app.provider_options(&scope).cloned();
@@ -24,6 +29,58 @@ fn background_model_picker_is_independent_of_chat_and_subagents() {
         assert!(element(&rt, trigger).focused);
         assert_eq!(app.choices[&scope].subagents, subagents);
     }
+}
+
+#[test]
+fn provider_search_and_model_picker_keep_the_checkout_that_opened_settings() {
+    let mut rt = design_runtime("", (1280., 900.));
+    rt.update(|s, _| crate::remote::scene(s, "ssh-opencode-v1"));
+    advance(&mut rt, 0.2);
+    let app = &live(&rt.state).app;
+    let ssh = app.selected.unwrap();
+    let remote = app.sessions[ssh].scope.clone();
+    let mut local = app.sessions[0].scope.clone();
+    local.provider = remote.provider;
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        app.notices.remove(&remote);
+        app.choices.insert(
+            remote.clone(),
+            serde_json::from_value(json!({
+                "models": [{"id":"deepseek/flash", "name":"DeepSeek Flash", "efforts":[]}],
+                "agents": []
+            }))
+            .unwrap(),
+        );
+        app.select(0);
+        crate::split::open_session(s, ssh, crate::split::SplitOrientation::Vertical);
+    });
+    advance(&mut rt, 0.2);
+    assert_eq!(live(&rt.state).app.selected, Some(0));
+    assert_eq!(crate::split::composer_target(live(&rt.state)), Some(ssh));
+    click(&mut rt, "nav-settings");
+    rt.set_viewport((800., 620.), 1.);
+    search_settings(&mut rt, "session titles");
+    let location = "Remote (SSH) · build-box · /srv/caelum";
+    assert_eq!(
+        element(&rt, "settings-result-0").description,
+        Some(format!("Providers · {location}"))
+    );
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.3);
+    let heading = element(&rt, "settings-provider-location");
+    assert_eq!(heading.text.as_deref(), Some(location));
+    assert!(!heading.text_cut);
+    click(&mut rt, "settings-focus-model-trigger");
+    assert_eq!(
+        element(&rt, "model-settings-location").text.as_deref(),
+        Some(location)
+    );
+    fill(&mut rt, "model-search", "DeepSeek");
+    key(&mut rt, Key::Enter, Mods::default());
+    let app = &live(&rt.state).app;
+    assert_eq!(app.focus_model(&remote), Some("deepseek/flash"));
+    assert_eq!(app.focus_model(&local), None);
 }
 
 #[test]
