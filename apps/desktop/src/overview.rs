@@ -1,4 +1,4 @@
-//! Workspace Overview dashboard: summary cards, grouped sessions, pull requests and worktrees.
+//! Workspace Overview: cross-project sessions, pull requests, worktrees and usage.
 mod cards;
 mod inspector;
 mod navigation;
@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use caelum_core::application::{FeedSession, Provider, SessionBucket, Task};
+use caelum_core::application::{FeedSession, Provider, Task};
 use rune::{Color, El, Icon, Key, KeyEvent, LoopSpec, TextEdit, Tx, el, icon};
 
 use crate::{
@@ -48,20 +48,12 @@ static SPINNER_ARC: Icon = Icon {
     body: r#"<path d="M8 2A6 6 0 0 1 13.258 10.89" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#,
 };
 
-pub(super) fn running_spinner(size: f32, tone: Color, animated: bool) -> El {
+pub(super) fn running_spinner(size: f32, tone: Color) -> El {
     let arc = icon(&SPINNER_ARC, size)
-        .key(if animated {
-            "overview-spinner-arc"
-        } else {
-            "overview-spinner-arc-idle"
-        })
+        .key("overview-spinner-arc")
         .absolute(0.0, 0.0)
-        .color(tone);
-    let arc = if animated {
-        arc.looping(LoopSpec::rotation(0.9))
-    } else {
-        arc
-    };
+        .color(tone)
+        .looping(LoopSpec::rotation(0.9));
     el().size(size, size)
         .a11y_hidden()
         .child(
@@ -106,10 +98,24 @@ pub enum Tab {
     Worktrees,
 }
 
+/// Unread is a presentation split of settled work, not a new session lifecycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Section {
+    Waiting,
+    Unread,
+    Running,
+    Settled,
+}
+
+impl Section {
+    const ALL: [Self; 4] = [Self::Waiting, Self::Unread, Self::Running, Self::Settled];
+}
+
 #[derive(Default)]
 pub(super) struct Frame {
     sidebar: bool,
     metrics: bool,
+    inline_metrics: bool,
     turns: HashSet<usize>,
     ssh_rows: Vec<(String, rune::Live<[f32; 4]>)>,
     ssh_viewports: Vec<rune::Live<[f32; 4]>>,
@@ -120,6 +126,7 @@ impl Frame {
     pub(super) fn reset(&mut self) {
         self.sidebar = false;
         self.metrics = false;
+        self.inline_metrics = false;
         self.turns.clear();
         self.ssh_rows.clear();
         self.ssh_viewports.clear();
@@ -159,10 +166,10 @@ pub struct State {
     summary_open: bool,
     sidebar_open: Option<bool>,
     review_preview: Option<inspector::ReviewPreview>,
-    pub(super) bucket_filter: Option<SessionBucket>,
-    filtered_collapsed: [bool; 3],
+    filter: Option<Section>,
+    filtered_collapsed: [bool; Section::ALL.len()],
     cursor: Option<Target>,
-    collapsed: [Option<bool>; 3],
+    collapsed: [Option<bool>; Section::ALL.len()],
     hold_approval_position: Rc<Cell<bool>>,
     return_to: Option<Screen>,
     pub(super) pending_bookmark: Cell<Option<usize>>,
@@ -182,10 +189,10 @@ impl Default for State {
             summary_open: false,
             sidebar_open: None,
             review_preview: None,
-            bucket_filter: None,
-            filtered_collapsed: [false; 3],
+            filter: None,
+            filtered_collapsed: Default::default(),
             cursor: None,
-            collapsed: [None; 3],
+            collapsed: Default::default(),
             hold_approval_position: Default::default(),
             return_to: None,
             pending_bookmark: Cell::new(None),
@@ -224,25 +231,18 @@ impl State {
         false
     }
 
-    fn bucket_index(bucket: SessionBucket) -> usize {
-        match bucket {
-            SessionBucket::Waiting => 0,
-            SessionBucket::Running => 1,
-            SessionBucket::Settled => 2,
-        }
-    }
-
     fn filtering(&self) -> bool {
-        self.archived || self.bucket_filter.is_some() || !self.search.text.trim().is_empty()
+        self.archived || self.filter.is_some() || !self.search.text.trim().is_empty()
     }
 
     fn reset_results(&mut self, tx: &mut Tx) {
         self.cursor = None;
-        self.filtered_collapsed = [false; 3];
-        // In a narrow pane with metrics expanded, the search field is inside the scroll.
-        if !self.summary_open || self.frame.borrow().sidebar {
-            tx.scroll_to_instant("overview-scroll", 0., 0.);
+        self.filtered_collapsed.fill(false);
+        // In a stacked split, give the shared viewport back to the results.
+        if self.frame.borrow().inline_metrics {
+            self.summary_open = false;
         }
+        tx.scroll_to_instant("overview-scroll", 0., 0.);
     }
 
     pub(crate) fn highlights_worktree(&self, path: &str) -> bool {
@@ -250,11 +250,11 @@ impl State {
             && matches!(&self.cursor, Some(Target::Worktree { project, .. }) if project == path)
     }
 
-    pub(super) fn set_collapsed(&mut self, bucket: SessionBucket, collapsed: bool) {
+    pub(super) fn set_collapsed(&mut self, section: Section, collapsed: bool) {
         if self.filtering() {
-            self.filtered_collapsed[Self::bucket_index(bucket)] = collapsed;
+            self.filtered_collapsed[section as usize] = collapsed;
         } else {
-            self.collapsed[Self::bucket_index(bucket)] = Some(collapsed);
+            self.collapsed[section as usize] = Some(collapsed);
         }
     }
 }
@@ -363,6 +363,10 @@ pub(crate) fn open_split(
 }
 
 fn prepare(l: &mut Live, tx: &mut Tx) {
+    // A fresh visit should always surface new work, even after browsing the archive.
+    l.overview.tab = Tab::Sessions;
+    l.overview.archived = false;
+    l.overview.filter = None;
     l.overview.reset_results(tx);
     l.overview.search.clear();
     l.overview.search.focused = true;
@@ -599,32 +603,24 @@ pub(super) fn next_waiting(s: &mut Workspace, tx: &mut Tx) {
     let l = live_mut(s);
     l.overview.tab = Tab::Sessions;
     l.overview.archived = false;
-    l.overview.bucket_filter = None;
-    l.overview.set_collapsed(SessionBucket::Waiting, false);
-    let mut rows = sessions::ordered_sessions(l);
-    if !l.overview.search.text.trim().is_empty()
-        && !rows
-            .iter()
-            .any(|id| l.app.session_bucket(id) == SessionBucket::Waiting)
-        && l.app.waiting_session_count() > 0
-    {
-        // The header reports all pending requests, including ones outside this filter.
+    l.overview.filter = None;
+    let mut groups = sessions::Groups::new(l, &l.overview.search.text, false);
+    if groups.waiting().is_empty() && !l.overview.search.text.trim().is_empty() {
+        // The shortcut counts pending requests outside the current search too.
+        groups = sessions::Groups::new(l, "", false);
         l.overview.search.clear();
         l.overview.reset_results(tx);
-        l.overview.set_collapsed(SessionBucket::Waiting, false);
-        rows = sessions::ordered_sessions(l);
     }
-    let start = l
+    l.overview.set_collapsed(Section::Waiting, false);
+    let rows = groups.waiting();
+    let next = l
         .overview
         .session_cursor()
         .and_then(|id| rows.iter().position(|r| r == id))
-        .map_or(0, |i| i + 1);
-    if let Some(next) = (start..rows.len())
-        .chain(0..start)
-        .find(|&i| l.app.session_bucket(&rows[i]) == SessionBucket::Waiting)
-    {
-        l.overview
-            .highlight(Target::Session(rows[next].clone()), tx);
+        .and_then(|i| rows.get(i + 1))
+        .or_else(|| rows.first());
+    if let Some(id) = next {
+        l.overview.highlight(Target::Session(id.clone()), tx);
     }
 }
 

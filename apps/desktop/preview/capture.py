@@ -127,7 +127,15 @@ interactions = {
     "remote-handoff-new": ("remote-handoff", [{"t": 0.25, "key": "handoff-new-vm"}]),
     "question-invalid": ("questions", [{"t": 0.25, "key": "question-fixture-target-0"}, {"t": 0.5, "key": "question-submit-fixture"}]),
     "question-pending": ("questions", [{"t": 0.25, "key": "question-submit-fixture"}]),
-    "conversation-overview-idle": ("session-feed", [{"t": 0.25, "key": "nav-overview"}]),
+    "conversation-overview-idle": ("session-feed", [
+        {"t": 0.25, "key": "nav-overview"},
+        {"t": 0.5, "type": "move", "x": 0, "y": 0},
+    ]),
+    "overview-unread": ("conversation-overview", [
+        {"t": 0.25, "type": "key", "name": "Down"},
+        {"t": 0.4, "type": "key", "name": "Down"},
+        {"t": 0.55, "type": "key", "name": "Down"},
+    ]),
     "overview-pr-list": ("session-feed", [{"t": 0.25, "key": "nav-pull-requests"}]),
     "overview-search": ("ssh-worktree", [
         {"t": 0.25, "type": "key", "name": "j", "cmd": True},
@@ -639,6 +647,10 @@ EXPECTATIONS = {
     "session-feed-pr": Expect(
         (("tab", "Overview"), ("tab", "Files changed (12)")),
         texts=("Refine session navigation", "Changes requested"),
+    ),
+    "conversation-overview": Expect(
+        (("button", "Unread 1"), ("button", "Answer question")),
+        texts=("All three providers now keep their own session and model defaults.",),
     ),
     "overview-activity-usage": Expect((("button", "Session statistics"),), texts=("Machines", "Allowances")),
     "native-auth": Expect((("button", "Open Boat"),), texts=("Codex sign-in rejected on this VM (401)",)),

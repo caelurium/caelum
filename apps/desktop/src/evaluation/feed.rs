@@ -434,13 +434,23 @@ fn overview(l: &mut Live) {
             "description":"Should a manual disconnect stop automatic retries?", "default":true}),
         ],
     });
-    l.app.sessions[2].title = "Review the provider adapters".into();
-    l.app.sessions[2].conversation.entries.push(Entry::new(
-        "adapters".into(),
-        EntryKind::Assistant,
-        "All three providers now keep their own session and model defaults.".into(),
-        true,
-    ));
+    let adapters = &mut l.app.sessions[2];
+    adapters.title = "Review the provider adapters".into();
+    adapters.unread = true;
+    adapters.conversation.entries.extend([
+        Entry::new(
+            "defaults".into(),
+            EntryKind::User,
+            "Check that switching providers preserves each model selection.".into(),
+            true,
+        ),
+        Entry::new(
+            "adapters".into(),
+            EntryKind::Assistant,
+            "All three providers now keep their own session and model defaults.".into(),
+            true,
+        ),
+    ]);
     let focus = &mut l.app.sessions[3].conversation;
     focus.begin_turn(None, NOW - 180_000);
     focus.apply(Provider::Codex, "item/agentMessage/delta",

@@ -16,7 +16,7 @@ use rune_kit::{Kit, ScrollBar};
 #[cfg(test)]
 mod tests;
 
-pub(super) const SINGLE_ROW_WIDTH: f32 = 520.0;
+const SINGLE_ROW_WIDTH: f32 = 520.0;
 
 pub(super) fn view(s: &Workspace, pane_width: f32, compact: bool, k: &Kit) -> El {
     let card_width = if pane_width >= SINGLE_ROW_WIDTH {
@@ -32,8 +32,10 @@ pub(super) fn view(s: &Workspace, pane_width: f32, compact: bool, k: &Kit) -> El
         .label("Session statistics")
         .help("Open statistics")
         .on_press(crate::commands::open_stats);
-    let machines = section_card("Machines", machines_card(s, card_width, k), k);
-    let usage = section_card("Allowances", usage::card(s, narrow_card, k), k);
+    let machines =
+        section_card("Machines", machines_card(s, card_width, k), k).key("overview-machines");
+    let usage =
+        section_card("Allowances", usage::card(s, narrow_card, k), k).key("overview-allowances");
     let gap = if compact { 8.0 } else { 12.0 };
     let cards = if pane_width >= SINGLE_ROW_WIDTH {
         row().equal_columns(3).children([activity, machines, usage])

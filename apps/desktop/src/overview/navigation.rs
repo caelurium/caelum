@@ -94,6 +94,9 @@ pub(super) fn targets(l: &Live) -> Vec<Target> {
 
 pub(super) fn search_changed(s: &mut Workspace, tx: &mut Tx) {
     let l = live_mut(s);
+    // Filter buttons should land the results immediately, just like typing.
+    // Otherwise a row can still be sliding in from the bottom of the old list.
+    tx.instant();
     l.overview.reset_results(tx);
     // Capture even the initial highlight by identity. Live updates can change
     // the order between typing a query and pressing Enter.
@@ -118,7 +121,8 @@ pub(super) fn navigate(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         .and_then(|key| rows.iter().position(|row| row.key() == key))
         .or_else(|| match &l.overview.cursor {
             Some(id) => rows.iter().position(|row| row == id),
-            None => Some(0),
+            // Only Enter has an implicit selection. The first arrow selects row one.
+            None => (ev.key == Key::Enter).then_some(0),
         });
     if ev.key == Key::Enter {
         if !tx.key_repeat()

@@ -409,10 +409,16 @@ in its original pane.
 | Dark workspace | ![Reference dark](previews/react-dark.png) | ![Native dark](previews/rune-dark.png) |
 | Light inspector | ![Reference inspector](previews/react-light-inspector.png) | ![Native inspector](previews/rune-light-inspector.png) |
 
-Overview (⌘J) groups sessions into **Waiting for you**, **Running** and
-**Settled**. Questions and approvals have inline actions. The counts above
-the tabs navigate pending requests or filter the list. When there is active
-work, three or more settled sessions start folded. [Search](previews/rune-dark-overview-search-small.png)
+Overview (⌘J) opens on active sessions across projects. **Waiting for you**
+puts questions and approvals first, with actions on the row. **Unread**
+keeps finished replies above **Running** and out of folded history. On wide
+windows, [select a reply](previews/rune-dark-overview-unread.png) to see the
+request and response together without marking it read. **Activity & usage**
+restores the metrics panel.
+
+Tabs and search stay above the scrolling list. The counts below it jump to
+the next request or filter by status. While work is waiting or running,
+three or more **Settled** sessions start folded. [Search](previews/rune-dark-overview-search-small.png)
 reveals matches inside folded groups. Clear the field to restore the previous
 disclosures. The archive button switches the tab to [Archived](previews/rune-light-overview-archive-small.png)
 with its own count. Selecting a live status returns to active sessions.
@@ -430,7 +436,7 @@ Choosing another PR updates that column. At 800 points the
 
 | Conversation overview | Compact overview |
 | --- | --- |
-| ![Active conversations with a question, a running turn, an approval and a queued prompt](previews/rune-dark-conversation-overview.png) | ![The same session groups in compact light mode](previews/rune-light-conversation-overview-small.png) |
+| ![Questions and approvals followed by an unread reply, running work and folded history](previews/rune-dark-conversation-overview.png) | ![The same session groups in compact light mode](previews/rune-light-conversation-overview-small.png) |
 
 | Requested PR changes · compact | Workspace menu · compact |
 | --- | --- |

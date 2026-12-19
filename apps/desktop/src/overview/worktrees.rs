@@ -125,14 +125,8 @@ fn project_list(
         .key("overview-worktrees");
     let mut empty = true;
     for (root, trees) in projects(app, owner, query) {
-        list = list.child(checkouts::section(
-            s,
-            k,
-            &root.path,
-            &trees,
-            layers,
-            owner.is_some(),
-        ));
+        let section = checkouts::section(s, k, &root.path, &trees, layers, owner.is_some());
+        list = list.child(section.key(crate::code_view::source_key(&root.path, "worktree-group")));
         empty = false;
     }
     if !empty {

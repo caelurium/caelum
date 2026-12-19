@@ -1,10 +1,8 @@
-use caelum_core::application::SessionBucket;
-use rune::{El, Icon, ScrollSpec, col, el, icon, row, text};
-use rune_kit::{Kit, ScrollBar};
+use rune::{El, ScrollSpec, col, el, icon, row, text};
+use rune_kit::{Kit, ScrollBar, glyphs};
 
 use super::{
-    SETTLED, Tab, WAITING, cards, next_waiting, on_key, pull_requests, refresh_all,
-    running_spinner, sessions, worktrees,
+    Section, Tab, cards, next_waiting, on_key, pull_requests, refresh_all, sessions, worktrees,
 };
 use crate::{
     Workspace,
@@ -37,110 +35,53 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let pane_width = pane[2] - if sidebar { 321. } else { 0. };
     let compact = pane_width < 700.0 || pane[3] < 680.0;
     let short = pane[3] < 350.;
-    let all_sessions = l.app.dashboard_sessions("", false);
-    let (mut waiting, mut running, mut settled) = (0usize, 0usize, 0usize);
-    for id in &all_sessions {
-        match l.app.session_bucket(id) {
-            SessionBucket::Waiting => waiting += 1,
-            SessionBucket::Running => running += 1,
-            SessionBucket::Settled => settled += 1,
-        }
-    }
-    let pr_count = l.app.open_pull_requests().len();
-    let worktree_count = worktrees::count(l);
-    let header = row()
-        .w_full()
-        .center_y()
-        .flex_wrap()
-        .gap(if pane_width < 560. { 5. } else { 14. })
-        .child(status_counter(
-            &WAITING,
-            format!("{waiting} waiting"),
-            if waiting > 0 {
-                k.c.warning.fg
-            } else {
-                k.c.text_muted
-            },
-            "overview-requests",
-            "Highlight the next session waiting for you",
-            k,
-        ))
-        .child(status_filter_badge(
-            running_spinner(
-                13.0,
-                if running > 0 {
-                    k.c.text_accent
-                } else {
-                    k.c.text_muted
-                },
-                running > 0,
-            ),
-            format!("{running} running"),
-            SessionBucket::Running,
-            l.overview.bucket_filter == Some(SessionBucket::Running),
-            "overview-filter-running",
-            "Filter to running sessions",
-            k,
-        ))
-        .child(status_filter_badge(
-            icon(&SETTLED, 13.0).color(k.c.success.fg).a11y_hidden(),
-            format!("{settled} settled"),
-            SessionBucket::Settled,
-            l.overview.bucket_filter == Some(SessionBucket::Settled),
-            "overview-filter-settled",
-            "Filter to settled sessions",
-            k,
-        ))
-        .child(el().min_w(0.0).grow(1.0))
-        .child(summary_toggle(
-            open,
-            wide,
-            preview.is_some(),
-            pane_width < 480.,
-            k,
-        ));
-    let tabs = tab_bar(
-        s,
-        all_sessions.len(),
-        pr_count,
-        worktree_count,
-        pane_width,
+    let active = sessions::Groups::new(l, "", false);
+    let filter = l
+        .overview
+        .filter
+        .filter(|_| l.overview.tab == Tab::Sessions);
+    let footer = status_bar(&active, filter, pane_width, k).child(summary_toggle(
+        open,
+        wide,
+        preview.is_some(),
+        pane_width < 560.,
         k,
-    );
+    ));
+    let tabs = tab_bar(s, active.total(), pane_width, k);
     let body = match l.overview.tab {
-        Tab::Sessions => sessions::view(s, compact, k),
+        Tab::Sessions => {
+            let groups = if l.overview.archived || !l.overview.search.text.trim().is_empty() {
+                sessions::Groups::new(l, &l.overview.search.text, l.overview.archived)
+            } else {
+                active
+            };
+            sessions::view(s, groups, pane_width, k)
+        }
         Tab::PullRequests => pull_requests::view(s, pane_width, k),
         Tab::Worktrees => worktrees::view(s, k, layers),
     };
     let gap = if short {
         4.
     } else if compact {
-        12.
+        8.
     } else {
-        18.
+        12.
     };
-    let mut page = col()
+    let page = col()
         .grow(1.)
         .min_w(0.)
         .h_full()
         .min_h(0.0)
         .px(if compact { 16.0 } else { 28.0 })
         .pt(if short {
-            6.
-        } else if compact {
-            14.
-        } else {
-            24.
-        })
-        .pb(if short {
             4.
         } else if compact {
-            10.
+            12.
         } else {
             18.
         })
-        .gap(gap)
-        .child(header);
+        .pb(if short { 4. } else { 8. })
+        .child(tabs.mb(gap));
     let mut scroll = col()
         .key("overview-scroll")
         .w_full()
@@ -161,33 +102,43 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             }
         });
     }
-    let summary = if open && !wide {
-        col()
-            .w_full()
-            .gap(if compact { 8.0 } else { 10.0 })
-            .child(ui::divider(k))
-            .child(cards::view(s, pane_width, compact, k))
-            .child(ui::divider(k))
-    } else {
-        ui::divider(k)
-    };
-    let mut overview = row().key("conversation-overview");
-    if open && !wide && (short || pane_width < cards::SINGLE_ROW_WIDTH) {
-        scroll = scroll.gap(gap).child(summary).child(tabs);
-        scroll = l.overview.frame.borrow_mut().ssh_viewport(scroll);
-    } else {
-        page = page.child(summary).child(tabs);
-        if open && !wide {
-            overview = l.overview.frame.borrow_mut().ssh_viewport(overview);
+    let metrics = (open && !wide).then(|| cards::view(s, pane_width, compact, k));
+    let page = match metrics {
+        None => page.child(scroll.child(body).scroll_bar(k)),
+        // A stacked split doesn't have room for two usable scroll areas.
+        Some(metrics) if pane[3] < 440. => {
+            let mut frame = l.overview.frame.borrow_mut();
+            frame.inline_metrics = true;
+            let scroll = scroll.child(metrics).child(ui::divider(k)).child(body);
+            page.child(frame.ssh_viewport(scroll).scroll_bar(k))
         }
-    }
-    overview = overview.child(page.child(scroll.child(body).scroll_bar(k)));
+        Some(metrics) => {
+            let usage = col()
+                .key("overview-usage")
+                .w_full()
+                .max_h(pane[3] * 0.42)
+                .min_h(0.)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(metrics)
+                .scroll_bar(k);
+            page.child(scroll.child(body).scroll_bar(k))
+                .child(ui::divider(k))
+                .child(l.overview.frame.borrow_mut().ssh_viewport(usage))
+        }
+    };
+    let mut overview = row().key("conversation-overview").child(
+        page.child(ui::divider(k))
+            .child(footer.mt(if short { 2. } else { 6. })),
+    );
     if sidebar {
         let rail = col()
             .key("overview-rail")
             .w(320.)
             .h_full()
             .min_h(0.)
+            .fill(k.c.layer_01)
             .px(10.)
             .py(20.)
             .scroll(ScrollSpec {
@@ -209,6 +160,13 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
 }
 
 fn summary_toggle(open: bool, wide: bool, preview: bool, narrow: bool, k: &Kit) -> El {
+    let expanded = open && !preview;
+    let chevron = match (wide, expanded) {
+        (true, true) => &glyphs::CHEVRON_RIGHT,
+        (true, false) => &glyphs::CHEVRON_LEFT,
+        (false, true) => &glyphs::CHEVRON_DOWN,
+        (false, false) => &glyphs::CHEVRON_UP,
+    };
     ui::inline_action(
         row()
             .center_y()
@@ -220,13 +178,18 @@ fn summary_toggle(open: bool, wide: bool, preview: bool, narrow: bool, k: &Kit) 
                 ui::caption(if narrow { "Usage" } else { "Activity & usage" }, k)
                     .group_color(k.c.text_base),
             )
-            .child(ui::disclosure(open && !preview, k)),
+            .child(
+                icon(chevron, 12.)
+                    .color(k.c.icon_muted)
+                    .group_color(k.c.icon_base)
+                    .a11y_hidden(),
+            ),
         k,
     )
     .key("overview-summary-toggle")
     .label("Activity & usage")
-    .expanded(open && !preview)
-    .on_press(move |s: &mut Workspace| {
+    .expanded(expanded)
+    .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
         let state = &mut live_mut(s).overview;
         if preview {
             state.cursor = None;
@@ -234,90 +197,88 @@ fn summary_toggle(open: bool, wide: bool, preview: bool, narrow: bool, k: &Kit) 
             state.sidebar_open = Some(!open);
         } else {
             state.summary_open = !open;
+            if !open {
+                tx.scroll_key_to("overview-cards", 0.);
+            }
         }
     })
 }
 
-fn status_counter(
-    glyph: &'static Icon,
-    label: String,
-    tone: rune::Color,
-    key: &'static str,
-    help: &'static str,
-    k: &Kit,
-) -> El {
-    k.interactive(
-        row()
+fn status_bar(groups: &sessions::Groups, filter: Option<Section>, width: f32, k: &Kit) -> El {
+    let narrow = width < 560.;
+    let mut bar = row()
+        .w_full()
+        .center_y()
+        .flex_wrap()
+        .gap(if narrow { 2. } else { 6. });
+    for section in Section::ALL {
+        let count = groups.count(section);
+        let selected = filter == Some(section);
+        if count == 0 && !selected {
+            continue;
+        }
+        let (key, name) = match section {
+            Section::Waiting => ("overview-requests", "waiting"),
+            Section::Unread => ("overview-filter-unread", "unread"),
+            Section::Running => ("overview-filter-running", "running"),
+            Section::Settled => ("overview-filter-settled", "settled"),
+        };
+        let label = format!("{count} {name}");
+        let ink = if section == Section::Waiting {
+            k.c.warning.fg
+        } else if selected {
+            k.c.text_base
+        } else {
+            k.c.text_muted
+        };
+        let mut action = row()
             .center_y()
-            .gap(5.0)
-            .h(26.0)
-            .px(7.0)
-            .radius(6.0)
-            .child(icon(glyph, 13.0).color(tone).a11y_hidden())
-            .child(text(&label).font(k.ty.small_medium).color(k.c.text_muted)),
-    )
-    .key(key)
-    .role("button")
-    .label(label)
-    .help(help)
-    .focusable(true)
-    .focus_ring(1.5, 0.0, k.c.border_focus)
-    .on_press(next_waiting)
+            .gap(4.)
+            .h(26.)
+            .px(if narrow { 4. } else { 7. })
+            .radius(k.radius.md)
+            .child(
+                text(&label)
+                    .font(k.ty.small_medium)
+                    .color(ink)
+                    .group_color(k.c.text_base),
+            );
+        if section == Section::Waiting {
+            action = action.child(icon(&glyphs::ARROW_RIGHT, 12.).color(ink).a11y_hidden());
+        } else if selected {
+            action = action
+                .fill(ui::tonal_fill(k))
+                .child(icon(&glyphs::CLOSE, 12.).color(ink).a11y_hidden());
+        }
+        let button = ui::inline_action(action, k).key(key).label(label);
+        bar = bar.child(if section == Section::Waiting {
+            button
+                .help("Highlight the next session waiting for you")
+                .on_press(next_waiting)
+        } else {
+            button
+                .help(if selected {
+                    "Show all sessions".into()
+                } else {
+                    format!("Show only {name} sessions")
+                })
+                .focus_selected(selected)
+                .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
+                    let o = &mut live_mut(s).overview;
+                    o.tab = Tab::Sessions;
+                    o.archived = false;
+                    o.filter = (!selected).then_some(section);
+                    super::navigation::search_changed(s, tx);
+                })
+        });
+    }
+    bar.child(el().min_w(0.).grow(1.))
 }
 
-fn status_filter_badge(
-    lead: El,
-    label: String,
-    bucket: SessionBucket,
-    active: bool,
-    key: &'static str,
-    help: &'static str,
-    k: &Kit,
-) -> El {
-    k.interactive(
-        row()
-            .center_y()
-            .gap(5.0)
-            .h(26.0)
-            .px(7.0)
-            .radius(6.0)
-            .fill(if active {
-                ui::tonal_fill(k)
-            } else {
-                rune::Color::TRANSPARENT
-            })
-            .child(lead)
-            .child(text(&label).font(k.ty.small_medium).color(if active {
-                k.c.text_base
-            } else {
-                k.c.text_muted
-            })),
-    )
-    .key(key)
-    .role("button")
-    .label(label)
-    .help(help)
-    .focusable(true)
-    .focus_selected(active)
-    .focus_ring(1.5, 0.0, k.c.border_focus)
-    .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
-        let o = &mut live_mut(s).overview;
-        o.tab = Tab::Sessions;
-        o.archived = false;
-        o.bucket_filter = (o.bucket_filter != Some(bucket)).then_some(bucket);
-        super::navigation::search_changed(s, tx);
-    })
-}
-
-fn tab_bar(
-    s: &Workspace,
-    session_count: usize,
-    pr_count: usize,
-    worktree_count: usize,
-    width: f32,
-    k: &Kit,
-) -> El {
+fn tab_bar(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
     let l = live(s);
+    let pr_count = l.app.open_pull_requests().len();
+    let worktree_count = worktrees::count(l);
     let placeholder = match l.overview.tab {
         Tab::Sessions => "Filter sessions…",
         Tab::PullRequests => "Filter pull requests…",
@@ -337,7 +298,7 @@ fn tab_bar(
     } else {
         ("Sessions", session_count)
     };
-    let mut tabs = ui::segmented_track().label("Overview");
+    let mut tabs = ui::segmented_track().key("overview-tabs").label("Overview");
     for (tab, key, title, count) in [
         (
             Tab::Sessions,
@@ -370,6 +331,7 @@ fn tab_bar(
         );
     }
     let controls = row()
+        .key("overview-controls")
         .w_full()
         .center_y()
         .gap(if width < 700. { 5. } else { 8. })
@@ -388,7 +350,7 @@ fn tab_bar(
             .on_press(|s: &mut Workspace, tx: &mut rune::Tx| {
                 let o = &mut live_mut(s).overview;
                 o.archived = !o.archived;
-                o.bucket_filter = None;
+                o.filter = None;
                 super::navigation::search_changed(s, tx);
             })
             .build(k)

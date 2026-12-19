@@ -114,7 +114,8 @@ fn reopening_the_sidebar_gives_overview_its_own_resizable_column() {
         advance(&mut rt, 0.4);
         assert_eq!(element(&rt, "sidebar-pane").rect[2], 260.);
         assert_eq!(element(&rt, "conversation-overview").rect[0], 260.);
-        assert!(element(&rt, "overview-requests").visible[0] >= 260.);
+        assert!(element(&rt, "overview-tab-sessions").visible[0] >= 260.);
+        assert!(element(&rt, "overview-filter-unread").visible[0] >= 260.);
         let draft = if open {
             click(&mut rt, "sidebar-toggle");
             advance(&mut rt, 0.4);

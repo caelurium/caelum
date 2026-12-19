@@ -468,15 +468,12 @@ pub(super) fn card(s: &Workspace, compact: bool, k: &Kit) -> El {
                                 }))
                         }))
                         .child(
-                            row()
-                                .w(if compact { 26.0 } else { 30.0 })
-                                .justify_end()
-                                .child(
-                                    text(format!("{:.0}%", entry.percent))
-                                        .font(k.ty.small_medium)
-                                        .color(alert.unwrap_or(k.c.text_muted))
-                                        .group_color(alert.unwrap_or(k.c.text_base)),
-                                ),
+                            row().min_w(30.0).justify_end().child(
+                                text(format!("{:.0}%", entry.percent))
+                                    .font(k.ty.small_medium)
+                                    .color(alert.unwrap_or(k.c.text_muted))
+                                    .group_color(alert.unwrap_or(k.c.text_base)),
+                            ),
                         ),
                     k,
                 )

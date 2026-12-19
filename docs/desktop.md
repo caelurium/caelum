@@ -153,14 +153,21 @@ return to its transcript and draft. In **Settings → Remote machines**, use
 
 ### Overview
 
-**Overview** (**⌘J**, **Ctrl+J** on Linux) groups sessions across checkouts,
-including VMs. **Waiting for you** puts questions and approvals first. Click
-the waiting count to highlight the next request, or use the running and settled
-counts to filter the list. While other sessions are waiting or running, three or
-more settled sessions start collapsed. Expand **Settled** or search to find them.
-Expand **Activity & usage** for the 14-day activity chart, machines and provider
-allowances. Select a session to return to its reading position, or press Escape
-to go back without changing your draft. Overview and pull request review
+**Overview** (**⌘J**, **Ctrl+J** on Linux) opens [active sessions](design/previews/rune-light-conversation-overview-small.png)
+across your checkouts and VMs. **Waiting for you** puts questions and approvals
+first. **Unread** shows new replies above **Running** so you can catch up
+without expanding **Settled**. When work is waiting or running, **Settled**
+starts collapsed if it has three or more sessions.
+
+Click the waiting count at the bottom to jump to the next request. Click
+**Unread**, **Running** or **Settled** in that bar to filter, then click again
+to clear the filter. Search also finds sessions inside collapsed groups.
+Use ↑/↓ to select a result and Enter to open it at your reading position.
+On wide windows, select a session to [preview the request and reply](design/previews/rune-dark-overview-unread.png)
+without marking it read. **Activity & usage** brings back the 14-day activity
+chart, machines and provider allowances.
+
+Press Escape to go back without changing your draft. Overview and pull request review
 temporarily tuck away the sidebar, inspector and terminal. In Overview, use
 the sidebar toggle to reopen the session list beside the dashboard. You can
 resize it or open Files or Terminal. Returning to the conversation restores

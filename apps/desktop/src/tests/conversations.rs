@@ -146,6 +146,7 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
         let first_request = element(&rt, "overview-session-1");
         assert!(first_request.visible[3] >= first_request.rect[3] - 1.0);
         assert!(rt.find("overview-group-Waiting").is_some());
+        assert!(rt.find("overview-group-Unread").is_some());
         assert!(rt.find("overview-group-Running").is_some());
         assert!(rt.find("overview-group-Settled").is_some());
         assert!(tile_shows(
@@ -204,6 +205,7 @@ fn narrow_overview_keeps_its_counters_and_feed_in_view() {
     let mut rt = design_runtime("conversation-overview", (610.0, 620.0));
     let keys = [
         "overview-requests",
+        "overview-filter-unread",
         "overview-filter-running",
         "overview-filter-settled",
     ];
@@ -225,7 +227,7 @@ fn narrow_overview_keeps_its_counters_and_feed_in_view() {
     );
     reveal(&mut rt, "overview-group-Settled");
     click(&mut rt, "overview-group-Settled");
-    reveal(&mut rt, "overview-session-2");
+    reveal(&mut rt, "overview-session-0");
 }
 
 #[test]
@@ -250,6 +252,7 @@ fn overview_does_not_activate_a_different_thread_when_the_selection_disappears()
         let sessions = &mut live_mut(s).app.sessions;
         sessions[3].title = "Build workspace".into();
         sessions[4].title = "Build website".into();
+        sessions[4].unread = false;
     });
     overview_shortcut(&mut rt);
     fill(&mut rt, "overview-search", "build");
@@ -492,6 +495,7 @@ fn overview_archive_shows_the_remote_owner_and_resets_live_status_filters() {
     advance(&mut rt, 0.2);
     let archived = live(&rt.state).app.last_archived().unwrap();
     click(&mut rt, "dismiss-archive");
+    rt.update(|s, _| live_mut(s).app.sessions[1].conversation.set_working(true));
     overview_shortcut(&mut rt);
     click(&mut rt, "overview-filter-running");
     click(&mut rt, "overview-archived");
@@ -645,8 +649,16 @@ fn overview_excerpts_wrap_within_their_rows_and_settled_rows_stay_compact() {
     assert!(snippet.rect[1] + height <= row.visible[1] + row.visible[3] + 1.0);
     reveal(&mut rt, "overview-group-Settled");
     click(&mut rt, "overview-group-Settled");
-    reveal(&mut rt, "overview-session-2");
-    assert!(element(&rt, "overview-session-2").rect[3] + height <= row.rect[3] + 1.0);
+    reveal(&mut rt, "overview-session-0");
+    let settled = element(&rt, "overview-session-0");
+    assert!(tile_shows(&rt, "overview-session-0", "Draft"));
+    assert!(
+        settled.rect[3] < row.rect[3],
+        "settled previews use at most one line"
+    );
+    rt.update(|s, _| live_mut(s).app.sessions[0].conversation.entries.clear());
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, "overview-session-0").rect[3] + height <= row.rect[3] + 1.0);
 }
 
 #[test]
@@ -773,7 +785,7 @@ fn overview_windows_large_projects_and_finds_sessions_outside_the_sidebar_filter
     rt.update(|s, _| {
         live_mut(s)
             .overview
-            .set_collapsed(caelum_core::application::SessionBucket::Settled, false)
+            .set_collapsed(crate::overview::Section::Settled, false)
     });
     advance(&mut rt, 0.2);
     rt.update(|_, tx| tx.scroll_center_in_instant("overview-scroll", distant));
@@ -785,7 +797,7 @@ fn overview_windows_large_projects_and_finds_sessions_outside_the_sidebar_filter
         rt.update(|s, _| {
             live_mut(s)
                 .overview
-                .set_collapsed(caelum_core::application::SessionBucket::Running, collapsed);
+                .set_collapsed(crate::overview::Section::Running, collapsed);
         });
         advance(&mut rt, 0.4);
         assert!((element(&rt, distant).rect[1] - anchor.rect[1]).abs() < 1.0);
@@ -824,6 +836,7 @@ fn overview_opens_the_scoped_vm_thread_and_preserves_its_draft() {
     let vm = target.key.unwrap();
     assert!(tile_shows(&rt, &vm, "dev-01"));
     assert!(tile_shows(&rt, &vm, "Running cargo"));
+    assert!(tile_shows(&rt, &vm, "Draft"));
     click(&mut rt, "overview-session-0");
     click(&mut rt, "overview-preview-open");
     assert_eq!(live(&rt.state).panels.screen, Screen::Conversation);
@@ -869,8 +882,7 @@ fn request_shortcut_leads_to_the_actual_input_and_the_title_browses_prompts() {
 }
 
 #[test]
-fn overview_status_filter_badges_toggle_bucket_filtering() {
-    use caelum_core::application::SessionBucket;
+fn overview_status_filters_isolate_a_section_and_restore_disclosures() {
     let mut rt = design_runtime("conversation-overview", (1280., 1000.));
     assert!(rt.find("overview-filter-running").is_some());
     assert!(rt.find("overview-filter-settled").is_some());
@@ -879,18 +891,16 @@ fn overview_status_filter_badges_toggle_bucket_filtering() {
     assert!(rt.find("overview-session-0").is_some());
     fill(&mut rt, "overview-search", "");
     click(&mut rt, "overview-filter-running");
-    assert_eq!(
-        live(&rt.state).overview.bucket_filter,
-        Some(SessionBucket::Running)
-    );
+    assert!(element(&rt, "overview-filter-running").item_selected);
+    assert!(rt.find("overview-session-3").is_some());
+    assert!(rt.find("overview-session-1").is_none());
     click(&mut rt, "overview-filter-settled");
-    assert_eq!(
-        live(&rt.state).overview.bucket_filter,
-        Some(SessionBucket::Settled)
-    );
+    assert!(element(&rt, "overview-filter-settled").item_selected);
+    assert!(rt.find("overview-session-3").is_none());
     assert!(rt.find("overview-session-0").is_some());
     click(&mut rt, "overview-filter-settled");
-    assert_eq!(live(&rt.state).overview.bucket_filter, None);
+    assert!(!element(&rt, "overview-filter-settled").item_selected);
+    assert!(rt.find("overview-session-1").is_some());
     assert!(rt.find("overview-session-0").is_none());
     click(&mut rt, "overview-group-Settled");
     assert!(rt.find("overview-session-0").is_some());

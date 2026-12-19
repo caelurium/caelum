@@ -1,6 +1,124 @@
 use super::*;
 
 #[test]
+fn overview_keeps_unread_out_of_folded_history_and_previews_without_acknowledging() {
+    let mut rt = design_runtime("conversation-overview", (1280., 900.));
+    let y = |key| element(&rt, key).rect[1];
+    assert!(y("overview-session-4") < y("overview-group-Unread"));
+    assert!(y("overview-session-2") < y("overview-group-Running"));
+    assert!(rt.find("overview-session-0").is_none());
+    assert!(tile_shows(&rt, "overview-session-2", "All three providers"));
+    click(&mut rt, "overview-filter-unread");
+    assert!(
+        rt.find("overview-session-4").is_none(),
+        "approval takes priority over unread"
+    );
+    click(&mut rt, "overview-session-2");
+    assert!(tile_shows(
+        &rt,
+        "overview-preview",
+        "Check that switching providers"
+    ));
+    assert!(tile_shows(&rt, "overview-preview", "All three providers"));
+    assert!(live(&rt.state).app.sessions[2].unread);
+
+    rt.update(|s, _| live_mut(s).app.sessions[2].conversation.set_working(true));
+    advance(&mut rt, 0.3);
+    assert!(rt.find("overview-preview").is_none());
+    assert!(tile_shows(&rt, "overview-scroll", "No unread sessions"));
+    click(&mut rt, "overview-filter-unread");
+    assert!(rt.find("overview-session-2").is_some());
+    assert!(rt.find("overview-group-Unread").is_none());
+    assert!(rt.find("overview-session-0").is_none());
+}
+
+#[test]
+fn reopening_overview_returns_to_live_work_after_browsing_history() {
+    let mut rt = design_runtime("conversation-overview", (800., 620.));
+    click(&mut rt, "overview-filter-settled");
+    assert!(rt.find("overview-approve-4").is_none());
+    click(&mut rt, "overview-session-0");
+    assert_eq!(live(&rt.state).panels.screen, Screen::Conversation);
+    overview_shortcut(&mut rt);
+    assert_eq!(live(&rt.state).panels.screen, Screen::Overview);
+    assert!(rt.find("overview-approve-4").is_some());
+    click(&mut rt, "overview-archived");
+    key(&mut rt, Key::Escape, Mods::default());
+    overview_shortcut(&mut rt);
+    assert!(rt.find("overview-answer-1").is_some());
+    click(&mut rt, "overview-session-2");
+    assert_eq!(live(&rt.state).app.selected, Some(2));
+    overview_shortcut(&mut rt);
+    assert!(rt.find("overview-group-Unread").is_none());
+    click(&mut rt, "overview-filter-settled");
+    assert!(rt.find("overview-session-2").is_some());
+}
+
+#[test]
+fn overview_arrows_start_at_the_first_request_and_follow_an_unread_reply() {
+    let mut rt = design_runtime("conversation-overview", (1280., 900.));
+    for index in [1, 4, 2] {
+        key(&mut rt, Key::Down, Mods::default());
+        assert!(element(&rt, &format!("overview-session-{index}")).item_selected);
+    }
+    assert!(live(&rt.state).app.sessions[2].unread);
+    rt.update(|s, _| live_mut(s).app.sessions[2].conversation.set_working(true));
+    advance(&mut rt, 0.2);
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(live(&rt.state).app.selected, Some(2));
+}
+
+#[test]
+fn overview_does_not_pair_a_vm_prompt_with_an_earlier_reply() {
+    use caelum_core::remote::{Line, Speaker};
+    let mut rt = design_runtime("", (1280., 900.));
+    rt.update(|s, _| crate::remote::scene(s, "remote-machine"));
+    advance(&mut rt, 0.2);
+    key(&mut rt, Key::Escape, Mods::default());
+    overview_shortcut(&mut rt);
+    fill(&mut rt, "overview-search", "health check");
+    assert!(tile_shows(
+        &rt,
+        "overview-preview",
+        "I added a health check"
+    ));
+    rt.update(|s, _| {
+        let saved = &mut live_mut(s).app.remote.saved;
+        let checkout = saved.checkouts.get_mut("checkout-example").unwrap();
+        checkout
+            .thread
+            .lines
+            .push(Line::new(Speaker::You, "Can you test it?"));
+    });
+    advance(&mut rt, 0.2);
+    assert!(tile_shows(&rt, "overview-preview", "Can you test it?"));
+    assert!(!tile_shows(
+        &rt,
+        "conversation-overview",
+        "I added a health check"
+    ));
+}
+
+#[test]
+fn stacked_overview_keeps_search_reachable_while_viewing_usage() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    rt.update(|s, _| crate::split::open_session(s, 3, crate::split::SplitOrientation::Horizontal));
+    advance(&mut rt, 0.3);
+    overview_shortcut(&mut rt);
+    let search = element(&rt, "overview-search").rect;
+    click(&mut rt, "overview-summary-toggle");
+    advance(&mut rt, 0.3);
+    let activity = element(&rt, "overview-statistics");
+    assert!(activity.visible[3] >= activity.rect[3] - 1.);
+    assert_eq!(element(&rt, "overview-search").rect, search);
+    fill(&mut rt, "overview-search", "rune editor");
+    assert!(rt.find("overview-statistics").is_none());
+    let hit = element(&rt, "overview-session-3");
+    assert!(hit.visible[3] >= hit.rect[3] - 1.);
+    assert!(hit.item_selected);
+}
+
+#[test]
 fn wide_overview_previews_a_selection_and_restores_metrics_without_leaving_the_list() {
     let mut rt = design_runtime("conversation-overview", (1600., 950.));
     let rail = element(&rt, "overview-rail");

@@ -6,8 +6,11 @@ use crate::{
 };
 use caelum_core::application::{
     FeedSession, Task,
-    presentation::{Check, TurnPreview, latest_assistant_message},
+    presentation::{
+        Check, TurnPreview, excerpt, latest_assistant_message, latest_message, turn_start,
+    },
 };
+use caelum_core::remote::Speaker;
 use rune::{El, col, row, text};
 use rune_kit::Kit;
 use std::time::{Duration, Instant};
@@ -117,7 +120,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> Option<El> {
 fn session(s: &Workspace, id: &FeedSession, k: &Kit) -> Option<El> {
     let l = live(s);
     let mut body = col().w_full().gap(10.);
-    match id {
+    let reply = match id {
         FeedSession::Local(index) => {
             let session = l.app.sessions.get(*index)?;
             body = body
@@ -130,15 +133,24 @@ fn session(s: &Workspace, id: &FeedSession, k: &Kit) -> Option<El> {
                     ),
                     k,
                 ));
-            if let Some((value, tone)) = sessions::local_excerpt(s, *index, k) {
-                body = body.child(detail(value, k).color(tone));
+            let activity = sessions::local_excerpt(s, *index, k);
+            if let Some((value, tone)) = &activity {
+                body = body.child(detail(value, k).color(*tone));
             }
-            if let Some(reply) = latest_assistant_message(&session.conversation.entries) {
-                body = body
-                    .child(ui::divider(k))
-                    .child(ui::caption("Latest reply", k))
-                    .child(detail(reply, k));
+            // Keep the request and reply from the same turn. Both excerpts omit
+            // attached context and only use messages already in memory.
+            let mut turn = session.conversation.entries.as_slice();
+            if let Some(start) = turn_start(turn, turn.len()) {
+                turn = &turn[start..];
+                if let Some((_, prompt)) = latest_message(&turn[..1])
+                    && let Some(prompt) = sessions::snippet(prompt, session.display_title())
+                {
+                    body = body.child(exchange("You", prompt, k));
+                }
             }
+            latest_assistant_message(turn)
+                .filter(|reply| !activity.is_some_and(|(text, _)| text.ends_with(reply)))
+                .and_then(|reply| sessions::snippet(reply, session.display_title()))
         }
         FeedSession::Vm(link) => {
             let (checkout, thread) = link.resolve(&l.app.remote.saved)?;
@@ -149,10 +161,36 @@ fn session(s: &Workspace, id: &FeedSession, k: &Kit) -> Option<El> {
                 body = body
                     .child(detail(turn.label, k))
                     .children(turn.text.map(|t| detail(t, k)));
+                None
+            } else {
+                if let Some(line) = thread
+                    .lines
+                    .iter()
+                    .rev()
+                    .find(|line| line.speaker == Speaker::You)
+                    && let Some(prompt) = sessions::snippet(excerpt(&line.text), thread.title())
+                {
+                    body = body.child(exchange("You", prompt, k));
+                }
+                sessions::vm_reply(thread)
             }
         }
-    }
-    Some(body)
+    };
+    Some(body.children(reply.map(|reply| exchange("Latest reply", reply, k))))
+}
+
+fn exchange(label: &str, message: String, k: &Kit) -> El {
+    col()
+        .w_full()
+        .gap(6.)
+        .child(ui::divider(k))
+        .child(ui::caption(label, k))
+        .child(
+            text(message)
+                .font(k.ty.ui)
+                .color(k.c.text_base)
+                .wrap_anywhere(),
+        )
 }
 
 fn review(l: &Live, project: &str, url: &str, k: &Kit) -> Option<El> {
