@@ -138,19 +138,27 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         }))
         .child(submit);
     let shells = crate::shells::view(s, k, index);
+    let strip = crate::subagents::composer_strip(s, k, index);
+    let has_queue = !session.queue.is_empty() || !session.inbox.items.is_empty();
     let activity = activity(session, live.app.needs_input(session))
         .filter(|a| {
-            a.kind != ActivityKind::Input
+            // Task counts already describe the generic working state. The
+            // queue has its own header; preserve its progress and any foreground work.
+            let redundant = strip.is_some()
+                && !has_queue
+                && !session.submitting()
+                && a.kind == ActivityKind::Working
+                && session.conversation.foreground_entry().is_none();
+            !redundant
+                && a.kind != ActivityKind::Input
                 && (a.kind != ActivityKind::Background || shells.is_none())
         })
         .map(|a| crate::activity::indicator(&a, session.options.agent.as_deref(), k));
-    let has_queue = !session.queue.is_empty() || !session.inbox.items.is_empty();
     let status = if has_queue {
         Some(crate::panels::queue_section(s, k, index, activity))
     } else {
         activity.map(El::w_full)
     };
-    let strip = crate::subagents::composer_strip(s, k, index);
     let strip_gap = 4.0;
     let strip_space = strip
         .as_ref()

@@ -94,6 +94,42 @@ fn growing_composer_leaves_transcript_space_and_all_controls_reachable() {
 }
 
 #[test]
+fn short_panes_keep_the_waiting_task_visible_and_escape_scoped_to_the_queue() {
+    let mut rt = design_runtime("thread-subagents", (800., 620.));
+    let tasks = "subagents-composer-toggle";
+    let queue = "toggle-queued-messages";
+    click(&mut rt, tasks);
+    click(&mut rt, queue);
+    advance(&mut rt, 0.4);
+    let transcript = element(&rt, "live-transcript-0").rect;
+    let composer = element(&rt, "message-composer").rect;
+    assert!(composer[1] - transcript[1] >= 180.);
+    let first = element(&rt, "subagent-task-0-opencode-tool-review-0");
+    assert_eq!(first.description.as_deref(), Some("Waiting"));
+    assert!(first.visible[3] >= first.rect[3] - 1.);
+    assert!(element(&rt, queue).focused);
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    assert_eq!(element(&rt, queue).expanded, Some(false));
+    assert_eq!(element(&rt, tasks).expanded, Some(true));
+    assert!(!crate::live::live(&rt.state).app.sessions[0].stopping());
+
+    rt.update(|s, _| crate::live::live_mut(s).app.sessions[0].queue.clear());
+    advance(&mut rt, 0.3);
+    assert!(rt.find("session-activity").is_none());
+    rt.update(|s, _| {
+        crate::live::live_mut(s).app.sessions[0]
+            .conversation
+            .set_retrying(true);
+    });
+    advance(&mut rt, 0.3);
+    assert_eq!(
+        element(&rt, "session-activity").label.as_deref(),
+        Some("Retrying…")
+    );
+}
+
+#[test]
 fn idle_composer_keeps_one_bar_and_a_smaller_transcript_reservation() {
     let mut rt = design_runtime("composer-empty", (1280.0, 1000.0));
     advance(&mut rt, 0.3);

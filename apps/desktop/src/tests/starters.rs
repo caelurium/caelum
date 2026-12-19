@@ -72,13 +72,19 @@ fn home_starter_fills_the_draft_without_sending() {
 }
 
 #[test]
-fn home_starters_hide_when_the_draft_has_content() {
-    let mut rt = design_runtime("home", (800.0, 620.0));
-    assert!(rt.find("home-starter-0").is_some());
-
-    fill(&mut rt, "home-draft", "Keep this draft");
-
-    assert!(rt.find("home-starter-0").is_none());
+fn home_starters_hide_without_moving_the_editor_or_send() {
+    for size in [(800., 620.), (1280., 1000.)] {
+        let mut rt = design_runtime("home", size);
+        assert!(rt.find("home-starter-0").is_some());
+        assert!(rt.find("home-open-folder").is_none());
+        let controls =
+            |rt: &Runtime<Workspace>| ["home-draft", "home-send"].map(|key| element(rt, key).rect);
+        let before = controls(&rt);
+        fill(&mut rt, "home-draft", "Keep this draft");
+        advance(&mut rt, 0.4);
+        assert!(rt.find("home-starter-0").is_none());
+        assert_eq!(controls(&rt), before);
+    }
 }
 
 #[test]

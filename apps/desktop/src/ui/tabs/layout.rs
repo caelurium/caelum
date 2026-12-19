@@ -3,6 +3,8 @@ use super::{Label, State};
 use rune_kit::shell::{TabDragMode, TabDragPhase, TabDragState, TabOverflow};
 
 pub(super) const GAP: f32 = 3.;
+pub(super) const LIST: &str = "thread-tabs-bar-list";
+pub(super) const SCROLL: &str = "thread-tabs-bar-scroll";
 const NEW_TAB: f32 = 20.;
 const SWITCHER: f32 = 24.;
 const MIN_WIDTH: f32 = 100.;
@@ -13,6 +15,37 @@ pub(super) const TITLE_END: f32 = 26.;
 // a fade on active, hovered and marked tabs.
 const WITH_SLOT: f32 = 38. + 20.;
 const FADE: f32 = 16.;
+
+// Keep the title slot (none on Home) and its space while pointing. Selection,
+// activity and accessibility still follow the live tab. A projectless thread
+// can gain an Attach action and change the space available in the titlebar.
+#[derive(Clone, Copy)]
+pub(super) struct PointerLayout {
+    pub title: Option<usize>,
+    pub viewport: Option<f32>,
+}
+
+impl State {
+    // Rune replaces the drag distance with a uniform slot on release.
+    // Resolve the last move against the same widths as the preview, even
+    // when that move and the release arrive before the next paint.
+    pub(super) fn track_drag(&mut self, widths: &[f32]) -> &mut TabDragState {
+        self.drop_slot = placement(&self.drag, widths).map(|p| p.to);
+        &mut self.drag
+    }
+}
+
+// Rune reveals partially visible tabs on press. Keep the tab under the
+// pointer for that commit; leaving the strip reveals the new selection.
+pub(super) fn keep_scroll(left: Option<f32>, tx: &mut rune::Tx) {
+    if let Some(left) = left {
+        tx.read_layout(LIST, move |_: &mut crate::Workspace, rect, tx| {
+            if let Some([x, ..]) = rect {
+                tx.scroll_to_instant(SCROLL, left - x, 0.);
+            }
+        });
+    }
+}
 
 pub(super) fn font(k: &rune_kit::Kit) -> rune::TextStyle {
     rune::TextStyle {
@@ -182,7 +215,7 @@ fn widths(labels: &[Label], selected: Option<usize>, viewport: f32) -> Vec<f32> 
 #[derive(Clone, Copy)]
 pub(super) struct Placement {
     from: usize,
-    pub to: usize,
+    to: usize,
     delta: f32,
     space: f32,
 }

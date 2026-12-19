@@ -176,6 +176,27 @@ fn home_send_moves_context_into_a_fresh_session_and_focuses_its_editor() {
 }
 
 #[test]
+fn the_first_folder_can_be_chosen_directly_or_cancelled_back_to_the_draft() {
+    let mut rt = design_runtime("home-empty", (800., 620.));
+    let sessions = live(&rt.state).app.sessions.len();
+    fill(&mut rt, "home-draft", "Keep my draft");
+    click(&mut rt, "home-open-folder");
+    rt.resolve_file_dialog(None).unwrap();
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, "home-draft").focused);
+    assert!(live(&rt.state).app.home.draft.project.is_none());
+    rt.paste(" here");
+    click(&mut rt, "home-open-folder");
+    rt.resolve_file_dialog(Some("/first".into())).unwrap();
+    advance(&mut rt, 0.2);
+    let l = live(&rt.state);
+    assert_eq!(l.home.editor.text, "Keep my draft here");
+    assert_eq!(l.app.sessions.len(), sessions);
+    assert!(l.app.home.opening());
+    assert!(rt.find("home-open-folder").is_none());
+}
+
+#[test]
 fn choosing_a_folder_from_home_preserves_input_and_creates_no_session() {
     let mut rt = design_runtime("home-empty", (800.0, 620.0));
     let count = live(&rt.state).app.sessions.len();

@@ -2,7 +2,7 @@
 use std::rc::Rc;
 
 use caelum_core::application::{Attachment, presentation::TurnSummary};
-use rune::{El, col, row};
+use rune::{El, Key, Tx, col, row};
 use rune_kit::{
     ButtonVariant, Kit, ScrollBar,
     diff::{DiffLabel, DiffState, DiffView},
@@ -19,13 +19,50 @@ use crate::{
 pub(super) struct Edits {
     owner: usize,
     summary: Rc<TurnSummary>,
-    file: Option<usize>,
+    file: Option<File>,
     // An apply_patch payload can contain several file diffs. Keep the original
     // capture behind each header rather than looking it up by a display path.
     sources: Vec<usize>,
-    trigger: String,
+    row_id: String,
     diff: DiffState,
     reveal: Option<usize>,
+}
+
+// Step through the same rows that can be opened from the transcript. A row
+// without a patch is informational and a row with several diffs is one step.
+#[derive(Clone, Copy)]
+struct File {
+    source: usize,
+    position: usize,
+    total: usize,
+    previous: Option<usize>,
+    next: Option<usize>,
+}
+
+impl File {
+    fn new(summary: &TurnSummary, source: usize) -> Self {
+        let mut file = Self {
+            source,
+            position: 0,
+            total: 0,
+            previous: None,
+            next: None,
+        };
+        for (i, entry) in summary.files.iter().enumerate() {
+            if entry.patch.trim().is_empty() {
+                continue;
+            }
+            file.total += 1;
+            if i < source {
+                file.previous = Some(i);
+            } else if i == source {
+                file.position = file.total;
+            } else if file.next.is_none() {
+                file.next = Some(i);
+            }
+        }
+        file
+    }
 }
 
 fn current(s: &Workspace) -> Option<&Edits> {
@@ -52,8 +89,11 @@ fn diff_mut(s: &mut Workspace) -> &mut DiffState {
     &mut current_mut(s).diff
 }
 
-pub(super) fn inspecting(s: &Workspace, key: &str) -> bool {
-    current(s).is_some_and(|edits| edits.file.is_some() && edits.trigger == key)
+pub(super) fn inspecting(s: &Workspace, owner: usize, row_id: &str) -> Option<usize> {
+    current(s)
+        .filter(|edits| edits.owner == owner && edits.row_id == row_id)?
+        .file
+        .map(|f| f.source)
 }
 
 pub(super) fn open(
@@ -61,7 +101,7 @@ pub(super) fn open(
     owner: usize,
     summary: &Rc<TurnSummary>,
     file: Option<usize>,
-    trigger: &str,
+    row_id: &str,
 ) {
     // Pressing a child action bypasses the split's own press handler. Capture
     // the origin only after the pane that owns this turn has the composer.
@@ -94,9 +134,9 @@ pub(super) fn open(
     let edits = Edits {
         owner,
         summary: summary.clone(),
-        file,
+        file: file.map(|source| File::new(summary, source)),
         sources,
-        trigger: trigger.into(),
+        row_id: row_id.into(),
         diff,
         reveal: None,
     };
@@ -109,8 +149,24 @@ pub(super) fn open(
     super::visit(l, placement, |panels| {
         panels.overlay = Some(Overlay::Recorded(Box::new(edits)))
     });
-    l.panels.return_focus_to(trigger.into());
     l.panels.focus_route("recorded-diff");
+}
+
+// Replace the route (including its callback generation), keeping the original
+// transcript row as Back's destination even after stepping through other files.
+fn replace(s: &mut Workspace, file: Option<usize>) {
+    let Some(edits) = current(s) else { return };
+    let (owner, summary, row_id) = (edits.owner, edits.summary.clone(), edits.row_id.clone());
+    open(s, owner, &summary, file, &row_id);
+}
+
+fn step(s: &mut Workspace, target: Option<usize>, tx: &mut Tx) -> bool {
+    if target.is_none() {
+        return false;
+    }
+    replace(s, target);
+    tx.scroll_to_instant("recorded-diff/scroll", 0., 0.);
+    true
 }
 
 impl Edits {
@@ -195,6 +251,50 @@ impl Edits {
         .key(key)
     }
 
+    fn adjacent(&self, s: &Workspace, k: &Kit) -> Option<El> {
+        let file = self.file.filter(|f| f.total > 1)?;
+        let id = live(s).panels.route_id();
+        let button = |key, glyph, label, shortcut, next: Option<usize>| {
+            crate::quiet_button(glyph, label)
+                .disabled(next.is_none())
+                .on_press(move |s: &mut Workspace, tx: &mut Tx| {
+                    if live(s).panels.route_id() == id {
+                        step(s, next, tx);
+                    }
+                })
+                .build(k)
+                .key(key)
+                .help(format!("{label} · {shortcut}"))
+                .opacity(if next.is_some() { 1. } else { 0.35 })
+        };
+        // The monospaced counter reserves the final page's width, so Next
+        // stays put across both selection changes and digit boundaries.
+        let digits = file.total.to_string().len();
+        Some(
+            row()
+                .center_y()
+                .gap(4.)
+                .child(button(
+                    "recorded-prev",
+                    &rune_kit::glyphs::CHEVRON_LEFT,
+                    "Previous recorded file",
+                    "[",
+                    file.previous,
+                ))
+                .child(ui::metadata(
+                    format!("{:digits$} / {}", file.position, file.total),
+                    k,
+                ))
+                .child(button(
+                    "recorded-next",
+                    &rune_kit::glyphs::CHEVRON_RIGHT,
+                    "Next recorded file",
+                    "]",
+                    file.next,
+                )),
+        )
+    }
+
     fn toolbar(&self, s: &Workspace, k: &Kit) -> El {
         let id = live(s).panels.route_id();
         let detail =
@@ -209,47 +309,43 @@ impl Edits {
                     diff_mut(s).set_mode(mode);
                 }
             }))
+            .children(if detail { None } else { self.adjacent(s, k) })
             .child(rune::el().grow(1.))
             .children(self.file.map(|_| {
                 self.attach_button(s, self.diff.selection().map_or(0, |range| range.file), k)
             }))
-            .children(
-                (self.file.is_some() && (detail || self.summary.files.len() > 1)).then(|| {
-                    Button::new(if self.summary.files.len() > 1 {
-                        "Review all"
-                    } else {
-                        "Expand"
-                    })
-                    .variant(ButtonVariant::Neutral)
-                    .on_press(move |s: &mut Workspace| {
-                        if live(s).panels.route_id() != id {
-                            return;
+            .children(self.file.filter(|f| detail || f.total > 1).map(|file| {
+                Button::new(if file.total > 1 {
+                    "Review all"
+                } else {
+                    "Expand"
+                })
+                .variant(ButtonVariant::Neutral)
+                .on_press(move |s: &mut Workspace| {
+                    if live(s).panels.route_id() != id {
+                        return;
+                    }
+                    let Some(edits) = current(s) else { return };
+                    let selection = edits.diff.selection();
+                    let ordinal = selection.map_or(edits.diff.visible_file(), |r| r.file);
+                    replace(s, None);
+                    // Repeated edits can share a path. Match the original
+                    // capture and the specific diff within that capture.
+                    let edits = current_mut(s);
+                    if let Some(first) = edits.sources.iter().position(|&i| i == file.source) {
+                        let i = first + ordinal;
+                        edits.reveal = Some(i);
+                        if let Some(mut range) = selection {
+                            range.file = i;
+                            edits.diff.set_selection(Some(range));
                         }
-                        let Some(edits) = current(s) else { return };
-                        let (owner, summary, trigger) =
-                            (edits.owner, edits.summary.clone(), edits.trigger.clone());
-                        let selection = edits.diff.selection();
-                        let ordinal = selection.map_or(edits.diff.visible_file(), |r| r.file);
-                        let Some(source) = edits.file else { return };
-                        open(s, owner, &summary, None, &trigger);
-                        // Repeated edits can share a path. Match the original
-                        // capture and the specific diff within that capture.
-                        let edits = current_mut(s);
-                        if let Some(first) = edits.sources.iter().position(|&i| i == source) {
-                            let i = first + ordinal;
-                            edits.reveal = Some(i);
-                            if let Some(mut range) = selection {
-                                range.file = i;
-                                edits.diff.set_selection(Some(range));
-                            }
-                        }
-                    })
-                    .build(k)
-                    .h(28.)
-                    .px(8.)
-                    .key("recorded-expand")
-                }),
-            )
+                    }
+                })
+                .build(k)
+                .h(28.)
+                .px(8.)
+                .key("recorded-expand")
+            }))
     }
 
     fn navigator(&self, s: &Workspace, k: &Kit) -> El {
@@ -336,7 +432,25 @@ impl Edits {
             .grow(1.)
             .min_w(0.)
             .focusable(true)
-            .on_key(|s: &mut Workspace, ev, tx| code_view::key(diff_mut(s), ev, tx));
+            .on_key(|s: &mut Workspace, ev, tx| {
+                // Let a multi-diff capture exhaust its own files first.
+                if code_view::key(diff_mut(s), ev, tx) {
+                    return true;
+                }
+                if let Key::Text(key) = &ev.key
+                    && !ev.mods.cmd
+                    && !ev.mods.ctrl
+                    && !ev.mods.alt
+                    && let Some(file) = current(s).and_then(|edits| edits.file)
+                {
+                    return match key.as_str() {
+                        "[" => step(s, file.previous, tx),
+                        "]" => step(s, file.next, tx),
+                        _ => false,
+                    };
+                }
+                false
+            });
         col()
             .w_full()
             .h_full()

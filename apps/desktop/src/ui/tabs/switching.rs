@@ -92,9 +92,31 @@ pub(crate) fn shortcut(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if switcher {
             context::close(s);
         }
-        select(s, &id);
+        choose(s, &id, tx);
     }
     true
+}
+
+pub(super) fn choose(s: &mut Workspace, id: &str, tx: &mut Tx) {
+    select(s, id);
+    let l = crate::live::live_mut(s);
+    // Keep arrow traversal in the strip, but don't strand typing on a tab
+    // that only had focus because of a pointer click.
+    if tx.focus_visible()
+        && tx.focus_within(super::layout::LIST)
+        && let Some(i) = l.app.selected_tab().and_then(|feed| l.tabs.position(&feed))
+    {
+        tx.focus_when_shown(l.tabs.key(i), true);
+    } else {
+        l.focus();
+        // A choice-only prompt has no text editor to claim focus.
+        if !tx.focus_within("question-composer")
+            && crate::split::composer_target(l)
+                .is_some_and(|i| crate::questions::active(l, i).is_some())
+        {
+            tx.focus_next_in("question-composer", tx.by_keys());
+        }
+    }
 }
 
 fn waiting(l: &Live) -> Option<FeedSession> {

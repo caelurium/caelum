@@ -26,6 +26,10 @@ Returning to a thread restores its layout, including the running terminal.
 
 ## Visual reference
 
+The [annotated workspace audit](workspace-audit.md) covers approvals, short
+sidebars and folded work. The [follow-up comparisons](workspace-continuity.md#implementation-comparisons)
+trace a draft through project switching, active tasks and recorded review.
+
 | Conversation | Pull request review |
 | --- | --- |
 | ![Single conversation and aligned draft](previews/rune-light-vercel-solo.png) | ![Full-width file review with searchable navigation](previews/rune-dark-review.png) |
@@ -92,8 +96,11 @@ The [inline Review action](previews/rune-light-turn-summary-small.png) sits besi
 the recorded edits above the [reply details](previews/rune-dark-thread-catchup.png).
 The recorded time, agent and duration stay in place as the action icons appear.
 Hover over the reply or tab through its actions to reveal **Undo** when available.
-Three or more files fold into one row. A file opens in the adjacent inspector, or as a page below 1100
-points. **Review all** carries the selected lines into a full-window review.
+Three or more files fold into one row. A file opens in the adjacent inspector,
+or as a page below 1100 points. Use `[` and `]` in the diff to move between
+files, or use the arrows on the compact page. While inspecting a file,
+**Review all** replaces that turn’s inline **Review** and carries the selected
+lines into a full-window review.
 The draft accepts the original patch or selected lines even if the checkout
 has changed. Closing review restores the reading position and focus.
 
@@ -120,8 +127,10 @@ chevron. The full row is clickable and gets an outline on keyboard focus.
 The active title gets space first. Inactive tabs use the project name unless
 several open threads share that project. Those threads and **General** chats
 keep their session titles. Shortened titles prefer whole words. Tabs scroll
-when they no longer fit. Closing tabs holds the next close button under the
-pointer until it leaves the strip. Open tabs keep their order across launches.
+when they no longer fit. Clicking a project tab selects it immediately and
+expands the active title when the pointer leaves the strip. Closing tabs
+holds the next close button under the pointer until it leaves the strip.
+Open tabs keep their order across launches.
 
 A [delayed preview](previews/rune-light-thread-preview.png) shows the session
 title above the checkout, branch and provider, followed by live activity or the
@@ -129,7 +138,9 @@ latest reply. When labels shorten, a chevron next to **+** lists open threads
 by title, checkout, branch and provider, with project badges and shortcuts.
 Hollow rings indicate running work, solid dots mark unread replies and amber
 dots mark requests. ⌘1–9 selects a tab, ⌃Tab returns to the previous open
-thread and ⇧⌘J jumps to the next question or approval.
+thread and ⇧⌘J jumps to the next question or approval. Switching with ⌘1–9
+or ⌃Tab resumes the selected editor or question unless you’re navigating
+the tabs with the keyboard.
 SSH threads include the host and folder. The clock opens the selected
 thread’s timeline. Files uses the same switcher for
 crowded tabs or duplicate names, with parent folders below the filenames.
@@ -219,7 +230,9 @@ without interrupting the main turn.
 | ![Open conversations by project and branch](previews/rune-light-split-switcher-small.png) | ![Side question in the lower conversation](previews/rune-dark-split-side-question-small.png) |
 
 On [Home](previews/rune-dark-home.png), the geometric Caelum wordmark takes
-its colour from the active theme. Choosing a project or worktree
+its colour from the active theme. With no projects, **Open folder…** appears
+below the draft. You can also send without choosing a folder.
+Choosing a project or worktree
 in the sidebar or [launcher](previews/rune-light-home-projects-small.png) (⇧⌘N)
 targets the unsent draft. The composer shows the destination; choosing
 **General** in the launcher clears it. With [**All projects**](previews/rune-dark-home-all-projects.png)
@@ -435,8 +448,9 @@ Choosing another PR updates that column. At 800 points the
 
 The composer shows waiting and running subagents first. If the completed count
 won’t fit, hover the heading for the full breakdown. Expand it to scroll through
-active tasks four rows at a time. The queue and draft stay in place, with
-**Stop all** and **Inspect all** in the heading.
+active tasks three rows at a time in short panes and four in taller ones.
+The queue and tasks expand independently. **Stop all** and **Inspect all**
+stay in the task heading.
 
 | Seven tabs · active subagents | Compact composer · waiting first |
 | --- | --- |

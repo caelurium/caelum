@@ -1,4 +1,5 @@
 use crate::{Workspace, context, live, panels, peaceful_toggle, quiet_button, split, ui};
+use caelum_core::application::FeedSession;
 use rune::{Color, Cx, El, row};
 use rune_kit::{Kit, glyphs, shell};
 
@@ -107,6 +108,27 @@ pub(crate) fn view(
     // returns. Land it at once so its buttons never glide under the pointer or
     // across the tabs; presence and colour springs are unaffected.
     let mut trailing = row().center_y().gap(4.0).instant_changes();
+    if threads && !page && !split && !l.app.open_tabs.is_empty() {
+        // Home shares the strip with conversations. Keep New thread out of
+        // a second click by reserving the widest open tab's standard actions.
+        // Peaceful and Workspace use 24 pt each; local tabs also have the
+        // timeline and a badge slot, which can hold Attach to project.
+        let mut width: f32 = 52.;
+        for tab in &l.app.open_tabs {
+            if let FeedSession::Local(i) = tab {
+                width = 84.;
+                if l.app
+                    .sessions
+                    .get(*i)
+                    .is_some_and(|session| session.unbound)
+                {
+                    width += 24.;
+                    break;
+                }
+            }
+        }
+        trailing = trailing.min_w(width).justify_end();
+    }
     if threads && split && !page {
         trailing = trailing.child(ui::tabs::plus(k));
     }

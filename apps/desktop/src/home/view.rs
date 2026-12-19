@@ -90,13 +90,8 @@ pub fn view(
                 ),
         )
         .child(composer(s, k, layers))
-        .children(crate::starters::home(s, k))
-        .children(
-            l.app
-                .home
-                .opening()
-                .then(|| ui::busy_text("Opening project…", k.ty.small, k).role("status")),
-        )
+        // Keep a line for actions even after the first keystroke dismisses them.
+        .child(row().w_full().min_h(28.).center().children(starter(s, k)))
         .children(
             l.app
                 .home
@@ -163,6 +158,27 @@ pub fn view(
         .pr(if inspector_open { 0.0 } else { inset })
         .pb(inset)
         .child(canvas)
+}
+
+fn starter(s: &Workspace, k: &Kit) -> Option<El> {
+    let app = &live(s).app;
+    if app.home.opening() {
+        return Some(ui::busy_text("Opening project…", k.ty.small, k).role("status"));
+    }
+    if app.home.draft.project.is_none() && app.projects.is_empty() {
+        return Some(
+            ui::Button::new("Open folder…")
+                .icon(&ui::FOLDER)
+                .on_press_tx(super::open_project)
+                .build(k)
+                .key("home-open-folder")
+                .h(28.)
+                .px(10.)
+                .fill(k.c.layer_01)
+                .border(1., k.c.border_base),
+        );
+    }
+    crate::starters::home(s, k)
 }
 
 fn destination(s: &Workspace, k: &Kit, reduced_motion: bool) -> El {

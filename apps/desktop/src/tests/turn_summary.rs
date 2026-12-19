@@ -23,6 +23,8 @@ fn inspecting_a_recorded_file_borrows_the_dock_and_returns_to_the_trigger() {
     assert!(diff.rect[0] >= inspector[0] && diff.visible[3] > 400.);
     assert!(rt.find("live-draft-0").is_some());
     assert!(rt.find("recorded-files").is_none());
+    assert!(rt.find("turn-summary-review-0-reply").is_none());
+    assert!(rt.find("recorded-next").is_none());
     assert_eq!(
         crate::live::live(&rt.state).panels.screen,
         crate::panels::Screen::Conversation
@@ -36,6 +38,7 @@ fn inspecting_a_recorded_file_borrows_the_dock_and_returns_to_the_trigger() {
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.5);
     assert!(rt.find("recorded-diff").is_none());
+    assert!(rt.find("turn-summary-review-0-reply").is_some());
     assert!(element(&rt, "turn-summary-file-0-reply-0").focused);
     assert!(!rt.state.inspector.is_open());
 }
@@ -156,6 +159,45 @@ fn compact_recorded_patch_returns_to_its_draft_as_a_snapshot() {
     assert!(attachment.content.contains("MAX_HEIGHT"));
     assert!(!attachment.content.contains("restore_owned_draft"));
     assert!(element(&rt, "live-draft-0").focused);
+}
+
+#[test]
+fn compact_recorded_navigation_keeps_the_origin_and_expands_the_current_file() {
+    let mut rt = design_runtime("turn-summary", (800., 620.));
+    let origin = "turn-summary-file-0-reply-1";
+    click(&mut rt, "turn-summary-toggle-0-reply");
+    click(&mut rt, origin);
+    advance(&mut rt, 0.4);
+    let width = element(&rt, "recorded-diff").rect[2];
+    let previous = element(&rt, "recorded-prev").rect;
+    click(&mut rt, "df0.n1/gutter");
+    advance(&mut rt, 0.3);
+    assert_eq!(element(&rt, "recorded-prev").rect, previous);
+    click(&mut rt, "recorded-prev");
+    advance(&mut rt, 0.4);
+    assert!(!element(&rt, "recorded-prev").focusable);
+    assert_eq!(
+        element(&rt, "recorded-attach").label.as_deref(),
+        Some("Add patch")
+    );
+    key(&mut rt, Key::Text("]".into()), Mods::default());
+    advance(&mut rt, 0.4);
+    click(&mut rt, "recorded-next");
+    advance(&mut rt, 0.4);
+    assert_eq!(element(&rt, "recorded-diff").rect[2], width);
+    assert!(!element(&rt, "recorded-next").focusable);
+    click(&mut rt, "df0.n1/gutter");
+    click(&mut rt, "recorded-expand");
+    advance(&mut rt, 0.4);
+    assert!(element(&rt, "recorded-file-2").item_selected);
+    assert_eq!(
+        element(&rt, "recorded-attach-2").label.as_deref(),
+        Some("Add selection")
+    );
+    click(&mut rt, "workspace-back");
+    advance(&mut rt, 0.5);
+    assert!(element(&rt, origin).focused);
+    assert!(rt.find("recorded-diff").is_none());
 }
 
 #[test]

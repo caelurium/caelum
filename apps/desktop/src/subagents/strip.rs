@@ -92,12 +92,18 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
         .child(action("Inspect all", k, move |s| open(s, index)).key("subagents-composer-inspect"));
     let mut strip = col().key("subagents-composer-strip").w_full().child(header);
     if expanded {
-        // The queue and command log can scroll independently above this header.
+        // Give the transcript a line back in short panes. Cap in whole rows
+        // so the first waiting task never shares a clipped line with the next.
+        let visible = if rune::memo::window_layout("main-pane").is_some_and(|r| r[3] < 680.) {
+            3.
+        } else {
+            4.
+        };
         let rows = col()
             .key(format!("subagents-composer-list-{index}"))
             .w_full()
             .pl(18.)
-            .max_h(4. * TASK_HEIGHT)
+            .max_h(visible * TASK_HEIGHT)
             .role("region")
             .label("Active subagents")
             .scroll(ScrollSpec {

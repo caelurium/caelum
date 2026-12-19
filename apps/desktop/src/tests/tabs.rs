@@ -60,6 +60,7 @@ fn tabs_match_project_badges_and_preview_the_other_checkout_without_switching() 
     });
     advance(&mut rt, 0.4);
     click(&mut rt, "t-local-0");
+    rt.pointer_move(600., 200.);
     advance(&mut rt, 0.4);
     let badge = |parent: &str| {
         let path = element(&rt, parent).path;
@@ -163,6 +164,7 @@ fn crowded_tabs_reveal_selected_threads_and_switch_by_identity() {
     let first = tab(&rt, 0).unwrap();
     assert!(first.visible[2] >= first.rect[2] - 1.0);
     assert!(rt.find("thread-switcher-menu").is_none());
+    assert!(element(&rt, "live-draft-0").focused);
     close_tab(&mut rt, 1);
     assert!(tab(&rt, 1).is_none());
     assert_eq!(live(&rt.state).app.selected, Some(0));

@@ -338,6 +338,22 @@ fn dragging_a_short_project_tab_tracks_the_pointer_to_the_last_slot() {
 }
 
 #[test]
+fn dropping_between_frames_uses_the_final_pointer_position() {
+    let mut rt = design_runtime("thread-tabs", (1512., 950.));
+    let (x, y) = rt.find("t-local-4").unwrap();
+    let (end, _) = rt.find("t-local-6").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 20., y);
+    advance(&mut rt, 0.1);
+    // The next frame receives both the move to the last tab and the drop.
+    rt.pointer_move(end, y);
+    rt.pointer_up(end, y);
+    advance(&mut rt, 0.5);
+    assert!(tab(&rt, 4).unwrap().rect[0] > tab(&rt, 6).unwrap().rect[0]);
+    assert_eq!(live(&rt.state).app.selected, Some(4));
+}
+
+#[test]
 fn project_labels_follow_selection_and_count_only_open_siblings() {
     let mut rt = design_runtime("thread-tabs", (1512., 950.));
     let (x, y) = rt.find("t-local-4").unwrap();
@@ -349,6 +365,12 @@ fn project_labels_follow_selection_and_count_only_open_siblings() {
     click(&mut rt, "t-local-4");
     advance(&mut rt, 0.4);
     assert!(rt.find("thread-preview").is_none());
+    // The selected state changes immediately. The title takes its full
+    // width once it can no longer move a close button under the pointer.
+    assert!(tab(&rt, 4).unwrap().item_selected);
+    assert_eq!(label(&rt, 4).text.as_deref(), Some("website"));
+    rt.pointer_move(600., 200.);
+    advance(&mut rt, 0.4);
     assert_eq!(label(&rt, 0).text.as_deref(), Some("caelum"));
     let active = label(&rt, 4);
     assert_eq!(
@@ -373,6 +395,119 @@ fn project_labels_follow_selection_and_count_only_open_siblings() {
     close_tab(&mut rt, 1);
     assert_eq!(label(&rt, 0).text.as_deref(), Some("caelum"));
     assert_eq!(live(&rt.state).app.sessions[0].title, first);
+}
+
+#[test]
+fn selecting_a_project_twice_cannot_move_close_under_the_pointer() {
+    for size in [(1512., 950.), (800., 620.)] {
+        let mut rt = design_runtime("thread-tabs", size);
+        let before = tab(&rt, 4).unwrap().rect;
+        let [left, top, width, height] = before;
+        let (x, y) = (left + width * 0.66, top + height / 2.);
+        rt.pointer_move(x, y);
+        for delay in [0.2, 0.55, 0.4] {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            advance(&mut rt, delay);
+            assert_eq!(live(&rt.state).app.open_tabs.len(), 7);
+            assert_eq!(live(&rt.state).app.selected, Some(4));
+            assert_eq!(tab(&rt, 4).unwrap().rect, before);
+        }
+        close_tab(&mut rt, 4);
+        assert!(tab(&rt, 4).is_none());
+    }
+}
+
+#[test]
+fn a_partly_visible_tab_reveals_after_the_pointer_leaves() {
+    for home in [false, true] {
+        let mut rt = design_runtime("thread-tabs", (800., 620.));
+        if home {
+            click(&mut rt, "nav-home");
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+        }
+        let before = tab(&rt, 8).unwrap().rect;
+        let plus = element(&rt, "thread-tabs-new").rect;
+        let (x, y) = (before[0] + 32., before[1] + before[3] / 2.);
+        rt.pointer_move(x, y);
+        for _ in 0..2 {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            advance(&mut rt, 0.55);
+            assert_eq!(live(&rt.state).app.selected, Some(8));
+            assert_eq!(live(&rt.state).app.open_tabs.len(), 7);
+            assert_eq!(tab(&rt, 8).unwrap().rect, before);
+            assert_eq!(element(&rt, "thread-tabs-new").rect, plus);
+        }
+        rt.pointer_move(540., 200.);
+        advance(&mut rt, 0.5);
+        let active = tab(&rt, 8).unwrap();
+        assert!(active.visible[2] >= active.rect[2] - 1.);
+    }
+}
+
+#[test]
+fn shortcuts_resume_the_selected_editor_or_keyboard_navigation_in_the_strip() {
+    let ctrl = Mods {
+        ctrl: true,
+        ..Default::default()
+    };
+    let cmd = Mods {
+        cmd: true,
+        ..Default::default()
+    };
+    for size in [(1512., 950.), (800., 620.)] {
+        let mut rt = design_runtime("thread-tabs", size);
+        fill(&mut rt, "live-draft-0", "One draft");
+        rt.update(|s, _| live_mut(s).drafts[0].set_selection(0, 3));
+        click(&mut rt, "t-local-4");
+        key(&mut rt, Key::Tab, ctrl);
+        advance(&mut rt, 0.1);
+        assert!(element(&rt, "live-draft-0").focused);
+        rt.paste("First");
+        advance(&mut rt, 0.1);
+        assert_eq!(live(&rt.state).drafts[0].text, "First draft");
+        key(&mut rt, Key::Command('2'), cmd);
+        advance(&mut rt, 0.1);
+        rt.paste("Website");
+        advance(&mut rt, 0.1);
+        key(&mut rt, Key::Tab, ctrl);
+        advance(&mut rt, 0.1);
+        key(&mut rt, Key::Command('z'), cmd);
+        assert_eq!(live(&rt.state).drafts[0].text, "One draft");
+        assert_eq!(live(&rt.state).drafts[4].text, "Website");
+
+        advance(&mut rt, 0.4);
+        click(&mut rt, "t-local-4");
+        key(&mut rt, Key::Left, Mods::default());
+        advance(&mut rt, 0.4);
+        assert!(tab(&rt, 0).unwrap().focus_visible);
+        key(&mut rt, Key::Tab, ctrl);
+        advance(&mut rt, 0.4);
+        let active = tab(&rt, 4).unwrap();
+        assert!(active.focused && active.focus_visible && active.item_selected);
+        key(&mut rt, Key::Left, Mods::default());
+        assert_eq!(live(&rt.state).app.selected, Some(0));
+    }
+}
+
+#[test]
+fn switching_to_a_question_does_not_leave_the_previous_sidebar_row_focused() {
+    let mut rt = design_runtime("questions", (800., 620.));
+    click(&mut rt, "live-session-1");
+    key(
+        &mut rt,
+        Key::Tab,
+        Mods {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "question-fixture-target-0").focused);
+    key(&mut rt, Key::Down, Mods::default());
+    assert!(element(&rt, "question-fixture-target-1").focused);
 }
 
 #[test]

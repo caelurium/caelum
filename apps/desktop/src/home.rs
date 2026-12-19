@@ -189,6 +189,7 @@ pub(crate) fn open_project(s: &mut Workspace, tx: &mut Tx) {
                     l.panels.set_overlay(None);
                     l.focus();
                 }
+                Ok(None) if overlay.is_none() => l.focus(),
                 Ok(None) => {}
                 Err(error) => l.app.home.error = Some(error.to_string()),
             }

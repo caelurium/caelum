@@ -373,18 +373,24 @@ fn recorded_actions(
                 .group_motion(k.motion.control, k.motion.control),
         );
     }
-    if summary
-        .files
-        .iter()
-        .any(|file| !file.patch.trim().is_empty())
+    // The inspector owns expansion while it has this turn's selection.
+    if super::recorded::inspecting(s, index, row_id).is_none()
+        && summary
+            .files
+            .iter()
+            .any(|file| !file.patch.trim().is_empty())
     {
         let summary = Rc::clone(summary);
+        let row_id = row_id.to_owned();
         let trigger = format!("turn-summary-review-{index}-{row_id}");
         let key = trigger.clone();
         actions.push(
             ui::Button::new("Review")
                 .variant(ButtonVariant::Ghost)
-                .on_press(move |s| super::recorded::open(s, index, &summary, None, &trigger))
+                .on_press(move |s| {
+                    super::recorded::open(s, index, &summary, None, &row_id);
+                    live_mut(s).panels.return_focus_to(trigger.clone());
+                })
                 .build(k)
                 .key(key)
                 .help("Open every recorded diff from this turn")
@@ -454,7 +460,7 @@ fn file_row(
     file: &TurnFile,
 ) -> El {
     let key = format!("turn-summary-file-{index}-{row_id}-{ordinal}");
-    let active = super::recorded::inspecting(s, &key);
+    let active = super::recorded::inspecting(s, index, row_id) == Some(ordinal);
     let patch = !file.patch.trim().is_empty();
     let glyph = icon(&ui::FILE, 13.0).color(k.c.icon_muted).a11y_hidden();
     let mut line = row()
@@ -484,14 +490,16 @@ fn file_row(
         return line;
     }
     let summary = Rc::clone(summary);
+    let row_id = row_id.to_owned();
     ui::inline_action(ui::selected_row(line, active, k), k)
         .label(format!("Open recorded diff for {}", file.path))
         .focus_selected(active)
         .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
-            if super::recorded::inspecting(s, &key) {
+            if super::recorded::inspecting(s, index, &row_id) == Some(ordinal) {
                 super::back(s, tx);
             } else {
-                super::recorded::open(s, index, &summary, Some(ordinal), &key);
+                super::recorded::open(s, index, &summary, Some(ordinal), &row_id);
+                live_mut(s).panels.return_focus_to(key.clone());
                 tx.scroll_to_instant("recorded-diff/scroll", 0., 0.);
             }
         })
