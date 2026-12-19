@@ -11,7 +11,10 @@ use crate::{
     panels, ui,
 };
 use crate::{select::Select, ui::Button};
-use caelum_core::application::{Preferences, Provider};
+use caelum_core::{
+    application::{Preferences, Provider},
+    remote::native::checkout_id,
+};
 use rune::{El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::{Kit, ScrollBar, SelectAppearance, shell::Page as WindowPage};
 
@@ -81,6 +84,33 @@ fn settings_project(s: &Workspace) -> Option<String> {
 
 pub(crate) fn provider_project(l: &crate::live::Live) -> Option<String> {
     l.panels.settings_project.clone()
+}
+
+// Use the same project captured when Settings opened as the controls that write defaults.
+pub(crate) fn provider_location(l: &crate::live::Live) -> String {
+    let Some(project) = l
+        .panels
+        .settings_project
+        .as_deref()
+        .filter(|p| checkout_id(p).is_some())
+    else {
+        return "Local machine".into();
+    };
+    let Some(checkout) = l.app.native_checkout(project) else {
+        return "Remote checkout unavailable".into();
+    };
+    let kind = if checkout.ssh_machine_id().is_some() {
+        "SSH"
+    } else {
+        "VM"
+    };
+    let machine =
+        crate::checkouts::session_machine(l, project).unwrap_or_else(|| checkout.title().into());
+    let folder = checkout
+        .root
+        .as_deref()
+        .unwrap_or(&checkout.source.repository);
+    format!("Remote ({kind}) · {machine} · {folder}")
 }
 
 fn picker_owner(s: &Workspace, route: Option<u64>, page: Page) -> bool {

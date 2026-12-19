@@ -344,8 +344,11 @@ fn remote_provider_settings_use_the_selected_vm_without_mutating_laptop_defaults
     let preferences = live(&rt.state).app.preferences.clone();
     assert!(rt.find("settings-provider-codex").is_some());
     assert!(rt.find("default-provider-trigger").is_none());
-    assert!(rt.find("Default VM permissions-trigger").is_some());
-    click(&mut rt, "Default VM permissions-trigger");
+    assert_eq!(
+        element(&rt, "settings-provider-location").text.as_deref(),
+        Some("Remote (VM) · dev-01 · /home/user/project")
+    );
+    click(&mut rt, "Default remote permissions-trigger");
     click(&mut rt, "option2");
     assert_eq!(
         live(&rt.state)
