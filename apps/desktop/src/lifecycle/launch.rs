@@ -1,10 +1,26 @@
 use crate::{Workspace, evaluation, home, latency, live, notifications, spec};
 
+enum Target {
+    Home,
+    RestoreSession,
+    Project(String),
+}
+
+impl Target {
+    fn workspace(self) -> Workspace {
+        match self {
+            Self::Home => home::workspace(None),
+            Self::RestoreSession => Workspace::live(None),
+            Self::Project(path) => home::workspace(Some(path)),
+        }
+    }
+}
+
 pub(crate) fn run() {
     let mut fixtures = false;
     let mut evaluation = false;
     let mut design = false;
-    let mut project = None;
+    let mut target = Target::Home;
     let mut latency_workload = None;
     let mut args = Vec::new();
     let mut input = std::env::args().skip(1);
@@ -30,14 +46,15 @@ pub(crate) fn run() {
                     );
                 }
             }
+            "--restore-session" => target = Target::RestoreSession,
             "--project" | "--open-url" => {
                 let Some(value) = input.next() else {
                     fail("--project/--open-url requires a directory or project link");
                 };
-                project = Some(project_argument(&value).unwrap_or_else(|error| fail(&error)));
+                target = project_argument(&value).unwrap_or_else(|error| fail(&error));
             }
-            _ if args.is_empty() && project.is_none() && !arg.starts_with('-') => {
-                project = Some(project_argument(&arg).unwrap_or_else(|error| fail(&error)));
+            _ if args.is_empty() && matches!(target, Target::Home) && !arg.starts_with('-') => {
+                target = project_argument(&arg).unwrap_or_else(|error| fail(&error));
             }
             _ => args.push(arg),
         }
@@ -102,7 +119,11 @@ pub(crate) fn run() {
     #[cfg(target_os = "linux")]
     let _instance = if production {
         let store = caelum_core::application::Store::default_path();
-        match super::linux::start_for_state(handle.clone(), project.clone(), &store) {
+        let project = match &target {
+            Target::Project(path) => Some(path.clone()),
+            _ => None,
+        };
+        match super::linux::start_for_state(handle.clone(), project, &store) {
             Ok(super::linux::Launch::Primary(instance)) => Some(instance),
             Ok(super::linux::Launch::Forwarded) => return,
             Err(error) => fail(&error),
@@ -124,7 +145,7 @@ pub(crate) fn run() {
         } else if fixtures {
             Workspace::new()
         } else {
-            home::workspace(project)
+            target.workspace()
         };
         if let Some(live) = &mut state.live {
             live.latency.capture = replay_capture;
@@ -143,7 +164,11 @@ pub(crate) fn run() {
     crate::updates::relaunch(restart);
 }
 
-fn project_argument(value: &str) -> Result<String, String> {
+fn project_argument(value: &str) -> Result<Target, String> {
+    // Older updaters pass the active checkout key as --project on the first upgrade.
+    if caelum_core::remote::native::checkout_id(value).is_some() {
+        return Ok(Target::RestoreSession);
+    }
     let path = if value.starts_with("caelum:") {
         caelum_core::desktop::project_from_url(value)?
     } else {
@@ -151,7 +176,7 @@ fn project_argument(value: &str) -> Result<String, String> {
     };
     path.to_str()
         .filter(|value| !value.contains('\0'))
-        .map(str::to_owned)
+        .map(|path| Target::Project(path.to_owned()))
         .ok_or_else(|| "Expected a UTF-8 project path without NUL characters".into())
 }
 
