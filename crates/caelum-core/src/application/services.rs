@@ -450,8 +450,14 @@ impl Task {
                 let guard = guard
                     .clone()
                     .ok_or_else(|| "Worktree cleanup requires an active workspace".to_string())?;
-                let busy: std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync> =
-                    std::sync::Arc::new(move |path| guard.busy(path));
+                let codex = runtime.codex.clone();
+                let opencode = runtime.opencode.clone();
+                let busy = std::sync::Arc::new(move |path: &str| {
+                    !guard.is_reserved(path)
+                        || guard.busy(path)
+                        || codex.ensure_checkout_idle(path.as_ref()).is_err()
+                        || opencode.ensure_checkout_idle(path.as_ref()).is_err()
+                });
                 reply!(
                     worktrees.prune_merged(project, managed, targets, *automatic, busy),
                     WorktreePruned

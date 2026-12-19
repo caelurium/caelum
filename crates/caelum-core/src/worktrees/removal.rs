@@ -1,10 +1,11 @@
 use super::{
-    checked, lifecycle, read_labels, repo_dirs, try_fast_remove, write_labels, GitWorktree,
-    Project, WorktreeClient, WorktreeError, WorktreePaths,
+    checked, lifecycle, read_labels, repo_dirs, status::Status, try_fast_remove, write_labels,
+    GitWorktree, Project, WorktreeClient, WorktreeError, WorktreePaths,
 };
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     path::Path,
+    sync::Arc,
 };
 
 /// A manual discard applies only to the checkout that Git inspected.
@@ -14,6 +15,7 @@ pub struct WorktreeChanges {
     pub branch: Option<String>,
     pub head_oid: String,
     pub ignored_only: bool,
+    pub affected_paths: Arc<[String]>,
     pub fingerprint: u64,
 }
 
@@ -35,12 +37,11 @@ impl WorktreeChanges {
         {
             return Err(WorktreeError::UnknownWorktree);
         }
-        let status = lifecycle::checkout_status(path)?;
+        let status = Status::inspect(path)?;
         if status.is_empty() {
             return Ok(None);
         }
         let (head_oid, branch) = lifecycle::checkout_revision(path)?;
-        let (dirty, _) = lifecycle::status_flags(&status);
         // Bind the prompt to the Git status and the physical checkout, even when
         // the same branch is checked out again at the same path and revision.
         let mut hash = DefaultHasher::new();
@@ -57,7 +58,8 @@ impl WorktreeChanges {
             path: entry.path.clone(),
             branch,
             head_oid,
-            ignored_only: !dirty,
+            ignored_only: !status.dirty(),
+            affected_paths: status.affected_paths()?.into(),
             fingerprint: hash.finish(),
         }))
     }

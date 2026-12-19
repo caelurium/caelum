@@ -17,7 +17,8 @@ use crate::{
 };
 
 use super::{
-    checked, git, read_labels, repo_dirs, text, write_labels, WorktreeError, WorktreePaths,
+    checked, git, read_labels, repo_dirs, status::Status, text, write_labels, WorktreeError,
+    WorktreePaths,
 };
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -190,15 +191,6 @@ impl Prune<'_> {
             return Err("Worktree path resolves through a symlink or alias.".into());
         }
 
-        let Some((actual_root, actual_common)) = repo_dirs(path)
-            .map_err(|_| "Worktree repository metadata is unavailable.".to_owned())?
-        else {
-            return Err("Worktree is not a Git checkout.".into());
-        };
-        if actual_root != canonical || actual_common != self.common {
-            return Err("Worktree does not belong to this repository.".into());
-        }
-
         let expected_branch = target
             .branch
             .as_deref()
@@ -212,11 +204,6 @@ impl Prune<'_> {
         }
         if !head_oid.eq_ignore_ascii_case(&target.head_oid) {
             return Err("Worktree HEAD changed since it was inspected.".into());
-        }
-        let (dirty, _ignored) = checkout_changes(path)
-            .map_err(|_| "Worktree cleanliness cannot be verified.".to_owned())?;
-        if dirty {
-            return Err("Worktree has uncommitted or untracked changes.".into());
         }
 
         let local_merged = self
@@ -254,6 +241,28 @@ impl Prune<'_> {
             }
         }
 
+        if (self.busy)(&entry.path) {
+            return Err("Work is running or queued, or idle status could not be verified.".into());
+        }
+        // PR and live-provider checks may block. Refresh Git ownership and
+        // locks, then inspect the exact checkout and policy just before removal.
+        let (root, common, entries) = self
+            .paths
+            .list_entries(self.project)
+            .map_err(|_| "Could not refresh Git worktree ownership.".to_owned())?
+            .ok_or("Project is no longer a Git checkout.")?;
+        if root != self.root
+            || common != self.common
+            || !entries.iter().any(|current| {
+                current.path == entry.path
+                    && !current.main
+                    && current.locked.is_none()
+                    && current.prunable.is_none()
+                    && current.available
+            })
+        {
+            return Err("Worktree ownership changed, is locked or is unavailable.".into());
+        }
         let metadata = fs::symlink_metadata(path)
             .map_err(|_| "Worktree path is unavailable or changed.".to_owned())?;
         if !metadata.file_type().is_dir()
@@ -268,32 +277,36 @@ impl Prune<'_> {
         {
             return Err("Worktree branch or HEAD changed since it was inspected.".into());
         }
-        let (dirty, ignored) = checkout_changes(path)
-            .map_err(|_| "Worktree cleanliness cannot be verified.".to_owned())?;
-        if dirty {
+        let status = Status::inspect(path)
+            .map_err(|_| "Could not verify Git status and ignored paths.".to_owned())?;
+        if status.dirty() {
             return Err("Worktree has uncommitted or untracked changes.".into());
         }
-
-        if (self.busy)(&entry.path) {
-            return Err(
-                "An agent turn is running, or queued work or a checkout command is active in this worktree."
-                    .into(),
-            );
+        let ignored = status
+            .ignored(path)
+            .map_err(|_| "Could not verify disposable paths.".to_owned())?;
+        match ignored {
+            Some(WorktreeLifecycleFlag::Ignored) => {
+                return Err(
+                    "Found ignored files not marked disposable. Review them with Delete worktree."
+                        .into(),
+                );
+            }
+            Some(flag) if !target.flags.contains(&flag) => {
+                return Err("New ignored files appeared after inspection.".into());
+            }
+            _ => {}
         }
-        if ignored {
-            checked(
-                self.root,
-                &["worktree", "remove", "--force", "--", &entry.path],
-            )
-        } else {
-            checked(self.root, &["worktree", "remove", "--", &entry.path])
-        }
-        .map_err(|error| format!("Git refused to remove the worktree: {error}"))?;
+        checked(self.root, &["worktree", "remove", "--", &entry.path])
+            .map_err(|error| format!("Git refused to remove the worktree: {error}"))?;
         Ok(())
     }
 }
 
 fn ineligible_reason(target: &WorktreeLifecycle) -> Option<String> {
+    if let Some(reason) = target.inspection_blocker() {
+        return Some(reason.into());
+    }
     if !target.flags.contains(&WorktreeLifecycleFlag::Merged) {
         return Some(if target.flags.contains(&WorktreeLifecycleFlag::Closed) {
             "Pull request was closed without being merged.".into()
@@ -325,10 +338,6 @@ fn ineligible_reason(target: &WorktreeLifecycle) -> Option<String> {
             "A checkout command is running in this worktree.",
         ),
         (WorktreeLifecycleFlag::Locked, "Worktree is locked in Git."),
-        (
-            WorktreeLifecycleFlag::Unavailable,
-            "Worktree availability could not be verified.",
-        ),
     ] {
         if target.flags.contains(&flag) {
             return Some(reason.into());
@@ -351,7 +360,7 @@ fn classify(
     let mut head_oid = String::new();
     let mut branch = entry.branch.clone();
     let mut dirty = false;
-    let mut ignored = false;
+    let mut ignored = None;
     let mut unpushed = false;
     let mut merged = false;
     let mut closed = false;
@@ -370,11 +379,11 @@ fn classify(
         }
     }
     if !unavailable {
-        match checkout_changes(path) {
-            Ok((changes, ignored_files)) => {
-                dirty = changes;
-                ignored = ignored_files;
-            }
+        match Status::inspect(path).and_then(|status| {
+            dirty = status.dirty();
+            status.ignored(path)
+        }) {
+            Ok(flag) => ignored = flag,
             Err(_) => unavailable = true,
         }
     }
@@ -458,8 +467,8 @@ fn classify(
     if dirty {
         flags.push(WorktreeLifecycleFlag::Dirty);
     }
-    if ignored {
-        flags.push(WorktreeLifecycleFlag::Ignored);
+    if let Some(flag) = ignored {
+        flags.push(flag);
     }
     if unpushed {
         flags.push(WorktreeLifecycleFlag::Unpushed);
@@ -514,39 +523,6 @@ pub(super) fn checkout_revision(path: &Path) -> Result<(String, Option<String>),
         .then(|| text(&branch.stdout))
         .filter(|branch| !branch.is_empty());
     Ok((text(&head), branch))
-}
-
-pub(super) fn checkout_status(path: &Path) -> Result<Vec<u8>, WorktreeError> {
-    checked(
-        path,
-        &[
-            "status",
-            "--porcelain=v2",
-            "-z",
-            "--untracked-files=all",
-            "--ignored=matching",
-        ],
-    )
-}
-
-fn checkout_changes(path: &Path) -> Result<(bool, bool), WorktreeError> {
-    Ok(status_flags(&checkout_status(path)?))
-}
-
-pub(super) fn status_flags(status: &[u8]) -> (bool, bool) {
-    let mut dirty = false;
-    let mut ignored = false;
-    for record in status
-        .split(|byte| *byte == 0)
-        .filter(|record| !record.is_empty())
-    {
-        if record.first() == Some(&b'!') {
-            ignored = true;
-        } else {
-            dirty = true;
-        }
-    }
-    (dirty, ignored)
 }
 
 fn default_branch_ref(path: &Path) -> Option<String> {
@@ -666,6 +642,10 @@ mod tests {
         run_git(&repo, &["config", "user.name", "Test"]);
         run_git(&repo, &["config", "user.email", "test@example.com"]);
         run_git(&repo, &["config", "commit.gpgsign", "false"]);
+        run_git(
+            &repo,
+            &["config", "--local", "caelum.disposablePath", "target/"],
+        );
         run_git(
             &repo,
             &["remote", "add", "origin", remote.to_str().unwrap()],

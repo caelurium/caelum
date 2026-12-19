@@ -301,6 +301,17 @@ impl Workspace {
                 }
             };
             if targets.is_empty() {
+                if let Some(state) = self.worktree_lifecycle.projects.get_mut(&project) {
+                    let skipped = state.automatic_skips();
+                    if !skipped.is_empty() {
+                        state.report = Some(WorktreePruneReport {
+                            project,
+                            removed: Vec::new(),
+                            skipped,
+                            automatic: true,
+                        });
+                    }
+                }
                 continue;
             }
             if self.prune_busy(&project) {
@@ -393,10 +404,8 @@ impl Workspace {
                 || !session.inbox.items.is_empty()
                 || session.waiting_resume().is_some();
         }
-        for path in &self.managed_worktrees {
-            if self.runner.running_id(path).is_some() {
-                activity.entry(path.clone()).or_default().runner = true;
-            }
+        for (path, _) in self.runner.running_commands() {
+            activity.entry(path.to_owned()).or_default().runner = true;
         }
         activity
     }
@@ -598,10 +607,14 @@ impl Workspace {
                 let mut removed = Vec::new();
                 if let Some(state) = self.worktree_lifecycle.projects.get_mut(project) {
                     if let Ok(TaskReply::WorktreePruned(report)) = result {
+                        let mut report = report.clone();
+                        if report.automatic {
+                            report.skipped.extend(state.automatic_skips());
+                        }
                         state.lifecycle = None;
-                        state.report = Some(report.clone());
-                        state.phase.finish_in_flight(*generation, true);
                         removed = report.removed.clone();
+                        state.report = Some(report);
+                        state.phase.finish_in_flight(*generation, true);
                     } else if result.is_err() {
                         state.report = None;
                         state.phase.finish_in_flight(*generation, false);
@@ -682,6 +695,21 @@ fn activity_blocks(activity: &BTreeMap<String, WorktreeActivity>, path: &str) ->
         std::path::Path::new(project).starts_with(path)
             && (activity.busy || activity.queued || activity.runner)
     })
+}
+
+impl Project {
+    // Protected paths are reported without reserving them or dispatching a removal.
+    fn automatic_skips(&self) -> Vec<(String, String)> {
+        self.lifecycle
+            .iter()
+            .flat_map(|snapshot| &snapshot.worktrees)
+            .filter(|tree| {
+                tree.flags.contains(&WorktreeLifecycleFlag::Merged)
+                    || tree.flags.contains(&WorktreeLifecycleFlag::Unavailable)
+            })
+            .filter_map(|tree| Some((tree.path.clone(), tree.inspection_blocker()?.into())))
+            .collect()
+    }
 }
 
 fn automatic_targets(snapshot: &WorktreeLifecycleSnapshot) -> Vec<WorktreeLifecycle> {

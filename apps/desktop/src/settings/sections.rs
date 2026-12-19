@@ -157,7 +157,7 @@ pub(super) fn worktrees(s: &Workspace, k: &Kit) -> El {
         .child(ui::divider(k))
         .child(setting_row(
             "Weekly cleanup",
-            "While Caelum is open, remove clean worktrees whose pull request was merged. Branches and commits are kept; dirty, unpushed, ignored or busy worktrees are skipped.",
+            "While Caelum is open, remove clean, merged worktrees and keep their branches. Ignored files block cleanup unless marked disposable.",
             row().justify_end().child(
                 Switch::new(weekly)
                     .label("Weekly worktree cleanup")
