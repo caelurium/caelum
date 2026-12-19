@@ -112,25 +112,38 @@ fn moves(menu: Menu, up: bool, down: bool, sidebar: bool) -> Menu {
     menu.item(up).item(down)
 }
 
+fn close_item() -> Item {
+    Item::new("close", "Close project").icon(&glyphs::CLOSE)
+}
+
 pub(crate) fn project_group(
     s: &mut Workspace,
     at: PointerPress,
     origin: String,
+    project: String,
     index: usize,
     count: usize,
-    step: impl FnOnce(&mut Workspace, ProjectMove) + 'static,
+    step: fn(&mut Workspace, &str, ProjectMove),
 ) {
-    let mut menu = moves(Menu::new(), index > 0, index + 1 < count, true);
-    if !live(s).app.preferences.project_order.is_empty() {
+    let app = &live(s).app;
+    let mut menu = Menu::new();
+    if count > 1 {
+        menu = moves(menu, index > 0, index + 1 < count, true);
+    }
+    if !app.preferences.project_order.is_empty() {
         menu = menu
             .separator()
             .item(Item::new("activity", "Sort projects by activity"));
     }
+    if app.can_close_project(&project) {
+        menu = menu.separator().item(close_item());
+    }
     show(s, at, origin.clone(), menu, move |s, pick, tx| {
         match pick {
-            "up" => step(s, ProjectMove::Up),
-            "down" => step(s, ProjectMove::Down),
+            "up" => step(s, &project, ProjectMove::Up),
+            "down" => step(s, &project, ProjectMove::Down),
             "activity" => live_mut(s).app.preferences.project_order.clear(),
+            "close" => return live_mut(s).close_project(&project),
             _ => return,
         }
         tx.scroll_into_view(origin);
@@ -163,11 +176,7 @@ pub(crate) fn project(el: El, project: String, origin: String) -> El {
         .item(Item::new("copy", "Copy project path").icon(&glyphs::COPY))
         .item(Item::new("reveal", "Reveal in Finder").icon(&ui::FOLDER))
         .separator()
-        .item(
-            Item::new("close", "Close project")
-                .icon(&glyphs::CLOSE)
-                .danger(true),
-        );
+        .item(close_item());
         let focus = origin.clone();
         show(s, at, origin.clone(), menu, move |s, pick, tx| match pick {
             "split-vertical" => {

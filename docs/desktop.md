@@ -68,8 +68,11 @@ On **Home**, the destination control above the draft opens the same picker.
 **Continue draft on VM…** asks you to confirm the machine before copying the
 draft text there. Attachments stay on this device.
 
-Right-click a project in the picker to reorder or close it. Closing retains
-its sessions, drafts, attachments, queues and running work.
+Hover over a project heading in the sidebar or a project in the switcher
+and click **×**. You can also right-click the project name and choose
+**Close project**. This removes the project and its worktrees from the
+sidebar. Running work continues. Reopen the folder with **⌘O** to return
+to your sessions, drafts, attachments and queues.
 
 ### Find and organize sessions
 

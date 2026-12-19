@@ -132,6 +132,86 @@ fn dragging_folded_and_expanded_groups_moves_the_whole_section_only_on_drop() {
 }
 
 #[test]
+fn closing_a_folded_project_from_the_sidebar_keeps_the_active_draft() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    fill(&mut rt, "live-draft-0", "Keep this draft");
+    let close = format!("close-{RUNE}");
+    assert!(element(&rt, &close).opacity < 0.01);
+    click(&mut rt, RUNE);
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, &close).opacity > 0.99);
+    click(&mut rt, &close);
+    advance(&mut rt, 0.3);
+    assert!(rt.find(RUNE).is_none());
+    let l = live(&rt.state);
+    assert!(!l.app.project_is_open("/projects/rune"));
+    assert_eq!(l.app.selected, Some(0));
+    assert_eq!(l.drafts[0].text, "Keep this draft");
+    assert!(!l.app.sessions[3].archived());
+}
+
+#[test]
+fn the_only_visible_project_heading_can_close_its_group_including_pins() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        for i in [1, 3, 4, 5] {
+            app.toggle_pin(i);
+        }
+    });
+    advance(&mut rt, 0.3);
+    reveal(&mut rt, CAELUM);
+    secondary(&mut rt, CAELUM);
+    choose_context(&mut rt, "Close project");
+    assert!(rt.find(CAELUM).is_none());
+    assert!(rt.find("live-session-1").is_none());
+    assert!(rt.find("live-session-3").is_some());
+    let app = &live(&rt.state).app;
+    assert!(app.sessions[1].pinned);
+    assert_ne!(app.selected, Some(0));
+}
+
+#[test]
+fn closing_the_current_project_from_a_worktree_closes_its_parent_folder() {
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
+    let worktree = "/worktrees/rune/key-navigation";
+    rt.update(|s, _| {
+        live_mut(s).app.preferences.session_scope = SessionScope::CurrentProject;
+        crate::checkouts::select(s, worktree);
+    });
+    advance(&mut rt, 0.3);
+    assert_eq!(
+        element(&rt, "sidebar-project-name").text.as_deref(),
+        Some("rune")
+    );
+    secondary(&mut rt, "open-launcher");
+    choose_context(&mut rt, "Close project");
+    let app = &live(&rt.state).app;
+    assert!(!app.project_is_open(worktree));
+    assert!(!app.project_is_open("/projects/rune"));
+    assert!(app.project_is_open("/projects/caelum"));
+}
+
+#[test]
+fn the_last_project_can_be_closed_from_the_picker_without_a_group_heading() {
+    let mut rt = live_runtime_size((800., 620.));
+    assert!(rt.find("thread-group-project-/project").is_none());
+    click(&mut rt, "open-launcher");
+    let project = launch_key("/project");
+    let close = format!("close-{project}");
+    rt.update(|_, tx| tx.focus(&project, true));
+    key(&mut rt, Key::Tab, Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, &close).focused);
+    assert!(element(&rt, &close).opacity > 0.99);
+    key(&mut rt, Key::Text(" ".into()), Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(live(&rt.state).app.projects.is_empty());
+    assert!(rt.find("project-picker").is_none());
+    assert!(rt.find("welcome-open").is_some());
+}
+
+#[test]
 fn standalone_ssh_can_move_alongside_a_single_local_project() {
     use caelum_core::application::{Provider, Scope};
 
@@ -174,6 +254,12 @@ fn standalone_ssh_can_move_alongside_a_single_local_project() {
     );
     secondary(&mut rt, &remote);
     assert!(!context_item(&rt, "Move project down").focusable);
+    assert!(rt.find(&format!("close-{remote}")).is_none());
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.label.as_deref() == Some("Close project"))
+    );
     choose_context(&mut rt, "Move project up");
     assert!(y(&rt, &remote) < y(&rt, CAELUM));
     let app = &mut live_mut(&mut rt.state).app;

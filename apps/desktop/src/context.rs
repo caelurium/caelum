@@ -231,7 +231,9 @@ impl Menu {
         self
     }
     fn separator(mut self) -> Self {
-        self.0.push(None);
+        if !self.0.is_empty() {
+            self.0.push(None);
+        }
         self
     }
 

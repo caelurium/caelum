@@ -56,7 +56,10 @@ interactions = {
         {"t": 1.0, "paste": "Which shortcut takes me back to the first pane?"},
     ]),
     "file-switcher": ("files-tabs", [{"t": 0.35, "key": "file-switcher-trigger"}]),
-    "project-switcher": ("project-destinations", [{"t": 0.25, "key": "open-launcher"}]),
+    "project-switcher": ("project-destinations", [
+        {"t": 0.25, "key": "open-launcher"},
+        {"t": 0.8, "type": "move", "key": "picker-selection"},
+    ]),
     "project-switcher-menu": ("project-destinations", [
         {"t": 0.25, "key": "open-launcher"}, {"t": 0.5, "key": "picker-manage"},
         {"t": 0.75, "type": "move", "key": "launch-remote-settings"},
@@ -164,7 +167,8 @@ interactions = {
         {"t": 0.2, "key": "thread-group-project-/projects/website"},
         {"t": 0.45, "key": "live-session-3"},
         {"t": 0.6, "type": "key", "name": "Left"},
-        {"t": 0.8, "type": "move", "x": 0, "y": 0},
+        {"t": 0.8, "type": "move", "key": "thread-group-project-/projects/rune"},
+        {"t": 0.95, "type": "move", "key": "close-thread-group-project-/projects/rune"},
     ]),
     "sidebar-chats": ("session-feed-chats", [
         {"t": 0.2, "key": "nav-chats"},
@@ -611,12 +615,12 @@ EXPECTATIONS = {
         texts=("Keep keyboard focus in the editor",),
     ),
     "session-feed-group-collapsed": Expect(
-        (("button", "rune threads"),),
+        (("button", "rune threads"), ("button", "Close project rune")),
         collapsed="thread-group-project-/projects/rune",
     ),
     "session-feed-reorder": Expect(
         (("menuitem", "Move project up"), ("menuitem", "Move project down"),
-         ("menuitem", "Sort projects by activity")),
+         ("menuitem", "Sort projects by activity"), ("menuitem", "Close project")),
     ),
     "session-feed-pr": Expect(
         (("tab", "Overview"), ("tab", "Files changed (12)")),
@@ -641,7 +645,8 @@ EXPECTATIONS = {
     "check-details": Expect((("button", "Logs"), ("button", "Fix in child session")), texts=("1 failed · 1 running · 1 cancelled · 1 passed", "Previous build")),
     "project-switcher": Expect(
         (("dialog", "Projects"), ("button", "Open project caelum"), ("button", "Open project rune"),
-         ("button", "Show 15 worktrees for caelum"), ("button", "Open project website")),
+         ("button", "Show 15 worktrees for caelum"), ("button", "Open project website"),
+         ("button", "Close project caelum")),
     ),
     "project-switcher-menu": Expect(
         (("menu", "Project management"), ("menuitem", "Open folder…"), ("menuitem", "Remote machine settings…")),

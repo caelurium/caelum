@@ -489,6 +489,11 @@ pub(super) fn header(
                 }))
                 .children(marker)
                 .child(el().grow(1.))
+                .children(
+                    l.app
+                        .can_close_project(path)
+                        .then(|| crate::checkouts::close_project_button(l, k, path, &group.key())),
+                )
                 .children(count_label)
                 .child(disclosure);
             (name, title)

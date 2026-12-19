@@ -334,6 +334,22 @@ pub fn project_name<'a>(app: &'a Application, project: &'a str) -> &'a str {
         .unwrap_or_else(|| project.rsplit('/').next().unwrap_or(project))
 }
 
+pub(crate) fn close_project_button(l: &Live, k: &Kit, project: &str, row: &str) -> El {
+    let key = format!("close-{row}");
+    let focused = l.focus_key.as_deref() == Some(&key);
+    let name = project_name(&l.app, project);
+    let path = project.to_owned();
+    quiet_button(&rune_kit::glyphs::CLOSE, "Close project")
+        .control_size(rune_kit::ControlSize::Small)
+        .help("Close project")
+        .on_press(move |s: &mut Workspace| live_mut(s).close_project(&path))
+        .build(k)
+        .key(key)
+        .label(format!("Close project {name}"))
+        .description(project)
+        .group_opacity(if focused { 1. } else { 0. }, 1.)
+}
+
 /// The affected session can belong to a different machine than the focused pane.
 pub(crate) fn session_machine(l: &Live, project: &str) -> Option<String> {
     machine_label(l, l.app.native_checkout(project)?)

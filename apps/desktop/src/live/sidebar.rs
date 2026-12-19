@@ -502,7 +502,7 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
                 .px(6.)
                 .key("new-session")
         } else {
-            k.interactive(
+            let switcher = k.interactive(
                 row()
                     .h(28.0)
                     .min_w(0.)
@@ -546,7 +546,11 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
                             .color(k.c.icon_base)
                             .a11y_hidden(),
                     ),
-            )
+            );
+            match project.filter(|p| !all && l.app.can_close_project(p)) {
+                Some(p) => crate::context::project(switcher, p.into(), "open-launcher".into()),
+                None => switcher,
+            }
             .key("open-launcher")
             .role("button")
             .label(if all {

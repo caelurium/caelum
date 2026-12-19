@@ -89,7 +89,7 @@ impl Projects {
                 .drawn_rect_into(rect)
                 .cursor(if held { Cursor::Grabbing } else { Cursor::Grab })
                 .on_drag(move |s, d, tx| groups.drag(live_mut(s), index, d, tx));
-        } else if l.app.preferences.project_order.is_empty() {
+        } else if l.app.preferences.project_order.is_empty() && !l.app.can_close_project(path) {
             return title;
         }
         if !collapsed {
@@ -99,10 +99,7 @@ impl Projects {
         let path = path.clone();
         title.on_secondary_press(move |s: &mut Workspace, at, _| {
             let origin = Group::Project(path.clone()).key();
-            let path = path.clone();
-            crate::context::project_group(s, at, origin, index, count, move |s, dir| {
-                step(s, &path, dir)
-            });
+            crate::context::project_group(s, at, origin, path.clone(), index, count, step);
         })
     }
 

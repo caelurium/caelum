@@ -150,7 +150,7 @@ fn project(l: &Live, k: &Kit, group: &Group, focused: Option<&Choice>) -> El {
         .center_y()
         .child(l.feed.project_badge(&l.app, Some(&group.project), k))
         .child(label);
-    let mut header = row().w_full().center_y().radius(6.0);
+    let mut header = row().w_full().center_y().radius(6.0).hover_group();
     let primary = if group.parent_matches {
         if group.available {
             header = header
@@ -173,13 +173,16 @@ fn project(l: &Live, k: &Kit, group: &Group, focused: Option<&Choice>) -> El {
     } else {
         content.role("heading").label(&group.name)
     };
-    header = header.child(crate::context::project(
-        primary
-            .description(format!("Main checkout · {}", group.project))
-            .key(&key),
-        group.project.clone(),
-        key,
-    ));
+    let close = crate::checkouts::close_project_button(l, k, &group.project, &key);
+    header = header
+        .child(crate::context::project(
+            primary
+                .description(format!("Main checkout · {}", group.project))
+                .key(&key),
+            group.project.clone(),
+            key,
+        ))
+        .child(close);
     if let Some((count, kind)) = group.disclosure {
         let path = group.project.clone();
         let available = group.available;
