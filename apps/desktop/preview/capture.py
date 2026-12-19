@@ -208,6 +208,7 @@ interactions = {
         {"t": 0.6, "type": "move", "key": "copy-user-0-opencode-formatted"},
     ]),
     "automations-create": ("automations", [{"t": 0.25, "key": "automation-new"}]),
+    "automations-cleanup": ("automations-storage", [{"t": 0.25, "key": "automation-cleanup-review"}]),
     "automations-starter": ("automations-empty", [{"t": 0.25, "key": "automation-starter-1"}]),
     "automations-cause": ("automations-attention", [{"t": 0.25, "key": "automation-details-run-prep-failed"}]),
     "automations-history": ("automations", [{"t": 0.25, "key": "automation-history-nightly-audit"}]),
@@ -452,7 +453,7 @@ scenes += ("session-feed", "session-feed-details", "session-feed-child", "sessio
 scenes += ("conversation-overview",)
 scenes += ("sidebar-worktrees", "sidebar-worktrees-many", "sidebar-worktrees-projects", "sidebar-worktrees-vercel", "worktrees-empty")
 scenes += ("vercel-worktrees", "vercel-worktrees-empty", "worktree-manager", "worktree-discard")
-scenes += ("automations", "automations-empty", "automations-editor", "automations-gate", "automations-attention", "automations-artifact")
+scenes += ("automations", "automations-empty", "automations-editor", "automations-gate", "automations-attention", "automations-artifact", "automations-storage")
 scenes += ("vercel-timeline",)
 scenes += ("patch-short", "patch-long", "patch-multi", "vercel-patch-short", "vercel-patch-long", "vercel-patch-multi")
 scenes += ("about-checking", "about-current", "about-update", "about-release", "about-ahead", "about-error", "vercel-about", "vercel-about-update")
@@ -674,6 +675,8 @@ EXPECTATIONS = {
     "vercel-timeline": Expect((("button", "Earlier turns"),), texts=("5 turns", "Error", "Running", "Updated the sidebar in PR #42.")),
     "timeline-bookmarks": Expect((("button", "Show all turns"),), texts=("2 bookmarks", "Updated the sidebar in PR #42.")),
     "automations-create": Expect((("form", "New automation"),)),
+    "automations-cleanup": Expect(texts=("Remove 1 · 42.0 MiB", "Orphan", "Kept: Contains changes")),
+    "automations-storage": Expect(texts=("2 checkouts · 59.0 MiB", "Review cleanup")),
     "automations-starter": Expect((("form", "New automation"), ("combobox", "Repeat"))),
     "automations-cause": Expect(texts=("Run details", "locked by another checkout")),
     "automations-history": Expect((("tab", "Inbox"), ("button", "Nightly dependency audit"))),

@@ -178,6 +178,32 @@ pub(crate) fn scene(state: &mut Workspace, name: &str) -> bool {
         return false;
     };
     match name {
+        "automations-storage" => {
+            seed(l);
+            let mut entries = Vec::new();
+            for (id, size, skip) in [
+                ("audit", 42, None),
+                (
+                    "older",
+                    17,
+                    Some("Contains changes, untracked or ignored files."),
+                ),
+            ] {
+                let mut entry = caelum_core::automations::RetainedCheckout::default();
+                entry.id = id.into();
+                entry.name = "Nightly dependency audit".into();
+                entry.definition = "nightly-audit".into();
+                entry.project = PROJECT.into();
+                entry.root = format!("/tmp/caelum-automations/{id}/checkout").into();
+                entry.bytes = Some(size << 20);
+                entry.orphan = skip.is_some();
+                entry.skip = skip.map(str::to_owned);
+                entries.push(entry);
+            }
+            l.automations.storage.view.entries = entries.into();
+            l.automations.storage.open = true;
+            open(l);
+        }
         "automations" => {
             seed(l);
             open(l);

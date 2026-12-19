@@ -48,6 +48,10 @@ pub(crate) struct Terminals {
 }
 
 impl Terminals {
+    pub(crate) fn owners(&self) -> impl Iterator<Item = &str> {
+        self.tabs.iter().map(|tab| tab.owner.as_str())
+    }
+
     pub(crate) fn spawn(
         &mut self,
         owner: &str,

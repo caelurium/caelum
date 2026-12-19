@@ -7,6 +7,12 @@ impl Engine {
             return;
         }
         match command {
+            Command::OrphanCleanup(enabled) => {
+                match self.store.as_ref().unwrap().set_automatic_cleanup(enabled) {
+                    Ok(()) => self.storage.automatic = enabled,
+                    Err(error) => self.shared.fail(error),
+                }
+            }
             Command::Cancel(id) => {
                 if let Some(worker) = self.workers.get(&id) {
                     worker.token.cancel();

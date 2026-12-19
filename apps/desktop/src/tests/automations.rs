@@ -223,6 +223,27 @@ fn failed_run_opens_its_provider_session_and_retained_changes() {
 }
 
 #[test]
+fn checkout_storage_reviews_only_eligible_bytes_and_keeps_orphan_reasons() {
+    let mut rt = design_runtime("automations-storage", (800., 620.));
+    assert!(rt.find("automation-cleanup-confirm").is_none());
+    click(&mut rt, "automation-cleanup-review");
+    let texts: Vec<_> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    for needle in [
+        "2 checkouts · 59.0 MiB",
+        "Remove 1 · 42.0 MiB",
+        "Orphan",
+        "Kept: Contains changes",
+        "/older/checkout",
+    ] {
+        assert!(texts.iter().any(|value| value.contains(needle)), "{needle}");
+    }
+    click(&mut rt, "automation-cleanup-cancel");
+    assert!(rt.find("automation-cleanup-confirm").is_none());
+    click(&mut rt, "automation-inbox");
+    assert!(rt.find("automation-cleanup-review").is_none());
+}
+
+#[test]
 fn global_attention_opens_completed_and_failed_runs_for_the_active_project() {
     let mut rt = design_runtime("automations", (1280.0, 1000.0));
     assert!(rt.find("nav-automations").is_some());

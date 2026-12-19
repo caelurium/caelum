@@ -290,6 +290,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("automations", |s| {
         crate::automations::scene(s, "automations");
     }),
+    ("automations-storage", |s| {
+        crate::automations::scene(s, "automations-storage");
+    }),
     ("automations-empty", |s| {
         crate::automations::scene(s, "automations-empty");
     }),

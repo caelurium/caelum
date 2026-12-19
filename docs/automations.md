@@ -216,12 +216,36 @@ The database is opened with a single-owner lock and private file permissions.
   retained globally.
 - At most 2,048 event keys are kept per automation for deduplication.
 - Queued and running runs are not pruned by the terminal-history limits.
-- Local run worktrees are retained for inspection. They are not removed when run
-  history is pruned; Caelum places them under the system temporary directory
+- Local run worktrees are retained for inspection by default. Caelum places
+  them under the system temporary directory
   (`caelum-automations`) or `~/.cache/caelum/automations`. Fresh VM artifacts
   live beside the workspace state, are owner-only and bounded per file (8 MiB
   patch, 1 MiB session and provider log); at most 220 artifact directories are
   retained.
+
+### Local checkout cleanup
+
+Open **Automations → Storage** for checkout counts and estimated file sizes by
+project and automation. Expand an automation for paths and reasons a checkout
+was kept. An **Orphan** is a checkout whose run left the Inbox history limits
+or whose automation was deleted. Archiving a result does not make it an orphan.
+
+**Review cleanup** lists the eligible paths, the estimated total to reclaim
+and any skips. **Remove** deletes only eligible checkouts from that preview,
+including eligible checkouts still linked to history. Their results remain
+in the Inbox. **Remove safe orphaned checkouts daily** is off by default. When
+enabled, Caelum checks at startup after restoring the workspace and daily while
+open. This policy applies only to orphans, independently of weekly worktree
+cleanup and fresh VM artifacts.
+
+Caelum records ownership before the local provider starts. The inventory
+survives restarts, history pruning and definition deletion. Older checkout
+links without proof of ownership are never automatically adopted or removed.
+Caelum skips missing, replaced, locked or moved checkouts, active runs, linked
+sessions, drafts, local changes, untracked and ignored files, and detached
+commits without a local branch or tag. It checks again before deletion. Only
+the checkout itself is removed; estimates exclude shared Git objects, provider
+files and other directories alongside the checkout.
 
 The database contains prompts and event context. It is protected by local file
 permissions but is not encrypted at rest.

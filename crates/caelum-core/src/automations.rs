@@ -10,6 +10,7 @@ mod engine;
 mod executor;
 mod model;
 mod providers;
+mod retention;
 mod schedule;
 mod service;
 mod source;
@@ -20,6 +21,7 @@ pub use model::{
     AutomationProvider, AutomationSpec, AutomationView, CronError, ExecutionTarget, Policy,
     RunView, Trigger,
 };
+pub use retention::{CheckoutActivity, CheckoutStorage, RetainedCheckout};
 pub use service::AutomationService;
 pub use vm::artifact::{lookup as run_artifact, lookup_at as run_artifact_at, RunArtifact};
 
