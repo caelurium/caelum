@@ -9,6 +9,8 @@ mod worker;
 fn git(path: &Path, args: &[&str]) {
     let result = Command::new("git")
         .current_dir(path)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .args([
             "-c",
             "user.name=Test",
