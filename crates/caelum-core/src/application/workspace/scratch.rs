@@ -6,7 +6,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use super::{Pending, Session, Workspace};
+use super::{Session, Workspace};
 use crate::application::{Provider, Scope, Store};
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -70,36 +70,7 @@ impl Workspace {
 
     /// Returns whether an unbound session can currently be attached to a project.
     pub fn can_attach_to_project(&self, index: usize) -> bool {
-        let Some(s) = self.sessions.get(index) else {
-            return false;
-        };
-        if !s.unbound {
-            return false;
-        }
-        let pending_backend = self.pending.values().any(|p| match p {
-            Pending::Details(i)
-            | Pending::Shells(i, _)
-            | Pending::Inbox(i, _)
-            | Pending::VerifyOpenCodeMove(i)
-            | Pending::RegenerateTitle(i)
-            | Pending::Fork(super::fork::Request::Create { index: i, .. }) => *i == index,
-            _ => false,
-        });
-        s.can_send()
-            && !s.commanding()
-            && !s.control_busy()
-            && !s.generating_side_answer()
-            && !s.deleting()
-            && s.queue.is_empty()
-            && s.inbox.items.is_empty()
-            && s.shells.is_empty()
-            && !s
-                .conversation
-                .entries
-                .iter()
-                .any(|e| e.name == "subagent" && !e.complete())
-            && !self.needs_input(s)
-            && !pending_backend
+        self.can_switch_backend(index) && self.sessions[index].unbound
     }
 
     /// Promotes an unbound General session into `project`.
@@ -115,20 +86,9 @@ impl Workspace {
             project: project.clone(),
         };
         let s = &mut self.sessions[index];
-        if let Some(key) = s.key() {
-            s.retain_thread(key);
-            s.reset_backend();
-            if let Some(last) = s.provider_switch.threads.last() {
-                s.provider_switch.needs_context = !last.context.messages.is_empty();
-                s.title_state = super::titles::TitleState::Manual;
-            }
-            s.remote_id = None;
+        if s.remote_id.is_some() {
+            s.detach_backend();
             s.options_dirty = true;
-            s.details = None;
-            s.history = Default::default();
-            s.inbox = Default::default();
-            s.seen_events.clear();
-            s.controls = Default::default();
         }
         s.scope = scope.clone();
         s.unbound = false;

@@ -350,35 +350,35 @@ impl Workspace {
         self.new_session(scope)
     }
 
-    /// An unsent composer can change machines without losing its editor, model
-    /// or attachments. A provider thread always stays on its original machine.
-    pub fn retarget_ssh_draft(&mut self, index: usize, project: &str) -> bool {
-        let Some(s) = self.sessions.get(index) else {
-            return false;
-        };
-        if !s.unsent_thread()
-            || !s.can_send()
+    /// Only an unrelated folder should navigate to a different conversation.
+    /// A blocked machine switch must leave the requesting pane in place.
+    pub fn retarget_ssh_session(
+        &mut self,
+        index: usize,
+        project: &str,
+    ) -> Result<bool, &'static str> {
+        let s = self
+            .sessions
+            .get(index)
+            .ok_or("Session no longer available.")?;
+        if self
+            .ssh_source(&s.scope.project)
+            .unwrap_or(&s.scope.project)
+            != self.ssh_source(project).unwrap_or(project)
+        {
+            return Ok(false);
+        }
+        if s.scope.project == project {
+            return Ok(true);
+        }
+        if !self.checkout_available(project)
+            || !self.can_switch_backend(index)
             || s.native_handoff.is_some()
             || s.vm_link.is_some()
             || s.failed_prompt.is_some()
-            || !s.queue.is_empty()
             || s.loading_pastes().next().is_some()
-            || !self.checkout_available(project)
-            || s.scope.project == project
-            || self
-                .ssh_source(&s.scope.project)
-                .unwrap_or(&s.scope.project)
-                != self.ssh_source(project).unwrap_or(project)
         {
-            return false;
-        }
-        // A blank placeholder should yield to a remembered conversation.
-        if s.unused_thread_draft()
-            && self.sessions.iter().any(|other| {
-                other.scope.project == project && !other.archived() && !other.forgotten()
-            })
-        {
-            return false;
+            return Err("This session can’t switch machines right now.");
         }
         let change_provider = !self
             .selectable_providers(Some(project))
@@ -391,19 +391,25 @@ impl Workspace {
                 s.scope.provider
             },
         };
-        let options = change_provider.then(|| self.project_options(&scope));
+        let options = self.project_options(&scope);
         self.cancel_mentions(index);
         let s = &mut self.sessions[index];
+        if s.remote_id.is_some() {
+            s.detach_backend();
+        }
         s.scope = scope.clone();
-        if let Some(options) = options {
+        if change_provider {
             s.options = options;
             s.options_dirty = false;
+        } else {
+            // Access granted on one machine does not follow the conversation.
+            s.options.permissions = options.permissions;
         }
         s.error = None;
         s.revision += 1;
         self.remember_changed_checkout(index);
         self.refresh_choices_for(scope);
-        true
+        Ok(true)
     }
 
     pub(super) fn remember_changed_checkout(&mut self, index: usize) {

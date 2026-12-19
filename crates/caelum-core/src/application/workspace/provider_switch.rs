@@ -49,6 +49,25 @@ impl Session {
         }
     }
 
+    /// Provider thread IDs belong to one backend, even when both machines
+    /// run the same provider. Keep the transcript in this Caelum session.
+    pub(super) fn detach_backend(&mut self) {
+        if let Some(key) = self.key() {
+            self.retain_thread(key);
+        }
+        self.reset_backend();
+        if let Some(last) = self.provider_switch.threads.last() {
+            self.provider_switch.needs_context = !last.context.messages.is_empty();
+            self.title_state = super::titles::TitleState::Manual;
+        }
+        self.remote_id = None;
+        self.details = None;
+        self.history = Default::default();
+        self.inbox = Default::default();
+        self.seen_events.clear();
+        self.controls = Default::default();
+    }
+
     pub fn previous_scope(&self, entry: &Entry) -> Option<&Scope> {
         Some(
             &self
@@ -198,6 +217,15 @@ impl Workspace {
     }
 
     pub fn can_switch_provider(&self, index: usize) -> bool {
+        self.can_switch_backend(index) && {
+            let s = &self.sessions[index];
+            self.composer_scopes(&s.scope.project)
+                .iter()
+                .any(|scope| scope.provider != s.scope.provider)
+        }
+    }
+
+    pub(super) fn can_switch_backend(&self, index: usize) -> bool {
         let Some(s) = self.sessions.get(index) else {
             return false;
         };
@@ -210,10 +238,7 @@ impl Workspace {
             | Pending::Fork(super::fork::Request::Create { index: i, .. }) => *i == index,
             _ => false,
         });
-        self.composer_scopes(&s.scope.project)
-            .iter()
-            .any(|scope| scope.provider != s.scope.provider)
-            && s.can_send()
+        s.can_send()
             && !s.commanding()
             && !s.control_busy()
             && !s.generating_side_answer()
@@ -254,23 +279,10 @@ impl Workspace {
                 .and_then(|c| c.default_model.clone());
         }
         let s = &mut self.sessions[index];
-        if let Some(key) = s.key() {
-            s.retain_thread(key);
-        }
-        s.reset_backend();
-        if let Some(last) = s.provider_switch.threads.last() {
-            s.provider_switch.needs_context = !last.context.messages.is_empty();
-            s.title_state = super::titles::TitleState::Manual;
-        }
-        s.remote_id = None;
+        s.detach_backend();
         s.scope = scope.clone();
         s.options = options;
         s.options_dirty = true;
-        s.details = None;
-        s.history = Default::default();
-        s.inbox = Default::default();
-        s.seen_events.clear();
-        s.controls = Default::default();
         s.error = None;
         s.revision += 1;
         if changed_lane {

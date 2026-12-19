@@ -259,9 +259,10 @@ Later switches reuse that checkout with its own edits and commits. The two
 copies don’t sync. If the managed checkout is missing, reconnecting prepares it
 again. Selecting `~/.caelum/checkouts` itself opens the project’s folder inside it.
 
-An unsent draft keeps its message, attachments and supported provider when you
-switch. An existing conversation stays on the machine where it started, with
-its own draft. Both machines’ sessions appear under the project while it’s open.
+Switching machines keeps the same conversation, draft, attachments and supported
+provider in the current pane. Your next message starts a provider thread on the
+chosen machine with recent conversation context. Other chats on that machine
+keep their own drafts.
 
 Choose **Codex** or **OpenCode** in the composer. Files, Terminal and Git use
 the selected host and checkout. In the machine menu, look under **Branches &

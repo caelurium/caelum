@@ -121,16 +121,7 @@ fn activate(
     provider: Provider,
     root: Result<String, String>,
 ) {
-    let checkout = root.and_then(|root| {
-        let saved = l.app.ssh_checkout_at(id, &root);
-        let provider = match owner {
-            Draft::Session(i) if l.app.sessions[*i].remote_id.is_some() => {
-                saved.map_or(provider, |id| native::personal_provider(&l.app, id))
-            }
-            _ => provider,
-        };
-        l.app.register_ssh_target(id, &root, provider, source)
-    });
+    let checkout = root.and_then(|root| l.app.register_ssh_target(id, &root, provider, source));
     match checkout {
         Ok(checkout) => {
             let lane = native::personal_lane(&l.app, &checkout, None);
@@ -171,15 +162,25 @@ pub(super) fn switch(l: &mut Live, owner: &Draft, project: &str) {
     if let Draft::Session(index) = owner {
         l.panels.clear_routes();
         l.panels.set_overlay(None);
-        if l.app.retarget_ssh_draft(*index, project) {
-            l.app.refresh_project();
-            l.app.refresh_files();
-        } else if l.split.is_visible(l.window_width.get()) {
-            crate::split::choose_checkout(l, project);
-        } else {
-            crate::checkouts::select_live(l, project);
+        match l.app.retarget_ssh_session(*index, project) {
+            Ok(true) => {
+                l.app.refresh_project();
+                l.app.refresh_files();
+            }
+            Ok(false) => {
+                if l.split.is_visible(l.window_width.get()) {
+                    crate::split::choose_checkout(l, project);
+                } else {
+                    crate::checkouts::select_live(l, project);
+                }
+                l.reveal_new_session();
+            }
+            Err(error) => {
+                if let Some(session) = l.app.sessions.get_mut(*index) {
+                    session.error = Some(error.into());
+                }
+            }
         }
-        l.reveal_new_session();
         l.focus();
     } else {
         crate::home::select_destination(l, Some(project));

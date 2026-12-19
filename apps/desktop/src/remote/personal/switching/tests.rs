@@ -4,7 +4,9 @@ use crate::{
     split::{self, SplitOrientation},
     tests::{advance, click, design_runtime, element, fill, reveal},
 };
-use caelum_core::application::{Attachment, Command, Event, Reply, Scope, Task, TaskReply};
+use caelum_core::application::{
+    Attachment, CodexPermissions, Command, Event, Reply, Scope, Task, TaskReply,
+};
 use rune::Runtime;
 
 const ROOT: &str = "/home/dev/.caelum/checkouts/work-1234";
@@ -226,7 +228,7 @@ fn returning_to_local_with_a_closed_source_keeps_the_primary_pane() {
 }
 
 #[test]
-fn established_threads_reopen_their_own_provider_and_drafts() {
+fn switching_machines_keeps_the_focused_thread_even_with_a_saved_destination_chat() {
     let mut rt = design_runtime("composer-empty", (800., 620.));
     let host = machine(&mut rt);
     let l = live_mut(&mut rt.state);
@@ -253,12 +255,27 @@ fn established_threads_reopen_their_own_provider_and_drafts() {
     let l = live(&rt.state);
     assert!(l.remote.ssh_switch.is_none());
     assert!(l.panels.overlay().is_none());
-    assert_eq!(l.app.selected, Some(saved));
+    assert_eq!(l.app.selected, Some(local));
+    assert_eq!(l.app.sessions[local].scope.project, project_key(&id));
+    assert_eq!(l.app.sessions[local].scope.provider, Provider::Codex);
+    assert_eq!(l.drafts[local].text, "local draft");
+    assert_eq!(
+        l.app.sessions[saved].remote_id.as_deref(),
+        Some("remote-thread")
+    );
     assert_eq!(l.drafts[saved].text, "remote draft");
+    live_mut(&mut rt.state)
+        .app
+        .set_permissions(local, CodexPermissions::FullAccess);
     back(&mut rt, &path);
     let l = live(&rt.state);
     assert_eq!(l.app.sessions.len(), count);
     assert_eq!(l.app.selected, Some(local));
+    assert_eq!(l.app.sessions[local].scope.project, path);
+    assert_ne!(
+        l.app.sessions[local].options.permissions,
+        Some(CodexPermissions::FullAccess)
+    );
     assert_eq!(l.drafts[local].text, "local draft");
 }
 
