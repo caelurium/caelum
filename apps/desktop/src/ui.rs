@@ -519,6 +519,11 @@ pub static TERMINAL: Icon = Icon {
     view: 16.0,
     body: r#"<rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="m4 6 2 2-2 2m4 0h3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
+pub(crate) static COMPUTER: Icon = Icon {
+    name: "computer",
+    view: 16.0,
+    body: r#"<rect x="1.5" y="2" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5 14h6M8 11v3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
+};
 pub(crate) static SERVER: Icon = Icon {
     name: "server",
     view: 16.0,

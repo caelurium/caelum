@@ -22,6 +22,8 @@ interactions = {
         {"t": 0.30, "type": "key", "name": "Tab", "ctrl": True},
     ]),
     "session-focus-model": ("provider-agents", [{"t": 0.25, "key": "settings-focus-model-trigger"}]),
+    "ssh-providers": ("ssh-worktree", [{"t": 0.25, "key": "nav-provider"}]),
+    "vm-providers": ("native-connected", [{"t": 0.25, "key": "nav-provider"}]),
     "thread-groups": ("thread-groups", []),
     "thread-groups-open": ("thread-groups", [{"t": 0.35, "key": "t-project-/projects/caelum"}]),
     "thread-pins": ("thread-groups", [
@@ -534,7 +536,9 @@ EXPECTATIONS = {
     "thread-catchup": Expect(texts=("New since 19:42", "Review", "2m ago", "Build · 14.0s")),
     "thread-switcher": Expect((("menu", "Open threads"), ("menuitemcheckbox", "Keep keyboard focus in the editor"))),
     "recent-threads": Expect((("listbox", "Recent sessions"),), texts=("Checking chart contrast in dark mode",)),
-    "session-focus-model": Expect((("dialog", "Choose model"),), texts=("Provider titles",)),
+    "session-focus-model": Expect((("dialog", "Choose model"),), texts=("Provider titles", "Local machine")),
+    "ssh-providers": Expect(texts=("Remote (SSH) · build-box · /srv/caelum", "Session titles and progress")),
+    "vm-providers": Expect(texts=("Remote (VM) · dev-01 · /home/user/project", "Session titles and progress")),
     "thread-preview": Expect((("tooltip", "Ship the refreshed landing page"),), texts=("Thinking…",)),
     "split-switcher": Expect((("menu", "Split panes"), ("menuitemcheckbox", "Review keyboard navigation"), ("menuitemcheckbox", "Keep keyboard focus in the editor"))),
     "split-overview": Expect((("region", "Overview"), ("region", "Conversation")), texts=("review", "Review keyboard navigation")),
@@ -624,7 +628,9 @@ EXPECTATIONS = {
             "No open pull requests",
         ),
     ),
-    "session-feed-details": Expect(texts=("2 queued", "Draft", "fix/editor-focus", "Reading…")),
+    "session-feed-details": Expect(
+        texts=("2 queued", "Draft", "fix/editor-focus", "Checking mobile navigation", "Reading…"),
+    ),
     "session-feed-search": Expect(
         (("listitem", "Keep keyboard focus in the editor"),),
         texts=("Keep keyboard focus in the editor",),

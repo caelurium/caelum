@@ -59,7 +59,7 @@ pub(super) fn view(
             .as_ref()
             .is_some_and(|a| matches!(a.kind, ActivityKind::Background | ActivityKind::Input));
     let busy = session.working() && !pending && !waiting;
-    let progress = busy
+    let running = busy
         && !session.stopping()
         && !session.archiving()
         && !session.deleting()
@@ -184,14 +184,22 @@ pub(super) fn view(
     let crowded_pr = narrow
         && pull_request.is_some()
         && (!projects || personal.is_some() || child_source.is_some());
-    let focus = session.focus_progress().filter(|_| {
+    let focus = session.focus_progress().filter(|text| {
         !session.archived()
             && error.is_none()
-            && (progress || status.is_empty() || status == "Unread")
+            && (running || status.is_empty() || status == "Unread")
+            && !ui::tabs::title_line(text)
+                .eq_ignore_ascii_case(ui::tabs::title_line(&session.title))
     });
+    let visible_reminder = reminder.filter(|_| {
+        !(crowded_pr || (personal.is_some() && mixed))
+            && (status.is_empty() || (running && queue.is_some()))
+    });
+    let summary = focus.filter(|_| visible_reminder.is_none());
+    let compact = activity.as_ref().and_then(|a| a.compact);
     let badge = if pending || waiting {
         Some((
-            match activity.as_ref().and_then(|a| a.compact) {
+            match compact {
                 Some(_) if personal.is_some() => "Waiting",
                 Some(short) => short,
                 None => status,
@@ -204,24 +212,15 @@ pub(super) fn view(
                 format!("session-waiting-{index}")
             }),
         ))
-    } else if let Some(label) = reminder
-        && !crowded_pr
-        && !(personal.is_some() && mixed)
-        && (status.is_empty() || (progress && queue.is_some()))
-    {
+    } else if let Some(label) = visible_reminder {
         Some((label, label, k.c.text_muted, None))
-    } else if let Some(text) = focus
-        && !crowded_pr
-    {
-        Some((
-            text,
-            text,
-            k.c.text_muted,
-            Some(format!("session-focus-{index}")),
-        ))
-    } else if progress {
-        let short = activity.as_ref().and_then(|a| a.compact).unwrap_or(status);
-        (!crowded_pr).then_some((short, status, ink, None))
+    } else if running {
+        // The spinner already says "Working". Keep specific actions alongside the plan.
+        let specific = activity
+            .as_ref()
+            .is_some_and(|a| a.kind != ActivityKind::Working || a.compact.is_some());
+        let short = compact.unwrap_or(status);
+        (!crowded_pr && (summary.is_none() || specific)).then_some((short, status, ink, None))
     } else if !status.is_empty() && status != "Unread" {
         Some((status, status, ink, None))
     } else if session.archived() && l.commands.sessions.is_some() {
@@ -374,6 +373,15 @@ pub(super) fn view(
         child,
         owner,
         pull_request,
+        summary: summary.map(|text| {
+            ui::caption(ui::tabs::title_line(text), k)
+                .key(format!("session-focus-{index}"))
+                .role("status")
+                .label(text)
+                .truncate()
+                .help_when_truncated(text)
+                .help_side(rune::Side::Right)
+        }),
         status: badge,
         detail,
         machine: personal.map(|_| location.as_str()),
