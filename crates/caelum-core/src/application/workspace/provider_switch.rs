@@ -64,6 +64,7 @@ impl Session {
         self.remote_id = None;
         self.details = None;
         self.history = Default::default();
+        self.history_epoch = uuid::Uuid::new_v4();
         self.inbox = Default::default();
         self.seen_events.clear();
         self.controls = Default::default();
@@ -125,7 +126,7 @@ impl Session {
                 .any(|p| matches!(p, Page::Reading(..)))
     }
 
-    /// Offsets from the tail are stable only up to the newest gap. Loading
+    /// Only the tail after the newest gap is safe to page through. Loading
     /// another page inserts rows *between* threads, not before the whole chat.
     pub fn contiguous_history(&self) -> &[Entry] {
         let rows = &self.conversation.entries;

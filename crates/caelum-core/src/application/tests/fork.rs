@@ -309,6 +309,11 @@ fn edit_uses_the_exclusive_boundary_and_seeds_only_the_child_with_captured_conte
 #[test]
 fn rewind_previews_without_mutation_and_rechecks_queues_then_reloads_only_its_owner() {
     let (mut app, owner) = parent(Provider::OpenCode);
+    let kept = [json!({"id":"msg_kept","type":"user","text":"before rewind"})];
+    app.sessions[0]
+        .conversation
+        .history(Provider::OpenCode, &kept, false);
+    let cursor = app.sessions[0].transcript_cursor(&app.sessions[0].conversation.entries[0]);
     assert!(app.open_history_action(0, HistoryAction::Rewind, Some("opencode-msg_old".into())));
     provider_page(
         &mut app,
@@ -356,7 +361,12 @@ fn rewind_previews_without_mutation_and_rechecks_queues_then_reloads_only_its_ow
     );
     assert!(!app.send(0, "in flight".into()));
     app.new_session(scope(Provider::OpenCode, "/elsewhere"));
+    assert!(app.sessions[0].history_before(&cursor).is_some());
     app.apply(Event::Completed(id, Ok(Reply::Done)));
+    app.sessions[0]
+        .conversation
+        .history(Provider::OpenCode, &kept, false);
+    assert!(app.sessions[0].history_before(&cursor).is_none());
     assert_eq!(app.selected, Some(1));
     assert_eq!(app.sessions[0].draft, "Parent draft");
     assert!(app
