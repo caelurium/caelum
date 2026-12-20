@@ -221,7 +221,11 @@ The database is opened with a single-owner lock and private file permissions.
   (`caelum-automations`) or `~/.cache/caelum/automations`. Fresh VM artifacts
   live beside the workspace state, are owner-only and bounded per file (8 MiB
   patch, 1 MiB session and provider log); at most 220 artifact directories are
-  retained.
+  retained. Apply a saved `changes.patch` with `git apply --index` from a clean
+  checkout of the base commit in `session.md`. If the patch exceeds 8 MiB or
+  cannot be saved in full, the run fails and the VM is still deleted. Review the
+  file summary and provider log, then rerun with a smaller scope or in a local
+  worktree.
 
 The database contains prompts and event context. It is protected by local file
 permissions but is not encrypted at rest.

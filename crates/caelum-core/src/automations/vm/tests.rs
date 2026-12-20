@@ -62,3 +62,6 @@ fn nul_prompts_fail_before_any_vm_work() {
     );
     assert!(outcome.result.is_err());
 }
+
+#[cfg(unix)]
+mod patch;

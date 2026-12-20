@@ -29,34 +29,60 @@ pub fn run(register: bool) -> Result<(), Error> {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
         .build()?;
-    let mut out = io::stdout().lock();
-    for line in io::stdin().lock().lines() {
-        let line = line?;
-        let reply = match serde_json::from_str(&line) {
-            Ok(request) => dispatch(request, &client, &path),
-            Err(_) => Some(failure(Value::Null, -32700, "Parse error")),
-        };
-        if let Some(reply) = reply {
-            writeln!(out, "{reply}")?;
-            out.flush()?;
+    // Independent JSON-RPC IDs may complete out of order. Keep a slow SSH
+    // handshake from blocking status and follow-up calls on this same client.
+    let (send, receive) = std::sync::mpsc::sync_channel::<String>(16);
+    let receive = std::sync::Mutex::new(receive);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| -> io::Result<()> {
+                    loop {
+                        let line = receive.lock().unwrap().recv();
+                        let Ok(line) = line else { return Ok(()) };
+                        let reply = match serde_json::from_str(&line) {
+                            Ok(request) => dispatch(request, &client, &path),
+                            Err(_) => Some(failure(Value::Null, -32700, "Parse error")),
+                        };
+                        if let Some(reply) = reply {
+                            let mut out = io::stdout().lock();
+                            writeln!(out, "{reply}")?;
+                            out.flush()?;
+                        }
+                    }
+                })
+            })
+            .collect();
+        for line in io::stdin().lock().lines() {
+            send.send(line?)?;
         }
-    }
-    Ok(())
+        drop(send);
+        for worker in workers {
+            worker.join().expect("MCP worker panicked")?;
+        }
+        Ok(())
+    })
 }
 
 fn tools() -> Value {
     let id = json!({"type":"string","format":"uuid"});
     let prompt = json!({"type":"string","minLength":1});
+    let mut create = caelum_api::ssh_schema("ssh_sessions_create")["properties"].take();
+    create["provider"]["enum"] = json!(["codex", "opencode", "antigravity"]);
+    create["worktree"] = json!({"type":"string","description":"Open local checkout or absolute remote Git root with machine"});
+    let add = caelum_api::ssh_schema("worktrees_create");
     let definitions=[
         ("sessions_list","List sessions across all Caelum projects",json!({}),json!([])),
         ("sessions_status","Get status, queue depth and errors for a session",json!({"id":id}),json!(["id"])),
         ("sessions_read","Read recent messages; pass next_offset for older messages. Retry the same offset if loading.",
             json!({"id":id,"offset":{"type":"integer","minimum":0}}),json!(["id"])),
-        ("sessions_create","Create a background session in an available worktree, optionally with an initial prompt",
-            json!({"worktree":{"type":"string"},"provider":{"type":"string","enum":["codex","opencode","antigravity"]},"prompt":prompt}),json!(["worktree","provider"])),
+        ("sessions_create","Create a Desktop session. For SSH specify machine, absolute worktree, opencode or codex, and optionally model, effort (variant), title and expected_branch. Never switches branches.",
+            create,json!(["worktree","provider"])),
         ("sessions_send","Submit a literal prompt to an existing session. Busy sessions queue the work.",
             json!({"id":id,"prompt":prompt}),json!(["id","prompt"])),
-        ("worktrees_list","List open Caelum checkout paths and availability",json!({}),json!([])),
+        ("machines_list","List saved SSH machines and their IDs",json!({}),json!([])),
+        ("worktrees_list","List open local checkouts, or with machine discover remote repositories and linked worktrees. Supply worktree to inspect one absolute remote path.",caelum_api::ssh_schema("ssh_worktrees_list")["properties"].take(),json!([])),
+        ("worktrees_create","Create a fresh linked worktree and branch from base on the saved SSH machine. Returns its absolute path.",add["properties"].clone(),add["required"].clone()),
     ];
     Value::Array(definitions.into_iter().map(|(name,description,properties,required)|
         json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
@@ -119,7 +145,24 @@ fn call(client: &Client, path: &Path, name: &str, args: &Value) -> Result<Value,
     };
     let request = match name {
         "sessions_list" => client.get(format!("{base}/sessions")),
+        "machines_list" => client.get(format!("{base}/machines")),
+        "worktrees_list" if args.get("machine").is_some() || args.get("worktree").is_some() => {
+            client
+                .post(format!("{base}/ssh/worktrees"))
+                .json(args)
+                .timeout(Duration::from_secs(100))
+        }
         "worktrees_list" => client.get(format!("{base}/worktrees")),
+        "worktrees_create" => client
+            .post(format!("{base}/ssh/worktrees/create"))
+            .json(args)
+            .timeout(Duration::from_secs(100)),
+        // Use a distinct route: an older Desktop must never ignore `machine`
+        // and launch in a similarly named local checkout.
+        "sessions_create" if args.get("machine").is_some() => client
+            .post(format!("{base}/ssh/sessions"))
+            .json(args)
+            .timeout(Duration::from_secs(100)),
         "sessions_create" => client.post(format!("{base}/sessions")).json(args),
         "sessions_status" => client.get(session()?),
         "sessions_read" => {

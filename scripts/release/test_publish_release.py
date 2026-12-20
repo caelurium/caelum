@@ -2,12 +2,13 @@ import hashlib
 import json
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from publish_release import (
-    asset_names, installation_notes, main, parse_checksums, prepare_assets, publish,
+    asset_names, installation_notes, main, parse_checksums, prepare_assets, prepare_handoff,
     release_for_tag, release_has_intel, release_has_linux, verify_remote_assets,
 )
 
@@ -18,8 +19,6 @@ class GitHubFixture:
         self.release = None
         self.files = {}
         self.calls = []
-        self.fail_upload = False
-        self.corrupt_upload = False
 
     def snapshot(self, *_):
         if self.release is None:
@@ -35,22 +34,9 @@ class GitHubFixture:
 
     def gh(self, *args):
         self.calls.append(args)
-        if args[:2] == ("release", "create"):
-            self.release = {"id": 17, "draft": True}
-        elif args[:2] == ("release", "upload"):
-            for name in args[args.index("--clobber") + 1:]:
-                file = Path(name)
-                self.files[file.name] = file.read_bytes()
-                if self.fail_upload:
-                    self.fail_upload = False
-                    raise subprocess.CalledProcessError(1, ["gh", *args])
-            if self.corrupt_upload:
-                self.files[f"Caelum-{self.tag}-aarch64.dmg"] = b"wrong uploaded bytes"
-        elif args[:2] == ("release", "download"):
+        if args[:2] == ("release", "download"):
             name = args[args.index("--pattern") + 1]
             (Path(args[args.index("--dir") + 1]) / name).write_bytes(self.files[name])
-        elif args[:3] == ("api", "--method", "PATCH"):
-            self.release["draft"] = False
         else:
             raise AssertionError(f"Unexpected GitHub command: {args}")
         return ""
@@ -70,55 +56,44 @@ class PublishingTests(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
-    def publish(self):
-        publish("example/caelum", self.tag, self.directory)
+    def handoff(self, linux=True):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        output = Path(temp.name)
+        prepare_handoff("caelurium/caelum", self.tag, self.directory, output, linux=linux, intel=False)
+        config = tomllib.loads((output / "release.toml").read_text())
+        names = {name.replace("{version}", self.tag[1:]) for name in config["artifacts"]["files"].values()}
+        self.assertEqual(names, asset_names(self.tag, linux))
+        notes = (output / "installation.md").read_text()
+        self.assertTrue(all(name in notes for name in names))
+        self.assertEqual(self.github.calls, [])
 
-    def test_upload_failure_leaves_a_recoverable_draft_and_only_complete_assets_publish(self):
-        self.github.fail_upload = True
-        with self.assertRaises(subprocess.CalledProcessError):
-            self.publish()
-        self.assertTrue(self.github.release["draft"])
-        self.assertEqual(len(self.github.files), 1)
-        self.publish()
-        self.assertFalse(self.github.release["draft"])
-        self.assertEqual(set(self.github.files), asset_names(self.tag) | {"SHA256SUMS"})
-        self.assertEqual(sum(call[:2] == ("release", "create") for call in self.github.calls), 1)
-        self.assertIn("make_latest=legacy", self.github.calls[-1])
+    def seed(self, linux=True):
+        self.github.release = {"id": 17, "draft": False}
+        prepare_assets(self.directory, self.tag, linux)
+        self.github.files = {p.name: p.read_bytes() for p in self.directory.iterdir()}
 
-    def test_published_releases_are_verified_and_reused_without_rebuilt_assets(self):
-        self.publish()
-        original = dict(self.github.files)
-        self.github.calls.clear()
-        publish("example/caelum", self.tag, self.directory / "no-build-needed")
-        self.assertEqual(self.github.files, original)
-        self.assertTrue(all(call[:2] == ("release", "download") for call in self.github.calls))
+    def verify(self, **layout):
+        verify_remote_assets("example/caelum", self.tag, self.github.snapshot(), **layout)
 
-    def test_incomplete_or_corrupt_published_assets_fail_without_overwriting_them(self):
-        self.publish()
-        name = next(iter(asset_names(self.tag)))
-        self.github.files[name] = b"damaged download"
-        self.github.calls.clear()
-        with self.assertRaisesRegex(SystemExit, "checksum mismatch"):
-            self.publish()
-        self.assertTrue(all(call[:2] == ("release", "download") for call in self.github.calls))
-        del self.github.files[name]
-        with self.assertRaisesRegex(SystemExit, "missing"):
-            self.publish()
+    def test_handoff_is_local_and_includes_installation_notes(self):
+        self.handoff()
+        self.assertIsNone(self.github.release)
 
-    def test_mismatched_upload_is_detected_before_publication(self):
-        self.github.corrupt_upload = True
-        with self.assertRaisesRegex(SystemExit, "checksum mismatch"):
-            self.publish()
-        self.assertTrue(self.github.release["draft"])
+    def test_corrupt_published_assets_are_rejected(self):
+        self.seed()
+        self.github.files[f"Caelum-{self.tag}-aarch64.dmg"] = b"changed"
+        with self.assertRaisesRegex(SystemExit, "mismatch"):
+            self.verify()
 
     def test_wrong_or_missing_architecture_assets_do_not_create_a_release(self):
         (self.directory / f"Caelum-{self.tag}-aarch64.dmg").unlink()
         with self.assertRaisesRegex(SystemExit, "complete release asset set"):
-            self.publish()
+            self.handoff()
         self.assertIsNone(self.github.release)
 
     def test_legacy_assets_without_github_digests_are_downloaded_and_hashed(self):
-        self.publish()
+        self.seed()
         snapshot = self.github.snapshot()
         for asset in snapshot["assets"]:
             asset.pop("digest")
@@ -129,20 +104,17 @@ class PublishingTests(unittest.TestCase):
     def test_missing_linux_architecture_blocks_publication(self):
         (self.directory / f"Caelum-{self.tag}-aarch64.AppImage").unlink()
         with self.assertRaisesRegex(SystemExit, "complete release asset set"):
-            self.publish()
+            self.handoff()
         self.assertIsNone(self.github.release)
 
     def test_apple_silicon_macos_only_releases_recover_without_adding_assets(self):
         for path in self.directory.glob("*.AppImage"):
             path.unlink()
-        publish("example/caelum", self.tag, self.directory, linux=False)
-        original = dict(self.github.files)
-        self.github.calls.clear()
-        publish("example/caelum", self.tag, self.directory / "absent", linux=False)
-        self.assertEqual(self.github.files, original)
-        self.assertTrue(all(call[:2] == ("release", "download") for call in self.github.calls))
+        self.handoff(linux=False)
+        self.seed(linux=False)
+        self.verify(linux=False)
         with self.assertRaisesRegex(SystemExit, "missing"):
-            self.publish()
+            self.verify()
 
     def test_published_intel_releases_keep_their_original_assets_and_checksums(self):
         self.github.release = {"id": 17, "draft": False}
@@ -152,16 +124,16 @@ class PublishingTests(unittest.TestCase):
             for name, data in sorted(self.github.files.items())
         ).encode()
         original = dict(self.github.files)
-        publish("example/caelum", self.tag, self.directory / "absent", linux=False, intel=True)
+        self.verify(linux=False, intel=True)
         self.assertEqual(self.github.files, original)
         self.assertTrue(all(call[:2] == ("release", "download") for call in self.github.calls))
         del self.github.files[f"Caelum-{self.tag}-x86_64.dmg"]
         with self.assertRaisesRegex(SystemExit, "missing"):
-            publish("example/caelum", self.tag, self.directory / "absent", linux=False, intel=True)
+            self.verify(linux=False, intel=True)
 
     def test_retired_unpublished_tags_stop_before_building_or_publishing(self):
         with self.assertRaisesRegex(SystemExit, "Intel macOS releases are retired"):
-            publish("example/caelum", self.tag, self.directory, intel=True)
+            prepare_handoff("example/caelum", self.tag, self.directory, self.directory, linux=False, intel=True)
         with patch("publish_release.release_has_intel", return_value=True), \
                 patch("publish_release.release_has_linux", return_value=False), \
                 patch("sys.argv", ["publish_release.py", "--check"]), \
@@ -174,19 +146,8 @@ class PublishingTests(unittest.TestCase):
     def test_new_releases_reject_unexpected_intel_assets(self):
         (self.directory / f"Caelum-{self.tag}-x86_64.dmg").write_text("retired architecture")
         with self.assertRaisesRegex(SystemExit, "complete release asset set"):
-            self.publish()
+            self.handoff()
         self.assertIsNone(self.github.release)
-
-    def test_prereleases_do_not_become_latest(self):
-        previous = self.tag
-        self.tag += "-rc.1"
-        self.github.tag = self.tag
-        for path in self.directory.iterdir():
-            path.rename(path.with_name(path.name.replace(previous, self.tag)))
-        self.publish()
-        self.assertIn("--prerelease", self.github.calls[0])
-        self.assertIn("prerelease=true", self.github.calls[-1])
-        self.assertIn("make_latest=false", self.github.calls[-1])
 
 
 class AssetTests(unittest.TestCase):

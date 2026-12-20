@@ -422,7 +422,7 @@ impl Workspace {
             self.admit_prompt(index, key, attempt);
         } else {
             let text = &attempt.prompt.text;
-            if session.provider_switch.threads.is_empty() {
+            if session.provider_switch.threads.is_empty() && !session.title_state.manual() {
                 session.title = text
                     .lines()
                     .next()

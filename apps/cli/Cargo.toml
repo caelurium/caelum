@@ -9,6 +9,7 @@ name = "caelum"
 path = "src/main.rs"
 
 [dependencies]
+caelum-api = { path = "../../crates/caelum-api" }
 caelum-core = { path = "../../crates/caelum-core" }
 caelum-protocol = { path = "../../crates/caelum-protocol" }
 clap.workspace = true
@@ -16,4 +17,4 @@ reqwest.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-caelum-api = { path = "../../crates/caelum-api" }
+tempfile = "3"

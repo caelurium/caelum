@@ -98,11 +98,29 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Verify assets and publish or resume the tagged release
+      - name: Prepare the tagged asset inventory and installation notes
+        if: needs.prepare.outputs.published != 'true'
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: python3 scripts/release/publish_release.py --assets dist
+
+      - name: Publish or resume the verified draft
+        if: needs.prepare.outputs.published != 'true'
+        uses: ch55secake/conflux@186b840c2b20c55af2e2f1f89441bd5905d24cf5
+        with:
+          tag: ${{ needs.prepare.outputs.release_tag }}
+          commit: ${{ needs.prepare.outputs.release_commit }}
+          config: ${{ runner.temp }}/release.toml
+          notes: ${{ runner.temp }}/installation.md
+          publish: 'true'
+
+      - name: Verify the published release against the tagged layout
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
-        run: python3 scripts/release/publish_release.py --assets dist
+        run: |
+          python3 scripts/release/publish_release.py --check
+          grep -Fxq 'published=true' "$GITHUB_OUTPUT"
 
   update-homebrew-tap:
     name: Open Homebrew tap update

@@ -3,6 +3,7 @@ mod access;
 mod browse;
 mod create;
 mod exec;
+mod inventory;
 mod request;
 mod stats;
 use crate::remote::{
@@ -14,6 +15,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use boat_sdk::access::models::{SshKeyRequest, SshKeyResponse};
 pub use browse::{browse_ssh_directory, SshDirectory, SshDirectoryRequest};
 pub use create::{create_ssh_checkout, SshCheckoutRequest, SshCheckoutSource};
+pub use inventory::{add_ssh_worktree, inspect_ssh_worktrees, SshWorktree};
 pub use stats::{monitor_ssh_machine, SshStatsRequest};
 use std::{
     fs,
