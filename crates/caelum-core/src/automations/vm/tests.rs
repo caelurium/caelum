@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(unix)]
+mod read_only;
+
 #[test]
 fn detail_truncation_stays_on_a_utf8_boundary() {
     let text = format!("{}é", "a".repeat(MAX_DETAIL_BYTES - 1));
