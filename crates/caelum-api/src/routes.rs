@@ -11,8 +11,13 @@ pub(super) enum Request {
     Get(Uuid),
     Create(Scope, Option<String>),
     Prompt(Uuid, String),
-    Messages(Uuid, usize),
+    Messages(Uuid, Page),
     Worktrees,
+}
+
+pub(super) enum Page {
+    Offset(usize),
+    Cursor(String),
 }
 
 pub(super) fn error(code: u16, message: &str) -> Reply {
@@ -42,14 +47,19 @@ impl Request {
             ("GET", ["", "api", "worktrees"]) => Ok(Self::Worktrees),
             ("GET", ["", "api", "sessions", s]) => Ok(Self::Get(id(s)?)),
             ("GET", ["", "api", "sessions", s, "messages"]) => {
-                let offset = match uri.query() {
-                    None => 0,
-                    Some(q) => q
-                        .strip_prefix("offset=")
-                        .and_then(|n| n.parse().ok())
-                        .ok_or_else(|| error(400, "Expected offset"))?,
+                let page = match uri.query() {
+                    None => Page::Offset(0),
+                    Some(q) => match q.split_once('=') {
+                        Some(("offset", n)) => {
+                            Page::Offset(n.parse().map_err(|_| error(400, "Expected offset"))?)
+                        }
+                        Some(("cursor", c)) if !c.is_empty() && !c.contains('&') => {
+                            Page::Cursor(c.to_owned())
+                        }
+                        _ => return Err(error(400, "Expected either cursor or offset")),
+                    },
                 };
-                Ok(Self::Messages(id(s)?, offset))
+                Ok(Self::Messages(id(s)?, page))
             }
             ("POST", ["", "api", "sessions", s, "prompt"]) => {
                 Ok(Self::Prompt(id(s)?, text("prompt")?))
@@ -113,7 +123,7 @@ impl Request {
             return error(404, "Unknown session");
         };
         match self {
-            Self::Messages(_, offset) => messages(app, i, offset),
+            Self::Messages(_, page) => messages(app, i, page),
             Self::Prompt(_, prompt) => match app.send_background(i, prompt) {
                 Ok(()) => (202, summary(app, &app.sessions[i])),
                 Err(reason) => error(409, &reason),
@@ -158,10 +168,17 @@ pub(super) fn summary(app: &Workspace, s: &Session) -> Value {
         "queued":s.queue.len()+s.inbox.items.len()})
 }
 
-fn messages(app: &mut Workspace, i: usize, offset: usize) -> Reply {
+fn messages(app: &mut Workspace, i: usize, page: Page) -> Reply {
     let s = &app.sessions[i];
     let entries = s.contiguous_history();
-    if !s.loaded() || (offset >= entries.len() && s.next_cursor().is_some()) {
+    let end = match &page {
+        Page::Offset(offset) => entries.len().saturating_sub(*offset),
+        Page::Cursor(cursor) => match s.history_before(cursor) {
+            Some(older) => older.len(),
+            None => return error(409, "Invalid or stale history cursor for this session"),
+        },
+    };
+    if !s.loaded() || (end == 0 && s.next_cursor().is_some()) {
         if let Some(reason) = &s.error {
             return error(409, reason);
         }
@@ -173,12 +190,15 @@ fn messages(app: &mut Workspace, i: usize, offset: usize) -> Reply {
             }
         }
         return if app.sessions[i].loading_transcript() {
-            (202, json!({"status":"loading","offset":offset}))
+            let retry = match page {
+                Page::Offset(offset) => json!({"status":"loading","offset":offset}),
+                Page::Cursor(cursor) => json!({"status":"loading","cursor":cursor}),
+            };
+            (202, retry)
         } else {
             error(409, "History unavailable")
         };
     }
-    let end = entries.len().saturating_sub(offset);
     let start = end.saturating_sub(50);
     let messages:Vec<_>=entries[start..end].iter().map(|e|{
         let kind=match e.kind() {
@@ -188,8 +208,13 @@ fn messages(app: &mut Workspace, i: usize, offset: usize) -> Reply {
         };
         json!({"id":s.transcript_id(e),"kind":kind,"text":e.text,"name":e.name,"output":e.output,"complete":e.complete()})
     }).collect();
-    let next = (start > 0 || s.next_cursor().is_some()).then_some(entries.len() - start);
-    (200, json!({"messages":messages,"next_offset":next}))
+    let more = start > 0 || s.next_cursor().is_some();
+    let next_offset = more.then_some(entries.len() - start);
+    let next_cursor = more.then(|| s.transcript_cursor(&entries[start]));
+    (
+        200,
+        json!({"messages":messages,"next_offset":next_offset,"next_cursor":next_cursor}),
+    )
 }
 
 pub(super) fn spec() -> Value {
@@ -219,11 +244,17 @@ pub(super) fn spec() -> Value {
             op["parameters"] = json!([{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}]);
         }
         if name == "sessions_read" {
+            op["description"] = json!("Pass next_cursor as cursor for older messages until null. Use either cursor or the legacy live-tail offset.");
+            op["parameters"].as_array_mut().unwrap().push(
+                json!({"name":"cursor","in":"query","schema":{"type":"string","minLength":1}}),
+            );
             op["parameters"].as_array_mut().unwrap().push(
                 json!({"name":"offset","in":"query","schema":{"type":"integer","minimum":0}}),
             );
             op["responses"]["202"] =
-                json!({"description":"History loading; retry the same offset"});
+                json!({"description":"History loading; retry the same cursor or offset"});
+            op["responses"]["409"] =
+                json!({"description":"Invalid or stale history cursor, or history unavailable"});
         }
         if method == "post" {
             let mut schema = json!({"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1}}});

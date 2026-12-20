@@ -1,5 +1,6 @@
 use super::{update_summary, Pending, Session, Workspace};
-use crate::application::{Command, Provider, Summary};
+use crate::application::{Command, Entry, Provider, Summary};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use caelum_protocol::SessionHistoryPage;
 
 pub(super) enum State {
@@ -76,6 +77,24 @@ impl Session {
 
     pub fn invalidate_history(&mut self) {
         self.history = State::Idle(Availability::Unloaded);
+        self.history_epoch = uuid::Uuid::new_v4();
+    }
+
+    /// A session-local boundary that survives live updates and older page loads.
+    /// The epoch changes when history is reset, even if the provider reuses IDs.
+    pub fn transcript_cursor(&self, entry: &Entry) -> String {
+        let mut bytes = self.history_epoch.as_bytes().to_vec();
+        bytes.extend_from_slice(entry.id.as_bytes());
+        URL_SAFE_NO_PAD.encode(bytes)
+    }
+
+    /// Resolve against the current contiguous tail, excluding the boundary itself.
+    pub fn history_before(&self, cursor: &str) -> Option<&[Entry]> {
+        let bytes = URL_SAFE_NO_PAD.decode(cursor).ok()?;
+        let id = bytes.strip_prefix(self.history_epoch.as_bytes())?;
+        let entries = self.contiguous_history();
+        let end = entries.iter().rposition(|e| e.id.as_bytes() == id)?;
+        Some(&entries[..end])
     }
 
     pub(super) fn cancel_history_read(&mut self) {

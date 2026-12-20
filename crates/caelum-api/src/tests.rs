@@ -73,9 +73,109 @@ fn creation_rejects_a_missing_local_provider_before_allocating_a_session() {
     assert!(app.commands().is_empty());
 }
 
+fn messages(app: &mut Workspace, id: Uuid, query: &str) -> Reply {
+    let uri = format!("/api/sessions/{id}/messages{query}")
+        .parse()
+        .unwrap();
+    match routes::Request::parse(&hyper::Method::GET, &uri, &[]) {
+        Ok(request) => request.apply(app),
+        Err(reply) => reply,
+    }
+}
+
+fn stream(app: &mut Workspace, i: usize, id: &str, delta: &str) {
+    app.sessions[i].conversation.apply(
+        Provider::Codex,
+        "item/agentMessage/delta",
+        &json!({"itemId":id,"delta":delta}),
+    );
+}
+
+#[test]
+fn cursor_pages_return_the_original_hundred_messages_once_while_streaming() {
+    let mut app = Workspace::default();
+    let i = app.new_session(Scope {
+        project: "/repo".into(),
+        provider: Provider::Codex,
+    });
+    let id = app.sessions[i].local_id;
+    let items: Vec<_> = (1..=100)
+        .map(|n| json!({"id":n.to_string(),"type":"agentMessage","text":n.to_string()}))
+        .collect();
+    app.sessions[i]
+        .conversation
+        .history(Provider::Codex, &[json!({"items":items})], false);
+    let (code, latest) = messages(&mut app, id, "");
+    assert_eq!(code, 200);
+    assert_eq!(latest["next_offset"], 50);
+    let query = format!("?cursor={}", latest["next_cursor"].as_str().unwrap());
+    stream(&mut app, i, "101", "10");
+    stream(&mut app, i, "101", "1");
+    let (code, older) = messages(&mut app, id, &query);
+    assert_eq!(code, 200);
+    assert_eq!(older["next_cursor"], Value::Null);
+    assert_eq!(older["next_offset"], Value::Null);
+    for (page, first) in [(&latest, 51), (&older, 1)] {
+        let ids: Vec<_> = page["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            (first..first + 50)
+                .map(|n| format!("codex-{n}"))
+                .collect::<Vec<_>>()
+        );
+    }
+    let (_, legacy) = messages(&mut app, id, "?offset=50");
+    assert_eq!(legacy["messages"][49]["text"], "51");
+    assert_eq!(legacy["next_offset"], 100);
+    assert_eq!(messages(&mut app, id, &format!("{query}&offset=0")).0, 400);
+
+    app.sessions[i].conversation.entries.truncate(80);
+    assert_eq!(messages(&mut app, id, &query).1, older);
+    app.sessions[i].conversation.entries.truncate(50);
+    assert_eq!(messages(&mut app, id, &query).0, 409);
+}
+
+#[test]
+fn cursors_are_bound_to_one_session_and_provider_even_when_ids_repeat() {
+    let mut app = Workspace::default();
+    let scope = Scope {
+        project: "/repo".into(),
+        provider: Provider::OpenCode,
+    };
+    let rows: Vec<_> = (1..=51)
+        .map(|n| json!({"id":n.to_string(),"type":"user","text":n.to_string()}))
+        .collect();
+    let create = |app: &mut Workspace| {
+        let i = app.new_session(scope.clone());
+        let session = &mut app.sessions[i];
+        session.remote_id = Some(format!("session-{i}"));
+        session
+            .conversation
+            .history(Provider::OpenCode, &rows, false);
+        (i, session.local_id)
+    };
+    let (i, id) = create(&mut app);
+    let (_, other) = create(&mut app);
+    let (_, latest) = messages(&mut app, id, "");
+    let query = format!("?cursor={}", latest["next_cursor"].as_str().unwrap());
+    assert_eq!(messages(&mut app, other, &query).0, 409);
+    assert_eq!(messages(&mut app, id, "?cursor=invalid").0, 409);
+    assert!(app.switch_provider(i, Provider::Codex));
+    assert_eq!(messages(&mut app, id, &query).0, 409);
+
+    let mut restarted = Workspace::default();
+    let (_, new_id) = create(&mut restarted);
+    assert_eq!(messages(&mut restarted, id, &query).0, 404);
+    assert_eq!(messages(&mut restarted, new_id, &query).0, 409);
+}
+
 #[test]
 fn messages_wait_for_previous_provider_history_and_keep_message_ids_stable() {
-    use routes::Request;
     let mut original = Workspace::default();
     let i = original.new_session(Scope {
         project: "/repo".into(),
@@ -87,7 +187,7 @@ fn messages_wait_for_previous_provider_history_and_keep_message_ids_stable() {
     old.conversation
         .history(Provider::OpenCode, std::slice::from_ref(&row), false);
     let id = old.local_id;
-    let (_, before) = Request::Messages(id, 0).apply(&mut original);
+    let (_, before) = messages(&mut original, id, "");
     assert!(original.switch_provider(i, Provider::Codex));
 
     let mut snapshot = original.snapshot();
@@ -100,9 +200,23 @@ fn messages_wait_for_previous_provider_history_and_keep_message_ids_stable() {
         Ok(CoreReply::Snapshot(Some(Box::new(snapshot)))),
     ));
     let id = app.sessions[i].local_id;
+    stream(&mut app, i, "live", "partial");
+    let (code, latest) = messages(&mut app, id, "");
+    assert_eq!(code, 200);
+    assert_eq!(latest["messages"][0]["text"], "partial");
+    let cursor = latest["next_cursor"].as_str().unwrap();
+    let query = format!("?cursor={cursor}");
     for _ in 0..2 {
-        assert_eq!(Request::Messages(id, 0).apply(&mut app).0, 202);
+        assert_eq!(
+            messages(&mut app, id, &query),
+            (202, json!({"status":"loading","cursor":cursor}))
+        );
+        stream(&mut app, i, "live", " more");
     }
+    assert_eq!(
+        messages(&mut app, id, "?offset=1"),
+        (202, json!({"status":"loading","offset":1}))
+    );
     let reads: Vec<_> = app
         .commands()
         .into_iter()
@@ -111,13 +225,16 @@ fn messages_wait_for_previous_provider_history_and_keep_message_ids_stable() {
         })
         .collect();
     assert_eq!(reads.len(), 1);
+    stream(&mut app, i, "new", "new message");
     let page = serde_json::from_value(json!({"data":[row]})).unwrap();
     app.apply(Event::Completed(reads[0], Ok(CoreReply::History(page))));
-    let (code, after) = Request::Messages(id, 0).apply(&mut app);
+    let (code, after) = messages(&mut app, id, &query);
     assert_eq!(code, 200);
+    assert_eq!(after["messages"].as_array().unwrap().len(), 1);
     assert_eq!(after["messages"][0]["text"], "First question");
     assert_eq!(after["messages"][0]["id"], before["messages"][0]["id"]);
     assert!(after["next_offset"].is_null());
+    assert!(after["next_cursor"].is_null());
 }
 
 #[test]
