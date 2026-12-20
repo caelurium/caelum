@@ -18,7 +18,7 @@ After attempting to open the installed app, macOS may require **System Settings 
 3. Within CI, build the ad-hoc-signed app bundle/DMG and CLI archive on a native Apple Silicon runner, plus AppImages on native Ubuntu 22.04 x86_64/ARM64 runners, with locked dependencies. The macOS package job also verifies that the release tag matches the workspace version.
 4. Verify signatures, architectures, app metadata, extracted CLI startup and mounted DMG contents. Exercise packaged CLI cold/warm URLs, hidden-window reopening, draft restoration and graceful quit in an isolated workspace.
 5. Run Linux desktop Clippy/tests, audit ELF architectures/glibc requirements and exercise packaged X11/Wayland startup, installation and lifecycle. See [Linux verification](linux.md#build-and-verify).
-6. After the entire CI run succeeds, download its `release-aarch64` and `release-linux-*` artifacts, generate checksums, upload into a **draft** GitHub release, and verify the complete uploaded asset set before publication. CI includes all platform/architecture builds and package smoke checks.
+6. After CI succeeds, hand the `release-aarch64` and `release-linux-*` artifacts, installation notes and tagged inventory to Conflux. It checks the tag against the prepared commit, uploads into a **draft**, downloads the files to verify their bytes and publishes only the complete set. The Homebrew job waits for a final check against the tagged layout.
 7. When configured, open a separate Homebrew tap update PR.
 
 Main release runs are serialized. GitHub retains only the newest pending run when merges arrive faster than releases finish, so overlapping untagged merges can share a release. A superseded preparation run yields to the newer main workflow rather than silently switching its source tree. Once a version commit/tag exists, retries reuse it. Tags are never moved.
@@ -43,7 +43,7 @@ For a failed build, partial upload, or missed Homebrew update, run **Actions →
 gh workflow run release.yml --ref main -f tag=v0.1.5
 ```
 
-Recovery validates the remote tag and workspace/lockfile versions before using it. Unpublished native releases rebuild with the tagged packaging scripts and current CI; publication uses current recovery tooling. A partial draft can have its uploads replaced and verified before publication. Rebuilding an unpublished pre-cutover web-client tag requires that historical release workflow; already published legacy assets remain recoverable without rebuilding.
+Recovery validates the remote tag and workspace/lockfile versions before using it. If publication fails, rerun only the failed job to reuse the original CI artifacts. Conflux resumes matching draft uploads and stops on conflicting bytes. Unpublished native releases build with the tagged packaging scripts and current CI. Rebuilding an unpublished pre-cutover web-client tag requires that historical release workflow; already published legacy assets remain recoverable without rebuilding.
 
 Already published releases are verified and reused without rebuilding or replacing assets or checksums; recovery can then retry the Homebrew update. An incomplete or checksum-mismatched published release fails visibly. Publish a new version to correct released binaries. Stable releases use GitHub's semantic-version-aware latest selection; prereleases are marked separately. Intermediate build artifacts are retained for 14 days.
 

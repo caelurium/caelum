@@ -132,6 +132,77 @@ the list. `sessions_send` also takes `prompt`. Use `worktrees_list` to find an
 available checkout for `sessions_create` (`worktree`, `provider`, optional
 `prompt`). A submitted prompt may be queued. Inspect status before resending.
 
+### Running sessions on a saved SSH machine
+
+Save and verify the machine in **Settings → Remote machines** first. The MCP
+client uses Desktop's SSH trust and provider connections. `machines_list`
+returns the saved ID, display name and address. Pass the ID to distinguish
+machines with the same name or the same checkout paths.
+
+`worktrees_list({machine})` checks saved roots, repositories directly under
+`~/.caelum/checkouts` on that machine and Git's linked worktrees, including
+ones never opened in Desktop. Use `worktrees_list({machine, worktree})` to
+inspect another absolute Git root. Use the returned canonical `path`, not
+`~` or a local path. `sessions_create` can open an existing absolute root
+directly. It checks the current branch and the remote provider's model and
+reasoning choices before submitting. `title` names the Desktop conversation.
+Only `worktrees_create` creates a new branch and linked directory, using the
+same base resolution and storage location as Desktop's worktree picker.
+
+For example, from one Code Mode client, start three independent workers, then
+add two feature workers. Substitute your actual branch names and tasks, and
+check `sessions_list` for existing work before running a launch again.
+
+```js
+const c = tools.caelum
+const hosts = (await c.machines_list({})).filter(h => h.name === "Aegis")
+if (hosts.length !== 1) throw Error("Select a saved machine by ID")
+const machine = hosts[0].id
+const trees = await c.worktrees_list({machine})
+const bugs = [728, 729, 734].map(n => {
+  const tree = trees.find(t => t.available &&
+    t.path.endsWith(`/.caelum/checkouts/caelum-bug-${n}`))
+  if (!tree || tree.branch !== `bug-${n}`) throw Error(`Check worktree for ${n}`)
+  return tree
+})
+const launch = tree => c.sessions_create({
+  machine, worktree: tree.path, expected_branch: tree.branch,
+  provider: "opencode", model: "openai/gpt-6.3-astra", effort: "high",
+  title: tree.branch, prompt: `Review the task for ${tree.branch} and propose a plan.`
+})
+const existing = await Promise.allSettled(bugs.map(launch))
+const features = await Promise.allSettled(["feature-1", "feature-2"].map(async branch => {
+  const tree = await c.worktrees_create({machine, worktree: bugs[0].path, base: "main", branch})
+  return launch(tree)
+}))
+return {existing, features}
+```
+
+Inspect each result independently. In Desktop's **All projects** sidebar,
+search for Aegis and open the five titles to see their branches, live tools,
+transcripts and any approval or question prompts. Use the returned UUIDs
+for monitoring. For example, in a subsequent call:
+
+```js
+const c = tools.caelum
+const machine = "saved-machine-id"
+const ids = ["bug-728-id", "bug-729-id", "bug-734-id", "feature-1-id", "feature-2-id"]
+const rows = (await c.sessions_list({})).filter(s => s.machine === machine && ids.includes(s.id))
+if (rows.length !== 5) throw Error("Check the five session IDs")
+const followUps = await Promise.allSettled(rows.filter(s => ids.slice(3).includes(s.id))
+  .map(({id}) => c.sessions_send({id, prompt: "Add regression coverage to your plan."})))
+const monitor = await Promise.allSettled(ids.map(async id => ({
+  status: await c.sessions_status({id}), history: await c.sessions_read({id})
+})))
+return {followUps, monitor}
+```
+
+Only the two feature sessions receive follow-ups. Busy sessions queue them.
+Repeat just the monitoring calls to see `queued`, `needs_input` or a session's
+own `error`. After a disconnect, reconnect the checkout in Desktop and read the
+same UUID. If delivery was uncertain, check history and paused work before
+retrying. Creating another session always starts a separate conversation.
+
 ### Agent permissions
 
 OpenCode exposes [Code Mode](https://opencode.ai/docs/tools/#execute) through

@@ -37,6 +37,7 @@ fn every_persisted_field_participates_in_change_detection() {
         assert!(!app.matches_snapshot(&changed), "{section:?}/{key}");
     };
     for (key, value) in [
+        ("local_id", json!(uuid::Uuid::new_v4())),
         ("last_activity", json!(12)),
         ("scope", json!({"project":"/other","provider":"opencode"})),
         ("remote_id", json!("remote")),
