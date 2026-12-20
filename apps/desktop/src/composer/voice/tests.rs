@@ -23,21 +23,23 @@ fn hex_receives_a_file_and_only_its_stdout_is_inserted() {
     let l = live_mut(&mut rt.state);
     let bin = tempfile::tempdir().unwrap();
     let hex = bin.path().join("test hex");
-    std::fs::write(
-        &hex,
-        "#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1\" = transcribe ] && [ -f \"$2\" ] || exit 2\necho 'progress' >&2\necho '  A spoken prompt  '\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&hex, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // Executing a freshly written script can race with concurrent forks on Linux (ETXTBSY).
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/composer/voice/test-hex.sh"
+    );
+    std::os::unix::fs::symlink(fixture, &hex).unwrap();
     let mut clip = Clip::prepare(hex).unwrap();
     std::fs::write(clip.dir.path().join("note.wav"), b"recording").unwrap();
     clip.transcribe();
+    assert_eq!(clip.error, None, "starting mock Hex");
     let owner = Draft::current(l).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while !clip.tick(l, &owner).unwrap() {
-        assert!(Instant::now() < deadline);
-        std::thread::yield_now();
+        assert!(Instant::now() < deadline, "mock Hex did not exit");
+        std::thread::sleep(Duration::from_millis(5));
     }
+    assert_eq!(clip.error, None, "reading mock Hex transcript");
     assert_eq!(l.drafts[0].text, "A spoken prompt");
     assert!(!l.app.sessions[0].working());
 }
