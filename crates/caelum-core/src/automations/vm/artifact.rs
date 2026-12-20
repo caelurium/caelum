@@ -1,7 +1,9 @@
 //! Bounded diff, transcript and session artifacts captured before the VM is deleted.
+mod read_only;
+
 use super::quote;
 
-use super::super::super::remote::native::AutomationSession;
+use super::super::super::remote::native::{AutomationOutput, AutomationSession};
 use super::super::{AutomationProvider, Policy};
 use std::{
     fs,
@@ -84,8 +86,42 @@ impl Artifact {
     }
 }
 
-pub(super) fn capture(
-    session: &AutomationSession,
+pub(super) trait Checkout {
+    fn exec_unrecorded(
+        &self,
+        script: &str,
+        timeout: Duration,
+        limit: usize,
+    ) -> Result<AutomationOutput, String>;
+}
+
+impl Checkout for AutomationSession {
+    fn exec_unrecorded(
+        &self,
+        script: &str,
+        timeout: Duration,
+        limit: usize,
+    ) -> Result<AutomationOutput, String> {
+        self.exec_unrecorded(script, timeout, limit)
+    }
+}
+
+pub(super) fn inspect(
+    session: &impl Checkout,
+    root: &str,
+    pin: &str,
+    artifact: &Artifact,
+    policy: Policy,
+) -> (Result<(), String>, Result<Summary, String>) {
+    // Capture evidence even if the checkout violates the policy, and keep the
+    // policy failure even if the subsequent diff transfer fails.
+    let verified = read_only::verify(session, root, pin, policy);
+    let captured = capture(session, root, pin, artifact, policy);
+    (verified, captured)
+}
+
+fn capture(
+    session: &impl Checkout,
     root: &str,
     base_oid: &str,
     artifact: &Artifact,
@@ -241,11 +277,11 @@ pub(super) fn write_session(artifact: &Artifact, session: &Session<'_>) -> Resul
     body.push_str("# Fresh VM automation\n\n");
     body.push_str(&format!("- Run: `{}`\n", clean(session.run_id, 200)));
     body.push_str(&format!("- Provider: {}\n", session.provider.as_str()));
-    body.push_str("- Execution: Fresh VM (deleted after capture)\n");
+    body.push_str("- Execution: Fresh VM\n");
     body.push_str(&format!("- Status: {}\n", clean(session.status, 40)));
     if let Some(id) = session.session_id {
         body.push_str(&format!(
-            "- Provider session: `{}` (the VM that hosted it was deleted)\n",
+            "- Provider session: `{}` (VM only)\n",
             clean(id, 200)
         ));
     } else {
@@ -398,7 +434,12 @@ fn changed_paths(status: &[u8]) -> String {
         .filter(|entry| !entry.is_empty())
     {
         let text = String::from_utf8_lossy(entry);
-        let Some(path) = text.split_whitespace().last() else {
+        let fields = match entry[0] {
+            b'1' => 9,
+            b'u' => 11,
+            _ => 2,
+        };
+        let Some(path) = text.splitn(fields, ' ').nth(fields - 1) else {
             continue;
         };
         paths.push(project_relative(path));

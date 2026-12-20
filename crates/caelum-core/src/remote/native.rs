@@ -13,6 +13,7 @@ mod workspace;
 pub(crate) use automation::delete_environment as automation_delete_environment;
 pub(crate) use automation::diagnostic as automation_diagnostic;
 pub(crate) use automation::AutomationSession;
+pub(crate) use automation::Output as AutomationOutput;
 pub use binding::checkout_id;
 pub use binding::lane;
 pub use binding::project_key;
