@@ -32,6 +32,14 @@ struct Turn {
     session_id: String,
 }
 
+struct Request<'a> {
+    prompt: &'a str,
+    policy: Policy,
+    provider: AutomationProvider,
+    model: Option<&'a str>,
+    effort: Option<&'a str>,
+}
+
 struct Failure {
     message: String,
     session_id: Option<String>,
@@ -72,16 +80,46 @@ pub(super) fn execute(
         }
     };
 
-    let result = run(
-        project,
+    execute_with(
+        artifact,
+        run_id,
         prompt,
         policy,
-        base_oid,
-        repository,
-        pull_request,
         provider,
         model,
         effort,
+        |request, artifact| {
+            run(
+                project,
+                base_oid,
+                repository,
+                pull_request,
+                request,
+                artifact,
+            )
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_with(
+    artifact: artifact::Artifact,
+    run_id: &str,
+    prompt: &str,
+    policy: Policy,
+    provider: AutomationProvider,
+    model: Option<&str>,
+    effort: Option<&str>,
+    run: impl FnOnce(Request<'_>, &artifact::Artifact) -> Result<(Turn, artifact::Summary), Failure>,
+) -> Outcome {
+    let result = run(
+        Request {
+            prompt,
+            policy,
+            provider,
+            model,
+            effort,
+        },
         &artifact,
     );
     save_outcome(&artifact, run_id, provider, prompt, result)
@@ -164,11 +202,11 @@ fn save_outcome(
                 "Fresh VM automation failed. Saved local artifact: {}",
                 artifact.directory.display()
             );
-            if let Some(summary) = &failure.summary {
-                detail.push_str(&format!("\n{}", summary.detail));
-            }
             detail.push_str("\n\n");
             detail.push_str(failure.message.trim());
+            if let Some(summary) = &failure.summary {
+                detail.push_str(&format!("\n\n{}", summary.detail));
+            }
             if let Err(error) = saved {
                 detail.push_str(&format!(
                     "\n\nThe local session artifact was not saved: {error}"
@@ -191,19 +229,21 @@ fn failed(message: impl Into<String>) -> Outcome {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run(
     project: &Path,
-    prompt: &str,
-    policy: Policy,
     base_oid: Option<&str>,
     repository: Option<&str>,
     pull_request: Option<u64>,
-    provider: AutomationProvider,
-    model: Option<&str>,
-    effort: Option<&str>,
+    request: Request<'_>,
     artifact: &artifact::Artifact,
 ) -> Result<(Turn, artifact::Summary), Failure> {
+    let Request {
+        prompt,
+        policy,
+        provider,
+        model,
+        effort,
+    } = request;
     let mut checkout =
         provision::Checkout::new(project, base_oid, repository, pull_request).map_err(setup)?;
     let mut vm = provision::Vm::create(&mut checkout).map_err(setup)?;
@@ -237,48 +277,58 @@ fn run(
             )
         }
     };
-    let captured = artifact::capture(session, &root, &checkout.pin, artifact, policy);
-    let outcome = match (turn, captured) {
-        (Ok(turn), Ok(summary)) => Ok((turn, summary)),
-        (Err(message), Ok(summary)) => Err(Failure {
-            message,
-            session_id: None,
-            root: Some(root.clone()),
-            summary: Some(summary),
-        }),
-        (Ok(turn), Err(error)) => Err(Failure {
-            message: format!(
-                "The provider completed but its local artifact could not be saved: {error}"
-            ),
-            session_id: Some(turn.session_id),
-            root: Some(root.clone()),
-            summary: None,
-        }),
-        (Err(message), Err(error)) => Err(Failure {
-            message: format!("{message}\n\nThe local artifact could not be saved: {error}"),
-            session_id: None,
-            root: Some(root.clone()),
-            summary: None,
-        }),
-    };
-    match (outcome, vm.cleanup()) {
-        (Ok(value), Ok(())) => Ok(value),
-        (Err(failure), Ok(())) => Err(failure),
-        (Ok((turn, summary)), Err(error)) => Err(Failure {
-            message: format!(
-                "The provider completed successfully, but the fresh VM was not cleaned up: {error}. The run is not considered complete."
-            ),
-            session_id: Some(turn.session_id),
-            root: Some(root.clone()),
-            summary: Some(summary),
-        }),
-        (Err(mut failure), Err(error)) => {
-            failure.message.push_str(&format!(
-                "\n\nThe fresh VM was also not cleaned up: {error}."
-            ));
-            Err(failure)
+    let (verified, captured) = artifact::inspect(session, &root, &checkout.pin, artifact, policy);
+    finish(turn, verified, captured, root, || vm.cleanup())
+}
+
+fn finish(
+    turn: Result<Turn, String>,
+    verified: Result<(), String>,
+    captured: Result<artifact::Summary, String>,
+    root: String,
+    cleanup: impl FnOnce() -> Result<(), String>,
+) -> Result<(Turn, artifact::Summary), Failure> {
+    let (turn, captured, cleanup) = match (turn, captured, cleanup()) {
+        (Ok(turn), Ok(summary), Ok(())) if verified.is_ok() => {
+            return Ok((turn, summary));
         }
+        failure => failure,
+    };
+    // Keep failures ahead of potentially long provider output and diff statistics
+    // so the bounded Inbox detail retains both the reason and cleanup diagnostics.
+    let mut messages = Vec::new();
+    messages.extend(verified.err());
+    let summary = match captured {
+        Ok(summary) => Some(summary),
+        Err(error) => {
+            messages.push(format!("The local artifact could not be saved: {error}"));
+            None
+        }
+    };
+    if let Err(error) = cleanup {
+        let also = if messages.is_empty() && turn.is_ok() {
+            ""
+        } else {
+            "also "
+        };
+        messages.push(format!("The fresh VM was {also}not cleaned up: {error}."));
     }
+    let session_id = match turn {
+        Ok(turn) => {
+            messages.push(format!("Provider response: {}", turn.message.trim()));
+            Some(turn.session_id)
+        }
+        Err(error) => {
+            messages.push(error);
+            None
+        }
+    };
+    Err(Failure {
+        message: messages.join("\n\n"),
+        session_id,
+        root: Some(root),
+        summary,
+    })
 }
 
 fn setup(message: impl Into<String>) -> Failure {
