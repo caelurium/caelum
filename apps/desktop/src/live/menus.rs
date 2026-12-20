@@ -347,6 +347,8 @@ fn worktree_confirmation(l: &Live, k: &Kit, layers: &mut Vec<El>) {
         "Deleting this worktree permanently discards uncommitted changes, untracked files and ignored files."
     };
     let cancel = move |s: &mut Workspace| live_mut(s).app.answer_worktree_discard(request, false);
+    let paths = changes.affected_paths.clone();
+    let kit = k.clone();
     Dialog::new(format!("discard-worktree-{request}"), "Delete worktree?")
         .open(true)
         .click_outside(false)
@@ -390,6 +392,24 @@ fn worktree_confirmation(l: &Live, k: &Kit, layers: &mut Vec<El>) {
                                 .color(k.c.text_muted)
                                 .wrap()
                                 .w_full(),
+                        )
+                        .child(
+                            col()
+                                .w_full()
+                                .growth(rune::GrowthSpec::default())
+                                .virtual_rows(
+                                    paths.len(),
+                                    20.,
+                                    move |_: &Workspace, i| format!("discard-{request}-{i}").into(),
+                                    move |_: &Workspace, i| {
+                                        ui::metadata(&paths[i], &kit)
+                                            .w_full()
+                                            .h(20.)
+                                            .truncate()
+                                            .help_when_truncated(&paths[i])
+                                            .selectable(true)
+                                    },
+                                ),
                         )
                         .scroll_bar(k),
                 )

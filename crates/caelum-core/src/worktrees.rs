@@ -1,10 +1,13 @@
 #[cfg(test)]
 mod base_tests;
 mod branches;
+#[cfg(test)]
+mod ignored_tests;
 mod lifecycle;
 mod removal;
 #[cfg(test)]
 mod removal_tests;
+mod status;
 
 pub(crate) const BASE_SCRIPT: &str = include_str!("worktrees/base.sh");
 
@@ -712,7 +715,13 @@ mod tests {
     };
     static NEXT: AtomicU64 = AtomicU64::new(0);
 
-    fn pull_request(number: u64, state: &str, branch: &str, head_oid: &str, fork: bool) -> Value {
+    pub(super) fn pull_request(
+        number: u64,
+        state: &str,
+        branch: &str,
+        head_oid: &str,
+        fork: bool,
+    ) -> Value {
         json!({
             "number": number,
             "state": state,
@@ -796,7 +805,7 @@ mod tests {
             }
         }
 
-        fn install_github(&mut self, list: &Value, views: &[(u64, Value)]) -> PathBuf {
+        pub(super) fn install_github(&mut self, list: &Value, views: &[(u64, Value)]) -> PathBuf {
             let directory = self.directory.join("github");
             fs::create_dir_all(&directory).unwrap();
             fs::write(directory.join("list.json"), list.to_string()).unwrap();
@@ -1592,20 +1601,10 @@ mod tests {
             )
             .unwrap();
         assert!(report.automatic);
-        assert_eq!(
-            report.removed,
-            vec![
-                target("merged/ignored").path.clone(),
-                target("merged/ok").path.clone(),
-            ]
-        );
-        assert_eq!(report.skipped.len(), branches.len() - 2);
+        assert_eq!(report.removed, [target("merged/ok").path.clone()]);
+        assert_eq!(report.skipped.len(), branches.len() - 1);
         assert!(!path("merged/ok").exists());
-        assert!(!path("merged/ignored").exists());
-        for branch in branches
-            .iter()
-            .filter(|branch| **branch != "merged/ok" && **branch != "merged/ignored")
-        {
+        for branch in branches.iter().filter(|branch| **branch != "merged/ok") {
             assert!(path(branch).is_dir(), "{branch}");
             assert!(report
                 .skipped
@@ -1623,6 +1622,7 @@ mod tests {
         assert!(reason("merged/head").contains("HEAD"));
         assert!(reason("merged/dirty").contains("changes"));
         assert!(reason("merged/untracked").contains("changes"));
+        assert!(reason("merged/ignored").contains("ignored"));
         assert!(reason("merged/running").contains("running"));
         assert!(reason("merged/closed").contains("freshly merged"));
         assert!(reason("merged/fork").contains("freshly merged"));

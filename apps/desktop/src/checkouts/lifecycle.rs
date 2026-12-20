@@ -117,6 +117,12 @@ pub(crate) fn note(worktree: &WorktreeLifecycle, idle_days: u32) -> Option<Strin
     if worktree.flags.contains(&WorktreeLifecycleFlag::Dirty) {
         parts.push("Uncommitted changes".into());
     }
+    if worktree.flags.contains(&WorktreeLifecycleFlag::Ignored) {
+        parts.push("Kept: ignored files".into());
+    }
+    if worktree.flags.contains(&WorktreeLifecycleFlag::Unavailable) {
+        parts.push("Kept: inspection unavailable".into());
+    }
     if worktree.flags.contains(&WorktreeLifecycleFlag::Unpushed) {
         parts.push("Unpushed commits".into());
     }
@@ -137,8 +143,8 @@ pub(crate) fn skip_reason(worktree: &WorktreeLifecycle, idle_days: u32) -> Optio
         return None;
     }
     let mut reasons = Vec::new();
-    if worktree.flags.contains(&WorktreeLifecycleFlag::Unavailable) {
-        reasons.push("The checkout is unavailable.");
+    if let Some(reason) = worktree.inspection_blocker() {
+        reasons.push(reason);
     }
     if worktree.flags.contains(&WorktreeLifecycleFlag::Locked) {
         reasons.push("The worktree is locked.");
@@ -206,10 +212,21 @@ pub(crate) fn preview_view(s: &Workspace, project: &str, k: &Kit) -> Option<El> 
                         .selectable(true),
                 )
                 .child(
-                    text(format!("{} · branch kept", branch(worktree)))
-                        .font(k.ty.small)
-                        .color(k.c.text_muted)
-                        .truncate(),
+                    text(format!(
+                        "{} · branch kept{}",
+                        branch(worktree),
+                        if worktree
+                            .flags
+                            .contains(&WorktreeLifecycleFlag::DisposableIgnored)
+                        {
+                            " · disposable files removed"
+                        } else {
+                            ""
+                        }
+                    ))
+                    .font(k.ty.small)
+                    .color(k.c.text_muted)
+                    .truncate(),
                 ),
         );
     }

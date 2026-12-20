@@ -90,6 +90,10 @@ fn discard_removes_staged_unstaged_untracked_and_ignored_files_but_keeps_the_bra
     fs::write(path.join("build.tmp"), "ignored").unwrap();
     let changes = inspect(&test, &entry.path);
     assert!(!changes.ignored_only);
+    assert_eq!(
+        &*changes.affected_paths,
+        &["src/file.txt", "new file", "build.tmp"]
+    );
     assert_eq!(changes.branch.as_deref(), Some("local"));
     assert_eq!(changes.head_oid, head);
     assert_eq!(fs::read(path.join("src/file.txt")).unwrap(), b"unstaged");
@@ -124,6 +128,18 @@ fn external_detached_worktrees_require_confirmation_even_for_only_ignored_files(
     let changes = inspect(&test, target);
     assert!(changes.ignored_only);
     assert_eq!(changes.branch, None);
+    assert_eq!(&*changes.affected_paths, &["cache/result"]);
+    fs::write(path.join("cache/new data.db"), "private data").unwrap();
+    assert!(matches!(
+        test.client
+            .remove_reviewed(&test.repo, target, Some(changes)),
+        Err(WorktreeError::WorktreeChanged)
+    ));
+    let changes = inspect(&test, target);
+    assert_eq!(
+        &*changes.affected_paths,
+        &["cache/new data.db", "cache/result"]
+    );
     assert!(matches!(
         test.client
             .remove_reviewed(&test.repo, target, Some(changes)),

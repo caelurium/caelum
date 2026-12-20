@@ -36,16 +36,30 @@ pub enum WorktreeLifecycleFlag {
     Running,
     Queued,
     Runner,
+    /// At least one ignored path is not explicitly disposable.
     Ignored,
+    /// Every ignored path is covered by the repository's local policy.
+    DisposableIgnored,
     Locked,
     Unavailable,
 }
 
 impl WorktreeLifecycle {
+    /// Reasons to keep a checkout even if Git otherwise considers it clean.
+    pub fn inspection_blocker(&self) -> Option<&'static str> {
+        if self.flags.contains(&WorktreeLifecycleFlag::Unavailable) {
+            Some("Checkout unavailable or Git status and ignored paths could not be verified.")
+        } else if self.flags.contains(&WorktreeLifecycleFlag::Ignored) {
+            Some("Contains ignored files not marked disposable. Review them with Delete worktree.")
+        } else {
+            None
+        }
+    }
+
     /// Only a clean, idle-safe worktree whose pull request was merged is eligible.
-    /// Gitignored files (such as build artifacts) do not block pruning.
     pub fn eligible(&self) -> bool {
         self.flags.contains(&WorktreeLifecycleFlag::Merged)
+            && self.inspection_blocker().is_none()
             && !self.flags.iter().any(|flag| {
                 matches!(
                     flag,
@@ -55,7 +69,6 @@ impl WorktreeLifecycle {
                         | WorktreeLifecycleFlag::Queued
                         | WorktreeLifecycleFlag::Runner
                         | WorktreeLifecycleFlag::Locked
-                        | WorktreeLifecycleFlag::Unavailable
                 )
             })
     }
@@ -103,11 +116,12 @@ mod tests {
         .eligible());
         assert!(lifecycle(vec![
             WorktreeLifecycleFlag::Merged,
-            WorktreeLifecycleFlag::Ignored
+            WorktreeLifecycleFlag::DisposableIgnored
         ])
         .eligible());
         for flag in [
             WorktreeLifecycleFlag::Dirty,
+            WorktreeLifecycleFlag::Ignored,
             WorktreeLifecycleFlag::Unpushed,
             WorktreeLifecycleFlag::Running,
             WorktreeLifecycleFlag::Queued,

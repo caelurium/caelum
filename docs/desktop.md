@@ -679,7 +679,8 @@ Use the **…** menu on a worktree row or right-click a worktree in the picker,
 manager or new-session launcher. You can copy the path, open a split, rename a
 managed worktree or choose **Delete worktree** to remove the checkout.
 If Git finds local changes, untracked files or ignored files, Caelum shows the
-checkout path and branch (or detached HEAD). Choose
+checkout path, branch (or detached HEAD) and affected paths without file contents.
+Review the list, including files inside ignored directories, then choose
 [**Discard and delete**](design/previews/rune-dark-worktree-discard-small.png)
 to permanently remove those files without stashing or committing them. Choose
 **Cancel** or press Escape to keep the checkout. Deleting a worktree keeps its
@@ -698,13 +699,29 @@ commits are kept**; only the checkout directories are deleted. The preview also
 lists every skipped worktree with its reason, such as uncommitted changes,
 untracked files, unpushed commits, a running or queued agent turn, a running checkout
 command, a Git lock or an unavailable checkout. Eligibility is checked again
-immediately before deletion. Files ignored by Git, such as build outputs, do not
-block pruning and are removed with the checkout. After a manual or automatic
-cleanup, the manager reports removed and skipped worktrees. Clean merged
-worktrees can also be pruned weekly from
-**Settings → Worktrees**, which explains the same safety rules and keeps the
-results in the manager. Custom worktree storage locations are supported; Caelum
-only prunes checkouts it created and still owns for the project.
+immediately before deletion. The manager reports removed and skipped worktrees.
+Caelum only prunes checkouts it created and still owns for the project, including
+those in custom storage locations.
+
+**If you already use weekly cleanup**, it stays enabled, but both weekly cleanup
+and **Prune merged** now keep worktrees with ignored files by default. This
+includes build output, `.env` files and files ignored by global Git rules. If
+Caelum cannot verify the checkout or inspect its files, it skips the worktree.
+For a one-time removal, use **Delete worktree** and review the paths above.
+
+To allow disposable build output, run this in the repository and choose
+**Refresh worktrees**:
+
+```sh
+git config --local --add caelum.disposablePath 'target/debug/'
+```
+
+Each value is a literal path relative to the worktree root. A trailing `/`
+approves **everything ignored under that directory**; omit it to approve a
+single file. Repeat `--add` for more paths. Only the repository's local Git
+config applies, across its worktrees. For example, `target/debug/` allows
+`target/debug/app` but a sibling `target/dev.db` still blocks cleanup. Remove
+all approvals with `git config --local --unset-all caelum.disposablePath`.
 
 Use a project's branch icon or **New worktree** in its manager
 to open the creation form. Replace the selected suggested branch, search the starting

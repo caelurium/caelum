@@ -103,6 +103,7 @@ pub(super) fn discard(l: &mut crate::live::Live, project: &str) {
         branch: Some("feat/native".into()),
         head_oid: "0123456789abcdef".into(),
         ignored_only: false,
+        affected_paths: [".env".into(), "src/main.rs".into(), "tmp/dev.db".into()].into(),
         fingerprint: 1,
     };
     let (id, _) = l

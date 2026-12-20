@@ -288,6 +288,13 @@ fn weekly_cleanup_schedules_refreshes_then_prunes_only_eligible_merged_worktrees
                     "/main/dirty",
                     vec![WorktreeLifecycleFlag::Merged, WorktreeLifecycleFlag::Dirty],
                 ),
+                lifecycle(
+                    "/main/private",
+                    vec![
+                        WorktreeLifecycleFlag::Merged,
+                        WorktreeLifecycleFlag::Ignored,
+                    ],
+                ),
             ],
         )),
     );
@@ -296,7 +303,7 @@ fn weekly_cleanup_schedules_refreshes_then_prunes_only_eligible_merged_worktrees
     let (changed, next) = app.poll_worktree_cleanup(due);
     assert!(changed);
     assert!(next.is_some_and(|next| next > due));
-    let (_, task) = find_task(&mut app, |task| matches!(task, Task::PruneMerged { .. }))
+    let (request, task) = find_task(&mut app, |task| matches!(task, Task::PruneMerged { .. }))
         .expect("automatic prune");
     let Task::PruneMerged {
         automatic, targets, ..
@@ -313,6 +320,57 @@ fn weekly_cleanup_schedules_refreshes_then_prunes_only_eligible_merged_worktrees
         ["/main/linked"]
     );
     assert_eq!(app.preferences.worktree_cleanup_last_run_ms, Some(due));
+    completed(
+        &mut app,
+        request,
+        TaskReply::WorktreePruned(WorktreePruneReport {
+            project: "/main".into(),
+            removed: vec!["/main/linked".into()],
+            skipped: Vec::new(),
+            automatic: true,
+        }),
+    );
+    let report = app.worktree_prune_report("/main").unwrap();
+    assert_eq!(report.skipped[0].0, "/main/private");
+    assert!(report.skipped[0].1.contains("ignored"));
+}
+
+#[test]
+fn weekly_cleanup_reports_protected_paths_without_dispatching_a_prune() {
+    let mut app = Workspace::default();
+    app.set_weekly_worktree_cleanup(true);
+    app.poll_worktree_cleanup(0);
+    app.refresh_worktree_lifecycle("/main");
+    let (id, _) = find_task(&mut app, |task| {
+        matches!(task, Task::WorktreeLifecycle { .. })
+    })
+    .unwrap();
+    completed(
+        &mut app,
+        id,
+        TaskReply::WorktreeLifecycle(snapshot(
+            "/main",
+            vec![
+                lifecycle(
+                    "/private",
+                    vec![
+                        WorktreeLifecycleFlag::Merged,
+                        WorktreeLifecycleFlag::Ignored,
+                    ],
+                ),
+                lifecycle("/unknown", vec![WorktreeLifecycleFlag::Unavailable]),
+            ],
+        )),
+    );
+    app.poll_worktree_cleanup(WEEK_MS);
+    assert!(find_task(&mut app, |task| matches!(task, Task::PruneMerged { .. })).is_none());
+    let report = app.worktree_prune_report("/main").unwrap();
+    assert!(report.automatic);
+    assert!(report.removed.is_empty());
+    assert_eq!(report.skipped[0].0, "/private");
+    assert!(report.skipped[0].1.contains("ignored"));
+    assert_eq!(report.skipped[1].0, "/unknown");
+    assert!(report.skipped[1].1.contains("unavailable"));
 }
 
 #[test]
@@ -366,6 +424,9 @@ fn running_checkout_commands_are_reported_as_active_activity() {
     assert!(app
         .run_checkout_command("/linked".into(), "make check".into())
         .is_some());
+    assert!(app
+        .run_checkout_command("/linked/subproject".into(), "make build".into())
+        .is_some());
     app.refresh_worktree_lifecycle("/linked");
     let (_, task) = find_task(&mut app, |task| {
         matches!(task, Task::WorktreeLifecycle { .. })
@@ -376,6 +437,9 @@ fn running_checkout_commands_are_reported_as_active_activity() {
     };
     assert!(activity
         .get("/linked")
+        .is_some_and(|activity| activity.runner));
+    assert!(activity
+        .get("/linked/subproject")
         .is_some_and(|activity| activity.runner));
 }
 

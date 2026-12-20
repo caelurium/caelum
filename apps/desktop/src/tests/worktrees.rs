@@ -472,91 +472,31 @@ fn worktree_cleanup_settings_are_discoverable_and_persist() {
 
 #[test]
 fn prune_preview_captures_eligible_paths_branches_and_skip_reasons() {
+    use caelum_protocol::WorktreeLifecycleFlag::*;
     use caelum_protocol::{WorktreeLifecycle, WorktreeLifecycleFlag, WorktreeLifecycleSnapshot};
-    let lifecycle = |path: &str, branch: &str, pr: Option<u64>, flags: &[WorktreeLifecycleFlag]| {
-        WorktreeLifecycle {
-            path: path.into(),
-            branch: Some(branch.into()),
+    let lifecycle =
+        |name: &str, pr: Option<u64>, flags: &[WorktreeLifecycleFlag]| WorktreeLifecycle {
+            path: format!("/worktrees/caelum/{name}"),
+            branch: Some(format!("feat/{name}")),
             head_oid: "0123456789abcdef".into(),
             pr_number: pr,
             flags: flags.to_vec(),
-        }
-    };
+        };
     let snapshot = WorktreeLifecycleSnapshot {
         project: "/projects/caelum".into(),
         worktrees: vec![
-            lifecycle(
-                "/worktrees/caelum/merged",
-                "feat/merged",
-                Some(12),
-                &[WorktreeLifecycleFlag::Merged],
-            ),
-            lifecycle(
-                "/worktrees/caelum/closed",
-                "feat/closed",
-                Some(13),
-                &[WorktreeLifecycleFlag::Closed],
-            ),
-            lifecycle(
-                "/worktrees/caelum/stale",
-                "feat/stale",
-                None,
-                &[WorktreeLifecycleFlag::CleanIdle],
-            ),
-            lifecycle(
-                "/worktrees/caelum/dirty",
-                "feat/dirty",
-                Some(14),
-                &[WorktreeLifecycleFlag::Merged, WorktreeLifecycleFlag::Dirty],
-            ),
-            lifecycle(
-                "/worktrees/caelum/unpushed",
-                "feat/unpushed",
-                None,
-                &[WorktreeLifecycleFlag::Unpushed],
-            ),
-            lifecycle(
-                "/worktrees/caelum/running",
-                "feat/running",
-                Some(15),
-                &[
-                    WorktreeLifecycleFlag::Merged,
-                    WorktreeLifecycleFlag::Running,
-                ],
-            ),
-            lifecycle(
-                "/worktrees/caelum/queued",
-                "feat/queued",
-                Some(16),
-                &[WorktreeLifecycleFlag::Merged, WorktreeLifecycleFlag::Queued],
-            ),
-            lifecycle(
-                "/worktrees/caelum/command",
-                "feat/command",
-                Some(17),
-                &[WorktreeLifecycleFlag::Merged, WorktreeLifecycleFlag::Runner],
-            ),
-            lifecycle(
-                "/worktrees/caelum/ignored",
-                "feat/ignored",
-                Some(18),
-                &[
-                    WorktreeLifecycleFlag::Merged,
-                    WorktreeLifecycleFlag::Ignored,
-                ],
-            ),
-            lifecycle(
-                "/worktrees/caelum/locked",
-                "feat/locked",
-                None,
-                &[WorktreeLifecycleFlag::Locked],
-            ),
-            lifecycle(
-                "/worktrees/caelum/missing",
-                "feat/missing",
-                None,
-                &[WorktreeLifecycleFlag::Unavailable],
-            ),
+            lifecycle("merged", Some(12), &[Merged]),
+            lifecycle("closed", Some(13), &[Closed]),
+            lifecycle("stale", None, &[CleanIdle]),
+            lifecycle("dirty", Some(14), &[Merged, Dirty]),
+            lifecycle("unpushed", None, &[Unpushed]),
+            lifecycle("running", Some(15), &[Merged, Running]),
+            lifecycle("queued", Some(16), &[Merged, Queued]),
+            lifecycle("command", Some(17), &[Merged, Runner]),
+            lifecycle("ignored", Some(18), &[Merged, Ignored]),
+            lifecycle("cache", Some(19), &[Merged, DisposableIgnored]),
+            lifecycle("locked", None, &[Locked]),
+            lifecycle("missing", None, &[Unavailable]),
         ],
     };
     let preview =
@@ -564,9 +504,8 @@ fn prune_preview_captures_eligible_paths_branches_and_skip_reasons() {
     assert_eq!(preview.targets.len(), 2);
     assert_eq!(preview.targets[0].path, "/worktrees/caelum/merged");
     assert_eq!(preview.targets[0].branch.as_deref(), Some("feat/merged"));
-    assert_eq!(preview.targets[1].path, "/worktrees/caelum/ignored");
-    assert_eq!(preview.targets[1].branch.as_deref(), Some("feat/ignored"));
-    assert_eq!(preview.skipped.len(), 9);
+    assert_eq!(preview.targets[1].path, "/worktrees/caelum/cache");
+    assert_eq!(preview.skipped.len(), 10);
 
     let mut rt = design_runtime("worktrees", (800.0, 620.0));
     rt.update(|s, _| {
@@ -582,6 +521,12 @@ fn prune_preview_captures_eligible_paths_branches_and_skip_reasons() {
         .collect();
     assert!(texts.iter().any(|text| text == "/worktrees/caelum/merged"));
     assert!(texts.iter().any(|text| text == "feat/merged · branch kept"));
+    assert!(texts.iter().any(|text| text == "/worktrees/caelum/ignored"));
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("disposable files removed"))
+    );
     assert!(
         texts
             .iter()
@@ -593,6 +538,7 @@ fn prune_preview_captures_eligible_paths_branches_and_skip_reasons() {
         "agent turn is running",
         "queued work is waiting",
         "checkout command is running",
+        "ignored files not marked disposable",
         "locked",
         "unavailable",
     ] {
@@ -824,6 +770,13 @@ fn dirty_worktree_deletion_requires_a_separate_confirmation_for_the_clicked_path
         .1
         .clone();
     let path = &changes.path;
+    for name in [".env", "src/main.rs", "tmp/dev.db"] {
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some(name))
+        );
+    }
     let actions = crate::code_view::source_key(path, "worktree-actions");
     let delete = crate::code_view::source_key(path, "remove-worktree");
     assert!(element(&rt, "cancel-discard-worktree").focused);
