@@ -13,6 +13,7 @@ use std::{
 };
 
 mod git;
+pub(in crate::automations) mod ownership;
 #[cfg(test)]
 pub(super) use git::fetch_pull_request_for_test;
 use git::{
@@ -71,13 +72,14 @@ pub(super) fn prepare(
 
     let worktrees = list_worktrees(&repository)?;
     let mut dirs = allocate(run_id, &worktrees, roots)?;
-    let filters = match discover_filters(&mut dirs, &repository) {
+    let filters = match discover_filters(&repository) {
         Ok(filters) => filters,
         Err(error) => {
             abort(&dirs, &[]);
             return Err(error);
         }
     };
+    dirs.filters.clone_from(&filters);
     let args = vec![
         OsString::from("worktree"),
         OsString::from("add"),
@@ -152,6 +154,10 @@ pub(super) fn prepare(
         }
     };
 
+    if let Err(error) = ownership::register(&dirs.checkout) {
+        abort(&dirs, &filters);
+        return Err(error);
+    }
     Ok(Prepared {
         cwd,
         home: dirs.home.clone(),

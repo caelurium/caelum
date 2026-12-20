@@ -21,10 +21,7 @@ const GIT_STDOUT_LIMIT: usize = 8 * 1024 * 1024;
 const GIT_STDERR_LIMIT: usize = 64 * 1024;
 const GIT_READER_GRACE: Duration = Duration::from_secs(2);
 
-pub(super) fn discover_filters(
-    dirs: &mut RunDirs,
-    repository: &Path,
-) -> Result<Vec<String>, String> {
+pub(super) fn discover_filters(repository: &Path) -> Result<Vec<String>, String> {
     let output = git(
         repository,
         &["config", "--null", "--list", "--name-only"],
@@ -53,7 +50,6 @@ pub(super) fn discover_filters(
     }) {
         return Err("Git configuration contains an unsupported filter name.".into());
     }
-    dirs.filters.clone_from(&filters);
     Ok(filters)
 }
 
@@ -162,7 +158,7 @@ fn git_owned_without_dirs(
         root: PathBuf::new(),
         run_dir: PathBuf::new(),
         checkout: PathBuf::new(),
-        hooks: PathBuf::new(),
+        hooks: PathBuf::from(null_device()),
         home: env::temp_dir(),
         tmp: env::temp_dir(),
         empty_config: PathBuf::from(null_device()),
@@ -320,10 +316,10 @@ fn timed_output(mut command: Command) -> Result<Output, String> {
     kill_process_group(process_group);
     let (stdout, stdout_truncated) = stdout_receiver
         .recv_timeout(GIT_READER_GRACE)
-        .unwrap_or_default();
+        .map_err(|_| "Could not collect Git output.")??;
     let (stderr, _) = stderr_receiver
         .recv_timeout(GIT_READER_GRACE)
-        .unwrap_or_default();
+        .map_err(|_| "Could not collect Git errors.")??;
     drop(stdout_reader);
     drop(stderr_reader);
     let Some(status) = status else {
@@ -339,13 +335,15 @@ fn timed_output(mut command: Command) -> Result<Output, String> {
     })
 }
 
-fn read_capped(mut pipe: impl Read, limit: usize) -> (Vec<u8>, bool) {
+fn read_capped(mut pipe: impl Read, limit: usize) -> Result<(Vec<u8>, bool), String> {
     let mut bytes = Vec::new();
     let mut truncated = false;
     let mut buffer = [0; 8192];
     loop {
         match pipe.read(&mut buffer) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(format!("Could not read Git output: {error}")),
             Ok(read) => {
                 let remaining = limit.saturating_sub(bytes.len());
                 if remaining > 0 {
@@ -357,7 +355,7 @@ fn read_capped(mut pipe: impl Read, limit: usize) -> (Vec<u8>, bool) {
             }
         }
     }
-    (bytes, truncated)
+    Ok((bytes, truncated))
 }
 
 fn terminate_git(child: &mut Child, process_group: i32) {

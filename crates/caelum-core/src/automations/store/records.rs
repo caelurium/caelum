@@ -8,7 +8,7 @@ use super::super::model::{
     MAX_EVENT_LEDGER, MAX_RUNS_PER_DEFINITION, MAX_TERMINAL_RUNS, STATUS_QUEUED,
 };
 
-pub(super) const SCHEMA_VERSION: i64 = 4;
+pub(super) const SCHEMA_VERSION: i64 = 5;
 pub(super) const RUN_COLUMNS: &str = "id, definition_id, project, name, prompt, policy, provider, \
      target, model, effort, repository, pull_request, trigger, event_key, base_oid, status, detail, \
      checkout, session_id, terminal, manual, created_ms, started_ms, finished_ms, seen, archived";
@@ -21,6 +21,15 @@ pub(super) fn migrate(connection: &Connection) -> Result<(), String> {
             "CREATE TABLE IF NOT EXISTS automation_meta (
                  key TEXT PRIMARY KEY,
                  value TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS automation_checkouts (
+                 run_id TEXT PRIMARY KEY,
+                 definition_id TEXT NOT NULL,
+                 project TEXT NOT NULL,
+                 name TEXT NOT NULL,
+                 root TEXT NOT NULL,
+                 identity TEXT,
+                 session_id TEXT
              );
              CREATE TABLE IF NOT EXISTS automation_definitions (
                  id TEXT PRIMARY KEY,
@@ -144,6 +153,15 @@ pub(super) fn migrate(connection: &Connection) -> Result<(), String> {
                      ALTER TABLE automation_runs ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;",
                     )
                     .map_err(|error| error.to_string())?;
+            }
+            if version < 5 {
+                // Older links can be shown, but have no original physical identity.
+                connection.execute_batch(
+                    "INSERT OR IGNORE INTO automation_checkouts
+                     (run_id, definition_id, project, name, root, session_id)
+                     SELECT id, definition_id, project, name, checkout, session_id
+                     FROM automation_runs WHERE target = 'local_worktree' AND checkout IS NOT NULL;"
+                ).map_err(|e| e.to_string())?;
             }
             if version < SCHEMA_VERSION {
                 connection

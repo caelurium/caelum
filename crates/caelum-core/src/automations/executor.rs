@@ -8,7 +8,7 @@ mod codex;
 pub(super) mod process;
 #[cfg(all(test, unix))]
 mod tests;
-mod worktree;
+pub(super) mod worktree;
 
 use std::{
     path::{Path, PathBuf},
@@ -51,6 +51,11 @@ pub(super) fn prepare_checkout(
 ) -> Result<PathBuf, String> {
     worktree::prepare(project, run_id, base_oid, repository, pull_request, None)
         .map(|prepared| prepared.cwd)
+}
+
+#[cfg(all(test, unix))]
+pub(super) fn prepare_for_test(project: &Path, id: &str, root: PathBuf) -> Result<PathBuf, String> {
+    worktree::prepare(project, id, None, None, None, Some(&[root])).map(|run| run.cwd)
 }
 
 #[allow(clippy::too_many_arguments)]

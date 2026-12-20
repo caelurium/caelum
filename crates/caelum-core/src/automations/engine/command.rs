@@ -4,6 +4,7 @@ use super::super::model::{AutomationSpec, Trigger};
 use super::{Occurrence, WorkerOutcome};
 
 pub(crate) enum Command {
+    OrphanCleanup(bool),
     Mark {
         id: String,
         read: bool,
@@ -32,6 +33,14 @@ pub(crate) enum Command {
 }
 
 pub(crate) enum Inbound {
+    Register(
+        Box<super::super::retention::Record>,
+        mpsc::SyncSender<Result<(), String>>,
+    ),
+    Storage(super::super::retention::Request),
+    Reserve(String, mpsc::SyncSender<Result<(), String>>),
+    Released,
+    Scanned(Vec<super::super::RetainedCheckout>, Vec<String>),
     Command(Command, Option<mpsc::SyncSender<()>>),
     Shutdown,
     Completed {

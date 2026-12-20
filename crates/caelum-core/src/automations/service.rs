@@ -13,6 +13,7 @@ use std::{
 use super::{
     engine::{self, Backend, Command, Config, Engine, Inbound},
     model::{AutomationSpec, AutomationView, RunView},
+    retention::{CheckoutActivity, CheckoutStorage, Guard, Request},
     store,
 };
 
@@ -22,9 +23,11 @@ pub(crate) type Waker = Arc<dyn Fn() + Send + Sync>;
 pub(crate) struct ProjectViews {
     pub definitions: BTreeMap<String, Vec<AutomationView>>,
     pub runs: BTreeMap<String, Vec<RunView>>,
+    pub storage: CheckoutStorage,
 }
 
 pub(crate) struct Shared {
+    pub guard: Guard,
     sender: mpsc::Sender<Inbound>,
     views: RwLock<ProjectViews>,
     revision: AtomicU64,
@@ -35,6 +38,7 @@ pub(crate) struct Shared {
 impl Shared {
     fn new(sender: mpsc::Sender<Inbound>) -> Self {
         Self {
+            guard: Guard::default(),
             sender,
             views: RwLock::new(ProjectViews::default()),
             revision: AtomicU64::new(0),
@@ -136,6 +140,47 @@ impl Drop for AutomationService {
 }
 
 impl AutomationService {
+    pub fn checkout_storage(&self) -> CheckoutStorage {
+        self.shared
+            .views
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .storage
+            .clone()
+    }
+
+    pub fn update_checkout_activity(&self, activity: Option<CheckoutActivity>) {
+        *self.shared.guard.lock().unwrap() = activity;
+    }
+
+    pub fn inspect_checkouts(&self, activity: Option<CheckoutActivity>) {
+        self.request_storage(activity, Request::Inspect);
+    }
+
+    pub fn remove_reviewed(&self, activity: Option<CheckoutActivity>, preview: &CheckoutStorage) {
+        let reviewed = preview
+            .entries
+            .iter()
+            .filter_map(|entry| Some((entry.id.clone(), entry.head.clone()?)))
+            .collect();
+        self.request_storage(activity, Request::Remove(reviewed));
+    }
+
+    pub fn clean_orphans(&self, activity: Option<CheckoutActivity>) {
+        self.request_storage(activity, Request::Orphans);
+    }
+
+    fn request_storage(&self, activity: Option<CheckoutActivity>, request: Request) {
+        self.update_checkout_activity(activity);
+        if self.shared.sender.send(Inbound::Storage(request)).is_err() {
+            self.shared.fail("The automation engine stopped.");
+        }
+    }
+
+    pub fn set_orphan_cleanup(&self, enabled: bool) {
+        self.shared.send(Command::OrphanCleanup(enabled));
+    }
+
     /// Start the controller without waiting for storage or network work.
     pub fn open() -> Self {
         Self::open_at(store::default_path())

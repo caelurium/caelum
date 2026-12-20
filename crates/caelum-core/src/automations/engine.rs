@@ -25,6 +25,7 @@ mod command;
 pub(crate) use command::{Command, Inbound};
 
 mod replay;
+mod storage;
 use replay::{bounded_replay, poll_backoff_ms};
 
 pub(crate) struct Engine {
@@ -41,6 +42,8 @@ pub(crate) struct Engine {
     pending_ack: Option<mpsc::SyncSender<()>>,
     stopping: bool,
     workers: HashMap<String, Worker>,
+    storage: super::CheckoutStorage,
+    removing: bool,
 }
 
 struct Worker {
@@ -71,6 +74,8 @@ impl Engine {
             pending_ack: None,
             stopping: false,
             workers: HashMap::new(),
+            storage: Default::default(),
+            removing: false,
         };
         engine.initialize();
         engine.tick();
@@ -91,6 +96,7 @@ impl Engine {
                 engine.handle(inbound);
             }
             if engine.stopping {
+                *engine.shared.guard.lock().unwrap() = None;
                 for worker in engine.workers.values() {
                     worker.token.cancel();
                 }
@@ -187,6 +193,10 @@ impl Engine {
             }
             self.definitions.insert(definition.id.clone(), definition);
         }
+        match store.automatic_cleanup() {
+            Ok(enabled) => self.storage.automatic = enabled,
+            Err(error) => errors.push(error),
+        }
         self.store = Some(store);
         if !errors.is_empty() {
             self.shared.fail(errors.join("\n"));
@@ -195,6 +205,31 @@ impl Engine {
 
     fn handle(&mut self, inbound: Inbound) {
         match inbound {
+            Inbound::Register(record, reply) => {
+                let result = self
+                    .store
+                    .as_ref()
+                    .ok_or_else(|| "Automation storage unavailable.".to_owned())
+                    .and_then(|store| store.retain_checkout(&record));
+                let _ = reply.send(result);
+            }
+            Inbound::Storage(request) => self.inspect_storage(request),
+            Inbound::Reserve(definition, reply) => {
+                let result = self.can_remove(&definition);
+                let approved = result.is_ok();
+                self.removing = reply.send(result).is_ok() && approved;
+            }
+            Inbound::Released => self.removing = false,
+            Inbound::Scanned(entries, removed) => {
+                self.storage.busy = false;
+                self.storage.entries = entries.into();
+                self.storage.removed = removed.len();
+                if let Some(store) = &mut self.store {
+                    if let Err(error) = store.forget_checkouts(&removed) {
+                        self.shared.fail(error);
+                    }
+                }
+            }
             Inbound::Command(command, ack) => {
                 self.pending_ack = ack;
                 self.command(command);
@@ -219,6 +254,11 @@ impl Engine {
         let Some(store) = self.store.as_mut() else {
             return;
         };
+        if let Some(session) = outcome.session_id.as_deref() {
+            if let Err(error) = store.link_session(run_id, session) {
+                self.shared.fail(error);
+            }
+        }
         let cleanup_failed = outcome
             .result
             .as_ref()
@@ -509,7 +549,7 @@ impl Engine {
                 draining = true;
             }
         }
-        if draining {
+        if draining || self.removing {
             return;
         }
         while self.workers.len() < self.config.max_global_runs {
@@ -543,6 +583,7 @@ impl Engine {
             },
         );
         let run_id = run.id.clone();
+        let register = storage::registration(&run, self.shared.sender());
         let project = PathBuf::from(&run.project);
         let prompt = run.prompt.clone();
         let policy = run.policy;
@@ -560,6 +601,7 @@ impl Engine {
             .name(format!("caelum-automation-{short}"))
             .spawn(move || {
                 token.install();
+                super::executor::worktree::ownership::install(register);
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
                     backend.execute(
                         &project,
@@ -642,7 +684,10 @@ impl Engine {
             let Some(store) = self.store.as_ref() else {
                 return Ok(ProjectViews::default());
             };
-            let mut views = ProjectViews::default();
+            let mut views = ProjectViews {
+                storage: self.storage.clone(),
+                ..Default::default()
+            };
             for project in store.projects()? {
                 views.definitions.insert(
                     project.clone(),

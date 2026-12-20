@@ -7,6 +7,7 @@ mod form;
 mod format;
 mod inbox;
 mod schedule;
+pub(crate) mod storage;
 mod templates;
 #[cfg(test)]
 mod tests;
@@ -50,6 +51,7 @@ pub struct State {
     pub form_error: Option<String>,
     pub revision: u64,
     pub inbox: bool,
+    storage: storage::State,
     pub project_filter: Option<String>,
     pub definition_filter: Option<String>,
     pub status: Option<String>,
@@ -109,6 +111,7 @@ pub(crate) fn sync(l: &mut Live) -> bool {
         return false;
     }
     (l.automations.definitions, l.automations.runs) = service.snapshot();
+    l.automations.storage.view = service.checkout_storage();
     l.automations.reconcile_selection();
     l.automations.error = service.error();
     l.automations.revision = revision;
@@ -156,6 +159,7 @@ pub fn open_active(s: &mut Workspace) {
     l.automations.pending_delete = None;
     l.automations.form_error = None;
     l.automations.inbox = true;
+    l.automations.storage.close();
     l.automations.project_filter = None;
     l.automations.definition_filter = None;
     l.automations.status = None;
@@ -226,6 +230,8 @@ fn on_key(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if state.editor.is_some() {
         cancel_editor(s, tx);
+    } else if state.storage.reviewing {
+        live_mut(s).automations.storage.reviewing = false;
     } else if state.pending_delete.is_some() {
         cancel_delete(s, tx);
     } else if state.inbox
@@ -280,6 +286,7 @@ fn save(s: &mut Workspace, tx: &mut Tx) {
         return;
     }
     l.automations.inbox = false;
+    l.automations.storage.close();
     if l.automations
         .project_filter
         .as_ref()
@@ -375,6 +382,11 @@ fn open_run(s: &mut Workspace, run_id: &str) {
         if live(s).automations.error.is_none() && !run.read {
             mark(s, run_id, true, run.archived);
         }
+        return;
+    }
+    if live(s).automations.storage.view.busy {
+        live_mut(s).automations.error =
+            Some("Wait for checkout storage to finish updating.".into());
         return;
     }
     if run.terminal && !run.read {

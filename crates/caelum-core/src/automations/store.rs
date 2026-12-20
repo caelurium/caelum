@@ -19,6 +19,7 @@ use super::model::{
     STATUS_SUCCEEDED,
 };
 
+mod checkouts;
 mod records;
 use records::{
     definition_from_row, insert_run, migrate, prune_events, prune_runs, run_by_id, run_from_row,
