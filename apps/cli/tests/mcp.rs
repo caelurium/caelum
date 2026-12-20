@@ -61,13 +61,25 @@ fn stdio_client_can_discover_and_prompt_an_existing_session() {
     assert_eq!(init["protocolVersion"], "2025-06-18");
     let tools = request("tools/list", json!({}));
     let tools = tools["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 6);
+    assert_eq!(tools.len(), 8);
     let read = tools
         .iter()
         .find(|tool| tool["name"] == "sessions_read")
         .unwrap();
     assert_eq!(
         read["inputSchema"]["properties"]["cursor"]["type"],
+        "string"
+    );
+    let create = tools
+        .iter()
+        .find(|tool| tool["name"] == "sessions_create")
+        .unwrap();
+    assert_eq!(
+        create["inputSchema"]["required"],
+        json!(["worktree", "provider"])
+    );
+    assert_eq!(
+        create["inputSchema"]["properties"]["machine"]["type"],
         "string"
     );
     let list = request("tools/call", json!({"name":"sessions_list"}));

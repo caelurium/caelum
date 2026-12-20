@@ -1,5 +1,7 @@
 //! Local desktop control surface. Only `poll` touches the live workspace.
 mod routes;
+mod ssh;
+pub use ssh::ssh_schema;
 #[cfg(test)]
 mod tests;
 
@@ -31,10 +33,7 @@ use uuid::Uuid;
 type Body = UnsyncBoxBody<Bytes, Infallible>;
 type Reply = (u16, Value);
 
-struct Call {
-    request: routes::Request,
-    reply: oneshot::Sender<Reply>,
-}
+type Call = Box<dyn FnOnce(&mut Workspace) -> bool + Send>;
 
 struct Endpoint {
     authorization: String,
@@ -130,12 +129,7 @@ impl Server {
             let Ok(call) = self.calls.try_recv() else {
                 break;
             };
-            if call.reply.is_closed() {
-                continue;
-            }
-            let result = call.request.apply(workspace);
-            changed |= matches!(result.0, 201 | 202);
-            let _ = call.reply.send(result);
+            changed |= call(workspace);
         }
         if changed || had_events {
             let _ = self.changes.send(());
@@ -164,6 +158,38 @@ fn response(code: u16, value: Value) -> Response<Body> {
 }
 
 impl Endpoint {
+    // Keep network waits off the UI thread. A timed-out request cannot later
+    // allocate a session just because Desktop resumed polling.
+    async fn workspace<T: Send + 'static>(
+        &self,
+        changed: impl FnOnce(&T) -> bool + Send + 'static,
+        run: impl FnOnce(&mut Workspace) -> Result<T, Reply> + Send + 'static,
+    ) -> Result<T, Reply> {
+        let (reply, result) = oneshot::channel();
+        let call: Call = Box::new(move |app| {
+            if reply.is_closed() {
+                return false;
+            }
+            let value = if app.restored() {
+                run(app)
+            } else {
+                Err(routes::error(503, "Restoring workspace"))
+            };
+            let changed = value.as_ref().is_ok_and(changed);
+            let _ = reply.send(value);
+            changed
+        });
+        self.calls
+            .try_send(call)
+            .map_err(|_| routes::error(503, "Workspace busy"))?;
+        (self.wake)();
+        tokio::time::timeout(Duration::from_secs(10), result)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or_else(|| routes::error(504, "Workspace did not respond"))?
+    }
+
     async fn handle(&self, req: Request<Incoming>) -> Response<Body> {
         if req.headers().contains_key("origin")
             || req
@@ -186,19 +212,29 @@ impl Endpoint {
         let Ok(Ok(data)) = tokio::time::timeout(Duration::from_secs(5), body).await else {
             return response(413, json!({"error":"Body too large or incomplete"}));
         };
-        let request = match routes::Request::parse(&parts.method, &parts.uri, &data.to_bytes()) {
+        let bytes = data.to_bytes();
+        if parts.method == "POST" && parts.uri.path().starts_with("/api/ssh/") {
+            let result =
+                tokio::time::timeout(Duration::from_secs(90), self.ssh(parts.uri.path(), &bytes))
+                    .await;
+            let (code, value) = match result {
+                Ok(Ok(reply) | Err(reply)) => reply,
+                Err(_) => routes::error(504, "SSH request timed out. Check the machine and list worktrees or sessions before retrying."),
+            };
+            return response(code, value);
+        }
+        let request = match routes::Request::parse(&parts.method, &parts.uri, &bytes) {
             Ok(request) => request,
             Err((code, reason)) => return response(code, reason),
         };
-        let (reply, result) = oneshot::channel();
-        if self.calls.try_send(Call { request, reply }).is_err() {
-            return response(503, json!({"error":"Workspace busy"}));
-        }
-        (self.wake)();
-        match tokio::time::timeout(Duration::from_secs(10), result).await {
-            Ok(Ok((code, value))) => response(code, value),
-            _ => response(504, json!({"error":"Workspace did not respond"})),
-        }
+        let (code, value) = self
+            .workspace(
+                |reply: &Reply| matches!(reply.0, 201 | 202),
+                move |app| Ok(request.apply(app)),
+            )
+            .await
+            .unwrap_or_else(|e| e);
+        response(code, value)
     }
 
     fn events(&self) -> Response<Body> {

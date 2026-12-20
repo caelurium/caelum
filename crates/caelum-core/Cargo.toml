@@ -26,7 +26,7 @@ time = { version = "0.3", features = ["parsing"] }
 tokio = { version = "1", features = ["rt", "time", "sync", "macros", "process", "io-util", "signal", "fs", "net"] }
 tokio-tungstenite = "0.30"
 zeroize = "1"
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "serde"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"

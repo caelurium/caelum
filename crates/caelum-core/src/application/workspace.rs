@@ -53,6 +53,7 @@ pub use remote::handoff::HandoffPhase;
 pub use remote::handoff::HandoffSource;
 pub use remote::handoff::VmDestination;
 pub use remote::handoff::VmHandoff;
+pub use remote::ssh::SshLaunch;
 pub use tasks::WorktreeDestination;
 pub use worktree_lifecycle::WorktreePruneGuard;
 
@@ -68,7 +69,7 @@ use super::{
 pub(super) use archive::ArchiveFixture;
 
 pub struct Session {
-    /// Stable for this workspace lifetime, including before provider creation.
+    /// Stable across restoration, including before provider creation.
     pub local_id: uuid::Uuid,
     provider_switch: provider_switch::State,
     vm_link: Option<crate::remote::VmLink>,
@@ -331,6 +332,7 @@ impl Session {
 }
 
 enum Pending {
+    SshProbe(Box<remote::ssh::Probe>),
     ScopedApproval(approval_policy::Attempt),
     Templates,
     PreviousHistory(usize, usize),

@@ -143,7 +143,12 @@ impl Connections {
                 runner,
                 Store::default_path(),
                 machine.clone(),
-                app.remote.saved.ssh_checkout_source(checkout_id),
+                // A background launch must fail if the verified worktree disappeared.
+                if app.probing_ssh_session(&binding.project) {
+                    None
+                } else {
+                    app.remote.saved.ssh_checkout_source(checkout_id)
+                },
                 move || wake(),
             ),
             None if checkout.is_personal(checkout_id) => {

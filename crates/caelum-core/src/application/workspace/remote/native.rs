@@ -331,6 +331,24 @@ impl Workspace {
         };
         self.discover_sessions(scope.clone());
         self.refresh_choices_for(scope.clone());
+        // Background SSH workers may never have been selected. Reconcile the
+        // same provider threads on reconnect, leaving paused queues alone.
+        if self
+            .native_checkout(project)
+            .is_some_and(|c| c.ssh_machine_id().is_some())
+        {
+            for i in 0..self.sessions.len() {
+                let session = &self.sessions[i];
+                if session.scope == scope
+                    && session.disconnected
+                    && self.selected != Some(i)
+                    && !session.archived()
+                    && !session.forgotten()
+                {
+                    self.refresh(i);
+                }
+            }
+        }
         if let Some(i) = self.selected.filter(|&i| self.sessions[i].scope == scope) {
             self.refresh(i);
             if let Some(key) = self.sessions[i].key() {

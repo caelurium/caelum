@@ -1,14 +1,205 @@
-use super::{super::persistence::State, Workspace};
+use super::{super::persistence::State, Pending, Workspace};
 use crate::{
-    application::{Provider, Scope},
+    application::{Command, Options, Provider, Reply, Scope, Task, TaskReply},
     remote::{
         native::{checkout_id, project_key},
         valid_root, Checkout, Host, Machine, MachineId, Phase, Source, SshMachine, SshSource,
         Thread, VmProvider,
     },
 };
+use caelum_protocol::{GitRepositoryStatus, ProviderChoices};
+use tokio::sync::oneshot;
+
+/// Fresh observations from one remote provider lane. Consume these once,
+/// without allowing another checkout's cached choices to influence the launch.
+pub struct SshLaunch {
+    scope: Scope,
+    choices: ProviderChoices,
+    git: GitRepositoryStatus,
+}
+
+impl SshLaunch {
+    pub fn matches(&self, app: &Workspace, machine: &str, root: &str) -> bool {
+        checkout_id(&self.scope.project)
+            .is_some_and(|id| app.ssh_checkout_at(machine, root) == Some(id))
+    }
+
+    pub fn branch(&self) -> Option<&str> {
+        self.git.branch.as_deref()
+    }
+
+    fn options(
+        &self,
+        app: &Workspace,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Result<Options, String> {
+        let mut options = app.project_options(&self.scope);
+        if model.is_some() && options.model.as_deref() != model {
+            options.effort = None;
+        }
+        let model = model
+            .or(options.model.as_deref())
+            .or(self.choices.default_model.as_deref())
+            .ok_or("No remote default model. Specify model explicitly.")?;
+        let choice = self
+            .choices
+            .models
+            .iter()
+            .find(|m| m.id == model)
+            .ok_or_else(|| format!("Model {model} is unavailable on this SSH checkout."))?;
+        options.effort = effort
+            .map(str::to_owned)
+            .or(options.effort)
+            .or_else(|| choice.default_effort.clone());
+        if let Some(effort) = options.effort.as_deref().filter(|e| !e.is_empty()) {
+            if !choice.efforts.iter().any(|e| e.id == effort) {
+                let available = choice
+                    .efforts
+                    .iter()
+                    .map(|e| e.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(format!(
+                    "Unsupported reasoning variant {effort} for {model}. Available: {}",
+                    if available.is_empty() {
+                        "none"
+                    } else {
+                        &available
+                    }
+                ));
+            }
+        }
+        options.model = Some(choice.id.clone());
+        Ok(options)
+    }
+
+    pub fn start(
+        self,
+        app: &mut Workspace,
+        model: Option<&str>,
+        effort: Option<&str>,
+        title: Option<&str>,
+        prompt: Option<&str>,
+    ) -> Result<usize, String> {
+        let options = self.options(app, model, effort)?;
+        let id = checkout_id(&self.scope.project).ok_or("Invalid SSH checkout.")?;
+        if !app.can_open_vm_session(id) || !self.scope.provider_available() {
+            return Err("This SSH checkout or provider is unavailable.".into());
+        }
+        app.record_ssh_branch(id, self.branch())?;
+        app.services
+            .checkouts
+            .entry(self.scope.project.clone())
+            .or_default()
+            .git = Some(self.git);
+        app.choices.insert(self.scope.clone(), self.choices);
+        let i = app.new_background_session(self.scope);
+        app.sessions[i].options = options;
+        app.options_changed(i);
+        let result = title
+            .map_or(Ok(()), |t| app.name_draft(i, t))
+            .and_then(|()| prompt.map_or(Ok(()), |p| app.send_background(i, p.into())));
+        if let Err(reason) = result {
+            app.sessions.pop();
+            return Err(reason);
+        }
+        Ok(i)
+    }
+}
+
+/// Keep the two reads bound to this launch, never to cached choices or a
+/// currently selected editor. Check the branch after provider startup.
+pub(in crate::application::workspace) struct Probe {
+    scope: Scope,
+    choices: Option<ProviderChoices>,
+    reply: oneshot::Sender<Result<SshLaunch, String>>,
+}
+
+impl Probe {
+    pub(in crate::application::workspace) fn complete(
+        mut self: Box<Self>,
+        app: &mut Workspace,
+        result: Result<Reply, String>,
+    ) {
+        if self.reply.is_closed() {
+            return;
+        }
+        let result = match (self.choices.take(), result) {
+            (_, Err(reason)) => Err(reason),
+            (None, Ok(Reply::Choices(choices))) => {
+                self.choices = Some(choices);
+                let project = self.scope.project.clone();
+                app.request(
+                    Command::Task(Task::Git { project }),
+                    Pending::SshProbe(self),
+                );
+                return;
+            }
+            (Some(choices), Ok(Reply::Task(TaskReply::Git(git, _))))
+                if git.project_path == self.scope.project
+                    && git.repository_root.as_ref() == Some(&self.scope.project) =>
+            {
+                Ok(SshLaunch {
+                    scope: self.scope,
+                    choices,
+                    git,
+                })
+            }
+            _ => Err("Unexpected provider or Git response for this SSH checkout.".into()),
+        };
+        let _ = self.reply.send(result);
+    }
+}
 
 impl Workspace {
+    pub fn probe_ssh_session(
+        &mut self,
+        machine: &str,
+        root: &str,
+        provider: Provider,
+    ) -> Result<oneshot::Receiver<Result<SshLaunch, String>>, String> {
+        if personal_provider_choice(provider).is_none() {
+            return Err("This provider is not available over SSH.".into());
+        }
+        let id = self.register_ssh_checkout(machine, root, provider)?;
+        let scope = Self::personal_scope(&id, provider);
+        if !self.can_open_vm_session(&id) || !scope.provider_available() {
+            return Err("This SSH checkout or provider is unavailable.".into());
+        }
+        let (reply, result) = oneshot::channel();
+        self.request(
+            Command::Choices(scope.clone()),
+            Pending::SshProbe(Box::new(Probe {
+                scope,
+                choices: None,
+                reply,
+            })),
+        );
+        Ok(result)
+    }
+
+    pub fn record_ssh_branch(&mut self, id: &str, current: Option<&str>) -> Result<(), String> {
+        let checkout = self
+            .remote
+            .saved
+            .checkouts
+            .get_mut(id)
+            .filter(|checkout| checkout.ssh_machine_id().is_some())
+            .ok_or("SSH checkout was removed.")?;
+        let Phase::Ready { branch, .. } = &mut checkout.phase else {
+            return Err("SSH checkout is no longer ready.".into());
+        };
+        *branch = current.unwrap_or_default().into();
+        Ok(())
+    }
+
+    pub fn probing_ssh_session(&self, project: &str) -> bool {
+        self.pending
+            .values()
+            .any(|p| matches!(p, Pending::SshProbe(probe) if probe.scope.project == project))
+    }
+
     /// Add or edit a personal destination. This never contacts the machine and
     /// never stores credentials; checkouts keep their ID when the endpoint changes.
     pub fn save_ssh_machine(

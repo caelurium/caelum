@@ -41,7 +41,9 @@ umask 077
 cd -P -- "$home"
 for part in .caelum worktrees "ssh-$key"; do
     test ! -L "$part" || exit 1
-    test -d "$part" || mkdir -- "$part"
+    # Two independent launches can initialize this shared parent together.
+    test -d "$part" || mkdir -p -- "$part"
+    test ! -L "$part" || exit 1
     cd -P -- "$part"
 done
 test "$PWD" = "$parent"

@@ -27,8 +27,9 @@ api /api/events -N
 
 Use an available open checkout and `codex`, `opencode` or `antigravity`.
 Creation returns 201 and a session object. Without a prompt, the provider starts
-on the first submission. IDs last for this run of the desktop; rediscover them
-after restart. The list includes archived sessions; forgotten sessions are omitted.
+on the first submission. The UUID belongs to the Desktop session, including
+before a provider thread exists, and survives workspace restore. The list
+includes archived sessions; forgotten sessions are omitted.
 Prompts are literal text, limited to 256 KiB including JSON. A 202 submission
 means accepted, possibly queued. Check `status`, `queued` and `error` for progress.
 On timeout, check history before resending: a prompt may already have been accepted.
@@ -59,3 +60,22 @@ restart, rediscover the session ID first; old IDs return 404.
 Existing clients can still pass `next_offset` as `offset` until null. Offsets
 count from the live tail, so changes can repeat or skip entries. Supplying both
 `cursor` and `offset` is an error (HTTP 400).
+
+## Saved SSH machines
+
+`GET /api/machines` returns saved IDs, names and addresses. Use an ID when
+names repeat. The following routes take JSON and only contact a saved endpoint,
+using Desktop's OpenSSH configuration, agent and strict host-key checks.
+
+| POST route | Required fields | Optional fields |
+| --- | --- | --- |
+| `/api/ssh/worktrees` | `machine` | `worktree` (inspect one absolute Git root) |
+| `/api/ssh/worktrees/create` | `machine`, `worktree`, `base`, `branch` | |
+| `/api/ssh/sessions` | `machine`, `worktree`, `provider` (`opencode` or `codex`) | `model`, `effort` (alias `variant`), `expected_branch`, `title`, `prompt` |
+
+Worktree rows contain `machine` (ID), `machine_name`, `path`, `branch` (null
+for detached HEAD) and `available`. Session results use `worktree` for the
+physical path and include the same machine identity, branch, model and effort.
+The separate launch route prevents older desktops from treating SSH paths as
+local paths. Subsequent reads and prompts use the normal UUID routes above.
+See the [five-session MCP example](opencode.md#running-sessions-on-a-saved-ssh-machine).

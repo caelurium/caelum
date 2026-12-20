@@ -88,7 +88,11 @@ impl Access {
         Ok(())
     }
 
-    pub(super) async fn add_worktree(&self, base: &str, branch: &str) -> Result<String, String> {
+    pub(in crate::remote::native) async fn add_worktree(
+        &self,
+        base: &str,
+        branch: &str,
+    ) -> Result<String, String> {
         let leaf = crate::worktrees::slug(branch);
         let output = self.worktree_command(&["add", branch, base, &leaf]).await?;
         let path = std::str::from_utf8(&output).map_err(|_| "Invalid SSH worktree path.")?;

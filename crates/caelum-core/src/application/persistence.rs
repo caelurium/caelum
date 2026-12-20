@@ -276,6 +276,8 @@ pub struct SessionBrief {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedSession {
+    #[serde(default)]
+    pub local_id: uuid::Uuid,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) previous_threads: std::sync::Arc<Vec<PreviousThread>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
