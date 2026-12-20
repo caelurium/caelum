@@ -74,8 +74,8 @@ fn tools() -> Value {
     let definitions=[
         ("sessions_list","List sessions across all Caelum projects",json!({}),json!([])),
         ("sessions_status","Get status, queue depth and errors for a session",json!({"id":id}),json!(["id"])),
-        ("sessions_read","Read recent messages; pass next_offset for older messages. Retry the same offset if loading.",
-            json!({"id":id,"offset":{"type":"integer","minimum":0}}),json!(["id"])),
+        ("sessions_read","Read recent messages; pass next_cursor as cursor for older messages until null. Retry the same arguments if loading. Legacy offset cannot be combined with cursor.",
+            json!({"id":id,"cursor":{"type":"string","minLength":1},"offset":{"type":"integer","minimum":0}}),json!(["id"])),
         ("sessions_create","Create a Desktop session. For SSH specify machine, absolute worktree, opencode or codex, and optionally model, effort (variant), title and expected_branch. Never switches branches.",
             create,json!(["worktree","provider"])),
         ("sessions_send","Submit a literal prompt to an existing session. Busy sessions queue the work.",
@@ -166,11 +166,17 @@ fn call(client: &Client, path: &Path, name: &str, args: &Value) -> Result<Value,
         "sessions_create" => client.post(format!("{base}/sessions")).json(args),
         "sessions_status" => client.get(session()?),
         "sessions_read" => {
-            let offset = match args.get("offset") {
-                None => 0,
-                Some(value) => value.as_u64().ok_or("Invalid offset")?,
-            };
-            client.get(format!("{}/messages?offset={offset}", session()?))
+            let read = client.get(format!("{}/messages", session()?));
+            match (args.get("cursor"), args.get("offset")) {
+                (None, None) => read,
+                (Some(cursor), None) => {
+                    read.query(&[("cursor", cursor.as_str().ok_or("Invalid cursor")?)])
+                }
+                (None, Some(offset)) => {
+                    read.query(&[("offset", offset.as_u64().ok_or("Invalid offset")?)])
+                }
+                (Some(_), Some(_)) => return Err("Expected either cursor or offset".into()),
+            }
         }
         "sessions_send" => client
             .post(format!("{}/prompt", session()?))

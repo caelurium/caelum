@@ -18,7 +18,10 @@ api /api/sessions
 api /api/sessions --json '{"worktree":"/path/to/open/checkout","provider":"opencode","prompt":"Review the diff"}'
 api "/api/sessions/$id/prompt" --json '{"prompt":"Summarize your findings"}'
 api "/api/sessions/$id"
-api "/api/sessions/$id/messages?offset=0"
+page=$(api "/api/sessions/$id/messages")
+if next_cursor=$(jq -er .next_cursor <<<"$page"); then
+  api "/api/sessions/$id/messages?cursor=$next_cursor"
+fi
 api /api/events -N
 ```
 
@@ -31,11 +34,32 @@ Prompts are literal text, limited to 256 KiB including JSON. A 202 submission
 means accepted, possibly queued. Check `status`, `queued` and `error` for progress.
 On timeout, check history before resending: a prompt may already have been accepted.
 
-History returns up to 50 entries in chronological order, starting with the latest
-page. Pass `next_offset` as `offset` for older entries until null. Offsets count
-from the live tail. A 202 history response means retry the same offset after
-loading. The SSE stream sends an initial `change` and coalesced invalidations
+The SSE stream sends an initial `change` and coalesced invalidations
 for runtime events and API mutations. Refresh the relevant resource on change.
+
+## Session history
+
+`GET /api/sessions/{id}/messages` and MCP `sessions_read` return `messages` in
+chronological order, up to 50 at a time, newest page first. Start with just the
+session ID. Pass the opaque `next_cursor` as `cursor` on the next request until
+it is null. Prepend each older page to reconstruct the conversation.
+
+The cursor points just before the oldest entry returned. New messages and
+streaming updates do not move that boundary. For example, after reading 51–100,
+the next page is 1–50 even if 101 arrives. Read the latest page again to see
+new entries or updated content.
+
+If older provider history needs loading, HTTP 202 (MCP `status: "loading"`)
+echoes the requested cursor or offset. Retry with the same arguments.
+
+A rewind, a provider switch or the removal of the boundary entry invalidates
+the cursor. An invalid cursor or one from another session returns HTTP 409
+(MCP tool error). Restart pagination without the cursor. After a desktop
+restart, rediscover the session ID first; old IDs return 404.
+
+Existing clients can still pass `next_offset` as `offset` until null. Offsets
+count from the live tail, so changes can repeat or skip entries. Supplying both
+`cursor` and `offset` is an error (HTTP 400).
 
 ## Saved SSH machines
 

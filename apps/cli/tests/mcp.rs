@@ -19,6 +19,12 @@ fn stdio_client_can_discover_and_prompt_an_existing_session() {
         provider: Provider::OpenCode,
         project: "/two".into(),
     });
+    let history: Vec<_> = (1..=51)
+        .map(|n| json!({"id":n.to_string(),"type":"user","text":n.to_string()}))
+        .collect();
+    app.sessions[visible]
+        .conversation
+        .history(Provider::OpenCode, &history, false);
     let state = std::env::temp_dir().join(format!("{}.json", app.sessions[i].local_id));
     let (tx, rx) = mpsc::channel();
     let mut server = Server::start(state.with_extension("api.json"), move || {
@@ -54,9 +60,17 @@ fn stdio_client_can_discover_and_prompt_an_existing_session() {
     let init = request("initialize", json!({"protocolVersion":"2025-06-18"}));
     assert_eq!(init["protocolVersion"], "2025-06-18");
     let tools = request("tools/list", json!({}));
-    let create = tools["tools"]
-        .as_array()
-        .unwrap()
+    let tools = tools["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 8);
+    let read = tools
+        .iter()
+        .find(|tool| tool["name"] == "sessions_read")
+        .unwrap();
+    assert_eq!(
+        read["inputSchema"]["properties"]["cursor"]["type"],
+        "string"
+    );
+    let create = tools
         .iter()
         .find(|tool| tool["name"] == "sessions_create")
         .unwrap();
@@ -69,6 +83,18 @@ fn stdio_client_can_discover_and_prompt_an_existing_session() {
         "string"
     );
     let list = request("tools/call", json!({"name":"sessions_list"}));
+    let chat = &list[1]["id"];
+    let latest = request(
+        "tools/call",
+        json!({"name":"sessions_read","arguments":{"id":chat}}),
+    );
+    let older = request(
+        "tools/call",
+        json!({"name":"sessions_read","arguments":{"id":chat,"cursor":latest["next_cursor"]}}),
+    );
+    assert_eq!(older["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(older["messages"][0]["text"], "1");
+    assert!(older["next_cursor"].is_null());
     let id = &list[0]["id"];
     let sent = request(
         "tools/call",
