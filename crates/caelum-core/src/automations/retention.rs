@@ -172,16 +172,15 @@ fn remove<R>(
 ) -> Result<(), String> {
     let project = Path::new(&record.project);
     let identity = record.identity.as_ref().ok_or("Unverified checkout.")?;
+    // Admission can block while the checkout changes. Review the revision,
+    // index and ignored files only after acquiring the reservation.
+    let _reservation = reserve(&record.definition)?;
     identity.verify(project, &record.root)?;
     let filters = ownership::filters(&record.root)?;
     if ownership::review(&record.root, &filters)? != expected {
         return Err("Checkout revision changed since preview.".into());
     }
-    let _reservation = reserve(&record.definition)?;
     identity.check_files(&record.root)?;
-    // `git worktree remove` tolerates ignored files, so check again after
-    // waiting for the scheduler, even though removal never uses --force.
-    ownership::clean(&record.root, &filters)?;
     identity.idle()?;
     inactive(record, guard)?;
     ownership::remove(project, &record.root, &filters)

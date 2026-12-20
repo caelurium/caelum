@@ -242,6 +242,24 @@ fn missing_moved_and_reused_paths_never_grant_ownership() {
 }
 
 #[test]
+fn detached_commit_created_during_admission_is_kept() {
+    let f = Fixture::new();
+    let preview = f.preview();
+    let (kept, removed) = run(
+        f.store().retained().unwrap(),
+        f.guard.clone(),
+        preview,
+        |_| {
+            git(&f.root, &["commit", "--allow-empty", "-m", "new work"]);
+            Ok(())
+        },
+    );
+    assert!(removed.is_empty());
+    assert!(kept[0].skip.as_ref().unwrap().contains("Detached commit"));
+    assert!(f.root.exists());
+}
+
+#[test]
 fn ignored_files_created_during_admission_are_kept() {
     let f = Fixture::new();
     let preview = f.preview();
