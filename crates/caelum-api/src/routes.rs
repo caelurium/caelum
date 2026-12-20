@@ -6,6 +6,7 @@ use uuid::Uuid;
 use super::Reply;
 
 pub(super) enum Request {
+    Machines,
     List,
     Get(Uuid),
     Create(Scope, Option<String>),
@@ -14,7 +15,7 @@ pub(super) enum Request {
     Worktrees,
 }
 
-fn error(code: u16, message: &str) -> Reply {
+pub(super) fn error(code: u16, message: &str) -> Reply {
     (code, json!({"error":message}))
 }
 
@@ -37,6 +38,7 @@ impl Request {
         };
         match (method.as_str(), path.as_slice()) {
             ("GET", ["", "api", "sessions"]) => Ok(Self::List),
+            ("GET", ["", "api", "machines"]) => Ok(Self::Machines),
             ("GET", ["", "api", "worktrees"]) => Ok(Self::Worktrees),
             ("GET", ["", "api", "sessions", s]) => Ok(Self::Get(id(s)?)),
             ("GET", ["", "api", "sessions", s, "messages"]) => {
@@ -53,6 +55,15 @@ impl Request {
                 Ok(Self::Prompt(id(s)?, text("prompt")?))
             }
             ("POST", ["", "api", "sessions"]) => {
+                if data.as_object().is_some_and(|o| {
+                    o.keys()
+                        .any(|k| !matches!(k.as_str(), "worktree" | "provider" | "prompt"))
+                }) {
+                    return Err(error(
+                        400,
+                        "Use /api/ssh/sessions with a saved machine for remote launch options.",
+                    ));
+                }
                 let project = text("worktree")?;
                 let provider = Provider::ALL
                     .into_iter()
@@ -70,6 +81,8 @@ impl Request {
             return error(503, "Restoring workspace");
         }
         let id = match self {
+            Self::Machines => return (200, Value::Array(app.remote.saved.ssh_machines.iter()
+                .map(|(id,m)| json!({"id":id,"name":m.name,"address":m.display_address()})).collect())),
             Self::List => return (200, Value::Array(app.sessions.iter().filter(|s| !s.forgotten())
                 .map(|s| summary(app,s)).collect())),
             Self::Worktrees => return (200, Value::Array(app.projects.iter().map(|p|
@@ -110,12 +123,16 @@ impl Request {
     }
 }
 
-fn summary(app: &Workspace, s: &Session) -> Value {
+pub(super) fn summary(app: &Workspace, s: &Session) -> Value {
+    let failure = s
+        .error
+        .as_deref()
+        .or_else(|| s.conversation.failure.notice().map(|n| n.message.as_str()));
     let status = if s.archived() {
         "archived"
     } else if app.needs_input(s) {
         "needs_input"
-    } else if s.error.is_some() {
+    } else if failure.is_some() {
         "error"
     } else if s.disconnected {
         "disconnected"
@@ -130,8 +147,14 @@ fn summary(app: &Workspace, s: &Session) -> Value {
     } else {
         "idle"
     };
+    let ssh = app
+        .native_checkout(&s.scope.project)
+        .and_then(|c| Some((c.ssh_machine_id()?, c.root.as_deref()?)));
+    let machine = ssh.map(|(id, _)| id);
     json!({"id":s.local_id.to_string(),"title":s.title,"provider":s.scope.provider.as_str(),
-        "worktree":s.scope.project,"status":status,"error":s.error,
+        "machine":machine,"machine_name":machine.and_then(|id|app.remote.saved.ssh_machines.get(id)).map(|m| &m.name),
+        "branch":app.session_branch(s),"model":s.options.model,"effort":s.options.effort,
+        "worktree":ssh.map_or(s.scope.project.as_str(), |(_,root)|root),"status":status,"error":failure,
         "queued":s.queue.len()+s.inbox.items.len()})
 }
 
@@ -179,6 +202,15 @@ pub(super) fn spec() -> Value {
         ("get", "/api/sessions/{id}/messages", "sessions_read", "200"),
         ("post", "/api/sessions/{id}/prompt", "sessions_send", "202"),
         ("get", "/api/worktrees", "worktrees_list", "200"),
+        ("get", "/api/machines", "machines_list", "200"),
+        ("post", "/api/ssh/worktrees", "ssh_worktrees_list", "200"),
+        (
+            "post",
+            "/api/ssh/worktrees/create",
+            "worktrees_create",
+            "201",
+        ),
+        ("post", "/api/ssh/sessions", "ssh_sessions_create", "201"),
         ("get", "/api/events", "events", "200"),
     ] {
         let mut op = json!({"operationId":name,"responses":{(code):{"description":"Success"},
@@ -195,7 +227,9 @@ pub(super) fn spec() -> Value {
         }
         if method == "post" {
             let mut schema = json!({"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1}}});
-            if name == "sessions_create" {
+            if path.starts_with("/api/ssh/") {
+                schema = super::ssh_schema(name);
+            } else if name == "sessions_create" {
                 schema["required"] = json!(["worktree", "provider"]);
                 schema["properties"]["worktree"] = json!({"type":"string"});
                 schema["properties"]["provider"] =

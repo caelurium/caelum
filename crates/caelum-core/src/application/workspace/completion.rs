@@ -17,6 +17,10 @@ impl Workspace {
             }
             other => other,
         };
+        if let Pending::SshProbe(probe) = pending {
+            probe.complete(self, result);
+            return;
+        }
         if matches!(pending, Pending::Templates) {
             self.complete_templates(request, result);
             return;
@@ -190,6 +194,7 @@ impl Workspace {
                     }
                     Pending::Save => self.store_saved(request, Err(error)),
                     Pending::Templates
+                    | Pending::SshProbe(_)
                     | Pending::ScopedApproval(_)
                     | Pending::Remote(_)
                     | Pending::PreviousHistory(..)
@@ -331,11 +336,15 @@ impl Workspace {
                     self.project_roots = snapshot.project_roots;
                     if self.sessions.is_empty() {
                         self.projects = snapshot.projects;
+                        let mut ids = std::collections::HashSet::new();
                         self.sessions = snapshot
                             .sessions
                             .into_iter()
                             .map(|saved| {
                                 let mut session = Session::new(saved.scope);
+                                if !saved.local_id.is_nil() && ids.insert(saved.local_id) {
+                                    session.local_id = saved.local_id;
+                                }
                                 session
                                     .restore_threads(saved.previous_threads, saved.needs_context);
                                 session.native_handoff = saved.native_handoff;

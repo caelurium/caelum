@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-const MAX_PATCH_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_PATCH_BYTES: usize = 8 * 1024 * 1024;
 const MAX_STATUS_BYTES: usize = 1024 * 1024;
 const MAX_TEXT_BYTES: usize = 64 * 1024;
 const MAX_SESSION_BYTES: usize = 1024 * 1024;
@@ -27,7 +27,13 @@ pub(super) struct Artifact {
 
 pub(super) struct Summary {
     pub detail: String,
-    pub patch: Option<PathBuf>,
+    pub patch: Patch,
+}
+
+pub(super) enum Patch {
+    Empty,
+    Saved,
+    Unavailable,
 }
 
 pub(super) struct Session<'a> {
@@ -85,6 +91,29 @@ pub(super) fn capture(
     artifact: &Artifact,
     policy: Policy,
 ) -> Result<Summary, String> {
+    capture_with(
+        root,
+        base_oid,
+        artifact,
+        policy,
+        |script, timeout, limit| {
+            let output = session.exec_unrecorded(script, timeout, limit)?;
+            if output.code != 0 {
+                return Err(format!("VM command exited with status {}.", output.code));
+            }
+            Ok(output.stdout)
+        },
+    )
+    .map_err(|error| format!("{error} Review the provider log and rerun or use a local worktree."))
+}
+
+pub(super) fn capture_with(
+    root: &str,
+    base_oid: &str,
+    artifact: &Artifact,
+    policy: Policy,
+    exec: impl Fn(&str, Duration, usize) -> Result<Vec<u8>, String>,
+) -> Result<Summary, String> {
     if !valid_oid(base_oid) {
         return Err("The automation checkout is not pinned to a valid commit.".into());
     }
@@ -93,18 +122,14 @@ pub(super) fn capture(
         quote(root),
         quote(root)
     );
-    let status =
-        session.exec_unrecorded(&status_script, Duration::from_secs(60), MAX_STATUS_BYTES)?;
-    if status.code != 0 {
-        return Err("Could not read the automation VM checkout status.".into());
-    }
+    let status = exec(&status_script, Duration::from_secs(60), MAX_STATUS_BYTES)
+        .map_err(|error| format!("Could not read the automation VM checkout status: {error}"))?;
     let files = status
-        .stdout
         .split(|byte| *byte == 0)
         .filter(|entry| !entry.is_empty())
         .count();
     let violation = (files > 0 && matches!(policy, Policy::ReadOnly))
-        .then(|| changed_paths(&status.stdout))
+        .then(|| changed_paths(&status))
         .map(|names| format!("The read-only automation changed {files} checkout path(s): {names}"));
 
     let stage_script = format!(
@@ -112,11 +137,9 @@ pub(super) fn capture(
         root = quote(root),
         base = quote(base_oid)
     );
-    let staged = session.exec_unrecorded(&stage_script, Duration::from_secs(90), MAX_TEXT_BYTES)?;
-    if staged.code != 0 {
-        return Err("Could not prepare the automation diff on the VM.".into());
-    }
-    let text = String::from_utf8(staged.stdout)
+    let staged = exec(&stage_script, Duration::from_secs(90), MAX_TEXT_BYTES)
+        .map_err(|error| format!("Could not prepare the automation diff on the VM: {error}"))?;
+    let text = String::from_utf8(staged)
         .map_err(|_| "The automation VM returned an invalid diff size.")?;
     let lines = text
         .lines()
@@ -138,68 +161,79 @@ pub(super) fn capture(
         .last()
         .and_then(|line| line.parse::<usize>().ok())
         .ok_or("The automation VM returned an invalid diff size.")?;
-    let truncated = size > MAX_PATCH_BYTES;
-    let read = if truncated {
-        session.exec_unrecorded(
-            &format!(
-                "head -c {MAX_PATCH_BYTES} -- {}",
-                quote(&format!("{stage}/changes.patch"))
-            ),
-            Duration::from_secs(60),
-            MAX_PATCH_BYTES + 1024,
-        )?
-    } else {
-        session.exec_unrecorded(
-            &format!("cat -- {}", quote(&format!("{stage}/changes.patch"))),
-            Duration::from_secs(60),
-            MAX_PATCH_BYTES + 1024,
-        )?
+    // Collect the summary first: the connection may fail during the larger transfer.
+    let read = |name: &str, seconds, limit| {
+        exec(
+            &format!("cat -- {}", quote(&format!("{stage}/{name}"))),
+            Duration::from_secs(seconds),
+            limit,
+        )
     };
-    if read.code != 0 {
-        return Err("Could not read the automation diff from the VM.".into());
+    let mut detail = format!("Base commit: {base_oid}\n{files} changed file(s)");
+    if let Ok(numstat) = read("numstat", 30, MAX_TEXT_BYTES) {
+        let (additions, deletions) = totals(&numstat);
+        detail.push_str(&format!(", +{additions} -{deletions}"));
     }
-    let stat = session.exec_unrecorded(
-        &format!("cat -- {}", quote(&format!("{stage}/stat"))),
-        Duration::from_secs(30),
-        MAX_TEXT_BYTES,
-    )?;
-    let numstat = session.exec_unrecorded(
-        &format!("cat -- {}", quote(&format!("{stage}/numstat"))),
-        Duration::from_secs(30),
-        MAX_TEXT_BYTES,
-    )?;
-    let summary = String::from_utf8_lossy(&stat.stdout).trim().to_owned();
-    let (additions, deletions) = totals(&numstat.stdout);
-    let patch = (!truncated).then(|| artifact.directory.join(PATCH_FILE));
-    if let Some(path) = &patch {
-        write_private(path, &read.stdout)?;
-    }
-    let mut detail = summary;
-    if !detail.is_empty() {
+    let stat = read("stat", 30, MAX_TEXT_BYTES)
+        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned())
+        .unwrap_or_else(|_| changed_paths(&status));
+    if !stat.is_empty() {
         detail.push('\n');
+        detail.push_str(&stat);
     }
-    detail.push_str(&format!(
-        "{files} changed file(s), +{additions} -{deletions}{}",
-        if truncated {
-            format!(
-                "; patch exceeds {} MiB and was not stored",
-                MAX_PATCH_BYTES / (1024 * 1024)
-            )
-        } else {
-            String::new()
-        }
-    ));
     if let Some(violation) = &violation {
         detail.push('\n');
         detail.push_str(violation);
     }
-    write_private(&artifact.directory.join(SUMMARY_FILE), detail.as_bytes())?;
-    let _ = session.exec_unrecorded(
+    let patch = match save_patch(artifact, size, || read(PATCH_FILE, 60, MAX_PATCH_BYTES)) {
+        Ok(patch) => patch,
+        Err(error) => {
+            // Put recovery guidance before potentially large stats in the bounded Inbox.
+            detail = format!(
+                "Patch not saved: {error} Review the summary and provider log, then rerun with fewer changes or use a local worktree.\n{detail}"
+            );
+            Patch::Unavailable
+        }
+    };
+    let _ = exec(
         &format!("rm -rf -- {}", quote(stage)),
         Duration::from_secs(20),
         1024,
     );
+    write_private(&artifact.directory.join(SUMMARY_FILE), detail.as_bytes())?;
     Ok(Summary { detail, patch })
+}
+
+fn save_patch(
+    artifact: &Artifact,
+    size: usize,
+    read: impl FnOnce() -> Result<Vec<u8>, String>,
+) -> Result<Patch, String> {
+    if size == 0 {
+        return Ok(Patch::Empty);
+    }
+    if size > MAX_PATCH_BYTES {
+        return Err(format!(
+            "The diff ({size} bytes) exceeds the {} MiB limit.",
+            MAX_PATCH_BYTES / (1024 * 1024)
+        ));
+    }
+    let bytes = read().map_err(|error| format!("Transfer failed: {error}"))?;
+    if bytes.len() != size {
+        return Err(format!(
+            "Incomplete transfer: expected {size} bytes, received {}.",
+            bytes.len()
+        ));
+    }
+    // Lookup treats the final filename as proof of a complete patch.
+    let mut temp =
+        tempfile::NamedTempFile::new_in(&artifact.directory).map_err(|error| error.to_string())?;
+    temp.write_all(&bytes)
+        .and_then(|()| temp.as_file().sync_all())
+        .map_err(|error| error.to_string())?;
+    temp.persist(artifact.directory.join(PATCH_FILE))
+        .map_err(|error| error.to_string())?;
+    Ok(Patch::Saved)
 }
 
 pub(super) fn write_session(artifact: &Artifact, session: &Session<'_>) -> Result<(), String> {
@@ -222,8 +256,9 @@ pub(super) fn write_session(artifact: &Artifact, session: &Session<'_>) -> Resul
     }
     if let Some(summary) = session.summary {
         match &summary.patch {
-            Some(_) => body.push_str(&format!("- Patch: [{PATCH_FILE}]({PATCH_FILE})\n")),
-            None => body.push_str("- Patch: not saved\n"),
+            Patch::Saved => body.push_str(&format!("- Patch: [{PATCH_FILE}]({PATCH_FILE})\n")),
+            Patch::Empty => body.push_str("- Patch: no changes\n"),
+            Patch::Unavailable => body.push_str("- Patch: not saved\n"),
         }
     } else {
         body.push_str("- Patch: unavailable\n");
@@ -495,7 +530,7 @@ mod tests {
         let artifact = Artifact::begin_at(root.path(), "run-a/b").unwrap();
         let summary = Summary {
             detail: "1 changed file(s), +1 -1".into(),
-            patch: Some(artifact.directory.join(PATCH_FILE)),
+            patch: Patch::Saved,
         };
         write_session(
             &artifact,

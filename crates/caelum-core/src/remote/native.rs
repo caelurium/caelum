@@ -25,8 +25,9 @@ pub(crate) use profile::retire;
 pub(super) use runner::prepare_runner;
 pub(crate) use ssh::Access;
 pub use ssh::{
-    browse_ssh_directory, create_ssh_checkout, monitor_ssh_machine, SshCheckoutRequest,
-    SshCheckoutSource, SshDirectory, SshDirectoryRequest, SshStatsRequest,
+    add_ssh_worktree, browse_ssh_directory, create_ssh_checkout, inspect_ssh_worktrees,
+    monitor_ssh_machine, SshCheckoutRequest, SshCheckoutSource, SshDirectory, SshDirectoryRequest,
+    SshStatsRequest, SshWorktree,
 };
 
 use super::{

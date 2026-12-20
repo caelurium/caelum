@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish complete releases through a recoverable draft; preserve published assets."""
+"""Prepare Conflux handoffs and verify historical Caelum releases."""
 
 from __future__ import annotations
 
@@ -175,45 +175,16 @@ with a newer download to update. If FUSE is unavailable, add
     return notes
 
 
-def publish(repository: str, tag: str, directory: Path, *, linux: bool = True, intel: bool = False) -> None:
-    release = release_for_tag(repository, tag)
-    if release is not None and not release["draft"]:
-        verify_remote_assets(repository, tag, release, linux=linux, intel=intel)
-        print(f"Reusing published release {tag}; its assets and checksums are unchanged.")
-        return
-
+def prepare_handoff(repository: str, tag: str, directory: Path, output: Path, *, linux: bool, intel: bool) -> None:
     if intel:
         raise SystemExit("Intel macOS releases are retired; publish a new Apple Silicon-only version.")
-    checksums = prepare_assets(directory, tag, linux)
-    if release is None:
-        with tempfile.TemporaryDirectory() as temp:
-            notes = Path(temp) / "notes.md"
-            notes.write_text(installation_notes(repository, tag, linux), encoding="utf-8")
-            gh(
-                "release", "create", tag, "--repo", repository, "--verify-tag", "--draft",
-                "--title", tag, "--generate-notes", "--notes-file", str(notes),
-                *(["--prerelease"] if "-" in tag else []),
-            )
-
-    release = release_for_tag(repository, tag)
-    if release is None or not release["draft"]:
-        raise SystemExit("Release changed while preparing it; rerun to inspect the published assets.")
-    for asset in release["assets"]:
-        if asset["name"] not in asset_names(tag, linux) | {"SHA256SUMS"}:
-            raise SystemExit(f"Unexpected draft asset: {asset['name']}")
-    gh("release", "upload", tag, "--repo", repository, "--clobber", *(
-        str(directory / name) for name in sorted(asset_names(tag, linux) | {"SHA256SUMS"})
-    ))
-    release = release_for_tag(repository, tag)
-    if release is None or not release["draft"]:
-        raise SystemExit("Release changed during upload; rerun to inspect its assets.")
-    verify_remote_assets(repository, tag, release, checksums, linux=linux)
-    gh(
-        "api", "--method", "PATCH", f"repos/{repository}/releases/{release['id']}",
-        "-F", "draft=false", "-F", f"prerelease={str('-' in tag).lower()}",
-        "-f", f"make_latest={'false' if '-' in tag else 'legacy'}",
-    )
-    print(f"Published complete release {tag}.")
+    prepare_assets(directory, tag, linux)
+    contract = (Path(__file__).resolve().parents[2] / "conflux.toml").read_text(encoding="utf-8")
+    if not linux:
+        # Older Apple Silicon releases predate AppImages.
+        contract = "".join(line for line in contract.splitlines(keepends=True) if not line.startswith("linux_"))
+    (output / "release.toml").write_text(contract, encoding="utf-8")
+    (output / "installation.md").write_text(installation_notes(repository, tag, linux), encoding="utf-8")
 
 
 def main() -> None:
@@ -236,7 +207,7 @@ def main() -> None:
             output.write(f"published={str(published).lower()}\n")
             output.write(f"linux_desktop={str(linux).lower()}\n")
     else:
-        publish(repository, tag, args.assets, linux=linux, intel=intel)
+        prepare_handoff(repository, tag, args.assets, Path(os.environ["RUNNER_TEMP"]), linux=linux, intel=intel)
 
 
 if __name__ == "__main__":

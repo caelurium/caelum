@@ -61,6 +61,7 @@ pub use workspace::PendingWorktreeSetup;
 pub use workspace::ProjectMove;
 pub use workspace::QueueState;
 pub use workspace::Session;
+pub use workspace::SshLaunch;
 pub use workspace::VmDestination;
 pub use workspace::VmHandoff;
 pub use workspace::WaitingResume;

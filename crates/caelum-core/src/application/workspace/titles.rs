@@ -116,6 +116,22 @@ impl TitleState {
 }
 
 impl Workspace {
+    /// A background draft can be named before the provider assigns a thread ID.
+    pub(super) fn name_draft(&mut self, index: usize, title: &str) -> Result<(), String> {
+        let title = title.trim();
+        if title.is_empty() || title.chars().count() > 200 || title.chars().any(char::is_control) {
+            return Err("Use a single-line title of 1–200 characters.".into());
+        }
+        let session = self
+            .sessions
+            .get_mut(index)
+            .filter(|s| s.remote_id.is_none())
+            .ok_or("Expected a new session.")?;
+        session.title = title.into();
+        session.title_state = TitleState::Manual;
+        Ok(())
+    }
+
     pub(super) fn refresh_title(&mut self, index: usize) {
         let session = &self.sessions[index];
         if self.focus_model(&session.scope).is_none()
