@@ -43,7 +43,7 @@ fn button(
         .center()
         .radius(8.)
         .fill(if active {
-            k.alpha(k.c.text_base, if k.dark { 0.13 } else { 0.10 })
+            k.alpha(k.c.text_accent, if k.dark { 0.13 } else { 0.10 })
         } else {
             Color::TRANSPARENT
         })
@@ -85,12 +85,20 @@ fn button(
             .children(dot.map(ui::status_dot)),
         Style::Text => face
             .w_full()
-            .px(4.)
+            .px(6.)
             .gap(4.)
             .child(name(k.ty.small_medium).shrink())
             .children(dot.map(ui::status_dot)),
     };
     k.interactive(face)
+        .children((active && !matches!(style, Style::Icon)).then(|| {
+            rune::el()
+                .pin(Some(0.), Some(7.), None, Some(7.))
+                .w(3.)
+                .radius(1.5)
+                .fill(k.c.border_active)
+                .a11y_hidden()
+        }))
         .role("button")
         .label(label.clone())
         .help(label)
