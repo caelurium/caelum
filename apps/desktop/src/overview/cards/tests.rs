@@ -39,7 +39,7 @@ fn populated_machine_and_usage_rows_fit_inside_their_cards() {
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
-        let (x, y) = rt.find("overview-summary-toggle").unwrap();
+        let (x, y) = rt.find("overview-tab-activity").unwrap();
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         for _ in 0..10 {
@@ -106,7 +106,7 @@ fn saved_ssh_host_is_listed_once_and_opens_its_folder_chooser() {
         Env::new(true, 1.0),
     );
     frames(&mut rt, 30);
-    let (x, y) = rt.find("overview-summary-toggle").unwrap();
+    let (x, y) = rt.find("overview-tab-activity").unwrap();
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
@@ -168,7 +168,7 @@ fn host_beyond_the_two_row_limit_can_be_focused_scrolled_to_and_clicked() {
         Env::new(true, 1.0),
     );
     frames(&mut rt, 30);
-    let (x, y) = rt.find("overview-summary-toggle").unwrap();
+    let (x, y) = rt.find("overview-tab-activity").unwrap();
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);

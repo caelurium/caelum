@@ -120,7 +120,7 @@ fn project_list(
     let app = &live(s).app;
     let mut list = col()
         .w_full()
-        .gap(12.)
+        .gap(18.)
         .label("Worktrees")
         .role("list")
         .key("overview-worktrees");
@@ -133,11 +133,7 @@ fn project_list(
     if !empty {
         list
     } else if query.is_empty() {
-        ui::empty(
-            "No open projects",
-            "Open a Git repository to create a worktree.",
-            k,
-        )
+        ui::empty("No open projects", "", k)
     } else {
         ui::empty("No matching worktrees", "", k)
     }

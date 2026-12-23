@@ -1,18 +1,19 @@
-use super::{Target, navigation, sessions};
+use super::{Target, navigation, pull_requests, sessions};
 use crate::{
     Workspace, checkouts,
-    live::{Live, live},
-    ui,
+    live::{Live, live, live_mut},
+    panels, ui,
 };
 use caelum_core::application::{
     FeedSession, Task,
     presentation::{
-        Check, TurnPreview, excerpt, latest_assistant_message, latest_message, turn_start,
+        Check, CheckSummary, Outcome, TurnPreview, excerpt, latest_assistant_message,
+        latest_message, turn_start,
     },
 };
 use caelum_core::remote::Speaker;
-use rune::{El, col, row, text};
-use rune_kit::Kit;
+use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune_kit::{ButtonVariant, Kit, ScrollBar};
 use std::time::{Duration, Instant};
 
 pub(super) struct ReviewPreview {
@@ -26,7 +27,7 @@ pub(super) fn request_details(l: &mut Live, tx: &mut rune::Tx) {
         l.overview.review_preview = None;
         return;
     };
-    if !frame.sidebar || frame.metrics {
+    if !frame.preview {
         l.overview.review_preview = None;
         return;
     }
@@ -72,8 +73,11 @@ fn heading(value: &str, k: &Kit) -> El {
         .wrap_anywhere()
 }
 
-fn subheading(value: &str, k: &Kit) -> El {
-    text(value).font(k.ty.small_medium).color(k.c.text_muted)
+pub(super) fn dismiss(s: &mut Workspace, tx: &mut Tx) {
+    let state = &mut live_mut(s).overview;
+    state.cursor = None;
+    state.preview_requested = false;
+    tx.focus_when_shown("overview-search", false);
 }
 
 fn detail(value: impl Into<String>, k: &Kit) -> El {
@@ -87,9 +91,13 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> Option<El> {
     if !navigation::targets(l).contains(target) {
         return None;
     }
+    let close = crate::quiet_button(&rune_kit::glyphs::CLOSE, "Close preview")
+        .on_press(dismiss)
+        .build(k)
+        .key("overview-preview-close");
     let (label, body) = match target {
         Target::Session(id) => ("Session", session(s, id, k)?),
-        Target::PullRequest { project, url } => ("Pull request", review(l, project, url, k)?),
+        Target::PullRequest { project, url } => return review(s, project, url, close, k),
         Target::Worktree { project, .. } => ("Worktree", worktree(l, project, k)?),
     };
     let unread_index = match target {
@@ -130,10 +138,6 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> Option<El> {
     .key("overview-preview-open")
     .label(format!("Open {}", label.to_lowercase()))
     .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| target.clone().open(s, false, tx));
-    let dismiss = crate::quiet_button(&rune_kit::glyphs::CLOSE, "Close preview")
-        .on_press(|s: &mut Workspace| crate::live::live_mut(s).overview.cursor = None)
-        .build(k)
-        .key("overview-preview-close");
     Some(
         col()
             .key("overview-preview")
@@ -147,7 +151,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> Option<El> {
                     .child(ui::caption(label, k).grow(1.))
                     .children(mark_read)
                     .child(open)
-                    .child(dismiss),
+                    .child(close),
             )
             .child(ui::divider(k))
             .child(body),
@@ -230,7 +234,8 @@ fn exchange(label: &str, message: String, k: &Kit) -> El {
         )
 }
 
-fn review(l: &Live, project: &str, url: &str, k: &Kit) -> Option<El> {
+fn review(s: &Workspace, project: &str, url: &str, close: El, k: &Kit) -> Option<El> {
+    let l = live(s);
     let pr = l
         .app
         .services
@@ -239,36 +244,104 @@ fn review(l: &Live, project: &str, url: &str, k: &Kit) -> Option<El> {
         .pull_requests
         .iter()
         .find(|pr| pr.url == url)?;
-    let review = l.app.services.reviews.get(&(project.into(), url.into()));
+    let owner = (project.to_owned(), url.to_owned());
+    let review = l.app.services.reviews.get(&owner);
     let details = review.and_then(|r| r.details());
-    let mut body = col()
+    let (status, tone) = pull_requests::Status::of(pr, details).display(pr, k);
+    let repo = checkouts::project_name(&l.app, l.app.group_path(project));
+    let header = row()
         .w_full()
-        .gap(10.)
-        .child(heading(&pr.title, k))
-        .child(detail(
-            format!(
-                "{} · #{} · into {}",
-                checkouts::project_name(&l.app, project),
-                pr.number,
-                pr.base_ref_name
-            ),
-            k,
-        ));
-    if let Some(d) = details {
-        if !d.body.trim().is_empty() {
-            let clean: String = ui::markdown::plain_text(d.body.trim(), None)
-                .chars()
-                .take(1200)
-                .collect();
-            body = body.child(detail(clean, k).max_lines(12));
-        }
-        body = body.child(detail(
-            format!(
-                "{} files · +{} −{}",
-                d.changed_files, d.additions, d.deletions
-            ),
-            k,
-        ));
+        .center_y()
+        .gap(8.)
+        .child(
+            text(format!("{repo} #{}", pr.number))
+                .font(k.ty.ui_medium)
+                .color(k.c.text_muted)
+                .truncate_middle()
+                .min_w(0.)
+                .shrink()
+                .help(url),
+        )
+        .child(
+            text(status)
+                .key("overview-preview-state")
+                .font(k.ty.small_medium)
+                .color(tone)
+                .px(8.)
+                .py(2.)
+                .radius(10.)
+                .fill(k.alpha(tone, 0.1)),
+        )
+        .child(rune::el().grow(1.))
+        .child(close);
+    let target = l.overview.cursor.clone()?;
+    let link = url.to_owned();
+    let actions = row()
+        .w_full()
+        .flex_wrap()
+        .center_y()
+        .gap(4.)
+        .child(
+            ui::Button::new("Review")
+                .variant(ButtonVariant::Contrast)
+                .on_press_tx(move |s, tx| target.clone().open(s, false, tx))
+                .build(k)
+                .key("overview-preview-open"),
+        )
+        .child(
+            ui::Button::new("Open on GitHub")
+                .variant(ButtonVariant::GhostMuted)
+                .on_press_tx(move |_: &mut Workspace, tx| {
+                    let _ = tx.open_url(&link);
+                })
+                .build(k)
+                .px(8.)
+                .key("overview-preview-github"),
+        )
+        .children(l.app.pull_request_session(project, url).map(|index| {
+            ui::Button::new("Open session")
+                .variant(ButtonVariant::GhostMuted)
+                .on_press_tx(move |s, tx| super::choose(s, &FeedSession::Local(index), tx))
+                .build(k)
+                .px(8.)
+                .key("overview-preview-session")
+        }));
+    let mut body = col().key("overview-preview").w_full().gap(14.).child(
+        col()
+            .w_full()
+            .gap(8.)
+            .child(header)
+            .child(
+                heading(&pr.title, k)
+                    .font(crate::theme::section_title())
+                    .max_lines(3)
+                    .help_when_truncated(&pr.title),
+            )
+            .child(actions),
+    );
+    if let Some(d) = details.filter(|d| !d.body.trim().is_empty()) {
+        body = body.child(
+            col()
+                .key("overview-preview-description")
+                .role("document")
+                .label("Pull request description")
+                .w_full()
+                .min_h(0.)
+                .max_h(160.)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(panels::review_markdown(
+                    s,
+                    k,
+                    project,
+                    url,
+                    &d.head_ref_oid,
+                    d.body.trim(),
+                    None,
+                ))
+                .scroll_bar(k),
+        );
     } else if let Some(error) = review.and_then(|r| r.error.as_deref()) {
         body = body.child(detail(error, k).color(k.c.warning.fg));
     }
@@ -281,7 +354,8 @@ fn review(l: &Live, project: &str, url: &str, k: &Kit) -> Option<El> {
             .into_iter()
             .collect::<Vec<_>>();
         if !reviewers.is_empty() {
-            body = body.child(detail(format!("Reviewers · {}", reviewers.join(", ")), k));
+            body =
+                body.child(detail(format!("Reviewers · {}", reviewers.join(", ")), k).max_lines(2));
         }
     }
     if let Some(checks) = details
@@ -289,63 +363,105 @@ fn review(l: &Live, project: &str, url: &str, k: &Kit) -> Option<El> {
         .or_else(|| pr.summary.as_ref()?.status_check_rollup.as_deref())
         .filter(|c| !c.is_empty())
     {
-        body = body.child(ui::divider(k)).child(subheading("Checks", k));
-        let mut passed = 0usize;
-        for raw in checks {
-            use caelum_core::application::presentation::Outcome;
-            let check = Check::new(raw, l.feed.displayed_at());
-            let tone = match check.outcome {
-                Outcome::Failure => k.c.danger.fg,
-                Outcome::Running => k.c.warning.fg,
-                Outcome::Success => {
-                    if checks.len() >= 3 {
-                        passed += 1;
-                        continue;
-                    }
-                    k.c.success.fg
-                }
-                _ => k.c.text_muted,
-            };
-            body = body.child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(6.)
-                    .child(ui::status_dot(tone).a11y_hidden())
-                    .child(detail(format!("{} · {}", check.name, check.label), k).grow(1.)),
-            );
-        }
-        if passed > 0 {
-            body = body.child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(6.)
-                    .child(ui::status_dot(k.c.success.fg).a11y_hidden())
-                    .child(detail(
-                        if passed == 1 {
-                            "1 check passed".into()
-                        } else {
-                            format!("{passed} checks passed")
-                        },
-                        k,
-                    )),
-            );
-        }
+        body = body.child(check_rows(l, owner, checks, k));
     }
     if let Some(r) = review.filter(|r| !r.files().is_empty()) {
-        let total = r.files().len();
-        body = body
-            .child(ui::divider(k))
-            .child(subheading("Changed files", k));
-        for file in r.files().iter().take(12) {
-            body = body.child(ui::metadata(&file.path, k).wrap_anywhere());
-        }
-        if total > 12 {
-            body = body.child(detail(format!("+{} more", total - 12), k));
-        }
+        let rows = r.files().iter().map(|file| {
+            let path = file.path.clone();
+            let target = Target::PullRequest {
+                project: project.into(),
+                url: url.into(),
+            };
+            ui::inline_action(
+                row()
+                    .w_full()
+                    .min_h(36.)
+                    .center_y()
+                    .gap(8.)
+                    .child(crate::code_view::file_label(&path, k).grow(1.))
+                    .child(pull_requests::changes(file.additions, file.deletions, k)),
+                k,
+            )
+            .key(format!("overview-preview-file-{path}"))
+            .label(&path)
+            .help(&path)
+            .hover_fill(k.c.hover)
+            .on_press(move |s: &mut Workspace, tx: &mut Tx| {
+                target.clone().open(s, false, tx);
+                panels::reveal_review_file(s, &path, tx);
+            })
+        });
+        let total = details.map_or(r.files().len() as u64, |d| d.changed_files);
+        body = body.child(ui::group(&format!("Changed files · {total}"), rows, k));
     }
     Some(body)
+}
+
+fn check_rows(
+    l: &Live,
+    owner: (String, String),
+    checks: &[caelum_protocol::GitHubStatusCheck],
+    k: &Kit,
+) -> El {
+    let expanded = l.panels.expanded_checks.contains(&owner);
+    let mut rows = Vec::new();
+    if checks.len() >= 3 {
+        let summary = CheckSummary::new(Some(checks));
+        rows.push(
+            ui::inline_action(
+                row()
+                    .w_full()
+                    .min_h(36.)
+                    .center_y()
+                    .gap(8.)
+                    .child(check_icon(summary.outcome, k))
+                    .child(ui::caption(&summary.detail, k).wrap().min_w(0.).grow(1.))
+                    .child(ui::disclosure(expanded, k)),
+                k,
+            )
+            .key("overview-preview-checks-toggle")
+            .label(summary.detail)
+            .expanded(expanded)
+            .on_press(move |s: &mut Workspace| {
+                let open = &mut live_mut(s).panels.expanded_checks;
+                if !open.remove(&owner) {
+                    open.insert(owner.clone());
+                }
+            }),
+        );
+    }
+    for raw in checks {
+        let check = Check::new(raw, l.feed.displayed_at());
+        if checks.len() >= 3 && !expanded && check.outcome != Outcome::Failure {
+            continue;
+        }
+        rows.push(
+            row()
+                .w_full()
+                .min_h(36.)
+                .center_y()
+                .gap(8.)
+                .child(check_icon(check.outcome, k))
+                .child(
+                    text(check.name)
+                        .font(k.ty.ui)
+                        .color(k.c.text_base)
+                        .min_w(0.)
+                        .grow(1.)
+                        .truncate()
+                        .help_when_truncated(check.name),
+                )
+                .child(ui::caption(ui::check_status(&check), k)),
+        );
+    }
+    ui::group("Checks", rows, k)
+}
+
+fn check_icon(outcome: Outcome, k: &Kit) -> El {
+    match outcome {
+        Outcome::Running => row().w(14.).center().child(ui::status_dot(k.c.warning.fg)),
+        _ => ui::outcome(outcome, k),
+    }
 }
 
 fn worktree(l: &Live, project: &str, k: &Kit) -> Option<El> {

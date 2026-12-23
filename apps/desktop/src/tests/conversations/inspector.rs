@@ -100,16 +100,38 @@ fn overview_does_not_pair_a_vm_prompt_with_an_earlier_reply() {
 }
 
 #[test]
-fn stacked_overview_keeps_search_reachable_while_viewing_usage() {
+fn overview_allowance_uses_the_clicked_provider_scope_and_returns_to_its_filter() {
+    use caelum_core::application::{Provider, Task};
+    let mut rt = design_runtime("conversation-overview", (800., 620.));
+    fill(&mut rt, "overview-search", "unchanged");
+    click(&mut rt, "overview-tab-activity");
+    reveal(&mut rt, "overview-allowance-antigravity-Gemini-5h");
+    click(&mut rt, "overview-allowance-antigravity-Gemini-5h");
+    let l = live_mut(&mut rt.state);
+    assert_eq!(l.panels.overlay(), Some(Screen::Usage));
+    assert_eq!(l.panels.modal(), None);
+    assert!(l.app.commands().iter().any(|(_, c)| matches!(c,
+        Command::Task(Task::Usage { project, provider: Provider::Antigravity }) if project == "/projects/rune"
+    )));
+    click(&mut rt, "workspace-back");
+    let l = live(&rt.state);
+    assert_eq!(l.panels.screen, Screen::Overview);
+    assert_eq!(l.overview.search.text, "unchanged");
+}
+
+#[test]
+fn stacked_overview_keeps_navigation_reachable_while_viewing_usage() {
     let mut rt = design_runtime("session-feed", (800., 620.));
     rt.update(|s, _| crate::split::open_session(s, 3, crate::split::SplitOrientation::Horizontal));
     advance(&mut rt, 0.3);
     overview_shortcut(&mut rt);
     let search = element(&rt, "overview-search").rect;
-    click(&mut rt, "overview-summary-toggle");
+    click(&mut rt, "overview-tab-activity");
     advance(&mut rt, 0.3);
-    let activity = element(&rt, "overview-statistics");
+    let activity = element(&rt, "overview-card-activity");
     assert!(activity.visible[3] >= activity.rect[3] - 1.);
+    assert!(rt.find("overview-search").is_none());
+    click(&mut rt, "overview-tab-sessions");
     assert_eq!(element(&rt, "overview-search").rect, search);
     fill(&mut rt, "overview-search", "rune editor");
     assert!(rt.find("overview-statistics").is_none());
@@ -119,28 +141,52 @@ fn stacked_overview_keeps_search_reachable_while_viewing_usage() {
 }
 
 #[test]
-fn wide_overview_previews_a_selection_and_restores_metrics_without_leaving_the_list() {
+fn wide_overview_only_shows_a_rail_for_the_selected_result() {
     let mut rt = design_runtime("conversation-overview", (1600., 950.));
+    let full = element(&rt, "overview-scroll").rect;
+    assert!(rt.find("overview-rail").is_none());
+    click(&mut rt, "overview-session-1");
+    advance(&mut rt, 0.2);
     let rail = element(&rt, "overview-rail");
     let list = element(&rt, "overview-scroll");
     assert!(list.rect[0] + list.rect[2] <= rail.rect[0]);
-    assert!(rt.find("overview-statistics").is_some());
-    click(&mut rt, "overview-session-1");
-    advance(&mut rt, 0.2);
     assert_eq!(live(&rt.state).panels.screen, Screen::Overview);
     assert!(tile_shows(
         &rt,
         "overview-preview",
         live(&rt.state).app.sessions[1].display_title()
     ));
-    click(&mut rt, "overview-summary-toggle");
-    assert!(rt.find("overview-statistics").is_some());
+    click(&mut rt, "overview-preview-close");
+    advance(&mut rt, 0.3);
+    assert!(rt.find("overview-rail").is_none());
+    assert_eq!(element(&rt, "overview-scroll").rect, full);
     click(&mut rt, "overview-tab-prs");
     fill(&mut rt, "overview-search", "rune #42");
     assert!(tile_shows(&rt, "overview-prs", "+124"));
     assert!(tile_shows(&rt, "overview-preview", "Desktop"));
     click(&mut rt, "overview-preview-open");
     assert_eq!(live(&rt.state).panels.screen, Screen::Review);
+}
+
+#[test]
+fn pr_preview_bounds_markdown_and_keeps_failed_checks_visible() {
+    let mut rt = design_runtime("overview-blocked", (1280., 1000.));
+    overview_shortcut(&mut rt);
+    click(&mut rt, "overview-tab-prs");
+    fill(&mut rt, "overview-search", "#95");
+    let description = element(&rt, "overview-preview-description");
+    assert!(description.scroll_axes[1]);
+    assert!(description.rect[3] > 0. && description.rect[3] <= 160.);
+    let summary = "1 failed · 1 running · 1 cancelled · 1 passed";
+    assert!(rt.elements().iter().any(|e| {
+        e.path.contains("overview-prs") && e.text.as_deref() == Some(summary) && !e.text_cut
+    }));
+    assert!(tile_shows(&rt, "overview-preview", "Failed"));
+    assert!(!tile_shows(&rt, "overview-preview", "Previous build"));
+    click(&mut rt, "overview-preview-checks-toggle");
+    for label in ["Running", "Cancelled", "Passed"] {
+        assert!(tile_shows(&rt, "overview-preview", label));
+    }
 }
 
 #[test]
@@ -151,5 +197,5 @@ fn worktree_inspector_tracks_the_filter_and_clears_with_it() {
     fill(&mut rt, "overview-search", "rune fix/ navigation");
     assert!(tile_shows(&rt, "overview-preview", "fix/key-navigation"));
     click(&mut rt, "overview-search-clear");
-    assert!(rt.find("overview-statistics").is_some());
+    assert!(rt.find("overview-rail").is_none());
 }

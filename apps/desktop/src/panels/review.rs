@@ -12,7 +12,7 @@ pub(super) use composer::comment_on_line;
 pub(super) use composer::inline_editor;
 pub(crate) use files::shortcut as review_file_shortcut;
 pub(crate) use header::navigation as review_navigation;
-pub(super) use markdown::markdown;
+pub(crate) use markdown::markdown;
 pub(super) use threads::{ThreadLocation, jump_thread, thread_actions, thread_key};
 
 use caelum_core::application::Task;
@@ -41,6 +41,22 @@ pub fn open_review(s: &mut Workspace, project: String, url: String) {
     }
     show_full(live);
     live.app.open_review(project, url);
+}
+
+/// An explicit file jump takes precedence over the previous diff offset and filter.
+pub(crate) fn reveal_review_file(s: &mut Workspace, path: &str, tx: &mut rune::Tx) {
+    let l = live_mut(s);
+    let view = &mut l.panels.review_view;
+    view.tab = 1;
+    view.position = Default::default();
+    view.restore = None;
+    view.search.clear();
+    view.search.focused = false;
+    // A preview has loaded the file page, but its diff may not have mounted yet.
+    l.sync_panels();
+    files::select(s, path, tx);
+    tx.scroll_center_in_instant(files::SCROLL, format!("review-file-{path}"));
+    tx.focus_when_shown("diff", false);
 }
 
 fn show_full(l: &mut crate::live::Live) {

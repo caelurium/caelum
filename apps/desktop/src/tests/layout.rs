@@ -135,6 +135,7 @@ fn overview_shares_sidebar_visibility_and_width_with_conversations() {
         click(&mut rt, "nav-overview");
         advance(&mut rt, 0.4);
         assert_eq!(rt.state.sidebar_visible(), open);
+        assert_eq!(rt.find("overview-back").is_some(), !open);
         assert_eq!(element(&rt, "sidebar-toggle").rect, toggle);
         assert_eq!(element(&rt, "main-pane").rect, main);
         if !open {
@@ -294,7 +295,7 @@ fn project_sidebar_keeps_groups_and_on_demand_search_reachable_at_compact_and_wi
         let mut rt = design_runtime("session-feed", size);
         assert!(rt.find("sidebar-navigation").is_some());
         assert!(rt.find("nav-overview").is_some());
-        assert!(rt.find("nav-pull-requests").is_some());
+        assert!(rt.find("nav-pull-requests").is_none());
         assert!(element(&rt, "sidebar-scroll").visible[3] >= 80.0);
         assert!(rt.elements().iter().any(|e| {
             !e.exiting
@@ -553,12 +554,11 @@ fn two_thousand_entries_and_six_streams_keep_the_native_tree_bounded() {
 }
 
 #[test]
-fn sidebar_navigation_keeps_six_labels_and_moves_focus_by_row() {
+fn sidebar_navigation_keeps_five_labels_and_moves_focus_by_row() {
     let mut rt = design_runtime("session-feed", (800., 620.));
     let destinations = [
         ("nav-home", "Home"),
         ("nav-overview", "Overview"),
-        ("nav-pull-requests", "Pull requests"),
         ("nav-automations", "Automations"),
         ("nav-chats", "Chats"),
         ("nav-projects", "Projects"),
@@ -571,9 +571,8 @@ fn sidebar_navigation_keeps_six_labels_and_moves_focus_by_row() {
         });
         advance(&mut rt, 0.4);
         let nav = element(&rt, "sidebar-navigation");
-        let paired = height == 620.;
         let mut bottom = nav.rect[1];
-        for (i, (id, label)) in destinations.into_iter().enumerate() {
+        for (id, label) in destinations {
             let item = element(&rt, id);
             assert_eq!(item.label.as_deref(), Some(label));
             assert!(
@@ -591,39 +590,16 @@ fn sidebar_navigation_keeps_six_labels_and_moves_focus_by_row() {
                 }),
                 "{label}"
             );
-            if paired && i % 2 == 1 {
-                let left = element(&rt, destinations[i - 1].0).rect;
-                assert_eq!(item.rect[1], left[1]);
-                assert!(item.rect[0] >= left[0] + left[2]);
-            } else {
-                assert!(item.rect[1] >= bottom);
-                bottom = item.rect[1] + item.rect[3];
-            }
-            if !paired {
-                assert!((item.visible[2] - nav.rect[2]).abs() <= 1.);
-            }
+            assert!(item.rect[1] >= bottom);
+            bottom = item.rect[1] + item.rect[3];
+            assert!((item.visible[2] - nav.rect[2]).abs() <= 1.);
             assert!(item.visible[3] >= 30. && item.focused, "{id}");
-            key(
-                &mut rt,
-                if paired { Key::Right } else { Key::Down },
-                Mods::default(),
-            );
+            key(&mut rt, Key::Down, Mods::default());
         }
         assert!(element(&rt, "nav-home").focused);
-        if paired {
+        for (id, _) in destinations.into_iter().rev() {
             key(&mut rt, Key::Up, Mods::default());
-            assert!(element(&rt, "nav-chats").focused);
-            key(&mut rt, Key::Right, Mods::default());
-            assert!(element(&rt, "nav-projects").focused);
-            key(&mut rt, Key::Down, Mods::default());
-            assert!(element(&rt, "nav-overview").focused);
-            key(&mut rt, Key::Left, Mods::default());
-            assert!(element(&rt, "nav-home").focused);
-        } else {
-            for (id, _) in destinations.into_iter().rev() {
-                key(&mut rt, Key::Up, Mods::default());
-                assert!(element(&rt, id).focused, "{id}");
-            }
+            assert!(element(&rt, id).focused, "{id}");
         }
         key(&mut rt, Key::Tab, Mods::default());
         assert!(element(&rt, "open-launcher").focused);

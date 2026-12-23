@@ -110,6 +110,7 @@ enum Action {
     Launcher,
     Home,
     Overview,
+    PullRequests,
     Settings(SettingsPage),
     Worktrees,
     Automations,
@@ -231,11 +232,12 @@ fn commands(s: &Workspace, entries: &mut Vec<Entry>) {
         ),
         Entry::cmd(
             "Overview",
-            "Dashboard of sessions, pull requests, worktrees, machines, and usage",
+            "Sessions, worktrees, activity and usage",
             Some("⌘J"),
             "overview active conversations switcher dashboard",
             Action::Overview,
         ),
+        Entry::pull_requests(),
         Entry::automations(),
         Entry::clone_repository(),
         Entry::cmd(

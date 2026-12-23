@@ -197,15 +197,7 @@ fn checks(
 }
 
 fn check_row(check: &Check<'_>, i: usize, k: &Kit) -> El {
-    let status = match check.outcome {
-        Outcome::Success => "Passed",
-        Outcome::Failure => "Failed",
-        Outcome::Running => "Running",
-        Outcome::Interrupted => "Cancelled",
-        Outcome::Neutral if check.label.eq_ignore_ascii_case("neutral") => "Neutral",
-        Outcome::Neutral => "Skipped",
-        Outcome::Unknown => "Unknown",
-    };
+    let status = ui::check_status(check);
     let timing = (check.timing != "—").then_some(check.timing.as_str());
     let line = row()
         .w_full()

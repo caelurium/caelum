@@ -381,6 +381,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
     l.sync_editors();
     if name == "conversation-overview" {
         overview(l);
+        super::usage::apply_stats(l, "/projects/caelum", "stats");
         crate::overview::open(state, &mut rune::Tx::default());
     } else if name == "vercel-workspace" {
         overview(l);

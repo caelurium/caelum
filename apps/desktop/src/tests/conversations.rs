@@ -29,25 +29,6 @@ fn tile_shows(rt: &Runtime<Workspace>, key: &str, content: &str) -> bool {
 mod inspector;
 
 #[test]
-fn overview_allowance_uses_the_clicked_provider_scope_and_returns_to_its_filter() {
-    use caelum_core::application::{Provider, Task};
-    let mut rt = design_runtime("conversation-overview", (800., 620.));
-    fill(&mut rt, "overview-search", "unchanged");
-    click(&mut rt, "overview-summary-toggle");
-    click(&mut rt, "overview-allowance-antigravity-Gemini-5h");
-    let l = live_mut(&mut rt.state);
-    assert_eq!(l.panels.overlay(), Some(Screen::Usage));
-    assert_eq!(l.panels.modal(), None);
-    assert!(l.app.commands().iter().any(|(_, c)| matches!(c,
-        Command::Task(Task::Usage { project, provider: Provider::Antigravity }) if project == "/projects/rune"
-    )));
-    click(&mut rt, "workspace-back");
-    let l = live(&rt.state);
-    assert_eq!(l.panels.screen, Screen::Overview);
-    assert_eq!(l.overview.search.text, "unchanged");
-}
-
-#[test]
 fn settings_slash_command_restores_the_original_editor_history() {
     let mut rt = design_runtime("session-feed", (800., 620.));
     fill(&mut rt, "live-draft-0", "First revision");
@@ -142,7 +123,8 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
     for size in [(800.0, 620.0), (1280.0, 1000.0), (1440.0, 1000.0)] {
         let mut rt = design_runtime("conversation-overview", size);
         assert_eq!(live(&rt.state).panels.screen, Screen::Overview);
-        assert_eq!(rt.find("overview-cards").is_some(), size.0 == 1440.);
+        assert!(rt.find("overview-cards").is_none());
+        assert!(rt.find("overview-rail").is_none());
         let first_request = element(&rt, "overview-session-1");
         assert!(first_request.visible[3] >= first_request.rect[3] - 1.0);
         assert!(rt.find("overview-group-Waiting").is_some());
@@ -163,7 +145,7 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
         assert!(tile_shows(
             &rt,
             "overview-session-4",
-            "Approval needed · cargo test --workspace --locked"
+            "cargo test --workspace --locked"
         ));
         assert!(tile_shows(
             &rt,
@@ -175,12 +157,23 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
             "overview-tab-sessions",
             "overview-tab-prs",
             "overview-tab-worktrees",
+            "overview-tab-activity",
         ];
         let bounds = tabs.map(|key| element(&rt, key).rect);
+        assert!(
+            bounds
+                .windows(2)
+                .all(|pair| pair[0][0] + pair[0][2] <= pair[1][0])
+        );
+        let pills = element(&rt, "overview-requests").rect;
+        let search = element(&rt, "overview-search").rect;
+        assert!(pills[1] >= search[1] + search[3]);
+        assert!(pills[1] + pills[3] <= element(&rt, "overview-scroll").rect[1]);
         click(&mut rt, "overview-tab-prs");
         advance(&mut rt, 0.2);
         assert!(rt.find("overview-prs").is_some());
         assert!(element(&rt, "overview-tab-prs").item_selected);
+        assert!(rt.find("overview-requests").is_none());
         assert_eq!(tabs.map(|key| element(&rt, key).rect), bounds);
         click(&mut rt, "overview-tab-worktrees");
         advance(&mut rt, 0.2);
@@ -188,6 +181,17 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
             rt.find("overview-worktrees").is_some()
                 || tile_shows(&rt, "conversation-overview", "No worktrees loaded")
         );
+        click(&mut rt, "overview-tab-activity");
+        for key in [
+            "overview-card-activity",
+            "overview-machines",
+            "overview-allowances",
+            "overview-statistics",
+        ] {
+            assert!(rt.find(key).is_some(), "{key} at {size:?}");
+        }
+        assert!(rt.find("overview-requests").is_none());
+        assert!(rt.find("overview-search").is_none());
         click(&mut rt, "overview-tab-sessions");
         advance(&mut rt, 0.2);
 
@@ -458,7 +462,8 @@ fn shift_enter_opens_the_exact_pr_beside_the_focused_thread_and_keeps_the_other_
 #[test]
 fn overview_pr_search_keeps_keyboard_selection_on_the_exact_repository() {
     let mut rt = design_runtime("session-feed", (800., 620.));
-    click(&mut rt, "nav-pull-requests");
+    click(&mut rt, "nav-overview");
+    click(&mut rt, "overview-tab-prs");
     fill(&mut rt, "overview-search", "#42");
     key(&mut rt, Key::Down, Mods::default());
     assert!(element(&rt, "overview-search").focused);
@@ -542,7 +547,7 @@ fn overview_approval_shows_the_pending_command_and_answers_once() {
     assert!(tile_shows(
         &rt,
         "overview-session-4",
-        "Approval needed · cargo test --workspace --locked"
+        "cargo test --workspace --locked"
     ));
     assert!(rt.find("overview-approve-4").is_some());
     assert!(rt.find("overview-deny-4").is_some());
@@ -626,7 +631,7 @@ fn overview_keeps_the_next_approval_in_reach_when_a_session_changes_groups() {
 }
 
 #[test]
-fn overview_excerpts_wrap_within_their_rows_and_settled_rows_stay_compact() {
+fn overview_keeps_two_lines_and_exposes_the_complete_approval_on_truncation() {
     let mut rt = design_runtime("conversation-overview", (800.0, 620.0));
     let summary = "Allow the agent to read the build configuration, start the local preview server, and check the new keyboard shortcuts in both themes before continuing with the review?";
     rt.update(|s, _| {
@@ -636,15 +641,17 @@ fn overview_excerpts_wrap_within_their_rows_and_settled_rows_stay_compact() {
     });
     reveal(&mut rt, "overview-session-4");
     let row = element(&rt, "overview-session-4");
-    let expected = format!("Approval needed · {summary}");
     let snippet = rt
         .elements()
         .into_iter()
-        .find(|e| e.path.starts_with(&row.path) && e.text.as_deref() == Some(&expected))
+        .find(|e| e.path.starts_with(&row.path) && e.text.as_deref() == Some(summary))
         .expect("complete approval excerpt");
-    assert!(!snippet.text_cut);
+    assert!(snippet.text_cut);
+    assert_eq!(snippet.help.as_deref(), Some(summary));
     let [_, height] = snippet.text_size.unwrap();
-    assert!(height > 24.0, "expected a multiline excerpt");
+    assert!(height <= 24.0);
+    let action = element(&rt, "overview-approve-4");
+    assert!(action.rect[1] + action.rect[3] <= snippet.rect[1] + 1.);
     assert!(snippet.rect[1] >= row.visible[1]);
     assert!(snippet.rect[1] + height <= row.visible[1] + row.visible[3] + 1.0);
     reveal(&mut rt, "overview-group-Settled");
@@ -652,13 +659,10 @@ fn overview_excerpts_wrap_within_their_rows_and_settled_rows_stay_compact() {
     reveal(&mut rt, "overview-session-0");
     let settled = element(&rt, "overview-session-0");
     assert!(tile_shows(&rt, "overview-session-0", "Draft"));
-    assert!(
-        settled.rect[3] < row.rect[3],
-        "settled previews use at most one line"
-    );
+    assert!((settled.rect[3] - row.rect[3]).abs() <= 1.);
     rt.update(|s, _| live_mut(s).app.sessions[0].conversation.entries.clear());
     advance(&mut rt, 0.2);
-    assert!(element(&rt, "overview-session-0").rect[3] + height <= row.rect[3] + 1.0);
+    assert!((element(&rt, "overview-session-0").rect[3] - row.rect[3]).abs() <= 1.);
 }
 
 #[test]
@@ -735,10 +739,10 @@ fn overview_moves_background_sessions_between_running_and_settled_live() {
     };
     let active = spinning_arcs(&rt);
     assert!(
-        active
+        !active
             .iter()
             .any(|e| e.path.contains("overview-group-Running")),
-        "running section header should show an active spinner"
+        "activity belongs to the running row"
     );
     assert!(
         active.iter().any(|e| e.path.contains("overview-session-3")),

@@ -397,46 +397,59 @@ pub(crate) fn section(
     let add = (!editing_form).then(|| {
         let project_path = project.to_owned();
         ui::Button::new("New worktree")
-            .variant(ButtonVariant::Contrast)
+            .variant(if scoped {
+                ButtonVariant::Contrast
+            } else {
+                ButtonVariant::Neutral
+            })
             .icon(&crate::PLUS)
             .disabled(creating)
             .on_press(move |s| crate::worktree::open(s, project_path.clone(), provider))
             .build(k)
             .key(key("manager-new-worktree"))
     });
-    let mut body = col()
-        .w_full()
-        .gap(8.0)
-        .child(
-            row()
-                .w_full()
-                .py(6.0)
-                .gap(10.0)
-                .center_y()
-                .flex_wrap()
+    let mut body = col().w_full().gap(6.0).child(
+        row()
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .flex_wrap()
             .child(
-                row().grow(1.).min_w(64.).child(k.interactive(
-                    row()
-                        .h(32.)
-                        .px(6.)
-                        .radius(k.radius.md)
-                        .center_y()
-                        .gap(8.)
-                        .child(live(s).feed.project_badge(app, Some(project), k))
-                        .child(text(parent).font(if scoped { crate::theme::page_title() } else { crate::theme::section_title() }).color(k.c.text_base).truncate().min_w(0.0).shrink()),
-                )
-                .role("button")
-                .label(format!("Open project {parent}"))
-                .help(project)
-                .focusable(true)
-                .focus_ring(1.5, 0., k.c.border_focus)
-                .shrink()
-                .min_w(0.)
-                .on_press({
-                    let path = project.to_owned();
-                    move |s: &mut Workspace| select_project(s, &path)
-                })
-                .key(crate::code_view::source_key(project, "manage-checkout"))),
+                row().grow(1.).min_w(64.).child(
+                    k.interactive(
+                        row()
+                            .h(32.)
+                            .px(6.)
+                            .radius(k.radius.md)
+                            .center_y()
+                            .gap(8.)
+                            .child(live(s).feed.project_badge(app, Some(project), k))
+                            .child(
+                                if scoped {
+                                    text(parent)
+                                        .font(crate::theme::page_title())
+                                        .color(k.c.text_base)
+                                } else {
+                                    ui::group_heading(parent, k)
+                                }
+                                .truncate()
+                                .min_w(0.0)
+                                .shrink(),
+                            ),
+                    )
+                    .role("button")
+                    .label(format!("Open project {parent}"))
+                    .help(project)
+                    .focusable(true)
+                    .focus_ring(1.5, 0., k.c.border_focus)
+                    .shrink()
+                    .min_w(0.)
+                    .on_press({
+                        let path = project.to_owned();
+                        move |s: &mut Workspace| select_project(s, &path)
+                    })
+                    .key(crate::code_view::source_key(project, "manage-checkout")),
+                ),
             )
             .child(
                 quiet_button(&ui::REFRESH, "Refresh worktrees and cleanup eligibility")
@@ -476,8 +489,7 @@ pub(crate) fn section(
                 .key(key("prune-worktrees")),
             )
             .children(add),
-    )
-    .child(ui::divider(k));
+    );
     body = body.children(selection::toolbar(s, k, project, trees, scoped));
     if editing_form {
         body = body.child(
@@ -492,8 +504,7 @@ pub(crate) fn section(
     if let Some(error) = error(app, project) {
         body = body.child(ui::notice("Couldn't update worktrees", error, k));
     }
-    let mut rows = col()
-        .w_full()
+    let mut rows = ui::group_surface(k)
         .focus_group()
         .role("list")
         .label(format!("Caelum worktrees for {parent}"));

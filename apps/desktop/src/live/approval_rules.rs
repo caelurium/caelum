@@ -569,10 +569,10 @@ pub(crate) fn background(s: &Workspace, k: &Kit, docked: bool) -> Option<El> {
         .child(ui::divider(k));
     if docked {
         return Some(
-            card.gap(6.)
+            card.gap(4.)
                 .px(4.)
-                .pb(6.)
-                .child(identity.w_full().mt(6.))
+                .pb(4.)
+                .child(identity.w_full())
                 .child(details.w_full())
                 .child(actions.w_full()),
         );
