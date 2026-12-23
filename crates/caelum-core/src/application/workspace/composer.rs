@@ -16,9 +16,7 @@ impl Workspace {
 
     pub fn set_permissions(&mut self, index: usize, permissions: CodexPermissions) {
         let scope = self.sessions[index].scope.clone();
-        if scope.provider != Provider::Codex
-            || crate::remote::native::checkout_id(&scope.project).is_none()
-        {
+        if scope.provider != Provider::Codex {
             return;
         }
         if permissions == CodexPermissions::FullAccess
@@ -33,6 +31,10 @@ impl Workspace {
         }
         self.sessions[index].options.permissions = Some(permissions);
         self.options_changed(index);
+        // Local provider defaults are shared across all projects.
+        if crate::remote::native::checkout_id(&scope.project).is_none() {
+            return;
+        }
         self.edit_provider_options(&scope, |o| o.permissions = Some(permissions));
         if matches!(
             permissions,
@@ -46,16 +48,16 @@ impl Workspace {
         let Some(scope) = self.home_scope() else {
             return;
         };
-        if scope.provider != Provider::Codex
-            || crate::remote::native::checkout_id(&scope.project).is_none()
-        {
+        if scope.provider != Provider::Codex {
             return;
         }
         let mut options = self.home_options();
         options.permissions = Some(permissions);
         self.home.draft.provider = Some(scope.provider);
         self.home.draft.options = options;
-        self.edit_provider_options(&scope, |o| o.permissions = Some(permissions));
+        if crate::remote::native::checkout_id(&scope.project).is_some() {
+            self.edit_provider_options(&scope, |o| o.permissions = Some(permissions));
+        }
     }
 
     pub fn attach(&mut self, index: usize, attachment: Attachment) -> bool {

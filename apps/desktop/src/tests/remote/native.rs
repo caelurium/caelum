@@ -371,13 +371,8 @@ fn remote_provider_settings_use_the_selected_vm_without_mutating_laptop_defaults
 }
 
 #[test]
-fn vm_codex_permissions_picker_updates_session_defaults_and_commands_only_on_vms() {
+fn vm_codex_permissions_picker_updates_session_defaults_and_commands() {
     use caelum_core::application::CodexPermissions;
-    let mut local_rt = live_runtime_size((800., 620.));
-    advance(&mut local_rt, 0.2);
-    click(&mut local_rt, "composer-add");
-    assert!(local_rt.find("permissions-trigger").is_none());
-
     let mut rt = design_runtime("", (800., 620.));
     rt.update(|s, _| crate::remote::scene(s, "native-connected"));
     advance(&mut rt, 0.2);

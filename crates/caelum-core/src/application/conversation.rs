@@ -238,17 +238,12 @@ impl Conversation {
         if delta.is_empty() {
             return;
         }
+        if kind == EntryKind::Assistant {
+            self.note_turn_output(&id);
+        }
         let index = match self.entries.iter().rposition(|entry| entry.id == id) {
-            Some(index) => {
-                if kind == EntryKind::Assistant {
-                    self.note_turn_output(&id);
-                }
-                index
-            }
+            Some(index) => index,
             None => {
-                if kind == EntryKind::Assistant {
-                    self.note_turn_output(&id);
-                }
                 self.entries
                     .push(Entry::new(id, kind, String::new(), false));
                 self.entries.len() - 1
@@ -325,7 +320,14 @@ impl Conversation {
             self.set_retrying(false);
         }
         match provider {
-            Provider::Codex => self.codex(method, data),
+            Provider::Codex => {
+                self.codex(method, data);
+                if pure_delta && self.entries.len() > prev_len {
+                    // A delta may be the first event after a reconnect.
+                    let entry = &mut self.entries[prev_len];
+                    turn::tag_event(entry, data, self.codex_turn.as_deref());
+                }
+            }
             Provider::OpenCode => self.opencode(method, data),
             Provider::Antigravity => antigravity::apply_event(self, method, data),
         }
@@ -348,7 +350,7 @@ impl Conversation {
             }
             "item/started" | "item/completed" => {
                 if let Some(mut entry) = codex_item(&data["item"], method == "item/completed") {
-                    turn::tag_turn(&mut entry, self.codex_turn.as_deref());
+                    turn::tag_event(&mut entry, data, self.codex_turn.as_deref());
                     let at = data["_created"]
                         .as_u64()
                         .unwrap_or_else(super::presentation::now);

@@ -30,7 +30,7 @@ pub(super) fn put_single(conversation: &mut Conversation, entry: Entry) {
         }
         return;
     }
-    merge(conversation, vec![entry], false);
+    merge(conversation, vec![entry], false, None);
 }
 
 pub(super) fn subagent_relevant(entry: &Entry) -> bool {
@@ -46,15 +46,21 @@ pub(super) fn merge_history(
     history: Vec<Entry>,
     older: bool,
 ) {
-    if provider == Provider::Codex && !older {
-        reconcile_codex_ids(&mut conversation.entries, &history);
-    }
-    merge(conversation, history, older);
+    merge(conversation, history, older, Some(provider));
 }
 
-fn merge(conversation: &mut Conversation, mut history: Vec<Entry>, older: bool) {
+fn merge(
+    conversation: &mut Conversation,
+    mut history: Vec<Entry>,
+    older: bool,
+    provider: Option<Provider>,
+) {
     let mut live = std::mem::take(&mut conversation.entries);
     let mut before = conversation.handoff_rows(&mut live, &mut history);
+    let codex_refresh = provider == Some(Provider::Codex) && !older;
+    if codex_refresh {
+        reconcile_codex_ids(&mut live, &history);
+    }
     let ids: HashSet<_> = history.iter().map(|entry| entry.id.as_str()).collect();
     let optimistic = if older || !live.iter().any(needs_adoption) {
         BTreeMap::new()
@@ -77,6 +83,18 @@ fn merge(conversation: &mut Conversation, mut history: Vec<Entry>, older: bool) 
         .min()
         .unwrap_or(if older { 0 } else { live.len() });
     let acp_snapshot = !history.is_empty() && history.iter().any(is_acp_replay);
+    // A history page can omit live Codex items. Keep them with their turn
+    // instead of moving them past every subsequent reply on each refresh.
+    let turn_ends: HashMap<_, _> = if codex_refresh {
+        history
+            .iter()
+            .enumerate()
+            .filter_map(|(i, entry)| codex_turn(entry).map(|turn| (turn, i)))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    let mut turn_extras: HashMap<usize, Vec<Entry>> = HashMap::new();
     let mut after = Vec::new();
     let mut existing = BTreeMap::new();
     for (index, entry) in live.drain(..).enumerate() {
@@ -93,6 +111,8 @@ fn merge(conversation: &mut Conversation, mut history: Vec<Entry>, older: bool) 
             || (acp_snapshot && is_acp_stale_on_snapshot(&entry))
         {
             continue;
+        } else if let Some(&end) = codex_turn(&entry).and_then(|turn| turn_ends.get(turn)) {
+            turn_extras.entry(end).or_default().push(entry);
         } else if index < insertion {
             before.push(entry);
         } else {
@@ -113,6 +133,9 @@ fn merge(conversation: &mut Conversation, mut history: Vec<Entry>, older: bool) 
             None => snapshot_entry(snapshot),
         };
         before.push(entry);
+        if let Some(extras) = turn_extras.remove(&index) {
+            before.extend(extras);
+        }
     }
     before.extend(after);
     conversation.entries = before;
@@ -184,6 +207,15 @@ fn acp_live_matches(snapshot: &Entry, live: &Entry) -> bool {
         && (snapshot.text.starts_with(&live.text) || live.text.starts_with(&snapshot.text))
 }
 
+fn codex_turn(entry: &Entry) -> Option<&str> {
+    if !entry.id.starts_with("codex-") || entry.previous_thread.is_some() {
+        return None;
+    }
+    entry.metadata["turnId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+}
+
 /// Codex legacy history renumbers live provider item IDs as `item-N`. Adopt
 /// those IDs in turn order so the normal history merge keeps the live metadata.
 fn reconcile_codex_ids(live: &mut [Entry], history: &[Entry]) {
@@ -199,25 +231,21 @@ fn reconcile_codex_ids(live: &mut [Entry], history: &[Entry]) {
     let history_ids: HashSet<&str> = history.iter().map(|entry| entry.id.as_str()).collect();
     let mut turns: HashMap<&str, VecDeque<usize>> = HashMap::new();
     for (index, entry) in live.iter().enumerate() {
-        if entry.previous_thread.is_none()
-            && entry.complete()
-            && entry.id.starts_with("codex-")
-            && !numbered(entry)
-            && !history_ids.contains(entry.id.as_str())
-        {
-            if let Some(turn) = entry.metadata["turnId"]
-                .as_str()
-                .filter(|id| !id.is_empty())
-            {
+        if entry.complete() && !numbered(entry) && !history_ids.contains(entry.id.as_str()) {
+            if let Some(turn) = codex_turn(entry) {
                 turns.entry(turn).or_default().push_back(index);
             }
         }
     }
     let mut aliases = Vec::new();
-    for snapshot in history
-        .iter()
-        .filter(|e| numbered(e) && !live_ids.contains(e.id.as_str()))
-    {
+    for snapshot in history.iter().filter(|e| numbered(e)) {
+        // A refresh during streaming may have already inserted the numbered
+        // answer before the live item completed under its original ID.
+        if live_ids.contains(snapshot.id.as_str())
+            && !(snapshot.kind() == EntryKind::Assistant && snapshot.complete())
+        {
+            continue;
+        }
         let Some(candidates) = snapshot.metadata["turnId"]
             .as_str()
             .and_then(|id| turns.get_mut(id))

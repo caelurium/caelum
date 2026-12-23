@@ -185,12 +185,28 @@ impl Workspace {
             .is_none_or(|p| self.checkout_available(p))
     }
 
+    fn change_home_project(&mut self, project: Option<String>) {
+        if self.home.draft.project == project {
+            return;
+        }
+        self.home.draft.project = project;
+        self.reset_home_permissions();
+    }
+
+    fn reset_home_permissions(&mut self) {
+        if self.home.draft.provider == Some(Provider::Codex) {
+            self.home.draft.options.permissions = self
+                .home_scope()
+                .and_then(|scope| self.provider_options(&scope)?.permissions);
+        }
+    }
+
     pub fn home_select_general(&mut self) {
         self.home.generation += 1;
         self.home.attaching = 0;
         self.home.target = Target::Ready;
         self.home.error = None;
-        self.home.draft.project = None;
+        self.change_home_project(None);
         if let Some(scope) = self.home_scope() {
             self.refresh_choices_for(scope);
         }
@@ -201,7 +217,7 @@ impl Workspace {
         self.home.attaching = 0;
         self.home.target = Target::Ready;
         self.home.error = None;
-        self.home.draft.project = Some(project.clone());
+        self.change_home_project(Some(project.clone()));
         self.refresh_project_config(&project);
         if let Some(scope) = self.home_scope() {
             self.refresh_choices_for(scope);
@@ -328,6 +344,7 @@ impl Workspace {
         session.options = options;
         session.draft = std::mem::take(&mut self.home.draft.text);
         session.attachments = std::mem::take(&mut self.home.draft.attachments);
+        self.reset_home_permissions();
         self.home.generation += 1;
         self.home.error = None;
         self.select(index);
@@ -379,6 +396,7 @@ impl Workspace {
         self.select(index);
         self.home.draft.text.clear();
         self.home.draft.attachments.clear();
+        self.reset_home_permissions();
         self.home.error = None;
         self.home.generation += 1;
         Some(index)

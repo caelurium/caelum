@@ -30,6 +30,27 @@ fn workspace() -> Workspace {
 }
 
 #[test]
+fn home_codex_permissions_stay_with_the_selected_project() {
+    use crate::application::CodexPermissions;
+    let mut app = workspace();
+    app.home_set_provider(Provider::Codex);
+    app.set_home_permissions(CodexPermissions::FullAccess);
+    assert_eq!(
+        app.home_options().permissions,
+        Some(CodexPermissions::FullAccess)
+    );
+    app.home_select_project("/project".into());
+    assert_eq!(app.home_options().permissions, None);
+    app.set_home_permissions(CodexPermissions::AutoWorkspace);
+    let index = app.send_home().unwrap();
+    assert_eq!(
+        app.sessions[index].options.permissions,
+        Some(CodexPermissions::AutoWorkspace)
+    );
+    assert_eq!(app.home_options().permissions, None);
+}
+
+#[test]
 fn home_submission_owns_a_fresh_session_with_exact_scope_and_options() {
     let mut app = workspace();
     let index = app.send_home().unwrap();

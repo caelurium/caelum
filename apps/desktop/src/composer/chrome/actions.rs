@@ -223,14 +223,13 @@ pub(super) fn items(s: &Workspace, draft: &Draft, kind: Kind) -> Vec<Item> {
                 .enabled(editable && draft.project(l).is_some()),
             );
             if matches!(draft, Draft::Session(_) | Draft::Home(_))
-                && draft.checkout(l).is_some()
                 && draft.provider(l) == Provider::Codex
             {
                 items.push(
                     Item::new(
                         "permissions-trigger",
                         "Permissions",
-                        "Approval and sandbox policy for this VM",
+                        "Approval and sandbox policy",
                         |s, _| open(s, Kind::Permissions),
                     )
                     .enabled(editable),

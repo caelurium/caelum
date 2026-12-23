@@ -698,3 +698,105 @@ fn antigravity_live_tool_call_after_yield_does_not_drop_settled_live_assistant()
     assert_eq!(conversation.entries[0].text, "Running checks in background");
     assert_eq!(conversation.entries[1].id, "acp-tool-call-1");
 }
+
+#[test]
+fn codex_refresh_keeps_unmatched_replies_with_their_turns() {
+    let mut conversation = Conversation::default();
+    let mut history = Vec::new();
+    for turn in ["first", "second", "latest"] {
+        history.push(json!({"id":turn,"status":"completed","items":[
+            {"id":format!("{turn}-prompt"),"type":"userMessage","content":[{"text":turn}]}
+        ]}));
+        conversation.history(Provider::Codex, &history, false);
+        conversation.apply(
+            Provider::Codex,
+            "item/completed",
+            &json!({"turnId":turn,"item":{"id":format!("{turn}-answer"),"type":"agentMessage","text":format!("{turn} reply")}}),
+        );
+    }
+    history[2]["items"].as_array_mut().unwrap().push(json!({
+        "id":"latest-answer","type":"agentMessage","text":"latest reply"
+    }));
+    for _ in 0..2 {
+        conversation.history(Provider::Codex, &history, false);
+        assert_eq!(
+            conversation
+                .entries
+                .iter()
+                .map(|e| e.text.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "first",
+                "first reply",
+                "second",
+                "second reply",
+                "latest",
+                "latest reply"
+            ]
+        );
+    }
+}
+
+#[test]
+fn codex_delta_without_start_reconciles_with_numbered_history() {
+    let mut conversation = Conversation::default();
+    conversation.apply(
+        Provider::Codex,
+        "item/agentMessage/delta",
+        &json!({"turnId":"old","itemId":"msg","delta":"Old reply"}),
+    );
+    conversation.apply(
+        Provider::Codex,
+        "turn/completed",
+        &json!({"turn":{"id":"old"}}),
+    );
+    conversation.history(
+        Provider::Codex,
+        &[
+            json!({"id":"old","items":[{"id":"item-1","type":"agentMessage","text":"Old reply"}]}),
+            json!({"id":"new","items":[{"id":"item-2","type":"agentMessage","text":"New reply"}]}),
+        ],
+        false,
+    );
+    assert_eq!(conversation.entries.len(), 2);
+    assert_eq!(conversation.entries[0].id, "codex-item-1");
+    assert_eq!(conversation.entries[1].text, "New reply");
+}
+
+#[test]
+fn codex_refresh_during_stream_does_not_leave_a_second_answer() {
+    let mut conversation = Conversation::default();
+    conversation.apply(
+        Provider::Codex,
+        "turn/started",
+        &json!({"turn":{"id":"one"}}),
+    );
+    conversation.apply(
+        Provider::Codex,
+        "item/agentMessage/delta",
+        &json!({"itemId":"live","delta":"In"}),
+    );
+    conversation.history(
+        Provider::Codex,
+        &[json!({"id":"one","status":"inProgress","items":[
+            {"id":"item-1","type":"agentMessage","text":"In"}
+        ]})],
+        false,
+    );
+    conversation.apply(
+        Provider::Codex,
+        "item/completed",
+        &json!({"item":{"id":"live","type":"agentMessage","text":"In sync"}}),
+    );
+    conversation.history(
+        Provider::Codex,
+        &[
+            json!({"id":"one","items":[{"id":"item-1","type":"agentMessage","text":"In sync"}]}),
+            json!({"id":"two","items":[{"id":"item-2","type":"agentMessage","text":"In sync"}]}),
+        ],
+        false,
+    );
+    assert_eq!(conversation.entries.len(), 2);
+    assert_eq!(conversation.entries[0].metadata["turnId"], "one");
+    assert_eq!(conversation.entries[1].metadata["turnId"], "two");
+}

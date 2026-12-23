@@ -4,6 +4,44 @@ use crate::split::{ActivePane, SecondaryPane, SplitOrientation};
 use caelum_core::application::{Provider, Scope};
 
 #[test]
+fn launcher_local_codex_permissions_apply_only_to_the_selected_session() {
+    use caelum_core::application::{CodexPermissions, Command};
+    let mut rt = live_runtime_size((800., 620.));
+    fill(&mut rt, "live-draft-0", "Keep this draft");
+    key(
+        &mut rt,
+        Key::Command('n'),
+        Mods {
+            cmd: true,
+            shift: true,
+            ..Default::default()
+        },
+    );
+    advance(&mut rt, 0.3);
+    click(&mut rt, "launch-provider-codex");
+    click(&mut rt, &launch_key("/project"));
+    advance(&mut rt, 0.2);
+    let slot = live(&rt.state).app.selected.unwrap();
+    assert_ne!(slot, 0);
+    click(&mut rt, "composer-add");
+    click(&mut rt, "permissions-trigger");
+    click(&mut rt, "permission-auto-workspace");
+    fill(&mut rt, &format!("live-draft-{slot}"), "Run tests");
+    live_mut(&mut rt.state).app.commands();
+    click(&mut rt, "send");
+    let app = &mut live_mut(&mut rt.state).app;
+    assert!(app.commands().iter().any(|(_, command)| matches!(command,
+        Command::Start(scope, options) if scope.project == "/project"
+            && options.permissions == Some(CodexPermissions::AutoWorkspace))));
+    assert_eq!(app.sessions[0].options.permissions, None);
+    assert_eq!(
+        app.provider_options(&app.sessions[slot].scope)
+            .and_then(|o| o.permissions),
+        None
+    );
+}
+
+#[test]
 fn session_projects_can_open_a_folder_choose_access_and_save_a_group() {
     let root = tempfile::tempdir().unwrap();
     let [primary, member] = ["caelum", "nova"].map(|name| {

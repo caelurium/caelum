@@ -27,6 +27,10 @@ pub(super) fn tag_turn(entry: &mut Entry, turn: Option<&str>) {
     }
 }
 
+pub(super) fn tag_event(entry: &mut Entry, data: &Value, active: Option<&str>) {
+    tag_turn(entry, data["turnId"].as_str().or(active));
+}
+
 impl Timing {
     fn new(started_at: u64, agent: Option<String>, previous: Option<&Entry>) -> Self {
         Self {

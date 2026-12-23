@@ -174,7 +174,7 @@ impl CodexPermissions {
         match self {
             Self::Ask => "Ask before running",
             Self::AutoWorkspace => "Auto-approve workspace",
-            Self::FullAccess => "Full VM access",
+            Self::FullAccess => "Full access",
         }
     }
 
@@ -188,11 +188,8 @@ impl CodexPermissions {
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::Ask => "Require approval for commands; write only in workspace; network allowed",
-            Self::AutoWorkspace => {
-                "Run commands without asking; write only in workspace; network allowed"
-            }
-            Self::FullAccess => "Run commands without asking or sandbox restrictions",
+            Self::Ask | Self::AutoWorkspace => "Workspace writes and network access",
+            Self::FullAccess => "No approvals or sandbox restrictions",
         }
     }
 

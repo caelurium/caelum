@@ -277,6 +277,7 @@ interactions = {
     "settings-search-import": ("vercel-settings", [{"t": 0.15, "type": "key", "name": "f", "cmd": True}, {"t": 0.3, "paste": "import theme"}, {"t": 0.5, "type": "key", "name": "Enter"}]),
     "worktrees-form": ("worktree-create", []),
     "worktree-prune-preview": ("worktrees", [{"t": 0.25, "key": "prune-worktrees"}]),
+    "composer-permissions": ("", [{"t": 0.25, "key": "composer-add"}, {"t": 0.5, "key": "permissions-trigger"}]),
     "composer-add": ("composer-options", [{"t": 0.25, "key": "composer-add"}]),
     "new-session-draft": ("session-feed", [{"t": 0.25, "key": "thread-tabs-new"}]),
     "composer-target": ("composer-options", [{"t": 0.25, "key": "composer-target"}]),
