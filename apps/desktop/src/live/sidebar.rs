@@ -2,6 +2,7 @@
 mod badge;
 mod feed;
 mod group;
+mod icons;
 mod list;
 mod reorder;
 mod row;
@@ -86,6 +87,14 @@ impl Default for State {
 }
 
 impl State {
+    pub(super) fn start_project_icons(&mut self, wake: rune::Waker) {
+        self.badges.icons.start(wake);
+    }
+
+    pub(crate) fn seed_project_icon(&mut self, path: &str, image: rune::Image) {
+        self.badges.icons.seed(path, image);
+    }
+
     pub(crate) fn project_ink(&self, app: &Application, path: &str, k: &Kit) -> rune::Color {
         self.badges.ink(app, path, k)
     }

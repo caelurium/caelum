@@ -3,14 +3,16 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
 };
 
+use super::icons;
 use crate::{theme::PALETTE, ui};
 use caelum_core::application::Workspace;
-use rune::{El, TextStyle, icon, row, text};
+use rune::{El, SurfaceFit, TextStyle, icon, row, text};
 use rune_kit::Kit;
 
 #[derive(Default)]
 pub(super) struct State {
     colours: HashMap<String, usize>,
+    pub(super) icons: icons::Cache,
 }
 
 impl State {
@@ -18,7 +20,7 @@ impl State {
         let previous = self.colours.len();
         self.colours
             .retain(|root, _| app.group_path(root) == root && app.project_is_open(root));
-        let mut changed = self.colours.len() != previous;
+        let mut changed = self.icons.sync(app) || self.colours.len() != previous;
         let mut uses = [0; PALETTE.len()];
         for &index in self.colours.values() {
             uses[index] += 1;
@@ -56,9 +58,15 @@ impl State {
         crate::theme::palette_ink(self.index(app, path), k)
     }
 
-    // The sidebar spells out the project, so only the folder needs its colour.
     pub(super) fn sidebar_marker(&self, app: &Workspace, path: Option<&str>, k: &Kit) -> El {
-        let mark = if let Some(path) = path {
+        let mark = if let Some(image) = path.and_then(|p| self.icons.get(app, p)) {
+            // Keep the centre and label inset of the 14pt fallback as icons arrive.
+            rune::el()
+                .size(icons::SIZE, icons::SIZE)
+                .mx(-1.)
+                .radius(4.)
+                .pixels_fit(image.pixels(), SurfaceFit::Fit)
+        } else if let Some(path) = path {
             let ink = self.ink(app, path, k);
             icon(&ui::FOLDER, 14.)
                 .color(k.alpha(ink, 0.9))

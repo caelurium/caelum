@@ -6,6 +6,29 @@ mod machines;
 
 const NOW: u64 = 1_800_000_000_000;
 
+pub(super) fn design_project(l: &mut Live, project: &str) {
+    use std::sync::{Arc, LazyLock};
+    static ICONS: LazyLock<[rune::Image; 2]> = LazyLock::new(|| {
+        let cache = rune::ImageCache::new(Arc::new(|| {}));
+        let website = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+            <rect width="32" height="32" rx="8" fill="#5362d5"/>
+            <path fill="white" d="M16 4Q16 16 28 16Q16 16 16 28Q16 16 4 16Q16 16 16 4Z"/>
+        </svg>"##;
+        [include_bytes!("../../assets/icon.png").as_slice(), website].map(|bytes| {
+            let image = cache.load_scaled(bytes, 16., 2.);
+            image.wait().expect("fixture project icon");
+            image
+        })
+    });
+    l.app.projects.push(caelum_protocol::ProjectInfo {
+        name: "caelum".into(),
+        path: project.into(),
+    });
+    l.feed.seed_project_icon(project, ICONS[0].clone());
+    l.feed
+        .seed_project_icon("/projects/website", ICONS[1].clone());
+}
+
 fn active_step(session: &mut Session, title: &str) {
     session.conversation.set_working(true);
     session

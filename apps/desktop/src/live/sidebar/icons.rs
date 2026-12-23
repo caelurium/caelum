@@ -1,0 +1,229 @@
+//! Local checkout pictures. Only the discovery worker touches the filesystem.
+use caelum_core::{application::Workspace, projects::Project};
+use regex::Regex;
+use rune::{Image, ImageCache, ImageLimits, Waker};
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::{Arc, LazyLock, mpsc},
+};
+
+pub(super) const SIZE: f32 = 16.;
+const MAX_ICON: u64 = 2 * 1024 * 1024;
+const MAX_HTML: u64 = 16 * 1024;
+const CANDIDATES: &[&str] = &[
+    "app/icon.svg",
+    "app/icon.png",
+    "src/app/icon.svg",
+    "src/app/icon.png",
+    "public/icon.svg",
+    "public/icon.png",
+    "public/favicon.svg",
+    "public/favicon.png",
+    "public/apple-touch-icon.png",
+    "public/favicon.ico",
+    "public/logo.svg",
+    "public/logo.png",
+    "static/favicon.svg",
+    "static/favicon.png",
+    "favicon.svg",
+    "favicon.png",
+    "favicon.ico",
+    "apps/desktop/assets/icon.png",
+    "assets/icon.svg",
+    "assets/icon.png",
+    "assets/logo.svg",
+    "assets/logo.png",
+    "src-tauri/icons/icon.png",
+    "src-tauri/icons/128x128.png",
+    "build/icon.png",
+    "resources/icon.png",
+    "icon.svg",
+    "icon.png",
+    "logo.svg",
+    "logo.png",
+];
+
+#[derive(Default)]
+pub(super) struct Cache {
+    // None covers both pending requests and misses. Neither needs a retry on redraw.
+    entries: HashMap<String, Option<Image>>,
+    worker: Option<Worker>,
+}
+
+struct Worker {
+    request: mpsc::Sender<String>,
+    ready: mpsc::Receiver<(String, Image)>,
+}
+
+impl Cache {
+    pub(super) fn start(&mut self, wake: Waker) {
+        let (request, requests) = mpsc::channel::<String>();
+        let (send, ready) = mpsc::channel();
+        let worker = std::thread::Builder::new()
+            .name("project-icons".into())
+            .spawn(move || {
+                let mut roots = HashMap::new();
+                for root in requests {
+                    if let Some(image) = lookup(&mut roots, &root) {
+                        if send.send((root, image)).is_err() {
+                            break;
+                        }
+                        wake();
+                    }
+                }
+            });
+        if worker.is_ok() {
+            self.worker = Some(Worker { request, ready });
+        }
+    }
+
+    pub(super) fn sync(&mut self, app: &Workspace) -> bool {
+        let Some(worker) = &self.worker else {
+            return false;
+        };
+        for project in &app.projects {
+            if let Some(root) = local_root(app, &project.path)
+                && !self.entries.contains_key(root)
+            {
+                self.entries.insert(root.into(), None);
+                let _ = worker.request.send(root.into());
+            }
+        }
+        let mut changed = false;
+        for (root, image) in worker.ready.try_iter() {
+            self.entries.insert(root, Some(image));
+            changed = true;
+        }
+        changed
+    }
+
+    pub(super) fn get(&self, app: &Workspace, path: &str) -> Option<&Image> {
+        self.entries.get(local_root(app, path)?)?.as_ref()
+    }
+
+    pub(super) fn seed(&mut self, root: &str, image: Image) {
+        self.entries.insert(root.into(), Some(image));
+    }
+}
+
+fn local_root<'a>(app: &'a Workspace, path: &'a str) -> Option<&'a str> {
+    // A native checkout can map back to a local source. Never probe on behalf
+    // of a VM or SSH address, even when its source happens to be open.
+    let local = |p: &str| Path::new(p).is_absolute() && !p.starts_with("//");
+    if !local(path) {
+        return None;
+    }
+    let root = app.group_path(path);
+    local(root).then_some(root)
+}
+
+fn lookup(roots: &mut HashMap<PathBuf, Option<Image>>, path: &str) -> Option<Image> {
+    let project = Project::open(path).ok()?;
+    roots
+        .entry(project.path().to_owned())
+        .or_insert_with(|| discover(&project))
+        .clone()
+}
+
+fn discover(project: &Project) -> Option<Image> {
+    let load = |path: &str| {
+        let file = regular_file(project, path)?;
+        if file.metadata().ok()?.len() > MAX_ICON {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_ICON + 1).read_to_end(&mut bytes).ok()?;
+        if bytes.len() as u64 > MAX_ICON {
+            return None;
+        }
+        decode(bytes)
+    };
+    if let Some(image) = CANDIDATES.iter().copied().find_map(load) {
+        return Some(image);
+    }
+    let mut head = Vec::new();
+    regular_file(project, "index.html")?
+        .take(MAX_HTML)
+        .read_to_end(&mut head)
+        .ok()?;
+    icon_links(&String::from_utf8_lossy(&head)).find_map(load)
+}
+
+fn regular_file(project: &Project, name: &str) -> Option<File> {
+    let path = project.resolve_scoped_path(name).ok()?;
+    if !path.is_file() {
+        return None;
+    }
+    File::open(path).ok()
+}
+
+fn decode(bytes: Vec<u8>) -> Option<Image> {
+    // Rune sniffs the format, rasterizes SVG without external resources and
+    // fits the first frame of raster images to the same Retina pixel budget.
+    let limits = ImageLimits::new()
+        .with_max_side(4096)
+        .with_max_pixels(4 * 1024 * 1024)
+        .with_max_alloc(32 * 1024 * 1024);
+    let image = ImageCache::new(Arc::new(|| {})).load_scaled_with_limits(bytes, SIZE, 2., limits);
+    image.wait().ok()?;
+    // An empty SVG (including one made entirely of external references)
+    // should not suppress the next candidate or the folder.
+    let (_, _, rgba) = image.to_rgba()?;
+    let (pixels, _) = rgba.as_chunks::<4>();
+    pixels.iter().any(|p| p[3] != 0).then_some(image)
+}
+
+fn icon_links(html: &str) -> impl Iterator<Item = &str> {
+    // Skip commented-out links and script literals, including a block cut off
+    // by the end of the HTML budget. Quoted attribute values can contain '>'.
+    static LINKS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?isx)
+                <!-- .*? (?: --> | \z )
+              | <script\b .*? (?: </script\s*> | \z )
+              | <link (\s (?: [^"'<>] | "[^"]*" | '[^']*' )*) >
+            "#,
+        )
+        .unwrap()
+    });
+    static ATTR: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"\s+([^\s"'=<>/]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))"#).unwrap()
+    });
+    LINKS.captures_iter(html).filter_map(|tag| {
+        let mut rel = None;
+        let mut href = None;
+        for attr in ATTR.captures_iter(tag.get(1)?.as_str()) {
+            let value = (2..=4).find_map(|i| attr.get(i))?.as_str().trim();
+            if attr[1].eq_ignore_ascii_case("rel") {
+                rel = Some(value);
+            } else if attr[1].eq_ignore_ascii_case("href") {
+                href = Some(value);
+            }
+        }
+        let mut words = rel?.split_ascii_whitespace();
+        let mut kind = words.next()?;
+        if kind.eq_ignore_ascii_case("shortcut") {
+            kind = words.next()?;
+        }
+        if !kind.eq_ignore_ascii_case("icon") || words.next().is_some() {
+            return None;
+        }
+        // A single leading slash is relative to the site root, never the OS.
+        let path = href?.split(['?', '#']).next()?;
+        let path = path.strip_prefix('/').unwrap_or(path);
+        if path.is_empty()
+            || path.starts_with('/')
+            || path.contains([':', '\\', '%', '\0'])
+            || path.split('/').any(|component| component == "..")
+        {
+            return None;
+        }
+        Some(path)
+    })
+}
+
+#[cfg(test)]
+mod tests;

@@ -116,13 +116,17 @@ fn tabs_keep_project_badges_and_preview_the_other_checkout_without_switching() {
             .find(|e| !e.exiting && e.path.starts_with(&path) && e.key.as_deref() == Some(key))
             .unwrap()
     };
-    for name in ["caelum", "rune"] {
-        let folder = marker(
+    let folder = marker("thread-group-project-/projects/rune", "project-marker");
+    assert_eq!(folder.rect[2..], [14., 14.]);
+    assert_eq!(folder.fill.a, 0.);
+    for name in ["caelum", "website"] {
+        let picture = marker(
             &format!("thread-group-project-/projects/{name}"),
             "project-marker",
         );
-        assert_eq!(folder.rect[2..], [14., 14.]);
-        assert_eq!(folder.fill.a, 0.);
+        assert_eq!(picture.rect[2..], [16., 16.]);
+        assert_eq!(picture.rect[0] + 8., folder.rect[0] + 7.);
+        assert_eq!(picture.fill.a, 0.);
     }
     assert_ne!(
         marker("t-local-3", "project-badge").fill,
