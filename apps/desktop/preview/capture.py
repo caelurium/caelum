@@ -24,6 +24,7 @@ interactions = {
     ]),
     "session-focus-model": ("provider-agents", [{"t": 0.25, "key": "settings-focus-model-trigger"}]),
     "ssh-providers": ("ssh-worktree", [{"t": 0.25, "key": "nav-provider"}]),
+    "ssh-diagnostics": ("ssh-worktree", [{"t": 0.25, "key": "nav-provider"}, {"t": 0.5, "key": "provider-diagnose"}]),
     "vm-providers": ("native-connected", [{"t": 0.25, "key": "nav-provider"}]),
     "thread-groups": ("thread-groups", []),
     "thread-groups-open": ("thread-groups", [{"t": 0.35, "key": "t-project-/projects/caelum"}]),

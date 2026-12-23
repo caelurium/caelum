@@ -107,6 +107,10 @@ impl<'a> Service<'a> {
     }
 
     pub(super) async fn endpoint(&self) -> Result<Option<(u16, String)>, String> {
+        self.endpoint_for(self.access.host_kind()).await
+    }
+
+    pub(super) async fn endpoint_for(&self, host: Host) -> Result<Option<(u16, String)>, String> {
         let unreadable = "Could not read the OpenCode service registration.";
         if !self
             .files
@@ -139,7 +143,7 @@ impl<'a> Service<'a> {
             return Ok(None);
         }
         let local = self.access.forward(listener(&reg.url)?).await?;
-        verify(&self.client, local, &reg, self.access.host_kind()).await?;
+        verify(&self.client, local, &reg, host).await?;
         Ok(Some((local, reg.password)))
     }
 }

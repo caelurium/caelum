@@ -1,4 +1,5 @@
 //! Settings navigation and native controls. Preferences and async work live in core.
+pub(crate) mod diagnostics;
 mod providers;
 mod search;
 mod sections;
@@ -67,9 +68,7 @@ impl Page {
 }
 
 fn settings_provider(s: &Workspace) -> Provider {
-    let available = live(s)
-        .app
-        .selectable_providers(settings_project(s).as_deref());
+    let available = Provider::for_project(live(s).panels.settings_project.as_deref());
     let current = live(s).panels.settings_provider;
     if available.contains(&current) {
         current
@@ -106,10 +105,11 @@ pub(crate) fn provider_location(l: &crate::live::Live) -> String {
     };
     let machine =
         crate::checkouts::session_machine(l, project).unwrap_or_else(|| checkout.title().into());
-    let folder = checkout
-        .root
-        .as_deref()
-        .unwrap_or(&checkout.source.repository);
+    let folder = if checkout.root.is_some() {
+        l.app.checkout_directory(project)
+    } else {
+        checkout.source.repository.as_str().into()
+    };
     format!("Remote ({kind}) · {machine} · {folder}")
 }
 

@@ -2,6 +2,7 @@ use super::NativeTarget;
 mod access;
 mod browse;
 mod create;
+pub mod diagnose;
 mod exec;
 mod inventory;
 mod request;
@@ -322,6 +323,8 @@ async fn start_master(login: Login<'_>, root: &str) -> Result<Tunnel, String> {
             "BatchMode=yes",
             "-o",
             "StrictHostKeyChecking=yes",
+            "-o",
+            "UpdateHostKeys=no",
             "-o",
             "ForwardAgent=no",
             "-o",

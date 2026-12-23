@@ -40,7 +40,12 @@ as a new worktree.
   Press **⌘O** to add a folder from disk.
 - **Settings → Providers says “No project open”.** Open a folder first, then
   return to this page to see its models and agents.
-- **Provider missing or unavailable.** Check [Codex](codex.md#setup) or
+- **Provider missing or unavailable.** Open **Settings → Providers** from
+  the affected checkout and choose **Diagnose**. Check the machine, directory,
+  provider, version and sign-in results, then choose **Retry** after fixing a
+  problem. **Unsupported** means there is no read-only check; **Not checked**
+  means a prerequisite failed. **Copy redacted summary** omits machine names,
+  paths and command output. For setup, check [Codex](codex.md#setup) or
   [OpenCode](opencode.md#setup) in a terminal. If it works there, check that
   the app can find the executable. A [Linux desktop](linux.md#install-and-update)
   can have a different `PATH` from your shell. After signing in, select the

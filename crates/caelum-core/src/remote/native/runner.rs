@@ -5,31 +5,39 @@ use std::time::Duration;
 mod release;
 mod service;
 
-const VERSION: &str = "2.4.2";
+pub(super) const VERSION: &str = "2.4.2";
 
 impl Access {
     pub(crate) fn opencode_endpoint(&self) -> Result<(u16, String), String> {
-        self.io.block_on(async {
-            let state = match variable(self, "XDG_STATE_HOME").await? {
-                Some(state) => state,
-                None => format!(
-                    "{}/.local/state",
-                    variable(self, "HOME")
-                        .await?
-                        .ok_or("Missing VM home directory.")?
-                ),
-            };
-            let path = format!("{state}/opencode/service.json");
-            let (_channel, files) = self.sftp().await?;
-            let service = service::Service::new(self, &files, &path)?;
-            match self.personal_destination() {
-                Some(host) => service.personal_endpoint(host, &state).await,
-                None => service
-                    .endpoint()
+        self.io
+            .block_on(self.find_opencode_endpoint(false))?
+            .ok_or_else(|| "OpenCode is offline. Refresh the runner checkout.".into())
+    }
+
+    pub(super) async fn find_opencode_endpoint(
+        &self,
+        ssh_probe: bool,
+    ) -> Result<Option<(u16, String)>, String> {
+        let state = match variable(self, "XDG_STATE_HOME").await? {
+            Some(state) => state,
+            None => format!(
+                "{}/.local/state",
+                variable(self, "HOME")
                     .await?
-                    .ok_or_else(|| "OpenCode is offline. Refresh the runner checkout.".into()),
-            }
-        })
+                    .ok_or("Missing VM home directory.")?
+            ),
+        };
+        let path = format!("{state}/opencode/service.json");
+        let (_channel, files) = self.sftp().await?;
+        let service = service::Service::new(self, &files, &path)?;
+        // A diagnostic master has no persisted checkout metadata to infer the host from.
+        if ssh_probe {
+            return service.endpoint_for(crate::remote::Host::Ssh).await;
+        }
+        match self.personal_destination() {
+            Some(host) => service.personal_endpoint(host, &state).await.map(Some),
+            _ => service.endpoint().await,
+        }
     }
 
     pub(crate) fn read_opencode_config(&self, path: &str) -> Result<Option<String>, String> {

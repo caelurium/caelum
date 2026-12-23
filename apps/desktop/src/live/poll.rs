@@ -29,6 +29,7 @@ impl Live {
             self.diagrams.trim(commit);
         }
         changed |= self.tabs.poll_preview();
+        changed |= crate::settings::diagnostics::poll(self);
         changed |= crate::ui::tabs::recent::poll(self, tx);
         changed |= crate::panels::handoff::poll(self);
         changed |= crate::home::sync(self, tx);

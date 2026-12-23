@@ -113,13 +113,18 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     }
     let mut body = col().w_full().child(heading.pb(16.));
     let mut tabs = ui::segmented_track().label("Provider settings");
-    for &p in &available {
+    // Missing local CLIs must still be diagnosable, but cannot become the default.
+    for &p in Provider::for_project(project.as_deref()) {
+        let installed = available.contains(&p);
         tabs = tabs.child(
             ui::segment(ui::provider_name(p), p == provider, k)
                 .on_press(move |s: &mut Workspace| {
+                    live_mut(s).panels.diagnostics = None;
                     live_mut(s).panels.settings_provider = p;
                     live_mut(s).panels.settings_menu = None;
-                    refresh_choices(s, p);
+                    if installed {
+                        refresh_choices(s, p);
+                    }
                 })
                 .key(format!("settings-provider-{}", p.as_str())),
         );
@@ -134,7 +139,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let scope = Scope { provider, project };
     let choices = app.choices.get(&scope);
     let notice = app.notices.get(&scope);
-    let (status_label, status_color) = if notice.is_some() {
+    let (status_label, status_color) = if notice.is_some() || !available.contains(&provider) {
         ("Unavailable", k.c.danger.fg)
     } else if choices.is_some() {
         ("Available", k.c.success.fg)
@@ -180,11 +185,14 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .child(tabs)
             .child(
                 status
+                    .child(super::diagnostics::control(s, &scope, k))
                     .child(el().w(1.).h(14.).fill(k.c.border_weak).a11y_hidden())
                     .child(reset),
             ),
     );
-    if let Some(error) = notice {
+    if let Some(results) = super::diagnostics::results(s, &scope, k) {
+        body = body.child(results);
+    } else if let Some(error) = notice {
         body = body.child(
             ui::caption(error, k)
                 .w_full()
