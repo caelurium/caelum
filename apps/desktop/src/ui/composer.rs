@@ -16,16 +16,20 @@ impl super::Button {
 }
 
 pub(crate) fn composer_control(control: El, open: bool, k: &Kit) -> El {
-    let tonal = super::tonal_fill(k);
     // A hover group also lights the control when reached by keyboard.
-    let control = control.h(28.).radius(14.).self_center().hover_group();
+    let control = control
+        .h(28.)
+        .px(7.)
+        .radius(super::Button::RADIUS)
+        .self_center()
+        .hover_group();
     if open {
         control
-            .fill(tonal)
+            .fill(k.c.hover)
             .hover(Color::TRANSPARENT)
             .press(Color::TRANSPARENT)
     } else {
-        k.interactive_with(control.fill(Color::TRANSPARENT), tonal, k.c.pressed)
+        k.interactive(control.fill(Color::TRANSPARENT))
     }
 }
 

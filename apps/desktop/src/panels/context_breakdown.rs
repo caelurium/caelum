@@ -114,15 +114,15 @@ pub fn context_pill(s: &Workspace, k: &Kit, index: usize, wide: bool) -> Option<
         .label("Context usage")
         .build(k)
         .opacity(if state.reported { 1.0 } else { 0.85 });
-    let meter = row().center_y().child(ring);
-    let meter = if show_label && let Some(label) = &state.compact_label {
-        meter
-            .px(6.0)
-            .gap(5.0)
-            .child(text(label).font(k.ty.small_medium).color(fg))
-    } else {
-        meter.w(28.0).justify_center()
-    };
+    let mut meter = row().center_y().gap(5.).child(ring);
+    if show_label && let Some(label) = &state.compact_label {
+        let label = text(label).font(k.ty.small_medium).color(fg);
+        meter = meter.child(if state.level == ContextLevel::Normal {
+            label.group_color(k.c.text_base)
+        } else {
+            label
+        });
+    }
     Some(
         ui::composer_control(meter, open, k)
             .key("context-usage")

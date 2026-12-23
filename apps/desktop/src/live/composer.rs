@@ -230,10 +230,7 @@ fn session_context(
         .children(shells)
         .child(crate::panels::composer_context(s, k, index));
     let pinned = crate::remote::pinned_for_project(s, k, &session.scope.project);
-    let meter = crate::panels::context_pill(s, k, index, wide).map(|meter| {
-        let left = if pinned.is_none() { k.radius.md } else { 0. };
-        meter.corners([left, 0., 0., left])
-    });
+    let meter = crate::panels::context_pill(s, k, index, wide);
     let usage = (pinned.is_some() || meter.is_some())
         .then(|| row().center_y().gap(5.).children(pinned).children(meter));
     (context, actions, usage)

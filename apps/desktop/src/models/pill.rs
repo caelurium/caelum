@@ -51,7 +51,6 @@ pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
         let control = row()
             .shrink()
             .center_y()
-            .px(6.)
             .gap(4.)
             .children(mark.map(|brand| {
                 icon(brand.glyph(), 14.)
@@ -98,7 +97,10 @@ pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
                 value,
                 matches!(l.models.menu, Some(Menu::Effort(..))),
                 None,
-                text(value).font(k.ty.small).color(k.c.text_muted),
+                text(value)
+                    .font(k.ty.small)
+                    .color(k.c.text_muted)
+                    .group_color(k.c.text_base),
             )
             .min_w(36.)
             .max_w(96.)

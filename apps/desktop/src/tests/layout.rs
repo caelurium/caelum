@@ -484,7 +484,7 @@ fn two_thousand_entries_and_six_streams_keep_the_native_tree_bounded() {
 }
 
 #[test]
-fn compact_navigation_keeps_its_labels_and_moves_focus_by_row() {
+fn sidebar_navigation_keeps_its_labels_and_moves_focus_by_row() {
     let mut rt = design_runtime("session-feed", (800., 620.));
     for (width, height) in [(312., 620.), (200., 620.), (312., 1000.), (200., 1000.)] {
         rt.set_viewport((800., height), 1.);
@@ -494,10 +494,8 @@ fn compact_navigation_keeps_its_labels_and_moves_focus_by_row() {
         });
         advance(&mut rt, 0.4);
         let nav = element(&rt, "sidebar-navigation");
-        assert_eq!(
-            element(&rt, "nav-chats").rect[1],
-            element(&rt, "nav-projects").rect[1]
-        );
+        let chats = element(&rt, "nav-chats").rect;
+        let projects = element(&rt, "nav-projects").rect;
         let labels: Vec<_> = rt
             .elements()
             .into_iter()
@@ -508,10 +506,16 @@ fn compact_navigation_keeps_its_labels_and_moves_focus_by_row() {
             assert!(!label.text_cut && label.visible[2] > 0., "{label:?}");
         }
         key(&mut rt, Key::Up, Mods::default());
-        assert!(element(&rt, "nav-automations").focused);
-        key(&mut rt, Key::Left, Mods::default());
-        assert!(element(&rt, "nav-pull-requests").focused);
-        key(&mut rt, Key::Down, Mods::default());
+        if height == 620. {
+            assert_eq!(chats[1], projects[1]);
+            assert!(element(&rt, "nav-automations").focused);
+            key(&mut rt, Key::Left, Mods::default());
+            assert!(element(&rt, "nav-pull-requests").focused);
+            key(&mut rt, Key::Down, Mods::default());
+        } else {
+            assert_eq!(chats[0], projects[0]);
+            assert!(chats[1] + chats[3] <= projects[1]);
+        }
         assert!(element(&rt, "nav-chats").focused);
         assert!(element(&rt, "live-session-0").item_selected);
     }

@@ -306,14 +306,19 @@ fn target_button(l: &Live, kind: Kind, glyph: &'static Icon, value: &str, k: &Ki
         .min_w(0.)
         .max_w(158.)
         .shrink()
-        .px(6.)
         .gap(5.)
         .center_y()
-        .child(icon(glyph, 14.).color(k.c.icon_muted).a11y_hidden())
+        .child(
+            icon(glyph, 14.)
+                .color(k.c.icon_muted)
+                .group_color(k.c.icon_base)
+                .a11y_hidden(),
+        )
         .child(
             text(value)
                 .font(k.ty.small_medium)
                 .color(k.c.text_muted)
+                .group_color(k.c.text_base)
                 .min_w(0.)
                 .shrink()
                 .truncate_middle(),
