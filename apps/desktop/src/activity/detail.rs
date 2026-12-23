@@ -34,6 +34,7 @@ pub(super) fn status(mut header: El, tool: &Tool, k: &Kit) -> El {
         ),
         Outcome::Interrupted => "Interrupted".to_owned(),
         Outcome::Running => "Running".to_owned(),
+        Outcome::Success => "Succeeded".to_owned(),
         _ => String::new(),
     };
     header = header.description(&label);
@@ -46,9 +47,11 @@ pub(super) fn status(mut header: El, tool: &Tool, k: &Kit) -> El {
         header = header.child(text(label).font(k.ty.small_medium).color(ink));
     }
     if !tool.timing.is_empty() {
-        header = header.child(ui::caption(&tool.timing, k));
+        header = header.child(ui::metadata(&tool.timing, k));
     }
-    if !matches!(
+    if tool.outcome == Outcome::Success {
+        header = header.child(ui::status_dot(k.c.success.fg).key("status-success"));
+    } else if !matches!(
         tool.outcome,
         Outcome::Running | Outcome::Failure | Outcome::Interrupted
     ) {
@@ -78,6 +81,7 @@ impl Part {
         match self {
             Self::Error => None,
             Self::Command if tool.name == "Code" => Some("js"),
+            Self::Command if tool.name == "Run" => Some("bash"),
             _ if tool.name == "Read" && tool.paths.len() == 1 => {
                 std::path::Path::new(&tool.paths[0]).extension()?.to_str()
             }

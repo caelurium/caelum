@@ -217,6 +217,9 @@ fn overview_swap_keeps_history_anchored_and_respects_reduced_motion() {
         let mut rt = design_runtime("session-feed", (800., 620.));
         rt.set_system_reduced_motion(reduced);
         click(&mut rt, "live-session-3");
+        assert_eq!(element(&rt, "conversation-pane").opacity, 1.);
+        assert_eq!(element(&rt, "live-transcript-3").opacity, 1.);
+        assert_eq!(element(&rt, "live-draft-3").opacity, 1.);
         advance(&mut rt, 0.4);
         let controls = [
             "sidebar-toggle",
@@ -242,6 +245,44 @@ fn overview_swap_keeps_history_anchored_and_respects_reduced_motion() {
             assert_eq!(element(&rt, pane).opacity, 1.);
             assert_eq!(positions(&rt), before);
         }
+    }
+}
+
+#[test]
+fn workspace_modes_fade_once_unless_motion_is_reduced() {
+    for reduced in [false, true] {
+        let mut rt = design_runtime("session-feed", (800., 620.));
+        rt.set_system_reduced_motion(reduced);
+        let mut swap = |pane: &str, open: fn(&mut Workspace)| {
+            rt.update(|s, tx| {
+                tx.animated();
+                open(s);
+            });
+            advance(&mut rt, 0.05);
+            let opacity = element(&rt, pane).opacity;
+            assert!(
+                opacity > 0. && (opacity == 1.) == reduced,
+                "{pane}: {opacity}, reduced={reduced}"
+            );
+            advance(&mut rt, 0.12);
+            assert_eq!(element(&rt, pane).opacity, 1., "{pane}");
+        };
+        swap("automations-page", crate::automations::open_active);
+        swap("home-canvas", crate::home::open);
+        swap("review-pane", |s| {
+            crate::panels::open_review(
+                s,
+                "/projects/caelum".into(),
+                "https://github.com/example/caelum/pull/1".into(),
+            )
+        });
+        swap("settings-page", |s| {
+            crate::panels::show(s, crate::panels::Screen::Settings)
+        });
+        key(&mut rt, Key::Escape, Mods::default());
+        assert_eq!(element(&rt, "review-pane").opacity == 1., reduced);
+        advance(&mut rt, 0.16);
+        assert_eq!(element(&rt, "review-pane").opacity, 1.);
     }
 }
 

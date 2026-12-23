@@ -1,6 +1,6 @@
 use super::{Block, render::Rendered};
 use crate::{Workspace, live::live_mut, quiet_button, ui};
-use rune::{El, ScrollSpec, SurfaceFit, col, el, icon, row, text};
+use rune::{El, ScrollSpec, SurfaceFit, col, el, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
 use std::rc::Rc;
 
@@ -10,7 +10,6 @@ pub(super) fn view(
     source: &str,
     rendered: Rendered,
     show_source: bool,
-    _raw: El,
     copy: &crate::copy_feedback::CodeCopy,
 ) -> El {
     let Rendered { image, scale } = rendered;
@@ -74,22 +73,9 @@ pub(super) fn view(
         scale,
         Some(source.clone()),
     );
-    let toolbar = row()
-        .w_full()
+    let actions = row()
         .center_y()
-        .px(8.0)
-        .h(32.0)
-        .gap(3.0)
-        .fill(k.c.bg_deep)
-        .child(icon(&ui::BRANCH, 13.0).color(k.c.icon_muted).a11y_hidden())
-        .child(
-            text("Mermaid")
-                .font(k.ty.small_medium)
-                .color(k.c.text_muted)
-                .min_w(0.0)
-                .truncate()
-                .grow(1.0),
-        )
+        .gap(2.0)
         .child(
             ui::Button::new(if show_source { "Rendered" } else { "Source" })
                 .variant(ButtonVariant::GhostMuted)
@@ -116,17 +102,8 @@ pub(super) fn view(
                 .key(format!("mermaid-expand-{:x}-{}", block.0, block.1))
                 .size(24.0, 24.0),
         );
-    col()
+    ui::markdown::frame(k, Some("Mermaid"), actions, preview)
         .key(format!("mermaid-{:x}-{}", block.0, block.1))
-        .w_full()
-        .min_w(0.0)
-        .radius(8.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
-        .clip_rounded(8.0)
         .role("figure")
         .label("Mermaid")
-        .child(toolbar)
-        .child(ui::divider(k))
-        .child(preview)
 }

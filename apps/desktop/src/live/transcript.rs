@@ -245,7 +245,7 @@ fn session_rows(
             };
             let body = timeline_row(s, &kit, reduced, padding, prefix, index, density, entries);
             let body = if matches!(item, Some(FoldedRow::Step(_))) {
-                crate::activity::group::nested(body, padding, density, &kit)
+                crate::activity::group::nested(body, padding, &kit)
             } else {
                 body
             };
@@ -307,6 +307,10 @@ fn session_rows(
 fn viewport(key: String, split: bool) -> El {
     col()
         .key(key)
+        // Switching threads replaces the viewport. Let growth handle new rows
+        // without replaying an entrance on the thread's existing history.
+        .transition(rune::Transition::none())
+        .instant_entrances()
         .role("region")
         .label(if split {
             "Split conversation"

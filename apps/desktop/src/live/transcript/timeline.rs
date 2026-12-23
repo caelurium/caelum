@@ -290,6 +290,7 @@ pub(super) fn timeline_row(
                 }
             }
             EntryKind::Tool | EntryKind::Reasoning => {
+                content = crate::activity::group::step(content, density, reduced);
                 item = item.child(crate::activity::tool(
                     s, k, reduced, index, group, prefix, density,
                 ));

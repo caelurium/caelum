@@ -41,7 +41,6 @@ pub(crate) fn markdown(
     crate::diagrams::markdown(s, k, owner, source)
         .selectable(true)
         .wrap_anywhere(true)
-        .scroll_wide(true)
         .images(move |src| images.get(src).cloned())
         .image_frame(move |el, frame| {
             let link = frame.src.to_owned();

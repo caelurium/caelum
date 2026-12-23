@@ -140,12 +140,12 @@ impl Disclosure {
                         .truncate()
                         .help_when_truncated(&running.label),
                 )
-                .children(time.map(|value| ui::caption(value, k).key("running-time")));
+                .children(time.map(|value| ui::metadata(value, k).key("running-time")));
             (Some(status), format!("{description} · {help}"))
         } else if let Some(ms) = self.duration_ms {
             let time = presentation::duration(ms);
             (
-                Some(ui::caption(&time, k)),
+                Some(ui::metadata(&time, k)),
                 format!("Worked for {time} · {help}"),
             )
         } else {
@@ -169,7 +169,7 @@ impl Disclosure {
                 .center_y()
                 .gap(8.)
                 .px(6.)
-                .h(28.)
+                .h(density.tool_height)
                 .radius(k.radius.md)
                 .child(ui::disclosure(open, k).size(18., 18.).mx(-3.))
                 .child(if active {
@@ -204,15 +204,24 @@ impl Disclosure {
     }
 }
 
+/// Only the step being opened should glide. The disclosure and its siblings
+/// keep their virtual row identities and the transcript's normal scroll anchor.
+pub(crate) fn step(body: El, density: Density, reduced: bool) -> El {
+    let body = body.py(density.folded_py);
+    if reduced {
+        body.instant_changes()
+    } else {
+        body.fold_glide(rune::Spring::new(0.14, 0.))
+            .fold_feather(0.)
+    }
+}
+
 /// Continue the guide under the disclosure across independently measured rows.
-pub(crate) fn nested(body: El, padding: f32, density: Density, k: &Kit) -> El {
-    body.pl(padding + 20.)
-        .pt(density.folded_py)
-        .pb(density.tool_gap)
-        .child(
-            el().w(1.)
-                .fill(k.c.border_muted)
-                .pin(Some(padding + 12.), Some(0.), None, Some(0.))
-                .a11y_hidden(),
-        )
+pub(crate) fn nested(body: El, padding: f32, k: &Kit) -> El {
+    body.pl(padding + 20.).child(
+        el().w(1.)
+            .fill(k.c.border_weak)
+            .pin(Some(padding + 12.), Some(0.), None, Some(0.))
+            .a11y_hidden(),
+    )
 }

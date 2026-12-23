@@ -9,7 +9,7 @@ pub struct Density {
     pub row_py: f32,
     pub item_gap: f32,
     pub folded_py: f32,
-    pub tool_py: f32,
+    pub tool_height: f32,
     pub tool_gap: f32,
     pub estimated_row_height: f32,
     pub bubble_gap: f32,
@@ -24,9 +24,9 @@ pub fn density(preset: TranscriptDensity) -> Density {
             row_gap: 10.0,
             row_py: 7.0,
             item_gap: 6.0,
-            folded_py: 2.0,
-            tool_py: 3.0,
-            tool_gap: 4.0,
+            folded_py: 0.0,
+            tool_height: 24.0,
+            tool_gap: 2.0,
             estimated_row_height: 96.0,
             bubble_gap: 6.0,
             bubble_px: 11.0,
@@ -37,9 +37,9 @@ pub fn density(preset: TranscriptDensity) -> Density {
             row_gap: 14.0,
             row_py: 10.0,
             item_gap: 12.0,
-            folded_py: 3.0,
-            tool_py: 6.0,
-            tool_gap: 6.0,
+            folded_py: 1.0,
+            tool_height: 28.0,
+            tool_gap: 3.0,
             estimated_row_height: 128.0,
             bubble_gap: 10.0,
             bubble_px: 14.0,
@@ -50,20 +50,14 @@ pub fn density(preset: TranscriptDensity) -> Density {
             row_gap: 20.0,
             row_py: 15.0,
             item_gap: 18.0,
-            folded_py: 5.0,
-            tool_py: 9.0,
-            tool_gap: 9.0,
+            folded_py: 2.0,
+            tool_height: 32.0,
+            tool_gap: 5.0,
             estimated_row_height: 176.0,
             bubble_gap: 12.0,
             bubble_px: 16.0,
             bubble_py: 12.0,
         },
-    }
-}
-
-impl Density {
-    pub fn compact(self) -> bool {
-        self.preset == TranscriptDensity::Compact
     }
 }
 
@@ -80,13 +74,13 @@ mod tests {
             |d: Density| d.row_gap,
             |d: Density| d.row_py,
             |d: Density| d.item_gap,
-            |d: Density| d.tool_py,
+            |d: Density| d.folded_py,
+            |d: Density| d.tool_height,
+            |d: Density| d.tool_gap,
             |d: Density| d.estimated_row_height,
         ] {
             assert!(value(compact) < value(comfortable));
             assert!(value(comfortable) < value(relaxed));
         }
-        assert!(compact.compact());
-        assert!(!comfortable.compact());
     }
 }

@@ -48,7 +48,7 @@ use app::spec;
 use rune::{
     Cx, El, Icon, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, icon, row, text, text_input,
 };
-use rune_kit::diff::{DiffMode, DiffView};
+use rune_kit::diff::DiffMode;
 use rune_kit::shell::{
     self, PaneMotion, RowStatus, Sidebar, SidebarHeader, SidebarToggle, SplitView, Toolbar,
 };
@@ -221,7 +221,7 @@ fn transcript(
             theme::density(Default::default()),
             &format!("sample-{i}"),
             turn.prompt.clone(),
-            |text| diagrams::chat_markdown(s, k, ("sample-user", s.selected, i), text),
+            |text| diagrams::markdown(s, k, ("sample-user", s.selected, i), text),
             None,
         );
         let mut entry = col()
@@ -292,7 +292,7 @@ fn transcript(
                     ),
             )
             .child(
-                diagrams::chat_markdown(s, k, ("sample-reply", s.selected, i), turn.response())
+                diagrams::markdown(s, k, ("sample-reply", s.selected, i), turn.response())
                     .selectable(true)
                     .streaming(working)
                     .reveal(if reduced_motion { 0.0 } else { 0.12 })
@@ -416,7 +416,7 @@ fn inspector(s: &Workspace, k: &Kit) -> El {
             .self_start()
             .ml(8.0),
         )
-        .child(DiffView::new(|s: &Workspace| &s.diff, |s: &mut Workspace| &mut s.diff).build(s, k))
+        .child(code_view::patch(k, |s| &s.diff, |s| &mut s.diff).build(s, k))
 }
 
 fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
@@ -434,6 +434,7 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
         k.c.border_base
     };
     let mut layers = Vec::new();
+    let reduced = cx.is_reduced_motion();
     if settings::is_open(s) {
         return settings::window(s, &k, cx.titlebar_inset(), &mut layers, glass);
     }
@@ -462,22 +463,7 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
         padding
     };
     let composer_wide = width > 760.0;
-    let workspace_pane = |key: &'static str| {
-        let pane = col().w_full().h_full().min_h(0.0);
-        if split_visible || s.live.is_none() {
-            return pane;
-        }
-        // Fade the whole pane once, keeping the shell and individual thread switches stable.
-        let pane = pane.key(key).transition(rune::Transition::opacity());
-        if cx.is_reduced_motion() {
-            pane.transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
-        } else {
-            pane.transition_motion(
-                rune::Curve::tween(0.14, rune::Easing::EASE_OUT),
-                rune::Curve::tween(0.10, rune::Easing::EASE_OUT),
-            )
-        }
-    };
+    let pane = col().w_full().h_full().min_h(0.);
     let page = route == Some(panels::Placement::Page);
     let mut page_header = None;
     let main = if page {
@@ -487,20 +473,14 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
     } else if layout.inspector_in_main {
         inspector(s, &k)
     } else if home::is_home(s) {
-        home::view(s, &k, cx.is_reduced_motion(), &mut layers)
+        home::view(s, &k, reduced, &mut layers)
     } else if automations::active(s) {
         automations::view(s, &k, &mut layers)
     } else if overview::is_overview(s) {
-        let mut pane = workspace_pane("overview-pane");
+        let mut pane = pane.key("overview-pane");
         if overview::needs_bookmark(s) {
             pane = pane
-                .child(transcript(
-                    s,
-                    &k,
-                    cx.is_reduced_motion(),
-                    transcript_padding,
-                    &mut layers,
-                ))
+                .child(transcript(s, &k, reduced, transcript_padding, &mut layers))
                 .children((!split_visible).then(|| {
                     composer::overlay(composer(s, &k, padding, width > 760.0, &mut layers))
                 }))
@@ -515,15 +495,22 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
         }
         pane
     } else {
-        workspace_pane("conversation-pane")
-            .items_center()
-            .child(transcript(
-                s,
-                &k,
-                cx.is_reduced_motion(),
-                transcript_padding,
-                &mut layers,
-            ))
+        let review = s
+            .live
+            .as_ref()
+            .is_some_and(|l| l.panels.screen == panels::Screen::Review);
+        pane.key(if review {
+            "review-pane"
+        } else {
+            "conversation-pane"
+        })
+        .items_center()
+        .child(transcript(s, &k, reduced, transcript_padding, &mut layers))
+    };
+    let main = if s.live.is_some() && !split_visible && !layout.inspector_in_main {
+        ui::workspace::mode(main, reduced)
+    } else {
+        main
     };
     let has_composer = s.live.as_ref().is_none_or(|live| {
         if split_visible {
@@ -545,7 +532,7 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
             s,
             &k,
             main,
-            cx.is_reduced_motion(),
+            reduced,
             window_width,
             (width, height),
             transcript_padding,
@@ -655,7 +642,7 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
         .sidebar_padding(inset, inset)
         .sidebar_toggle(SidebarToggle::new())
         .pane_motion(PaneMotion::new().spring(k.motion.disclosure))
-        .reduced_motion(cx.is_reduced_motion());
+        .reduced_motion(reduced);
     let shell = if layout.peek_sidebar {
         shell.sidebar_peek(shell::SidebarPeek::new().edge(0.0, std::time::Duration::ZERO))
     } else {
