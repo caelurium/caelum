@@ -28,18 +28,8 @@ fn title(name: &str, selected: bool, k: &Kit) -> El {
         .children(selected.then(|| selection(k)))
 }
 
-pub(super) fn scope(
-    choice: Choice,
-    name: &str,
-    selected: bool,
-    k: &Kit,
-    focused: Option<&Choice>,
-) -> El {
-    let glyph = if choice == Choice::AllProjects {
-        &ui::FOLDER
-    } else {
-        &ui::navigation::CHAT_ICON
-    };
+pub(super) fn general(l: &Live, k: &Kit, focused: Option<&Choice>) -> El {
+    let selected = l.app.home.draft.project.is_none();
     k.interactive(
         row()
             .w_full()
@@ -48,17 +38,25 @@ pub(super) fn scope(
             .gap(7.0)
             .radius(6.0)
             .center_y()
-            .child(icon(glyph, 16.).color(k.c.icon_muted).a11y_hidden())
-            .child(title(name, selected, k)),
+            .child(
+                icon(&ui::navigation::CHAT_ICON, 16.)
+                    .color(k.c.icon_muted)
+                    .a11y_hidden(),
+            )
+            .child(title("No project", selected, k)),
     )
-    .key(choice.key())
+    .key("launch-general")
     .role("button")
-    .label(name)
-    .fill(super::super::focus_fill(focused == Some(&choice), k))
+    .label("No project")
+    .description("Continue without a project")
+    .fill(super::super::focus_fill(
+        focused == Some(&Choice::General),
+        k,
+    ))
     .focusable(true)
     .focus_selected(selected)
     .focus_ring(1.0, -1.0, k.c.border_focus)
-    .on_press(move |s: &mut Workspace| activate(s, &choice))
+    .on_press(|s: &mut Workspace| activate(s, &Choice::General))
 }
 
 pub(super) fn group(l: &Live, k: &Kit, group: &Group, focused: Option<&Choice>) -> El {

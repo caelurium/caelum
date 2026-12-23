@@ -201,17 +201,31 @@ impl Workspace {
         local.chain(managed)
     }
 
-    /// Overview signals requests across projects, General chats and VMs.
-    pub fn waiting_session_count(&self) -> usize {
+    /// Count requests separately so the hidden sidebar destination can signal attention.
+    pub fn waiting_by_section(&self) -> (usize, usize) {
         let includes = |path: &str| self.project_is_open(path);
-        self.matching_local_sessions(&includes, true, "", false)
-            .map(|(i, _)| FeedSession::Local(i))
-            .chain(
-                self.matching_vm_threads("", includes)
-                    .map(|(link, _)| FeedSession::Vm(link)),
-            )
+        let mut chats = 0;
+        let mut projects = 0;
+        for (i, session) in self.matching_local_sessions(&includes, true, "", false) {
+            if self.session_bucket(&FeedSession::Local(i)) == super::SessionBucket::Waiting {
+                if session.unbound {
+                    chats += 1;
+                } else {
+                    projects += 1;
+                }
+            }
+        }
+        let vm = self
+            .matching_vm_threads("", includes)
+            .map(|(link, _)| FeedSession::Vm(link))
             .filter(|row| self.session_bucket(row) == super::SessionBucket::Waiting)
-            .count()
+            .count();
+        (chats, projects + vm)
+    }
+
+    pub fn waiting_session_count(&self) -> usize {
+        let (chats, projects) = self.waiting_by_section();
+        chats + projects
     }
 
     fn feed_rows(&self, feed: Feed<'_>, query: &str) -> Vec<FeedRow> {
@@ -220,13 +234,7 @@ impl Workspace {
             Feed::General { .. } => false,
             Feed::Overview | Feed::Dashboard { .. } => self.project_is_open(path),
         };
-        let include_unbound = match feed {
-            Feed::Sidebar { project, .. } => {
-                project.is_none()
-                    && self.preferences.session_scope == super::SessionScope::AllProjects
-            }
-            _ => true,
-        };
+        let include_unbound = !matches!(feed, Feed::Sidebar { .. });
         let archived = matches!(
             feed,
             Feed::Sidebar { archived: true, .. }

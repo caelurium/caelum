@@ -553,13 +553,15 @@ fn two_thousand_entries_and_six_streams_keep_the_native_tree_bounded() {
 }
 
 #[test]
-fn sidebar_navigation_keeps_one_labelled_column_with_vertical_focus() {
+fn sidebar_navigation_keeps_six_labels_and_moves_focus_by_row() {
     let mut rt = design_runtime("session-feed", (800., 620.));
     let destinations = [
         ("nav-home", "Home"),
         ("nav-overview", "Overview"),
         ("nav-pull-requests", "Pull requests"),
         ("nav-automations", "Automations"),
+        ("nav-chats", "Chats"),
+        ("nav-projects", "Projects"),
     ];
     for (width, height) in [(312., 620.), (200., 620.), (312., 1000.), (200., 1000.)] {
         rt.set_viewport((800., height), 1.);
@@ -569,8 +571,9 @@ fn sidebar_navigation_keeps_one_labelled_column_with_vertical_focus() {
         });
         advance(&mut rt, 0.4);
         let nav = element(&rt, "sidebar-navigation");
+        let paired = height == 620.;
         let mut bottom = nav.rect[1];
-        for (id, label) in destinations {
+        for (i, (id, label)) in destinations.into_iter().enumerate() {
             let item = element(&rt, id);
             assert_eq!(item.label.as_deref(), Some(label));
             assert!(
@@ -588,16 +591,39 @@ fn sidebar_navigation_keeps_one_labelled_column_with_vertical_focus() {
                 }),
                 "{label}"
             );
-            assert!(item.rect[1] >= bottom);
-            bottom = item.rect[1] + item.rect[3];
-            assert!((item.visible[2] - nav.rect[2]).abs() <= 1.);
+            if paired && i % 2 == 1 {
+                let left = element(&rt, destinations[i - 1].0).rect;
+                assert_eq!(item.rect[1], left[1]);
+                assert!(item.rect[0] >= left[0] + left[2]);
+            } else {
+                assert!(item.rect[1] >= bottom);
+                bottom = item.rect[1] + item.rect[3];
+            }
+            if !paired {
+                assert!((item.visible[2] - nav.rect[2]).abs() <= 1.);
+            }
             assert!(item.visible[3] >= 30. && item.focused, "{id}");
-            key(&mut rt, Key::Down, Mods::default());
+            key(
+                &mut rt,
+                if paired { Key::Right } else { Key::Down },
+                Mods::default(),
+            );
         }
         assert!(element(&rt, "nav-home").focused);
-        for (id, _) in destinations.into_iter().rev() {
+        if paired {
             key(&mut rt, Key::Up, Mods::default());
-            assert!(element(&rt, id).focused, "{id}");
+            assert!(element(&rt, "nav-chats").focused);
+            key(&mut rt, Key::Right, Mods::default());
+            assert!(element(&rt, "nav-projects").focused);
+            key(&mut rt, Key::Down, Mods::default());
+            assert!(element(&rt, "nav-overview").focused);
+            key(&mut rt, Key::Left, Mods::default());
+            assert!(element(&rt, "nav-home").focused);
+        } else {
+            for (id, _) in destinations.into_iter().rev() {
+                key(&mut rt, Key::Up, Mods::default());
+                assert!(element(&rt, id).focused, "{id}");
+            }
         }
         key(&mut rt, Key::Tab, Mods::default());
         assert!(element(&rt, "open-launcher").focused);

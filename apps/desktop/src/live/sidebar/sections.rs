@@ -68,10 +68,6 @@ impl Live {
     pub(crate) fn showing_chats(&self) -> bool {
         Feed::for_view(self) == Feed::General
     }
-
-    pub(crate) fn show_projects(&mut self) {
-        self.feed.sections.showing_chats = false;
-    }
 }
 
 pub(super) fn new_session_default(s: &mut Workspace) {
@@ -98,7 +94,7 @@ pub(super) fn new_session_default(s: &mut Workspace) {
     l.start_draft(checkout, provider, None);
 }
 
-pub(crate) fn open_section(s: &mut Workspace, chats: bool) {
+pub(crate) fn open_section(s: &mut Workspace, chats: bool, tx: &mut Tx) {
     let l = live_mut(s);
     l.commands.sessions = None;
     l.panels.clear_routes();
@@ -124,6 +120,8 @@ pub(crate) fn open_section(s: &mut Workspace, chats: bool) {
             if let Some(path) = project.cloned() {
                 let provider = l.app.project_default_provider(&path);
                 l.start_draft(Some(path), provider, None);
+            } else {
+                crate::live::open_project(s, tx);
             }
         }
     }

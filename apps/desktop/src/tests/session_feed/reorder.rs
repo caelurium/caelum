@@ -215,7 +215,7 @@ fn the_last_project_can_be_closed_from_the_picker_without_a_group_heading() {
 fn standalone_ssh_can_move_alongside_a_single_local_project() {
     use caelum_core::application::{Provider, Scope};
 
-    let mut rt = design_runtime("session-feed", (1280., 1000.));
+    let mut rt = design_runtime("session-feed-colours", (1280., 1000.));
     rt.update(|s, _| {
         live_mut(s)
             .app

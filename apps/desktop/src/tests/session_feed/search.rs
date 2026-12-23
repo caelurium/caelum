@@ -1,12 +1,6 @@
 use super::*;
 use crate::live::{live, live_mut};
 
-fn switch_to(rt: &mut Runtime<Workspace>, destination: &str) {
-    click(rt, "open-launcher");
-    click(rt, destination);
-    advance(rt, 0.3);
-}
-
 #[test]
 fn returning_to_projects_restores_the_list_even_when_selection_is_offscreen() {
     let mut rt = design_runtime("session-feed-colours", (800., 620.));
@@ -14,8 +8,10 @@ fn returning_to_projects_restores_the_list_even_when_selection_is_offscreen() {
     reveal(&mut rt, "thread-group-project-/projects/tools");
     advance(&mut rt, 0.3);
     let before = element(&rt, "thread-group-project-/projects/tools").rect[1];
-    switch_to(&mut rt, "launch-general");
-    switch_to(&mut rt, "launch-all-projects");
+    click(&mut rt, "nav-chats");
+    advance(&mut rt, 0.3);
+    click(&mut rt, "nav-projects");
+    advance(&mut rt, 0.3);
     let after = element(&rt, "thread-group-project-/projects/tools").rect[1];
     assert!((before - after).abs() < 1., "{before} -> {after}");
     assert_eq!(live(&rt.state).app.selected, Some(6));
@@ -24,21 +20,20 @@ fn returning_to_projects_restores_the_list_even_when_selection_is_offscreen() {
 #[test]
 fn destinations_resume_drafts_and_scope_search_and_archives() {
     let mut rt = design_runtime("session-feed-colours", (800., 620.));
+    assert!(element(&rt, "nav-projects").item_selected);
+    assert!(!element(&rt, "nav-chats").item_selected);
     fill(&mut rt, "live-draft-0", "Project draft");
     click(&mut rt, "search-sessions");
     fill(&mut rt, "session-search", "Workshop");
-    assert!(rt.find("live-session-8").is_some());
-    click(&mut rt, "open-launcher");
-    fill(&mut rt, "launch-search", "General");
-    key(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.find("live-session-8").is_none());
+    click(&mut rt, "nav-chats");
     advance(&mut rt, 0.3);
     assert_eq!(live(&rt.state).app.selected, Some(8));
+    assert!(element(&rt, "nav-chats").item_selected);
+    assert!(!element(&rt, "nav-projects").item_selected);
     assert!(rt.find("t-local-8").is_some());
     assert!(rt.find("session-search").is_none());
-    assert_eq!(
-        element(&rt, "sidebar-project-name").text.as_deref(),
-        Some("General")
-    );
+    assert!(rt.find("open-launcher").is_none());
     assert!(rt.find("live-session-0").is_none());
     assert!(rt.find("thread-group-today").is_some());
     fill(&mut rt, "live-draft-8", "Chat draft");
@@ -47,13 +42,15 @@ fn destinations_resume_drafts_and_scope_search_and_archives() {
     assert!(rt.find("live-session-8").is_some());
     assert!(rt.find("t-local-8").is_none());
     click(&mut rt, "toggle-archived");
-    switch_to(&mut rt, "launch-all-projects");
+    click(&mut rt, "nav-projects");
+    advance(&mut rt, 0.3);
     let l = live(&rt.state);
     assert!(!l.panels.archived);
     assert_eq!(l.app.selected, Some(0));
     assert_eq!(l.drafts[0].text, "Project draft");
+    assert!(rt.find("live-session-8").is_none());
     assert!(rt.find("t-local-8").is_none());
-    click(&mut rt, "live-session-8");
+    click(&mut rt, "nav-chats");
     advance(&mut rt, 0.3);
     assert_eq!(live(&rt.state).drafts[8].text, "Chat draft");
     assert!(rt.find("t-local-8").is_some());
@@ -64,32 +61,35 @@ fn destinations_resume_drafts_and_scope_search_and_archives() {
 }
 
 #[test]
-fn general_from_a_project_with_no_chats_starts_and_resumes_a_draft() {
+fn chats_starts_and_resumes_an_unsent_draft_outside_the_project_picker() {
     let mut rt = design_runtime("session-feed-current", (800., 620.));
     let before = live(&rt.state).app.sessions.len();
-    switch_to(&mut rt, "launch-general");
+    click(&mut rt, "nav-chats");
+    advance(&mut rt, 0.3);
     let l = live(&rt.state);
     assert!(l.showing_chats());
     assert_eq!(l.app.selected, Some(before));
     fill(&mut rt, &format!("live-draft-{before}"), "Keep this chat");
+    click(&mut rt, "nav-projects");
+    advance(&mut rt, 0.3);
+    assert!(!live(&rt.state).showing_chats());
     click(&mut rt, "open-launcher");
-    assert!(element(&rt, "launch-general").item_selected);
+    assert!(rt.find("launch-general").is_none());
     assert!(rt.find("launch-all-projects").is_none());
     click(&mut rt, &launch_key("/projects/rune"));
     advance(&mut rt, 0.3);
-    assert!(!live(&rt.state).showing_chats());
-    switch_to(&mut rt, "launch-general");
-    let l = live(&rt.state);
-    assert_eq!(l.app.selected, Some(before));
-    assert_eq!(l.drafts[before].text, "Keep this chat");
-    click(&mut rt, "nav-home");
-    advance(&mut rt, 0.3);
-    switch_to(&mut rt, &launch_key("/projects/rune"));
     assert_eq!(
         element(&rt, "sidebar-project-name").text.as_deref(),
         Some("rune")
     );
-    assert_eq!(live(&rt.state).drafts[before].text, "Keep this chat");
+    click(&mut rt, "nav-overview");
+    advance(&mut rt, 0.3);
+    assert!(!element(&rt, "nav-projects").item_selected);
+    click(&mut rt, "nav-chats");
+    advance(&mut rt, 0.3);
+    let l = live(&rt.state);
+    assert_eq!(l.app.selected, Some(before));
+    assert_eq!(l.drafts[before].text, "Keep this chat");
 }
 
 #[test]
@@ -99,10 +99,7 @@ fn home_keeps_folded_projects_searchable_across_draft_destinations() {
     click(&mut rt, glance);
     click(&mut rt, "nav-home");
     advance(&mut rt, 0.3);
-    assert_eq!(
-        element(&rt, "thread-group-project-").label.as_deref(),
-        Some("General threads")
-    );
+    assert!(rt.find("thread-group-project-").is_none());
     assert_eq!(element(&rt, glance).expanded, Some(false));
     assert!(rt.find("live-session-3").is_some());
 
@@ -112,7 +109,7 @@ fn home_keeps_folded_projects_searchable_across_draft_destinations() {
     advance(&mut rt, 0.3);
     assert_current_project(&rt, "rune", "/projects/rune");
     assert_eq!(element(&rt, glance).expanded, Some(false));
-    assert!(rt.find("live-session-8").is_some());
+    assert!(rt.find("live-session-8").is_none());
     assert!(rt.find("live-session-0").is_some());
 
     click(&mut rt, "search-sessions");

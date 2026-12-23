@@ -478,9 +478,7 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
     let picker_open = crate::palette::destinations::picker_shown(l);
     let compact = s.sidebar.width() < 232.;
     let all = feed.by_project(&l.app, l.panels.archived);
-    let general = *feed == Feed::General;
-    let project = project.filter(|_| !general);
-    let name = project.map_or(if general { "General" } else { "Projects" }, |path| {
+    let name = project.map_or("Projects", |path| {
         crate::checkouts::project_name(&l.app, path)
     });
     let help = project.map_or_else(
@@ -499,7 +497,17 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
         .gap(if compact { 0. } else { 1. })
         .center_y()
         .hover_group()
-        .child({
+        .child(if *feed == Feed::General {
+            ui::Button::new("New chat")
+                .icon(&PLUS)
+                .variant(rune_kit::ButtonVariant::Ghost)
+                .on_press(sections::new_session_default)
+                .build(k)
+                .h(28.)
+                .self_center()
+                .px(6.)
+                .key("new-session")
+        } else {
             let switcher = k.interactive(
                 row()
                     .h(28.0)
@@ -594,19 +602,14 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
                 .build(k)
                 .key("search-sessions"),
         )
-        .children((general || l.panels.screen != Screen::Home).then(|| {
-            quiet_button(
-                &PLUS,
-                if general {
-                    "New chat"
-                } else {
-                    "New session in this project"
-                },
-            )
-            .on_press(sections::new_session_default)
-            .build(k)
-            .key("new-session")
-        }))
+        .children(
+            (l.panels.screen != Screen::Home && *feed != Feed::General).then(|| {
+                quiet_button(&PLUS, "New session in this project")
+                    .on_press(sections::new_session_default)
+                    .build(k)
+                    .key("new-session")
+            }),
+        )
 }
 
 fn search_field(search: &TextEdit, scoped: bool, archived: bool, k: &Kit) -> El {

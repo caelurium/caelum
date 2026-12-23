@@ -93,9 +93,6 @@ pub(crate) fn select_destination(l: &mut Live, path: Option<&str>) {
     if path.is_some_and(|p| !l.app.checkout_available(p)) {
         return;
     }
-    if path.is_some() {
-        l.show_projects();
-    }
     if l.app.home.draft.project.as_deref() != path || l.app.home.opening() {
         match path {
             Some(path) => l.app.home_select_project(path.into()),

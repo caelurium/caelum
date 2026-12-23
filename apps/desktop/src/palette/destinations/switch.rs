@@ -25,19 +25,16 @@ pub(in crate::palette) fn local(s: &mut Workspace, path: &str) {
         return;
     }
     let l = live_mut(s);
-    // Switching out of General leaves its draft on the chat tab.
     let handled = l.panels.screen == Screen::Conversation
-        && crate::split::composer_target(l).is_some_and(|i| {
-            !l.app.sessions[i].unbound
-                && (l.app.sessions[i].scope.project == path || l.retarget_draft(i, path))
-        });
+        && crate::split::composer_target(l)
+            .is_some_and(|i| l.app.sessions[i].scope.project == path || l.retarget_draft(i, path));
     if !handled {
         crate::checkouts::select(s, path);
     }
     settle(s);
 }
 
-/// Keep the Home draft unbound.
+/// Select the general (unbound) Home draft. General only exists on Home.
 pub(super) fn general(s: &mut Workspace) {
     if live(s).panels.screen == Screen::Home {
         crate::home::select_destination(live_mut(s), None);

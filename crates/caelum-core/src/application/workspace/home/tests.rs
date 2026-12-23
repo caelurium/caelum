@@ -278,10 +278,7 @@ fn home_defaults_to_general_chat_and_attaches_to_project_later() {
     assert!(app.sessions[index].unbound);
     assert!(app.active_project.is_none());
     assert!(std::path::Path::new(&app.sessions[index].scope.project).is_dir());
-    assert_eq!(
-        app.sidebar_sessions(None, "", false),
-        [crate::application::FeedSession::Local(index)]
-    );
+    assert!(app.sidebar_sessions(None, "", false).is_empty());
     assert!(app.sidebar_sessions(Some("/repo"), "", false).is_empty());
     assert_eq!(
         app.general_sidebar_sessions("", false),
