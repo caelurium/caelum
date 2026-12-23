@@ -437,7 +437,10 @@ fn general_chat_starts_from_home_and_attaches_to_a_project_from_heading() {
         element(&rt, "new-session").label.as_deref(),
         Some("New chat")
     );
-    assert!(rt.find("open-launcher").is_none());
+    assert_eq!(
+        element(&rt, "sidebar-project-name").text.as_deref(),
+        Some("General")
+    );
     assert!(rt.find("attach-project").is_some());
 
     // Complete the initial Start command so the session is idle and can be attached to an open project.

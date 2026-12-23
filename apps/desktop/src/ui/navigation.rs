@@ -1,6 +1,6 @@
 use crate::{Workspace, live::live_mut, panels::Screen, ui};
 use caelum_core::application::{Provider, Scope};
-use rune::{Color, El, Icon, Key, KeyEvent, Tx, col, icon, row, text};
+use rune::{Color, El, Icon, icon, row, text};
 use rune_kit::Kit;
 
 pub(crate) const CHAT_ICON: Icon = Icon {
@@ -21,76 +21,23 @@ pub(crate) const OVERVIEW_ICON: Icon = Icon {
     body: r#"<rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="2.2" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="2.2" y="9" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="9" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.4"/>"#,
 };
 
-#[derive(Clone, Copy)]
-enum Style {
-    Icon(f32),
-    Labelled,
-    Text,
-}
-
 fn button(
-    glyph: &'static Icon,
     label: impl Into<String>,
     active: bool,
-    dot: Option<Color>,
-    style: Style,
     k: &Kit,
     on_press: impl Fn(&mut Workspace, &mut rune::Tx) + 'static,
 ) -> El {
-    let fg = if active {
-        k.c.text_base
-    } else {
-        k.c.icon_muted
-    };
-    let bg = if active {
-        ui::tonal_fill(k)
-    } else {
-        Color::TRANSPARENT
-    };
     let label = label.into();
-    let glyph = |size| {
-        icon(glyph, size)
-            .color(fg)
-            .group_color(k.c.icon_base)
-            .a11y_hidden()
-    };
-    let name = |font| {
-        text(&label)
-            .font(font)
-            .color(if active {
-                k.c.text_base
-            } else {
-                k.c.text_muted
-            })
-            .group_color(k.c.text_base)
-            .min_w(0.)
-            .truncate()
-    };
     let face = row()
         .h(30.)
         .center()
-        .radius(k.radius.md)
-        .fill(bg)
+        .radius(8.)
+        .fill(if active {
+            ui::tonal_fill(k)
+        } else {
+            Color::TRANSPARENT
+        })
         .hover_group();
-    let face = match style {
-        Style::Icon(size) => face
-            .w(30.)
-            .child(glyph(size))
-            .children(dot.map(|c| ui::status_dot(c).pin(None, Some(4.0), Some(4.0), None))),
-        Style::Labelled => face
-            .w_full()
-            .px(8.)
-            .gap(7.)
-            .child(glyph(14.))
-            .child(name(k.ty.ui_medium).grow(1.))
-            .children(dot.map(ui::status_dot)),
-        Style::Text => face
-            .w_full()
-            .px(4.)
-            .gap(4.)
-            .child(name(k.ty.small_medium).shrink())
-            .children(dot.map(ui::status_dot)),
-    };
     k.interactive(face)
         .role("button")
         .label(label.clone())
@@ -100,6 +47,32 @@ fn button(
         .focus_selected(active)
         .focus_ring(1.5, 0.0, k.c.border_focus)
         .on_press(on_press)
+}
+
+fn icon_button(
+    glyph: &'static Icon,
+    label: impl Into<String>,
+    active: bool,
+    dot: Option<Color>,
+    k: &Kit,
+    on_press: impl Fn(&mut Workspace, &mut rune::Tx) + 'static,
+) -> El {
+    // Anchor attention to the glyph even when the sidebar buttons grow.
+    let face = row()
+        .size(30., 30.)
+        .center()
+        .child(
+            icon(glyph, 15.)
+                .color(if active {
+                    k.c.icon_base
+                } else {
+                    k.c.icon_muted
+                })
+                .group_color(k.c.icon_base)
+                .a11y_hidden(),
+        )
+        .children(dot.map(|c| ui::status_dot(c).pin(None, Some(2.), Some(2.), None)));
+    button(label, active, k, on_press).w(30.).child(face)
 }
 
 fn provider_status(
@@ -146,19 +119,14 @@ fn provider_status(
 }
 
 pub(super) fn titlebar(l: &crate::live::Live, k: &Kit) -> [El; 2] {
-    destinations(l, k, Style::Icon(15.))
-}
-
-fn destinations(l: &crate::live::Live, k: &Kit, style: Style) -> [El; 2] {
     let screen = l.panels.screen;
-    let waiting = matches!(style, Style::Icon(_)) && l.app.waiting_session_count() > 0;
+    let waiting = l.app.waiting_session_count() > 0;
     [
-        button(
+        icon_button(
             &HOME_ICON,
             "Home",
             screen == Screen::Home,
             None,
-            style,
             k,
             |s, _| {
                 crate::home::open(s);
@@ -166,48 +134,23 @@ fn destinations(l: &crate::live::Live, k: &Kit, style: Style) -> [El; 2] {
             },
         )
         .key("nav-home"),
-        button(
+        icon_button(
             &OVERVIEW_ICON,
             "Overview",
             screen == Screen::Stats
                 || (crate::overview::active(l)
                     && l.overview.tab != crate::overview::Tab::PullRequests),
             waiting.then_some(k.c.warning.fg),
-            style,
             k,
             |s, tx| {
                 crate::overview::open_from_nav(s, crate::overview::Tab::Sessions, tx);
                 s.compact_sidebar.end_peek();
             },
         )
+        .help(ui::shortcut("Overview · ⌘J"))
+        .description(if waiting { "Sessions waiting" } else { "" })
         .key("nav-overview"),
     ]
-}
-
-// Keep one Tab stop and Rune's normal horizontal traversal. Vertical arrows
-// move by a whole row in the paired layout.
-fn paired_key(_: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    const ITEMS: [&str; 6] = [
-        "nav-home",
-        "nav-overview",
-        "nav-pull-requests",
-        "nav-automations",
-        "nav-chats",
-        "nav-projects",
-    ];
-    if ev.mods != Default::default() {
-        return false;
-    }
-    let step = match ev.key {
-        Key::Up => ITEMS.len() - 2,
-        Key::Down => 2,
-        _ => return false,
-    };
-    let Some(i) = ITEMS.iter().position(|&key| tx.focused() == Some(key)) else {
-        return false;
-    };
-    tx.focus(ITEMS[(i + step) % ITEMS.len()], true);
-    true
 }
 
 pub(crate) fn conversation_active(l: &crate::live::Live) -> bool {
@@ -215,20 +158,8 @@ pub(crate) fn conversation_active(l: &crate::live::Live) -> bool {
 }
 
 pub(crate) fn sidebar(l: &crate::live::Live, k: &Kit) -> El {
-    let chats = l.showing_chats();
-    let conversation = conversation_active(l);
-    let (chat_requests, project_requests) = l.app.waiting_by_section();
-    // A peeking sidebar still has a full-width body but reserves zero pane width.
-    // Size against the whole body so an incoming request never moves navigation.
-    let (short, narrow) =
-        rune::memo::window_layout_with("sidebar-threads", |[_, _, w, h]| (h < 720., w < 280.))
-            .unwrap_or_default();
-    let style = if short && narrow {
-        Style::Text
-    } else {
-        Style::Labelled
-    };
-    let pull_requests = button(
+    let [home, overview] = titlebar(l, k);
+    let pull_requests = icon_button(
         &ui::PULL_REQUEST,
         "Pull requests",
         (l.review_visible()
@@ -236,7 +167,6 @@ pub(crate) fn sidebar(l: &crate::live::Live, k: &Kit) -> El {
                 || l.split.active == crate::split::ActivePane::Secondary))
             || (crate::overview::active(l) && l.overview.tab == crate::overview::Tab::PullRequests),
         None,
-        style,
         k,
         |s, tx| {
             crate::overview::open_from_nav(s, crate::overview::Tab::PullRequests, tx);
@@ -244,59 +174,30 @@ pub(crate) fn sidebar(l: &crate::live::Live, k: &Kit) -> El {
         },
     )
     .key("nav-pull-requests");
-    let automations = button(
+    let attention = crate::automations::attention_count(l) > 0;
+    let automations = icon_button(
         &crate::automations::SCHEDULE,
         "Automations",
         l.panels.screen == Screen::Automations,
-        (crate::automations::attention_count(l) > 0).then_some(k.c.warning.fg),
-        style,
+        attention.then_some(k.c.warning.fg),
         k,
         |s, _| {
             crate::automations::open_active(s);
             s.compact_sidebar.end_peek();
         },
     )
+    .description(if attention { "Runs need attention" } else { "" })
     .key("nav-automations");
-    let nav = col()
+    row()
         .key("sidebar-navigation")
         .role("navigation")
         .label("Workspace navigation")
         .focus_group()
         .w_full()
-        .py(4.0)
-        .gap(2.0);
-    let nav = if short {
-        nav.equal_columns(2).on_key(paired_key)
-    } else {
-        nav
-    };
-    nav.children(destinations(l, k, style))
-        .child(pull_requests)
-        .child(automations)
-        .children(
-            [
-                ("nav-chats", "Chats", &CHAT_ICON, true, chat_requests),
-                (
-                    "nav-projects",
-                    "Projects",
-                    &ui::FOLDER,
-                    false,
-                    project_requests,
-                ),
-            ]
-            .map(|(key, name, glyph, is_chat, waiting)| {
-                button(
-                    glyph,
-                    name,
-                    conversation && chats == is_chat,
-                    (waiting > 0 && chats != is_chat).then_some(k.c.warning.fg),
-                    style,
-                    k,
-                    move |s, tx| crate::live::open_section(s, is_chat, tx),
-                )
-                .key(key)
-            }),
-        )
+        .h(32.)
+        .center_y()
+        .gap(4.)
+        .children([home, overview, pull_requests, automations].map(|item| item.grow(1.)))
 }
 
 pub(crate) fn footer(l: &crate::live::Live, k: &Kit) -> El {
@@ -308,26 +209,36 @@ pub(crate) fn footer(l: &crate::live::Live, k: &Kit) -> El {
         .gap(4.0)
         .py(8.0)
         .child(
-            button(
-                &ui::SETTINGS,
-                "Settings",
-                false,
-                None,
-                Style::Labelled,
-                k,
-                |s, _| crate::settings::open(live_mut(s)),
-            )
+            button("Settings", false, k, |s, _| {
+                crate::settings::open(live_mut(s))
+            })
             .key("nav-settings")
             .w(0.)
-            .grow(1.),
+            .grow(1.)
+            .px(8.)
+            .gap(7.)
+            .child(
+                icon(&ui::SETTINGS, 14.)
+                    .color(k.c.icon_muted)
+                    .group_color(k.c.icon_base)
+                    .a11y_hidden(),
+            )
+            .child(
+                text("Settings")
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_muted)
+                    .group_color(k.c.text_base)
+                    .min_w(0.)
+                    .grow(1.)
+                    .truncate(),
+            ),
         )
         .child(
-            button(
+            icon_button(
                 ui::provider_glyph(provider),
                 format!("{} · {status}", provider.name()),
                 false,
                 Some(status_ink),
-                Style::Icon(14.),
                 k,
                 move |s, _| {
                     crate::settings::open(live_mut(s));

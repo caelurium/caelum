@@ -629,12 +629,9 @@ fn feed_filters_and_scope_keep_session_identity_drafts_and_saved_preferences() {
 fn mounted_sessions(rt: &Runtime<Workspace>) -> usize {
     rt.elements()
         .iter()
-        .filter(|e| {
-            !e.exiting
-                && e.key
-                    .as_ref()
-                    .is_some_and(|k| k.starts_with("live-session-"))
-        })
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.key.as_deref())
+        .filter(|key| key.starts_with("live-session-"))
         .count()
 }
 
@@ -667,9 +664,11 @@ fn thousands_of_sessions_mount_only_a_window_and_keyboard_reaches_later_rows() {
     advance(&mut rt, 0.3);
     let mounted = mounted_sessions(&rt);
     let app = &rt.state.live.as_ref().unwrap().app;
-    // Each project has its own virtual window, including offscreen sections.
+    // Each project mounts one viewport plus overscan, even offscreen.
+    let height = element(&rt, "sidebar-scroll").rect[3];
+    let window = (height / crate::live::SESSION_ROW_HEIGHT).ceil() as usize + 2;
     assert!(
-        mounted <= 10 * app.projects.len(),
+        mounted <= window * app.projects.len(),
         "mounted {mounted} session rows"
     );
     let mut order = app.session_feed(None, "", false);

@@ -99,12 +99,15 @@ impl Feed {
         {
             return false;
         }
-        // Standalone SSH checkouts can be the second group even
-        // when the switcher has just one local project.
+        // General and standalone SSH checkouts can be the second group
+        // even when the switcher has just one local project.
         let local = app.projects.iter().map(|p| app.group_path(&p.path));
         let others = app.sessions.iter().filter_map(|session| {
             if session.pinned || session.archived() || session.forgotten() {
                 return None;
+            }
+            if session.unbound {
+                return (!session.composer_draft()).then_some("");
             }
             let path = &session.scope.project;
             app.native_checkout(path)?.ssh_machine_id()?;
@@ -450,12 +453,15 @@ pub(super) fn header(
                 .children(count_label),
         ),
         Group::Project(path) => {
-            let name = crate::checkouts::project_name(&l.app, path);
+            let project = (!path.is_empty()).then_some(path.as_str());
+            let name = project.map_or("General", |path| {
+                crate::checkouts::project_name(&l.app, path)
+            });
             let title = title
                 .h(PROJECT_HEIGHT)
                 .px(6.)
                 .gap(6.)
-                .child(l.feed.project_badge(&l.app, Some(path), k))
+                .child(l.feed.project_badge(&l.app, project, k))
                 .child(
                     text(name)
                         .font(if active {

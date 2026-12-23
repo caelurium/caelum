@@ -209,6 +209,8 @@ fn project_picker_skips_saved_hosts_in_search_and_keyboard_navigation() {
     assert!(element(&rt, "launcher-projects-scroll").scroll_axes[1]);
     click(&mut rt, "launch-search");
     key(&mut rt, Key::Up, Mods::default());
+    assert!(element(&rt, "launch-general").fill.a > 0.);
+    key(&mut rt, Key::Up, Mods::default());
     advance(&mut rt, 0.2);
     let row = element(&rt, &launch_key("/projects/website"));
     assert!(row.visible[3] >= row.rect[3] - 1.0, "{row:?}");

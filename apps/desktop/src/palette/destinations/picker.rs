@@ -29,8 +29,16 @@ pub(crate) struct Picker {
 }
 
 impl Picker {
+    fn sidebar(&self) -> bool {
+        self.anchor.as_deref() == Some("open-launcher")
+    }
+
     pub(super) fn first_choice(&self, l: &Live, query: &str) -> Option<Choice> {
-        Results::new(l, self, query).choices.into_iter().next()
+        let results = Results::new(l, self, query);
+        // Keep Right ready to expand the first project on open.
+        let skip_general =
+            self.sidebar() && query.is_empty() && !l.showing_chats() && results.choices.len() > 1;
+        results.choices.into_iter().nth(usize::from(skip_general))
     }
 
     pub(super) fn reset_for_search(&mut self) {
@@ -93,7 +101,7 @@ pub(crate) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> bool {
     let Mode::Projects(picker) = &state.mode else {
         return false;
     };
-    let title = if live(s).panels.screen == Screen::Home {
+    let title = if live(s).panels.screen == Screen::Home && !picker.sidebar() {
         "Choose a destination"
     } else {
         "Projects"
@@ -152,10 +160,16 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
         .gap(2.0)
         .role("list")
         .label("Projects, worktrees and VMs");
-    if results.general {
-        list = list.child(rows::general(l, k, focused));
+    for choice in &results.choices {
+        let (name, selected) = match choice {
+            Choice::AllProjects => ("All projects", false),
+            Choice::General => ("General", l.showing_chats()),
+            Choice::NoProject => ("No project", l.app.home.draft.project.is_none()),
+            _ => break,
+        };
+        list = list.child(rows::scope(choice.clone(), name, selected, k, focused));
     }
-    if results.groups.is_empty() && !results.general {
+    if results.groups.is_empty() && results.choices.is_empty() {
         list = list.child(
             ui::caption("No matching destinations", k)
                 .px(8.0)
@@ -221,7 +235,9 @@ fn view(s: &Workspace, k: &Kit, state: &State, picker: &Picker, outer: f32, heig
 
 fn activate(s: &mut Workspace, choice: &Choice) {
     match choice {
-        Choice::General => switch::general(s),
+        Choice::AllProjects => crate::live::open_section(s, false),
+        Choice::General => crate::live::open_section(s, true),
+        Choice::NoProject => switch::general(s),
         Choice::Project(path) | Choice::Local(path) => switch::local(s, path),
         Choice::Vm(id) => switch::vm(s, id),
         Choice::Ssh(..) => unreachable!("SSH hosts are only listed in the new-session launcher"),

@@ -68,6 +68,10 @@ impl Live {
     pub(crate) fn showing_chats(&self) -> bool {
         Feed::for_view(self) == Feed::General
     }
+
+    pub(crate) fn show_projects(&mut self) {
+        self.feed.sections.showing_chats = false;
+    }
 }
 
 pub(super) fn new_session_default(s: &mut Workspace) {
@@ -94,19 +98,17 @@ pub(super) fn new_session_default(s: &mut Workspace) {
     l.start_draft(checkout, provider, None);
 }
 
-pub(crate) fn open_section(s: &mut Workspace, chats: bool, tx: &mut Tx) {
+pub(crate) fn open_section(s: &mut Workspace, chats: bool) {
     let l = live_mut(s);
     l.commands.sessions = None;
     l.panels.clear_routes();
     l.panels.set_overlay(None);
     l.reveal_new_session();
-    let rows = if chats {
-        l.app.general_sidebar_sessions("", false)
-    } else {
-        l.app.dashboard_sessions("", false)
-    };
+    // The last tab can be an unsent draft, which the sidebar feed omits.
     let last = l.feed.sections.place(chats).last.as_ref();
-    let target = rows
+    let target = l
+        .app
+        .dashboard_sessions("", false)
         .into_iter()
         .filter(|row| row.project_group(&l.app).is_none() == chats && row.can_open(&l.app))
         .max_by_key(|row| (Some(row) == last, row.last_activity(&l.app)));
@@ -122,8 +124,6 @@ pub(crate) fn open_section(s: &mut Workspace, chats: bool, tx: &mut Tx) {
             if let Some(path) = project.cloned() {
                 let provider = l.app.project_default_provider(&path);
                 l.start_draft(Some(path), provider, None);
-            } else {
-                crate::live::open_project(s, tx);
             }
         }
     }

@@ -241,7 +241,7 @@ impl Workspace {
         }
         let path = &session.scope.project;
         let project = if session.unbound {
-            "Chats"
+            "General chats"
         } else {
             let group = self.session_group(path);
             self.projects

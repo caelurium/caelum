@@ -53,7 +53,6 @@ impl Child {
 }
 
 pub(super) struct Results {
-    pub(super) general: bool,
     pub(super) groups: Vec<Group>,
     pub(super) choices: Vec<Choice>,
 }
@@ -63,13 +62,26 @@ impl Results {
         let app = &l.app;
         let query = query.trim().to_lowercase();
         let home = l.panels.screen == Screen::Home;
-        let selected = crate::checkouts::displayed_checkout(l);
+        let chats = picker.sidebar() && l.showing_chats();
+        let selected = if chats {
+            None
+        } else {
+            crate::checkouts::displayed_checkout(l)
+        };
         let mut choices = Vec::new();
-        let general = home
-            && picker.anchor.as_deref() != Some("open-launcher")
-            && (query.is_empty() || "no project".contains(&query));
-        if general {
-            choices.push(Choice::General);
+        if chats
+            && !app.projects.is_empty()
+            && app.preferences.session_scope == caelum_core::application::SessionScope::AllProjects
+            && matches_terms(&query, &["All projects"])
+        {
+            choices.push(Choice::AllProjects);
+        }
+        if picker.sidebar() {
+            if matches_terms(&query, &["General chats"]) {
+                choices.push(Choice::General);
+            }
+        } else if home && "no project".contains(&query) {
+            choices.push(Choice::NoProject);
         }
         let mut groups = Vec::new();
         let mut seen = HashSet::new();
@@ -187,11 +199,7 @@ impl Results {
                 children,
             });
         }
-        Self {
-            general,
-            groups,
-            choices,
-        }
+        Self { groups, choices }
     }
 }
 

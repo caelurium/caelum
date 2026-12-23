@@ -484,39 +484,49 @@ fn two_thousand_entries_and_six_streams_keep_the_native_tree_bounded() {
 }
 
 #[test]
-fn sidebar_navigation_keeps_its_labels_and_moves_focus_by_row() {
+fn sidebar_navigation_is_one_icon_row_with_horizontal_focus() {
     let mut rt = design_runtime("session-feed", (800., 620.));
+    let destinations = [
+        ("nav-home", "Home"),
+        ("nav-overview", "Overview"),
+        ("nav-pull-requests", "Pull requests"),
+        ("nav-automations", "Automations"),
+    ];
     for (width, height) in [(312., 620.), (200., 620.), (312., 1000.), (200., 1000.)] {
         rt.set_viewport((800., height), 1.);
         rt.update(|s, tx| {
             s.sidebar.set_width(width);
-            tx.focus("nav-projects", true);
+            tx.focus("nav-home", true);
         });
         advance(&mut rt, 0.4);
         let nav = element(&rt, "sidebar-navigation");
-        let chats = element(&rt, "nav-chats").rect;
-        let projects = element(&rt, "nav-projects").rect;
-        let labels: Vec<_> = rt
-            .elements()
-            .into_iter()
-            .filter(|e| !e.exiting && e.path.starts_with(&nav.path) && e.text.is_some())
-            .collect();
-        assert_eq!(labels.len(), 6);
-        for label in labels {
-            assert!(!label.text_cut && label.visible[2] > 0., "{label:?}");
+        assert_eq!(nav.rect[3], 32.);
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| { !e.exiting && e.path.starts_with(&nav.path) && e.text.is_some() })
+        );
+        let first = element(&rt, "nav-home").rect;
+        for (id, label) in destinations {
+            let item = element(&rt, id);
+            assert_eq!(item.label.as_deref(), Some(label));
+            assert!(
+                item.help
+                    .as_deref()
+                    .is_some_and(|help| help.starts_with(label))
+            );
+            assert_eq!(item.rect[1], first[1]);
+            assert!((item.visible[2] - first[2]).abs() <= 1.);
+            assert!(item.visible[3] >= 30. && item.focused, "{id}");
+            key(&mut rt, Key::Right, Mods::default());
         }
-        key(&mut rt, Key::Up, Mods::default());
-        if height == 620. {
-            assert_eq!(chats[1], projects[1]);
-            assert!(element(&rt, "nav-automations").focused);
+        assert!(element(&rt, "nav-home").focused);
+        for (id, _) in destinations.into_iter().rev() {
             key(&mut rt, Key::Left, Mods::default());
-            assert!(element(&rt, "nav-pull-requests").focused);
-            key(&mut rt, Key::Down, Mods::default());
-        } else {
-            assert_eq!(chats[0], projects[0]);
-            assert!(chats[1] + chats[3] <= projects[1]);
+            assert!(element(&rt, id).focused, "{id}");
         }
-        assert!(element(&rt, "nav-chats").focused);
+        key(&mut rt, Key::Tab, Mods::default());
+        assert!(element(&rt, "open-launcher").focused);
         assert!(element(&rt, "live-session-0").item_selected);
     }
 }
@@ -538,7 +548,7 @@ fn sidebar_owns_navigation_and_tabs_align_with_the_main_pane() {
     for screen in [crate::panels::Screen::Files, crate::panels::Screen::Changes] {
         rt.update(|s, _| crate::panels::show(s, screen));
         advance(&mut rt, 0.4);
-        assert!(element(&rt, "nav-overview").visible[2] >= 120.0);
+        assert!(element(&rt, "nav-overview").visible[2] >= 30.);
         let titlebar = element(&rt, "workspace-titlebar");
         assert!(
             element(&rt, "sidebar-navigation").rect[1] >= titlebar.rect[3] - 1.0,

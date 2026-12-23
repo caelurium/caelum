@@ -194,8 +194,9 @@ interactions = {
         {"t": 0.95, "type": "move", "key": "close-thread-group-project-/projects/rune"},
     ]),
     "sidebar-chats": ("session-feed-chats", [
-        {"t": 0.2, "key": "nav-chats"},
-        {"t": 0.4, "type": "move", "x": 0, "y": 0},
+        {"t": 0.2, "key": "open-launcher"},
+        {"t": 0.4, "key": "launch-general"},
+        {"t": 0.6, "type": "move", "x": 0, "y": 0},
     ]),
     "session-feed-drag": ("session-feed-colours", [
         {"t": 0.2, "type": "down", "key": "thread-group-project-/projects/glance"},
@@ -535,8 +536,8 @@ EXPECTATIONS = {
     ),
     # Let Home's background decode during real frames, as it does at launch.
     "home": Expect((("image", "Caelum"), ("form", "Start a new session"))),
-    "home-all-projects": Expect((("form", "Start a new session"), ("button", "Chats"), ("button", "rune threads"))),
-    "sidebar-chats": Expect((("button", "Projects"), ("button", "New chat")), texts=("Workshop notes",)),
+    "home-all-projects": Expect((("form", "Start a new session"), ("button", "General threads"), ("button", "rune threads"))),
+    "sidebar-chats": Expect((("button", "New chat"),), texts=("General", "Workshop notes")),
     "home-empty": Expect((("image", "Caelum"), ("textbox", "Home message"), ("button", "Clone repository…"))),
     "home-draft": Expect((("button", "Remove src/workspace.rs"),), texts=("Help me make a little room",)),
     "home-continue-on-vm": Expect(

@@ -344,7 +344,9 @@ fn launch(s: &mut Workspace, path: &str) {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Choice {
+    AllProjects,
     General,
+    NoProject,
     Project(String),
     Local(String),
     Vm(String),
@@ -361,7 +363,8 @@ impl Choice {
 
     fn key(&self) -> String {
         match self {
-            Self::General => "launch-general".to_owned(),
+            Self::AllProjects => "launch-all-projects".to_owned(),
+            Self::General | Self::NoProject => "launch-general".to_owned(),
             Self::Project(path) | Self::Local(path) => crate::code_view::source_key(path, "launch"),
             Self::Vm(id) => format!("launch-vm-{id}"),
             Self::Ssh(id, _) => format!("launch-ssh-{id}"),
@@ -544,7 +547,9 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Choice::Local(path) | Choice::Project(path) => launch(s, path),
         Choice::Vm(id) => crate::remote::new_session(s, id),
         Choice::Ssh(id, folder) => crate::remote::show_ssh_match(s, id, folder.as_deref()),
-        Choice::General => unreachable!("General is only available on Home"),
+        Choice::General | Choice::NoProject | Choice::AllProjects => {
+            unreachable!("Only available in the project picker")
+        }
     })
 }
 
