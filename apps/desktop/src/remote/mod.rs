@@ -56,7 +56,7 @@ pub(crate) use threads::start_displayed as new_thread;
 use crate::{
     Workspace,
     live::{Live, live, live_mut},
-    settings::heading,
+    settings::{group_heading, group_rows, heading},
     ui,
 };
 use caelum_core::remote::Connection;
@@ -225,52 +225,49 @@ pub(crate) fn pinned_for_project(s: &Workspace, k: &Kit, project: &str) -> Optio
 }
 
 pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
-    let mut view = col()
+    let view = col()
         .w_full()
         .gap(16.0)
         .child(heading("Remote machines", "", k));
     if let Some(machine) = personal::machine_settings(s, k) {
         return view.child(machine);
     }
-    view = view
-        .child(personal::list(s, k))
-        .child(ui::divider(k))
-        .child(connection(s, k));
-    if let Some(list) = &live(s).app.remote.inventory {
-        let mut machines = col().w_full().role("list").label("Boat machines");
-        if list.machines.is_empty() {
+    view.child(personal::list(s, k)).child(boat(s, k, true))
+}
+
+fn boat_machines(l: &Live, k: &Kit) -> Option<El> {
+    let list = l.app.remote.inventory.as_ref()?;
+    let mut machines = col().w_full().role("list").label("Boat machines");
+    if list.machines.is_empty() {
+        machines = machines.child(
+            row()
+                .w_full()
+                .py(10.0)
+                .child(ui::caption("No machines yet", k)),
+        );
+    } else {
+        for (index, machine) in list.machines.iter().enumerate() {
+            if index > 0 {
+                machines = machines.child(ui::divider(k));
+            }
             machines = machines.child(
                 row()
                     .w_full()
+                    .min_h(56.0)
                     .py(10.0)
-                    .child(ui::caption("No machines yet", k)),
+                    .gap(10.0)
+                    .center_y()
+                    .child(machine_identity(
+                        &machine.name,
+                        &machine.key.id,
+                        crate::theme::row_title(k),
+                        k,
+                    ))
+                    .child(machine_status(&machine.state, k)),
             );
-        } else {
-            for (index, machine) in list.machines.iter().enumerate() {
-                if index > 0 {
-                    machines = machines.child(ui::divider(k));
-                }
-                machines = machines.child(
-                    row()
-                        .w_full()
-                        .min_h(56.0)
-                        .px(8.0)
-                        .py(10.0)
-                        .gap(10.0)
-                        .center_y()
-                        .child(machine_identity(
-                            &machine.name,
-                            &machine.key.id,
-                            crate::theme::row_title(k),
-                            k,
-                        ))
-                        .child(machine_status(&machine.state, k)),
-                );
-            }
         }
-        view = view.child(machines);
     }
-    view
+    Some(machines)
 }
 
 fn connect(s: &mut Workspace) {
@@ -286,6 +283,10 @@ fn connect(s: &mut Workspace) {
 }
 
 fn connection(s: &Workspace, k: &Kit) -> El {
+    boat(s, k, false)
+}
+
+fn boat(s: &Workspace, k: &Kit, settings: bool) -> El {
     let l = live(s);
     let remote = &l.app.remote;
     let busy = matches!(remote.connection, Connection::Loading(_));
@@ -304,11 +305,13 @@ fn connection(s: &Workspace, k: &Kit) -> El {
                     .center_y()
                     .flex_wrap()
                     .gap(8.0)
-                    .child(
+                    .child(if settings {
+                        group_heading("Boat", k)
+                    } else {
                         rune::text("Boat")
                             .font(crate::theme::section_title())
-                            .color(k.c.text_base),
-                    )
+                            .color(k.c.text_base)
+                    })
                     .children(
                         remote
                             .inventory
@@ -372,46 +375,53 @@ fn connection(s: &Workspace, k: &Kit) -> El {
                     ),
             ),
     );
-    if (!connected || editing) && !l.remote.browser_sign_in {
-        view = view.child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    ui::field(&l.remote.key, "Boat API key", "Boat API key (optional)", k)
-                        .secure()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .key("boat-api-key")
-                        .on_input_key(|s: &mut Workspace, ev, _| {
-                            if ev.key != rune::Key::Enter {
-                                return false;
-                            }
-                            connect(s);
-                            true
-                        })
-                        .on_edit(|s: &mut Workspace| &mut live_mut(s).remote.key),
-                )
-                .child(
-                    ui::Button::new(if l.remote.key.text.trim().is_empty() {
-                        "Sign in with Boat"
-                    } else if connected {
-                        "Update key"
-                    } else {
-                        "Connect Boat"
+    let sign_in = ((!connected || editing) && !l.remote.browser_sign_in).then(|| {
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(
+                ui::field(&l.remote.key, "Boat API key", "Boat API key (optional)", k)
+                    .secure()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .key("boat-api-key")
+                    .on_input_key(|s: &mut Workspace, ev, _| {
+                        if ev.key != rune::Key::Enter {
+                            return false;
+                        }
+                        connect(s);
+                        true
                     })
-                    .variant(if connected {
-                        rune_kit::ButtonVariant::Neutral
-                    } else {
-                        rune_kit::ButtonVariant::Contrast
-                    })
-                    .disabled(busy)
-                    .on_press(connect)
-                    .build(k)
-                    .key("connect-boat"),
-                ),
-        );
+                    .on_edit(|s: &mut Workspace| &mut live_mut(s).remote.key),
+            )
+            .child(
+                ui::Button::new(if l.remote.key.text.trim().is_empty() {
+                    "Sign in with Boat"
+                } else if connected {
+                    "Update key"
+                } else {
+                    "Connect Boat"
+                })
+                .variant(if connected {
+                    rune_kit::ButtonVariant::Neutral
+                } else {
+                    rune_kit::ButtonVariant::Contrast
+                })
+                .disabled(busy)
+                .on_press(connect)
+                .build(k)
+                .key("connect-boat"),
+            )
+    });
+    if settings && (sign_in.is_some() || connected) {
+        let rows = sign_in
+            .into_iter()
+            .map(|row| row.py(10.))
+            .chain(boat_machines(l, k));
+        view = view.child(group_rows(rows, k));
+    } else {
+        view = view.children(sign_in);
     }
     if busy {
         view = view.child(loading(

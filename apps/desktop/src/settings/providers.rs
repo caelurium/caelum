@@ -1,6 +1,6 @@
 use super::{
-    picker, picker_field, provider_location, row_key, setting_row, settings_project,
-    settings_provider,
+    group, group_heading, group_rows, picker, picker_field, provider_location, row_key,
+    setting_row, settings_project, settings_provider,
 };
 use crate::{
     Workspace,
@@ -170,23 +170,20 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             ui::provider_name(provider)
         ))
         .key("reset-provider-defaults");
-    body = body
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gaps(4., 8.)
-                .center_y()
-                .justify_between()
-                .pb(8.)
-                .child(tabs)
-                .child(
-                    status
-                        .child(el().w(1.).h(14.).fill(k.c.border_weak).a11y_hidden())
-                        .child(reset),
-                ),
-        )
-        .child(ui::divider(k));
+    body = body.child(
+        row()
+            .w_full()
+            .flex_wrap()
+            .gaps(4., 8.)
+            .center_y()
+            .justify_between()
+            .child(tabs)
+            .child(
+                status
+                    .child(el().w(1.).h(14.).fill(k.c.border_weak).a11y_hidden())
+                    .child(reset),
+            ),
+    );
     if let Some(error) = notice {
         body = body.child(
             ui::caption(error, k)
@@ -244,11 +241,12 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     .label("Default reasoning effort")
     .build(k, layers);
     let model = model_picker.trigger(k);
+    let mut defaults = Vec::new();
     if provider == Provider::OpenCode {
         if let Some(id) = checkout_id(&scope.project)
             && crate::remote::login::is_runner(crate::live::live(s), id)
         {
-            body = body.child(setting_row(
+            defaults.push(setting_row(
                 "ChatGPT sign-in on VM",
                 "",
                 crate::remote::login::settings_control(s, k, id),
@@ -273,7 +271,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         )
         .option_label(agent_option_label)
         .build(k, layers);
-        body = body.child(
+        defaults.push(
             model_row(
                 field("Agent", picker, None, k),
                 field("Model", model, favorite, k),
@@ -283,19 +281,17 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .pb(10.),
         );
     } else {
-        body = body
-            .child(setting_row(
-                "Model",
-                "",
-                row()
-                    .center_y()
-                    .gap(6.)
-                    .children(favorite)
-                    .child(model.w(MODEL_WIDTH)),
-                k,
-            ))
-            .child(ui::divider(k))
-            .child(setting_row("Reasoning effort", "", effort, k));
+        defaults.push(setting_row(
+            "Model",
+            "",
+            row()
+                .center_y()
+                .gap(6.)
+                .children(favorite)
+                .child(model.w(MODEL_WIDTH)),
+            k,
+        ));
+        defaults.push(setting_row("Reasoning effort", "", effort, k));
     }
     if provider == Provider::Codex && remote {
         let perm_scope = scope.clone();
@@ -304,7 +300,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .map(|p| p.label().to_owned())
             .collect();
         let current = options.permissions.unwrap_or_default().label();
-        body = body.child(ui::divider(k)).child(setting_row(
+        defaults.push(setting_row(
             "Permissions",
             "Approval and sandbox policy for Codex",
             picker(
@@ -341,7 +337,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     {
         focus = focus.display(&model.name);
     }
-    body = body.child(ui::divider(k)).child(setting_row(
+    defaults.push(setting_row(
         "Session titles and progress",
         "",
         focus
@@ -350,6 +346,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .help("Choosing a model sends recent messages for background updates and may incur usage charges"),
         k,
     ));
+    body = body.child(group("Session defaults", defaults, k).mt(16.));
     if provider == Provider::OpenCode
         && let Some(choices) = choices
     {
@@ -441,17 +438,12 @@ fn subagents(
     k: &Kit,
     layers: &mut Vec<El>,
 ) -> El {
-    let mut body = col().w_full().pt(24.).child(
-        text("Subagents")
-            .font(crate::theme::section_title())
-            .color(k.c.text_base)
-            .role("group")
-            .label("Subagent models")
-            .focusable(true)
-            .focus_ring(1.0, 0.0, k.c.border_focus)
-            .key("settings-subagent-models")
-            .mb(10.),
-    );
+    let heading = group_heading("Subagents", k)
+        .label("Subagent models")
+        .focusable(true)
+        .focus_ring(1.0, 0.0, k.c.border_focus)
+        .key("settings-subagent-models");
+    let mut rows = Vec::new();
     let mut orchestrator = None;
     for subagent in &choices.subagents {
         if subagent.id == ORCHESTRATOR_AGENT_ID {
@@ -464,9 +456,7 @@ fn subagents(
             .color(k.c.text_base)
             .help_when_truncated(name)
             .truncate();
-        body = body
-            .child(ui::divider(k))
-            .child(subagent_row(s, scope, choices, subagent, label, k, layers));
+        rows.push(subagent_row(s, scope, choices, subagent, label, k, layers));
     }
 
     // The preset owns a row even while disabled, so toggling it never moves
@@ -494,14 +484,20 @@ fn subagents(
                 .color(k.c.text_base),
         )
         .child(toggle);
-    body.child(ui::divider(k)).child(match orchestrator {
+    rows.push(match orchestrator {
         Some(agent) => subagent_row(s, scope, choices, agent, label, k, layers),
         None => row()
             .key("settings-subagent-row-orchestrator")
             .center_y()
             .min_h(44.)
             .child(label),
-    })
+    });
+    col()
+        .w_full()
+        .mt(16.)
+        .gap(6.)
+        .child(heading)
+        .child(group_rows(rows, k))
 }
 
 fn subagent_row(

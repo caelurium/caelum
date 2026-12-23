@@ -1,5 +1,5 @@
 //! Setting pages shared by the full-window Settings view.
-use super::{Page, heading, picker_owner, setting_row};
+use super::{Page, group, heading, picker_owner, setting_row};
 use crate::context::EditMenu;
 use crate::ui::Button;
 use crate::{
@@ -100,19 +100,10 @@ pub(super) fn worktrees(s: &Workspace, k: &Kit) -> El {
                 .key(format!("worktree-idle-{days}")),
         );
     }
-    col()
+    let storage = col()
         .w_full()
-        .gap(12.0)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.0)
-                .child(heading("Worktrees", "", k).grow(1.0).min_w(0.0))
-                .child(reset_button("reset-worktrees", reset_worktrees, k)),
-        )
-        .child(projects_directory(s, k))
-        .child(ui::divider(k))
+        .gap(8.)
+        .py(10.)
         .child(
             text("Storage directory")
                 .font(crate::theme::row_title(k))
@@ -153,7 +144,9 @@ pub(super) fn worktrees(s: &Workspace, k: &Kit) -> El {
                                             .panels
                                             .directory
                                             .replace_text(path.to_string_lossy().into_owned()),
-                                        Err(error) => live_mut(s).app.error = Some(error.to_string()),
+                                        Err(error) => {
+                                            live_mut(s).app.error = Some(error.to_string())
+                                        }
                                         _ => {}
                                     }
                                 },
@@ -165,8 +158,7 @@ pub(super) fn worktrees(s: &Workspace, k: &Kit) -> El {
                 ),
         )
         .children({
-            let dirty =
-                live(s).panels.directory.text != live(s).app.preferences.worktree_directory;
+            let dirty = live(s).panels.directory.text != live(s).app.preferences.worktree_directory;
             let custom = !live(s).app.preferences.worktree_directory.is_empty()
                 || !live(s).panels.directory.text.is_empty();
             (dirty || custom).then(|| {
@@ -197,37 +189,48 @@ pub(super) fn worktrees(s: &Workspace, k: &Kit) -> El {
                             .build(k)
                     }))
             })
-        })
-        .child(ui::divider(k))
-        .child(setting_row(
-            "Stale threshold",
-            "Clean worktrees with no recent session activity are badged as stale after this many days.",
-            thresholds,
-            k,
-        ))
-        .child(ui::divider(k))
-        .child(setting_row(
-            "Weekly cleanup",
-            "While Caelum is open, remove clean, merged worktrees and keep their branches. Ignored files block cleanup unless marked disposable.",
-            row().justify_end().child(
-                Switch::new(weekly)
-                    .label("Weekly worktree cleanup")
-                    .hide_label()
-                    .on_toggle(|s: &mut Workspace| {
-                        let l = live_mut(s);
-                        let enabled = l.app.weekly_worktree_cleanup();
-                        l.app.set_weekly_worktree_cleanup(!enabled);
-                    })
-                    .build(k)
-                    .key("weekly-worktree-cleanup"),
-            ),
-            k,
-        ))
+        });
+    let threshold = setting_row(
+        "Stale threshold",
+        "Clean worktrees with no recent session activity are badged as stale after this many days.",
+        thresholds,
+        k,
+    );
+    let cleanup = setting_row(
+        "Weekly cleanup",
+        "While Caelum is open, remove clean, merged worktrees and keep their branches. Ignored files block cleanup unless marked disposable.",
+        row().justify_end().child(
+            Switch::new(weekly)
+                .label("Weekly worktree cleanup")
+                .hide_label()
+                .on_toggle(|s: &mut Workspace| {
+                    let l = live_mut(s);
+                    let enabled = l.app.weekly_worktree_cleanup();
+                    l.app.set_weekly_worktree_cleanup(!enabled);
+                })
+                .build(k)
+                .key("weekly-worktree-cleanup"),
+        ),
+        k,
+    );
+    col()
+        .w_full()
+        .gap(16.)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(heading("Worktrees", "", k).grow(1.0).min_w(0.0))
+                .child(reset_button("reset-worktrees", reset_worktrees, k)),
+        )
+        .child(group("Directories", [projects_directory(s, k), storage], k))
+        .child(group("Cleanup", [threshold, cleanup], k))
 }
 
 pub(super) fn notifications(s: &Workspace, k: &Kit) -> El {
     let p = &live(s).app.preferences;
-    let mut body = col().w_full().child(
+    let body = col().w_full().gap(16.).child(
         row()
             .w_full()
             .center_y()
@@ -262,14 +265,12 @@ pub(super) fn notifications(s: &Workspace, k: &Kit) -> El {
             .key(format!("notification-{mode}")),
         );
     }
-    body = body
-        .child(setting_row(
-            "When to notify",
-            "Background: only when the response isn't visible.",
-            modes,
-            k,
-        ))
-        .child(ui::divider(k));
+    let delivery = setting_row(
+        "When to notify",
+        "Background: only when the response isn't visible.",
+        modes,
+        k,
+    );
     const VOLUME_STOPS: [(u8, &str); 5] = [
         (0, "Mute"),
         (25, "25%"),
@@ -299,38 +300,35 @@ pub(super) fn notifications(s: &Workspace, k: &Kit) -> El {
         },
         k,
     );
-    body = body
+    let sound = col()
+        .w_full()
+        .py(12.0)
+        .gap(10.0)
+        .role("group")
+        .label("Notification volume")
+        .key("settings-notification-volume")
+        .child(volume_slider)
         .child(
-            col()
-                .w_full()
-                .py(12.0)
-                .gap(10.0)
-                .role("group")
-                .label("Notification volume")
-                .key("settings-notification-volume")
-                .child(volume_slider)
-                .child(
-                    row().w_full().justify_end().child(
-                        Button::new("Test sound")
-                            .variant(ButtonVariant::Neutral)
-                            .disabled(p.sound_volume == 0)
-                            .on_press(|s: &mut Workspace| live_mut(s).app.test_sound())
-                            .build(k)
-                            .key("test-sound"),
-                    ),
-                ),
-        )
-        .child(ui::divider(k));
-    for (name, shell) in [
+            row().w_full().justify_end().child(
+                Button::new("Test sound")
+                    .variant(ButtonVariant::Neutral)
+                    .disabled(p.sound_volume == 0)
+                    .on_press(|s: &mut Workspace| live_mut(s).app.test_sound())
+                    .build(k)
+                    .key("test-sound"),
+            ),
+        );
+    let events = [
         ("Background shell completions", true),
         ("Approvals and questions needing input", false),
-    ] {
+    ]
+    .map(|(name, shell)| {
         let enabled = if shell {
             p.background_shells
         } else {
             p.input_needed
         };
-        body = body.child(setting_row(
+        setting_row(
             name,
             "",
             row().justify_end().child(
@@ -353,9 +351,10 @@ pub(super) fn notifications(s: &Workspace, k: &Kit) -> El {
                     }),
             ),
             k,
-        ));
-    }
-    body
+        )
+    });
+    body.child(group("Delivery", [delivery, sound], k))
+        .child(group("Events", events, k))
 }
 
 pub(super) fn about(s: &Workspace, k: &Kit) -> El {
@@ -429,7 +428,6 @@ pub(super) fn about(s: &Workspace, k: &Kit) -> El {
                     .key("copy-app-details"),
             ),
     );
-    body = body.child(crate::updates::view(s, k));
     let mut links = row().w_full().gap(8.0);
     for (name, url, key) in [
         ("Source code", updates::REPOSITORY_URL, "about-repository"),
@@ -460,8 +458,7 @@ pub(super) fn about(s: &Workspace, k: &Kit) -> El {
             .key(key),
         );
     }
-    body = body.child(links).child(ui::divider(k));
-    body = body.child(setting_row(
+    let recovery = setting_row(
         "Workspace recovery",
         "Snapshots, drafts and session links",
         row().justify_end().child(
@@ -471,8 +468,8 @@ pub(super) fn about(s: &Workspace, k: &Kit) -> El {
                 .key("workspace-recovery"),
         ),
         k,
-    ));
-    body = body.child(setting_row(
+    );
+    let import = setting_row(
         "Import preferences",
         "From a legacy Caelum settings file.",
         row().justify_end().child(
@@ -500,7 +497,14 @@ pub(super) fn about(s: &Workspace, k: &Kit) -> El {
                 .key("import-settings"),
         ),
         k,
-    ));
+    );
+    body = body
+        .child(group(
+            "Updates and links",
+            [crate::updates::view(s, k), links.py(8.)],
+            k,
+        ))
+        .child(group("Data", [recovery, import], k));
     if let Some(error) = live(s).app.services.error(&Task::ImportSettings {
         path: String::new(),
     }) {

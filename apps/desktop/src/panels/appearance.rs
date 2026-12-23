@@ -4,6 +4,7 @@ use rune_kit::{ButtonVariant, Kit, Menu, MenuItem, Placement, Switch};
 
 use crate::live::{live, live_mut};
 use crate::panels::Screen;
+use crate::settings::{group, setting_row};
 use crate::{Workspace, theme, ui};
 
 #[derive(Default)]
@@ -329,7 +330,7 @@ fn switch_row(
         .on_toggle(move |s: &mut Workspace| toggle(&mut live_mut(s).app.preferences))
         .build(k)
         .key(key);
-    crate::settings::setting_row(title, detail, row().justify_end().child(control), k)
+    setting_row(title, detail, row().justify_end().child(control), k)
 }
 
 pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
@@ -341,14 +342,13 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) 
         .center_y()
         .justify_between()
         .gap(8.0)
-        .pb(4.0)
         .child(
             text("Appearance")
                 .font(theme::page_title())
                 .color(k.c.text_base),
         )
         .child(actions(s, k, layers));
-    let mut content = col().w_full().gap(2.0).child(header);
+    let mut content = col().w_full().gap(16.).child(header);
     if let Some(error) = &live(s).panels.appearance.error {
         content = content.child(
             text(error.clone())
@@ -368,12 +368,6 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) 
                 .key(format!("theme-{mode}")),
         );
     }
-    content = content
-        .child(crate::settings::setting_row("Mode", "", modes, k))
-        .child(ui::divider(k))
-        .child(family_row(s, false, k, layers))
-        .child(family_row(s, true, k, layers))
-        .child(ui::divider(k));
     let mut accents = row()
         .role("radiogroup")
         .label("Accent colour")
@@ -412,12 +406,6 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) 
                 .key(format!("accent-{accent}")),
         );
     }
-    content = content.child(crate::settings::setting_row(
-        "Accent colour",
-        "",
-        accents,
-        k,
-    ));
     let mut densities = ui::segmented_track().label("Density");
     for density in TranscriptDensity::ALL {
         densities = densities.child(
@@ -444,35 +432,37 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) 
                 }),
         );
     }
+    content = content
+        .child(group(
+            "Theme",
+            [
+                setting_row("Mode", "", modes, k),
+                family_row(s, false, k, layers),
+                family_row(s, true, k, layers),
+                setting_row("Accent colour", "", accents, k),
+                setting_row("Contrast", "", contrasts, k),
+            ],
+            k,
+        ))
+        .child(group(
+            "Typography",
+            [
+                setting_row("Fonts", "", font_fields(s, preferences, k), k),
+                setting_row("Density", "", densities, k),
+            ],
+            k,
+        ));
     let glass = preferences.theme_family_for(k.dark) == "translucent";
     let translucent_switch = Switch::new(glass || preferences.translucent_sidebar)
         .disabled(glass)
         .label("Translucent sidebar")
+        .hide_label()
         .on_toggle(|s: &mut Workspace| {
             let p = &mut live_mut(s).app.preferences;
             p.translucent_sidebar = !p.translucent_sidebar;
         })
         .build(k)
         .key("translucent-sidebar-switch");
-    content = content
-        .child(ui::divider(k))
-        .child(crate::settings::setting_row("Density", "", densities, k))
-        .child(ui::divider(k))
-        .child(crate::settings::setting_row("Contrast", "", contrasts, k))
-        .child(ui::divider(k))
-        .child(crate::settings::setting_row(
-            "Fonts",
-            "",
-            font_fields(s, preferences, k),
-            k,
-        ))
-        .child(ui::divider(k))
-        .child(crate::settings::setting_row(
-            "Translucent sidebar",
-            "",
-            row().justify_end().child(translucent_switch),
-            k,
-        ));
     let mut scopes = ui::segmented_track().label("Sidebar sessions");
     for (scope, key, label) in [
         (
@@ -539,12 +529,12 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) 
             .key(format!("home-bg-{id}")),
         );
     }
-    content
-        .child(ui::divider(k))
+    let background = col()
+        .w_full()
+        .py(10.)
         .child(
             row()
                 .w_full()
-                .pt(12.0)
                 .center_y()
                 .justify_between()
                 .child(
@@ -554,39 +544,50 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) 
                 )
                 .child(ui::caption(selected_name, k)),
         )
-        .child(backgrounds)
-        .child(ui::divider(k).mt(8.0))
-        .child(crate::settings::setting_row(
-            "Sidebar sessions",
-            "",
-            scopes,
+        .child(backgrounds);
+    content
+        .child(group(
+            "Workspace",
+            [
+                setting_row(
+                    "Translucent sidebar",
+                    "",
+                    row().justify_end().child(translucent_switch),
+                    k,
+                ),
+                setting_row("Sidebar sessions", "", scopes, k),
+                background,
+            ],
             k,
         ))
-        .child(ui::divider(k))
-        .child(switch_row(
-            "Group tool calls and thoughts",
-            "",
-            "group-tool-calls-switch",
-            preferences.group_tool_calls,
-            |p| p.group_tool_calls = !p.group_tool_calls,
-            k,
-        ))
-        .child(ui::divider(k))
-        .child(switch_row(
-            "Peaceful mode",
-            "",
-            "peaceful-mode-switch",
-            preferences.peaceful_mode,
-            |p| p.peaceful_mode = !p.peaceful_mode,
-            k,
-        ))
-        .child(ui::divider(k))
-        .child(switch_row(
-            "Dim inactive split pane",
-            "",
-            "dim-inactive-split-switch",
-            preferences.dim_inactive_split,
-            |p| p.dim_inactive_split = !p.dim_inactive_split,
+        .child(group(
+            "Behavior",
+            [
+                switch_row(
+                    "Group tool calls and thoughts",
+                    "",
+                    "group-tool-calls-switch",
+                    preferences.group_tool_calls,
+                    |p| p.group_tool_calls = !p.group_tool_calls,
+                    k,
+                ),
+                switch_row(
+                    "Peaceful mode",
+                    "",
+                    "peaceful-mode-switch",
+                    preferences.peaceful_mode,
+                    |p| p.peaceful_mode = !p.peaceful_mode,
+                    k,
+                ),
+                switch_row(
+                    "Dim inactive split pane",
+                    "",
+                    "dim-inactive-split-switch",
+                    preferences.dim_inactive_split,
+                    |p| p.dim_inactive_split = !p.dim_inactive_split,
+                    k,
+                ),
+            ],
             k,
         ))
 }

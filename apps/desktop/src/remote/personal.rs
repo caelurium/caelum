@@ -5,7 +5,7 @@ use crate::{
     composer::chrome::Draft,
     live::{Live, live, live_mut},
     panels::Screen,
-    settings::Page,
+    settings::{Page, group, group_heading, group_rows},
     ui,
 };
 use caelum_core::{
@@ -225,26 +225,19 @@ pub(super) fn machine_settings(s: &Workspace, k: &Kit) -> Option<El> {
 
 pub(super) fn list(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
-    let mut rows = col()
-        .w_full()
-        .focus_group()
-        .role("list")
-        .label("SSH machines");
+    let mut rows = Vec::new();
     if l.app.remote.saved.ssh_machines.is_empty() {
-        rows = rows.child(
+        rows.push(
             row()
                 .w_full()
                 .py(10.0)
                 .child(ui::caption("No SSH machines yet", k)),
         );
     } else {
-        for (index, (id, machine)) in ssh_machines(l).enumerate() {
-            if index > 0 {
-                rows = rows.child(ui::divider(k));
-            }
+        for (id, machine) in ssh_machines(l) {
             let owner = id.clone();
             let endpoint = machine.display_address();
-            rows = rows.child(
+            rows.push(
                 k.interactive(
                     row()
                         .w_full()
@@ -287,11 +280,7 @@ pub(super) fn list(s: &Workspace, k: &Kit) -> El {
                 .center_y()
                 .flex_wrap()
                 .gap(8.0)
-                .child(
-                    text("SSH machines")
-                        .font(crate::theme::section_title())
-                        .color(k.c.text_base),
-                )
+                .child(group_heading("SSH machines", k))
                 .child(rune::el().grow(1.0))
                 .child(
                     ui::Button::new("Add SSH machine…")
@@ -302,7 +291,12 @@ pub(super) fn list(s: &Workspace, k: &Kit) -> El {
                         .key("add-ssh-machine"),
                 ),
         )
-        .child(rows)
+        .child(
+            group_rows(rows, k)
+                .focus_group()
+                .role("list")
+                .label("SSH machines"),
+        )
         .children(
             l.remote
                 .personal
@@ -315,63 +309,60 @@ pub(super) fn list(s: &Workspace, k: &Kit) -> El {
 fn form(s: &Workspace, k: &Kit, personal: &Form) -> El {
     let l = live(s);
     let editing = personal.id.is_some();
+    let title = if editing {
+        "Edit SSH machine"
+    } else {
+        "Add SSH machine"
+    };
+    let name = col()
+        .w_full()
+        .py(10.)
+        .gap(4.0)
+        .child(ui::caption("Name", k))
+        .child(
+            ui::field(&personal.name, "Name", "Defaults to the host", k)
+                .key("ssh-machine-name")
+                .on_edit(|s: &mut Workspace| &mut live_mut(s).remote.personal.form_mut().name)
+                .on_input_key(save_on_enter),
+        );
+    let address = row()
+        .w_full()
+        .py(10.)
+        .flex_wrap()
+        .gap(8.0)
+        .center_y()
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(4.0)
+                .child(ui::caption("Host or SSH alias", k))
+                .child(
+                    ui::field(
+                        &personal.destination,
+                        "Host or SSH alias",
+                        "devbox or user@host",
+                        k,
+                    )
+                    .key("ssh-machine-host")
+                    .on_edit(|s: &mut Workspace| {
+                        &mut live_mut(s).remote.personal.form_mut().destination
+                    })
+                    .on_input_key(save_on_enter),
+                ),
+        )
+        .child(
+            col().w(96.0).gap(4.0).child(ui::caption("Port", k)).child(
+                ui::field(&personal.port, "Port", "22", k)
+                    .key("ssh-machine-port")
+                    .on_edit(|s: &mut Workspace| &mut live_mut(s).remote.personal.form_mut().port)
+                    .on_input_key(save_on_enter),
+            ),
+        );
     col()
         .w_full()
         .gap(10.0)
-        .child(
-            text(if editing {
-                "Edit SSH machine"
-            } else {
-                "Add SSH machine"
-            })
-            .font(crate::theme::section_title())
-            .color(k.c.text_base),
-        )
-        .child(
-            col().w_full().gap(4.0).child(ui::caption("Name", k)).child(
-                ui::field(&personal.name, "Name", "Defaults to the host", k)
-                    .key("ssh-machine-name")
-                    .on_edit(|s: &mut Workspace| &mut live_mut(s).remote.personal.form_mut().name)
-                    .on_input_key(save_on_enter),
-            ),
-        )
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(4.0)
-                        .child(ui::caption("Host or SSH alias", k))
-                        .child(
-                            ui::field(
-                                &personal.destination,
-                                "Host or SSH alias",
-                                "devbox or user@host",
-                                k,
-                            )
-                            .key("ssh-machine-host")
-                            .on_edit(|s: &mut Workspace| {
-                                &mut live_mut(s).remote.personal.form_mut().destination
-                            })
-                            .on_input_key(save_on_enter),
-                        ),
-                )
-                .child(
-                    col().w(96.0).gap(4.0).child(ui::caption("Port", k)).child(
-                        ui::field(&personal.port, "Port", "22", k)
-                            .key("ssh-machine-port")
-                            .on_edit(|s: &mut Workspace| {
-                                &mut live_mut(s).remote.personal.form_mut().port
-                            })
-                            .on_input_key(save_on_enter),
-                    ),
-                ),
-        )
+        .child(group(title, [name, address], k))
         .children(
             l.remote
                 .personal
@@ -379,7 +370,6 @@ fn form(s: &Workspace, k: &Kit, personal: &Form) -> El {
                 .as_ref()
                 .map(|error| ui::notice("Couldn’t save the SSH machine", error, k).role("alert")),
         )
-        .child(ui::divider(k))
         .child(
             row()
                 .w_full()
@@ -429,7 +419,6 @@ fn forget(s: &Workspace, k: &Kit, id: &str, machine: &SshMachine) -> El {
                 .as_ref()
                 .map(|error| ui::notice("Couldn’t forget the SSH machine", error, k).role("alert")),
         )
-        .child(ui::divider(k))
         .child(
             row()
                 .w_full()

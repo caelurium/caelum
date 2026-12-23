@@ -162,6 +162,32 @@ pub(crate) fn heading(title: &str, detail: &str, k: &Kit) -> El {
         .children((!detail.is_empty()).then(|| ui::caption(detail, k)))
 }
 
+pub(crate) fn group_heading(title: &str, k: &Kit) -> El {
+    text(title)
+        .font(k.ty.small_medium)
+        .color(k.c.text_muted)
+        .role("heading")
+}
+
+pub(crate) fn group_rows(rows: impl IntoIterator<Item = El>, k: &Kit) -> El {
+    let mut body = ui::card(k).gap(0.).py(0.).border(1., k.c.border_weak);
+    for (index, row) in rows.into_iter().enumerate() {
+        if index > 0 {
+            body = body.child(ui::divider(k));
+        }
+        body = body.child(row);
+    }
+    body
+}
+
+pub(crate) fn group(title: &str, rows: impl IntoIterator<Item = El>, k: &Kit) -> El {
+    col()
+        .w_full()
+        .gap(6.)
+        .child(group_heading(title, k))
+        .child(group_rows(rows, k))
+}
+
 pub(crate) fn row_key(title: &str) -> String {
     let mut key = String::from("settings-row-");
     for ch in title.chars() {
@@ -400,16 +426,15 @@ fn content(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     } else {
         search::results(s, k, &query)
     };
+    let padding = match rune::memo::window_layout("settings-page") {
+        Some(r) if r[2] >= 960. => 40.,
+        Some(r) if r[2] < 800. => 12.,
+        _ => 24.,
+    };
     let mut column = col()
         .w_full()
         .max_w(800.0)
-        .px(
-            if rune::memo::window_layout("settings-page").is_some_and(|r| r[2] >= 960.0) {
-                40.0
-            } else {
-                24.0
-            },
-        )
+        .px(padding)
         .py(20.0)
         .gap(12.0)
         .child(body);

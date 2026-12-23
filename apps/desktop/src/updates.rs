@@ -272,7 +272,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
         }
         Phase::Idle | Phase::Updated(_) => unreachable!(),
     };
-    let mut panel = ui::card(k).gap(10.0).child(
+    let mut panel = col().w_full().py(12.).gap(10.0).child(
         col()
             .w_full()
             .gap(4.0)
@@ -407,7 +407,7 @@ fn discovery(s: &Workspace, k: &Kit) -> El {
     } else {
         format!("{title}. {detail}")
     };
-    ui::card(k).gap(10.0).key("about-updates").child(
+    col().w_full().py(8.).key("about-updates").child(
         row()
             .w_full()
             .min_h(56.0)

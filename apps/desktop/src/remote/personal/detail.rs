@@ -86,82 +86,85 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
         super::create::Action::Create => ("Create checkout", "ssh-create-checkout"),
         super::create::Action::Open => ("Open checkout", "ssh-open-checkout"),
     };
+    let picker = super::in_picker(l);
     let mut view = col()
         .w_full()
-        .gap(if super::in_picker(l) { 16.0 } else { 10.0 })
+        .gap(if picker { 16.0 } else { 10.0 })
         .child(header(l, k, id, machine))
         .children(
             p.show_stats
                 .then(|| super::super::ssh_stats::details(l, id, k)),
-        )
-        .child(ui::divider(k))
-        .child(super::harness(s, k, id))
+        );
+    let harness = super::harness(s, k, id);
+    let path = col()
+        .w_full()
+        .gap(4.0)
         .child(
-            col()
+            row()
                 .w_full()
-                .gap(4.0)
+                .flex_wrap()
+                .gap(8.0)
+                .center_y()
                 .child(
-                    row()
-                        .w_full()
-                        .flex_wrap()
-                        .gap(8.0)
-                        .center_y()
-                        .child(
-                            ui::field(
-                                &p.path,
-                                "Checkout folder or Git URL",
-                                "Folder or Git URL",
-                                k,
-                            )
-                            .grow(1.0)
-                            .min_w(160.0)
-                            .key("ssh-checkout-path")
-                            .help(p.path.text.clone())
-                            .on_edit(|s: &mut Workspace| &mut super::active_mut(live_mut(s)).path)
-                            .on_input_change(|s: &mut Workspace, _| {
-                                super::browse::path_edited(s);
-                                super::create::cancel(s);
-                            })
-                            .on_input_key(
-                                move |s: &mut Workspace, event, _| {
-                                    if event.key != Key::Enter {
-                                        return false;
-                                    }
-                                    super::create::start(s, &enter_owner);
-                                    true
-                                },
-                            ),
-                        )
-                        .children((action != super::create::Action::Clone).then(|| {
-                            ui::Button::new(if browsing { "Close" } else { "Browse…" })
-                                .variant(ButtonVariant::Neutral)
-                                .disabled(creating)
-                                .on_press(move |s: &mut Workspace| {
-                                    super::browse::toggle(s, &browse_owner)
-                                })
-                                .build(k)
-                                .expanded(browsing)
-                                .key("ssh-browse")
-                        }))
-                        .child(if creating {
-                            ui::Button::new("Cancel")
-                                .variant(ButtonVariant::GhostMuted)
-                                .on_press(super::create::cancel)
-                                .build(k)
-                                .key("ssh-create-checkout")
-                        } else {
-                            ui::Button::new(label)
-                                .variant(ButtonVariant::Contrast)
-                                .disabled(pending)
-                                .on_press(move |s: &mut Workspace| super::create::start(s, &owner))
-                                .build(k)
-                                .key(key)
-                        }),
+                    ui::field(
+                        &p.path,
+                        "Checkout folder or Git URL",
+                        "Folder or Git URL",
+                        k,
+                    )
+                    .grow(1.0)
+                    .min_w(160.0)
+                    .key("ssh-checkout-path")
+                    .help(p.path.text.clone())
+                    .on_edit(|s: &mut Workspace| &mut super::active_mut(live_mut(s)).path)
+                    .on_input_change(|s: &mut Workspace, _| {
+                        super::browse::path_edited(s);
+                        super::create::cancel(s);
+                    })
+                    .on_input_key(move |s: &mut Workspace, event, _| {
+                        if event.key != Key::Enter {
+                            return false;
+                        }
+                        super::create::start(s, &enter_owner);
+                        true
+                    }),
                 )
-                .children(create_hint(s, k)),
+                .children((action != super::create::Action::Clone).then(|| {
+                    ui::Button::new(if browsing { "Close" } else { "Browse…" })
+                        .variant(ButtonVariant::Neutral)
+                        .disabled(creating)
+                        .on_press(move |s: &mut Workspace| super::browse::toggle(s, &browse_owner))
+                        .build(k)
+                        .expanded(browsing)
+                        .key("ssh-browse")
+                }))
+                .child(if creating {
+                    ui::Button::new("Cancel")
+                        .variant(ButtonVariant::GhostMuted)
+                        .on_press(super::create::cancel)
+                        .build(k)
+                        .key("ssh-create-checkout")
+                } else {
+                    ui::Button::new(label)
+                        .variant(ButtonVariant::Contrast)
+                        .disabled(pending)
+                        .on_press(move |s: &mut Workspace| super::create::start(s, &owner))
+                        .build(k)
+                        .key(key)
+                }),
         )
-        .children(super::browse::view(s, k, id));
+        .children(create_hint(s, k));
+    view = if picker {
+        view.child(ui::divider(k)).child(harness).child(path)
+    } else {
+        view.child(crate::settings::group(
+            "Checkout",
+            [harness, path.py(10.)],
+            k,
+        ))
+    };
     view = view
+        .children(super::browse::view(s, k, id))
         .children(p.create.error.as_ref().map(|error| {
             ui::notice("Couldn’t create the SSH checkout", error, k)
                 .role("alert")
@@ -267,14 +270,17 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                 .on_press(move |s: &mut Workspace| super::open_saved(s, &owner)),
             );
         }
-        view = view
-            .child(ui::divider(k))
-            .child(
-                text("Saved checkouts")
-                    .font(crate::theme::row_title(k))
-                    .color(k.c.text_base),
-            )
-            .child(rows);
+        view = if picker {
+            view.child(ui::divider(k))
+                .child(
+                    text("Saved checkouts")
+                        .font(crate::theme::row_title(k))
+                        .color(k.c.text_base),
+                )
+                .child(rows)
+        } else {
+            view.child(crate::settings::group("Saved checkouts", [rows], k))
+        };
     }
     view
 }
