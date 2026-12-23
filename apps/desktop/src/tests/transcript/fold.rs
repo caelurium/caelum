@@ -193,10 +193,10 @@ fn live_groups_reveal_running_work_on_demand_and_keep_focus_on_completion() {
     assert_eq!(element(&rt, &anchor).expanded, Some(false));
     assert!(rt.find(running).is_none());
 
-    click(&mut rt, "peaceful-mode-toggle");
+    choose_workspace_action(&mut rt, "Peaceful mode");
     advance(&mut rt, 0.3);
     assert!(rt.find(&anchor).is_none());
-    click(&mut rt, "peaceful-mode-toggle");
+    choose_workspace_action(&mut rt, "Peaceful mode");
     advance(&mut rt, 0.3);
     assert_eq!(element(&rt, &anchor).expanded, Some(false));
 }
@@ -337,9 +337,9 @@ fn appearance_switch_restores_individual_rows_independently_of_peaceful_mode() {
         );
         assert_eq!(rt.find(&anchor).is_some(), grouped);
         assert_eq!(rt.find(tool).is_some(), !grouped);
-        click(&mut rt, "peaceful-mode-toggle");
+        choose_workspace_action(&mut rt, "Peaceful mode");
         assert!(rt.find(&anchor).is_none() && rt.find(tool).is_none());
-        click(&mut rt, "peaceful-mode-toggle");
+        choose_workspace_action(&mut rt, "Peaceful mode");
         advance(&mut rt, 0.3);
         assert_eq!(rt.find(tool).is_some(), !grouped);
     }
@@ -369,7 +369,7 @@ fn failed_calls_keep_their_status_without_exposing_model_diagnostics() {
     assert!(!visible_text(&failed, "2 failed"));
     for peaceful in [false, true] {
         if peaceful {
-            click(&mut failed, "peaceful-mode-toggle");
+            choose_workspace_action(&mut failed, "Peaceful mode");
             advance(&mut failed, 0.4);
         }
         let row = element(&failed, search);
@@ -442,7 +442,7 @@ fn exit_only_completed_tools_show_failure_details_and_output_in_both_modes() {
     assert!(command.ends_with("\nraise SystemExit(result.returncode)'"));
 
     let mut peaceful = design_runtime("work-fold-exit", (1280.0, 1000.0));
-    click(&mut peaceful, "peaceful-mode-toggle");
+    choose_workspace_action(&mut peaceful, "Peaceful mode");
     advance(&mut peaceful, 0.4);
     assert!(live(&peaceful.state).app.preferences.peaceful_mode);
     assert!(peaceful.find("tool-0-opencode-tool-read").is_none());

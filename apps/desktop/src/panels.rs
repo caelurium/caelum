@@ -7,7 +7,6 @@ mod files;
 pub(crate) mod handoff;
 mod history;
 mod inspector_view;
-pub(crate) use inspector_view::surface as inspector_surface;
 pub(crate) use inspector_view::view as inspector;
 mod keys;
 pub(crate) use history::{

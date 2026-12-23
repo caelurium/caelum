@@ -212,6 +212,11 @@ fn crowded_tabs_reveal_selected_threads_and_switch_by_identity() {
     assert!(first.visible[2] >= first.rect[2] - 1.0);
     assert!(rt.find("thread-switcher-menu").is_none());
     assert!(element(&rt, "live-draft-0").focused);
+    // Page past the overflow chevron to reach the next tab's close button.
+    click(&mut rt, "overflow-end");
+    advance(&mut rt, 0.4);
+    let second = tab(&rt, 1).unwrap();
+    assert!(second.visible[2] >= second.rect[2] - 1.0);
     close_tab(&mut rt, 1);
     assert!(tab(&rt, 1).is_none());
     assert_eq!(live(&rt.state).app.selected, Some(0));

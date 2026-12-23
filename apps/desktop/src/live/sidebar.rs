@@ -313,27 +313,12 @@ fn age(at: Option<u64>, now: u64) -> (String, Option<u64>) {
     )
 }
 
-pub fn sidebar(s: &Workspace, k: &Kit, translucent: bool) -> El {
-    let threads = threads(s, k)
+pub fn sidebar(s: &Workspace, k: &Kit) -> El {
+    threads(s, k)
         .px(12.0)
         .children(super::approval_rules::background(s, k, true))
         .child(ui::divider(k))
-        .child(ui::navigation::footer(live(s), k));
-    if translucent {
-        let tint = k.alpha(k.c.bg_deep, if k.dark { 0.82 } else { 0.87 });
-        col()
-            .key("workspace-sidebar-material")
-            .w_full()
-            .h_full()
-            .system_material(rune::SystemMaterial::Sidebar)
-            .fill(k.c.bg_deep)
-            .child(threads.linear_gradient(
-                std::f32::consts::PI,
-                [(0., k.c.bg_deep), (0.06, tint), (1., tint)],
-            ))
-    } else {
-        threads
-    }
+        .child(ui::navigation::footer(live(s), k))
 }
 
 fn grouped(l: &super::Live, rows: Vec<FeedSession>, projects: bool) -> Vec<Item> {

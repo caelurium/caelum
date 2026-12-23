@@ -62,18 +62,30 @@ pub fn window(
 }
 
 // Keep the slot stable so changing themes preserves focus in unkeyed descendants.
-pub fn window_tint(k: &Kit, glass: bool) -> rune::El {
-    rune::el()
+pub fn window_tint(k: &Kit, glass: bool, translucent_sidebar: bool) -> rune::El {
+    let shell = rune::el()
         .key("window-tint")
         .absolute(0., 0.)
         .w_full()
         .h_full()
-        .fill(if glass {
-            k.alpha(k.c.surface_weak, if k.dark { 0.78 } else { 0.84 })
-        } else {
-            Color::TRANSPARENT
-        })
-        .a11y_hidden()
+        .a11y_hidden();
+    if glass {
+        shell.fill(k.alpha(k.c.surface_weak, if k.dark { 0.78 } else { 0.84 }))
+    } else if cfg!(target_os = "macos") && translucent_sidebar {
+        // One material spans the sidebar, drag band and gutters. The canvases
+        // above it stay opaque, so no tint seam appears at the traffic lights.
+        shell
+            .system_material(rune::SystemMaterial::Sidebar)
+            .fill(k.c.bg_deep)
+            .child(
+                rune::el()
+                    .w_full()
+                    .h_full()
+                    .fill(k.alpha(k.c.bg_deep, if k.dark { 0.82 } else { 0.87 })),
+            )
+    } else {
+        shell.fill(k.c.bg_deep)
+    }
 }
 
 pub(crate) fn help_look(k: &Kit) -> rune::HelpLook {

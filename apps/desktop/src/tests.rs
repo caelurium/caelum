@@ -156,7 +156,7 @@ fn menu_item(rt: &Runtime<Workspace>, menu: &str, label: &str) -> ElementInfo {
         .into_iter()
         .find(|e| {
             !e.exiting
-                && e.role == "menuitem"
+                && matches!(e.role, "menuitem" | "menuitemcheckbox")
                 && e.path.contains(menu)
                 && e.label.as_deref() == Some(label)
         })

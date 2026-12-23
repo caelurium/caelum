@@ -40,11 +40,7 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
             s.inspector.toggle();
             live_mut(s).focus();
         }
-        Action::TogglePeacefulMode => {
-            let l = live_mut(s);
-            l.app.preferences.peaceful_mode = !l.app.preferences.peaceful_mode;
-            l.focus();
-        }
+        Action::TogglePeacefulMode => live_mut(s).toggle_peaceful_mode(),
         Action::Density(density) => {
             live_mut(s).app.preferences.density = density;
             live_mut(s).focus();
