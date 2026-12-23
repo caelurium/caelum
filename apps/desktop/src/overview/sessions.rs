@@ -441,48 +441,20 @@ pub(super) fn approval_actions(
             }
         }
     };
-    let mut actions = row()
+    let actions = row()
         .key("overview-approval-actions")
         .center_y()
-        .radius(k.radius.md)
-        .child(action_pill(
-            "Allow once",
-            help,
-            k.c.success.fg,
-            format!("overview-approve-{index}"),
-            blocker.is_some(),
-            answer(prompt.clone(), ApprovalDecision::AllowOnce),
-            k,
-        ));
-    if expanded {
-        let grant = prompt.clone();
-        let rule = prompt
-            .repeatable
-            .as_ref()
-            .map(|rule| rule.to_string().replace('`', ""));
-        let help = blocker
-            .map(str::to_owned)
-            .or(rule)
-            .unwrap_or_else(|| "This request cannot be matched by a session rule.".into());
-        actions = actions.w_full().flex_wrap().gap(4.).child(action_pill(
-            "Allow similar in session",
-            help,
-            k.c.text_base,
-            format!("overview-allow-similar-{index}"),
-            blocker.is_some() || !l.app.can_allow_similar(prompt),
-            move |s: &mut Workspace| {
-                let l = live_mut(s);
-                if approval_blocker(l, index, &grant).is_none() && l.app.can_allow_similar(&grant) {
-                    l.app.allow_similar(grant.clone());
-                    l.overview.hold_approval_position.set(true);
-                }
-            },
-            k,
-        ));
-    } else {
-        actions = actions.child(el().w(1.).h(12.).fill(k.c.border_base));
-    }
-    actions.child(action_pill(
+        .radius(k.radius.md);
+    let allow = action_pill(
+        "Allow once",
+        help,
+        k.c.success.fg,
+        format!("overview-approve-{index}"),
+        blocker.is_some(),
+        answer(prompt.clone(), ApprovalDecision::AllowOnce),
+        k,
+    );
+    let deny = action_pill(
         "Deny",
         deny_help,
         k.c.danger.fg,
@@ -490,7 +462,42 @@ pub(super) fn approval_actions(
         blocker.is_some(),
         answer(prompt.clone(), ApprovalDecision::Deny),
         k,
-    ))
+    );
+    if !expanded {
+        return actions
+            .child(allow)
+            .child(el().w(1.).h(12.).fill(k.c.border_base))
+            .child(deny);
+    }
+    let grant = prompt.clone();
+    let rule = prompt
+        .repeatable
+        .as_ref()
+        .map(|rule| rule.to_string().replace('`', ""));
+    let help = blocker
+        .map(str::to_owned)
+        .or(rule)
+        .unwrap_or_else(|| "This request cannot be matched by a session rule.".into());
+    let similar = action_pill(
+        "Allow similar in session",
+        help,
+        k.c.text_base,
+        format!("overview-allow-similar-{index}"),
+        blocker.is_some() || !l.app.can_allow_similar(prompt),
+        move |s: &mut Workspace| {
+            let l = live_mut(s);
+            if approval_blocker(l, index, &grant).is_none() && l.app.can_allow_similar(&grant) {
+                l.app.allow_similar(grant.clone());
+                l.overview.hold_approval_position.set(true);
+            }
+        },
+        k,
+    );
+    actions
+        .w_full()
+        .flex_wrap()
+        .gap(6.)
+        .children([allow, similar, deny].map(|button| button.fill(ui::tonal_fill(k))))
 }
 
 fn session_row(s: &Workspace, id: &FeedSession, section: Section, width: f32, k: &Kit) -> El {
@@ -698,7 +705,7 @@ fn session_row(s: &Workspace, id: &FeedSession, section: Section, width: f32, k:
         .child(
             l.feed
                 .project_badge(app, id.project_group(app), k)
-                .mt(3.)
+                .mt(2.)
                 .help(provider),
         )
         .child(lines);
