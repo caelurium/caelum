@@ -946,16 +946,15 @@ fn a_secondary_split_opens_the_new_thread_in_the_focused_editor() {
 fn titlebar_history_keeps_its_forward_branch_across_resizes() {
     let mut narrow = live_runtime_size((800.0, 620.0));
     assert!(narrow.find("activity-rail").is_none());
-    for key in [
-        "workspace-titlebar",
-        "rail-back",
-        "rail-forward",
-        "sidebar-toggle",
-    ] {
+    for key in ["workspace-titlebar", "sidebar-toggle"] {
         assert!(narrow.find(key).is_some(), "{key} stays reachable at 800");
     }
+    assert!(narrow.find("rail-back").is_none());
+    assert!(narrow.find("rail-forward").is_none());
     reveal(&mut narrow, "live-session-1");
     click(&mut narrow, "live-session-1");
+    assert!(element(&narrow, "rail-back").focusable);
+    assert!(!element(&narrow, "rail-forward").focusable);
     reveal(&mut narrow, "live-session-2");
     click(&mut narrow, "live-session-2");
     click(&mut narrow, "rail-back");

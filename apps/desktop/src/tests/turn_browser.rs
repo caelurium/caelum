@@ -112,6 +112,42 @@ fn timeline_down_from_no_selection_starts_at_the_first_filtered_turn() {
 }
 
 #[test]
+fn paging_in_the_transcript_keeps_the_reading_position_while_loading() {
+    let mut rt = design_runtime("vercel-timeline", (800., 620.));
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.4);
+    rt.update(|_, tx| tx.scroll_to_y("live-transcript-0", 0.));
+    advance(&mut rt, 0.3);
+    let button = element(&rt, "load-older");
+    let first = element(&rt, "live-entry-0-codex-answer-0").rect;
+    assert!(button.focusable && revealed(&rt, "load-older"));
+    click(&mut rt, "load-older");
+    advance(&mut rt, 0.3);
+    let progress = element(&rt, "load-older");
+    assert!(!progress.focusable);
+    assert_eq!(progress.rect, button.rect);
+    assert_eq!(element(&rt, "live-entry-0-codex-answer-0").rect, first);
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        let request = l
+            .app
+            .commands()
+            .into_iter()
+            .find_map(|(id, command)| match command {
+                Command::History(_, Some(cursor)) if cursor == "earlier" => Some(id),
+                _ => None,
+            })
+            .expect("the transcript requests the preceding page");
+        l.apply(Event::Completed(
+            request,
+            Ok(Reply::History(history_page(0..1, None))),
+        ));
+    });
+    advance(&mut rt, 0.3);
+    assert!(rt.find("load-older").is_none());
+}
+
+#[test]
 fn timeline_earlier_turns_page_into_the_same_list() {
     let mut rt = live_runtime_size((1280., 1000.));
     rt.update(|s, _| {

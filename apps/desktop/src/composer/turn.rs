@@ -44,10 +44,9 @@ pub(crate) fn controls(
                 "Stop"
             })
             .icon(&STOP)
-            .variant(ButtonVariant::GhostMuted)
             .disabled(state.stopping || state.finishing)
             .on_press(Workspace::stop)
-            .build_composer_action(k)
+            .build_composer_tool(k)
             .key(format!("{prefix}stop"))
             .label(state.label)
             .help(if matches!(submit, Some(Submit::Queue)) {
@@ -60,11 +59,10 @@ pub(crate) fn controls(
             let index = now.index;
             ui::Button::new("Send now")
                 .icon(&SEND)
-                .variant(ButtonVariant::Neutral)
                 .on_press_tx(move |s: &mut Workspace, tx| {
                     crate::live::live_mut(s).send_now(index, tx);
                 })
-                .build_composer_action(k)
+                .build_composer_tool(k)
                 .key(format!("{prefix}send-now"))
                 .label("Send now")
                 .help(if now.working {

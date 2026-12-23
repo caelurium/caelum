@@ -486,13 +486,18 @@ fn two_thousand_entries_and_six_streams_keep_the_native_tree_bounded() {
 #[test]
 fn compact_navigation_keeps_its_labels_and_moves_focus_by_row() {
     let mut rt = design_runtime("session-feed", (800., 620.));
-    for width in [312., 200.] {
+    for (width, height) in [(312., 620.), (200., 620.), (312., 1000.), (200., 1000.)] {
+        rt.set_viewport((800., height), 1.);
         rt.update(|s, tx| {
             s.sidebar.set_width(width);
             tx.focus("nav-projects", true);
         });
         advance(&mut rt, 0.4);
         let nav = element(&rt, "sidebar-navigation");
+        assert_eq!(
+            element(&rt, "nav-chats").rect[1],
+            element(&rt, "nav-projects").rect[1]
+        );
         let labels: Vec<_> = rt
             .elements()
             .into_iter()

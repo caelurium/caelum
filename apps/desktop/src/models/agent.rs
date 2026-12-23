@@ -98,13 +98,15 @@ pub(crate) fn trigger(s: &Workspace, k: &Kit) -> El {
         None if !agents.is_empty() => format!("{provider} · Default"),
         None => provider.into(),
     };
-    Select::new::<&str>("agent", &[])
+    let expanded = matches!(l.models.menu, Some(Menu::Agent(_)));
+    let trigger = Select::new::<&str>("agent", &[])
         .label("Agent")
         .current(Some(&value))
         .disabled(!owner.editable(l))
-        .open(matches!(l.models.menu, Some(Menu::Agent(_))))
+        .open(expanded)
         .on_toggle(open)
-        .trigger(k)
+        .trigger(k);
+    ui::composer_control(trigger, expanded, k)
         .max_w(180.)
         .min_w(48.)
         .shrink()

@@ -274,7 +274,7 @@ pub(crate) fn refresh(l: &mut Live) {
 
 pub(super) fn trigger(l: &Live, k: &Kit) -> Option<El> {
     (l.composer.hex_available && current(l).is_none()).then(|| {
-        quiet_button(&MIC, "Record voice note")
+        let mic = quiet_button(&MIC, "Record voice note")
             .on_press(|s: &mut Workspace| {
                 let l = live_mut(s);
                 if let Some(owner) = Draft::current(l) {
@@ -285,10 +285,10 @@ pub(super) fn trigger(l: &Live, k: &Kit) -> Option<El> {
                 }
             })
             .build(k)
-            .size(32., 32.)
-            .radius(16.)
+            .w(32.)
             .key("voice-record")
-            .help("Record voice note · Transcribe locally with Hex")
+            .help("Record voice note · Transcribe locally with Hex");
+        ui::composer_control(mic, false, k)
     })
 }
 

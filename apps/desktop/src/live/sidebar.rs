@@ -320,13 +320,17 @@ pub fn sidebar(s: &Workspace, k: &Kit, translucent: bool) -> El {
         .child(ui::divider(k))
         .child(ui::navigation::footer(live(s), k));
     if translucent {
+        let tint = k.alpha(k.c.bg_deep, if k.dark { 0.82 } else { 0.87 });
         col()
             .key("workspace-sidebar-material")
             .w_full()
             .h_full()
             .system_material(rune::SystemMaterial::Sidebar)
             .fill(k.c.bg_deep)
-            .child(threads.fill(k.alpha(k.c.bg_deep, if k.dark { 0.82 } else { 0.87 })))
+            .child(threads.linear_gradient(
+                std::f32::consts::PI,
+                [(0., k.c.bg_deep), (0.06, tint), (1., tint)],
+            ))
     } else {
         threads
     }
@@ -492,6 +496,7 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
         .h(32.0)
         .gap(if compact { 0. } else { 1. })
         .center_y()
+        .hover_group()
         .child(if *feed == Feed::General {
             ui::Button::new("New chat")
                 .icon(&PLUS)
@@ -517,13 +522,7 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
                     } else {
                         rune::Color::TRANSPARENT
                     })
-                    .children((!compact).then(|| {
-                        if all {
-                            icon(&ui::FOLDER, 14.).color(k.c.icon_muted).a11y_hidden()
-                        } else {
-                            l.feed.project_badge(&l.app, project, k)
-                        }
-                    }))
+                    .children((!compact && !all).then(|| l.feed.project_badge(&l.app, project, k)))
                     .child(
                         text(if all { "All projects" } else { name })
                             .key("sidebar-project-name")
@@ -541,8 +540,8 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
                             .truncate_middle(),
                     )
                     .child(
-                        icon(&glyphs::CHEVRON_DOWN, 14.)
-                            .color(k.c.icon_base)
+                        icon(&glyphs::CHEVRON_DOWN, 12.)
+                            .color(k.c.icon_muted)
                             .a11y_hidden(),
                     ),
             );
@@ -566,20 +565,17 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
             })
         })
         .child(rune::el().grow(1.0))
+        // Reveal secondary actions without displacing Search and New session.
         .child(
-            quiet_button(&glyphs::SEARCH, "Search sessions · ⌘F")
-                .expanded(search_open)
-                .on_press(toggle_search)
+            quiet_button(&ui::REFRESH, "Refresh sessions")
+                .disabled(!feed.can_refresh(&l.app, l.panels.archived))
+                .on_press(|s: &mut Workspace| {
+                    let l = live_mut(s);
+                    Feed::for_view(l).refresh(&mut l.app, l.panels.archived);
+                })
                 .build(k)
-                .key("search-sessions"),
-        )
-        .children(
-            (l.panels.screen != Screen::Home && *feed != Feed::General).then(|| {
-                quiet_button(&PLUS, "New session in this project")
-                    .on_press(sections::new_session_default)
-                    .build(k)
-                    .key("new-session")
-            }),
+                .group_opacity(0., 1.)
+                .key("refresh-sessions"),
         )
         .child(
             quiet_button(
@@ -596,17 +592,23 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
                 p.archived = !p.archived;
             })
             .build(k)
+            .group_opacity(if l.panels.archived { 1. } else { 0. }, 1.)
             .key("toggle-archived"),
         )
         .child(
-            quiet_button(&ui::REFRESH, "Refresh sessions")
-                .disabled(!feed.can_refresh(&l.app, l.panels.archived))
-                .on_press(|s: &mut Workspace| {
-                    let l = live_mut(s);
-                    Feed::for_view(l).refresh(&mut l.app, l.panels.archived);
-                })
+            quiet_button(&glyphs::SEARCH, "Search sessions · ⌘F")
+                .expanded(search_open)
+                .on_press(toggle_search)
                 .build(k)
-                .key("refresh-sessions"),
+                .key("search-sessions"),
+        )
+        .children(
+            (l.panels.screen != Screen::Home && *feed != Feed::General).then(|| {
+                quiet_button(&PLUS, "New session in this project")
+                    .on_press(sections::new_session_default)
+                    .build(k)
+                    .key("new-session")
+            }),
         )
 }
 

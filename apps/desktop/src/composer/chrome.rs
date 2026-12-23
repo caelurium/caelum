@@ -110,6 +110,13 @@ impl Kind {
             _ => "composer-add",
         }
     }
+
+    fn expanded(self, l: &Live) -> bool {
+        l.composer.menu.as_ref().is_some_and(|menu| {
+            Draft::current(l).as_ref() == Some(&menu.owner) && menu.anchor(l) == self.anchor()
+        })
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Project => "Primary project",
@@ -130,6 +137,18 @@ pub(super) struct Menu {
     query: TextEdit,
     active: Option<String>,
     checkout: Option<String>,
+}
+
+impl Menu {
+    fn anchor(&self, l: &Live) -> &'static str {
+        if matches!(self.kind, Kind::Projects | Kind::SaveGroup)
+            && projects::bindings(l, &self.owner).is_empty()
+        {
+            Kind::Add.anchor()
+        } else {
+            self.kind.anchor()
+        }
+    }
 }
 
 pub(crate) fn open_permissions(s: &mut Workspace) {
@@ -281,17 +300,15 @@ impl Item {
     }
 }
 
-fn target_button(kind: Kind, glyph: &'static Icon, value: &str, k: &Kit) -> El {
+fn target_button(l: &Live, kind: Kind, glyph: &'static Icon, value: &str, k: &Kit) -> El {
+    let expanded = kind.expanded(l);
     let control = row()
         .min_w(0.)
         .max_w(158.)
         .shrink()
-        .h(28.)
-        .px(8.)
+        .px(6.)
         .gap(5.)
         .center_y()
-        .radius(6.)
-        .fill(rune::Color::TRANSPARENT)
         .child(icon(glyph, 14.).color(k.c.icon_muted).a11y_hidden())
         .child(
             text(value)
@@ -301,7 +318,8 @@ fn target_button(kind: Kind, glyph: &'static Icon, value: &str, k: &Kit) -> El {
                 .shrink()
                 .truncate_middle(),
         );
-    k.interactive(control)
+    ui::composer_control(control, expanded, k)
+        .expanded(expanded)
         .role("button")
         .label(kind.label())
         .a11y_value(value)
@@ -316,7 +334,7 @@ fn target_chip(l: &Live, draft: &Draft, k: &Kit) -> Option<El> {
     if let Some(pending) = &l.remote.ssh_switch {
         let label = format!("Opening {}…", pending.name());
         return Some(
-            target_button(Kind::Target, &ui::SERVER, &label, k)
+            target_button(l, Kind::Target, &ui::SERVER, &label, k)
                 .label("Cancel target switch")
                 .help(format!("{label} Click to cancel"))
                 .on_press(crate::remote::ssh_target::cancel),
@@ -348,12 +366,7 @@ fn target_chip(l: &Live, draft: &Draft, k: &Kit) -> Option<El> {
     } else {
         &ui::COMPUTER
     };
-    let target = target_button(Kind::Target, glyph, &value, k).expanded(
-        l.composer
-            .menu
-            .as_ref()
-            .is_some_and(|m| m.kind == Kind::Target),
-    );
+    let target = target_button(l, Kind::Target, glyph, &value, k);
     let count = projects::bindings(l, draft).len();
     let project = || {
         draft.project(l).map_or("No project", |path| {
@@ -362,6 +375,7 @@ fn target_chip(l: &Live, draft: &Draft, k: &Kit) -> Option<El> {
     };
     let projects = || {
         target_button(
+            l,
             Kind::Projects,
             &ui::FOLDER,
             &format!("{} +{count}", project()),
@@ -372,12 +386,7 @@ fn target_chip(l: &Live, draft: &Draft, k: &Kit) -> Option<El> {
     if draft.launching(l) {
         let branch = draft.project(l).map(|_| {
             let name = targets::branch(l, draft).unwrap_or("Branch");
-            target_button(Kind::Branch, &ui::BRANCH, name, k).expanded(
-                l.composer
-                    .menu
-                    .as_ref()
-                    .is_some_and(|m| m.kind == Kind::Branch),
-            )
+            target_button(l, Kind::Branch, &ui::BRANCH, name, k)
         });
         return Some(
             row()
@@ -388,12 +397,7 @@ fn target_chip(l: &Live, draft: &Draft, k: &Kit) -> Option<El> {
                 .child(if count > 0 {
                     projects()
                 } else {
-                    target_button(Kind::Project, &ui::FOLDER, project(), k).expanded(
-                        l.composer
-                            .menu
-                            .as_ref()
-                            .is_some_and(|m| m.kind == Kind::Project),
-                    )
+                    target_button(l, Kind::Project, &ui::FOLDER, project(), k)
                 })
                 .child(target)
                 .children(branch),
@@ -424,6 +428,7 @@ fn target_chip(l: &Live, draft: &Draft, k: &Kit) -> Option<El> {
             .min_w(0.)
             .shrink()
             .center_y()
+            .gap(4.)
             .child(projects())
             .child(target)
     } else {
@@ -436,19 +441,19 @@ pub(crate) fn toolbar(s: &Workspace, k: &Kit, actions: El, status: Option<El>) -
     let inline_target = Draft::current(l)
         .filter(|draft| !draft.launching(l))
         .and_then(|draft| target_chip(l, &draft, k));
+    let adding = Kind::Add.expanded(l);
+    let add = crate::quiet_button(&crate::PLUS, "Add to prompt")
+        .on_press(|s: &mut Workspace| open(s, Kind::Add))
+        .build(k)
+        .w(32.)
+        .expanded(adding)
+        .key(Kind::Add.anchor());
     let tools = row()
         .min_w(0.)
         .shrink()
         .center_y()
         .gap(4.)
-        .child(
-            crate::quiet_button(&crate::PLUS, "Add to prompt")
-                .on_press(|s: &mut Workspace| open(s, Kind::Add))
-                .build(k)
-                .size(32., 32.)
-                .radius(16.)
-                .key("composer-add"),
-        )
+        .child(ui::composer_control(add, adding, k))
         .children(super::voice::trigger(l, k))
         .child(crate::models::agent_trigger(s, k))
         .children(inline_target);

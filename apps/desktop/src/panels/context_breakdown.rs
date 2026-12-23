@@ -108,23 +108,23 @@ pub fn context_pill(s: &Workspace, k: &Kit, index: usize, wide: bool) -> Option<
     if !state.reported && state.empty && state.level == ContextLevel::Normal && !open {
         return None;
     }
-    let (fill, _, fg) = meter_colors(state.level, open, k);
+    let (_, _, fg) = meter_colors(state.level, open, k);
     let show_label = (wide && state.reported) || state.level != ContextLevel::Normal;
     let ring = ProgressCircle::new(state.percent.unwrap_or(0.0).min(100.0) as f32 / 100.0)
         .label("Context usage")
         .build(k)
         .opacity(if state.reported { 1.0 } else { 0.85 });
-    let meter = row().h(28.0).center_y().fill(fill).child(ring);
+    let meter = row().center_y().child(ring);
     let meter = if show_label && let Some(label) = &state.compact_label {
         meter
-            .px(8.0)
+            .px(6.0)
             .gap(5.0)
             .child(text(label).font(k.ty.small_medium).color(fg))
     } else {
         meter.w(28.0).justify_center()
     };
     Some(
-        k.interactive(meter)
+        ui::composer_control(meter, open, k)
             .key("context-usage")
             .role("button")
             .label(state.summary)

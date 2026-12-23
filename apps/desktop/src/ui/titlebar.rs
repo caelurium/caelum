@@ -9,6 +9,19 @@ static FORWARD: Icon = Icon {
     body: r#"<path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
+pub(crate) fn rule(border: Color, sidebar_open: bool) -> El {
+    let rule = rune::el().w_full().h(1.);
+    if sidebar_open {
+        // Ease into the rule at the join with the sidebar's tapered divider.
+        rule.linear_gradient(
+            std::f32::consts::FRAC_PI_2,
+            [(0., Color::TRANSPARENT), (0.06, border), (1., border)],
+        )
+    } else {
+        rule.fill(border)
+    }
+}
+
 pub(crate) fn view(
     s: &Workspace,
     k: &Kit,
@@ -40,7 +53,7 @@ pub(crate) fn view(
         .build(k)
         .key("sidebar-toggle"),
     );
-    if !page && !l.dedicated_workspace() {
+    if (can_back || can_forward) && !page && !l.dedicated_workspace() {
         leading = leading
             .child(
                 quiet_button(&ui::BACK, "Back")
@@ -152,9 +165,11 @@ pub(crate) fn view(
     } else if l.managed_thread() && !page && !split {
         trailing = trailing.children(crate::remote::browse_button(l, k));
     }
+    // Cover the shell's entire drag band, including the gap above sidebar material.
+    let band = shell::toolbar_height(k);
     let bar = shell::WindowTitlebar::from_insets(cx.chrome_insets())
         .key("workspace-titlebar")
-        .height(ui::TITLEBAR_HEIGHT)
+        .height(band)
         .leading(leading)
         .trailing(
             trailing
@@ -165,7 +180,11 @@ pub(crate) fn view(
         Some(center) => bar.tabs(center),
         None => bar,
     };
-    let bar = bar.build(k).absolute(0.0, 0.0).w_full();
+    let bar = bar
+        .build(k)
+        .pb((band - ui::TITLEBAR_HEIGHT).max(0.))
+        .absolute(0.0, 0.0)
+        .w_full();
     // Rune raises the floating sidebar over the toolbar band as well.
     Some(if sidebar.is_peeking() {
         bar.raise()

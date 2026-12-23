@@ -530,6 +530,9 @@ fn item<'a>(
         editing = true;
     }
     item.decorate(move |mut slot, _| {
+        if label.active && l.tabs.open.len() == 1 {
+            slot = slot.radius(k.radius.md).hover(k.c.hover);
+        }
         if let Some(path) = label.group {
             slot = crate::context::project_tab(slot, path, format!("t-{}", label.tab.id()));
         }
@@ -620,7 +623,8 @@ fn threads(s: &Workspace, k: &Kit, viewport: Option<f32>) -> El {
     let labels = labels(l, selected, sizing.title, k);
     let slots: Vec<_> = labels.iter().map(|label| label.slot).collect();
     let scoped = slots.iter().any(|slot| slot.scoped);
-    let group_kit = (k.c.bg_deep.a < 1.0).then(|| groups::strip_kit(k));
+    let single = l.tabs.open.len() == 1;
+    let strip_kit = (k.c.bg_deep.a < 1. || single).then(|| groups::strip_kit(k, single));
     let selected = selected.and_then(|i| slots.iter().position(|slot| slot.represents(i)));
     let titled = sizing
         .title
@@ -734,7 +738,7 @@ fn threads(s: &Workspace, k: &Kit, viewport: Option<f32>) -> El {
                 l.schedule();
             },
         )
-        .build(group_kit.as_ref().unwrap_or(k))
+        .build(strip_kit.as_ref().unwrap_or(k))
         .children(preview::view(s, k));
     row()
         .w_full()

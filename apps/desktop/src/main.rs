@@ -490,6 +490,7 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
         padding
     };
     let composer_wide = width > 760.0;
+    let titlebar_rule = || ui::titlebar::rule(pane_border, sidebar_pane.is_open());
     let page = route == Some(panels::Placement::Page);
     let mut page_header = None;
     let main = if page {
@@ -510,11 +511,7 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
     } else if automations::active(s) {
         automations::view(s, &k, &mut layers)
     } else if overview::is_overview(s) {
-        let mut pane = col()
-            .w_full()
-            .h_full()
-            .min_h(0.0)
-            .child(rune::el().w_full().h(1.0).fill(pane_border));
+        let mut pane = col().w_full().h_full().min_h(0.0).child(titlebar_rule());
         if overview::needs_bookmark(s) {
             pane = pane
                 .child(transcript(
@@ -543,7 +540,7 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
             .h_full()
             .min_h(0.0)
             .items_center()
-            .child(rune::el().w_full().h(1.0).fill(pane_border))
+            .child(titlebar_rule())
             .child(transcript(
                 s,
                 &k,

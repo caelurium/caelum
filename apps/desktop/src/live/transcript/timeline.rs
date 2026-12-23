@@ -1,5 +1,55 @@
 use super::*;
 
+fn older_messages(index: usize, loading: bool, k: &Kit) -> El {
+    const LABEL: &str = "Load older messages";
+    let glyph = if loading {
+        rune_kit::Loader::new().size(14.).build(k)
+    } else {
+        icon(&crate::SEND, 14.)
+            .color(k.c.icon_muted)
+            .group_color(k.c.icon_base)
+    };
+    // Reserve the idle label, glyph and gap so paging never shifts the divider.
+    let width = rune::text::measure(LABEL, &[], k.ty.small_medium, None)
+        .0
+        .ceil();
+    let pill = row()
+        .key("load-older")
+        .h(28.)
+        .radius(14.)
+        .px(12.)
+        .fill(k.c.layer_01)
+        .border(1., k.c.border_weak)
+        .child(
+            row()
+                .w(width + 14. + 6.)
+                .center()
+                .gap(6.)
+                .child(glyph.a11y_hidden())
+                .child(
+                    text(if loading { "Loading…" } else { LABEL })
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted)
+                        .group_color(k.c.text_base)
+                        .a11y_hidden(),
+                ),
+        );
+    let pill = if loading {
+        pill.role("status").label("Loading older messages")
+    } else {
+        ui::inline_action(k.interactive_with(pill, ui::tonal_fill(k), k.c.pressed), k)
+            .label(LABEL)
+            .on_press(move |s: &mut Workspace| live_mut(s).app.older(index))
+    };
+    row()
+        .w_full()
+        .center_y()
+        .gap(10.)
+        .child(ui::divider(k).w(0.).grow(1.))
+        .child(pill)
+        .child(ui::divider(k).w(0.).grow(1.))
+}
+
 fn boat_codex_auth_error(s: &Workspace, index: usize, error: &str) -> bool {
     let app = &live(s).app;
     let scope = &app.sessions[index].scope;
@@ -69,19 +119,10 @@ pub(super) fn timeline_row(
         if let Some(error) = &live.app.error {
             content = content.child(text(error).font(k.ty.ui).color(k.c.text_accent).wrap());
         }
-        if session.loading() {
-            content = content.child(ui::skeleton("Loading history", 3, k));
-        }
         if session.next_cursor().is_some() {
-            content = content.child(
-                Button::new("Load older messages")
-                    .variant(ButtonVariant::GhostMuted)
-                    .disabled(session.loading())
-                    .on_press(move |s: &mut Workspace| live_mut(s).app.older(index))
-                    .build(k)
-                    .key("load-older")
-                    .self_start(),
-            );
+            content = content.child(older_messages(index, session.loading(), k));
+        } else if session.loading() {
+            content = content.child(ui::skeleton("Loading history", 3, k));
         }
         let needs_input = live.app.approvals.iter().any(|p| {
             p.provider == session.scope.provider.as_str()

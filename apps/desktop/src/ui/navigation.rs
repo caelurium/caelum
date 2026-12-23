@@ -57,7 +57,12 @@ fn button(
     let name = |font| {
         text(&label)
             .font(font)
-            .color(k.c.text_base)
+            .color(if active {
+                k.c.text_base
+            } else {
+                k.c.text_muted
+            })
+            .group_color(k.c.text_base)
             .min_w(0.)
             .truncate()
     };
@@ -215,14 +220,9 @@ pub(crate) fn sidebar(l: &crate::live::Live, k: &Kit) -> El {
     let (chat_requests, project_requests) = l.app.waiting_by_section();
     // A peeking sidebar still has a full-width body but reserves zero pane width.
     // Size against the whole body so an incoming request never moves navigation.
-    let (short, narrow) =
-        rune::memo::window_layout_with("sidebar-threads", |[_, _, w, h]| (h < 720., w < 280.))
-            .unwrap_or_default();
-    let style = if short && narrow {
-        Style::Text
-    } else {
-        Style::Labelled
-    };
+    let narrow = rune::memo::window_layout_with("sidebar-threads", |[_, _, w, _]| w < 280.)
+        .unwrap_or_default();
+    let style = if narrow { Style::Text } else { Style::Labelled };
     let pull_requests = button(
         &ui::PULL_REQUEST,
         "Pull requests",
@@ -252,20 +252,17 @@ pub(crate) fn sidebar(l: &crate::live::Live, k: &Kit) -> El {
         },
     )
     .key("nav-automations");
-    let nav = col()
+    col()
         .key("sidebar-navigation")
         .role("navigation")
         .label("Workspace navigation")
         .focus_group()
+        .equal_columns(2)
+        .on_key(paired_key)
         .w_full()
         .py(4.0)
-        .gap(2.0);
-    let nav = if short {
-        nav.equal_columns(2).on_key(paired_key)
-    } else {
-        nav
-    };
-    nav.children(destinations(l, k, style))
+        .gap(2.0)
+        .children(destinations(l, k, style))
         .child(pull_requests)
         .child(automations)
         .children(

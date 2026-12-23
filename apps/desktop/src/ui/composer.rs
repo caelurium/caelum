@@ -1,10 +1,31 @@
-use rune::{El, col, row};
+use rune::{Color, El, col, row};
 use rune_kit::{Kit, ScrollBar, ScrollBarStyle};
 
 impl super::Button {
     pub(crate) fn build_composer_action(mut self, k: &Kit) -> El {
         self.0 = self.0.label_with(|_, _| rune::el().size(0., 0.));
         self.build(k).size(32., 32.).gap(0.).px(0.)
+    }
+
+    pub(crate) fn build_composer_tool(self, k: &Kit) -> El {
+        let tool = self
+            .variant(rune_kit::ButtonVariant::GhostMuted)
+            .build_composer_action(k);
+        composer_control(tool, false, k)
+    }
+}
+
+pub(crate) fn composer_control(control: El, open: bool, k: &Kit) -> El {
+    let tonal = super::tonal_fill(k);
+    // A hover group also lights the control when reached by keyboard.
+    let control = control.h(28.).radius(14.).self_center().hover_group();
+    if open {
+        control
+            .fill(tonal)
+            .hover(Color::TRANSPARENT)
+            .press(Color::TRANSPARENT)
+    } else {
+        k.interactive_with(control.fill(Color::TRANSPARENT), tonal, k.c.pressed)
     }
 }
 

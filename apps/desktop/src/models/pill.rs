@@ -42,8 +42,13 @@ pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
                 "Provider default"
             });
     let enabled = owner.editable(l);
-    let segment = |label: &str, value: &str, open: bool, content: El| {
-        k.interactive(content)
+    let selector = |label: &str, value: &str, open: bool, face: El| {
+        let control = row()
+            .shrink()
+            .center_y()
+            .px(6.)
+            .child(face.min_w(0.).shrink().truncate());
+        ui::composer_control(control, open, k)
             .role("combobox")
             .label(label)
             .a11y_value(value)
@@ -53,70 +58,36 @@ pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
             .focusable(enabled)
             .focus_ring(1.5, 0., k.c.border_focus)
     };
-    let has_effort = id.is_some_and(|id| effort::available(l, &owner, id));
-    let left = if context.is_none() { k.radius.md } else { 0. };
-    let right = if has_effort { 0. } else { k.radius.md };
-    let part = row()
-        .h(28.)
-        .min_w(42.)
-        .shrink()
-        .center_y()
-        .px(8.)
-        .gap(6.)
-        .corners([left, right, right, left])
-        .child(
-            text(name)
-                .font(k.ty.small_medium)
-                .color(k.c.text_base)
-                .min_w(0.)
-                .shrink()
-                .truncate(),
-        );
-    let has_context = context.is_some();
     let mut pill = row()
         .key("composer-model-effort")
         .min_w(0.)
         .shrink()
         .center_y()
-        .padding(2.)
-        .radius(ui::Button::RADIUS)
-        .fill(ui::tonal_fill(k))
+        .gap(4.)
         .children(context)
-        .children(has_context.then(|| el().w(1.).h(14.).fill(k.c.border_base)))
         .child(
-            segment(
+            selector(
                 "Model",
                 name,
                 l.models.browsing().is_some(),
-                part.max_w(174.),
+                text(name).font(k.ty.small_medium).color(k.c.text_base),
             )
+            .min_w(42.)
+            .max_w(174.)
             .key(owner.model_trigger())
             .on_press(|s: &mut Workspace| open(s, None)),
         );
-    if has_effort {
+    if id.is_some_and(|id| effort::available(l, &owner, id)) {
         let value = effort::display(model, options.effort.as_deref());
-        pill = pill.child(el().w(1.).h(14.).fill(k.c.border_base)).child(
-            segment(
+        pill = pill.child(
+            selector(
                 "Reasoning effort",
                 value,
                 matches!(l.models.menu, Some(Menu::Effort(..))),
-                row()
-                    .h(28.)
-                    .px(8.)
-                    .center_y()
-                    .min_w(36.)
-                    .max_w(96.)
-                    .shrink()
-                    .corners([0., k.radius.md, k.radius.md, 0.])
-                    .child(
-                        text(value)
-                            .font(k.ty.small)
-                            .color(k.c.text_muted)
-                            .min_w(0.)
-                            .shrink()
-                            .truncate(),
-                    ),
+                text(value).font(k.ty.small).color(k.c.text_muted),
             )
+            .min_w(36.)
+            .max_w(96.)
             .key(owner.effort_trigger())
             .on_press(effort::open),
         );

@@ -143,13 +143,7 @@ pub(super) fn popup(s: &Workspace, k: &Kit, draft: &Draft, layers: &mut Vec<El>)
     };
     let kind = menu.kind;
     let target = kind == Kind::Target;
-    let anchor = if matches!(kind, Kind::Projects | Kind::SaveGroup)
-        && super::projects::bindings(live(s), draft).is_empty()
-    {
-        "composer-add"
-    } else {
-        kind.anchor()
-    };
+    let anchor = menu.anchor(live(s));
     let window = rune::memo::window_layout("shell").unwrap_or([0., 0., 800., 620.]);
     let room = rune::memo::window_layout(anchor).map_or(300., |r| {
         (r[1] - window[1]).max(window[1] + window[3] - r[1] - r[3])

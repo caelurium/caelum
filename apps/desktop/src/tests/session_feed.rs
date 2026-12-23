@@ -93,15 +93,20 @@ fn long_project_names_leave_room_for_the_sidebar_actions_at_minimum_width() {
     });
     advance(&mut rt, 0.4);
     let bar = element(&rt, "thread-actions").rect;
+    assert!(element(&rt, "refresh-sessions").opacity < 0.01);
+    assert!(element(&rt, "toggle-archived").opacity < 0.01);
+    rt.update(|_, tx| tx.focus("search-sessions", true));
+    advance(&mut rt, 0.3);
     let mut x = bar[0];
     for key in [
         "open-launcher",
+        "refresh-sessions",
+        "toggle-archived",
         "search-sessions",
         "new-session",
-        "toggle-archived",
-        "refresh-sessions",
     ] {
         let control = element(&rt, key);
+        assert!(control.opacity > 0., "{key} hidden on keyboard focus");
         assert!(
             control.rect[0] >= x - 0.5 && control.visible[2] >= 23.,
             "{control:?}"
