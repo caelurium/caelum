@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn overview_keeps_unread_out_of_folded_history_and_previews_without_acknowledging() {
-    let mut rt = design_runtime("conversation-overview", (1280., 900.));
+    let mut rt = design_runtime("conversation-overview", (1440., 900.));
     let y = |key| element(&rt, key).rect[1];
     assert!(y("overview-session-4") < y("overview-group-Unread"));
     assert!(y("overview-session-2") < y("overview-group-Running"));
@@ -71,7 +71,7 @@ fn overview_arrows_start_at_the_first_request_and_follow_an_unread_reply() {
 #[test]
 fn overview_does_not_pair_a_vm_prompt_with_an_earlier_reply() {
     use caelum_core::remote::{Line, Speaker};
-    let mut rt = design_runtime("", (1280., 900.));
+    let mut rt = design_runtime("", (1440., 900.));
     rt.update(|s, _| crate::remote::scene(s, "remote-machine"));
     advance(&mut rt, 0.2);
     key(&mut rt, Key::Escape, Mods::default());

@@ -719,7 +719,7 @@ fn pull_request_rows_in_overview_keep_repository_identity_and_focus() {
     let website_url = "https://github.com/example/website/pull/42";
     let rune = crate::code_view::source_key(rune_url, "pull-request");
     let website = crate::code_view::source_key(website_url, "pull-request");
-    for size in [(800.0, 620.0), (1280.0, 1000.0)] {
+    for size in [(800.0, 620.0), (1440.0, 1000.0)] {
         let mut rt = design_runtime("session-feed", size);
         fill(&mut rt, "live-draft-0", "Preserve this café draft");
         click(&mut rt, "nav-overview");
@@ -743,7 +743,7 @@ fn pull_request_rows_in_overview_keep_repository_identity_and_focus() {
         );
         reveal(&mut rt, &website);
         click(&mut rt, &website);
-        if size.0 == 1280. {
+        if size.0 == 1440. {
             click(&mut rt, "overview-preview-open");
         }
         assert_eq!(

@@ -104,7 +104,6 @@ impl Session {
 }
 
 struct ParkedDocks {
-    sidebar: PaneState,
     inspector: PaneState,
     tab: crate::panels::Screen,
     terminal: bool,
@@ -301,6 +300,13 @@ impl Workspace {
         tx.scroll_to_bottom(format!("transcript-{}", self.selected));
         tx.wake_after(Duration::from_millis(25));
     }
+
+    pub(crate) fn parked_docks(&self) -> Option<(PaneState, bool)> {
+        self.parked_docks
+            .as_ref()
+            .map(|d| (d.inspector, d.terminal))
+    }
+
     pub(crate) fn restore_docks(&mut self) -> bool {
         let Some(l) = &mut self.live else {
             return false;
@@ -311,7 +317,6 @@ impl Workspace {
         let Some(docks) = self.parked_docks.take() else {
             return false;
         };
-        self.sidebar = docks.sidebar;
         if l.panels.screen != crate::panels::Screen::Home {
             self.inspector = docks.inspector;
             l.panels.inspector = docks.tab;
@@ -324,20 +329,18 @@ impl Workspace {
 pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     s.clock = now;
     let feedback_expired = s.copy_feedback.expire(now);
-    // Overview and PR review start with the full canvas. Reopening or resizing
-    // a dock there is independent of the thread's layout.
+    // Overview and review borrow the inspector and terminal space. The sidebar
+    // stays shared so its width and visibility follow the user's last action.
     let mut docks_changed = false;
     let perf_changed = crate::monitor::poll(s, now, tx);
     if let Some(l) = &mut s.live {
         if l.dedicated_workspace() {
             if s.parked_docks.is_none() {
                 s.parked_docks = Some(ParkedDocks {
-                    sidebar: s.sidebar,
                     inspector: s.inspector,
                     tab: l.panels.inspector,
                     terminal: l.panels.terminal.is_open(),
                 });
-                s.sidebar.set_open(false);
                 s.inspector.set_open(false);
                 l.panels.terminal.restore_visibility(false);
                 docks_changed = true;

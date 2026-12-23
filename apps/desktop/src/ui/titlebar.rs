@@ -53,7 +53,7 @@ pub(crate) fn view(
         .build(k)
         .key("sidebar-toggle"),
     );
-    if (can_back || can_forward) && !page && !l.dedicated_workspace() {
+    if (can_back || can_forward) && !page && screen != panels::Screen::Review {
         leading = leading
             .child(
                 quiet_button(&ui::BACK, "Back")

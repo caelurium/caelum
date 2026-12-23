@@ -491,6 +491,22 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
     };
     let composer_wide = width > 760.0;
     let titlebar_rule = || ui::titlebar::rule(pane_border, sidebar_pane.is_open());
+    let workspace_pane = |key: &'static str| {
+        let pane = col().w_full().h_full().min_h(0.0).child(titlebar_rule());
+        if split_visible || s.live.is_none() {
+            return pane;
+        }
+        // Fade the whole pane once, keeping the shell and individual thread switches stable.
+        let pane = pane.key(key).transition(rune::Transition::opacity());
+        if cx.is_reduced_motion() {
+            pane.transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
+        } else {
+            pane.transition_motion(
+                rune::Curve::tween(0.14, rune::Easing::EASE_OUT),
+                rune::Curve::tween(0.10, rune::Easing::EASE_OUT),
+            )
+        }
+    };
     let page = route == Some(panels::Placement::Page);
     let mut page_header = None;
     let main = if page {
@@ -511,7 +527,7 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
     } else if automations::active(s) {
         automations::view(s, &k, &mut layers)
     } else if overview::is_overview(s) {
-        let mut pane = col().w_full().h_full().min_h(0.0).child(titlebar_rule());
+        let mut pane = workspace_pane("overview-pane");
         if overview::needs_bookmark(s) {
             pane = pane
                 .child(transcript(
@@ -535,12 +551,8 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
         }
         pane
     } else {
-        col()
-            .w_full()
-            .h_full()
-            .min_h(0.0)
+        workspace_pane("conversation-pane")
             .items_center()
-            .child(titlebar_rule())
             .child(transcript(
                 s,
                 &k,

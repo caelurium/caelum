@@ -139,10 +139,10 @@ fn overview_preserves_the_reading_place_and_native_draft_through_escape_and_swit
 
 #[test]
 fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
-    for size in [(800.0, 620.0), (1280.0, 1000.0)] {
+    for size in [(800.0, 620.0), (1280.0, 1000.0), (1440.0, 1000.0)] {
         let mut rt = design_runtime("conversation-overview", size);
         assert_eq!(live(&rt.state).panels.screen, Screen::Overview);
-        assert_eq!(rt.find("overview-cards").is_some(), size.0 == 1280.);
+        assert_eq!(rt.find("overview-cards").is_some(), size.0 == 1440.);
         let first_request = element(&rt, "overview-session-1");
         assert!(first_request.visible[3] >= first_request.rect[3] - 1.0);
         assert!(rt.find("overview-group-Waiting").is_some());
@@ -811,7 +811,7 @@ fn overview_windows_large_projects_and_finds_sessions_outside_the_sidebar_filter
 
 #[test]
 fn overview_opens_the_scoped_vm_thread_and_preserves_its_draft() {
-    let mut rt = design_runtime("", (1280.0, 1000.0));
+    let mut rt = design_runtime("", (1440.0, 1000.0));
     rt.update(|s, _| {
         crate::remote::scene(s, "remote-working");
         live_mut(s).app.sessions[0].conversation.set_working(true);

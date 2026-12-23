@@ -60,8 +60,7 @@ impl Workspace {
 impl Layout {
     pub(crate) fn new(s: &Workspace, window: f32, route: Option<panels::Placement>) -> Self {
         let room = window;
-        // Review has its own file navigator. Overview can use the normal dock
-        // when reopened, with the same space constraints as a conversation.
+        // Review has its own file navigator. Overview shares the conversation dock.
         let overlay_only = s.live.as_ref().is_some_and(|l| {
             (route == Some(panels::Placement::Page)
                 && matches!(
@@ -78,11 +77,11 @@ impl Layout {
         let terminal = workspace.filter(|l| l.panels.terminal.is_open());
         // Reserve both columns before allocating space to optional docks.
         let columns = workspace.is_some_and(|l| l.shows_columns());
-        let min_main = match workspace {
+        let min_main = |terminal: bool| match workspace {
             None => 320.0,
-            Some(_) if columns && terminal.is_some() => split::COMPACT_WIDTH,
+            Some(_) if columns && terminal => split::COMPACT_WIDTH,
             Some(_) if columns => split::MIN_COLUMNS,
-            Some(_) if terminal.is_some() => 800.0,
+            Some(_) if terminal => 800.0,
             Some(_) => 400.0,
         };
         let mut sidebar = s.sidebar;
@@ -90,25 +89,34 @@ impl Layout {
         if let Some(place) = route {
             inspector = s.detail_inspector;
             inspector.set_open(place == panels::Placement::Detail);
-            if place == panels::Placement::Page && room - sidebar.shown_width() < min_main {
+            if place == panels::Placement::Page && room - sidebar.shown_width() < min_main(false) {
                 sidebar.set_open(false);
             }
         }
-        let files_min = if inspector.is_open() {
-            inspector.min_width()
-        } else {
-            0.0
+        // Borrowing the other docks' space for Overview must not bring a
+        // compact sidebar back into the layout or move the titlebar controls.
+        let needs_peek = |inspector: PaneState, terminal: bool| {
+            let files = if inspector.is_open() {
+                inspector.min_width()
+            } else {
+                0.
+            };
+            (columns || terminal || inspector.is_open())
+                && room - sidebar.width() - files < min_main(terminal)
         };
         let peek_sidebar = overlay_only
             || workspace.is_some()
-                && (columns || terminal.is_some() || inspector.is_open())
-                && room - sidebar.width() - files_min < min_main;
+                && (needs_peek(inspector, terminal.is_some())
+                    || s.parked_docks()
+                        .is_some_and(|(files, term)| needs_peek(files, term)));
         if peek_sidebar {
             sidebar = s.compact_sidebar.with_width(sidebar.width());
         }
         let available = room - sidebar.shown_width();
-        let inspector_in_main =
-            terminal.is_some() && inspector.is_open() && available - files_min < min_main;
+        let min_main = min_main(terminal.is_some());
+        let inspector_in_main = terminal.is_some()
+            && inspector.is_open()
+            && available - inspector.min_width() < min_main;
         if inspector_in_main {
             inspector.set_open(false);
         } else if inspector.is_open() {

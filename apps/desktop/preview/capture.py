@@ -166,11 +166,9 @@ interactions = {
     "overview-activity-usage": ("conversation-overview", [{"t": 0.25, "key": "overview-summary-toggle"}]),
     "overview-sidebar": ("conversation-overview", [
         {"t": 0.25, "key": "overview-summary-toggle"},
-        {"t": 0.5, "key": "sidebar-toggle"},
         {"t": 0.75, "type": "move", "x": 0, "y": 0},
     ]),
     "overview-sidebar-folded": ("conversation-overview", [
-        {"t": 0.15, "key": "sidebar-toggle"},
         {"t": 0.45, "key": "thread-group-project-/projects/rune"},
         {"t": 0.75, "key": "thread-group-project-/projects/website"},
         {"t": 0.9, "type": "move", "x": 0, "y": 0},
@@ -771,7 +769,7 @@ def capture_plan(binary, output, only=()):
                 if only and label not in only:
                     continue
                 scene, events = interactions.get(label, (label, None))
-                if not compact and label in ("overview-activity-usage", "overview-sidebar", "ssh-stats-overview"):
+                if not compact and label == "overview-sidebar":
                     events = events[1:]
                 # The last project starts below the fold beneath the vertical navigation.
                 if compact and scene == "session-feed-details" and events:
