@@ -37,12 +37,16 @@ fn button(
     on_press: impl Fn(&mut Workspace, &mut Tx) + 'static,
 ) -> El {
     let label = label.into();
+    let active_ink = match style {
+        Style::Icon => k.c.text_accent,
+        Style::Labelled => k.c.text_base,
+    };
     let face = row()
         .h(30.)
         .center()
         .radius(8.)
         .fill(if active {
-            k.alpha(k.c.text_accent, if k.dark { 0.13 } else { 0.10 })
+            k.alpha(active_ink, if k.dark { 0.13 } else { 0.10 })
         } else {
             Color::TRANSPARENT
         })
@@ -50,7 +54,7 @@ fn button(
     let glyph = |size| {
         let icon = icon(glyph, size).a11y_hidden();
         if active {
-            icon.color(k.c.icon_accent)
+            icon.color(active_ink)
         } else {
             icon.color(k.c.icon_muted).group_color(k.c.icon_base)
         }
@@ -84,14 +88,6 @@ fn button(
             .children(dot.map(ui::status_dot)),
     };
     k.interactive(face)
-        .children((active && !matches!(style, Style::Icon)).then(|| {
-            rune::el()
-                .pin(Some(0.), Some(7.), None, Some(7.))
-                .w(3.)
-                .radius(1.5)
-                .fill(k.c.border_active)
-                .a11y_hidden()
-        }))
         .role("button")
         .label(label.clone())
         .help(label)

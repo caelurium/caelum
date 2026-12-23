@@ -1,13 +1,13 @@
 use super::Target;
 use crate::{
     Workspace, checkouts,
-    live::{Live, live},
+    live::{Live, live, live_mut},
     ui,
 };
 use caelum_core::application::Workspace as Application;
 use caelum_protocol::{GitWorktree, ProjectInfo};
 use rune::{El, col};
-use rune_kit::{Kit, ScrollBar};
+use rune_kit::{CheckboxColors, Kit, ScrollBar};
 
 pub(super) fn count(l: &Live) -> usize {
     l.app
@@ -38,13 +38,30 @@ pub(crate) fn scoped(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
 }
 
 pub(super) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
+    // The default unchecked outline blends into the full-row selection.
+    let mut kit = k.clone();
+    kit.metrics.checkbox = Some(CheckboxColors {
+        unchecked_border: Some(k.c.border_strong),
+        ..CheckboxColors::kit(k)
+    });
     project_list(
         s,
-        k,
+        &kit,
         layers,
         None,
         &live(s).overview.search.text.trim().to_lowercase(),
     )
+}
+
+pub(super) fn refresh(s: &mut Workspace) {
+    let l = live_mut(s);
+    let query = l.overview.search.text.trim().to_lowercase();
+    let roots: Vec<_> = projects(&l.app, None, &query)
+        .map(|(root, _)| root.path.clone())
+        .collect();
+    for project in roots {
+        checkouts::refresh_worktrees(l, &project);
+    }
 }
 
 /// Inline creation and the displayed worktrees must agree on which projects

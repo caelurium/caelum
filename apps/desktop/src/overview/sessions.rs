@@ -31,8 +31,6 @@ enum ListRow {
     Session {
         id: FeedSession,
         section: Section,
-        first: bool,
-        last: bool,
     },
 }
 
@@ -131,17 +129,7 @@ pub(super) fn view(s: &Workspace, groups: Groups, width: f32, k: &Kit) -> El {
             collapsed,
         });
         if !collapsed {
-            rows.extend(
-                items
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, id)| ListRow::Session {
-                        id,
-                        section,
-                        first: i == 0,
-                        last: i + 1 == count,
-                    }),
-            );
+            rows.extend(items.into_iter().map(|id| ListRow::Session { id, section }));
         }
     }
     if rows.is_empty() {
@@ -186,36 +174,19 @@ pub(super) fn view(s: &Workspace, groups: Groups, width: f32, k: &Kit) -> El {
                     count,
                     collapsed,
                 } => {
-                    let gap = if width < 600. { 10. } else { 16. };
+                    let gap = if width < 600. { 18. } else { 20. };
                     group_header(*section, *count, *collapsed, &kit)
                         .mt(if i == 0 { 0. } else { gap })
-                        .mb(if *collapsed { 0. } else { 5. })
+                        .mb(if *collapsed { 0. } else { 2. })
                 }
-                ListRow::Session {
-                    id,
-                    section,
-                    first,
-                    last,
-                } => {
-                    let surface = group_slice(*first, *last, &kit);
-                    session_row(s, id, *section, width, surface, &kit)
-                        .children((!*last).then(|| col().w_full().px(8.).child(ui::divider(&kit))))
+                ListRow::Session { id, section } => {
+                    let divider = matches!(items.get(i + 1), Some(ListRow::Session { .. }));
+                    session_row(s, id, *section, width, &kit)
+                        .children(divider.then(|| col().w_full().px(8.).child(ui::divider(&kit))))
                 }
             },
         )
         .virtual_rows_version(rows.as_ref())
-}
-
-// Paint only the outside edges of the group, including when its ends are offscreen.
-fn group_slice(first: bool, last: bool, k: &Kit) -> El {
-    let top = if first { 1. } else { 0. };
-    let bottom = if last { 1. } else { 0. };
-    ui::group_surface(k)
-        .px(6.)
-        .pt(2. * top)
-        .pb(2. * bottom)
-        .corners([10. * top, 10. * top, 10. * bottom, 10. * bottom])
-        .border_sides([top, 1., bottom, 1.], k.c.border_weak)
 }
 
 fn group_header(section: Section, count: usize, collapsed: bool, k: &Kit) -> El {
@@ -228,11 +199,11 @@ fn group_header(section: Section, count: usize, collapsed: bool, k: &Kit) -> El 
     ui::inline_action(
         row()
             .h(22.)
+            .px(8.)
             .gap(6.)
             .center_y()
             .radius(k.radius.md)
-            .child(ui::group_heading(title, k).group_color(k.c.text_base))
-            .children(collapsed.then(|| ui::metadata(count.to_string(), k)))
+            .child(ui::group_heading(&format!("{title} · {count}"), k).group_color(k.c.text_base))
             .child(ui::disclosure(!collapsed, k)),
         k,
     )
@@ -471,14 +442,7 @@ fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> 
         ))
 }
 
-fn session_row(
-    s: &Workspace,
-    id: &FeedSession,
-    section: Section,
-    width: f32,
-    surface: El,
-    k: &Kit,
-) -> El {
+fn session_row(s: &Workspace, id: &FeedSession, section: Section, width: f32, k: &Kit) -> El {
     let l = live(s);
     let app = &l.app;
     let (
@@ -501,7 +465,7 @@ fn session_row(
                 crate::commands::rename::Place::Overview,
                 k,
             ) {
-                return surface.child(editor.py(ROW_PADDING_Y));
+                return col().w_full().child(editor.px(8.).py(ROW_PADDING_Y));
             }
             let meta = checkouts::session_context(l, session);
             let pr = app
@@ -690,14 +654,18 @@ fn session_row(
 
     let owner = id.clone();
     let item = k
-        .interactive(surface.child(ui::selected_row(content, highlighted, k)))
+        .interactive(ui::selected_row(
+            col().w_full().child(content),
+            highlighted,
+            k,
+        ))
         .role("button")
         .label(&title)
         .description(description)
         .focus_selected(highlighted)
         .disabled(!available)
         .focusable(available)
-        .focus_ring(1.5, 0.0, k.c.border_focus)
+        .focus_ring(1.5, -1.5, k.c.border_focus)
         .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
             super::Target::Session(owner.clone()).press(s, tx)
         });

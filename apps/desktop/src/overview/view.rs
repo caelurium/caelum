@@ -165,20 +165,21 @@ fn filters(groups: &sessions::Groups, filter: Option<Section>, width: f32, k: &K
         let ink = if section == Section::Waiting {
             k.c.warning.fg
         } else if selected {
-            k.c.text_accent
+            k.c.text_base
         } else {
             k.c.text_muted
         };
         let action = row()
             .center_y()
             .gap(4.)
-            .h(26.)
-            .px(if width < 400. { 5. } else { 9. })
-            .radius(13.)
-            .fill(if selected || section == Section::Waiting {
-                k.alpha(ink, 0.10)
-            } else {
+            .h(24.)
+            .px(if width < 400. { 5. } else { 8. })
+            .radius(k.radius.md)
+            .hover_fill(k.c.hover)
+            .fill(if selected {
                 ui::tonal_fill(k)
+            } else {
+                rune::Color::TRANSPARENT
             })
             .child(
                 text(&label)
@@ -299,10 +300,14 @@ fn tab_bar(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
             .build(k)
             .key("overview-archived")
         }));
-    let refresh = quiet_button(&ui::REFRESH, "Refresh overview")
-        .on_press(refresh_all)
-        .build(k)
-        .key("overview-refresh");
+    let refresh = if l.overview.tab == Tab::Worktrees {
+        quiet_button(&ui::REFRESH, "Refresh worktrees and cleanup eligibility")
+            .on_press(worktrees::refresh)
+    } else {
+        quiet_button(&ui::REFRESH, "Refresh overview").on_press(refresh_all)
+    }
+    .build(k)
+    .key("overview-refresh");
     let placeholder = match l.overview.tab {
         Tab::Sessions => "Filter sessions…",
         Tab::PullRequests => "Filter pull requests…",

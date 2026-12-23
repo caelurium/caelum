@@ -127,10 +127,14 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
         assert!(rt.find("overview-rail").is_none());
         let first_request = element(&rt, "overview-session-1");
         assert!(first_request.visible[3] >= first_request.rect[3] - 1.0);
-        assert!(rt.find("overview-group-Waiting").is_some());
-        assert!(rt.find("overview-group-Unread").is_some());
-        assert!(rt.find("overview-group-Running").is_some());
-        assert!(rt.find("overview-group-Settled").is_some());
+        assert!(tile_shows(
+            &rt,
+            "overview-group-Waiting",
+            "Waiting for you · 2"
+        ));
+        assert!(tile_shows(&rt, "overview-group-Unread", "Unread · 1"));
+        assert!(tile_shows(&rt, "overview-group-Running", "Running · 2"));
+        assert!(tile_shows(&rt, "overview-group-Settled", "Settled · 3"));
         assert!(tile_shows(
             &rt,
             "overview-session-1",

@@ -112,6 +112,13 @@ fn refresh(l: &mut Live, project: &str) {
     lifecycle::refresh(&mut l.app, project);
 }
 
+pub(crate) fn refresh_worktrees(l: &mut Live, project: &str) {
+    if !l.app.services.busy(&refresh_task(&l.app, project)) {
+        l.app.dismiss_worktree_prune_report(project);
+        refresh(l, project);
+    }
+}
+
 pub(crate) fn navigation_path(l: &Live) -> Option<&str> {
     if l.panels.screen == Screen::Home {
         l.app.home.draft.project.as_deref()
@@ -419,7 +426,7 @@ pub(crate) fn section(
                     k.interactive(
                         row()
                             .h(32.)
-                            .px(6.)
+                            .px(if scoped { 6. } else { 8. })
                             .radius(k.radius.md)
                             .center_y()
                             .gap(8.)
@@ -451,20 +458,16 @@ pub(crate) fn section(
                     .key(crate::code_view::source_key(project, "manage-checkout")),
                 ),
             )
-            .child(
+            .children(scoped.then(|| {
                 quiet_button(&ui::REFRESH, "Refresh worktrees and cleanup eligibility")
                     .disabled(app.services.busy(&refresh_job))
                     .on_press({
                         let project = project.to_owned();
-                        move |s: &mut Workspace| {
-                            let l = live_mut(s);
-                            l.app.dismiss_worktree_prune_report(&project);
-                            refresh(l, &project);
-                        }
+                        move |s: &mut Workspace| refresh_worktrees(live_mut(s), &project)
                     })
                     .build(k)
-                    .key(key("manager-refresh-worktrees")),
-            )
+                    .key("manager-refresh-worktrees")
+            }))
             .child(
                 ui::Button::new(if pruning {
                     "Pruning…"
@@ -504,14 +507,23 @@ pub(crate) fn section(
     if let Some(error) = error(app, project) {
         body = body.child(ui::notice("Couldn't update worktrees", error, k));
     }
-    let mut rows = ui::group_surface(k)
-        .focus_group()
-        .role("list")
-        .label(format!("Caelum worktrees for {parent}"));
+    let mut rows = if scoped {
+        ui::group_surface(k)
+    } else {
+        col().w_full()
+    }
+    .key(key("worktrees-rows"))
+    .focus_group()
+    .role("list")
+    .label(format!("Caelum worktrees for {parent}"));
     let count = trees.len();
     for (index, tree) in trees.iter().copied().enumerate() {
         if index > 0 {
-            rows = rows.child(ui::divider(k));
+            rows = rows.child(if scoped {
+                ui::divider(k)
+            } else {
+                col().w_full().px(8.).child(ui::divider(k))
+            });
         }
         let current = navigation_path(live(s)) == Some(&tree.project.path);
         let highlighted = !scoped && live(s).overview.highlights_worktree(&tree.project.path);
@@ -566,34 +578,41 @@ pub(crate) fn section(
                     .truncate()
                     .help_when_truncated(note)
             }));
-        let open = k
-            .interactive(
-                col()
-                    .min_h(58.0)
-                    .px(8.0)
-                    .py(8.0)
-                    .justify_center()
-                    .gap(3.0)
-                    .child(title)
-                    .child(meta),
+        let open = col()
+            .min_h(58.0)
+            .px(8.0)
+            .py(8.0)
+            .justify_center()
+            .gap(3.0)
+            .child(title)
+            .child(meta);
+        let line = row().w_full().gap(4.).center_y();
+        let (line, open) = if scoped {
+            (
+                line.py(3.),
+                ui::selected_row(k.interactive(open), current, k),
             )
-            .role("button")
-            .focusable(enabled)
-            .focus_selected(highlighted || current)
-            .fill(if highlighted {
-                k.c.hover
-            } else {
-                rune::Color::TRANSPARENT
-            })
-            .focus_ring(1.5, -1.5, k.c.border_focus);
-        let line = row()
-            .w_full()
-            .gap(4.0)
-            .center_y()
-            .py(3.0)
+        } else {
+            // One highlight spans the checkbox, checkout and menu. Each keeps its own hit target.
+            let line = line
+                .pl(8.)
+                .pr(4.)
+                .hover_group()
+                .hover_fill(k.c.hover)
+                .hover_motion(k.motion.control, k.motion.control);
+            (
+                ui::selected_row(line, current || highlighted, k),
+                open.cursor(rune::Cursor::Pointer),
+            )
+        };
+        let line = line
+            .key(crate::code_view::source_key(&tree.path, "worktree-row"))
             .child(selection::checkbox(s, k, tree))
             .child(crate::context::worktree(
-                ui::selected_row(open, current, k)
+                open.role("button")
+                    .focusable(enabled)
+                    .focus_selected(highlighted || current)
+                    .focus_ring(1.5, -1.5, k.c.border_focus)
                     .grow(1.0)
                     .min_w(0.0)
                     .disabled(!enabled)
@@ -646,7 +665,7 @@ pub(crate) fn section(
             },
         );
     }
-    let mut content = col().w_full().gap(12.0);
+    let mut content = col().key(key("worktrees-content")).w_full().gap(12.0);
     if let Some(report) = report {
         content = content.children(lifecycle::report_view(project, report, k));
     }
