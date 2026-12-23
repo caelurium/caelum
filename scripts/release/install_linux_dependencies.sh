@@ -20,8 +20,9 @@ if [[ ${1:-} == fetch ]]; then
 fi
 
 options=()
-if ! sudo timeout --kill-after=5s 75s bash "$0" fetch; then
-    echo "::warning::Ubuntu download failed or exceeded 75s; retrying with an alternate mirror"
+# The two slowest non-stalled Jammy downloads took 90s and 97s (#809).
+if ! sudo timeout --kill-after=5s 105s bash "$0" fetch; then
+    echo "::warning::Ubuntu download failed or exceeded 105s; retrying with an alternate mirror"
     case "$(dpkg --print-architecture)" in
         amd64) archive=https://archive.ubuntu.com/ubuntu; security=https://security.ubuntu.com/ubuntu ;;
         arm64) archive=https://mirrors.ocf.berkeley.edu/ubuntu-ports; security=$archive ;;
