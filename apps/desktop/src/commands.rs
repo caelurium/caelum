@@ -355,7 +355,7 @@ pub(crate) fn service_refresh(s: &Workspace, k: &Kit, task: Task) -> El {
     .build(k)
 }
 
-pub(crate) fn service_status(mut body: El, s: &Workspace, k: &Kit, task: Task, cached: bool) -> El {
+pub(crate) fn service_body(mut body: El, s: &Workspace, k: &Kit, task: Task, cached: bool) -> El {
     let services = &live(s).app.services;
     if let Some(error) = services.error(&task) {
         body = body.child(ui::notice(
@@ -371,6 +371,14 @@ pub(crate) fn service_status(mut body: El, s: &Workspace, k: &Kit, task: Task, c
             k,
         ));
     }
+    body
+}
+
+pub(crate) fn service_status(body: El, s: &Workspace, k: &Kit, task: Task, cached: bool) -> El {
+    service_scroll(service_body(body, s, k, task, cached), k)
+}
+
+pub(crate) fn service_scroll(body: El, k: &Kit) -> El {
     col()
         .key("command-results")
         .w_full()

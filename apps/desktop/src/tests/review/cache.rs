@@ -36,6 +36,30 @@ fn selected_file(rt: &Runtime<Workspace>) -> Option<String> {
 }
 
 #[test]
+fn palette_opens_the_pr_tab_and_preview_jumps_to_the_requested_file() {
+    let mut rt = design_runtime("session-review-feedback", (1280., 900.));
+    rt.update(|s, _| crate::palette::open(s));
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "palette-search", "Pull requests");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "nav-overview").item_selected);
+    assert!(element(&rt, "overview-tab-prs").item_selected);
+    assert!(element(&rt, "overview-search").focused);
+    fill(&mut rt, "overview-search", "#95");
+    assert!(rt.find("overview-preview-session").is_some());
+    let path = "crates/core/src/session_6.rs";
+    let file = format!("overview-preview-file-{path}");
+    reveal(&mut rt, &file);
+    click(&mut rt, &file);
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "nav-overview").item_selected);
+    assert!(element(&rt, "diff").focused);
+    assert_eq!(selected_file(&rt).as_deref(), Some(path));
+    assert!(diff_offset(&rt) > 1000.);
+}
+
+#[test]
 fn file_search_browses_without_moving_the_patch_and_opens_the_highlighted_path() {
     for split in [false, true] {
         let mut rt = design_runtime("review", if split { (1280., 840.) } else { (800., 620.) });

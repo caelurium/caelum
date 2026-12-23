@@ -25,9 +25,17 @@ impl Target {
     }
 
     pub(super) fn press(self, s: &mut Workspace, tx: &mut Tx) {
-        let state = &mut live_mut(s).overview;
-        if state.frame.borrow().sidebar && state.cursor.as_ref() != Some(&self) {
+        let l = live_mut(s);
+        let preview_pr = matches!(self, Self::PullRequest { .. }) && !l.review_in_split();
+        let state = &mut l.overview;
+        let frame = state.frame.borrow();
+        let preview = (frame.side_by_side || preview_pr)
+            && !(frame.preview && state.cursor.as_ref() == Some(&self));
+        drop(frame);
+        if preview {
+            state.preview_requested = true;
             state.cursor = Some(self);
+            tx.scroll_to_instant("overview-rail", 0., 0.);
             tx.focus("overview-search", false);
         } else {
             self.open(s, false, tx);
@@ -71,6 +79,7 @@ impl State {
         self.search.focused = true;
         tx.focus("overview-search", false);
         tx.scroll_center_in_instant("overview-scroll", target.key());
+        tx.scroll_to_instant("overview-rail", 0., 0.);
         self.cursor = Some(target);
     }
 }
@@ -82,13 +91,9 @@ pub(super) fn targets(l: &Live) -> Vec<Target> {
             .filter(|id| id.can_open(&l.app))
             .map(Target::Session)
             .collect(),
-        Tab::PullRequests => pull_requests::matching(&l.app, &l.overview.search.text)
-            .map(|(project, pr)| Target::PullRequest {
-                project: project.into(),
-                url: pr.url.clone(),
-            })
-            .collect(),
+        Tab::PullRequests => pull_requests::targets(l),
         Tab::Worktrees => worktrees::targets(l),
+        Tab::Activity => Vec::new(),
     }
 }
 
@@ -98,6 +103,7 @@ pub(super) fn search_changed(s: &mut Workspace, tx: &mut Tx) {
     // Otherwise a row can still be sliding in from the bottom of the old list.
     tx.instant();
     l.overview.reset_results(tx);
+    tx.scroll_to_instant("overview-rail", 0., 0.);
     // Capture even the initial highlight by identity. Live updates can change
     // the order between typing a query and pressing Enter.
     if !l.overview.search.text.trim().is_empty() {

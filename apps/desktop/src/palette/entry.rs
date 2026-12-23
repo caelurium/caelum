@@ -14,6 +14,16 @@ pub(super) fn title_rank(title: &str, query: &str) -> u8 {
 }
 
 impl Entry {
+    pub(super) fn pull_requests() -> Self {
+        Self::cmd(
+            "Pull requests",
+            "Overview",
+            None,
+            "prs github review",
+            Action::PullRequests,
+        )
+    }
+
     pub(super) fn clone_repository() -> Self {
         Self::cmd(
             "Clone repository…",

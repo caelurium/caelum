@@ -37,7 +37,6 @@ fn has_text(rt: &Runtime<Workspace>, value: &str) -> bool {
 #[test]
 fn overview_monitors_visible_hosts_once_and_follows_the_open_machine() {
     let mut rt = design_runtime("conversation-overview", (1440., 900.));
-    click(&mut rt, "overview-summary-toggle");
     let l = live_mut(&mut rt.state);
     l.fixture = false;
     l.app.remote.saved.checkouts.clear();
@@ -51,7 +50,7 @@ fn overview_monitors_visible_hosts_once_and_follows_the_open_machine() {
     }
     advance(&mut rt, 0.2);
     assert!(live(&rt.state).remote.ssh_stats.is_empty());
-    click(&mut rt, "overview-summary-toggle");
+    click(&mut rt, "overview-tab-activity");
     let l = live(&rt.state);
     assert_eq!(l.remote.ssh_stats.len(), 2);
     assert!(reading(l, &third).is_none());
@@ -80,7 +79,7 @@ fn overview_monitors_visible_hosts_once_and_follows_the_open_machine() {
     assert!(rt.find("ssh-checkout-path").is_some());
     assert_eq!(element(&rt, "ssh-show-stats").expanded, Some(true));
     click(&mut rt, "workspace-back");
-    click(&mut rt, "overview-summary-toggle");
+    click(&mut rt, "overview-tab-sessions");
     assert!(live(&rt.state).remote.ssh_stats.is_empty());
 }
 
@@ -95,12 +94,12 @@ fn a_hidden_overview_split_releases_its_monitor_until_it_is_visible_again() {
         crate::overview::open(s, tx);
     });
     advance(&mut rt, 0.2);
-    click(&mut rt, "overview-summary-toggle");
+    click(&mut rt, "overview-tab-activity");
     sample(&mut rt, &id, 66.);
     assert!(has_text(&rt, "66%"));
     rt.set_viewport((800., 620.), 1.);
     advance(&mut rt, 0.2);
-    assert!(rt.find("overview-summary-toggle").is_none());
+    assert!(rt.find("overview-tab-activity").is_none());
     assert!(live(&rt.state).remote.ssh_stats.is_empty());
     rt.set_viewport((1280., 900.), 1.);
     advance(&mut rt, 0.2);
@@ -299,7 +298,7 @@ fn backgrounding_changing_or_forgetting_an_endpoint_drops_its_history() {
     l.fixture = false;
     l.app.remote.saved.checkouts.clear();
     let id = add(l, "workstation");
-    click(&mut rt, "overview-summary-toggle");
+    click(&mut rt, "overview-tab-activity");
     sample(&mut rt, &id, 68.);
     rt.update(|s, _| live_mut(s).app.window_background = true);
     advance(&mut rt, 0.1);

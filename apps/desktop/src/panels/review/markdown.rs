@@ -6,7 +6,7 @@ use rune::El;
 use rune_kit::Kit;
 use std::collections::HashMap;
 
-pub(in crate::panels) fn markdown(
+pub(crate) fn markdown(
     s: &Workspace,
     k: &Kit,
     project: &str,

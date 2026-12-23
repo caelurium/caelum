@@ -71,6 +71,38 @@ fn overview_search_opens_the_matching_worktree_instead_of_the_parent_checkout() 
 }
 
 #[test]
+fn overview_worktree_actions_and_refresh_follow_the_filtered_project() {
+    use crate::code_view::source_key;
+    use caelum_core::application::{Command, Task};
+
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
+    click(&mut rt, "nav-overview");
+    click(&mut rt, "overview-tab-worktrees");
+    fill(&mut rt, "overview-search", "rune fix/ navigation");
+    let path = "/worktrees/rune/key-navigation";
+    let actions = source_key(path, "worktree-actions");
+    click(&mut rt, &actions);
+    assert!(rt.find(&source_key(path, "rename-worktree")).is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(element(&rt, &actions).focused);
+
+    crate::live::live_mut(&mut rt.state).app.commands();
+    click(&mut rt, "overview-refresh");
+    let refreshed: Vec<_> = crate::live::live_mut(&mut rt.state)
+        .app
+        .commands()
+        .into_iter()
+        .filter_map(|(_, command)| match command {
+            Command::Task(Task::Worktrees { project, .. }) => Some(project),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(refreshed, ["/projects/rune"]);
+    assert!(element(&rt, &source_key(path, "manage-checkout")).item_selected);
+}
+
+#[test]
 fn pending_worktree_changes_invalidate_the_highlight_and_prevent_stale_split_actions() {
     use caelum_core::application::Task;
     let root = "/projects/rune";

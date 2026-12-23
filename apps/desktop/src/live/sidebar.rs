@@ -355,14 +355,16 @@ fn grouped(l: &super::Live, rows: Vec<FeedSession>, projects: bool) -> Vec<Item>
 
 fn threads(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
+    // Keep both the feed and docked approvals usable in short windows.
+    let compact = rune::memo::window_layout("sidebar-threads").is_some_and(|r| r[3] < 640.);
     let root = col()
         .key("sidebar-threads")
         .w_full()
         .h_full()
         .min_h(0.0)
-        .gap(4.0)
+        .gap(if compact { 2. } else { 4. })
         .label("Threads")
-        .child(ui::navigation::sidebar(l, k))
+        .child(ui::navigation::sidebar(l, k).gap(if compact { 0. } else { 2. }))
         .child(ui::divider(k));
     if let Some(filter) = &l.commands.sessions {
         let rows = Rc::new(filter.rows(l));

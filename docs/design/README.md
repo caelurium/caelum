@@ -19,9 +19,8 @@ SSH destination, provider, model and any supported reasoning effort.
 Files and changes share the side inspector. Settings is a full-window page with
 its own left section list, search and Back button. Worktree creation opens
 inline in the manager or Overview. Session actions use row-anchored popovers.
-Full-window Overview and PR review temporarily set the docks aside. Reopen
-the [sidebar in Overview](previews/rune-dark-overview-sidebar.png) to resize
-it beside the dashboard, even in a [compact window](previews/rune-light-overview-sidebar-small.png).
+Overview shares the [workspace sidebar](previews/rune-dark-overview-sidebar.png)
+and its width, even in a [compact window](previews/rune-light-overview-sidebar-small.png).
 Returning to a thread restores its layout, including the running terminal.
 
 ## Visual reference
@@ -413,10 +412,10 @@ Overview (⌘J) opens on active sessions across projects. **Waiting for you**
 puts questions and approvals first, with actions on the row. **Unread**
 keeps finished replies above **Running** and out of folded history. On wide
 windows, [select a reply](previews/rune-dark-overview-unread.png) to see the
-request and response together without marking it read. **Activity & usage**
-restores the metrics panel.
+request and response together without marking it read. The **Activity & usage**
+tab groups the 14-day chart, machines, allowances and statistics.
 
-Tabs and search stay above the scrolling list. The counts below it jump to
+Tabs and search stay above the scrolling list. The counts under search jump to
 the next request or filter by status. While work is waiting or running,
 three or more **Settled** sessions start folded. [Search](previews/rune-dark-overview-search-small.png)
 reveals matches inside folded groups. Clear the field to restore the previous

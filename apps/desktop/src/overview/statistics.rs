@@ -4,7 +4,7 @@ use format::{compact, cost, model_name, token_total};
 
 use crate::{
     Workspace,
-    commands::{service_refresh, service_status},
+    commands::{service_body, service_refresh, service_scroll},
     context::EditMenu,
     live::{Live, live, live_mut},
     panels::Screen,
@@ -37,6 +37,11 @@ fn close_menu(s: &mut Workspace) {
 }
 
 pub(crate) fn open(s: &mut Workspace) {
+    crate::panels::open_page(live_mut(s), Screen::Stats);
+    load(s);
+}
+
+pub(super) fn load(s: &mut Workspace) {
     close_menu(s);
     let l = live_mut(s);
     let local = l
@@ -68,7 +73,6 @@ pub(crate) fn open(s: &mut Workspace) {
         });
     l.commands.stats_anchor = caelum_core::application::presentation::now();
     l.commands.stats_search.clear();
-    crate::panels::open_page(l, Screen::Stats);
     refresh_stats(s);
 }
 fn stats_task(l: &Live, project: &str) -> Task {
@@ -92,6 +96,27 @@ fn refresh_stats(s: &mut Workspace) {
     }
 }
 pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
+    let [_, _, width, _] = rune::memo::window_layout("command-results")
+        .or_else(|| rune::memo::window_layout("main-pane"))
+        .unwrap_or([0., 0., live(s).window_width.get(), 900.]);
+    let inset = if width >= 780. { 24. } else { 12. };
+    let body = content(s, k, layers, width - 2. * inset, true)
+        .max_w(1040.)
+        .px(inset)
+        .py(16.);
+    service_scroll(body, k)
+}
+
+pub(super) fn inline(s: &Workspace, k: &Kit, layers: &mut Vec<El>, width: f32) -> El {
+    col()
+        .key("overview-statistics")
+        .w_full()
+        .gap(6.)
+        .child(ui::group_heading("Statistics", k))
+        .child(content(s, k, layers, width, false))
+}
+
+fn content(s: &Workspace, k: &Kit, layers: &mut Vec<El>, width: f32, standalone: bool) -> El {
     let l = live(s);
     let Some(owner) = l.commands.stats_target.as_deref() else {
         return ui::caption("No recorded projects", k);
@@ -179,6 +204,8 @@ pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .find(|p| p.1 == l.commands.stats_project)
         .map(|p| p.0.as_str());
     let scope = row()
+        .min_w(0.)
+        .shrink()
         .center_y()
         .gap(8.)
         .flex_wrap()
@@ -223,8 +250,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 )
                 .build(k, layers),
         )
-        .child(rune::el().w(1.).h(14.).fill(k.c.border_base))
-        .child(service_refresh(s, k, task.clone()).key("stats-refresh"));
+        .children(standalone.then(|| service_refresh(s, k, task.clone()).key("stats-refresh")));
     let filters = row()
         .w_full()
         .center_y()
@@ -233,17 +259,8 @@ pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .gap(8.)
         .child(track)
         .child(scope);
-    let [_, _, width, height] = rune::memo::window_layout("command-results")
-        .or_else(|| rune::memo::window_layout("main-pane"))
-        .unwrap_or([0., 0., l.window_width.get(), 900.]);
-    let spacing = if height < 680. { 14. } else { 20. };
-    let mut body = col()
-        .w_full()
-        .max_w(1040.0)
-        .px(if width >= 780. { 24. } else { 12. })
-        .py(16.0)
-        .gap(spacing)
-        .child(filters);
+    let spacing = if width < 700. { 12. } else { 18. };
+    let mut body = col().w_full().gap(spacing).child(filters);
     let stats = checkout.and_then(|c| c.stats.as_ref());
     if let Some(stats) = stats {
         if stats.sessions == 0
@@ -254,10 +271,8 @@ pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             && !stats.recorded_only
             && stats.dropped == 0
         {
-            body = body
-                .child(ui::divider(k))
-                .child(ui::empty("No usage in this period", "", k));
-            return service_status(body, s, k, task, true);
+            body = body.child(ui::empty("No usage in this period", "", k));
+            return service_body(body, s, k, task, true);
         }
         let activity = activity(stats, l.focus_key.as_deref(), k);
         let tokens = breakdown(&stats.tokens, k);
@@ -277,12 +292,13 @@ pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .child(tokens)
         };
         body = body
-            .child(ui::divider(k))
-            .child(summary(stats, k))
-            .child(ui::divider(k))
-            .child(charts)
-            .child(ui::divider(k))
-            .child(models(stats, l, width, k));
+            .child(ui::group_surface(k).py(14.).child(summary(stats, k)))
+            .child(ui::group_surface(k).py(14.).child(charts))
+            .child(
+                ui::group_surface(k)
+                    .py(14.)
+                    .child(models(stats, l, width, k)),
+            );
     } else if l.app.services.busy(&task) {
         for (label, rows) in [("Loading summary", 2), ("Loading activity", 3)] {
             body = body
@@ -290,13 +306,9 @@ pub(crate) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .child(ui::skeleton(label, rows, k).py(4.0));
         }
     } else if l.app.services.error(&task).is_none() {
-        body = body.child(ui::empty(
-            "No statistics yet",
-            "Recorded sessions, tokens and model usage will appear here.",
-            k,
-        ));
+        body = body.child(ui::empty("No statistics yet", "", k));
     }
-    service_status(body, s, k, task, stats.is_some())
+    service_body(body, s, k, task, stats.is_some())
 }
 
 fn summary(stats: &OpenCodeStats, k: &Kit) -> El {

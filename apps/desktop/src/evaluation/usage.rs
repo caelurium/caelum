@@ -12,6 +12,8 @@ pub(super) fn apply_stats(l: &mut crate::live::Live, project: &str, name: &str) 
             "tokens":{"input":150000,"output":30000,"reasoning":20000,"cache":{"read":270000,"write":4000}}}]
     })).unwrap());
     let checkout = l.app.services.checkouts.get_mut(project).unwrap();
+    checkout.stats_filter =
+        serde_json::to_string(&caelum_protocol::OpenCodeStatsFilter::default()).unwrap();
     checkout.stats_projects = vec![
         caelum_protocol::OpenCodeStatsProject {
             id: project.into(),
