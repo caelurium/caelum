@@ -128,7 +128,7 @@ pub(crate) fn composer_surface(content: El, k: &Kit) -> El {
         .radius(super::Button::RADIUS + INSET)
         .fill(k.c.layer_02)
         .hover_border(k.c.border_hover)
-        .focus_within_ring(1., 0., k.c.border_focus)
+        .focus_within_ring(1., 0., k.c.border_strong)
         .focus_within_flat()
         .matched("draft-surface")
         .matched_motion(k.motion.disclosure)
