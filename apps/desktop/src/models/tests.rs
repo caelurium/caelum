@@ -145,3 +145,62 @@ fn families_use_their_company_even_through_other_connections() {
     );
     assert_eq!(Brand::model("custom", "Custom", "local"), None);
 }
+
+#[test]
+fn retina_marks_keep_their_paints_in_the_composer_and_picker() {
+    use rune::{Color, text::TextSystem};
+
+    let mut text = TextSystem::default();
+    for px in [28, 32] {
+        for brand in [Brand::OpenAi, Brand::OpenCode, Brand::Xai] {
+            let icon = brand.glyph();
+            assert!(text.color_icon(icon, px, Color::WHITE, false).is_none());
+            assert!(rune::text::icon_coverage(icon, px).contains(&255));
+        }
+        for brand in [
+            Brand::Alibaba,
+            Brand::Anthropic,
+            Brand::DeepSeek,
+            Brand::Google,
+            Brand::Meta,
+            Brand::MiniMax,
+            Brand::Mistral,
+            Brand::Moonshot,
+            Brand::Zai,
+        ] {
+            let mut render = |ink| {
+                let image = text
+                    .color_icon(brand.glyph(), px, ink, false)
+                    .unwrap_or_else(|| panic!("missing {brand:?} raster at {px}px"));
+                assert_eq!(image.size(), (px, px));
+                image
+                    .rgba()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|p| p[3] > 192)
+                    .map(|&[r, g, b, _]| u32::from_be_bytes([0, r, g, b]))
+                    .collect::<std::collections::BTreeSet<_>>()
+            };
+            let light = render(Color::BLACK);
+            let dark = render(Color::WHITE);
+            if brand == Brand::Moonshot {
+                assert!(light.contains(&0) && dark.contains(&0xffffff));
+                assert!(light.contains(&0x1783ff) && dark.contains(&0x1783ff));
+                continue;
+            }
+            assert_eq!(light, dark, "{brand:?}");
+            match brand {
+                Brand::Anthropic => assert!(light.contains(&0xd97757)),
+                Brand::DeepSeek => assert!(light.contains(&0x4d6bfe)),
+                Brand::Mistral => {
+                    for color in [0xffd800, 0xffaf00, 0xff8205, 0xfa500f, 0xe10500] {
+                        assert!(light.contains(&color), "missing {color:x} at {px}px");
+                    }
+                }
+                Brand::Zai => assert!(light.contains(&0xffffff) && light.contains(&0x2d2d2d)),
+                _ => assert!(light.len() > 2, "{brand:?} lost its gradient"),
+            }
+        }
+    }
+}

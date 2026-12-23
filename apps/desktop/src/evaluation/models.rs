@@ -75,6 +75,18 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
     ] {
         models.push(json!({"id":format!("opencode-go/{id}"),"name":name,"provider":{"id":"opencode-go","name":"OpenCode Go"},"contextWindow":context,"efforts":[]}));
     }
+    for (id, name, context) in [
+        ("claude-sonnet-4-6", "Claude Sonnet 4.6", 200_000),
+        ("deepseek-v3.2", "DeepSeek V3.2", 128_000),
+        ("gemini-3-pro", "Gemini 3 Pro", 1_000_000),
+        ("grok-4", "Grok 4", 256_000),
+        ("llama-4-maverick", "Llama 4 Maverick", 1_000_000),
+        ("mistral-large-3", "Mistral Large 3", 256_000),
+        ("qwen3-coder", "Qwen3 Coder", 262_144),
+        ("big-pickle", "Big Pickle", 200_000),
+    ] {
+        models.push(json!({"id":format!("opencode/{id}"),"name":name,"provider":{"id":"opencode","name":"OpenCode Zen"},"contextWindow":context,"efforts":[]}));
+    }
     l.app.choices.insert(
         scope.clone(),
         serde_json::from_value(
@@ -84,7 +96,12 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
     );
     l.app.preferences.favorite_models.insert(
         scope.provider.as_str().into(),
-        vec!["openai/gpt-5.4".into(), "opencode-go/kimi-k2.5".into()],
+        vec![
+            "opencode/gemini-3-pro".into(),
+            "openai/gpt-5.4".into(),
+            "opencode-go/kimi-k2.5".into(),
+            "opencode/mistral-large-3".into(),
+        ],
     );
     if name == "models-settings" {
         l.panels.settings_page = settings::Page::Providers;

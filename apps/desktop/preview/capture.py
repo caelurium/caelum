@@ -251,7 +251,14 @@ interactions = {
     "provider-dropdown": ("providers", [{"t": 0.25, "key": "Default effort-trigger"}]),
     "provider-agent-effort": ("provider-agents", [{"t": 0.25, "key": "settings-subagent-effort-explore-trigger"}]),
     "provider-orchestrator-off": ("provider-agents", [{"t": 0.25, "key": "settings-orchestrator-switch"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
-    "model-hover": ("models", [{"t": 0.25, "type": "move", "key": "model-favorite-opencode-go/minimax-m2"}]),
+    "composer": ("models", [
+        {"t": 0.25, "key": "model-item-opencode/gemini-3-pro"},
+        {"t": 0.5, "type": "move", "x": 0, "y": 0},
+    ]),
+    "model-hover": ("models", [
+        {"t": 0.25, "key": "model-filter-connection-opencode-go"},
+        {"t": 0.5, "type": "move", "key": "model-favorite-opencode-go/minimax-m2"},
+    ]),
     "model-focus": ("models", [{"t": 0.25, "type": "key", "name": "Tab"}]),
     "models-connection": ("models", [{"t": 0.25, "key": "model-filter-connection-opencode-go"}]),
     "models-favorites": ("models", [{"t": 0.25, "key": "model-filter-favorites"}]),
@@ -517,6 +524,7 @@ EXPECTATIONS = {
     "remote-project-choice": Expect(texts=("Empty workspace", "Open project folder…")),
     "remote-empty-workspace": Expect(texts=("Empty workspace", "Harness", "Create VM")),
     "terminal-single": Expect((("tab", "Terminal 1"), ("log", "Terminal output")), texts=("$ git status",)),
+    "composer": Expect(texts=("Gemini 3 Pro",), collapsed="model-trigger"),
     "composer-agent": Expect((("option", "Build"), ("option", "Plan"), ("option", "Orchestrator"))),
     "composer-queue-expanded": Expect((("region", "Queued messages"), ("button", "Pause queue"))),
     "composer-queue-hover": Expect((("region", "Queued messages"), ("button", "Move queued message earlier"))),

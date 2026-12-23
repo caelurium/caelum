@@ -1,5 +1,5 @@
 //! Bundled company marks; model families and connection providers are distinct.
-use rune::{Color, El, Icon, TextStyle, col, icon, text};
+use rune::{El, Icon, TextStyle, col, icon, text};
 use rune_kit::Kit;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,53 +97,34 @@ impl Brand {
         }
     }
 
-    fn ink(self, k: &Kit) -> Color {
-        let (light, dark) = match self {
-            Self::Alibaba => (0xb95b08, 0xffae60),
-            Self::Anthropic => (0xb65332, 0xf19c79),
-            Self::DeepSeek => (0x355bd4, 0x89a5ff),
-            Self::Google => (0x366bd6, 0x88b5ff),
-            Self::Meta => (0x106ec5, 0x69b9fa),
-            Self::MiniMax => (0xbf4354, 0xff9299),
-            Self::Mistral => (0xc24e0c, 0xff9554),
-            Self::Moonshot => (0x5c54c2, 0xaba7ff),
-            Self::Zai => (0x04776e, 0x59cabb),
-            Self::OpenAi | Self::OpenCode | Self::Xai => return k.c.icon_base,
-        };
-        Color::srgb(if k.dark { dark } else { light })
-    }
-
     pub(super) fn mark(self, size: f32, k: &Kit) -> El {
-        let ink = self.ink(k);
-        icon(self.glyph(), size)
-            .color(ink.mix(k.c.icon_muted, 0.16))
-            .group_color(ink)
-            .a11y_hidden()
+        // Rune rasterizes intrinsic SVG paints at device scale. Only currentColor follows the theme.
+        icon(self.glyph(), size).color(k.c.icon_base).a11y_hidden()
     }
 
     pub(super) fn glyph(self) -> &'static Icon {
         macro_rules! mark {
-            ($name:literal, $view:literal) => {
-                &Icon {
-                    name: concat!("model-brand-", $name),
-                    view: $view,
-                    body: include_str!(concat!("../../assets/models/", $name, ".svg")),
-                }
-            };
+            ($name:literal) => {{
+                static MARK: Icon = Icon::svg(
+                    concat!("model-brand-", $name),
+                    include_str!(concat!("../../assets/models/", $name, ".svg")),
+                );
+                &MARK
+            }};
         }
         match self {
-            Self::Alibaba => mark!("alibaba", 40.0),
-            Self::Anthropic => mark!("anthropic", 40.0),
-            Self::DeepSeek => mark!("deepseek", 40.0),
-            Self::Google => mark!("google", 40.0),
-            Self::Meta => mark!("meta", 40.0),
-            Self::MiniMax => mark!("minimax", 40.0),
-            Self::Mistral => mark!("mistral", 40.0),
-            Self::Moonshot => mark!("moonshotai", 40.0),
-            Self::OpenAi => mark!("openai", 40.0),
-            Self::OpenCode => mark!("opencode", 24.0),
-            Self::Xai => mark!("xai", 40.0),
-            Self::Zai => mark!("zai", 40.0),
+            Self::Alibaba => mark!("alibaba"),
+            Self::Anthropic => mark!("anthropic"),
+            Self::DeepSeek => mark!("deepseek"),
+            Self::Google => mark!("google"),
+            Self::Meta => mark!("meta"),
+            Self::MiniMax => mark!("minimax"),
+            Self::Mistral => mark!("mistral"),
+            Self::Moonshot => mark!("moonshotai"),
+            Self::OpenAi => mark!("openai"),
+            Self::OpenCode => mark!("opencode"),
+            Self::Xai => mark!("xai"),
+            Self::Zai => mark!("zai"),
         }
     }
 }

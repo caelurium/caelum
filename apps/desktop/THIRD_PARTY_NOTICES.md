@@ -19,10 +19,23 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 # models.dev company logos
 
-The SVG marks in `assets/models/` are from https://models.dev/logos/.
+The company marks in `assets/models/` are adapted from https://models.dev/logos/,
+except for the assets below.
 Source: https://github.com/anomalyco/models.dev (MIT license).
 
 Copyright (c) 2025 models.dev
+
+# LobeHub icons
+
+The Qwen (`alibaba.svg`), Kimi (`moonshotai.svg`) and Mistral marks are
+adapted from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT license).
+
+Copyright (c) 2023 LobeHub
+
+# Z.ai
+
+`assets/models/zai.svg` is adapted from the
+[Z.ai site icon](https://z-cdn.chatglm.cn/z-ai/static/logo.svg).
 
 # GitHub Octicons
 
@@ -32,7 +45,7 @@ The `git-pull-request-16` icon in `src/ui.rs` and the `mark-github-16` icon in
 
 Copyright (c) 2026 GitHub Inc.
 
-# MIT license (models.dev and Octicons)
+# MIT license (models.dev, LobeHub and Octicons)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
