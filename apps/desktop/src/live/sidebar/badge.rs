@@ -3,10 +3,25 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
 };
 
-use crate::theme::PALETTE;
+use crate::{theme::PALETTE, ui};
 use caelum_core::application::Workspace;
 use rune::{El, TextStyle, icon, row, text};
 use rune_kit::Kit;
+
+// The sidebar always spells out the project. Reserve initials for compact
+// identities such as tabs and the project picker.
+pub(super) fn sidebar_marker(path: Option<&str>, k: &Kit) -> El {
+    let glyph = if path.is_some() {
+        &ui::FOLDER
+    } else {
+        &ui::navigation::CHAT_ICON
+    };
+    icon(glyph, 14.)
+        .key("project-marker")
+        .color(k.c.icon_muted)
+        .group_color(k.c.icon_base)
+        .a11y_hidden()
+}
 
 #[derive(Default)]
 pub(super) struct State {

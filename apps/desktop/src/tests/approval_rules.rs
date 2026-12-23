@@ -284,7 +284,13 @@ fn compact_requests_leave_both_projects_in_view_and_keep_decision_targets_still(
         let row = element(&rt, key);
         assert!(row.visible[3] >= row.rect[3] - 1., "{row:?}");
     }
-    rt.update(|s, _| s.sidebar.set_width(200.));
+    assert!(rt.find("nav-provider").is_none());
+    rt.update(|s, _| {
+        s.sidebar.set_width(200.);
+        let app = &mut live_mut(s).app;
+        let scope = app.sessions[app.selected.unwrap()].scope.clone();
+        app.notices.insert(scope, "Unavailable".into());
+    });
     advance(&mut rt, 0.4);
     click(&mut rt, "search-sessions");
     advance(&mut rt, 0.4);

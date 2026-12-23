@@ -22,9 +22,10 @@ fn busy_child_names_its_parent_without_displacing_activity_or_row_actions() {
                 && e.key.as_deref() == Some("session-indicator")
         })
         .unwrap();
-    assert!(indicator.rect[0] + indicator.rect[2] < row.rect[0]);
+    let connector = element(&rt, "child-connector");
+    assert!(indicator.rect[0] >= row.rect[0]);
+    assert!(indicator.rect[0] + indicator.rect[2] < connector.rect[0]);
     assert_eq!(indicator.rect[2], indicator.visible[2]);
-    assert!(rt.find("child-connector").is_some());
     let parent = element(&rt, "live-session-0");
     assert!(parent.rect[1] + parent.rect[3] <= row.rect[1] + 1.);
     assert!(label.visible[2] >= 80.);
@@ -54,6 +55,10 @@ fn busy_child_names_its_parent_without_displacing_activity_or_row_actions() {
     assert!(!label.text_cut && !status.text_cut);
     assert!(label.rect[0] + label.rect[2] <= status.rect[0]);
     assert!(status.rect[0] + status.rect[2] <= actions.rect[0]);
+    // The same long branch can be the only field alongside an idle row's age.
+    let branch = row_text(&rt, 1, "feat/session-navigation");
+    let age = row_text(&rt, 1, "30m");
+    assert!(!branch.text_cut && branch.rect[0] + branch.rect[2] <= age.rect[0]);
     let row = element(&rt, &format!("live-session-{child}"));
     let description = row.description.unwrap();
     assert!(description.contains("Child session of Updated parent"));

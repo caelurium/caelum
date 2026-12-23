@@ -27,7 +27,7 @@ use crate::{
 use feed::Feed;
 use group::Item;
 pub(crate) use sections::open_section;
-pub(crate) const SESSION_ROW_HEIGHT: f32 = row::HEIGHT;
+pub(crate) const SESSION_ROW_HEIGHT: f32 = row::HEIGHT + row::GAP;
 
 enum Recency {
     Paused {
@@ -318,7 +318,7 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
         .px(12.0)
         .children(super::approval_rules::background(s, k, true))
         .child(ui::divider(k))
-        .child(ui::navigation::footer(live(s), k))
+        .child(ui::navigation::footer(s, k))
 }
 
 fn grouped(l: &super::Live, rows: Vec<FeedSession>, projects: bool) -> Vec<Item> {
@@ -509,7 +509,7 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
                     } else {
                         rune::Color::TRANSPARENT
                     })
-                    .children((!compact && !all).then(|| l.feed.project_badge(&l.app, project, k)))
+                    .children((!compact && !all).then(|| badge::sidebar_marker(project, k)))
                     .child(
                         text(if all { "All projects" } else { name })
                             .key("sidebar-project-name")

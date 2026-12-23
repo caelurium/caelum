@@ -88,7 +88,7 @@ fn close_tab(rt: &mut Runtime<Workspace>, slot: usize) {
 }
 
 #[test]
-fn tabs_match_project_badges_and_preview_the_other_checkout_without_switching() {
+fn tabs_keep_project_badges_and_preview_the_other_checkout_without_switching() {
     let mut rt = design_runtime("session-feed", (1280., 1000.));
     let title = "Keep keyboard focus in the editor when switching between open projects";
     rt.update(|s, _| {
@@ -109,25 +109,25 @@ fn tabs_match_project_badges_and_preview_the_other_checkout_without_switching() 
     click(&mut rt, "t-local-0");
     rt.pointer_move(600., 200.);
     advance(&mut rt, 0.4);
-    let badge = |parent: &str| {
+    let marker = |parent: &str, key: &str| {
         let path = element(&rt, parent).path;
         rt.elements()
             .into_iter()
-            .find(|e| {
-                !e.exiting && e.path.starts_with(&path) && e.key.as_deref() == Some("project-badge")
-            })
+            .find(|e| !e.exiting && e.path.starts_with(&path) && e.key.as_deref() == Some(key))
             .unwrap()
-            .fill
     };
-    assert_eq!(
-        badge("t-local-0"),
-        badge("thread-group-project-/projects/caelum")
+    for name in ["caelum", "rune"] {
+        let folder = marker(
+            &format!("thread-group-project-/projects/{name}"),
+            "project-marker",
+        );
+        assert_eq!(folder.rect[2..], [14., 14.]);
+        assert_eq!(folder.fill.a, 0.);
+    }
+    assert_ne!(
+        marker("t-local-3", "project-badge").fill,
+        marker("t-local-0", "project-badge").fill
     );
-    assert_eq!(
-        badge("t-local-3"),
-        badge("thread-group-project-/projects/rune")
-    );
-    assert_ne!(badge("t-local-3"), badge("t-local-0"));
     let inactive = tab(&rt, 3).unwrap();
     assert!(tab(&rt, 0).unwrap().rect[2] > inactive.rect[2]);
     assert!(rt.find("thread-switcher-trigger").is_none());

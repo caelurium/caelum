@@ -282,18 +282,30 @@ fn refreshing_a_remote_provider_notice_uses_the_displayed_checkout() {
         provider: Provider::Codex,
     };
     rt.update(|s, _| {
-        crate::remote::scene(s, "remote-working");
-        live_mut(s).panels.settings_page = crate::settings::Page::Providers;
-        crate::panels::show(s, crate::panels::Screen::Settings);
         live_mut(s)
             .app
             .notices
             .insert(scope.clone(), "VM offline".into());
     });
     advance(&mut rt, 0.2);
+    assert!(
+        rt.find("nav-provider").is_none(),
+        "notice for a different checkout"
+    );
+    rt.update(|s, _| crate::remote::scene(s, "remote-working"));
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        element(&rt, "nav-provider").label.as_deref(),
+        Some("Codex unavailable")
+    );
+    click(&mut rt, "nav-provider");
+    advance(&mut rt, 0.2);
     assert!(rt.elements().iter().any(|e| {
         e.path.contains("settings-scroll") && e.text.as_deref() == Some("VM offline")
     }));
     click(&mut rt, "settings-provider-refresh");
     assert!(!live(&rt.state).app.notices.contains_key(&scope));
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(rt.find("nav-provider").is_none());
 }

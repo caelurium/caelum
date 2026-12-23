@@ -1,5 +1,5 @@
 use super::{live, row::Card};
-use crate::{Workspace, ui};
+use crate::Workspace;
 use caelum_core::remote::{Turn, VmLink};
 use rune::{El, col};
 use rune_kit::Kit;
@@ -27,32 +27,26 @@ pub(super) fn view(
     let provider = t.provider.name();
     let age = super::age(t.last_activity, l.feed.displayed_at()).0;
     let destination = crate::checkouts::vm_context(app, c);
-    let mark = (t.turn() != &Turn::Idle).then(|| ui::busy_icon(&ui::MATRIX, 12., k));
-    let draft = !selected && mark.is_none() && !t.draft.trim().is_empty();
+    let mark = (t.turn() != &Turn::Idle).then(|| super::row::spinner(k));
+    let draft = !selected && !t.draft.trim().is_empty();
     let mut indicator_help = super::row::provider_help(provider, t.model.as_deref());
     if draft {
         indicator_help.push_str("\nDraft");
     }
-    let detail = if draft {
-        ""
-    } else if !projects && (switcher != Some(root) || !super::search_query(&l.panels).is_empty()) {
-        crate::checkouts::project_name(app, root)
-    } else if s.sidebar.width() >= super::row::BRANCH_WIDTH {
-        c.branch().unwrap_or_default()
-    } else {
-        ""
-    };
+    let show_project =
+        !projects && (switcher != Some(root) || !super::search_query(&l.panels).is_empty());
     let card = Card {
-        grouped: projects,
         unread: false,
         indicator_help: &indicator_help,
         child: None,
-        owner: Some(c.title()),
+        project: show_project.then(|| crate::checkouts::project_name(app, root)),
         pull_request: None,
         summary: None,
-        status: draft.then_some(("Draft", "Draft", k.c.text_muted, None)),
-        detail,
-        machine: Some(&destination),
+        status: None,
+        reminder: draft.then_some("Draft"),
+        branch: c.branch(),
+        history: None,
+        machine: Some((c.title(), &destination)),
         title,
         age: &age,
         mark,
@@ -71,8 +65,7 @@ pub(super) fn view(
         .help_side(rune::Side::Right)
     };
     let target = caelum_core::application::FeedSession::Vm(link.clone());
-    let card = card.on_press(move |s: &mut Workspace| {
+    card.on_press(move |s: &mut Workspace| {
         super::select_feed(s, &target);
-    });
-    ui::selected_row(card, selected, k).mb(4.)
+    })
 }

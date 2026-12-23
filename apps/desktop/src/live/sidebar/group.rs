@@ -3,7 +3,7 @@ use crate::{Workspace, live::Live, ui};
 use caelum_core::application::{
     FeedSession, SessionBucket, SessionScope, Workspace as Application,
 };
-use rune::{El, Key, KeyEvent, TextStyle, Tx, el, icon, row, text};
+use rune::{El, Key, KeyEvent, Tx, el, icon, row, text};
 use rune_kit::Kit;
 use std::collections::HashMap;
 
@@ -172,7 +172,7 @@ impl Folded {
         if self.waiting > 0 {
             Some(ui::status_dot(k.c.warning.fg))
         } else if self.running > 0 {
-            Some(ui::busy_icon(&ui::MATRIX, 12., k).a11y_hidden())
+            Some(thread_row::spinner(k).a11y_hidden())
         } else if self.unread > 0 {
             Some(ui::status_dot(k.c.text_accent))
         } else {
@@ -450,28 +450,17 @@ pub(super) fn header(
                 .children(count_label),
         ),
         Group::Project(path) => {
-            let name = crate::checkouts::project_name(&l.app, path);
+            let project = (!path.is_empty()).then_some(path.as_str());
+            let name = project.map_or("General", |p| crate::checkouts::project_name(&l.app, p));
             let title = title
                 .h(PROJECT_HEIGHT)
-                .px(6.)
-                .gap(6.)
-                .child(l.feed.project_badge(&l.app, Some(path), k))
+                .px(8.)
+                .gap(7.)
+                .child(super::badge::sidebar_marker(project, k))
                 .child(
                     text(name)
-                        .font(if active {
-                            TextStyle {
-                                weight: 600.,
-                                ..k.ty.ui_medium
-                            }
-                        } else {
-                            k.ty.ui_medium
-                        })
-                        .color(if active {
-                            k.c.text_base
-                        } else {
-                            k.c.text_muted
-                        })
-                        .group_color(k.c.text_base)
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base)
                         .truncate_middle()
                         .min_w(0.)
                         .shrink(),
@@ -479,7 +468,7 @@ pub(super) fn header(
                 .children(active.then(|| {
                     icon(k.glyph.check_small, 14.)
                         .key("current-project-check")
-                        .color(k.c.icon_base)
+                        .color(k.c.icon_muted)
                         .a11y_hidden()
                 }))
                 .children(marker)

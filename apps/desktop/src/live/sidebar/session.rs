@@ -65,7 +65,11 @@ pub(super) fn view(
         && !session.deleting()
         && !session.conversation.retrying();
     let status = if pending {
-        "Needs input"
+        if app.has_question(session) {
+            "Needs input"
+        } else {
+            "Approval needed"
+        }
     } else if session.archiving() {
         "Archiving…"
     } else if session.deleting() {
@@ -83,23 +87,17 @@ pub(super) fn view(
     } else {
         ""
     };
-    let ink = if pending
-        || activity
-            .as_ref()
-            .is_some_and(|a| a.kind == ActivityKind::Input)
-    {
-        k.c.warning.icon
-    } else if waiting {
-        k.c.text_accent
+    let ink = if pending || waiting {
+        k.c.warning.fg
     } else if error.is_some() {
         k.c.danger.fg
-    } else if session.working() || session.unread {
-        k.c.text_accent
     } else {
         k.c.text_muted
     };
     let mark = if busy {
-        Some(ui::busy_icon(&ui::MATRIX, 12.0, k))
+        Some(super::row::spinner(k))
+    } else if status == "Unread" {
+        Some(ui::status_dot(k.c.text_accent))
     } else if !status.is_empty() {
         Some(ui::status_dot(ink))
     } else if session.unbound {
@@ -168,8 +166,6 @@ pub(super) fn view(
             app.session_merged_pull_request_number(session)
                 .map(|number| merged_badge(number, k).key(format!("session-merged-{index}")))
         });
-    // The spinner already signals a running turn. In a background row its
-    // queue can use the same slot, with the full activity on the indicator.
     let background = !selected && !session.archived();
     let queued = session.queue.len() + session.inbox.items.len();
     let queue = (background && queued > 0).then(|| format!("{queued} queued"));
@@ -178,12 +174,9 @@ pub(super) fn view(
             .then_some("Draft")
     });
     let child_source = session.child_source();
-    let narrow = s.sidebar.width() < super::row::BRANCH_WIDTH;
+    let narrow = s.sidebar.width() < 248.;
     // Pins, archives and search results can mix projects without headings.
     let mixed = session.pinned || session.archived() || !super::search_query(&l.panels).is_empty();
-    let crowded_pr = narrow
-        && pull_request.is_some()
-        && (!projects || personal.is_some() || child_source.is_some());
     let focus = session.focus_progress().filter(|text| {
         !session.archived()
             && error.is_none()
@@ -191,38 +184,22 @@ pub(super) fn view(
             && !ui::tabs::title_line(text)
                 .eq_ignore_ascii_case(ui::tabs::title_line(&session.title))
     });
-    let visible_reminder = reminder.filter(|_| {
-        !(crowded_pr || (personal.is_some() && mixed))
-            && (status.is_empty() || (running && queue.is_some()))
-    });
-    let summary = focus.filter(|_| visible_reminder.is_none());
     let compact = activity.as_ref().and_then(|a| a.compact);
-    let badge = if pending || waiting {
+    let badge = if !status.is_empty() && status != "Unread" {
         Some((
-            match compact {
-                Some(_) if personal.is_some() => "Waiting",
-                Some(short) => short,
-                None => status,
+            if (running || waiting) && !pending {
+                compact.unwrap_or(status)
+            } else {
+                status
             },
             status,
             ink,
-            Some(if pending {
-                format!("session-input-{index}")
+            if pending {
+                Some(format!("session-input-{index}"))
             } else {
-                format!("session-waiting-{index}")
-            }),
+                waiting.then(|| format!("session-waiting-{index}"))
+            },
         ))
-    } else if let Some(label) = visible_reminder {
-        Some((label, label, k.c.text_muted, None))
-    } else if running {
-        // The spinner already says "Working". Keep specific actions alongside the plan.
-        let specific = activity
-            .as_ref()
-            .is_some_and(|a| a.kind != ActivityKind::Working || a.compact.is_some());
-        let short = compact.unwrap_or(status);
-        (!crowded_pr && (summary.is_none() || specific)).then_some((short, status, ink, None))
-    } else if !status.is_empty() && status != "Unread" {
-        Some((status, status, ink, None))
     } else if session.archived() && l.commands.sessions.is_some() {
         Some(("Archived", "Archived", k.c.text_muted, None))
     } else {
@@ -233,8 +210,8 @@ pub(super) fn view(
         session.scope.provider.name(),
         session.options.model.as_deref(),
     );
-    let (owner, detail, location) = if session.unbound {
-        (None, "", "Chats".to_owned())
+    let (machine, project, branch, location) = if session.unbound {
+        (None, None, None, "Chats".to_owned())
     } else if let Some((checkout, id)) = personal {
         let machine = app.remote.saved.ssh_machines.get(id);
         // A blank name in Settings defaults to the SSH destination.
@@ -275,40 +252,18 @@ pub(super) fn view(
                 .as_deref()
                 .unwrap_or(&checkout.source.repository),
         );
-        let detail = if badge.is_some() {
-            ""
-        } else if mixed {
-            project.unwrap_or_default()
-        } else {
-            branch.filter(|_| !narrow).unwrap_or_default()
-        };
-        (Some(name), detail, location)
+        (Some(name), project.filter(|_| mixed), branch, location)
     } else {
         let root = app.group_path(path);
         let project = crate::checkouts::project_name(app, root);
-        let branch = app.session_branch(session).unwrap_or_default();
-        let detail = if (narrow && !projects && badge.is_some())
-            || (pull_request.is_some() && (narrow || review.is_none_or(|(_, head)| head != branch)))
-        {
-            ""
-        } else {
-            branch
-        };
-        // In a time group the switcher already names the project. Give the
-        // branch that space, keeping the project when the branch has to yield.
-        let show_project = if projects || (child_source.is_some() && !mixed) {
-            false
-        } else {
-            mixed || (narrow && detail.is_empty()) || switcher != Some(root)
-        };
+        let branch = app.session_branch(session);
+        let show_project =
+            !projects && (mixed || (child_source.is_none() && switcher != Some(root)));
         (
+            None,
             show_project.then_some(project),
-            detail,
-            if branch.is_empty() {
-                project.to_owned()
-            } else {
-                format!("{project}, {branch}")
-            },
+            branch,
+            branch.map_or_else(|| project.to_owned(), |b| format!("{project}, {b}")),
         )
     };
     let child = child_source.map(|source| {
@@ -320,7 +275,8 @@ pub(super) fn view(
             _ => (app.subagent_parent(index), source.clone()),
         };
         let title = parent.map(|p| ui::tabs::title_line(app.sessions[p].display_title()));
-        let compact = owner.is_some()
+        let compact = machine.is_some()
+            || project.is_some()
             || pull_request.is_some()
             || pending
             || waiting
@@ -369,7 +325,7 @@ pub(super) fn view(
                 &id[id.char_indices().rev().nth(7).map_or(0, |(i, _)| i)..]
             )
         });
-    if (detail.is_empty() || focus.is_some()) && personal.is_none() && !session.unbound {
+    if machine.is_none() && !session.unbound {
         indicator_help.push('\n');
         indicator_help.push_str(&location);
     }
@@ -401,24 +357,25 @@ pub(super) fn view(
         description.push_str(&age);
     }
     let item = super::row::Card {
-        grouped: projects,
         unread: session.unread,
         indicator_help: &indicator_help,
         child,
-        owner,
+        project,
         pull_request,
-        summary: summary.map(|text| super::row::Summary {
+        summary: focus.map(|text| super::row::Summary {
             index,
-            running,
             line: ui::caption(ui::tabs::title_line(text), k)
                 .key(format!("session-focus-{index}"))
                 .role("status")
                 .label(text)
                 .truncate(),
         }),
-        status: badge.filter(|_| history.is_none() || pending || waiting),
-        detail: history.as_deref().unwrap_or(detail),
-        machine: personal.map(|_| location.as_str()),
+        status: badge,
+        reminder,
+        // A discovered PR can belong to an earlier branch of this checkout.
+        branch: review.map(|(_, head)| head).or(branch),
+        history: history.as_deref(),
+        machine: machine.map(|name| (name, location.as_str())),
         title: &session.title,
         age: &age,
         mark,
@@ -431,11 +388,7 @@ pub(super) fn view(
         super::live_mut(s).feed.navigation.preview = None;
         super::select(s, index);
     });
-    crate::context::session(
-        ui::selected_row(item, selected, k).mb(4.0),
-        index,
-        crate::commands::rename::Place::Row,
-    )
+    crate::context::session(item, index, crate::commands::rename::Place::Row)
 }
 
 pub(in crate::live) fn preview(s: &Workspace, k: &Kit) -> Option<El> {
@@ -517,8 +470,12 @@ fn pr_number(number: u64, ink: rune::Color, k: &Kit) -> El {
         .gap(2.)
         .center_y()
         .radius(4.)
-        .child(icon(&ui::PULL_REQUEST, 12.).color(ink).a11y_hidden())
-        .child(ui::metadata(format!("#{number}"), k).color(ink))
+        .child(icon(&ui::PULL_REQUEST, 14.).color(ink).a11y_hidden())
+        .child(
+            rune::text(format!("#{number}"))
+                .font(k.ty.small_medium)
+                .color(ink),
+        )
 }
 
 fn pull_request_button(

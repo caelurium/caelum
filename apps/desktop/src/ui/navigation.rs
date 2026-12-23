@@ -1,5 +1,5 @@
 use crate::{Workspace, live::live_mut, panels::Screen, ui};
-use caelum_core::application::{Provider, Scope};
+use caelum_core::application::Scope;
 use rune::{Color, El, Icon, Tx, col, icon, row, text};
 use rune_kit::Kit;
 
@@ -98,10 +98,10 @@ fn button(
         .on_press(on_press)
 }
 
-fn provider_status(
-    l: &crate::live::Live,
-    k: &Kit,
-) -> (Provider, Option<Scope>, &'static str, Color) {
+fn unavailable_provider(l: &crate::live::Live) -> Option<Scope> {
+    if l.app.notices.is_empty() {
+        return None;
+    }
     let (project, provider) = match l.panels.screen {
         Screen::Home => (l.app.home.draft.project.clone(), l.app.home_provider()),
         Screen::Conversation if l.managed_thread() => {
@@ -126,19 +126,11 @@ fn provider_status(
             ),
         },
     };
-    let scope = project.map(|project| Scope { project, provider });
-    let (label, ink) = if let Some(scope) = &scope {
-        if l.app.notices.contains_key(scope) {
-            ("Unavailable", k.c.danger.fg)
-        } else if l.app.choices.contains_key(scope) {
-            ("Available", k.c.success.fg)
-        } else {
-            ("Not connected", k.c.text_faint)
-        }
-    } else {
-        ("Not connected", k.c.text_faint)
+    let scope = Scope {
+        project: project?,
+        provider,
     };
-    (provider, scope, label, ink)
+    l.app.notices.contains_key(&scope).then_some(scope)
 }
 
 pub(super) fn titlebar(l: &crate::live::Live, k: &Kit) -> [El; 2] {
@@ -240,9 +232,7 @@ pub(crate) fn sidebar(l: &crate::live::Live, k: &Kit) -> El {
         )
 }
 
-pub(crate) fn footer(l: &crate::live::Live, k: &Kit) -> El {
-    let (provider, scope, status, status_ink) = provider_status(l, k);
-    let settings_project = scope.map(|scope| scope.project);
+pub(crate) fn footer(s: &Workspace, k: &Kit) -> El {
     row()
         .w_full()
         .center_y()
@@ -262,22 +252,37 @@ pub(crate) fn footer(l: &crate::live::Live, k: &Kit) -> El {
             .w(0.)
             .grow(1.),
         )
-        .child(
-            button(
-                ui::provider_glyph(provider),
-                format!("{} · {status}", provider.name()),
-                false,
-                Some(status_ink),
-                Style::Icon,
+        .children(unavailable_provider(crate::live::live(s)).map(|scope| {
+            let label = format!("{} unavailable", scope.provider.name());
+            let compact = s.sidebar.width() < 272.;
+            ui::inline_action(
+                row()
+                    .h(30.)
+                    .center_y()
+                    .pr(6.)
+                    .gap(6.)
+                    .children((!compact).then(|| ui::status_dot(k.c.danger.fg)))
+                    .child(
+                        text(if compact { "Provider error" } else { &label })
+                            .font(k.ty.small)
+                            .color(if compact {
+                                k.c.danger.fg
+                            } else {
+                                k.c.text_muted
+                            })
+                            .group_color(k.c.text_base),
+                    ),
                 k,
-                move |s, _| {
-                    crate::settings::open(live_mut(s));
-                    let l = live_mut(s);
-                    l.panels.settings_page = crate::settings::Page::Providers;
-                    l.panels.settings_provider = provider;
-                    l.panels.settings_project = settings_project.clone();
-                },
             )
-            .key("nav-provider"),
-        )
+            .key("nav-provider")
+            .help(format!("{label} · Settings → Providers"))
+            .label(label)
+            .on_press(move |s: &mut Workspace| {
+                let l = live_mut(s);
+                crate::settings::open(l);
+                l.panels.settings_page = crate::settings::Page::Providers;
+                l.panels.settings_provider = scope.provider;
+                l.panels.settings_project = Some(scope.project.clone());
+            })
+        }))
 }
