@@ -43,22 +43,23 @@ fn button(
         .center()
         .radius(8.)
         .fill(if active {
-            ui::tonal_fill(k)
+            k.alpha(k.c.text_accent, if k.dark { 0.13 } else { 0.10 })
         } else {
             Color::TRANSPARENT
         })
         .hover_group();
     let glyph = |size| {
-        icon(glyph, size)
-            .color(if active {
-                k.c.icon_base
-            } else {
-                k.c.icon_muted
-            })
-            .group_color(k.c.icon_base)
-            .a11y_hidden()
+        let icon = icon(glyph, size).a11y_hidden();
+        if active {
+            icon.color(k.c.icon_accent)
+        } else {
+            icon.color(k.c.icon_muted).group_color(k.c.icon_base)
+        }
     };
-    let name = |font| {
+    let name = |mut font: rune::TextStyle| {
+        if active {
+            font.weight = 600.;
+        }
         text(&label)
             .font(font)
             .color(if active {
@@ -84,12 +85,20 @@ fn button(
             .children(dot.map(ui::status_dot)),
         Style::Text => face
             .w_full()
-            .px(4.)
+            .px(6.)
             .gap(4.)
             .child(name(k.ty.small_medium).shrink())
             .children(dot.map(ui::status_dot)),
     };
     k.interactive(face)
+        .children((active && !matches!(style, Style::Icon)).then(|| {
+            rune::el()
+                .pin(Some(0.), Some(7.), None, Some(7.))
+                .w(3.)
+                .radius(1.5)
+                .fill(k.c.border_active)
+                .a11y_hidden()
+        }))
         .role("button")
         .label(label.clone())
         .help(label)
