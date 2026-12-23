@@ -773,6 +773,9 @@ def capture_plan(binary, output, only=()):
                 scene, events = interactions.get(label, (label, None))
                 if not compact and label in ("overview-activity-usage", "overview-sidebar", "ssh-stats-overview"):
                     events = events[1:]
+                # The last project starts below the fold beneath the vertical navigation.
+                if compact and scene == "session-feed-details" and events:
+                    events = [{"t": 0.05, "type": "scroll", "key": "sidebar-scroll", "dy": -120, "dur": 0.1}, *events]
                 # The side-by-side layout is available only when both columns fit.
                 if compact and label in ("review-split", "split-overview"):
                     events = events[1:]

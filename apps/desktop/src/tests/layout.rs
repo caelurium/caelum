@@ -484,7 +484,7 @@ fn two_thousand_entries_and_six_streams_keep_the_native_tree_bounded() {
 }
 
 #[test]
-fn sidebar_navigation_is_one_icon_row_with_horizontal_focus() {
+fn sidebar_navigation_keeps_one_labelled_column_with_vertical_focus() {
     let mut rt = design_runtime("session-feed", (800., 620.));
     let destinations = [
         ("nav-home", "Home"),
@@ -500,13 +500,7 @@ fn sidebar_navigation_is_one_icon_row_with_horizontal_focus() {
         });
         advance(&mut rt, 0.4);
         let nav = element(&rt, "sidebar-navigation");
-        assert_eq!(nav.rect[3], 32.);
-        assert!(
-            !rt.elements()
-                .iter()
-                .any(|e| { !e.exiting && e.path.starts_with(&nav.path) && e.text.is_some() })
-        );
-        let first = element(&rt, "nav-home").rect;
+        let mut bottom = nav.rect[1];
         for (id, label) in destinations {
             let item = element(&rt, id);
             assert_eq!(item.label.as_deref(), Some(label));
@@ -515,14 +509,25 @@ fn sidebar_navigation_is_one_icon_row_with_horizontal_focus() {
                     .as_deref()
                     .is_some_and(|help| help.starts_with(label))
             );
-            assert_eq!(item.rect[1], first[1]);
-            assert!((item.visible[2] - first[2]).abs() <= 1.);
+            assert!(
+                rt.elements().iter().any(|e| {
+                    !e.exiting
+                        && e.path.starts_with(&item.path)
+                        && e.text.as_deref() == Some(label)
+                        && !e.text_cut
+                        && e.visible[2] > 0.
+                }),
+                "{label}"
+            );
+            assert!(item.rect[1] >= bottom);
+            bottom = item.rect[1] + item.rect[3];
+            assert!((item.visible[2] - nav.rect[2]).abs() <= 1.);
             assert!(item.visible[3] >= 30. && item.focused, "{id}");
-            key(&mut rt, Key::Right, Mods::default());
+            key(&mut rt, Key::Down, Mods::default());
         }
         assert!(element(&rt, "nav-home").focused);
         for (id, _) in destinations.into_iter().rev() {
-            key(&mut rt, Key::Left, Mods::default());
+            key(&mut rt, Key::Up, Mods::default());
             assert!(element(&rt, id).focused, "{id}");
         }
         key(&mut rt, Key::Tab, Mods::default());
@@ -548,7 +553,7 @@ fn sidebar_owns_navigation_and_tabs_align_with_the_main_pane() {
     for screen in [crate::panels::Screen::Files, crate::panels::Screen::Changes] {
         rt.update(|s, _| crate::panels::show(s, screen));
         advance(&mut rt, 0.4);
-        assert!(element(&rt, "nav-overview").visible[2] >= 30.);
+        assert!(element(&rt, "nav-overview").visible[2] >= 120.);
         let titlebar = element(&rt, "workspace-titlebar");
         assert!(
             element(&rt, "sidebar-navigation").rect[1] >= titlebar.rect[3] - 1.0,

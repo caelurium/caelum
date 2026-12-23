@@ -153,6 +153,7 @@ fn settled_summary_shares_the_pr_line_and_previews_without_reflow() {
     let mut rt = design_runtime("session-feed-details", (800., 620.));
     rt.update(|s, _| s.sidebar.set_width(200.));
     advance(&mut rt, 0.3);
+    reveal(&mut rt, "live-session-3");
     let row = element(&rt, "live-session-3");
     let summary = element(&rt, "session-focus-3");
     let pr = element(&rt, "session-pull-request-3");
