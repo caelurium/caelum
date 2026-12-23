@@ -43,22 +43,23 @@ fn button(
         .center()
         .radius(8.)
         .fill(if active {
-            ui::tonal_fill(k)
+            k.alpha(k.c.text_base, if k.dark { 0.13 } else { 0.10 })
         } else {
             Color::TRANSPARENT
         })
         .hover_group();
     let glyph = |size| {
-        icon(glyph, size)
-            .color(if active {
-                k.c.icon_base
-            } else {
-                k.c.icon_muted
-            })
-            .group_color(k.c.icon_base)
-            .a11y_hidden()
+        let icon = icon(glyph, size).a11y_hidden();
+        if active {
+            icon.color(k.c.icon_accent)
+        } else {
+            icon.color(k.c.icon_muted).group_color(k.c.icon_base)
+        }
     };
-    let name = |font| {
+    let name = |mut font: rune::TextStyle| {
+        if active {
+            font.weight = 600.;
+        }
         text(&label)
             .font(font)
             .color(if active {
