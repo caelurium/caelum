@@ -509,7 +509,10 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
                     } else {
                         rune::Color::TRANSPARENT
                     })
-                    .children((!compact && !all).then(|| badge::sidebar_marker(project, k)))
+                    .children(
+                        (!compact && !all)
+                            .then(|| l.feed.badges.sidebar_marker(&l.app, project, k)),
+                    )
                     .child(
                         text(if all { "All projects" } else { name })
                             .key("sidebar-project-name")

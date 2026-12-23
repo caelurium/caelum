@@ -8,21 +8,6 @@ use caelum_core::application::Workspace;
 use rune::{El, TextStyle, icon, row, text};
 use rune_kit::Kit;
 
-// The sidebar always spells out the project. Reserve initials for compact
-// identities such as tabs and the project picker.
-pub(super) fn sidebar_marker(path: Option<&str>, k: &Kit) -> El {
-    let glyph = if path.is_some() {
-        &ui::FOLDER
-    } else {
-        &ui::navigation::CHAT_ICON
-    };
-    icon(glyph, 14.)
-        .key("project-marker")
-        .color(k.c.icon_muted)
-        .group_color(k.c.icon_base)
-        .a11y_hidden()
-}
-
 #[derive(Default)]
 pub(super) struct State {
     colours: HashMap<String, usize>,
@@ -69,6 +54,21 @@ impl State {
 
     pub(super) fn ink(&self, app: &Workspace, path: &str, k: &Kit) -> rune::Color {
         crate::theme::palette_ink(self.index(app, path), k)
+    }
+
+    // The sidebar spells out the project, so only the folder needs its colour.
+    pub(super) fn sidebar_marker(&self, app: &Workspace, path: Option<&str>, k: &Kit) -> El {
+        let mark = if let Some(path) = path {
+            let ink = self.ink(app, path, k);
+            icon(&ui::FOLDER, 14.)
+                .color(k.alpha(ink, 0.9))
+                .group_color(ink)
+        } else {
+            icon(&ui::navigation::CHAT_ICON, 14.)
+                .color(k.c.icon_muted)
+                .group_color(k.c.icon_base)
+        };
+        mark.key("project-marker").a11y_hidden()
     }
 
     pub(super) fn view(&self, app: &Workspace, path: Option<&str>, k: &Kit) -> El {
