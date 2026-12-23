@@ -30,12 +30,6 @@ use crate::{
     panels::Screen,
 };
 
-pub(super) static WAITING: Icon = Icon {
-    name: "overview-waiting",
-    view: 16.0,
-    body: r#"<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 5v3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="11.1" r="0.8" fill="currentColor"/>"#,
-};
-
 static SPINNER_RING: Icon = Icon {
     name: "overview-spinner-ring",
     view: 16.0,
@@ -66,22 +60,10 @@ pub(super) fn running_spinner(size: f32, tone: Color) -> El {
         .child(arc)
 }
 
-pub(super) static SETTLED: Icon = Icon {
-    name: "overview-settled",
-    view: 16.0,
-    body: r#"<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="m5.5 8.1 1.7 1.7 3.3-3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-
 pub(super) static LAPTOP: Icon = Icon {
     name: "overview-laptop",
     view: 16.0,
     body: r#"<rect x="3" y="3.5" width="10" height="7" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M1.5 12.5h13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>"#,
-};
-
-pub(super) static PULL_REQUEST: Icon = Icon {
-    name: "overview-pr",
-    view: 16.0,
-    body: r#"<circle cx="4.5" cy="4" r="1.6" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="4.5" cy="12" r="1.6" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="11.5" cy="12" r="1.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4.5 5.6v4.8M9 4h1.3A1.2 1.2 0 0 1 11.5 5.2v5.2M9.8 2.5 8.2 4l1.6 1.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
 pub(super) static RESET: Icon = Icon {
@@ -96,6 +78,7 @@ pub enum Tab {
     Sessions,
     PullRequests,
     Worktrees,
+    Activity,
 }
 
 /// Unread is a presentation split of settled work, not a new session lifecycle.
@@ -113,9 +96,8 @@ impl Section {
 
 #[derive(Default)]
 pub(super) struct Frame {
-    sidebar: bool,
-    metrics: bool,
-    inline_metrics: bool,
+    side_by_side: bool,
+    preview: bool,
     turns: HashSet<usize>,
     ssh_rows: Vec<(String, rune::Live<[f32; 4]>)>,
     ssh_viewports: Vec<rune::Live<[f32; 4]>>,
@@ -124,17 +106,15 @@ pub(super) struct Frame {
 
 impl Frame {
     pub(super) fn reset(&mut self) {
-        self.sidebar = false;
-        self.metrics = false;
-        self.inline_metrics = false;
+        self.side_by_side = false;
+        self.preview = false;
         self.turns.clear();
         self.ssh_rows.clear();
         self.ssh_viewports.clear();
         self.next_age = None;
     }
 
-    // Read the rectangles from the same drawn frame. Resizing can move the
-    // summary into a scroll view that didn't exist in the previous layout.
+    // Intersect the machine list and the tab viewport from the same drawn frame.
     fn ssh_viewport(&mut self, el: El) -> El {
         let rect = rune::Live::new([0.; 4]);
         let el = el.drawn_rect_into(&rect);
@@ -149,8 +129,10 @@ impl Frame {
         let elapsed = now.saturating_sub(start);
         let (unit, suffix) = if elapsed < 3_600_000 {
             (60_000, "m")
-        } else {
+        } else if elapsed < 86_400_000 {
             (3_600_000, "h")
+        } else {
+            (86_400_000, "d")
         };
         let count = elapsed / unit;
         let next = start.saturating_add((count + 1).saturating_mul(unit));
@@ -163,8 +145,7 @@ pub struct State {
     pub tab: Tab,
     pub search: TextEdit,
     pub archived: bool,
-    summary_open: bool,
-    sidebar_open: Option<bool>,
+    preview_requested: bool,
     review_preview: Option<inspector::ReviewPreview>,
     filter: Option<Section>,
     filtered_collapsed: [bool; Section::ALL.len()],
@@ -186,8 +167,7 @@ impl Default for State {
             tab: Tab::Sessions,
             search: TextEdit::new(""),
             archived: false,
-            summary_open: false,
-            sidebar_open: None,
+            preview_requested: false,
             review_preview: None,
             filter: None,
             filtered_collapsed: Default::default(),
@@ -206,6 +186,16 @@ impl Default for State {
 }
 
 impl State {
+    fn age(&self, at: Option<u64>, now: u64) -> String {
+        at.map(|at| {
+            self.frame
+                .borrow_mut()
+                .age(at, now)
+                .unwrap_or_else(|| "now".into())
+        })
+        .unwrap_or_default()
+    }
+
     pub(crate) fn shows_turn(&self, index: usize) -> bool {
         self.frame.borrow().turns.contains(&index)
     }
@@ -237,11 +227,8 @@ impl State {
 
     fn reset_results(&mut self, tx: &mut Tx) {
         self.cursor = None;
+        self.preview_requested = false;
         self.filtered_collapsed.fill(false);
-        // In a stacked split, give the shared viewport back to the results.
-        if self.frame.borrow().inline_metrics {
-            self.summary_open = false;
-        }
         tx.scroll_to_instant("overview-scroll", 0., 0.);
     }
 
@@ -433,7 +420,7 @@ pub(crate) fn close(s: &mut Workspace, tx: &mut Tx) {
 }
 
 pub(crate) fn visible_ssh(l: &Live) -> Vec<String> {
-    if !l.overview.frame.borrow().metrics || !visible(l) || l.base_obscured() {
+    if l.overview.tab != Tab::Activity || !visible(l) || l.base_obscured() {
         return Vec::new();
     }
     let frame = l.overview.frame.borrow();
@@ -477,7 +464,7 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
             changed |= l.overview.tick(l.feed.displayed_at(), tx);
             inspector::request_details(l, tx);
         }
-        let metrics = dashboard && l.overview.frame.get_mut().metrics;
+        let metrics = dashboard && l.overview.tab == Tab::Activity;
         if !machines && !metrics {
             return changed;
         }
@@ -535,6 +522,9 @@ fn request_usage(l: &mut Live) {
 }
 
 pub(super) fn refresh_all(s: &mut Workspace) {
+    if live(s).overview.tab == Tab::Activity {
+        statistics::load(s);
+    }
     let l = live_mut(s);
     crate::remote::ssh_stats::retry_failed(l);
     l.app.refresh_project();
@@ -637,7 +627,12 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if ev.key == Key::Escape {
         if !tx.key_repeat() {
-            close(s, tx);
+            let o = &live(s).overview;
+            if o.frame.borrow().preview && !o.frame.borrow().side_by_side {
+                inspector::dismiss(s, tx);
+            } else {
+                close(s, tx);
+            }
         }
         return true;
     }

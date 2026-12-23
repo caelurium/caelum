@@ -16,68 +16,49 @@ use rune_kit::{Kit, ScrollBar};
 #[cfg(test)]
 mod tests;
 
-const SINGLE_ROW_WIDTH: f32 = 520.0;
-
 pub(super) fn view(s: &Workspace, pane_width: f32, compact: bool, k: &Kit) -> El {
-    let card_width = if pane_width >= SINGLE_ROW_WIDTH {
-        pane_width / 3.
-    } else if pane_width >= 356. {
-        pane_width / 2.
+    let paired = pane_width >= 690.;
+    let gap = if compact { 12. } else { 18. };
+    let card_width = if paired {
+        (pane_width - gap) / 2. - 28.
     } else {
-        pane_width
+        pane_width - 28.
     };
-    let narrow_card = card_width < 300.;
-    let activity = ui::inline_action(section_card("Activity", activity_card(s, compact, k), k), k)
-        .key("overview-statistics")
-        .label("Session statistics")
-        .help("Open statistics")
-        .on_press(crate::commands::open_stats);
     let machines =
         section_card("Machines", machines_card(s, card_width, k), k).key("overview-machines");
-    let usage =
-        section_card("Allowances", usage::card(s, narrow_card, k), k).key("overview-allowances");
-    let gap = if compact { 8.0 } else { 12.0 };
-    let cards = if pane_width >= SINGLE_ROW_WIDTH {
-        row().equal_columns(3).children([activity, machines, usage])
-    } else if pane_width >= 356.0 {
-        col().child(activity).child(
-            row()
-                .w_full()
-                .equal_columns(2)
-                .gap(gap)
-                .children([machines, usage]),
-        )
+    let usage = section_card("Allowances", usage::card(s, card_width < 300., k), k)
+        .key("overview-allowances");
+    let resources = if paired {
+        row().equal_columns(2)
     } else {
-        col().children([activity, ui::divider(k), machines, ui::divider(k), usage])
+        col()
     };
-    cards.key("overview-cards").w_full().gap(gap)
+    col()
+        .key("overview-cards")
+        .w_full()
+        .gap(gap)
+        .child(section_card("Sessions", activity_card(s, compact, k), k))
+        .child(resources.w_full().gap(gap).children([machines, usage]))
 }
 
 fn section_card(title: &str, body: El, k: &Kit) -> El {
     col()
+        .w_full()
         .min_w(0.0)
         .gap(6.0)
-        .px(8.0)
-        .py(8.0)
-        .radius(8.0)
-        .child(
-            text(title)
-                .font(k.ty.small_medium)
-                .color(k.c.text_muted)
-                .group_color(k.c.text_base),
-        )
-        .child(body)
+        .child(ui::group_heading(title, k))
+        .child(ui::group_surface(k).py(12.).grow(1.).child(body))
 }
 
 fn activity_card(s: &Workspace, compact: bool, k: &Kit) -> El {
     let l = live(s);
     let hist = l.app.activity_histogram(l.feed.displayed_at());
     let peak = hist.days.iter().copied().max().unwrap_or(1).max(1) as f32;
-    let max_bar = if compact { 50.0 } else { 72.0 };
+    let max_bar = if compact { 50.0 } else { 86.0 };
     let mut bars = row()
         .w_full()
         .h(max_bar)
-        .gap(if compact { 3.0 } else { 5.0 })
+        .gap(if compact { 5.0 } else { 9.0 })
         .items_end();
     for (idx, count) in hist.days.iter().copied().enumerate() {
         let days_ago = 13 - idx;
@@ -106,7 +87,7 @@ fn activity_card(s: &Workspace, compact: bool, k: &Kit) -> El {
                 .min_w(0.0)
                 .h_full()
                 .justify_end()
-                .child(el().w_full().h(h).radius(3.0).fill(fill))
+                .child(el().w_full().h(h).radius(4.0).fill(fill))
                 .role("img")
                 .label(&label)
                 .help(label),

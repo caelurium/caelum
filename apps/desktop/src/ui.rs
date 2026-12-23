@@ -79,6 +79,36 @@ pub fn divider(k: &Kit) -> El {
     rune::el().w_full().h(1.0).fill(k.c.border_weak)
 }
 
+pub(crate) fn group_heading(title: &str, k: &Kit) -> El {
+    text(title)
+        .font(k.ty.small_medium)
+        .color(k.c.text_muted)
+        .role("heading")
+}
+
+pub(crate) fn group_surface(k: &Kit) -> El {
+    card(k).gap(0.).py(0.).border(1., k.c.border_weak)
+}
+
+pub(crate) fn group_rows(rows: impl IntoIterator<Item = El>, k: &Kit) -> El {
+    let mut body = group_surface(k);
+    for (index, row) in rows.into_iter().enumerate() {
+        if index > 0 {
+            body = body.child(divider(k));
+        }
+        body = body.child(row);
+    }
+    body
+}
+
+pub(crate) fn group(title: &str, rows: impl IntoIterator<Item = El>, k: &Kit) -> El {
+    col()
+        .w_full()
+        .gap(6.)
+        .child(group_heading(title, k))
+        .child(group_rows(rows, k))
+}
+
 pub const POPUP_RADIUS: f32 = 10.0;
 pub const POPUP_OFFSET: f32 = 6.0;
 
@@ -345,6 +375,21 @@ pub fn disclosure(open: bool, k: &Kit) -> El {
         })
         .rotate_motion(k.motion.disclosure)
         .a11y_hidden()
+}
+
+pub(crate) fn check_status(
+    check: &caelum_core::application::presentation::Check<'_>,
+) -> &'static str {
+    use caelum_core::application::presentation::Outcome;
+    match check.outcome {
+        Outcome::Success => "Passed",
+        Outcome::Failure => "Failed",
+        Outcome::Running => "Running",
+        Outcome::Interrupted => "Cancelled",
+        Outcome::Neutral if check.label.eq_ignore_ascii_case("neutral") => "Neutral",
+        Outcome::Neutral => "Skipped",
+        Outcome::Unknown => "Unknown",
+    }
 }
 
 pub fn outcome(value: caelum_core::application::presentation::Outcome, k: &Kit) -> El {

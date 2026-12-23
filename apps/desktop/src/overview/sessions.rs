@@ -8,23 +8,20 @@ use caelum_core::{
     remote::{Job, Speaker, Thread, Turn},
 };
 use caelum_protocol::{ApprovalDecision, ApprovalPrompt, GitHubPullRequest};
-use rune::{Color, El, Icon, col, el, icon, row, text};
+use rune::{Color, El, col, el, icon, row, text};
 use rune_kit::Kit;
 
-use super::{PULL_REQUEST, SETTLED, Section, WAITING, choose, row_key, running_spinner};
+use super::{Section, choose, row_key, running_spinner};
 use crate::{
     Workspace, checkouts,
     live::{Live, live, live_mut},
     ui,
 };
 
-const HEADER_HEIGHT: f32 = 36.0;
 const CONTROL_HEIGHT: f32 = 24.0;
-const ROW_PADDING_Y: f32 = 5.0;
-const ROW_SPACING: f32 = 2.0;
-const EXCERPT_GAP: f32 = 3.0;
+const ROW_PADDING_Y: f32 = 9.;
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Hash)]
 enum ListRow {
     Header {
         section: Section,
@@ -121,57 +118,42 @@ pub(super) fn ordered_sessions(l: &Live) -> Vec<FeedSession> {
 
 pub(super) fn view(s: &Workspace, groups: Groups, width: f32, k: &Kit) -> El {
     let l = live(s);
-    let mut flat = Vec::new();
-    let mut estimated_height = 0.0;
-    for (section, rows, collapsed) in groups.visible(&l.overview) {
-        flat.push(ListRow::Header {
+    // One keyed window keeps the reading position when an earlier group folds
+    // or a live session moves between groups.
+    let mut rows = Vec::new();
+    for (section, items, collapsed) in groups.visible(&l.overview) {
+        let count = items.len();
+        rows.push(ListRow::Header {
             section,
-            count: rows.len(),
+            count,
             collapsed,
         });
-        estimated_height += HEADER_HEIGHT;
         if !collapsed {
-            // Rune accepts one estimate for unvisited rows and measures mounted rows by key.
-            let mut height = CONTROL_HEIGHT + 2.0 * ROW_PADDING_Y + ROW_SPACING;
-            if width < 560. {
-                height += EXCERPT_GAP + k.ty.small.line_height;
-            }
-            if section != Section::Settled {
-                height += EXCERPT_GAP + k.ty.small.line_height;
-            }
-            estimated_height += rows.len() as f32 * height;
-            for id in rows {
-                flat.push(ListRow::Session { id, section });
-            }
+            rows.extend(items.into_iter().map(|id| ListRow::Session { id, section }));
         }
     }
-    if flat.is_empty() {
-        let shortcut_hint = ui::shortcut("Start a conversation from Home or press ⌘N.");
-        let (title, detail) = if !l.overview.search.text.trim().is_empty() {
-            ("No matching sessions", "")
+    if rows.is_empty() {
+        let title = if !l.overview.search.text.trim().is_empty() {
+            "No matching sessions"
         } else if let Some(section) = l.overview.filter {
             match section {
-                Section::Running => ("No running sessions", ""),
-                Section::Settled => ("No settled sessions", ""),
-                Section::Unread => ("No unread sessions", ""),
-                Section::Waiting => ("No waiting sessions", ""),
+                Section::Running => "No running sessions",
+                Section::Settled => "No settled sessions",
+                Section::Unread => "No unread sessions",
+                Section::Waiting => "No waiting sessions",
             }
         } else if l.overview.archived {
-            ("No archived sessions", "")
+            "No archived sessions"
         } else if l.app.projects.is_empty() {
-            (
-                "No open projects",
-                "Open a project to see sessions, pull requests, and worktrees here.",
-            )
+            "No open projects"
         } else {
-            ("No sessions yet", shortcut_hint.as_ref())
+            "No sessions yet"
         };
-        return ui::empty(title, detail, k);
+        return ui::empty(title, "", k);
     }
-    let selected = l.overview.session_cursor().cloned();
-    let flat = Rc::new(flat);
-    let keys = flat.clone();
-    let rows = flat.clone();
+    let rows = Rc::new(rows);
+    let keys = rows.clone();
+    let items = rows.clone();
     let kit = k.clone();
     col()
         .w_full()
@@ -180,46 +162,49 @@ pub(super) fn view(s: &Workspace, groups: Groups, width: f32, k: &Kit) -> El {
         .label("Sessions")
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
-            flat.len(),
-            estimated_height / flat.len() as f32,
+            rows.len(),
+            CONTROL_HEIGHT + 2. * ROW_PADDING_Y + k.ty.small.line_height + 1.,
             move |_: &Workspace, i| match &keys[i] {
                 ListRow::Header { section, .. } => format!("overview-group-{section:?}").into(),
                 ListRow::Session { id, .. } => row_key(id).into(),
             },
-            move |s: &Workspace, i| match &rows[i] {
+            move |s: &Workspace, i| match &items[i] {
                 ListRow::Header {
                     section,
                     count,
                     collapsed,
-                } => group_header(*section, *count, *collapsed, &kit),
+                } => {
+                    let gap = if width < 600. { 18. } else { 20. };
+                    group_header(*section, *count, *collapsed, &kit)
+                        .mt(if i == 0 { 0. } else { gap })
+                        .mb(if *collapsed { 0. } else { 2. })
+                }
                 ListRow::Session { id, section } => {
-                    session_row(s, id, *section, selected.as_ref() == Some(id), width, &kit)
+                    let divider = matches!(items.get(i + 1), Some(ListRow::Session { .. }));
+                    session_row(s, id, *section, width, &kit)
+                        .children(divider.then(|| col().w_full().px(8.).child(ui::divider(&kit))))
                 }
             },
         )
-        .virtual_rows_version(flat.as_ref())
+        .virtual_rows_version(rows.as_ref())
 }
 
 fn group_header(section: Section, count: usize, collapsed: bool, k: &Kit) -> El {
-    let (title, mark) = match section {
-        Section::Waiting => ("Waiting for you", icon(&WAITING, 14.).color(k.c.warning.fg)),
-        Section::Unread => ("Unread", ui::status_dot(k.c.text_accent)),
-        Section::Running => ("Running", running_spinner(14., k.c.text_accent)),
-        Section::Settled => ("Settled", icon(&SETTLED, 14.).color(k.c.success.fg)),
+    let title = match section {
+        Section::Waiting => "Waiting for you",
+        Section::Unread => "Unread",
+        Section::Running => "Running",
+        Section::Settled => "Settled",
     };
     ui::inline_action(
         row()
-            .w_full()
-            .h(HEADER_HEIGHT)
+            .h(22.)
             .px(8.)
-            .gap(8.)
+            .gap(6.)
             .center_y()
             .radius(k.radius.md)
-            .child(row().size(18., 18.).center().a11y_hidden().child(mark))
-            .child(text(title).font(k.ty.body_medium).color(k.c.text_base))
-            .child(ui::metadata(count.to_string(), k).group_color(k.c.text_base))
-            .child(ui::disclosure(!collapsed, k))
-            .child(ui::divider(k).w(0.).grow(1.)),
+            .child(ui::group_heading(&format!("{title} · {count}"), k).group_color(k.c.text_base))
+            .child(ui::disclosure(!collapsed, k)),
         k,
     )
     .label(format!("{title} {count}"))
@@ -235,7 +220,7 @@ pub(super) fn local_excerpt(s: &Workspace, index: usize, k: &Kit) -> Option<(Str
             OverviewActivity::Question => {
                 let text = crate::questions::preview(l, index)
                     .unwrap_or_else(|| "Question waiting for your answer".into());
-                Some((format!("Needs input · {text}"), k.c.warning.fg))
+                Some((text, k.c.warning.fg))
             }
             OverviewActivity::Approval(summary) => {
                 let detail = l
@@ -243,10 +228,7 @@ pub(super) fn local_excerpt(s: &Workspace, index: usize, k: &Kit) -> Option<(Str
                     .pending_approval_for(index)
                     .map(crate::live::approval_detail)
                     .unwrap_or_else(|| summary.to_owned());
-                Some((
-                    format!("Approval needed · {}", excerpt(&detail)),
-                    k.c.warning.fg,
-                ))
+                Some((excerpt(&detail), k.c.warning.fg))
             }
             OverviewActivity::Agent => {
                 l.overview.watch_turn(index);
@@ -362,31 +344,13 @@ fn approval_blocker(l: &Live, index: usize, prompt: &ApprovalPrompt) -> Option<&
     None
 }
 
-fn format_age(at: Option<u64>, now: u64) -> String {
-    let Some(at) = at else {
-        return String::new();
-    };
-    let elapsed = now.saturating_sub(at);
-    if elapsed < 60_000 {
-        "now".into()
-    } else if elapsed < 3_600_000 {
-        format!("{}m", elapsed / 60_000)
-    } else if elapsed < 86_400_000 {
-        format!("{}h", elapsed / 3_600_000)
-    } else {
-        format!("{}d", elapsed / 86_400_000)
-    }
-}
-
-fn inline_control(label: &str, glyph: Option<&'static Icon>, tone: Color, k: &Kit) -> El {
+fn inline_control(label: &str, tone: Color, k: &Kit) -> El {
     k.interactive(
         row()
             .center_y()
-            .gap(4.0)
             .h(CONTROL_HEIGHT)
             .px(8.0)
             .radius(k.radius.md)
-            .children(glyph.map(|g| icon(g, 12.0).color(tone).a11y_hidden()))
             .child(text(label).font(k.ty.small_medium).color(tone)),
     )
     .role("button")
@@ -395,23 +359,17 @@ fn inline_control(label: &str, glyph: Option<&'static Icon>, tone: Color, k: &Ki
     .focus_ring(1.5, 0.0, k.c.border_focus)
 }
 
-fn pr_pill(project: String, pr: &GitHubPullRequest, k: &Kit) -> El {
-    let tone = if pr.is_draft {
-        k.c.text_muted
-    } else if pr.review_decision.as_deref() == Some("CHANGES_REQUESTED") {
-        k.c.warning.fg
-    } else if pr.review_decision.as_deref() == Some("APPROVED") {
-        k.c.success.fg
-    } else {
-        k.c.text_accent
-    };
+fn pr_link(project: String, pr: &GitHubPullRequest, k: &Kit) -> El {
     let url = pr.url.clone();
-    inline_control(&format!("#{}", pr.number), Some(&PULL_REQUEST), tone, k)
-        .label(format!("Open pull request #{}: {}", pr.number, pr.title))
-        .help(format!("#{} · {}", pr.number, pr.title))
-        .on_press(move |s: &mut Workspace| {
-            crate::panels::open_review(s, project.clone(), url.clone());
-        })
+    ui::inline_action(
+        ui::metadata(format!("#{}", pr.number), k).group_color(k.c.text_accent),
+        k,
+    )
+    .label(format!("Open pull request #{}: {}", pr.number, pr.title))
+    .help(format!("#{} · {}", pr.number, pr.title))
+    .on_press(move |s: &mut Workspace| {
+        crate::panels::open_review(s, project.clone(), url.clone());
+    })
 }
 
 fn action_pill(
@@ -423,7 +381,7 @@ fn action_pill(
     on_press: impl Fn(&mut Workspace) + 'static,
     k: &Kit,
 ) -> El {
-    inline_control(label, None, tone, k)
+    inline_control(label, tone, k)
         .key(key)
         .help(help.into())
         .disabled(disabled)
@@ -472,6 +430,7 @@ fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> 
             answer(prompt.clone(), ApprovalDecision::AllowOnce),
             k,
         ))
+        .child(el().w(1.).h(12.).fill(k.c.border_base))
         .child(action_pill(
             "Deny",
             deny_help,
@@ -483,14 +442,7 @@ fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> 
         ))
 }
 
-fn session_row(
-    s: &Workspace,
-    id: &FeedSession,
-    section: Section,
-    highlighted: bool,
-    width: f32,
-    k: &Kit,
-) -> El {
+fn session_row(s: &Workspace, id: &FeedSession, section: Section, width: f32, k: &Kit) -> El {
     let l = live(s);
     let app = &l.app;
     let (
@@ -513,7 +465,7 @@ fn session_row(
                 crate::commands::rename::Place::Overview,
                 k,
             ) {
-                return editor.pb(ROW_SPACING);
+                return col().w_full().child(editor.px(8.).py(ROW_PADDING_Y));
             }
             let meta = checkouts::session_context(l, session);
             let pr = app
@@ -528,7 +480,7 @@ fn session_row(
             let quick = if app.has_question(session) {
                 let target = id.clone();
                 Some(
-                    inline_control("Answer", None, k.c.warning.fg, k)
+                    inline_control("Answer", k.c.warning.fg, k)
                         .key(format!("overview-answer-{index}"))
                         .label("Answer question")
                         .help("Open session to answer the pending question")
@@ -556,7 +508,7 @@ fn session_row(
                 session.display_title().to_owned(),
                 meta,
                 ui::provider_name(session.scope.provider),
-                format_age(session.last_activity, l.feed.displayed_at()),
+                l.overview.age(session.last_activity, l.feed.displayed_at()),
                 detail,
                 pr,
                 !session.archiving() && !session.deleting(),
@@ -622,7 +574,7 @@ fn session_row(
                 thread.title().to_owned(),
                 meta,
                 thread.provider.name(),
-                format_age(thread.last_activity, l.feed.displayed_at()),
+                l.overview.age(thread.last_activity, l.feed.displayed_at()),
                 detail,
                 None,
                 app.can_open_vm_thread(link),
@@ -633,18 +585,12 @@ fn session_row(
         }
     };
 
-    let inline_action = inline_action.map(|action| action.fill(ui::tonal_fill(k)));
-    let narrow = width < 560.;
-    let metadata = ui::metadata(&meta, k)
-        .truncate()
-        .grow(1.)
-        .min_w(0.)
-        .help_when_truncated(&meta);
-    let mut primary = row()
+    let highlighted = l.overview.session_cursor() == Some(id);
+    let primary = row()
         .w_full()
         .min_h(CONTROL_HEIGHT)
         .center_y()
-        .gap(8.0)
+        .gap(6.)
         .children(pinned.then(|| icon(&ui::PIN, 11.0).color(k.c.text_accent).a11y_hidden()))
         .child(
             text(ui::tabs::title_line(&title))
@@ -652,89 +598,74 @@ fn session_row(
                 .color(k.c.text_base)
                 .help_when_truncated(&title)
                 .truncate()
-                .shrink()
+                .grow(1.)
                 .min_w(0.),
         )
-        .children(draft.then(|| ui::caption("Draft", k)));
-    let mut detail = None;
-    if narrow {
-        primary = primary.child(el().grow(1.).min_w(0.));
-        detail = Some(
-            row()
-                .key("overview-context")
-                .w_full()
-                .center_y()
-                .gap(8.)
-                .child(metadata)
-                .children(inline_action),
-        );
-    } else {
-        primary = primary.child(metadata).children(inline_action);
-    }
-    primary = primary
-        .children(
-            (section == Section::Running)
-                .then(|| running_spinner(12., k.c.text_muted).key("running")),
-        )
-        .children(pr_badge.map(|(project, pr)| pr_pill(project, pr, k).key("pull-request")))
-        .children((width >= 700.).then(|| {
-            icon(ui::provider_glyph_named(provider), 14.)
-                .key("provider")
-                .color(k.c.icon_muted)
-                .help(provider)
-                .a11y_hidden()
-        }))
-        .child(row().min_w(30.).justify_end().child(ui::metadata(&age, k)));
-
-    let mut lines = col()
-        .w(0.)
-        .grow(1.)
-        .min_w(0.)
-        .gap(EXCERPT_GAP)
-        .child(primary)
-        .children(detail);
+        .children(inline_action.map(|action| action.fill(ui::tonal_fill(k))))
+        .child(row().min_w(34.).justify_end().child(ui::metadata(&age, k)));
+    let separator = || ui::caption("·", k).a11y_hidden();
+    let mut detail = row().key("overview-context").w_full().center_y().gap(5.);
     let mut description = format!("{meta}, {provider}, {age}");
     if draft {
         description.push_str(", Draft");
+        detail = detail.child(ui::caption("Draft", k)).child(separator());
     }
+    let mut metadata = ui::caption(&meta, k)
+        .truncate()
+        .min_w(0.)
+        .help_when_truncated(&meta);
     if let Some((snippet, tone)) = excerpt_line {
         description.push_str(", ");
         description.push_str(&snippet);
-        let line = text(&snippet).font(k.ty.small).color(tone).w_full();
-        lines = lines.child(match section {
-            Section::Waiting => line.wrap_anywhere(),
-            Section::Running | Section::Unread => line
-                .wrap_anywhere()
-                .max_lines(2)
-                .help_when_truncated(snippet),
-            Section::Settled => line.truncate().help_when_truncated(snippet),
-        });
+        // Let the excerpt give way before truncating short project / branch names.
+        metadata = metadata.max_w(width * 0.42).shrink_by(0.);
+        detail = detail
+            .children((section == Section::Running).then(|| running_spinner(12., k.c.text_muted)))
+            .child(
+                text(&snippet)
+                    .font(k.ty.small)
+                    .color(tone)
+                    .truncate()
+                    .shrink()
+                    .min_w(0.)
+                    .help_when_truncated(snippet),
+            )
+            .child(separator());
     }
+    detail = detail.child(metadata);
+    if let Some((project, pr)) = pr_badge {
+        detail = detail
+            .child(separator())
+            .child(pr_link(project, pr, k).key("pull-request"));
+    }
+    let lines = col().w(0.).grow(1.).min_w(0.).child(primary).child(detail);
     let content = row()
         .w_full()
         .px(8.)
         .py(ROW_PADDING_Y)
-        .gap(8.)
-        .radius(k.radius.md)
-        .fill(if highlighted {
-            k.c.hover
-        } else {
-            Color::TRANSPARENT
-        })
-        .child(l.feed.project_badge(app, id.project_group(app), k).mt(3.))
+        .gap(10.)
+        .child(
+            l.feed
+                .project_badge(app, id.project_group(app), k)
+                .mt(3.)
+                .help(provider),
+        )
         .child(lines);
 
     let owner = id.clone();
     let item = k
-        .interactive(content)
-        .mb(ROW_SPACING)
+        .interactive(ui::selected_row(
+            col().w_full().child(content),
+            highlighted,
+            k,
+        ))
         .role("button")
         .label(&title)
         .description(description)
         .focus_selected(highlighted)
         .disabled(!available)
         .focusable(available)
-        .focus_ring(1.5, 0.0, k.c.border_focus)
+        .focus_ring(1.5, -1.5, k.c.border_focus)
         .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
             super::Target::Session(owner.clone()).press(s, tx)
         });

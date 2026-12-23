@@ -77,19 +77,24 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.live.is_some() && commands::sessions::key(s, ev, tx) {
         return true;
     }
+    if ev.key == Key::Escape
+        && let Some(l) = &s.live
+        && (l.panels.overlay() == Some(panels::Screen::Stats)
+            || (overview::active(l)
+                && l.overview.tab == overview::Tab::Activity
+                && !l.base_obscured()))
+        && let Some(menu) = l.commands.stats_menu
+    {
+        let c = &mut live::live_mut(s).commands;
+        c.stats_menu = None;
+        c.stats_search.focused = false;
+        tx.focus_when_shown(menu.trigger(), true);
+        return true;
+    }
     if let Some(l) = &s.live
         && l.panels.route_id().is_some()
     {
         if ev.key == Key::Escape {
-            if l.panels.overlay() == Some(panels::Screen::Stats)
-                && let Some(menu) = l.commands.stats_menu
-            {
-                let c = &mut live::live_mut(s).commands;
-                c.stats_menu = None;
-                c.stats_search.focused = false;
-                tx.focus_when_shown(menu.trigger(), true);
-                return true;
-            }
             if l.panels.overlay() != Some(panels::Screen::Timeline)
                 && !l.base_obscured()
                 && !tx.focus_within("workspace-route")

@@ -162,31 +162,7 @@ pub(crate) fn heading(title: &str, detail: &str, k: &Kit) -> El {
         .children((!detail.is_empty()).then(|| ui::caption(detail, k)))
 }
 
-pub(crate) fn group_heading(title: &str, k: &Kit) -> El {
-    text(title)
-        .font(k.ty.small_medium)
-        .color(k.c.text_muted)
-        .role("heading")
-}
-
-pub(crate) fn group_rows(rows: impl IntoIterator<Item = El>, k: &Kit) -> El {
-    let mut body = ui::card(k).gap(0.).py(0.).border(1., k.c.border_weak);
-    for (index, row) in rows.into_iter().enumerate() {
-        if index > 0 {
-            body = body.child(ui::divider(k));
-        }
-        body = body.child(row);
-    }
-    body
-}
-
-pub(crate) fn group(title: &str, rows: impl IntoIterator<Item = El>, k: &Kit) -> El {
-    col()
-        .w_full()
-        .gap(6.)
-        .child(group_heading(title, k))
-        .child(group_rows(rows, k))
-}
+pub(crate) use ui::{group, group_heading, group_rows};
 
 pub(crate) fn row_key(title: &str) -> String {
     let mut key = String::from("settings-row-");

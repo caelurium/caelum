@@ -793,7 +793,8 @@ impl MergeReadiness {
     }
 }
 
-fn timestamp(value: &str) -> Option<u64> {
+/// RFC 3339 service timestamp, in milliseconds on the application clock.
+pub fn timestamp(value: &str) -> Option<u64> {
     let at =
         time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()?;
     u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()

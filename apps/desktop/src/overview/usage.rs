@@ -1,6 +1,6 @@
 use super::RESET;
 use crate::{Workspace, live::live, ui};
-use caelum_core::application::{Provider, Scope, Task};
+use caelum_core::application::{Provider, Scope, Task, presentation::timestamp};
 use rune::{El, Icon, col, el, icon, row, text};
 use rune_kit::Kit;
 
@@ -63,38 +63,6 @@ fn compact_duration_ms(ms: u64) -> String {
     }
 }
 
-fn parse_iso8601_utc_ms(raw: &str) -> Option<u64> {
-    let raw = raw.trim().strip_suffix('Z')?;
-    let (date, time) = raw.split_once('T')?;
-    let mut date_parts = date.split('-');
-    let year: i64 = date_parts.next()?.parse().ok()?;
-    let month: u32 = date_parts.next()?.parse().ok()?;
-    let day: u32 = date_parts.next()?.parse().ok()?;
-    if date_parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    let time = time.split('.').next()?;
-    let mut time_parts = time.split(':');
-    let hour: u64 = time_parts.next()?.parse().ok()?;
-    let minute: u64 = time_parts.next()?.parse().ok()?;
-    let second: u64 = time_parts.next()?.parse().ok()?;
-    if time_parts.next().is_some() || hour >= 24 || minute >= 60 || second >= 60 {
-        return None;
-    }
-    let y = year - i64::from(month <= 2);
-    let era = y.div_euclid(400);
-    let yoe = (y - era * 400) as u64;
-    let m = month as u64;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day as u64 - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe as i64 - 719_468;
-    if days < 0 {
-        return None;
-    }
-    let secs = (days as u64) * 86_400 + hour * 3_600 + minute * 60 + second;
-    Some(secs.saturating_mul(1_000))
-}
-
 fn compact_description_reset(desc: &str) -> Option<String> {
     let words: Vec<&str> = desc
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -119,7 +87,7 @@ fn compact_description_reset(desc: &str) -> Option<String> {
 pub(crate) fn antigravity_reset(bucket: &serde_json::Value, now: u64) -> String {
     if let Some(reset_ms) = bucket["reset_time"]
         .as_str()
-        .and_then(parse_iso8601_utc_ms)
+        .and_then(timestamp)
         .filter(|&at| at > now)
     {
         return compact_duration_ms(reset_ms - now);
@@ -517,8 +485,8 @@ mod tests {
             compact_description_reset("Refreshes in 2 hours.").as_deref(),
             Some("2h")
         );
-        let base = parse_iso8601_utc_ms("2026-11-23T12:00:00Z").unwrap();
-        let later = parse_iso8601_utc_ms("2026-11-28T12:00:00Z").unwrap();
+        let base = timestamp("2026-11-23T12:00:00Z").unwrap();
+        let later = timestamp("2026-11-28T12:00:00Z").unwrap();
         assert_eq!(later - base, 5 * 86_400_000);
     }
 

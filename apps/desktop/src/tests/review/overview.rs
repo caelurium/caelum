@@ -60,7 +60,8 @@ fn a_second_review_from_overview_returns_to_the_original_vm_without_a_loop() {
 fn returning_from_review_keeps_the_clicked_result_and_overview_keyboard_focus() {
     let mut rt = design_runtime("session-feed", (800., 620.));
     fill(&mut rt, "live-draft-0", "Back to this draft after Overview");
-    click(&mut rt, "nav-pull-requests");
+    click(&mut rt, "nav-overview");
+    click(&mut rt, "overview-tab-prs");
     fill(&mut rt, "overview-search", "#42");
     let url = crate::live::live(&rt.state).app.open_pull_requests()[1]
         .1
@@ -69,6 +70,12 @@ fn returning_from_review_keeps_the_clicked_result_and_overview_keyboard_focus() 
     let row = crate::code_view::source_key(&url, "pull-request");
     assert!(!element(&rt, &row).item_selected);
     click(&mut rt, &row);
+    assert!(rt.find("overview-prs").is_none());
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "overview-search").focused);
+    click(&mut rt, &row);
+    click(&mut rt, "overview-preview-open");
     for escape in [false, true] {
         advance(&mut rt, 0.2);
         assert_eq!(
@@ -100,7 +107,8 @@ fn returning_from_review_keeps_the_clicked_result_and_overview_keyboard_focus() 
 #[test]
 fn overview_can_browse_prs_in_one_column_and_return_after_expanding() {
     let mut rt = design_runtime("session-feed", (1280., 900.));
-    click(&mut rt, "nav-pull-requests");
+    click(&mut rt, "nav-overview");
+    click(&mut rt, "overview-tab-prs");
     fill(&mut rt, "overview-search", "#42");
     let urls: Vec<_> = crate::live::live(&rt.state)
         .app
@@ -423,7 +431,11 @@ fn pull_request_rows_use_cached_lifecycle_state_for_merged_and_closed() {
             let status = rt
                 .elements()
                 .into_iter()
-                .find(|e| !e.exiting && e.text.as_deref() == Some(label))
+                .find(|e| {
+                    !e.exiting
+                        && e.path.contains("overview-prs")
+                        && e.label.as_deref() == Some(label)
+                })
                 .unwrap_or_else(|| panic!("missing {label} status for {scene} in {dark:?}"));
             let k = crate::theme::kit(dark);
             let expected = if label == "Merged" {

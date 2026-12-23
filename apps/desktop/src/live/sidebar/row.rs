@@ -78,6 +78,7 @@ fn trailing(age: &str, actions: Option<(El, bool)>, k: &Kit) -> El {
     // Let the wider of the timestamp and controls size one shared slot.
     // Clear the outgoing content before fading in its replacement.
     row()
+        .key("session-trailing")
         .equal_columns(1)
         .center_y()
         .child(
@@ -252,7 +253,7 @@ impl Card<'_> {
             };
             match key {
                 Some(key) => status.key(key),
-                None => status,
+                None => status.key("session-status"),
             }
         });
         let separator = || text("·").font(k.ty.small).color(k.c.text_faint);
@@ -328,7 +329,7 @@ impl Card<'_> {
                 }
             }))
             .children(status)
-            .children(separate_detail.then(separator));
+            .children(separate_detail.then(|| separator().key("session-detail-separator")));
         let end = trailing(self.age, self.actions, k);
         if show_detail {
             let detail = ui::metadata(self.detail, k)

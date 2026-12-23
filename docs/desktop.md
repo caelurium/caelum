@@ -175,19 +175,17 @@ first. **Unread** shows new replies above **Running** so you can catch up
 without expanding **Settled**. When work is waiting or running, **Settled**
 starts collapsed if it has three or more sessions.
 
-Click the waiting count at the bottom to jump to the next request. Click
-**Unread**, **Running** or **Settled** in that bar to filter, then click again
+Click the waiting count below search to jump to the next request. Click
+**Unread**, **Running** or **Settled** to filter, then click again
 to clear the filter. Search also finds sessions inside collapsed groups.
 Use ↑/↓ to select a result and Enter to open it at your reading position.
 On wide windows, select a session to [preview the request and reply](design/previews/rune-dark-overview-unread.png)
-without marking it read. **Activity & usage** brings back the 14-day activity
-chart, machines and provider allowances.
+without marking it read. Switch tabs to browse **Pull requests** or **Worktrees**.
+**Activity & usage** shows the 14-day activity chart, machines, provider
+allowances and statistics.
 
-Press Escape to go back without changing your draft. Overview and pull request review
-temporarily tuck away the sidebar, inspector and terminal. In Overview, use
-the sidebar toggle to reopen the session list beside the dashboard. You can
-resize it or open Files or Terminal. Returning to the conversation restores
-the previous layout.
+Press Escape to go back without changing your draft. Overview shares the
+conversation sidebar and temporarily tucks away the inspector and terminal.
 
 [Thread tabs](design/previews/rune-dark-thread-tabs.png) use the same badges
 as the sidebar. The active tab gets priority for its full session title.

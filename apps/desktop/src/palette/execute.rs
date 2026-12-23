@@ -23,6 +23,9 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
         Action::Launcher => panels::open_launcher(s),
         Action::Home => crate::home::open(s),
         Action::Overview => crate::overview::open(s, tx),
+        Action::PullRequests => {
+            crate::overview::open_from_nav(s, crate::overview::Tab::PullRequests, tx)
+        }
         Action::Settings(page) => {
             live_mut(s).panels.settings_page = page;
             panels::show(s, Screen::Settings);

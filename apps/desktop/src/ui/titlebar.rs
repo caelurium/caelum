@@ -103,7 +103,7 @@ pub(crate) fn view(
             cx.layout_size("workspace-titlebar-tabs")
                 .map(|size| size[0]),
         ))
-    } else if screen == panels::Screen::Overview {
+    } else if screen == panels::Screen::Overview && !sidebar_open {
         Some(
             row()
                 .center_y()

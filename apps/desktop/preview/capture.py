@@ -139,7 +139,9 @@ interactions = {
         {"t": 0.4, "type": "key", "name": "Down"},
         {"t": 0.55, "type": "key", "name": "Down"},
     ]),
-    "overview-pr-list": ("session-feed", [{"t": 0.25, "key": "nav-pull-requests"}]),
+    "overview-pr-list": ("session-feed", [
+        {"t": 0.25, "key": "nav-overview"}, {"t": 0.45, "key": "overview-tab-prs"},
+    ]),
     "overview-search": ("ssh-worktree", [
         {"t": 0.25, "type": "key", "name": "j", "cmd": True},
         {"t": 0.5, "paste": "build-box /srv"},
@@ -158,14 +160,18 @@ interactions = {
         {"t": 0.25, "key": "nav-overview"}, {"t": 0.45, "key": "overview-tab-prs"},
         {"t": 0.65, "key": "overview-search"}, {"t": 0.85, "paste": "rune #42"},
     ]),
+    "overview-pr-preview": ("review-inbox", [
+        {"t": 0.25, "key": "nav-overview"}, {"t": 0.45, "key": "overview-tab-prs"},
+        {"t": 0.65, "type": "key", "name": "Down"},
+        {"t": 0.9, "type": "move", "x": 0, "y": 0},
+    ]),
     "overview-review": ("review-inbox", [
-        {"t": 0.25, "key": "nav-pull-requests"},
-        {"t": 0.6, "type": "key", "name": "Enter", "shift": True},
+        {"t": 0.25, "key": "nav-overview"}, {"t": 0.45, "key": "overview-tab-prs"},
+        {"t": 0.65, "type": "key", "name": "Enter", "shift": True},
         {"t": 0.9, "key": "review-tab-1"},
     ]),
-    "overview-activity-usage": ("conversation-overview", [{"t": 0.25, "key": "overview-summary-toggle"}]),
+    "overview-activity-usage": ("conversation-overview", [{"t": 0.25, "key": "overview-tab-activity"}]),
     "overview-sidebar": ("conversation-overview", [
-        {"t": 0.25, "key": "overview-summary-toggle"},
         {"t": 0.75, "type": "move", "x": 0, "y": 0},
     ]),
     "overview-sidebar-folded": ("conversation-overview", [
@@ -306,7 +312,7 @@ interactions = {
         {"t": 0.6, "type": "key", "name": "Down"},
         {"t": 0.7, "type": "move", "x": 0, "y": 0},
     ]),
-    "ssh-stats-overview": ("ssh-overview", [{"t": 0.25, "key": "overview-summary-toggle"}]),
+    "ssh-stats-overview": ("ssh-overview", [{"t": 0.25, "key": "overview-tab-activity"}]),
     "ssh-stats-details": ("ssh-worktree", [{"t": 0.25, "key": "composer-target"}, {"t": 0.5, "key": "target-machine-stats"}]),
     "ssh-stats-settings": ("ssh-machine-detail", [{"t": 0.25, "key": "ssh-show-stats"}]),
     "ssh-new-worktree": ("ssh-worktree", [{"t": 0.25, "key": "composer-target"}, {"t": 0.5, "key": "checkout-new"}]),
@@ -681,11 +687,11 @@ EXPECTATIONS = {
         (("button", "Unread 1"), ("button", "Answer question")),
         texts=("All three providers now keep their own session and model defaults.",),
     ),
-    "overview-activity-usage": Expect((("button", "Session statistics"),), texts=("Machines", "Allowances")),
+    "overview-activity-usage": Expect(texts=("Machines", "Allowances", "Statistics", "Observed time")),
     "native-auth": Expect((("button", "Open Boat"),), texts=("Codex sign-in rejected on this VM (401)",)),
     "overview-sidebar": Expect(
         (("navigation", "Workspace navigation"), ("separator", "Resize sidebar"), ("region", "Overview")),
-        texts=("Machines", "Allowances"),
+        texts=("Activity & usage", "Waiting for you"),
     ),
     "overview-sidebar-folded": Expect(
         (("button", "rune threads"), ("button", "website threads")),
@@ -695,6 +701,7 @@ EXPECTATIONS = {
     "overview-archive": Expect((("button", "Show active sessions"),), texts=("Archived", "build-box · /srv/caelum")),
     "overview-worktree-search": Expect(texts=("New worktree", "fix/key-navigation")),
     "overview-pr-search": Expect(texts=("Keep keyboard focus in the editor", "rune · #42 · into main")),
+    "overview-pr-preview": Expect(texts=("Changes requested", "Review", "Open on GitHub", "Open session", "Checks", "workspace.rs")),
     "overview-review": Expect(texts=("Refine session navigation", "feat/session-navigation", "src/workspace.rs")),
     "overview-image": Expect((("link", "Starry Columns background"),), texts=("Description", "1 cancelled · 2 passed")),
     "check-details": Expect((("button", "Logs"), ("button", "Fix in child session")), texts=("1 failed · 1 running · 1 cancelled · 1 passed", "Previous build")),
@@ -769,8 +776,9 @@ def capture_plan(binary, output, only=()):
                 if only and label not in only:
                     continue
                 scene, events = interactions.get(label, (label, None))
-                if not compact and label == "overview-sidebar":
-                    events = events[1:]
+                if compact and label == "overview-pr-preview":
+                    # Open the sole matching row when the preview replaces the list.
+                    events = [*events[:2], {"t": 0.65, "paste": "#95"}, {"t": 0.8, "key": "overview-prs"}, events[-1]]
                 # The last project starts below the fold beneath the vertical navigation.
                 if compact and scene == "session-feed-details" and events:
                     events = [{"t": 0.05, "type": "scroll", "key": "sidebar-scroll", "dy": -120, "dur": 0.1}, *events]
@@ -787,7 +795,7 @@ def capture_plan(binary, output, only=()):
                     *(["--chrome"] if label in ("window-chrome", "window-chrome-collapsed") else []),
                     "--scale", "1", "--at", "1.8" if label in ("patch-expanded", "thread-pins") else "1", "--size",
                     "800x620" if compact or scene in ("compact", "crowded") else
-                    "1600x950" if label in ("conversation-overview-idle", "overview-sidebar", "overview-pr-list", "overview-pr-search", "overview-worktree-search") else
+                    "1600x950" if label in ("conversation-overview-idle", "overview-sidebar") else
                     "1512x982" if scene == "thread-subagents" else
                     "1512x950" if scene in ("thread-tabs", "thread-catchup") else "1280x1000",
                     *(["--scene", scene] if scene else []),

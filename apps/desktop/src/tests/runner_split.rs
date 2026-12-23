@@ -248,7 +248,7 @@ fn overview_can_open_directly_beside_a_draft_and_keep_its_query_across_sidebar_t
         assert_eq!(live(&rt.state).split.deck, [SecondaryPane::Overview]);
         fill(&mut rt, "overview-search", "rune keyboard");
         assert!(element(&rt, "overview-session-3").item_selected);
-        click(&mut rt, "nav-pull-requests");
+        click(&mut rt, "overview-tab-prs");
         advance(&mut rt, 0.2);
         let search = element(&rt, "overview-search");
         assert!(search.focused);
