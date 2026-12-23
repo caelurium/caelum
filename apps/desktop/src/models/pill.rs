@@ -1,6 +1,6 @@
 use super::{Menu, Owner, Source, brand::Brand, effort, open};
 use crate::{Workspace, live::live, ui};
-use rune::{El, Icon, el, icon, row, text};
+use rune::{El, Icon, el, row, text};
 use rune_kit::Kit;
 
 pub(super) fn glyph(source: &Source) -> &'static Icon {
@@ -52,12 +52,7 @@ pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
             .shrink()
             .center_y()
             .gap(4.)
-            .children(mark.map(|brand| {
-                icon(brand.glyph(), 14.)
-                    .color(k.c.icon_muted)
-                    .group_color(k.c.icon_base)
-                    .a11y_hidden()
-            }))
+            .children(mark.map(|brand| brand.mark(14., k)))
             .child(face.min_w(0.).shrink().truncate());
         ui::composer_control(control, open, k)
             .role("combobox")

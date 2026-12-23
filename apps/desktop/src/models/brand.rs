@@ -1,5 +1,5 @@
 //! Bundled company marks; model families and connection providers are distinct.
-use rune::{El, Icon, TextStyle, col, icon, text};
+use rune::{Color, El, Icon, TextStyle, col, icon, text};
 use rune_kit::Kit;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +97,30 @@ impl Brand {
         }
     }
 
+    fn ink(self, k: &Kit) -> Color {
+        let (light, dark) = match self {
+            Self::Alibaba => (0xb95b08, 0xffae60),
+            Self::Anthropic => (0xb65332, 0xf19c79),
+            Self::DeepSeek => (0x355bd4, 0x89a5ff),
+            Self::Google => (0x366bd6, 0x88b5ff),
+            Self::Meta => (0x106ec5, 0x69b9fa),
+            Self::MiniMax => (0xbf4354, 0xff9299),
+            Self::Mistral => (0xc24e0c, 0xff9554),
+            Self::Moonshot => (0x5c54c2, 0xaba7ff),
+            Self::Zai => (0x04776e, 0x59cabb),
+            Self::OpenAi | Self::OpenCode | Self::Xai => return k.c.icon_base,
+        };
+        Color::srgb(if k.dark { dark } else { light })
+    }
+
+    pub(super) fn mark(self, size: f32, k: &Kit) -> El {
+        let ink = self.ink(k);
+        icon(self.glyph(), size)
+            .color(ink.mix(k.c.icon_muted, 0.16))
+            .group_color(ink)
+            .a11y_hidden()
+    }
+
     pub(super) fn glyph(self) -> &'static Icon {
         macro_rules! mark {
             ($name:literal, $view:literal) => {
@@ -130,7 +154,7 @@ pub(crate) fn glyph_for(name: &str) -> Option<&'static Icon> {
 
 pub(super) fn logo(brand: Option<Brand>, name: &str, size: f32, k: &Kit) -> El {
     if let Some(brand) = brand {
-        icon(brand.glyph(), size).color(k.c.text_base).a11y_hidden()
+        brand.mark(size, k)
     } else {
         col()
             .size(size, size)
