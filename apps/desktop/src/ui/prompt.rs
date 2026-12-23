@@ -24,7 +24,7 @@ pub(crate) fn prompt(
         .children(has_text.then(|| {
             let style = theme::markdown(k)
                 .inline_code_bg(ui::tonal_fill(k))
-                .code_block(k.c.surface_base, k.c.border_weak)
+                .code_block(k.c.surface_base, rune::Color::TRANSPARENT)
                 .code_block_padding(10., 10.)
                 .code_margin(density.bubble_gap, density.bubble_gap)
                 .paragraph_margin(0., density.bubble_gap);

@@ -9,6 +9,21 @@ use crate::{Workspace, panels, split};
 
 pub(crate) const GUTTER: f32 = 8.;
 
+/// Fade once at the mode boundary. Conversation keeps the same key across threads.
+pub(crate) fn mode(body: El, reduced: bool) -> El {
+    if reduced {
+        // An instant parent alone would leave each newly mounted child fading in.
+        body.transition(rune::Transition::none())
+            .instant_entrances()
+    } else {
+        body.transition(rune::Transition::opacity())
+            .transition_motion(
+                rune::Curve::tween(0.14, rune::Easing::EASE_OUT),
+                rune::Curve::tween(0.12, rune::Easing::EASE_OUT),
+            )
+    }
+}
+
 /// SplitView owns pane geometry and motion. Leave its flat slots clear so the
 /// same surface can cast a shadow in the main slot, either dock, and Settings.
 pub(crate) fn shell_kit(k: &Kit) -> Kit {

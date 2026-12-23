@@ -58,16 +58,17 @@ pub(super) fn tool(
         _ => &ui::TOOL,
     };
     let detail = line.tool_detail.as_deref().unwrap_or("");
+    let density = theme::density(live(s).app.preferences.density);
     let mut header = row()
         .w_full()
         .center_y()
         .gap(7.)
         .px(6.)
-        .py(7.)
-        .radius(7.)
+        .h(density.tool_height)
+        .radius(k.radius.md)
         .label(format!("{name} · {label}"))
         .child(
-            icon(glyph, 15.)
+            icon(glyph, 14.)
                 .color(k.c.icon_muted)
                 .group_color(k.c.icon_base),
         )
@@ -82,9 +83,14 @@ pub(super) fn tool(
                 .truncate()
                 .min_w(0.)
                 .grow(1.),
-        )
-        .child(ui::caption(label, k))
-        .child(ui::outcome(outcome, k));
+        );
+    header = if outcome == Outcome::Success {
+        header.child(ui::status_dot(k.c.success.fg))
+    } else {
+        header
+            .child(ui::caption(label, k))
+            .child(ui::outcome(outcome, k))
+    };
     if key.is_empty() || line.tool_source.is_none() {
         return header
             .role("group")
@@ -93,16 +99,19 @@ pub(super) fn tool(
     let copy_key = format!("copy-vm-tool-{owner}-{key}");
     let (id, owner, line_key) = (id.to_owned(), owner.to_owned(), key.to_owned());
     let element = format!("vm-tool-{owner}-{key}");
-    header = ui::inline_action(header.child(ui::disclosure(panel.is_some(), k)), k)
-        .expanded(panel.is_some())
-        .key(&element)
-        .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
-            tx.keep_on_screen(&element);
-            live_mut(s).app.toggle_vm_tool(&id, &owner, &line_key);
-        });
+    header = ui::inline_action(
+        header.child(ui::disclosure(panel.is_some(), k).size(16., 16.)),
+        k,
+    )
+    .expanded(panel.is_some())
+    .key(&element)
+    .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
+        tx.keep_on_screen(&element);
+        live_mut(s).app.toggle_vm_tool(&id, &owner, &line_key);
+    });
     col()
         .w_full()
-        .gap(5.)
+        .gap(density.tool_gap)
         .child(header)
         .children(panel.map(|p| {
             match &p.load {
@@ -119,7 +128,10 @@ pub(super) fn tool(
 }
 
 fn details(s: &Workspace, body: &ToolOutput, k: &Kit, following: bool, copy_key: &str) -> El {
-    let mut content = col().w_full().pl(27.).gap(6.);
+    let mut content = col()
+        .w_full()
+        .pl(27.)
+        .gap(theme::density(live(s).app.preferences.density).tool_gap);
     if !body.command.is_empty() {
         content = content.child(ui::caption("Command", k)).child(
             col()
@@ -130,7 +142,7 @@ fn details(s: &Workspace, body: &ToolOutput, k: &Kit, following: bool, copy_key:
                 })
                 .child(
                     text(&body.command)
-                        .font(k.ty.mono)
+                        .font(crate::activity::output_font(k))
                         .color(k.c.text_base)
                         .wrap_anywhere()
                         .selectable(true)
@@ -213,6 +225,7 @@ pub(super) fn summary(
         "Reasoning summary"
     };
     let key = line.key.as_deref().unwrap_or("");
+    let density = theme::density(live(s).app.preferences.density);
     let open = live(s)
         .remote
         .editors
@@ -224,11 +237,11 @@ pub(super) fn summary(
         .gap(7.)
         .center_y()
         .px(6.)
-        .py(7.)
-        .radius(7.)
+        .h(density.tool_height)
+        .radius(k.radius.md)
         .label(label)
         .child(
-            icon(&ui::BRAIN, 15.)
+            icon(&ui::BRAIN, 14.)
                 .color(k.c.icon_muted)
                 .group_color(k.c.icon_base),
         )
@@ -254,7 +267,7 @@ pub(super) fn summary(
             .grow(1.)
             .truncate(),
         )
-        .child(ui::disclosure(open, k));
+        .child(ui::disclosure(open, k).size(16., 16.));
     let element = format!("vm-summary-{owner}-{key}");
     let (checkout, thread, key) = (id.to_owned(), owner.to_owned(), key.to_owned());
     let header = ui::inline_action(header, k)
@@ -273,15 +286,19 @@ pub(super) fn summary(
                 tx.keep_on_screen(&element);
             }
         });
-    col().w_full().gap(5.).child(header).children(open.then(|| {
-        crate::diagrams::chat_markdown(
-            s,
-            k,
-            super::line_owner(id, owner, line, line_index),
-            &line.text,
-        )
-        .selectable(true)
-        .render(&theme::markdown(k))
-        .pl(27.)
-    }))
+    col()
+        .w_full()
+        .gap(density.tool_gap)
+        .child(header)
+        .children(open.then(|| {
+            crate::diagrams::markdown(
+                s,
+                k,
+                super::line_owner(id, owner, line, line_index),
+                &line.text,
+            )
+            .selectable(true)
+            .render(&theme::thought(k))
+            .pl(27.)
+        }))
 }

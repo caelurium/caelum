@@ -185,11 +185,13 @@ pub fn tool(
         rune::el()
     } else {
         text(&presentation.summary)
-            .font(if matches!(presentation.name.as_str(), "Run" | "Code") {
-                k.ty.mono
-            } else {
-                k.ty.small
-            })
+            .font(
+                if matches!(presentation.name.as_str(), "Run" | "Code" | "Read") {
+                    k.ty.small.mono()
+                } else {
+                    k.ty.small
+                },
+            )
             .color(k.c.text_muted)
             .help_when_truncated(&presentation.summary)
             .truncate()
@@ -199,7 +201,7 @@ pub fn tool(
         .gap(7.0)
         .center_y()
         .child(
-            icon(detail::glyph(&presentation.name), 15.0)
+            icon(detail::glyph(&presentation.name), 14.0)
                 .color(k.c.icon_muted)
                 .group_color(k.c.icon_base)
                 .key(format!("tool-icon-{index}-{row_id}")),
@@ -218,12 +220,17 @@ pub fn tool(
         .child(summary.grow(1.0).min_w(0.0));
     header = detail::status(header, &presentation, k);
     if can_expand {
-        header = header.child(ui::disclosure(open, k));
+        header = header.child(ui::disclosure(open, k).size(16., 16.));
     }
+    let open_file = expanded && files && presentation.paths.len() == 1;
+    let details = patch && has_details;
+    // Keep elapsed time, status and disclosure in the same columns when
+    // another step has a trailing file or details action.
     let header = header
-        .py(density.tool_py)
-        .px(6.0)
-        .radius(if density.compact() { 6.0 } else { 7.0 })
+        .h(density.tool_height)
+        .pl(6.)
+        .pr(if open_file || details { 6. } else { 34. })
+        .radius(k.radius.md)
         .grow(1.0)
         .min_w(0.0)
         .label(format!("{} {}", presentation.name, presentation.summary))
@@ -246,7 +253,7 @@ pub fn tool(
         header.role("group")
     };
     let mut heading = row().w_full().center_y().gap(4.0).child(header);
-    if expanded && files && presentation.paths.len() == 1 {
+    if open_file {
         let path = presentation.paths[0].clone();
         heading = heading.child(
             quiet_button(&ui::EXTERNAL, "Open file")
@@ -258,7 +265,7 @@ pub fn tool(
                 .key(format!("open-tool-file-{index}-{row_id}")),
         );
     }
-    if patch && has_details {
+    if details {
         let details_key = row_id.to_string();
         heading = heading.child(
             quiet_button(
@@ -322,11 +329,8 @@ pub fn tool(
             let key = crate::code_view::source_key(&index.to_string(), &row_id);
             let full_key = format!("{row_id}:patch-full");
             let full = live(s).expanded.contains(&(index, full_key.clone()));
-            let natural = crate::code_view::inline_height(&live(s).patches[&owner].diff);
-            let expanded_height = rune::memo::window_layout("shell")
-                .map_or(400.0, |r| (r[3] * 0.5).clamp(240.0, 480.0));
-            let height = natural.min(if full { expanded_height } else { 204.0 });
-            let palette = theme::inline_diff(k);
+            let (height, expandable) =
+                crate::code_view::inline_height(&live(s).patches[&owner].diff, full);
             content = content.child(
                 col()
                     .w_full()
@@ -334,11 +338,12 @@ pub fn tool(
                     .min_h(0.0)
                     .padding(1.0)
                     .key(format!("patch-preview-{index}-{row_id}"))
-                    .radius(6.0)
-                    .clip_rounded(6.0)
-                    .border(1.0, k.c.border_muted)
+                    .radius(k.radius.md)
+                    .clip_rounded(k.radius.md)
+                    .border(1.0, k.c.border_weak)
                     .child(
-                        rune_kit::diff::DiffView::new(
+                        crate::code_view::patch(
+                            k,
                             move |s: &Workspace| &live(s).patches[&owner].diff,
                             move |s: &mut Workspace| {
                                 &mut s
@@ -353,7 +358,7 @@ pub fn tool(
                         )
                         .key(format!("tool-{key}"))
                         .header_actions({
-                            let kit = palette.clone();
+                            let kit = k.clone();
                             move |s, file| {
                                 let copy = copy.clone();
                                 let path = live(s).patches[&file_owner].diff.files()[file]
@@ -394,7 +399,7 @@ pub fn tool(
                                     })
                             }
                         })
-                        .build(s, &palette)
+                        .build(s, k)
                         .focusable(true)
                         .on_key(move |s: &mut Workspace, ev, tx| {
                             crate::code_view::key(
@@ -405,7 +410,8 @@ pub fn tool(
                         }),
                     ),
             );
-            if natural > 204.0 {
+            if expandable {
+                let anchor = format!("expand-patch-{index}-{row_id}");
                 content = content.child(
                     row().w_full().center_y().justify_end().child(
                         Button::new(if full {
@@ -414,7 +420,8 @@ pub fn tool(
                             "Expand preview"
                         })
                         .variant(ButtonVariant::GhostMuted)
-                        .on_press(move |s: &mut Workspace| {
+                        .on_press_tx(move |s: &mut Workspace, tx| {
+                            tx.keep_on_screen(&anchor);
                             let set = &mut live_mut(s).expanded;
                             if !set.remove(&(index, full_key.clone())) {
                                 set.insert((index, full_key.clone()));
@@ -477,7 +484,7 @@ pub fn tool(
                 .selectable(true)
                 .streaming(streaming)
                 .reveal(if reduced { 0.0 } else { 0.12 })
-                .render(&theme::markdown(k))
+                .render(&theme::thought(k))
                 .key(format!("reasoning-md-{index}-{row_id}"))
                 .pl(27.0),
             );
@@ -510,8 +517,8 @@ pub fn tool(
 
 pub(crate) fn output_font(k: &Kit) -> rune::TextStyle {
     rune::TextStyle {
-        size: 12.0,
-        line_height: 20.0,
+        size: k.ty.small.size,
+        line_height: k.ty.small.line_height + 2.,
         ..k.ty.mono
     }
 }
@@ -520,7 +527,7 @@ pub(crate) fn output_rail(body: El, color: rune::Color) -> El {
     col().w_full().child(
         col()
             .w_full()
-            .pl(12.0)
+            .pl(10.0)
             .child(
                 rune::el()
                     .w(1.0)
@@ -550,7 +557,7 @@ fn tool_output(s: &Workspace, k: &Kit, index: usize, entry: &Entry, tool: &Tool,
     let entry_id = entry.id.clone();
     let copy_key = format!("{key}-copy");
     let feedback_key = copy_key.clone();
-    let mut body = col().w_full().gap(4.0).child(
+    let mut body = col().w_full().gap(2.0).child(
         col()
             .w_full()
             .min_h(24.0)
@@ -561,12 +568,12 @@ fn tool_output(s: &Workspace, k: &Kit, index: usize, entry: &Entry, tool: &Tool,
                 col()
                     .key(format!("{key}-scroll"))
                     .w_full()
-                    .max_h(260.0)
+                    .max_h(13. * output_font(k).line_height + 4.)
                     .scroll(rune::ScrollSpec {
                         stick_bottom: false,
                     })
                     .child(
-                        col().w_full().pr(14.0).py(2.0).child(
+                        col().w_full().pr(8.0).py(2.0).child(
                             text(displayed)
                                 .key(format!("{key}-text"))
                                 .font(output_font(k))

@@ -5,7 +5,7 @@ use caelum_core::application::{Attachment, presentation::TurnSummary};
 use rune::{El, Key, Tx, col, row};
 use rune_kit::{
     ButtonVariant, Kit, ScrollBar,
-    diff::{DiffLabel, DiffState, DiffView},
+    diff::{DiffLabel, DiffState},
 };
 
 use super::{Overlay, Placement, changes};
@@ -218,37 +218,35 @@ impl Edits {
         } else {
             format!("recorded-attach-{index}")
         };
-        Button::new(if selection {
+        let label = if selection {
             "Add selection"
         } else {
             "Add patch"
-        })
-        .icon(&crate::PLUS)
-        .variant(ButtonVariant::GhostMuted)
-        .disabled(!self.can_attach(s))
-        .on_press_tx(move |s: &mut Workspace, tx| {
-            if live(s).panels.route_id() != id {
-                return;
-            }
-            let Some(edits) = current(s).filter(|edits| edits.can_attach(s)) else {
-                return;
-            };
-            let owner = edits.owner;
-            let Some(attachment) = edits.attachment(index) else {
-                return;
-            };
-            let l = live_mut(s);
-            // Attachment errors (including the item limit) live on the same
-            // draft as successful attachments. Reveal either result.
-            l.app.attach(owner, attachment);
-            l.panels.return_focus_to(format!("live-draft-{owner}"));
-            super::back(s, tx);
-        })
-        .build(k)
-        .h(28.)
-        .px(6.)
-        .self_center()
-        .key(key)
+        };
+        crate::quiet_button(&crate::PLUS, label)
+            .help(label)
+            .disabled(!self.can_attach(s))
+            .on_press(move |s: &mut Workspace, tx: &mut Tx| {
+                if live(s).panels.route_id() != id {
+                    return;
+                }
+                let Some(edits) = current(s).filter(|edits| edits.can_attach(s)) else {
+                    return;
+                };
+                let owner = edits.owner;
+                let Some(attachment) = edits.attachment(index) else {
+                    return;
+                };
+                let l = live_mut(s);
+                // Attachment errors (including the item limit) live on the same
+                // draft as successful attachments. Reveal either result.
+                l.app.attach(owner, attachment);
+                l.panels.return_focus_to(format!("live-draft-{owner}"));
+                super::back(s, tx);
+            })
+            .build(k)
+            .self_center()
+            .key(key)
     }
 
     fn adjacent(&self, s: &Workspace, k: &Kit) -> Option<El> {
@@ -421,7 +419,7 @@ impl Edits {
                 body = body.child(self.navigator(s, k, compact));
             }
         }
-        let mut diff = DiffView::new(|s| &current(s).expect("recorded edits").diff, diff_mut);
+        let mut diff = code_view::patch(k, |s| &current(s).expect("recorded edits").diff, diff_mut);
         if self.file.is_none() {
             let kit = k.clone();
             diff = diff.header_actions(move |s, i| {
