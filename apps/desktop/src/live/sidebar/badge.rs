@@ -8,7 +8,7 @@ use std::{
 use super::icons;
 use crate::{theme::PALETTE, ui};
 use caelum_core::application::Workspace;
-use rune::{El, SurfaceFit, TextStyle, icon, row, text};
+use rune::{El, SurfaceFit, icon, row};
 use rune_kit::Kit;
 
 #[derive(Default)]
@@ -67,11 +67,19 @@ impl State {
         name: &str,
         k: &Kit,
     ) -> El {
-        let tile = row()
+        self.marker(app, path, Some(name), k)
             .key("project-marker")
-            .size(icons::SIZE, icons::SIZE)
             // Grow around the navigation glyph's centre without shifting the label.
             .mx((14. - icons::SIZE) / 2.)
+    }
+
+    pub(super) fn view(&self, app: &Workspace, path: Option<&str>, k: &Kit) -> El {
+        self.marker(app, path, None, k).key("project-badge")
+    }
+
+    fn marker(&self, app: &Workspace, path: Option<&str>, name: Option<&str>, k: &Kit) -> El {
+        let tile = row()
+            .size(icons::SIZE, icons::SIZE)
             .center()
             .radius(5.)
             .a11y_hidden();
@@ -85,35 +93,11 @@ impl State {
         if let Some(image) = self.icons.get(app, path) {
             return tile.pixels_fit(image.pixels(), SurfaceFit::Fit);
         }
+        let name =
+            name.unwrap_or_else(|| crate::checkouts::project_name(app, app.group_path(path)));
         let ink = self.ink(app, path, k);
         tile.fill(k.alpha(ink, if k.dark { 0.16 } else { 0.11 }))
             .child(glyphs::view(monogram(name), ink))
-    }
-
-    pub(super) fn view(&self, app: &Workspace, path: Option<&str>, k: &Kit) -> El {
-        let (mark, ink) = if let Some(path) = path {
-            let name = crate::checkouts::project_name(app, app.group_path(path));
-            let initial = name
-                .chars()
-                .next()
-                .unwrap_or('·')
-                .to_uppercase()
-                .to_string();
-            (
-                text(initial).font(TextStyle::new(10.0, 600.0).lh(12.0)),
-                self.ink(app, path, k),
-            )
-        } else {
-            (icon(&crate::ui::navigation::CHAT_ICON, 13.), k.c.icon_muted)
-        };
-        row()
-            .key("project-badge")
-            .size(18.0, 18.0)
-            .center()
-            .radius(4.0)
-            .fill(k.alpha(ink, if k.dark { 0.16 } else { 0.10 }))
-            .a11y_hidden()
-            .child(mark.color(ink))
     }
 }
 

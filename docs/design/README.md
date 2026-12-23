@@ -232,7 +232,8 @@ without interrupting the main turn.
 
 On [Home](previews/rune-dark-home.png), the geometric Caelum wordmark takes
 its colour from the active theme. With no projects, **Open folder…** appears
-below the draft. You can also send without choosing a folder.
+below the draft and moves into the picker beside **No project** when opened.
+You can also send without choosing a folder.
 Choosing a project or worktree
 in the sidebar or [launcher](previews/rune-light-home-projects-small.png) (⇧⌘N)
 targets the unsent draft. The composer shows the destination; choosing
@@ -308,6 +309,8 @@ appearance reset. Settings search can focus those actions directly.
 Restore defaults preserves provider credentials and worktree storage.
 [Providers](previews/rune-dark-provider-agents.png) puts the new-session default
 in the page header and the connection status and actions on the provider tab row.
+For a missing local CLI, the setup command, **Copy** and **Refresh** appear
+below the tabs.
 Each OpenCode subagent’s [model and reasoning effort](previews/rune-light-provider-agents-small.png)
 line up with the primary agent’s choices.
 The Orchestrator switch stays in its row when the preset is off.
@@ -409,11 +412,12 @@ in its original pane.
 | Light inspector | ![Reference inspector](previews/react-light-inspector.png) | ![Native inspector](previews/rune-light-inspector.png) |
 
 Overview (⌘J) opens on active sessions across projects. **Waiting for you**
-puts questions and approvals first, with actions on the row. **Unread**
+puts questions and approvals first. **Unread**
 keeps finished replies above **Running** and out of folded history. On wide
-windows, [select a reply](previews/rune-dark-overview-unread.png) to see the
-request and response together without marking it read. The **Activity & usage**
-tab groups the 14-day chart, machines, allowances and statistics.
+windows, the first waiting or unread session opens in a preview. Respond to
+approvals there or [read a reply](previews/rune-dark-overview-unread.png)
+alongside the prompt and edited files without marking it read.
+**Activity & usage** leads with machines and allowances above the statistics.
 
 Tabs and search stay above the scrolling list. The counts under search jump to
 the next request or filter by status. While work is waiting or running,

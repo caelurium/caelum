@@ -1,4 +1,4 @@
-use super::{State, Tab, choose, pull_requests, row_key, sessions, worktrees};
+use super::{PreviewMode, State, Tab, choose, pull_requests, row_key, sessions, worktrees};
 use crate::{
     Workspace,
     live::{Live, live, live_mut},
@@ -30,10 +30,10 @@ impl Target {
         let state = &mut l.overview;
         let frame = state.frame.borrow();
         let preview = (frame.side_by_side || preview_pr)
-            && !(frame.preview && state.cursor.as_ref() == Some(&self));
+            && !(frame.preview.is_some() && state.cursor.as_ref() == Some(&self));
         drop(frame);
         if preview {
-            state.preview_requested = true;
+            state.preview_mode = PreviewMode::Requested;
             state.cursor = Some(self);
             tx.scroll_to_instant("overview-rail", 0., 0.);
             tx.focus("overview-search", false);
@@ -68,8 +68,15 @@ impl State {
         }
     }
 
-    pub(super) fn session_cursor(&self) -> Option<&FeedSession> {
-        match self.cursor.as_ref()? {
+    // Keyboard navigation starts at the displayed automatic selection too.
+    fn selection(&self) -> Option<Target> {
+        self.cursor
+            .clone()
+            .or_else(|| self.frame.borrow().preview.clone())
+    }
+
+    pub(super) fn session_cursor(&self) -> Option<FeedSession> {
+        match self.selection()? {
             Target::Session(id) => Some(id),
             _ => None,
         }
@@ -125,7 +132,7 @@ pub(super) fn navigate(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         .focused()
         .filter(|k| *k != "overview-search")
         .and_then(|key| rows.iter().position(|row| row.key() == key))
-        .or_else(|| match &l.overview.cursor {
+        .or_else(|| match &l.overview.selection() {
             Some(id) => rows.iter().position(|row| row == id),
             // Only Enter has an implicit selection. The first arrow selects row one.
             None => (ev.key == Key::Enter).then_some(0),

@@ -267,7 +267,10 @@ fn choosing_a_folder_from_home_preserves_input_and_creates_no_session() {
     let count = live(&rt.state).app.sessions.len();
     fill(&mut rt, "home-draft", "An idea before choosing a project");
     assert_destination(&rt, "No project");
-    choose_destination(&mut rt, "launch-open-folder");
+    click(&mut rt, DESTINATION);
+    assert!(rt.find("launch-general").is_some());
+    assert!(rt.find("home-open-folder").is_none());
+    click(&mut rt, "launch-open-folder");
     assert!(rt.file_dialog().is_some());
     rt.resolve_file_dialog(None).unwrap();
     advance(&mut rt, 0.2);
@@ -315,6 +318,35 @@ fn choosing_a_folder_from_home_preserves_input_and_creates_no_session() {
         live(&rt.state).home.editor.text,
         "An idea before choosing a project"
     );
+}
+
+#[test]
+fn empty_home_picker_supports_the_folder_shortcut_arrows_and_projectless_chat() {
+    let mut rt = design_runtime("home-empty", (800., 620.));
+    fill(&mut rt, "home-draft", "Draft for a chat");
+    click(&mut rt, DESTINATION);
+    key(
+        &mut rt,
+        Key::Command('o'),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    rt.resolve_file_dialog(None).unwrap();
+    advance(&mut rt, 0.2);
+    key(&mut rt, Key::Down, Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    rt.resolve_file_dialog(None).unwrap();
+    advance(&mut rt, 0.2);
+    key(&mut rt, Key::Up, Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    let l = live(&rt.state);
+    assert!(l.panels.overlay().is_none());
+    assert!(l.app.home.draft.project.is_none());
+    assert_eq!(l.home.editor.text, "Draft for a chat");
+    assert!(element(&rt, "home-draft").focused);
 }
 
 #[test]

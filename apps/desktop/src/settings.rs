@@ -67,9 +67,7 @@ impl Page {
 }
 
 fn settings_provider(s: &Workspace) -> Provider {
-    let available = live(s)
-        .app
-        .selectable_providers(settings_project(s).as_deref());
+    let available = Provider::for_project(settings_project(s).as_deref());
     let current = live(s).panels.settings_provider;
     if available.contains(&current) {
         current
