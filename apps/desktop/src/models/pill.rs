@@ -1,6 +1,6 @@
 use super::{Menu, Owner, Source, brand::Brand, effort, open};
 use crate::{Workspace, live::live, ui};
-use rune::{El, Icon, el, row, text};
+use rune::{El, Icon, el, icon, row, text};
 use rune_kit::Kit;
 
 pub(super) fn glyph(source: &Source) -> &'static Icon {
@@ -41,12 +41,24 @@ pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
             } else {
                 "Provider default"
             });
+    // The agent can serve other companies' models, so only use model metadata.
+    let vendor = model
+        .and_then(|m| m.provider.as_ref())
+        .map_or("", |p| p.id.as_str());
+    let brand = id.and_then(|id| Brand::model(id, name, vendor));
     let enabled = owner.editable(l);
-    let selector = |label: &str, value: &str, open: bool, face: El| {
+    let selector = |label: &str, value: &str, open: bool, mark: Option<Brand>, face: El| {
         let control = row()
             .shrink()
             .center_y()
             .px(6.)
+            .gap(4.)
+            .children(mark.map(|brand| {
+                icon(brand.glyph(), 14.)
+                    .color(k.c.icon_muted)
+                    .group_color(k.c.icon_base)
+                    .a11y_hidden()
+            }))
             .child(face.min_w(0.).shrink().truncate());
         ui::composer_control(control, open, k)
             .role("combobox")
@@ -70,6 +82,7 @@ pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
                 "Model",
                 name,
                 l.models.browsing().is_some(),
+                brand,
                 text(name).font(k.ty.small_medium).color(k.c.text_base),
             )
             .min_w(42.)
@@ -84,6 +97,7 @@ pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
                 "Reasoning effort",
                 value,
                 matches!(l.models.menu, Some(Menu::Effort(..))),
+                None,
                 text(value).font(k.ty.small).color(k.c.text_muted),
             )
             .min_w(36.)
