@@ -116,17 +116,27 @@ fn tabs_keep_project_badges_and_preview_the_other_checkout_without_switching() {
             .find(|e| !e.exiting && e.path.starts_with(&path) && e.key.as_deref() == Some(key))
             .unwrap()
     };
-    let folder = marker("thread-group-project-/projects/rune", "project-marker");
-    assert_eq!(folder.rect[2..], [14., 14.]);
-    assert_eq!(folder.fill.a, 0.);
-    for name in ["caelum", "website"] {
-        let picture = marker(
+    for (name, letters) in [
+        ("rune", Some("RU")),
+        ("tools", Some("DT")),
+        ("caelum", None),
+        ("website", None),
+    ] {
+        let tile = marker(
             &format!("thread-group-project-/projects/{name}"),
             "project-marker",
         );
-        assert_eq!(picture.rect[2..], [16., 16.]);
-        assert_eq!(picture.rect[0] + 8., folder.rect[0] + 7.);
-        assert_eq!(picture.fill.a, 0.);
+        assert_eq!(tile.rect[2..], [20., 20.]);
+        assert_eq!(tile.radius, 5.);
+        assert_eq!(tile.fill.a > 0., letters.is_some());
+        let label = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.path.starts_with(&tile.path) && e.text.is_some());
+        assert_eq!(label.as_ref().and_then(|e| e.text.as_deref()), letters);
+        if let Some(label) = label {
+            assert!(!label.text_cut && label.visible[2] >= label.rect[2] - 0.5);
+        }
     }
     assert_ne!(
         marker("t-local-3", "project-badge").fill,

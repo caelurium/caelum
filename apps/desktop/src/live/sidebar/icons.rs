@@ -10,7 +10,7 @@ use std::{
     sync::{Arc, LazyLock, mpsc},
 };
 
-pub(super) const SIZE: f32 = 16.;
+pub(super) const SIZE: f32 = 20.;
 const MAX_ICON: u64 = 2 * 1024 * 1024;
 const MAX_HTML: u64 = 16 * 1024;
 const CANDIDATES: &[&str] = &[
@@ -160,7 +160,7 @@ fn regular_file(project: &Project, name: &str) -> Option<File> {
     File::open(path).ok()
 }
 
-fn decode(bytes: Vec<u8>) -> Option<Image> {
+pub(crate) fn decode(bytes: impl Into<Arc<[u8]>>) -> Option<Image> {
     // Rune sniffs the format, rasterizes SVG without external resources and
     // fits the first frame of raster images to the same Retina pixel budget.
     let limits = ImageLimits::new()
@@ -170,7 +170,7 @@ fn decode(bytes: Vec<u8>) -> Option<Image> {
     let image = ImageCache::new(Arc::new(|| {})).load_scaled_with_limits(bytes, SIZE, 2., limits);
     image.wait().ok()?;
     // An empty SVG (including one made entirely of external references)
-    // should not suppress the next candidate or the folder.
+    // should not suppress the next candidate or the monogram.
     let (_, _, rgba) = image.to_rgba()?;
     let (pixels, _) = rgba.as_chunks::<4>();
     pixels.iter().any(|p| p[3] != 0).then_some(image)

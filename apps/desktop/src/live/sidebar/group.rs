@@ -456,7 +456,7 @@ pub(super) fn header(
                 .h(PROJECT_HEIGHT)
                 .px(8.)
                 .gap(7.)
-                .child(l.feed.badges.sidebar_marker(&l.app, project, k))
+                .child(l.feed.badges.sidebar_marker(&l.app, project, name, k))
                 .child(
                     text(name)
                         .font(k.ty.ui_medium)

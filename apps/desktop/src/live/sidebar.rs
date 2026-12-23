@@ -27,6 +27,7 @@ use crate::{
 };
 use feed::Feed;
 use group::Item;
+pub(crate) use icons::decode as decode_project_icon;
 pub(crate) use sections::open_section;
 pub(crate) const SESSION_ROW_HEIGHT: f32 = row::HEIGHT + row::GAP;
 
@@ -520,7 +521,7 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
                     })
                     .children(
                         (!compact && !all)
-                            .then(|| l.feed.badges.sidebar_marker(&l.app, project, k)),
+                            .then(|| l.feed.badges.sidebar_marker(&l.app, project, name, k)),
                     )
                     .child(
                         text(if all { "All projects" } else { name })

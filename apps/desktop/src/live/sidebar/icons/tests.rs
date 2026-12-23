@@ -17,19 +17,19 @@ fn first_valid_web_icon_wins_then_native_then_html() {
     )
     .unwrap();
     fs::write(root.join("custom.svg"), SVG).unwrap();
-    assert_eq!(size(), [32, 16]);
+    assert_eq!(size(), [40, 20]);
 
     fs::create_dir_all(root.join("apps/desktop/assets")).unwrap();
     fs::write(root.join("apps/desktop/assets/icon.png"), PNG).unwrap();
-    assert_eq!(size(), [32, 32]);
+    assert_eq!(size(), [40, 40]);
     fs::create_dir(root.join("public")).unwrap();
     fs::write(root.join("public/favicon.svg"), SVG).unwrap();
-    assert_eq!(size(), [32, 16]);
+    assert_eq!(size(), [40, 20]);
     fs::create_dir(root.join("app")).unwrap();
     fs::write(root.join("app/icon.png"), PNG).unwrap();
-    assert_eq!(size(), [32, 32]);
+    assert_eq!(size(), [40, 40]);
     fs::write(root.join("app/icon.svg"), SVG).unwrap();
-    assert_eq!(size(), [32, 16]);
+    assert_eq!(size(), [40, 20]);
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn icon_links_reject_urls_and_parent_paths() {
 }
 
 #[test]
-fn invalid_files_and_late_links_leave_the_folder_until_a_valid_candidate() {
+fn invalid_files_and_late_links_leave_the_monogram_until_a_valid_candidate() {
     let dir = tempfile::tempdir().unwrap();
     let project = Project::open(dir.path()).unwrap();
     let root = project.path();
@@ -102,7 +102,7 @@ fn invalid_files_and_late_links_leave_the_folder_until_a_valid_candidate() {
         format!("<link rel=icon href='icon.png'>{link}"),
     )
     .unwrap();
-    assert_eq!(discover(&project).unwrap().size(), Some([32, 16]));
+    assert_eq!(discover(&project).unwrap().size(), Some([40, 20]));
 }
 
 #[cfg(unix)]
