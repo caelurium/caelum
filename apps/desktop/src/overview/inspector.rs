@@ -1,4 +1,4 @@
-use super::{Target, navigation, pull_requests, sessions};
+use super::{PreviewMode, Tab, Target, inbox, navigation, pull_requests, sessions};
 use crate::{
     Workspace, checkouts,
     live::{Live, live, live_mut},
@@ -6,41 +6,28 @@ use crate::{
 };
 use caelum_core::application::{
     FeedSession, Task,
-    presentation::{
-        Check, CheckSummary, Outcome, TurnPreview, excerpt, latest_assistant_message,
-        latest_message, turn_start,
-    },
+    presentation::{Check, CheckSummary, Outcome},
 };
-use caelum_core::remote::Speaker;
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
 use std::time::{Duration, Instant};
 
-pub(super) struct ReviewPreview {
-    key: (String, String),
+pub(super) struct Details {
+    target: Target,
     due: Option<Instant>,
 }
 
 pub(super) fn request_details(l: &mut Live, tx: &mut rune::Tx) {
-    let frame = l.overview.frame.get_mut();
-    let Some(Target::PullRequest { project, url }) = &l.overview.cursor else {
-        l.overview.review_preview = None;
+    let Some(target) = &l.overview.frame.get_mut().preview else {
+        l.overview.details = None;
         return;
     };
-    if !frame.preview {
-        l.overview.review_preview = None;
-        return;
-    }
-    // A details lookup also fetches files and feedback. Skip transient
-    // selections while the user types or moves through results.
+    // Skip transient selections while the user types or moves through results.
     let now = Instant::now();
-    let pending = &mut l.overview.review_preview;
-    if pending
-        .as_ref()
-        .is_none_or(|p| p.key.0 != *project || p.key.1 != *url)
-    {
-        *pending = Some(ReviewPreview {
-            key: (project.clone(), url.clone()),
+    let pending = &mut l.overview.details;
+    if pending.as_ref().is_none_or(|p| p.target != *target) {
+        *pending = Some(Details {
+            target: target.clone(),
             due: Some(now + Duration::from_millis(300)),
         });
     }
@@ -51,6 +38,26 @@ pub(super) fn request_details(l: &mut Live, tx: &mut rune::Tx) {
         return;
     }
     preview.due = None;
+    if let Target::Session(FeedSession::Local(index)) = target {
+        let index = *index;
+        if let Some(session) = l.app.sessions.get(index)
+            && !session.loaded()
+            && !session.loading()
+            && session.conversation.entries.is_empty()
+            && !session.working()
+            && !session.disconnected
+            && session.external().is_none()
+            && session.error.is_none()
+            && !l.app.needs_input(session)
+            && crate::remote::native::project_ready(l, &session.scope.project)
+        {
+            l.app.refresh(index);
+        }
+        return;
+    }
+    let Target::PullRequest { project, url } = target else {
+        return;
+    };
     let task = Task::Details {
         project: project.clone(),
         url: url.clone(),
@@ -58,7 +65,7 @@ pub(super) fn request_details(l: &mut Live, tx: &mut rune::Tx) {
     if l.app
         .services
         .reviews
-        .get(&preview.key)
+        .get(&(project.clone(), url.clone()))
         .is_none_or(|r| r.details().is_none() || r.cached())
         && !l.app.services.busy(&task)
     {
@@ -76,7 +83,8 @@ fn heading(value: &str, k: &Kit) -> El {
 pub(super) fn dismiss(s: &mut Workspace, tx: &mut Tx) {
     let state = &mut live_mut(s).overview;
     state.cursor = None;
-    state.preview_requested = false;
+    state.preview_mode = PreviewMode::Dismissed;
+    state.frame.get_mut().preview = None;
     tx.focus_when_shown("overview-search", false);
 }
 
@@ -84,49 +92,28 @@ fn detail(value: impl Into<String>, k: &Kit) -> El {
     ui::caption(value, k).wrap_anywhere()
 }
 
-pub(super) fn view(s: &Workspace, k: &Kit) -> Option<El> {
+pub(super) fn view(s: &Workspace, groups: &sessions::Groups, k: &Kit) -> Option<El> {
     let l = live(s);
-    let target = l.overview.cursor.as_ref()?;
-    // Live updates may have removed, archived or disabled the selected row.
-    if !navigation::targets(l).contains(target) {
-        return None;
-    }
+    let target = if l.overview.tab == Tab::Sessions {
+        Target::Session(groups.preview(l)?)
+    } else {
+        let target = l.overview.cursor.as_ref()?;
+        // Live updates may have removed or disabled the selected row.
+        if !navigation::targets(l).contains(target) {
+            return None;
+        }
+        target.clone()
+    };
+    l.overview.frame.borrow_mut().preview = Some(target.clone());
     let close = crate::quiet_button(&rune_kit::glyphs::CLOSE, "Close preview")
         .on_press(dismiss)
         .build(k)
         .key("overview-preview-close");
-    let (label, body) = match target {
-        Target::Session(id) => ("Session", session(s, id, k)?),
+    let body = match &target {
+        Target::Session(id) => return inbox::view(s, id, close, k),
         Target::PullRequest { project, url } => return review(s, project, url, close, k),
-        Target::Worktree { project, .. } => ("Worktree", worktree(l, project, k)?),
+        Target::Worktree { project, .. } => worktree(l, project, k)?,
     };
-    let unread_index = match target {
-        Target::Session(FeedSession::Local(index))
-            if l.app.sessions.get(*index).is_some_and(|s| s.unread) =>
-        {
-            Some(*index)
-        }
-        _ => None,
-    };
-    let target = target.clone();
-    let mark_read = unread_index.map(|index| {
-        ui::inline_action(
-            text("Mark read")
-                .font(k.ty.small_medium)
-                .color(k.c.text_muted)
-                .group_color(k.c.text_base)
-                .px(8.)
-                .py(5.),
-            k,
-        )
-        .key("overview-preview-mark-read")
-        .label("Mark session read")
-        .on_press(move |s: &mut Workspace| {
-            if let Some(session) = crate::live::live_mut(s).app.sessions.get_mut(index) {
-                session.unread = false;
-            }
-        })
-    });
     let open = ui::inline_action(
         text("Open")
             .font(k.ty.small_medium)
@@ -136,7 +123,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> Option<El> {
         k,
     )
     .key("overview-preview-open")
-    .label(format!("Open {}", label.to_lowercase()))
+    .label("Open worktree")
     .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| target.clone().open(s, false, tx));
     Some(
         col()
@@ -148,90 +135,13 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> Option<El> {
                     .w_full()
                     .center_y()
                     .gap(2.)
-                    .child(ui::caption(label, k).grow(1.))
-                    .children(mark_read)
+                    .child(ui::caption("Worktree", k).grow(1.))
                     .child(open)
                     .child(close),
             )
             .child(ui::divider(k))
             .child(body),
     )
-}
-
-fn session(s: &Workspace, id: &FeedSession, k: &Kit) -> Option<El> {
-    let l = live(s);
-    let mut body = col().w_full().gap(10.);
-    let reply = match id {
-        FeedSession::Local(index) => {
-            let session = l.app.sessions.get(*index)?;
-            body = body
-                .child(heading(session.display_title(), k))
-                .child(detail(
-                    format!(
-                        "{} · {}",
-                        ui::provider_name(session.scope.provider),
-                        checkouts::session_context(l, session)
-                    ),
-                    k,
-                ));
-            let activity = sessions::local_excerpt(s, *index, k);
-            if let Some((value, tone)) = &activity {
-                body = body.child(detail(value, k).color(*tone));
-            }
-            // Keep the request and reply from the same turn. Both excerpts omit
-            // attached context and only use messages already in memory.
-            let mut turn = session.conversation.entries.as_slice();
-            if let Some(start) = turn_start(turn, turn.len()) {
-                turn = &turn[start..];
-                if let Some((_, prompt)) = latest_message(&turn[..1])
-                    && let Some(prompt) = sessions::snippet(prompt, session.display_title())
-                {
-                    body = body.child(exchange("You", prompt, k));
-                }
-            }
-            latest_assistant_message(turn)
-                .filter(|reply| !activity.is_some_and(|(text, _)| text.ends_with(reply)))
-                .and_then(|reply| sessions::snippet(reply, session.display_title()))
-        }
-        FeedSession::Vm(link) => {
-            let (checkout, thread) = link.resolve(&l.app.remote.saved)?;
-            body = body
-                .child(heading(thread.title(), k))
-                .child(detail(checkouts::vm_context(&l.app, checkout), k));
-            if let Some(turn) = TurnPreview::managed(thread) {
-                body = body
-                    .child(detail(turn.label, k))
-                    .children(turn.text.map(|t| detail(t, k)));
-                None
-            } else {
-                if let Some(line) = thread
-                    .lines
-                    .iter()
-                    .rev()
-                    .find(|line| line.speaker == Speaker::You)
-                    && let Some(prompt) = sessions::snippet(excerpt(&line.text), thread.title())
-                {
-                    body = body.child(exchange("You", prompt, k));
-                }
-                sessions::vm_reply(thread)
-            }
-        }
-    };
-    Some(body.children(reply.map(|reply| exchange("Latest reply", reply, k))))
-}
-
-fn exchange(label: &str, message: String, k: &Kit) -> El {
-    col()
-        .w_full()
-        .gap(6.)
-        .child(ui::divider(k))
-        .child(ui::caption(label, k))
-        .child(
-            text(message)
-                .font(k.ty.ui)
-                .color(k.c.text_base)
-                .wrap_anywhere(),
-        )
 }
 
 fn review(s: &Workspace, project: &str, url: &str, close: El, k: &Kit) -> Option<El> {

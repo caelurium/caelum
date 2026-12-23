@@ -345,6 +345,7 @@ fn launch(s: &mut Workspace, path: &str) {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Choice {
     General,
+    OpenFolder,
     Project(String),
     Local(String),
     Vm(String),
@@ -362,6 +363,7 @@ impl Choice {
     fn key(&self) -> String {
         match self {
             Self::General => "launch-general".to_owned(),
+            Self::OpenFolder => "launch-open-folder".to_owned(),
             Self::Project(path) | Self::Local(path) => crate::code_view::source_key(path, "launch"),
             Self::Vm(id) => format!("launch-vm-{id}"),
             Self::Ssh(id, _) => format!("launch-ssh-{id}"),
@@ -540,11 +542,11 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     let choices = Results::new(l, &state.query.text).choices;
-    navigate(s, ev, tx, &choices, |s, choice| match choice {
+    navigate(s, ev, tx, &choices, |s, choice, _| match choice {
         Choice::Local(path) | Choice::Project(path) => launch(s, path),
         Choice::Vm(id) => crate::remote::new_session(s, id),
         Choice::Ssh(id, folder) => crate::remote::show_ssh_match(s, id, folder.as_deref()),
-        Choice::General => unreachable!("General is only available on Home"),
+        Choice::General | Choice::OpenFolder => unreachable!("Home destination"),
     })
 }
 
@@ -553,7 +555,7 @@ fn navigate(
     ev: &KeyEvent,
     tx: &mut Tx,
     choices: &[Choice],
-    activate: fn(&mut Workspace, &Choice),
+    activate: fn(&mut Workspace, &Choice, &mut Tx),
 ) -> bool {
     let state = live(s).panels.palette().unwrap();
     let count = choices.len();
@@ -568,7 +570,7 @@ fn navigate(
             if !tx.key_repeat()
                 && let Some(i) = current
             {
-                activate(s, &choices[i]);
+                activate(s, &choices[i], tx);
             }
             return true;
         }

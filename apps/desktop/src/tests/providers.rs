@@ -4,6 +4,71 @@ use caelum_core::application::{Provider, Scope};
 use serde_json::json;
 
 #[test]
+fn missing_cli_setup_copies_the_command_and_refreshes_the_provider_in_scope() {
+    use caelum_core::application::Command;
+    let mut rt = design_runtime("provider-error", (800., 620.));
+    let scope = live(&rt.state).app.sessions[0].scope.clone();
+    assert!(rt.find("settings-provider-setup").is_some());
+    assert!(rt.elements().iter().any(|e| {
+        e.text.as_deref() == Some("npm i -g @openai/codex && codex login") && !e.text_cut
+    }));
+    click(&mut rt, "settings-provider-copy");
+    assert_eq!(
+        element(&rt, "settings-provider-copy").label.as_deref(),
+        Some("Copied")
+    );
+    live_mut(&mut rt.state).app.commands();
+    click(&mut rt, "settings-provider-refresh");
+    assert!(
+        live_mut(&mut rt.state)
+            .app
+            .commands()
+            .iter()
+            .any(|(_, c)| { matches!(c, Command::Choices(owner) if owner == &scope) })
+    );
+    rt.update(|s, _| {
+        live_mut(s)
+            .app
+            .notices
+            .insert(scope, "Client unavailable: sign in again".into());
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find("settings-provider-setup").is_none());
+    assert!(rt.elements().iter().any(
+        |e| e.role == "alert" && e.text.as_deref() == Some("Client unavailable: sign in again")
+    ));
+}
+
+#[test]
+fn provider_setup_is_reachable_before_opening_a_project() {
+    let mut rt = design_runtime("home-empty", (800., 620.));
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.set_installed_providers(vec![Provider::Codex]);
+        l.panels.settings_page = crate::settings::Page::Providers;
+        crate::panels::show(s, crate::panels::Screen::Settings);
+    });
+    advance(&mut rt, 0.2);
+    for (provider, text) in [
+        ("opencode", "/connect"),
+        ("antigravity", "agy not found on PATH"),
+    ] {
+        click(&mut rt, &format!("settings-provider-{provider}"));
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.text.as_deref() == Some(text))
+        );
+        assert!(rt.find("settings-provider-copy").is_some());
+        assert!(rt.find("settings-provider-refresh").is_some());
+    }
+    assert_eq!(
+        live(&rt.state).app.default_provider_for(None),
+        Provider::Codex
+    );
+}
+
+#[test]
 fn background_model_picker_is_independent_of_chat_and_subagents() {
     let mut rt = design_runtime("provider-agents", (800., 620.));
     assert_eq!(

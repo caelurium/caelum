@@ -2,8 +2,8 @@ use rune::{El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::{Kit, ScrollBar, glyphs};
 
 use super::{
-    Section, Tab, cards, inspector, navigation, next_waiting, on_key, pull_requests, refresh_all,
-    sessions, statistics, worktrees,
+    PreviewMode, Section, Tab, cards, inspector, navigation, next_waiting, on_key, pull_requests,
+    refresh_all, sessions, statistics, worktrees,
 };
 use crate::{
     Workspace,
@@ -39,16 +39,10 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         14.
     };
     let side_by_side = match state.tab {
-        Tab::PullRequests => width >= 820. && !l.review_in_split(),
-        Tab::Sessions | Tab::Worktrees => pane >= 1100.,
+        Tab::Sessions | Tab::PullRequests => width >= 820. && !l.review_in_split(),
+        Tab::Worktrees => pane >= 1100.,
         Tab::Activity => false,
     };
-    let preview = (side_by_side
-        || (state.tab == Tab::PullRequests && state.preview_requested && !l.review_in_split()))
-    .then(|| inspector::view(s, k))
-    .flatten();
-    state.frame.borrow_mut().side_by_side = side_by_side;
-    state.frame.borrow_mut().preview = preview.is_some();
     let active = sessions::Groups::new(l, "", false);
     let mut page = col()
         .w_full()
@@ -71,23 +65,34 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         state.hold_approval_position.set(false);
     }
 
+    let groups =
+        if state.tab == Tab::Sessions && (state.archived || !state.search.text.trim().is_empty()) {
+            sessions::Groups::new(l, &state.search.text, state.archived)
+        } else {
+            active
+        };
+    let preview = (side_by_side
+        || (state.tab == Tab::PullRequests
+            && state.preview_mode == PreviewMode::Requested
+            && !l.review_in_split()))
+    .then(|| inspector::view(s, &groups, k))
+    .flatten();
+    let inspector_width = if state.tab == Tab::Sessions {
+        width * 0.44
+    } else {
+        INSPECTOR
+    };
+    state.frame.borrow_mut().side_by_side = side_by_side;
     let mut content = row().key("overview-content").w_full().grow(1.).min_h(0.);
     if preview.is_none() || side_by_side {
         let list_width = width
             - if preview.is_some() {
-                INSPECTOR + 33.
+                inspector_width + 33.
             } else {
                 0.
             };
         let body = match state.tab {
-            Tab::Sessions => {
-                let groups = if state.archived || !state.search.text.trim().is_empty() {
-                    sessions::Groups::new(l, &state.search.text, state.archived)
-                } else {
-                    active
-                };
-                sessions::view(s, groups, list_width, k)
-            }
+            Tab::Sessions => sessions::view(s, groups, list_width, k),
             Tab::PullRequests => pull_requests::view(s, list_width, k),
             Tab::Worktrees => worktrees::view(s, k, layers),
             Tab::Activity => col()
@@ -114,7 +119,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         let mut rail = viewport("overview-rail");
         if side_by_side {
             content = content.child(el().w(1.).mx(16.).h_full().fill(k.c.border_weak));
-            rail = rail.w(INSPECTOR);
+            rail = rail.w(inspector_width);
         } else {
             rail = rail.w_full();
         }

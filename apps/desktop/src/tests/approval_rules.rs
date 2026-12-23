@@ -691,8 +691,13 @@ fn overview_question_keeps_the_approval_reachable_without_duplicate_controls() {
     click(&mut rt, "nav-overview");
     advance(&mut rt, 0.4);
     assert!(
-        rt.find("overview-answer-1").is_some(),
-        "the overview row prioritizes the provider question"
+        rt.find("overview-preview-open").is_some()
+            && rt
+                .elements()
+                .iter()
+                .any(|e| e.path.contains("overview-preview")
+                    && e.text.as_deref() == Some("Choose the next step")),
+        "the preview prioritizes the provider question"
     );
     assert!(
         rt.find("overview-approve-1").is_none(),

@@ -83,16 +83,16 @@ impl Groups {
         self.0.iter().map(Vec::len).sum()
     }
 
-    fn visible(
-        self,
-        state: &super::State,
-    ) -> impl Iterator<Item = (Section, Vec<FeedSession>, bool)> {
+    fn visible<'a>(
+        &'a self,
+        state: &'a super::State,
+    ) -> impl Iterator<Item = (Section, &'a [FeedSession], bool)> {
         let active = self.count(Section::Waiting) > 0
             || self.count(Section::Unread) > 0
             || self.count(Section::Running) > 0;
         Section::ALL
             .into_iter()
-            .zip(self.0)
+            .zip(&self.0)
             .filter_map(move |(section, rows)| {
                 if rows.is_empty() || state.filter.is_some_and(|only| only != section) {
                     return None;
@@ -103,8 +103,25 @@ impl Groups {
                     state.collapsed[section as usize]
                         .unwrap_or(section == Section::Settled && active && rows.len() >= 3)
                 };
-                Some((section, rows, collapsed))
+                Some((section, rows.as_slice(), collapsed))
             })
+    }
+
+    pub(super) fn preview(&self, l: &Live) -> Option<FeedSession> {
+        let state = &l.overview;
+        let selected = state.session_cursor();
+        let automatic = state.preview_mode != super::PreviewMode::Dismissed && !state.archived;
+        self.visible(state)
+            .filter(|(_, _, collapsed)| !collapsed)
+            .filter(|(section, _, _)| {
+                selected.is_some()
+                    || (automatic && matches!(section, Section::Waiting | Section::Unread))
+            })
+            .flat_map(|(_, rows, _)| rows)
+            .find(|id| {
+                selected.as_ref().is_none_or(|current| current == *id) && id.can_open(&l.app)
+            })
+            .cloned()
     }
 }
 
@@ -113,6 +130,7 @@ pub(super) fn ordered_sessions(l: &Live) -> Vec<FeedSession> {
         .visible(&l.overview)
         .filter(|(_, _, collapsed)| !collapsed)
         .flat_map(|(_, rows, _)| rows)
+        .cloned()
         .collect()
 }
 
@@ -129,7 +147,12 @@ pub(super) fn view(s: &Workspace, groups: Groups, width: f32, k: &Kit) -> El {
             collapsed,
         });
         if !collapsed {
-            rows.extend(items.into_iter().map(|id| ListRow::Session { id, section }));
+            rows.extend(
+                items
+                    .iter()
+                    .cloned()
+                    .map(|id| ListRow::Session { id, section }),
+            );
         }
     }
     if rows.is_empty() {
@@ -359,12 +382,13 @@ fn inline_control(label: &str, tone: Color, k: &Kit) -> El {
     .focus_ring(1.5, 0.0, k.c.border_focus)
 }
 
-fn pr_link(project: String, pr: &GitHubPullRequest, k: &Kit) -> El {
+pub(super) fn pr_link(project: String, pr: &GitHubPullRequest, k: &Kit) -> El {
     let url = pr.url.clone();
     ui::inline_action(
         ui::metadata(format!("#{}", pr.number), k).group_color(k.c.text_accent),
         k,
     )
+    .key("pull-request")
     .label(format!("Open pull request #{}: {}", pr.number, pr.title))
     .help(format!("#{} · {}", pr.number, pr.title))
     .on_press(move |s: &mut Workspace| {
@@ -390,9 +414,15 @@ fn action_pill(
         .on_press(on_press)
 }
 
-fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> El {
-    let detail = excerpt(&crate::live::approval_detail(&prompt));
-    let blocker = approval_blocker(l, index, &prompt);
+pub(super) fn approval_actions(
+    l: &Live,
+    index: usize,
+    prompt: &ApprovalPrompt,
+    expanded: bool,
+    k: &Kit,
+) -> El {
+    let detail = excerpt(&crate::live::approval_detail(prompt));
+    let blocker = approval_blocker(l, index, prompt);
     let help = blocker.map_or_else(
         || format!("Allow once: {detail}"),
         |reason| format!("Cannot allow once: {reason}"),
@@ -404,20 +434,14 @@ fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> 
     let answer = move |prompt: ApprovalPrompt, decision| {
         move |s: &mut Workspace| {
             let l = live_mut(s);
-            let Some(session) = l.app.sessions.get(index) else {
-                return;
-            };
-            if !session.can_answer_request()
-                || !crate::remote::native::project_ready(l, &prompt.project_path)
+            if approval_blocker(l, index, &prompt).is_none()
+                && l.app.respond_to_approval(index, prompt.clone(), decision)
             {
-                return;
-            }
-            if l.app.respond_to_approval(index, prompt.clone(), decision) {
                 l.overview.hold_approval_position.set(true);
             }
         }
     };
-    row()
+    let mut actions = row()
         .key("overview-approval-actions")
         .center_y()
         .radius(k.radius.md)
@@ -429,22 +453,50 @@ fn approval_actions(l: &Live, index: usize, prompt: ApprovalPrompt, k: &Kit) -> 
             blocker.is_some(),
             answer(prompt.clone(), ApprovalDecision::AllowOnce),
             k,
-        ))
-        .child(el().w(1.).h(12.).fill(k.c.border_base))
-        .child(action_pill(
-            "Deny",
-            deny_help,
-            k.c.danger.fg,
-            format!("overview-deny-{index}"),
-            blocker.is_some(),
-            answer(prompt, ApprovalDecision::Deny),
+        ));
+    if expanded {
+        let grant = prompt.clone();
+        let rule = prompt
+            .repeatable
+            .as_ref()
+            .map(|rule| rule.to_string().replace('`', ""));
+        let help = blocker
+            .map(str::to_owned)
+            .or(rule)
+            .unwrap_or_else(|| "This request cannot be matched by a session rule.".into());
+        actions = actions.w_full().flex_wrap().gap(4.).child(action_pill(
+            "Allow similar in session",
+            help,
+            k.c.text_base,
+            format!("overview-allow-similar-{index}"),
+            blocker.is_some() || !l.app.can_allow_similar(prompt),
+            move |s: &mut Workspace| {
+                let l = live_mut(s);
+                if approval_blocker(l, index, &grant).is_none() && l.app.can_allow_similar(&grant) {
+                    l.app.allow_similar(grant.clone());
+                    l.overview.hold_approval_position.set(true);
+                }
+            },
             k,
-        ))
+        ));
+    } else {
+        actions = actions.child(el().w(1.).h(12.).fill(k.c.border_base));
+    }
+    actions.child(action_pill(
+        "Deny",
+        deny_help,
+        k.c.danger.fg,
+        format!("overview-deny-{index}"),
+        blocker.is_some(),
+        answer(prompt.clone(), ApprovalDecision::Deny),
+        k,
+    ))
 }
 
 fn session_row(s: &Workspace, id: &FeedSession, section: Section, width: f32, k: &Kit) -> El {
     let l = live(s);
     let app = &l.app;
+    let highlighted = l.overview.session_cursor().as_ref() == Some(id);
     let (
         title,
         meta,
@@ -477,7 +529,9 @@ fn session_row(s: &Workspace, id: &FeedSession, section: Section, width: f32, k:
                     outcome(session).map(|text| (text, k.c.text_muted))
                 }
             };
-            let quick = if app.has_question(session) {
+            let quick = if l.overview.previews_session(*index) && section == Section::Waiting {
+                None
+            } else if app.has_question(session) {
                 let target = id.clone();
                 Some(
                     inline_control("Answer", k.c.warning.fg, k)
@@ -489,7 +543,7 @@ fn session_row(s: &Workspace, id: &FeedSession, section: Section, width: f32, k:
                         }),
                 )
             } else if let Some(prompt) = app.pending_approval_for(*index) {
-                Some(approval_actions(l, *index, prompt.clone(), k))
+                Some(approval_actions(l, *index, prompt, false, k))
             } else if session.interactive() && session.working() && !session.stopping() {
                 let idx = *index;
                 Some(action_pill(
@@ -585,7 +639,6 @@ fn session_row(s: &Workspace, id: &FeedSession, section: Section, width: f32, k:
         }
     };
 
-    let highlighted = l.overview.session_cursor() == Some(id);
     let primary = row()
         .w_full()
         .min_h(CONTROL_HEIGHT)
@@ -634,9 +687,7 @@ fn session_row(s: &Workspace, id: &FeedSession, section: Section, width: f32, k:
     }
     detail = detail.child(metadata);
     if let Some((project, pr)) = pr_badge {
-        detail = detail
-            .child(separator())
-            .child(pr_link(project, pr, k).key("pull-request"));
+        detail = detail.child(separator()).child(pr_link(project, pr, k));
     }
     let lines = col().w(0.).grow(1.).min_w(0.).child(primary).child(detail);
     let content = row()

@@ -28,8 +28,14 @@ fn title(name: &str, selected: bool, k: &Kit) -> El {
         .children(selected.then(|| selection(k)))
 }
 
-pub(super) fn general(l: &Live, k: &Kit, focused: Option<&Choice>) -> El {
-    let selected = l.app.home.draft.project.is_none();
+pub(super) fn home(l: &Live, k: &Kit, choice: Choice, focused: Option<&Choice>) -> El {
+    let folder = choice == Choice::OpenFolder;
+    let (glyph, label) = if folder {
+        (&ui::FOLDER, "Open folder…")
+    } else {
+        (&ui::navigation::CHAT_ICON, "No project")
+    };
+    let selected = !folder && l.app.home.draft.project.is_none();
     k.interactive(
         row()
             .w_full()
@@ -38,25 +44,23 @@ pub(super) fn general(l: &Live, k: &Kit, focused: Option<&Choice>) -> El {
             .gap(7.0)
             .radius(6.0)
             .center_y()
-            .child(
-                icon(&ui::navigation::CHAT_ICON, 16.)
-                    .color(k.c.icon_muted)
-                    .a11y_hidden(),
-            )
-            .child(title("No project", selected, k)),
+            .child(icon(glyph, 16.).color(k.c.icon_muted).a11y_hidden())
+            .child(title(label, selected, k).grow(1.))
+            .children(folder.then(|| ui::caption(ui::shortcut("⌘O"), k))),
     )
-    .key("launch-general")
+    .key(choice.key())
     .role("button")
-    .label("No project")
-    .description("Continue without a project")
-    .fill(super::super::focus_fill(
-        focused == Some(&Choice::General),
-        k,
-    ))
+    .label(label)
+    .description(if folder {
+        "Choose a project folder"
+    } else {
+        "Continue without a project"
+    })
+    .fill(super::super::focus_fill(focused == Some(&choice), k))
     .focusable(true)
     .focus_selected(selected)
     .focus_ring(1.0, -1.0, k.c.border_focus)
-    .on_press(|s: &mut Workspace| activate(s, &Choice::General))
+    .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| activate(s, &choice, tx))
 }
 
 pub(super) fn group(l: &Live, k: &Kit, group: &Group, focused: Option<&Choice>) -> El {
@@ -169,7 +173,7 @@ fn project(l: &Live, k: &Kit, group: &Group, focused: Option<&Choice>) -> El {
             .focusable(group.available)
             .focus_selected(group.selected)
             .focus_ring(1.0, -1.0, k.c.border_focus)
-            .on_press(move |s: &mut Workspace| activate(s, &choice))
+            .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| activate(s, &choice, tx))
     } else {
         content.role("heading").label(&group.name)
     };
@@ -289,7 +293,7 @@ fn checkout(l: &Live, k: &Kit, group: &Group, child: &Child, focused: Option<&Ch
         .focusable(child.available)
         .focus_selected(child.selected)
         .focus_ring(1.0, -1.0, k.c.border_focus)
-        .on_press(move |s: &mut Workspace| activate(s, &choice));
+        .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| activate(s, &choice, tx));
     let item = match &child.branch {
         Some(branch) if !child.detail.contains(branch) => item.help(branch),
         _ => item,

@@ -151,6 +151,9 @@ fn starter(s: &Workspace, k: &Kit) -> Option<El> {
         return Some(ui::busy_text("Opening project…", k.ty.small, k).role("status"));
     }
     if app.home.draft.project.is_none() && app.projects.is_empty() {
+        if crate::palette::destinations::picker_shown(live(s)) {
+            return None;
+        }
         return Some(
             row()
                 .center_y()

@@ -14,20 +14,18 @@ mod tool_hint;
 mod turn_context;
 mod turn_summary;
 
-pub use activity::activity;
-pub use activity::Activity;
-pub use activity::ActivityKind;
+pub use activity::{activity, Activity, ActivityKind};
 pub use entry::{entry_duration, entry_outcome};
-pub use excerpt::excerpt;
-pub use excerpt::latest_assistant_message;
-pub use excerpt::latest_message;
 pub(in crate::application) use excerpt::message_head;
+pub use excerpt::{excerpt, latest_assistant_message, latest_message};
 pub use overlap::{EditOverlap, EditOverlaps};
 pub use progress::TurnPreview;
 pub use tool_hint::{running_step, tool_action};
 pub(crate) use tool_hint::{tool_detail, tool_diagnostic};
 pub use turn_context::{completed_at, relative, steering, turn_prompt, turn_start};
-pub use turn_summary::{turn_summary, TurnCheck, TurnFile, TurnSummary};
+pub use turn_summary::{
+    managed_turn_files, turn_files, turn_summary, TurnCheck, TurnFile, TurnSummary,
+};
 
 #[derive(Clone, Debug)]
 pub struct Media {

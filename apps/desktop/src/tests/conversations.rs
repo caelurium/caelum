@@ -124,7 +124,7 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
         let mut rt = design_runtime("conversation-overview", size);
         assert_eq!(live(&rt.state).panels.screen, Screen::Overview);
         assert!(rt.find("overview-cards").is_none());
-        assert!(rt.find("overview-rail").is_none());
+        assert_eq!(rt.find("overview-rail").is_some(), size.0 >= 1280.);
         let first_request = element(&rt, "overview-session-1");
         assert!(first_request.visible[3] >= first_request.rect[3] - 1.0);
         assert!(tile_shows(
@@ -187,13 +187,14 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
         );
         click(&mut rt, "overview-tab-activity");
         for key in [
-            "overview-card-activity",
+            "stats-activity",
             "overview-machines",
             "overview-allowances",
             "overview-statistics",
         ] {
             assert!(rt.find(key).is_some(), "{key} at {size:?}");
         }
+        assert!(!tile_shows(&rt, "overview-scroll", "last 14 days"));
         assert!(rt.find("overview-requests").is_none());
         assert!(rt.find("overview-search").is_none());
         click(&mut rt, "overview-tab-sessions");
