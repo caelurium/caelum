@@ -18,6 +18,29 @@ fn assert_unread(rt: &Runtime<Workspace>, index: usize) {
 }
 
 #[test]
+fn a_non_ascii_initial_keeps_the_whole_monogram_in_inter() {
+    let mut rt = design_runtime("session-feed", (1280., 1000.));
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        let project = app
+            .projects
+            .iter_mut()
+            .find(|p| p.path == "/projects/rune")
+            .unwrap();
+        project.name = "rune-été".into();
+    });
+    advance(&mut rt, 0.3);
+    let group = element(&rt, "thread-group-project-/projects/rune");
+    let mark = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.path.starts_with(&group.path) && e.text.as_deref() == Some("RÉ"))
+        .unwrap();
+    assert!(!mark.text_cut);
+    assert_eq!(mark.text_style.unwrap().family.as_deref(), Some("Inter"));
+}
+
+#[test]
 fn narrow_rows_keep_the_queue_and_branch_visible_together() {
     let mut rt = design_runtime("sidebar-worktrees", (800., 620.));
     rt.update(|s, _| s.sidebar.set_width(200.));

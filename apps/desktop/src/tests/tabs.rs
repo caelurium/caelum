@@ -129,13 +129,13 @@ fn tabs_keep_project_badges_and_preview_the_other_checkout_without_switching() {
         assert_eq!(tile.rect[2..], [20., 20.]);
         assert_eq!(tile.radius, 5.);
         assert_eq!(tile.fill.a > 0., letters.is_some());
-        let label = rt
+        let mark = rt
             .elements()
             .into_iter()
-            .find(|e| !e.exiting && e.path.starts_with(&tile.path) && e.text.is_some());
-        assert_eq!(label.as_ref().and_then(|e| e.text.as_deref()), letters);
-        if let Some(label) = label {
-            assert!(!label.text_cut && label.visible[2] >= label.rect[2] - 0.5);
+            .find(|e| !e.exiting && e.path.starts_with(&tile.path) && e.role == "image");
+        assert_eq!(mark.as_ref().and_then(|e| e.label.as_deref()), letters);
+        if let Some(mark) = mark {
+            assert_eq!(mark.visible[2..], mark.rect[2..]);
         }
     }
     assert_ne!(

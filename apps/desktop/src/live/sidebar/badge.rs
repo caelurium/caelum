@@ -1,3 +1,5 @@
+mod glyphs;
+
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
@@ -85,11 +87,7 @@ impl State {
         }
         let ink = self.ink(app, path, k);
         tile.fill(k.alpha(ink, if k.dark { 0.16 } else { 0.11 }))
-            .child(
-                text(monogram(name))
-                    .font(TextStyle::new(10.0, 620.0).tracking(-0.2))
-                    .color(ink),
-            )
+            .child(glyphs::view(monogram(name), ink))
     }
 
     pub(super) fn view(&self, app: &Workspace, path: Option<&str>, k: &Kit) -> El {
