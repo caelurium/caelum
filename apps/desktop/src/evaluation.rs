@@ -642,10 +642,7 @@ pub fn design() -> Workspace {
     live.fixture = true;
     let project = "/projects/caelum";
     let sample = &state.sample;
-    live.app.projects.push(caelum_protocol::ProjectInfo {
-        name: "caelum".into(),
-        path: project.into(),
-    });
+    feed::design_project(live, project);
     let scope = Scope {
         project: project.into(),
         provider: Provider::Codex,

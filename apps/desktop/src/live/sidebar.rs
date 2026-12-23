@@ -2,6 +2,7 @@
 mod badge;
 mod feed;
 mod group;
+mod icons;
 mod list;
 mod reorder;
 mod row;
@@ -26,8 +27,9 @@ use crate::{
 };
 use feed::Feed;
 use group::Item;
+pub(crate) use icons::decode as decode_project_icon;
 pub(crate) use sections::open_section;
-pub(crate) const SESSION_ROW_HEIGHT: f32 = row::HEIGHT;
+pub(crate) const SESSION_ROW_HEIGHT: f32 = row::HEIGHT + row::GAP;
 
 enum Recency {
     Paused {
@@ -86,6 +88,14 @@ impl Default for State {
 }
 
 impl State {
+    pub(super) fn start_project_icons(&mut self, wake: rune::Waker) {
+        self.badges.icons.start(wake);
+    }
+
+    pub(crate) fn seed_project_icon(&mut self, path: &str, image: rune::Image) {
+        self.badges.icons.seed(path, image);
+    }
+
     pub(crate) fn project_ink(&self, app: &Application, path: &str, k: &Kit) -> rune::Color {
         self.badges.ink(app, path, k)
     }
@@ -318,7 +328,7 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
         .px(12.0)
         .children(super::approval_rules::background(s, k, true))
         .child(ui::divider(k))
-        .child(ui::navigation::footer(live(s), k))
+        .child(ui::navigation::footer(s, k))
 }
 
 fn grouped(l: &super::Live, rows: Vec<FeedSession>, projects: bool) -> Vec<Item> {
@@ -509,7 +519,10 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
                     } else {
                         rune::Color::TRANSPARENT
                     })
-                    .children((!compact && !all).then(|| l.feed.project_badge(&l.app, project, k)))
+                    .children(
+                        (!compact && !all)
+                            .then(|| l.feed.badges.sidebar_marker(&l.app, project, name, k)),
+                    )
                     .child(
                         text(if all { "All projects" } else { name })
                             .key("sidebar-project-name")
