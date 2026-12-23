@@ -235,6 +235,9 @@ fn settings_pages_keep_controls_visible_and_reset_scrolling_on_navigation() {
         assert!(rt.find("workspace-dialog").is_none());
         let surface = element(&rt, "settings-page");
         assert!(surface.rect[2] <= size.0 && surface.rect[3] <= size.1);
+        let [x, y, w, h] = element(&rt, "settings-canvas").rect;
+        assert_eq!(x + w, size.0 - 8.);
+        assert_eq!(y + h, size.1 - 8.);
         if size.1 == 1000.0 {
             let last = element(&rt, "peaceful-mode-switch");
             assert!((last.visible[3] - last.rect[3]).abs() < 1.0, "{last:?}");

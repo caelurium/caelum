@@ -324,12 +324,7 @@ impl Panels {
 }
 
 /// Details own their header. A page lends the same controls to the window titlebar.
-pub(crate) fn route_view(
-    s: &Workspace,
-    k: &Kit,
-    layers: &mut Vec<El>,
-    rule: rune::Color,
-) -> (El, Option<El>) {
+pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> (El, Option<El>) {
     let l = live(s);
     let Some(route) = l.panels.route().filter(|_| !l.panels.stale_page(l)) else {
         return (col(), None);
@@ -391,36 +386,15 @@ pub(crate) fn route_view(
         .min_w(0.)
         .min_h(0.);
     if viewer {
-        let radius = k.radius.lg * 2.;
-        let surface = col()
-            .w_full()
-            .grow(1.)
-            .min_h(0.)
-            .radius(radius)
-            .clip_rounded(radius)
-            .continuous_corners()
-            .fill(k.c.layer_01)
+        let view = view
             .focus_ring_for("image-canvas", 1.5, -1.5, k.c.border_focus)
             .children(docked.map(|header| header.h(44.).px(14.).gap(4.)))
             .child(body.grow(1.).min_h(0.));
-        return (view.fill(k.c.bg_base).padding(12.).child(surface), toolbar);
+        return (view, toolbar);
     }
-    // Vercel docks text routes flush on the shell. Other families keep the
-    // raised layer that separates a temporary reader.
-    let vercel = crate::theme::flat(&l.app.preferences, k.dark);
-    let mut view = view
-        .fill(if page {
-            k.c.page
-        } else if vercel {
-            super::inspector_surface(k)
-        } else {
-            k.c.layer_01
-        })
+    let view = view
         .children(docked.map(|header| header.h(42.).px(10.)))
-        .child(ui::divider(k).key("workspace-route-rule").fill(rule))
+        .children((!page).then(|| ui::divider(k).key("workspace-route-rule")))
         .child(col().w_full().grow(1.).min_h(0.).padding(12.).child(body));
-    if !page && vercel {
-        view = view.border(1.0, rule);
-    }
     (view, toolbar)
 }

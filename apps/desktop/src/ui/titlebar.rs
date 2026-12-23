@@ -1,4 +1,4 @@
-use crate::{Workspace, context, live, panels, peaceful_toggle, quiet_button, split, ui};
+use crate::{Workspace, context, live, panels, quiet_button, split, ui};
 use caelum_core::application::FeedSession;
 use rune::{Color, Cx, El, Icon, row};
 use rune_kit::{Kit, shell};
@@ -9,17 +9,43 @@ static FORWARD: Icon = Icon {
     body: r#"<path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
-pub(crate) fn rule(border: Color, sidebar_open: bool) -> El {
-    let rule = rune::el().w_full().h(1.);
-    if sidebar_open {
-        // Ease into the rule at the join with the sidebar's tapered divider.
-        rule.linear_gradient(
-            std::f32::consts::FRAC_PI_2,
-            [(0., Color::TRANSPARENT), (0.06, border), (1., border)],
-        )
-    } else {
-        rule.fill(border)
+fn dock_actions(mut actions: El, s: &Workspace, k: &Kit) -> El {
+    let l = live::live(s);
+    let files = s.inspector.is_open() && l.panels.inspector == panels::Screen::Files;
+    if files || panels::inspector_project(l).is_some() {
+        let label = if files { "Hide Files" } else { "Show Files" };
+        actions = actions.child(
+            quiet_button(&ui::FOLDER, label)
+                .help(label)
+                .expanded(files)
+                .on_press(move |s: &mut Workspace| {
+                    if files {
+                        s.inspector.set_open(false);
+                    } else {
+                        panels::show(s, panels::Screen::Files);
+                    }
+                })
+                .build(k)
+                .key("files-toggle"),
+        );
     }
+    let terminal = l.panels.terminal.is_open();
+    if terminal || panels::terminal_owner(l).is_some() {
+        let label = if terminal {
+            "Hide Terminal"
+        } else {
+            "Show Terminal"
+        };
+        actions = actions.child(
+            quiet_button(&ui::TERMINAL, label)
+                .help(format!("{label}  {}", crate::keys::TERMINAL_SHORTCUT_LABEL))
+                .expanded(terminal)
+                .on_press(panels::toggle_terminal)
+                .build(k)
+                .key("terminal-toggle"),
+        );
+    }
+    actions
 }
 
 pub(crate) fn view(
@@ -125,30 +151,17 @@ pub(crate) fn view(
     } else {
         None
     };
-    // The cluster gains the timeline action and session badges when a page route
-    // returns. Land it at once so its buttons never glide under the pointer or
-    // across the tabs; presence and colour springs are unaffected.
+    // Land the controls at once when returning from a page route.
     let mut trailing = row().center_y().gap(4.0).instant_changes();
     if threads && !page && !split && !l.app.open_tabs.is_empty() {
         // Home shares the strip with conversations. Keep New thread out of
         // a second click by reserving the widest open tab's standard actions.
-        // Peaceful and Workspace use 24 pt each; local tabs also have the
-        // timeline and a badge slot, which can hold Attach to project.
-        let mut width: f32 = 52.;
-        for tab in &l.app.open_tabs {
-            if let FeedSession::Local(i) = tab {
-                width = 84.;
-                if l.app
-                    .sessions
-                    .get(*i)
-                    .is_some_and(|session| session.unbound)
-                {
-                    width += 24.;
-                    break;
-                }
-            }
-        }
-        trailing = trailing.min_w(width).justify_end();
+        let attach = l.app.open_tabs.iter().any(|tab| {
+            matches!(tab, FeedSession::Local(i) if l.app.sessions.get(*i).is_some_and(|s| s.unbound))
+        });
+        trailing = trailing
+            .min_w(if attach { 108. } else { 84. })
+            .justify_end();
     }
     if threads && split && !page {
         trailing = trailing.child(ui::tabs::plus(k));
@@ -160,22 +173,21 @@ pub(crate) fn view(
     {
         trailing = trailing
             .children(crate::subagents::parent_back_button(s, k, index))
-            .child(live::session_badges(s, k, index, false))
-            .children(live::browse_button(s, k, index));
+            .child(live::session_badges(s, k, index, false));
     } else if l.managed_thread() && !page && !split {
         trailing = trailing.children(crate::remote::browse_button(l, k));
+    }
+    if (threads || split) && l.panels.route_id().is_none() {
+        trailing = dock_actions(trailing, s, k);
     }
     // Cover the shell's entire drag band, including the gap above sidebar material.
     let band = shell::toolbar_height(k);
     let bar = shell::WindowTitlebar::from_insets(cx.chrome_insets())
         .key("workspace-titlebar")
+        .fill(Color::TRANSPARENT)
         .height(band)
         .leading(leading)
-        .trailing(
-            trailing
-                .children(peaceful_toggle(s, k))
-                .child(context::workspace_button(s, k)),
-        );
+        .trailing(trailing.child(context::workspace_button(s, k)));
     let bar = match center {
         Some(center) => bar.tabs(center),
         None => bar,

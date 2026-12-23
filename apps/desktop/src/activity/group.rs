@@ -188,6 +188,11 @@ impl Disclosure {
         .description(description)
         .expanded(open)
         .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
+            // Keep the reader at the disclosure when a running step finishes
+            // and its output pushes the end of the transcript out of view.
+            if active && !open {
+                tx.release_stick_bottom(&anchor);
+            }
             tx.keep_on_screen(&anchor);
             toggle(s, &group);
         });

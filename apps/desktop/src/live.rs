@@ -26,7 +26,7 @@ pub(crate) mod spend;
 pub(crate) mod transcript;
 
 pub use composer::composer;
-pub(crate) use heading::{browse_button, heading, session_badges, session_heading};
+pub(crate) use heading::{heading, session_badges, session_heading};
 pub(crate) use menus::archive_disabled;
 pub use menus::{delete_confirmation, new_general_session, overlays};
 pub(crate) use navigation::select_feed;
@@ -239,6 +239,11 @@ impl Live {
             && self.attach_menu.is_none()
             && !self.models.is_open()
             && !crate::context::is_open_in(self)
+    }
+
+    pub(crate) fn toggle_peaceful_mode(&mut self) {
+        self.app.preferences.peaceful_mode = !self.app.preferences.peaceful_mode;
+        self.focus();
     }
 
     pub fn focus(&mut self) {

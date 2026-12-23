@@ -449,7 +449,7 @@ interactions = {
         {"t": 0.15, "type": "scroll", "key": "live-transcript-0", "dy": 180, "dur": 0.15},
         {"t": 0.7, "type": "move", "key": "tool-0-opencode-tool-read"},
     ]),
-    "work-fold-exit-peaceful": ("work-fold-exit", [{"t": 0.25, "key": "peaceful-mode-toggle"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
+    "work-fold-exit-peaceful": ("work-fold-exit", [{"t": 0.1, "key": "workspace-trigger"}, {"t": 0.35, "key": "peaceful-mode-toggle"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
     "work-fold-off": ("work-fold-live", [
         {"t": 0.15, "key": "nav-settings"}, {"t": 0.35, "key": "settings-search"},
         {"t": 0.5, "paste": "group tool calls"}, {"t": 0.65, "type": "key", "name": "Enter"},

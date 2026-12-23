@@ -67,18 +67,10 @@ fn routed_pages_and_details_use_theme_surfaces_rules_and_ink() {
                 advance(runtime, 1.2);
             }
             let k = crate::theme::appearance(dark, family, "theme");
-            let rule = if family == "vercel" {
-                k.c.border_weak
-            } else {
-                k.c.border_base
-            };
-            let page = element(&rt, "workspace-route");
-            assert_eq!(page.fill, k.c.page, "{family} {mode} page surface");
-            assert_eq!(
-                element(&rt, "workspace-route-rule").fill,
-                rule,
-                "{family} {mode} page rule"
-            );
+            let page = element(&rt, "workspace-canvas");
+            assert_eq!(page.fill, k.c.surface_base, "{family} {mode} page surface");
+            assert_eq!(page.border_color, Some(k.c.border_weak));
+            assert!(rt.find("workspace-route-rule").is_none());
             assert_eq!(
                 element(&rt, "workspace-route-title").text_color,
                 Some(k.c.text_base),
@@ -96,34 +88,20 @@ fn routed_pages_and_details_use_theme_surfaces_rules_and_ink() {
                 "{family} {mode} page control ink"
             );
 
-            let panel = element(&detail, "workspace-route");
-            let expected = if family == "vercel" {
-                crate::panels::inspector_surface(&k)
-            } else {
-                k.c.layer_01
-            };
-            assert_eq!(panel.fill, expected, "{family} {mode} detail surface");
+            let panel = element(&detail, "inspector-surface");
+            assert_eq!(panel.fill, page.fill, "{family} {mode} detail surface");
+            assert_eq!(panel.radius, k.radius.lg);
+            assert_eq!(panel.border_color, page.border_color);
             assert_eq!(
                 element(&detail, "workspace-route-rule").fill,
-                rule,
+                k.c.border_weak,
                 "{family} {mode} detail rule"
             );
-            assert_eq!(
-                panel.border_color,
-                (family == "vercel").then_some(rule),
-                "{family} {mode} detail seam"
-            );
-            let main = element(&detail, "main-pane");
-            let inspector = element(&detail, "inspector-pane");
-            assert!(
-                (panel.rect[0] - (main.rect[0] + main.rect[2])).abs() <= 1.0,
-                "{family} {mode} detail is not flush with the main pane: {panel:?} vs {main:?}"
-            );
-            assert!(
-                (panel.rect[2] - inspector.rect[2]).abs() <= 1.0
-                    && (panel.rect[3] - inspector.rect[3]).abs() <= 1.0,
-                "{family} {mode} detail does not fill the inspector: {panel:?} vs {inspector:?}"
-            );
+            let main = element(&detail, "workspace-canvas");
+            assert_eq!(panel.rect[0] - (main.rect[0] + main.rect[2]), 8.);
+            assert_eq!(panel.rect[1], main.rect[1]);
+            assert_eq!(panel.rect[3], main.rect[3]);
+            assert_eq!(panel.rect[0] + panel.rect[2], 1280. - 8.);
         }
     }
 }
@@ -133,22 +111,19 @@ fn vercel_timeline_docks_on_the_shell_and_becomes_a_page_when_narrow() {
     for (size, page) in [((1280., 1000.), false), ((800., 620.), true)] {
         let rt = design_runtime("vercel-timeline", size);
         let k = crate::theme::appearance(true, "vercel", "theme");
-        let rule = k.c.border_weak;
         let route = element(&rt, "workspace-route");
-        assert_eq!(
-            route.fill,
+        let surface = element(
+            &rt,
             if page {
-                k.c.page
+                "workspace-canvas"
             } else {
-                crate::panels::inspector_surface(&k)
+                "inspector-surface"
             },
-            "timeline surface at {size:?}"
         );
-        assert_eq!(
-            route.border_color,
-            (!page).then_some(rule),
-            "timeline seam at {size:?}"
-        );
+        assert!(route.path.starts_with(&surface.path));
+        assert_eq!(surface.fill, k.c.surface_base);
+        assert_eq!(surface.border_color, Some(k.c.border_weak));
+        assert_eq!(route.border_color, None);
         assert!(route.visible[2] > 0.0 && route.visible[3] > 0.0);
     }
 }

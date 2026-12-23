@@ -398,9 +398,9 @@ fn terminal_pane_reads_the_prompt_and_coexists_with_files_and_changes() {
         Screen::Files
     );
     let (_, pane) = assert_terminal_dock(&rt);
-    let inspector = element(&rt, "inspector-pane").rect;
+    let inspector = element(&rt, "inspector-surface").rect;
     assert!(
-        inspector[2] >= 280.0 && pane[0] >= rect_right(inspector) - 1.0,
+        inspector[2] >= 280.0 - 16. && (pane[0] - rect_right(inspector)).abs() <= 1.0,
         "wide Files/Changes keep an independent inspector beside the terminal: {inspector:?} pane={pane:?}"
     );
 
@@ -491,8 +491,10 @@ fn terminal_pane_docks_beside_the_workspace_at_compact_and_wide_sizes() {
         assert_inside(&rt, "message-composer", main);
         assert_inside(&rt, "terminal-surface", pane);
         let surface = element(&rt, "terminal-surface").rect;
-        let composer = element(&rt, "message-composer").rect;
-        assert!((rect_bottom(surface) - rect_bottom(composer)).abs() <= 1.0);
+        assert_eq!(surface[0] - rect_right(main), 8.);
+        assert_eq!(rect_right(surface), size.0 - 8.);
+        assert_eq!(surface[1], main[1]);
+        assert_eq!(rect_bottom(surface), size.1 - 8.);
         assert_inside(&rt, "terminal-resize", pane);
         let grip = element(&rt, "terminal-resize").rect;
         assert!(
@@ -741,7 +743,7 @@ fn workspace_terminal_command_matches_the_displayed_checkout_owner() {
 }
 
 #[test]
-fn palette_and_workspace_menu_open_the_same_terminal_pane() {
+fn titlebar_palette_and_workspace_menu_open_the_same_terminal_pane() {
     let (mut rt, root) = pty_runtime("palette-terminal");
     let owner = root.to_string_lossy().into_owned();
     assert!(rt.find("open-terminal").is_none());
@@ -766,6 +768,16 @@ fn palette_and_workspace_menu_open_the_same_terminal_pane() {
         Screen::Conversation,
         "opening the pane never replaces the workspace screen"
     );
+    assert!(element(&rt, "terminal-screen").focused);
+
+    assert_eq!(element(&rt, "terminal-toggle").expanded, Some(true));
+    click(&mut rt, "terminal-toggle");
+    advance(&mut rt, 0.3);
+    assert_eq!(element(&rt, "terminal-toggle").expanded, Some(false));
+    assert!(rt.find("terminal-pane").is_none());
+    click(&mut rt, "terminal-toggle");
+    wait_pane(&mut rt);
+    assert_eq!(terminal_ids(&rt, &owner), vec![id]);
     assert!(element(&rt, "terminal-screen").focused);
 
     hide_terminal(&mut rt);
