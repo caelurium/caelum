@@ -1,7 +1,7 @@
 //! Local checkout pictures. Only the discovery worker touches the filesystem.
 use caelum_core::{application::Workspace, projects::Project};
 use regex::Regex;
-use rune::{Image, ImageCache, ImageLimits, Waker};
+use rune::{Image, ImageCache, ImageLimits, Waker, image};
 use std::{
     collections::HashMap,
     fs::File,
@@ -139,7 +139,7 @@ fn discover(project: &Project) -> Option<Image> {
         if bytes.len() as u64 > MAX_ICON {
             return None;
         }
-        decode(bytes)
+        decode(&bytes)
     };
     if let Some(image) = CANDIDATES.iter().copied().find_map(load) {
         return Some(image);
@@ -160,20 +160,62 @@ fn regular_file(project: &Project, name: &str) -> Option<File> {
     File::open(path).ok()
 }
 
-pub(crate) fn decode(bytes: impl Into<Arc<[u8]>>) -> Option<Image> {
-    // Rune sniffs the format, rasterizes SVG without external resources and
-    // fits the first frame of raster images to the same Retina pixel budget.
+pub(crate) fn decode(bytes: &[u8]) -> Option<Image> {
+    const PX: u32 = (SIZE * 2.) as u32;
     let limits = ImageLimits::new()
         .with_max_side(4096)
         .with_max_pixels(4 * 1024 * 1024)
         .with_max_alloc(32 * 1024 * 1024);
-    let image = ImageCache::new(Arc::new(|| {})).load_scaled_with_limits(bytes, SIZE, 2., limits);
-    image.wait().ok()?;
-    // An empty SVG (including one made entirely of external references)
-    // should not suppress the next candidate or the monogram.
-    let (_, _, rgba) = image.to_rgba()?;
-    let (pixels, _) = rgba.as_chunks::<4>();
-    pixels.iter().any(|p| p[3] != 0).then_some(image)
+    let cache = ImageCache::new(Arc::new(|| {}));
+    let (w, h, mut rgba) = match image::probe_raster(bytes, limits).map(|info| info.encoded_size) {
+        // Measure app icon padding at source resolution, before filtering the edges.
+        Ok([w, h]) if w == h => (w, h, image::raster_rgba_cover(bytes, w, limits).ok()?),
+        _ => {
+            // Keep wide logos fitted and give padded SVGs room to be trimmed.
+            let source =
+                cache.load_scaled_with_limits(bytes, PX as f32, 2., limits.with_mips(false));
+            source.wait().ok()?;
+            source.mip_to_rgba(0)?
+        }
+    };
+    let (w, h, rgba) = if w == h {
+        let side = trim_square(w as usize, &mut rgba)?;
+        image::downsample_rgba(side, side, rgba, PX, PX)
+    } else {
+        let (tw, th) = image::scaled_dimensions(w, h, PX);
+        image::downsample_rgba(w, h, rgba, tw, th)
+    }
+    .ok()?;
+    if rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
+        return None;
+    }
+    let icon = cache.rgba(w, h, rgba);
+    icon.wait().ok()?;
+    Some(icon)
+}
+
+// Only remove padding shared by all four edges, preserving the artwork's centre.
+fn trim_square(side: usize, rgba: &mut Vec<u8>) -> Option<u32> {
+    let (pixels, _) = rgba.as_chunks_mut::<4>();
+    let visible = |p: &[u8; 4]| p[3] != 0;
+    let inset = pixels
+        .chunks_exact(side)
+        .enumerate()
+        .filter_map(|(y, row)| {
+            let left = row.iter().position(visible)?;
+            let right = row.iter().rev().position(visible)?;
+            Some(left.min(right).min(y).min(side - 1 - y))
+        })
+        .min()?;
+    let size = side - 2 * inset;
+    if inset > 0 {
+        for y in 0..size {
+            let start = (y + inset) * side + inset;
+            pixels.copy_within(start..start + size, y * size);
+        }
+        rgba.truncate(size * size * 4);
+    }
+    Some(size as u32)
 }
 
 fn icon_links(html: &str) -> impl Iterator<Item = &str> {

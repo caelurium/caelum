@@ -84,11 +84,10 @@ impl State {
             return tile.pixels_fit(image.pixels(), SurfaceFit::Fit);
         }
         let ink = self.ink(app, path, k);
-        tile.fill(k.alpha(ink, if k.dark { 0.14 } else { 0.10 }))
-            .border(1., k.alpha(ink, if k.dark { 0.24 } else { 0.18 }))
+        tile.fill(k.alpha(ink, if k.dark { 0.16 } else { 0.11 }))
             .child(
                 text(monogram(name))
-                    .font(TextStyle::new(9.5, 680.).mono().lh(12.).tracking(-0.25))
+                    .font(TextStyle::new(10.0, 620.0).tracking(-0.2))
                     .color(ink),
             )
     }

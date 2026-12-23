@@ -6,6 +6,28 @@ const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 4">
 const PNG: &[u8] = include_bytes!("../../../../assets/icon.png");
 
 #[test]
+fn app_icon_fills_the_retina_tile_and_keeps_its_rounded_corners() {
+    let (w, h, rgba) = decode(PNG).unwrap().to_rgba().unwrap();
+    assert_eq!([w, h], [40, 40]);
+    let alpha = |x: usize, y: usize| rgba[(y * 40 + x) * 4 + 3];
+    for (x, y) in [(0, 20), (20, 0), (39, 20), (20, 39)] {
+        assert_eq!(alpha(x, y), 255);
+    }
+    assert_eq!(alpha(0, 0), 0);
+}
+
+#[test]
+fn trim_removes_only_shared_transparent_padding() {
+    let mut rgba = vec![0; 7 * 7 * 4];
+    rgba[(3 * 7 + 3) * 4 + 3] = 255;
+    rgba[(3 * 7 + 5) * 4 + 3] = 1;
+    assert_eq!(trim_square(7, &mut rgba), Some(5));
+    assert_eq!(rgba.len(), 5 * 5 * 4);
+    assert_eq!(rgba[(2 * 5 + 2) * 4 + 3], 255);
+    assert_eq!(rgba[(2 * 5 + 4) * 4 + 3], 1);
+}
+
+#[test]
 fn first_valid_web_icon_wins_then_native_then_html() {
     let dir = tempfile::tempdir().unwrap();
     let project = Project::open(dir.path()).unwrap();
