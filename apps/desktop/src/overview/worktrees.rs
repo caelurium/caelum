@@ -115,12 +115,9 @@ pub(super) fn targets(l: &Live) -> Vec<Target> {
             if !app.checkout_available(&tree.project.path) {
                 continue;
             }
-            let managed = app
-                .managed_worktrees(&root.path)
-                .any(|t| t.path == tree.path);
             rows.push(Target::Worktree {
                 project: tree.project.path.clone(),
-                managed,
+                managed: app.is_managed_worktree(&root.path, tree),
             });
         }
     }

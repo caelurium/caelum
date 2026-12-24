@@ -17,6 +17,7 @@ Opt-in request, tool and native-frame tracing: [native latency baseline](native-
 Retained transcript row identities: [transcript row-key reuse](transcript-keys.md).
 Native text-shaping attribution and optimization: [system-font layout](native-text-layout.md).
 Long-session scrolling and visible-row invalidation: [scrollback](scrollback.md).
+Animation polling and worktree completion bursts: [desktop frame updates](frame-update.md).
 For repeated tab cycles, draft input and process memory see [transcript residency](scrollback.md#transcript-residency).
 
 ## Live desktop monitor

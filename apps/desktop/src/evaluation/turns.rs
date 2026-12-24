@@ -366,7 +366,7 @@ pub(super) fn finish_patch(l: &mut crate::live::Live, multi: bool, checks: bool,
         created_at: now.saturating_sub(150_000),
         turn_id: None,
     };
-    l.app.sessions[0].checkpoints = vec![checkpoint.clone()];
+    l.app.sessions[0].checkpoints = vec![checkpoint.clone()].into();
     let checkout = l
         .app
         .services
@@ -478,6 +478,7 @@ pub(super) fn steering(s: &mut Workspace) {
         prompt_excerpt: excerpt("Build this and run the checks."),
         created_at: now.saturating_sub(160_000),
         turn_id: None,
-    }];
+    }]
+    .into();
     l.sync_editors();
 }

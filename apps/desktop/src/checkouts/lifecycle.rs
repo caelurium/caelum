@@ -43,9 +43,10 @@ pub(crate) fn poll(live: &mut Live, now: u64, tx: &mut Tx) -> bool {
         live.schedule();
     }
     if let Some(deadline) = deadline {
-        tx.wake_after(std::time::Duration::from_millis(
-            deadline.saturating_sub(now).max(1),
-        ));
+        tx.wake_at_unix_key(
+            crate::state::wake::WORKTREE_CLEANUP,
+            i64::try_from(deadline).unwrap_or(i64::MAX),
+        );
     }
     changed
 }

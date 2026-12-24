@@ -156,7 +156,7 @@ pub(super) fn saved(scope: Scope, remote_id: Option<String>) -> SavedSession {
         brief: None,
         options: Options::default(),
         draft: String::new(),
-        attachments: vec![],
+        attachments: Default::default(),
         failed_prompt: None,
         pending_submission: None,
         queue: vec![],
@@ -171,7 +171,7 @@ pub(super) fn saved(scope: Scope, remote_id: Option<String>) -> SavedSession {
         unbound: false,
         draft_only: false,
         bookmarked_entries: vec![],
-        checkpoints: vec![],
+        checkpoints: Default::default(),
     }
 }
 

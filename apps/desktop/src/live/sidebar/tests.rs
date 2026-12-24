@@ -47,12 +47,16 @@ fn feed_discovers_all_open_scopes_once_and_forgets_closed_projects() {
     }
     state.discover(&mut app);
     assert!(app.commands().is_empty());
+    app.projects.reverse();
+    state.discover(&mut app);
+    assert!(
+        app.commands().is_empty(),
+        "reordering cannot restart discovery"
+    );
     app.close_project("/second");
     add_project(&mut app, "/replacement");
     state.discover(&mut app);
-    assert!(state.discovered.contains("/first"));
-    assert!(!state.discovered.contains("/second"));
-    assert!(state.discovered.contains("/replacement"));
+    assert_eq!(state.discovered, ["/first", "/replacement"]);
     assert_eq!(
         app.commands()
             .iter()
@@ -200,7 +204,19 @@ fn pull_requests_refresh_when_projects_restore_after_initial_poll() {
     state.poll(&mut app, &panels, &mut tx, false, None);
     assert_eq!(finish_refreshes(&mut app), ["/first", "/second"]);
 
+    // Adding two linked checkouts refreshes their whole group, not unrelated roots.
+    for path in ["/linked-a", "/linked-b"] {
+        add_project(&mut app, path);
+        app.project_roots.insert(path.into(), "/first".into());
+    }
+    state.poll(&mut app, &panels, &mut tx, false, None);
+    assert_eq!(
+        finish_refreshes(&mut app),
+        ["/first", "/linked-a", "/linked-b"]
+    );
+
     // Subsequent idle polls do not re-trigger refreshes.
+    app.projects.reverse();
     state.poll(&mut app, &panels, &mut tx, false, None);
     assert!(app.commands().is_empty());
 }

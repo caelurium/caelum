@@ -614,7 +614,8 @@ pub(super) fn checkpoints(s: &mut Workspace) {
             prompt_excerpt: label.into(),
             turn_id: None,
         })
-        .collect();
+        .collect::<Vec<_>>()
+        .into();
     crate::commands::open_checkpoints(s);
     let l = s.live.as_mut().unwrap();
     let request = l

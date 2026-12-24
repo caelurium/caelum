@@ -320,11 +320,14 @@ impl Workspace {
             .worktrees(project)
             .into_iter()
             .flat_map(|listing| &listing.worktrees)
-            .filter(move |tree| {
-                !tree.main
-                    && self.managed_worktrees.contains(&tree.path)
-                    && self.group_path(&tree.project.path) == project
-            })
+            .filter(move |tree| self.is_managed_worktree(project, tree))
+    }
+
+    /// For a row already taken from this project's Git listing.
+    pub fn is_managed_worktree(&self, project: &str, tree: &caelum_protocol::GitWorktree) -> bool {
+        !tree.main
+            && self.managed_worktrees.contains(&tree.path)
+            && self.group_path(&tree.project.path) == project
     }
 
     /// Switch to this exact checkout, including the main checkout. A project

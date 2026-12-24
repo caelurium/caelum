@@ -36,7 +36,7 @@ pub fn poll(live: &mut crate::live::Live, tx: &mut rune::Tx) -> bool {
         return false;
     }
     let now_sec = caelum_core::application::presentation::now() / 1_000;
-    tx.wake_after(std::time::Duration::from_secs(1));
+    crate::state::wake::next_second(tx);
     if live.task_rail.last_tick_second != Some(now_sec) {
         live.task_rail.last_tick_second = Some(now_sec);
         true

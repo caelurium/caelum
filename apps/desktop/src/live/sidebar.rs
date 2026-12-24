@@ -12,10 +12,10 @@ mod vm;
 
 pub(super) use session::preview;
 
-use std::rc::Rc;
+use std::{collections::HashSet, rc::Rc};
 
 use super::select_feed;
-use caelum_core::application::{FeedSession, Workspace as Application};
+use caelum_core::application::{FeedSession, Scope, Workspace as Application};
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{Kit, ScrollBar, ScrollBarStyle, glyphs};
 
@@ -52,7 +52,7 @@ impl Recency {
 pub struct State {
     sections: sections::Sections,
     badges: badge::State,
-    discovered: std::collections::HashSet<String>,
+    discovered: Vec<String>,
     recency: Recency,
     collapsed: std::collections::HashSet<group::Group>,
     navigation: feed::Navigation,
@@ -60,7 +60,7 @@ pub struct State {
     visible: list::Visible,
     query: Option<(Feed, String, bool)>,
     search_cursor: Option<FeedSession>,
-    refreshed_projects: std::collections::HashSet<String>,
+    refreshed_projects: Vec<String>,
     reveal_selected: bool,
     selected: Option<FeedSession>,
 }
@@ -85,6 +85,25 @@ impl Default for State {
             selected: None,
         }
     }
+}
+
+// The common case is an unchanged ordered list on an animation tick. Rebuild
+// the membership set only when paths change, including removals and reorders.
+fn added_projects<'a>(
+    previous: &mut Vec<String>,
+    paths: impl Iterator<Item = &'a str> + Clone,
+) -> Vec<String> {
+    if paths.clone().eq(previous.iter().map(String::as_str)) {
+        return Vec::new();
+    }
+    let known: HashSet<_> = previous.iter().map(String::as_str).collect();
+    let added = paths
+        .clone()
+        .filter(|path| !known.contains(path))
+        .map(str::to_owned)
+        .collect();
+    *previous = paths.map(str::to_owned).collect();
+    added
 }
 
 impl State {
@@ -122,27 +141,12 @@ impl State {
     }
 
     pub fn discover(&mut self, app: &mut Application) {
-        // All providers are discovered together. Avoid rebuilding their scopes
-        // and resolving every project's worktree root on every animation tick.
-        if self.discovered.len() == app.projects.len()
-            && app
-                .projects
-                .iter()
-                .all(|p| self.discovered.contains(&p.path))
-        {
-            return;
-        }
-        self.discovered.retain(|path| app.project_is_open(path));
-        for i in 0..app.projects.len() {
-            let path = &app.projects[i].path;
-            if self.discovered.insert(path.clone()) {
-                for provider in caelum_core::application::Provider::ALL {
-                    app.discover_sessions(caelum_core::application::Scope {
-                        project: app.projects[i].path.clone(),
-                        provider,
-                    });
-                }
-            }
+        let added = added_projects(
+            &mut self.discovered,
+            app.projects.iter().map(|p| p.path.as_str()),
+        );
+        if !added.is_empty() {
+            app.discover_session_lists(added.iter().flat_map(|path| Scope::for_project(path)));
         }
     }
     pub fn hidden(&mut self) {
@@ -167,34 +171,22 @@ impl State {
             .map(FeedSession::Local)
             .or_else(|| app.selected_feed_session());
         let restored = self.sections.remember(&feed, selected.as_ref(), panels, tx);
-        self.refreshed_projects
-            .retain(|path| feed.includes_project(app, path));
         if self
             .query
             .as_ref()
             .is_none_or(|(scope, _, _)| *scope != feed)
         {
             feed.refresh_pull_requests(app);
-            self.refreshed_projects = app
-                .projects
-                .iter()
-                .filter(|p| feed.includes_project(app, &p.path))
-                .map(|p| p.path.clone())
-                .collect();
+            self.refreshed_projects = feed.projects(app).map(str::to_owned).collect();
         } else {
-            let added: Vec<_> = app
-                .projects
-                .iter()
-                .filter(|p| {
-                    feed.includes_project(app, &p.path)
-                        && !self.refreshed_projects.contains(&p.path)
-                })
-                .map(|p| p.path.clone())
-                .collect();
+            let added = added_projects(&mut self.refreshed_projects, feed.projects(app));
             if !added.is_empty() {
+                // One refresh covers every linked checkout in a session group.
+                let mut refreshed = HashSet::new();
                 for path in added {
-                    app.refresh_feed_pull_requests(Some(&path));
-                    self.refreshed_projects.insert(path);
+                    if refreshed.insert(app.session_group(&path).to_owned()) {
+                        app.refresh_feed_pull_requests(Some(&path));
+                    }
                 }
             } else if self.selected != selected
                 && let Some(path) = app.active_project.clone()

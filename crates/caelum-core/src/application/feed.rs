@@ -56,16 +56,9 @@ impl Workspace {
         let scopes: Vec<_> = self
             .projects
             .iter()
-            .flat_map(|project| {
-                super::Provider::ALL.map(|provider| super::Scope {
-                    project: project.path.clone(),
-                    provider,
-                })
-            })
+            .flat_map(|p| super::Scope::for_project(&p.path))
             .collect();
-        for scope in scopes {
-            self.discover_sessions(scope);
-        }
+        self.discover_session_lists(scopes);
     }
 
     /// Show paired SSH sessions with their project while it is open. Files,
@@ -94,28 +87,38 @@ impl Workspace {
 
     /// Shared scope for the session feed and its pull requests, including linked checkouts.
     pub fn feed_includes_project(&self, path: &str, project: Option<&str>) -> bool {
-        self.project_is_open(path)
-            && match self.feed_project(project) {
-                Some(project) => self.session_group(path) == project,
-                // A personal checkout needs no local project group; keep it
-                // visible when the current project filter has nothing to name.
-                None => {
-                    self.preferences.session_scope == SessionScope::AllProjects
-                        || self
-                            .native_checkout(path)
-                            .is_some_and(|c| c.ssh_machine_id().is_some())
-                }
+        self.project_is_open(path) && self.in_feed_group(path, self.feed_project(project))
+    }
+
+    fn in_feed_group(&self, path: &str, group: Option<&str>) -> bool {
+        match group {
+            Some(project) => self.session_group(path) == project,
+            // A personal checkout needs no local project group; keep it
+            // visible when the current project filter has nothing to name.
+            None => {
+                self.preferences.session_scope == SessionScope::AllProjects
+                    || self
+                        .native_checkout(path)
+                        .is_some_and(|c| c.ssh_machine_id().is_some())
             }
+        }
+    }
+
+    /// These paths are already open. Don't search the project list again for each one.
+    pub fn feed_projects<'a>(
+        &'a self,
+        project: Option<&'a str>,
+    ) -> impl Iterator<Item = &'a str> + Clone {
+        let group = self.feed_project(project);
+        self.projects
+            .iter()
+            .map(|p| p.path.as_str())
+            .filter(move |path| self.in_feed_group(path, group))
     }
 
     /// Refresh even when Git's branch is unchanged, without changing session ownership.
     pub fn refresh_feed_pull_requests(&mut self, project: Option<&str>) {
-        let paths: Vec<_> = self
-            .projects
-            .iter()
-            .filter(|p| self.feed_includes_project(&p.path, project))
-            .map(|p| p.path.clone())
-            .collect();
+        let paths: Vec<_> = self.feed_projects(project).map(str::to_owned).collect();
         for path in paths {
             let mut branches: std::collections::BTreeSet<_> =
                 self.services.pull_request_branches(&path).collect();

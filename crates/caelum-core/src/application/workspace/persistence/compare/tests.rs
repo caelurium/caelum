@@ -2,6 +2,59 @@ use super::*;
 use crate::application::{ArchiveFixture, Attachment, Command, Event, Provider, Reply, Scope};
 use serde_json::{json, Value};
 
+#[test]
+#[ignore = "opt-in costs of persistence and completion checks with outstanding reads"]
+fn projection_cost_profile() {
+    let mut app = Workspace::default();
+    for i in 0..48 {
+        app.new_session(Scope {
+            project: format!("/worktrees/evaluation/task-{i}"),
+            provider: Provider::Codex,
+        });
+    }
+    for i in 0..221 {
+        let path = format!("/worktrees/evaluation/task-{i}");
+        app.services.checkouts.entry(path.clone()).or_default();
+        app.preferences.files.entry(path).or_default();
+    }
+    let snapshot = app.snapshot();
+    fn measure(label: &str, mut f: impl FnMut()) {
+        let mut times = vec![];
+        for _ in 0..360 {
+            let now = std::time::Instant::now();
+            f();
+            times.push(now.elapsed());
+        }
+        times.sort();
+        eprintln!(
+            "cost {label} p50 {:?} p95 {:?} max {:?}",
+            times[180], times[342], times[359]
+        );
+    }
+    measure("preferences", || {
+        assert!(app.matches_preferences(&snapshot.preferences))
+    });
+    for (label, count) in [("empty", 0), ("populated", 220)] {
+        for i in 0..count {
+            for provider in Provider::ALL {
+                let scope = Scope {
+                    project: format!("/worktrees/evaluation/task-{i}"),
+                    provider,
+                };
+                app.refresh_choices_for(scope.clone());
+                app.discover_sessions(scope);
+            }
+        }
+        eprintln!("pending {} {}", label, app.pending.len());
+        measure(&format!("queues-{label}"), || {
+            for index in 0..app.sessions.len() {
+                app.advance_queue(index);
+            }
+        });
+        measure(&format!("details-{label}"), || app.schedule_details());
+    }
+}
+
 fn workspace() -> Workspace {
     let mut app = Workspace::default();
     for project in ["/a", "/b", "/c"] {
@@ -172,6 +225,56 @@ fn projection_handles_forgotten_indices_and_live_file_overrides() {
     }
     app.services.checkouts.remove("/checkout-only");
     assert!(!app.matches_snapshot(&snapshot));
+}
+
+#[test]
+fn snapshots_keep_their_own_checkpoint_and_attachment_contents() {
+    let mut app = workspace();
+    app.sessions[0].record_checkpoint(crate::checkpoints::TurnCheckpoint {
+        id: "turn".into(),
+        tree_oid: "tree".into(),
+        ref_name: "refs/caelum/checkpoint".into(),
+        prompt_excerpt: "Check edits".into(),
+        created_at: 1,
+        turn_id: None,
+    });
+    let saved = app.snapshot();
+    let data = serde_json::to_value(&saved).unwrap();
+    assert_eq!(data["sessions"][0]["checkpoints"][0]["id"], "turn");
+    assert!(app.matches_snapshot(&serde_json::from_value(data).unwrap()));
+
+    app.sessions[0].checkpoints[0].turn_id = Some("provider-id".into());
+    assert!(!app.matches_snapshot(&saved));
+    assert_eq!(saved.sessions[0].checkpoints[0].turn_id, None);
+    let next = app.snapshot();
+    app.sessions[0].attachments[0].content = "other context".into();
+    assert!(!app.matches_snapshot(&next));
+    assert_eq!(next.sessions[0].attachments[0].content, "saved context");
+    app.sessions[0].attachments[0].content = "saved context".into();
+    assert!(app.matches_snapshot(&next));
+    let pending = app.snapshot();
+    app.sessions[0].attachments.clear();
+    assert!(!app.matches_snapshot(&pending));
+    assert_eq!(pending.sessions[0].attachments[0].content, "saved context");
+}
+
+#[test]
+fn file_projection_detects_extra_keys_even_when_the_other_map_covers_every_saved_path() {
+    let mut app = workspace();
+    for path in ["/b", "/d"] {
+        app.preferences.files.entry(path.into()).or_default();
+        app.services.checkouts.entry(path.into()).or_default();
+    }
+    let saved = app.snapshot();
+    for path in ["/a", "/c", "/e"] {
+        app.services.checkouts.entry(path.into()).or_default();
+        assert!(!app.matches_snapshot(&saved));
+        app.services.checkouts.remove(path);
+        app.preferences.files.entry(path.into()).or_default();
+        assert!(!app.matches_snapshot(&saved));
+        app.preferences.files.remove(path);
+        assert!(app.matches_snapshot(&saved));
+    }
 }
 
 #[test]

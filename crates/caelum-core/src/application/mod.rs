@@ -39,7 +39,7 @@ pub use notifications::Notification;
 pub use paste::PasteKind;
 pub use persistence::{
     MonitorKind, MonitorPreferences, Preferences, RecoveryCopy, RecoveryPreview, SavedSession,
-    Snapshot, Store, StoreLock, TranscriptDensity,
+    Snapshot, SnapshotList, Store, StoreLock, TranscriptDensity,
 };
 pub use runtime::{Command, Event, OpenCodeMove, ProviderRuntime, Reply, Runtime};
 pub use services::{Checkout, Review, Services, Task, TaskReply};
@@ -123,6 +123,15 @@ pub struct Scope {
 }
 
 impl Scope {
+    pub fn for_project(project: &str) -> impl Iterator<Item = Self> + '_ {
+        Provider::for_project(Some(project))
+            .iter()
+            .map(move |&provider| Self {
+                project: project.to_owned(),
+                provider,
+            })
+    }
+
     pub fn provider_available(&self) -> bool {
         Provider::for_project(Some(&self.project)).contains(&self.provider)
     }

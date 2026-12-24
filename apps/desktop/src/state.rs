@@ -326,6 +326,21 @@ impl Workspace {
     }
 }
 
+// Poll also runs on animation and input. Re-arming a timer must replace its
+// previous deadline, even when rounding changes the relative delay slightly.
+pub(crate) mod wake {
+    use rune::{Tx, WakeKey};
+
+    const TICK: WakeKey = WakeKey::new(1);
+    pub const WORKTREE_CLEANUP: WakeKey = WakeKey::new(2);
+    pub const AUTOMATION_CLEANUP: WakeKey = WakeKey::new(3);
+    pub const VM_AUTO_STOP: WakeKey = WakeKey::new(4);
+
+    pub fn next_second(tx: &mut Tx) {
+        tx.wake_at_key(TICK, tx.clock().trunc() + 1.);
+    }
+}
+
 pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     s.clock = now;
     let feedback_expired = s.copy_feedback.expire(now);
@@ -375,7 +390,7 @@ pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
             && live.visible_work()
         {
             changed |= tick;
-            tx.wake_after(Duration::from_secs(1));
+            wake::next_second(tx);
         }
         if s.inspector.is_open() && live.panels.inspector == crate::panels::Screen::Files {
             changed |= crate::panels::poll_files(live, tx);

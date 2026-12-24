@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+#[ignore = "opt-in CPU measurement"]
+fn monitor_cost_profile() {
+    let mut s = crate::evaluation::workspace();
+    s.performance.preview();
+    let mut history = s.performance.history.borrow_mut();
+    let h = history.as_mut().unwrap();
+    let f = *h.frames.back().unwrap();
+    h.frames.resize(600, f);
+    let start = Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(Snapshot::new(h, Instant::now()));
+    }
+    eprintln!("snapshot {:?}", start.elapsed() / 1000);
+    drop(history);
+    let kit = crate::theme::kit(true);
+    let prefs = MonitorPreferences::default();
+    let start = Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(view(&s, &kit, 1280., &prefs));
+    }
+    eprintln!("dock view {:?}", start.elapsed() / 1000);
+}
+
+#[test]
 fn idle_time_affects_fps_but_not_frame_work_or_spike_attribution() {
     let now = Instant::now();
     let mut h = History::default();

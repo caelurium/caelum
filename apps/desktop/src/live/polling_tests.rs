@@ -3,6 +3,42 @@ use caelum_core::application::{Attachment, Command, Provider, Reply, Scope};
 use serde_json::json;
 use std::{hint::black_box, time::Instant};
 
+mod frames;
+
+#[test]
+fn cleanup_deadline_survives_motion_and_a_sleep_past_the_due_date() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let mut state = Workspace::live(None);
+    live_mut(&mut state).app.set_weekly_worktree_cleanup(true);
+    let mut rt = rune::Runtime::new(
+        state,
+        |_, _| rune::col(),
+        (800., 620.),
+        rune::Env::default(),
+    );
+    rt.set_wall_time(UNIX_EPOCH + Duration::from_secs(1_800_000_000));
+    rt.poll = Some(|s, _, tx| crate::checkouts::poll_cleanup(live_mut(s), tx.unix_ms() as u64, tx));
+    rt.frame(0.);
+    let week = Duration::from_secs(7 * 24 * 60 * 60);
+    assert_eq!(rt.next_wake(), Some(week));
+    for _ in 0..120 {
+        rt.frame(1. / 120.);
+    }
+    rt.advance_wall_time(week);
+    rt.notify_clock_change(rune::ClockChangeKind::SystemClockAdjusted);
+    assert_eq!(rt.next_wake(), Some(Duration::ZERO));
+    rt.frame(0.);
+    assert!(
+        live(&rt.state)
+            .app
+            .preferences
+            .worktree_cleanup_last_run_ms
+            .is_some()
+    );
+    assert_eq!(rt.next_wake(), Some(week));
+}
+
 fn settle_store(live: &mut Live) {
     for (id, command) in live.app.commands() {
         if matches!(command, Command::Save(..)) {

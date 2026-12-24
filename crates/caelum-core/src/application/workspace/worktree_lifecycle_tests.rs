@@ -193,6 +193,12 @@ fn batch_prune_reserves_turns_until_the_report_and_refreshes_afterward() {
     };
     assert!(!automatic);
     assert!(!guard.busy("/linked"));
+    // Completion processing must still report a reserved checkout with no prompts.
+    app.advance_queue(index);
+    assert!(app.sessions[index]
+        .error
+        .take()
+        .is_some_and(|error| error.contains("cleaned up")));
     assert!(!app.send(index, "start a competing turn".into()));
     assert!(app.sessions[index]
         .error

@@ -686,7 +686,7 @@ impl Workspace {
                         && !child.working()
                     {
                         child.draft = draft.text;
-                        child.attachments = draft.attachments;
+                        child.attachments = draft.attachments.into();
                         child.completion_caret = Some(child.draft.len());
                     } else if !child.forgotten() {
                         self.sessions[index].error=Some("Branch created, but its draft was already in use. The original prompt is unchanged.".into());

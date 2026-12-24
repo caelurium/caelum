@@ -539,7 +539,7 @@ pub(crate) fn section(
             Some(note) => format!("{branch} · {status} · {note}"),
             None => format!("{branch} · {status}"),
         };
-        let managed = app.managed_worktrees(project).any(|t| t.path == tree.path);
+        let managed = app.is_managed_worktree(project, tree);
         let origin = worktree_key(&tree.project.path, managed);
         let enabled = app.checkout_available(&tree.project.path);
         let title = row()

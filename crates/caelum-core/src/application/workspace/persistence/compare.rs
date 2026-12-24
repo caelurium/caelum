@@ -164,23 +164,16 @@ impl Workspace {
             return false;
         }
 
-        if files.keys().any(|path| !saved.files.contains_key(path))
-            || self
-                .services
-                .checkouts
-                .keys()
-                .any(|path| !path.is_empty() && !saved.files.contains_key(path))
-        {
-            return false;
-        }
+        // The snapshot contains the sorted union. Consume each input once;
+        // unmatched live keys (including any skipped in the middle) remain
+        // in their iterator and fail the final check.
+        let mut files = files.iter().peekable();
+        let mut checkouts = self.services.checkouts.iter().peekable();
+        checkouts.next_if(|(path, _)| path.is_empty());
         let empty = FileWorkspace::default();
-        saved.files.iter().all(|(path, saved)| {
-            let checkout = self
-                .services
-                .checkouts
-                .get(path)
-                .filter(|_| !path.is_empty());
-            let current = files.get(path);
+        for (path, saved) in &saved.files {
+            let current = files.next_if(|(p, _)| *p == path).map(|(_, f)| f);
+            let checkout = checkouts.next_if(|(p, _)| *p == path).map(|(_, c)| c);
             if current.is_none() && checkout.is_none() {
                 return false;
             }
@@ -191,12 +184,16 @@ impl Workspace {
                 expanded,
                 line,
             } = current.unwrap_or(&empty);
-            *scroll == saved.scroll
-                && *expanded == saved.expanded
-                && *line == saved.line
-                && checkout.map_or(tabs, |c| &c.tabs) == &saved.tabs
-                && checkout.map_or(selected, |c| &c.selected_file) == &saved.selected
-        })
+            if *scroll != saved.scroll
+                || *expanded != saved.expanded
+                || *line != saved.line
+                || checkout.map_or(tabs, |c| &c.tabs) != &saved.tabs
+                || checkout.map_or(selected, |c| &c.selected_file) != &saved.selected
+            {
+                return false;
+            }
+        }
+        files.next().is_none() && checkouts.next().is_none()
     }
 }
 
