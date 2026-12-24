@@ -4,6 +4,39 @@ use reqwest::blocking::Client;
 use std::os::unix::fs::PermissionsExt;
 
 #[test]
+#[ignore = "opt-in UI-thread cost of API requests in a populated workspace"]
+fn api_frame_profile() {
+    let mut app = Workspace::default();
+    for i in 0..221 {
+        let path = format!("/worktrees/evaluation/task-{i}");
+        app.projects
+            .push(serde_json::from_value(json!({"name":"task","path":path})).unwrap());
+        if i < 48 {
+            app.new_session(Scope {
+                project: path,
+                provider: Provider::Codex,
+            });
+        }
+    }
+    let mut measure = |name: &str, request: fn() -> routes::Request| {
+        let mut times = Vec::new();
+        for _ in 0..120 {
+            let call = request();
+            let start = std::time::Instant::now();
+            std::hint::black_box(call.apply(&mut app));
+            times.push(start.elapsed());
+        }
+        times.sort();
+        eprintln!(
+            "api {name} median {:?} p95 {:?} max {:?}",
+            times[60], times[114], times[119]
+        );
+    };
+    measure("sessions", || routes::Request::List);
+    measure("worktrees", || routes::Request::Worktrees);
+}
+
+#[test]
 fn project_groups_snapshot_membership_and_reject_invalid_changes_atomically() {
     let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
     let mut app = Workspace::default();

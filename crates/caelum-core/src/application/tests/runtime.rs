@@ -1,5 +1,60 @@
 use super::*;
 
+#[test]
+#[ignore = "opt-in cost of a provider discovery burst on a busy command lane"]
+fn discovery_backpressure_profile() {
+    let mut app = Workspace::default();
+    for _ in 0..48 {
+        app.new_background_session(scope(Provider::OpenCode, "/project"));
+    }
+    for i in 0..220 {
+        for provider in Provider::ALL {
+            let s = scope(provider, &format!("/worktrees/task-{i}"));
+            app.refresh_choices_for(s.clone());
+            app.discover_sessions(s);
+        }
+    }
+    let requests = app.commands();
+    let blocked = Gate::default();
+    let (tx, rx) = mpsc::channel();
+    let mut runtime = Runtime::with_executor(
+        {
+            let gate = blocked.clone();
+            Arc::new(move |_| {
+                let _ = tx.send(());
+                gate.wait();
+                Ok(Reply::Done)
+            })
+        },
+        Arc::new(|| {}),
+    );
+    let _release = Release(blocked, Gate::default());
+    for i in 0..8 {
+        runtime
+            .submit(
+                u64::MAX - i,
+                Command::List(scope(Provider::Codex, "/project")),
+            )
+            .unwrap();
+    }
+    for _ in 0..8 {
+        rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    }
+    let mut failed = 0;
+    let start = std::time::Instant::now();
+    for (id, command) in requests {
+        if let Err(e) = runtime.submit(id, command) {
+            failed += 1;
+            app.apply(Event::Completed(id, Err(e)));
+        }
+    }
+    eprintln!("rejected {failed} {:?}", start.elapsed());
+    assert!(
+        failed > 0,
+        "the discovery burst must fill the normal mailbox"
+    );
+}
+
 #[derive(Clone, Default)]
 struct Gate(Arc<(Mutex<bool>, std::sync::Condvar)>);
 

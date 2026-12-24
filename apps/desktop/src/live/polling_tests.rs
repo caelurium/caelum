@@ -3,6 +3,8 @@ use caelum_core::application::{Attachment, Command, Provider, Reply, Scope};
 use serde_json::json;
 use std::{hint::black_box, time::Instant};
 
+mod frames;
+
 fn settle_store(live: &mut Live) {
     for (id, command) in live.app.commands() {
         if matches!(command, Command::Save(..)) {

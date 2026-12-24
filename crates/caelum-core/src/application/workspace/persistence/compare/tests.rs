@@ -2,6 +2,59 @@ use super::*;
 use crate::application::{ArchiveFixture, Attachment, Command, Event, Provider, Reply, Scope};
 use serde_json::{json, Value};
 
+#[test]
+#[ignore = "opt-in costs of persistence and completion checks with outstanding reads"]
+fn projection_cost_profile() {
+    let mut app = Workspace::default();
+    for i in 0..48 {
+        app.new_session(Scope {
+            project: format!("/worktrees/evaluation/task-{i}"),
+            provider: Provider::Codex,
+        });
+    }
+    for i in 0..221 {
+        let path = format!("/worktrees/evaluation/task-{i}");
+        app.services.checkouts.entry(path.clone()).or_default();
+        app.preferences.files.entry(path).or_default();
+    }
+    let snapshot = app.snapshot();
+    fn measure(label: &str, mut f: impl FnMut()) {
+        let mut times = vec![];
+        for _ in 0..360 {
+            let now = std::time::Instant::now();
+            f();
+            times.push(now.elapsed());
+        }
+        times.sort();
+        eprintln!(
+            "cost {label} p50 {:?} p95 {:?} max {:?}",
+            times[180], times[342], times[359]
+        );
+    }
+    measure("preferences", || {
+        assert!(app.matches_preferences(&snapshot.preferences))
+    });
+    for (label, count) in [("empty", 0), ("populated", 220)] {
+        for i in 0..count {
+            for provider in Provider::ALL {
+                let scope = Scope {
+                    project: format!("/worktrees/evaluation/task-{i}"),
+                    provider,
+                };
+                app.refresh_choices_for(scope.clone());
+                app.discover_sessions(scope);
+            }
+        }
+        eprintln!("pending {} {}", label, app.pending.len());
+        measure(&format!("queues-{label}"), || {
+            for index in 0..app.sessions.len() {
+                app.advance_queue(index);
+            }
+        });
+        measure(&format!("details-{label}"), || app.schedule_details());
+    }
+}
+
 fn workspace() -> Workspace {
     let mut app = Workspace::default();
     for project in ["/a", "/b", "/c"] {
