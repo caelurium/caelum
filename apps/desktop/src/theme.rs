@@ -2,9 +2,11 @@ use caelum_core::application::{Preferences, TranscriptDensity};
 use rune::{Color, TextStyle, color::hex};
 use rune_kit::{Kit, MarkdownStyle};
 
+mod code;
 mod density;
 mod fonts;
 
+pub(crate) use code::{CODE_HEADER, diff_look, syntax};
 pub use density::{Density, density};
 pub use fonts::{families, font_families};
 
@@ -62,18 +64,30 @@ pub fn window(
 }
 
 // Keep the slot stable so changing themes preserves focus in unkeyed descendants.
-pub fn window_tint(k: &Kit, glass: bool) -> rune::El {
-    rune::el()
+pub fn window_tint(k: &Kit, glass: bool, translucent_sidebar: bool) -> rune::El {
+    let shell = rune::el()
         .key("window-tint")
         .absolute(0., 0.)
         .w_full()
         .h_full()
-        .fill(if glass {
-            k.alpha(k.c.surface_weak, if k.dark { 0.78 } else { 0.84 })
-        } else {
-            Color::TRANSPARENT
-        })
-        .a11y_hidden()
+        .a11y_hidden();
+    if glass {
+        shell.fill(k.alpha(k.c.surface_weak, if k.dark { 0.78 } else { 0.84 }))
+    } else if cfg!(target_os = "macos") && translucent_sidebar {
+        // One material spans the sidebar, drag band and gutters. The canvases
+        // above it stay opaque, so no tint seam appears at the traffic lights.
+        shell
+            .system_material(rune::SystemMaterial::Sidebar)
+            .fill(k.c.bg_deep)
+            .child(
+                rune::el()
+                    .w_full()
+                    .h_full()
+                    .fill(k.alpha(k.c.bg_deep, if k.dark { 0.82 } else { 0.87 })),
+            )
+    } else {
+        shell.fill(k.c.bg_deep)
+    }
 }
 
 pub(crate) fn help_look(k: &Kit) -> rune::HelpLook {
@@ -388,6 +402,13 @@ pub fn with_contrast(mut k: Kit, contrast: i8) -> Kit {
     k
 }
 
+pub(crate) fn thought(k: &Kit) -> MarkdownStyle {
+    markdown(k)
+        .body_font(k.ty.ui)
+        .text(k.c.text_muted)
+        .paragraph_margin(0., 6.)
+}
+
 pub fn markdown(k: &Kit) -> MarkdownStyle {
     let density = if k.ty.body.size < BODY_SIZE {
         TranscriptDensity::Compact
@@ -421,10 +442,10 @@ pub fn markdown(k: &Kit) -> MarkdownStyle {
         TranscriptDensity::Comfortable => (13.0, 20.0, 11.0, 20.0, 3.0, 4.5),
         TranscriptDensity::Relaxed => (13.5, 22.0, 14.0, 24.0, 5.0, 5.0),
     };
-    let (para, code_gap, list_gap) = match density {
-        TranscriptDensity::Compact => (8.0, (8.0, 16.0), list_gap),
-        TranscriptDensity::Comfortable => (12.0, (12.0, 18.0), list_gap),
-        TranscriptDensity::Relaxed => (14.0, (14.0, 26.0), list_gap),
+    let para = match density {
+        TranscriptDensity::Compact => 8.0,
+        TranscriptDensity::Comfortable => 12.0,
+        TranscriptDensity::Relaxed => 14.0,
     };
     MarkdownStyle::from_kit(k)
         .body_font(k.ty.body)
@@ -437,7 +458,7 @@ pub fn markdown(k: &Kit) -> MarkdownStyle {
         .heading_margin(2, para + 6.0, para)
         .heading_margin(3, para + 4.0, para * 0.8)
         .paragraph_margin(0.0, para)
-        .code_margin(code_gap.0, code_gap.1)
+        .code_margin(para, para)
         .inline_code_bg(k.c.layer_01)
         .inline_code_text(k.c.text_base)
         .inline_code_font(0.86, 450.0)
@@ -448,22 +469,17 @@ pub fn markdown(k: &Kit) -> MarkdownStyle {
             ..k.ty.mono
         })
         .code_block_padding(code_pad, code_pad)
-        .code_block_radius(7.0)
-        .code_block(k.c.layer_01, k.c.border_weak)
+        .code_block_radius(0.)
+        .code_block(k.c.layer_01, Color::TRANSPARENT)
+        .syntax_theme(syntax(k))
+        .diff(
+            code::line_wash(k, k.c.success.fg),
+            code::line_wash(k, k.c.danger.fg),
+        )
+        .diff_hunk(k.c.text_muted)
         .quote(k.c.border_strong, 2.0, 10.0, k.c.text_muted)
         .rule(k.c.border_weak)
         .link(k.c.text_accent)
         .link_underline(k.alpha(k.c.text_accent, 0.35))
         .list(list_indent, list_gap)
-}
-
-/// Inline patches sit on the conversation surface, with the theme's own selection colour.
-pub fn inline_diff(k: &Kit) -> Kit {
-    let mut k = k.clone();
-    // Sticky file headers must cover the lines scrolling behind them.
-    k.c.bg_base = k.c.surface_base;
-    k.c.layer_01 = k.c.bg_base;
-    k.c.info.icon = k.c.text_accent;
-    k.c.info.fg = k.c.text_accent;
-    k
 }

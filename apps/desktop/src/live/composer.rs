@@ -74,7 +74,8 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         key,
         move |s| edit_owner.text_mut(live_mut(s)),
         crate::completion::changed,
-    );
+    )
+    .transition(rune::Transition::none());
     let strip_gap = 4.0;
     let strip = index.and_then(|i| crate::subagents::composer_strip(s, k, i));
     let strip_space = strip
@@ -83,6 +84,7 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         .map_or(0.0, |r| r[3] + strip_gap);
     let context = col()
         .key(context_key.clone())
+        .transition(rune::Transition::none())
         .w_full()
         .max_h((280.0 - strip_space).clamp(0.0, 180.0))
         .gap(6.0)

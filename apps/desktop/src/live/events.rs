@@ -164,7 +164,9 @@ impl Live {
                 && s.remote_id.as_deref() == Some(id)
         });
         let (index, session) = owners.next()?;
-        if (self.secondary_session() == Some(index) && !self.base_obscured())
+        // The inbox renders the full reply, even beyond the list excerpt's cutoff.
+        if self.overview.previews_session(index)
+            || (self.secondary_session() == Some(index) && !self.base_obscured())
             || (self.app.selected == Some(index)
                 && self.panels.screen != Screen::Home
                 && self.panels.screen != Screen::Overview)

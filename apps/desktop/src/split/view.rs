@@ -683,31 +683,26 @@ fn secondary_pane(
     } else {
         0.72
     };
-    match orientation {
-        SplitOrientation::Vertical => {
-            pane = pane.child(rune::el().w_full().h(1.0).fill(pane_border).a11y_hidden());
-        }
-        SplitOrientation::Horizontal => {
-            pane = pane
-                .child(
-                    row()
-                        .key("split-bottom-header")
-                        .w_full()
-                        .h(34.0)
-                        .px(16.0)
-                        .gap(6.0)
-                        .center_y()
-                        .opacity(if secondary_active || !dim_inactive {
-                            1.0
-                        } else {
-                            0.65
-                        })
-                        .child(sec_heading)
-                        .child(rune::el().grow(1.0))
-                        .child(pane_actions(s, k, can_swap)),
-                )
-                .child(rune::el().w_full().h(1.0).fill(pane_border).a11y_hidden());
-        }
+    if orientation == SplitOrientation::Horizontal {
+        pane = pane
+            .child(
+                row()
+                    .key("split-bottom-header")
+                    .w_full()
+                    .h(34.0)
+                    .px(16.0)
+                    .gap(6.0)
+                    .center_y()
+                    .opacity(if secondary_active || !dim_inactive {
+                        1.0
+                    } else {
+                        0.65
+                    })
+                    .child(sec_heading)
+                    .child(rune::el().grow(1.0))
+                    .child(pane_actions(s, k, can_swap)),
+            )
+            .child(rune::el().w_full().h(1.0).fill(pane_border).a11y_hidden());
     }
     pane.child(content.grow(1.0).min_h(0.0).opacity(content_opacity))
 }

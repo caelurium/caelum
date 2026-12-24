@@ -2,6 +2,45 @@ use super::*;
 use std::collections::HashSet;
 
 #[test]
+fn monograms_use_the_first_two_words_including_camel_case() {
+    for (name, expected) in [
+        ("developer-tools", "DT"),
+        ("boat-cli-rs", "BC"),
+        ("caelurium-infra", "CI"),
+        ("_release__notes_", "RN"),
+        ("docs.site", "DS"),
+        ("  cloud  \t workspace ", "CW"),
+        ("localCheckout", "LC"),
+        ("OpenSource-tools", "OS"),
+        ("HTTPServer", "HS"),
+        ("équipeMobile", "ÉM"),
+    ] {
+        assert_eq!(monogram(name), expected, "{name}");
+    }
+}
+
+#[test]
+fn single_word_monograms_use_up_to_two_uppercase_alphanumerics() {
+    for (name, expected) in [
+        ("rune", "RU"),
+        ("website", "WE"),
+        ("caelum", "CA"),
+        ("glance", "GL"),
+        ("singularity", "SI"),
+        ("@v2", "V2"),
+        ("rust___", "RU"),
+        ("x", "X"),
+        ("å", "Å"),
+        ("東京", "東京"),
+        ("ßeta", "SS"),
+        ("-._", "·"),
+        ("", "·"),
+    ] {
+        assert_eq!(monogram(name), expected, "{name}");
+    }
+}
+
+#[test]
 fn open_projects_get_distinct_colours_without_recolouring_existing_roots_or_worktrees() {
     let mut app = Workspace::default();
     for name in [

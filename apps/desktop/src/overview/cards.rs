@@ -10,14 +10,14 @@ use caelum_core::{
     host_stats::HostHistory,
     remote::{Activity, Checkout, Monitor, SshMachine},
 };
-use rune::{El, ScrollSpec, TextStyle, col, el, icon, row, text};
+use rune::{El, ScrollSpec, col, icon, row, text};
 use rune_kit::{Kit, ScrollBar};
 
 #[cfg(test)]
 mod tests;
 
 pub(super) fn view(s: &Workspace, pane_width: f32, compact: bool, k: &Kit) -> El {
-    let paired = pane_width >= 690.;
+    let paired = pane_width >= 440.;
     let gap = if compact { 12. } else { 18. };
     let card_width = if paired {
         (pane_width - gap) / 2. - 28.
@@ -33,12 +33,11 @@ pub(super) fn view(s: &Workspace, pane_width: f32, compact: bool, k: &Kit) -> El
     } else {
         col()
     };
-    col()
+    resources
         .key("overview-cards")
         .w_full()
         .gap(gap)
-        .child(section_card("Sessions", activity_card(s, compact, k), k))
-        .child(resources.w_full().gap(gap).children([machines, usage]))
+        .children([machines, usage])
 }
 
 fn section_card(title: &str, body: El, k: &Kit) -> El {
@@ -48,80 +47,6 @@ fn section_card(title: &str, body: El, k: &Kit) -> El {
         .gap(6.0)
         .child(ui::group_heading(title, k))
         .child(ui::group_surface(k).py(12.).grow(1.).child(body))
-}
-
-fn activity_card(s: &Workspace, compact: bool, k: &Kit) -> El {
-    let l = live(s);
-    let hist = l.app.activity_histogram(l.feed.displayed_at());
-    let peak = hist.days.iter().copied().max().unwrap_or(1).max(1) as f32;
-    let max_bar = if compact { 50.0 } else { 86.0 };
-    let mut bars = row()
-        .w_full()
-        .h(max_bar)
-        .gap(if compact { 5.0 } else { 9.0 })
-        .items_end();
-    for (idx, count) in hist.days.iter().copied().enumerate() {
-        let days_ago = 13 - idx;
-        let when = match days_ago {
-            0 => "Today".to_owned(),
-            1 => "Yesterday".to_owned(),
-            n => format!("{n} days ago"),
-        };
-        let label = format!(
-            "{when} · {count} {}",
-            if count == 1 { "session" } else { "sessions" }
-        );
-        let h = if count == 0 {
-            4.0
-        } else {
-            (count as f32 / peak * max_bar).max(10.0)
-        };
-        let fill = if count == 0 {
-            k.alpha(k.c.text_accent, 0.14)
-        } else {
-            k.alpha(k.c.text_accent, 0.85)
-        };
-        bars = bars.child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .h_full()
-                .justify_end()
-                .child(el().w_full().h(h).radius(4.0).fill(fill))
-                .role("img")
-                .label(&label)
-                .help(label),
-        );
-    }
-    let delta = hist.delta_percent.map(|pct| {
-        let sign = if pct >= 0 { "+" } else { "" };
-        let tone = if pct >= 0 {
-            k.c.success.fg
-        } else {
-            k.c.danger.fg
-        };
-        text(format!("{sign}{pct}%"))
-            .font(k.ty.small_medium)
-            .color(tone)
-    });
-    col()
-        .key("overview-card-activity")
-        .gap(10.0)
-        .child(
-            row()
-                .w_full()
-                .items_end()
-                .flex_wrap()
-                .gap(7.0)
-                .child(
-                    text(hist.total.to_string())
-                        .font(TextStyle::new(20.0, 600.0))
-                        .color(k.c.text_base),
-                )
-                .child(ui::caption("last 14 days", k))
-                .children(delta),
-        )
-        .child(bars)
 }
 
 fn machines_card(s: &Workspace, width: f32, k: &Kit) -> El {

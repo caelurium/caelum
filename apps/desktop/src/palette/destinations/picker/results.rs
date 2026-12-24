@@ -53,7 +53,6 @@ impl Child {
 }
 
 pub(super) struct Results {
-    pub(super) general: bool,
     pub(super) groups: Vec<Group>,
     pub(super) choices: Vec<Choice>,
 }
@@ -65,11 +64,13 @@ impl Results {
         let home = l.panels.screen == Screen::Home;
         let selected = crate::checkouts::displayed_checkout(l);
         let mut choices = Vec::new();
-        let general = home
-            && picker.anchor.as_deref() != Some("open-launcher")
-            && (query.is_empty() || "no project".contains(&query));
-        if general {
-            choices.push(Choice::General);
+        if home && picker.anchor.as_deref() != Some("open-launcher") {
+            if matches_terms(&query, &["no project", "general chat"]) {
+                choices.push(Choice::General);
+            }
+            if app.projects.is_empty() && matches_terms(&query, &["open folder"]) {
+                choices.push(Choice::OpenFolder);
+            }
         }
         let mut groups = Vec::new();
         let mut seen = HashSet::new();
@@ -187,11 +188,7 @@ impl Results {
                 children,
             });
         }
-        Self {
-            general,
-            groups,
-            choices,
-        }
+        Self { groups, choices }
     }
 }
 

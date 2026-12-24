@@ -1,6 +1,18 @@
 //! Shared virtualized source and patch surfaces for Files, Changes and reviews.
-use rune_kit::diff::{self, DiffState, FileDiff};
+use crate::{Workspace, theme};
+use rune_kit::diff::{self, DiffRowKind, DiffState, DiffView, FileDiff};
 use std::hash::{Hash, Hasher};
+
+pub(crate) fn patch(
+    k: &rune_kit::Kit,
+    get: impl Fn(&Workspace) -> &DiffState + 'static,
+    edit: impl Fn(&mut Workspace) -> &mut DiffState + 'static,
+) -> DiffView<Workspace> {
+    DiffView::new(get, edit)
+        .header_height(theme::CODE_HEADER)
+        .look(theme::diff_look(k))
+        .syntax_theme(theme::syntax(k))
+}
 
 /// Routed only by the focused code surface, so two visible diffs cannot consume
 /// each other's selection or steal copy/navigation from the composer.
@@ -124,7 +136,7 @@ pub fn snapshot(content: &str, path: &str, first: usize, k: &rune_kit::Kit) -> r
     let language = std::path::Path::new(path)
         .extension()
         .and_then(|v| v.to_str());
-    let spans = syntax::SyntaxTheme::from_kit(k).spans(
+    let spans = crate::theme::syntax(k).spans(
         &syntax::Highlighter::builtin().highlight(language, content),
         0,
     );
@@ -183,26 +195,33 @@ pub fn snapshot(content: &str, path: &str, first: usize, k: &rune_kit::Kit) -> r
         .scroll_bar(k)
 }
 
-/// Pinned Rune's unwrapped row metrics: file headers, actual gaps and code lines.
-/// Inline patches have no full-file context or annotations to add extra rows.
-pub fn inline_height(diff: &DiffState) -> f32 {
-    diff.files()
-        .iter()
-        .enumerate()
-        .map(|(index, file)| {
-            44.0 + if diff.collapsed(index) {
-                0.0
-            } else if file.hunks.is_empty() {
-                40.0
-            } else {
-                let lines: usize = file.hunks.iter().map(|h| h.lines.len()).sum();
-                let gaps = (0..=file.hunks.len())
-                    .filter(|&gap| diff.hidden(index, gap).is_some_and(|n| n > 0))
-                    .count();
-                lines as f32 * 20.0 + gaps as f32 * 32.0
-            }
-        })
-        .sum()
+/// Stop on a complete row. Use Rune's actual folded row sequence and only
+/// inspect the visible prefix, even for a patch with thousands of lines.
+pub fn inline_height(diff: &DiffState, full: bool) -> (f32, bool) {
+    // Leave room for three small replacements, each with an old and new line.
+    const LINE: f32 = 20.;
+    const COMPACT: f32 = 3. * (theme::CODE_HEADER + 2. * LINE);
+    let limit = if full {
+        rune::memo::window_layout("shell").map_or(400., |r| (r[3] * 0.5).clamp(240., 480.))
+    } else {
+        COMPACT
+    };
+    let mut height = 0.;
+    for i in 0..diff.row_count() {
+        let row = diff.row_meta(i).unwrap();
+        let next = height
+            + match row.kind {
+                DiffRowKind::FileHeader => theme::CODE_HEADER,
+                DiffRowKind::FileNote => 40.,
+                DiffRowKind::Gap(_) => 32.,
+                DiffRowKind::Line => LINE,
+            };
+        if next > limit {
+            return (height, true);
+        }
+        height = next;
+    }
+    (height, height > COMPACT)
 }
 
 impl Document {

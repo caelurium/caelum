@@ -9,8 +9,10 @@ const NEW_TAB: f32 = 20.;
 const SWITCHER: f32 = 24.;
 const MIN_WIDTH: f32 = 100.;
 const SCOPED_MIN_WIDTH: f32 = 124.;
-pub(super) const TITLE_START: f32 = 10.;
-pub(super) const TITLE_END: f32 = 26.;
+const TITLE_START: f32 = 10.;
+const TITLE_END: f32 = 26.;
+const PROJECT_MAX: f32 = 140.;
+const CRUMB_GAP: f32 = 7.;
 // Rune leaves room for the badge, then a shared close/status slot and
 // a fade on active, hovered and marked tabs.
 const WITH_SLOT: f32 = 38. + 20.;
@@ -53,6 +55,45 @@ pub(super) fn font(k: &rune_kit::Kit) -> rune::TextStyle {
         tracking: 0.,
         ..k.ty.ui_compact
     }
+}
+
+pub(super) fn title(label: &Label, k: &rune_kit::Kit, width: f32) -> rune::El {
+    let mut line = rune::row()
+        .pin(Some(TITLE_START), Some(0.), Some(TITLE_END), Some(0.))
+        .center_y()
+        .a11y_hidden();
+    if let Some(project) = label.breadcrumb {
+        line = line
+            .gap(CRUMB_GAP)
+            .child(
+                rune::text(project)
+                    .key("thread-project")
+                    .font(k.ty.ui_compact)
+                    .color(k.c.text_muted)
+                    .max_w(PROJECT_MAX.min(width * 0.32))
+                    .truncate(),
+            )
+            .child(rune::text("/").font(k.ty.ui_compact).color(k.c.text_faint));
+    }
+    line.child(
+        rune::text(label.title)
+            .key("group-title")
+            .font(font(k))
+            .color(if label.active {
+                k.c.text_base
+            } else {
+                k.c.text_muted
+            })
+            .group_color(k.c.text_base)
+            .truncate()
+            .min_w(0.)
+            .shrink(),
+    )
+}
+
+pub(super) fn breadcrumb_width(project: &str, k: &rune_kit::Kit) -> f32 {
+    let measure = |s| rune::text::measure(s, &[], k.ty.ui_compact, None).0.ceil();
+    measure(project).min(PROJECT_MAX) + measure("/") + 2. * CRUMB_GAP
 }
 
 // The slot is shared by close and activity. Reserve it even at rest so
@@ -153,6 +194,16 @@ fn chrome(label: &Label) -> f32 {
 
 fn widths(labels: &[Label], selected: Option<usize>, viewport: f32) -> Vec<f32> {
     let mut room = viewport - labels.len() as f32 * GAP;
+    if let [label] = labels
+        && label.breadcrumb.is_some()
+    {
+        // Keep + beside the title, even when a lone thread has a very short name.
+        return vec![
+            (TITLE_START + label.text_width + TITLE_END)
+                .clamp(100., 520.)
+                .min(room.max(0.)),
+        ];
+    }
     let mut widths: Vec<_> = labels
         .iter()
         .map(|l| l.text_width + chrome(l) + FADE)

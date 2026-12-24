@@ -8,7 +8,11 @@ fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         Some("light") => false,
         _ => cx.system_dark(),
     };
-    theme::window(preferences, dark, |k, glass| window(s, cx, k, glass))
+    // Settings replaces the workspace root, so its contents ride the root's fade.
+    let reduced = cx.is_reduced_motion();
+    theme::window(preferences, dark, |k, glass| {
+        crate::ui::workspace::mode(window(s, cx, k, glass), reduced)
+    })
 }
 
 pub(super) fn spec() -> AppSpec<Workspace> {

@@ -88,7 +88,7 @@ fn close_tab(rt: &mut Runtime<Workspace>, slot: usize) {
 }
 
 #[test]
-fn tabs_match_project_badges_and_preview_the_other_checkout_without_switching() {
+fn tabs_keep_project_badges_and_preview_the_other_checkout_without_switching() {
     let mut rt = design_runtime("session-feed", (1280., 1000.));
     let title = "Keep keyboard focus in the editor when switching between open projects";
     rt.update(|s, _| {
@@ -109,25 +109,39 @@ fn tabs_match_project_badges_and_preview_the_other_checkout_without_switching() 
     click(&mut rt, "t-local-0");
     rt.pointer_move(600., 200.);
     advance(&mut rt, 0.4);
-    let badge = |parent: &str| {
+    let marker = |parent: &str, key: &str| {
         let path = element(&rt, parent).path;
         rt.elements()
             .into_iter()
-            .find(|e| {
-                !e.exiting && e.path.starts_with(&path) && e.key.as_deref() == Some("project-badge")
-            })
+            .find(|e| !e.exiting && e.path.starts_with(&path) && e.key.as_deref() == Some(key))
             .unwrap()
-            .fill
     };
-    assert_eq!(
-        badge("t-local-0"),
-        badge("thread-group-project-/projects/caelum")
+    for (name, letters) in [
+        ("rune", Some("RU")),
+        ("tools", Some("DT")),
+        ("caelum", None),
+        ("website", None),
+    ] {
+        let tile = marker(
+            &format!("thread-group-project-/projects/{name}"),
+            "project-marker",
+        );
+        assert_eq!(tile.rect[2..], [20., 20.]);
+        assert_eq!(tile.radius, 5.);
+        assert_eq!(tile.fill.a > 0., letters.is_some());
+        let mark = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.path.starts_with(&tile.path) && e.role == "image");
+        assert_eq!(mark.as_ref().and_then(|e| e.label.as_deref()), letters);
+        if let Some(mark) = mark {
+            assert_eq!(mark.visible[2..], mark.rect[2..]);
+        }
+    }
+    assert_ne!(
+        marker("t-local-3", "project-badge").fill,
+        marker("t-local-0", "project-badge").fill
     );
-    assert_eq!(
-        badge("t-local-3"),
-        badge("thread-group-project-/projects/rune")
-    );
-    assert_ne!(badge("t-local-3"), badge("t-local-0"));
     let inactive = tab(&rt, 3).unwrap();
     assert!(tab(&rt, 0).unwrap().rect[2] > inactive.rect[2]);
     assert!(rt.find("thread-switcher-trigger").is_none());
@@ -212,6 +226,11 @@ fn crowded_tabs_reveal_selected_threads_and_switch_by_identity() {
     assert!(first.visible[2] >= first.rect[2] - 1.0);
     assert!(rt.find("thread-switcher-menu").is_none());
     assert!(element(&rt, "live-draft-0").focused);
+    // Page past the overflow chevron to reach the next tab's close button.
+    click(&mut rt, "overflow-end");
+    advance(&mut rt, 0.4);
+    let second = tab(&rt, 1).unwrap();
+    assert!(second.visible[2] >= second.rect[2] - 1.0);
     close_tab(&mut rt, 1);
     assert!(tab(&rt, 1).is_none());
     assert_eq!(live(&rt.state).app.selected, Some(0));

@@ -26,13 +26,14 @@ pub(crate) mod spend;
 pub(crate) mod transcript;
 
 pub use composer::composer;
-pub(crate) use heading::{browse_button, heading, session_badges, session_heading};
+pub(crate) use heading::{heading, session_badges, session_heading};
 pub(crate) use menus::archive_disabled;
 pub use menus::{delete_confirmation, new_general_session, overlays};
 pub(crate) use navigation::select_feed;
 pub(crate) use reading::{Bookmark, Place, ScrollFrame};
 pub use runtime::setup;
 pub(crate) use sidebar::SESSION_ROW_HEIGHT;
+pub(crate) use sidebar::decode_project_icon;
 pub use sidebar::on_key as sidebar_key;
 pub(crate) use sidebar::open_section;
 pub(crate) use sidebar::select as select_session;
@@ -239,6 +240,11 @@ impl Live {
             && self.attach_menu.is_none()
             && !self.models.is_open()
             && !crate::context::is_open_in(self)
+    }
+
+    pub(crate) fn toggle_peaceful_mode(&mut self) {
+        self.app.preferences.peaceful_mode = !self.app.preferences.peaceful_mode;
+        self.focus();
     }
 
     pub fn focus(&mut self) {

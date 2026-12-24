@@ -124,7 +124,7 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
         let mut rt = design_runtime("conversation-overview", size);
         assert_eq!(live(&rt.state).panels.screen, Screen::Overview);
         assert!(rt.find("overview-cards").is_none());
-        assert!(rt.find("overview-rail").is_none());
+        assert_eq!(rt.find("overview-rail").is_some(), size.0 >= 1280.);
         let first_request = element(&rt, "overview-session-1");
         assert!(first_request.visible[3] >= first_request.rect[3] - 1.0);
         assert!(tile_shows(
@@ -187,13 +187,14 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
         );
         click(&mut rt, "overview-tab-activity");
         for key in [
-            "overview-card-activity",
+            "stats-activity",
             "overview-machines",
             "overview-allowances",
             "overview-statistics",
         ] {
             assert!(rt.find(key).is_some(), "{key} at {size:?}");
         }
+        assert!(!tile_shows(&rt, "overview-scroll", "last 14 days"));
         assert!(rt.find("overview-requests").is_none());
         assert!(rt.find("overview-search").is_none());
         click(&mut rt, "overview-tab-sessions");
@@ -866,7 +867,7 @@ fn overview_opens_the_scoped_vm_thread_and_preserves_its_draft() {
 }
 
 #[test]
-fn request_shortcut_leads_to_the_actual_input_and_the_title_browses_prompts() {
+fn request_shortcut_leads_to_the_actual_input_and_the_menu_browses_prompts() {
     let mut rt = design_runtime("conversation-overview", (1280., 1000.));
     click(&mut rt, "overview-requests");
     key(&mut rt, Key::Enter, Mods::default());
@@ -881,9 +882,8 @@ fn request_shortcut_leads_to_the_actual_input_and_the_title_browses_prompts() {
     reveal(&mut rt, "live-session-0");
     click(&mut rt, "live-session-0");
     assert_eq!(live(&rt.state).app.selected, Some(0));
-    assert_eq!(live(&rt.state).app.selected, Some(0));
     let before = live(&rt.state).drafts[0].text.clone();
-    click(&mut rt, "conversation-heading");
+    choose_workspace_action(&mut rt, "Timeline");
     assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::Timeline));
     assert_eq!(live(&rt.state).commands.turns.as_ref().unwrap().index, 0);
     assert_eq!(live(&rt.state).drafts[0].text, before);
@@ -920,7 +920,7 @@ fn overview_status_filters_isolate_a_section_and_restore_disclosures() {
 }
 
 #[test]
-fn peaceful_mode_hides_tool_calls_and_reasoning_via_toolbar_settings_and_palette() {
+fn peaceful_mode_hides_tool_calls_and_reasoning_via_menu_settings_and_palette() {
     let mut rt = design_runtime("session-feed", (1024.0, 720.0));
     rt.update(|s, _| {
         let session = &mut live_mut(s).app.sessions[0];
@@ -949,7 +949,7 @@ fn peaceful_mode_hides_tool_calls_and_reasoning_via_toolbar_settings_and_palette
     assert!(rt.find("live-entry-0-t1").is_some());
     assert!(rt.find("live-entry-0-a1").is_some());
 
-    click(&mut rt, "peaceful-mode-toggle");
+    choose_workspace_action(&mut rt, "Peaceful mode");
     advance(&mut rt, 0.2);
     assert!(live(&rt.state).app.preferences.peaceful_mode);
     assert!(rt.find("live-entry-0-u1").is_some());
@@ -957,7 +957,7 @@ fn peaceful_mode_hides_tool_calls_and_reasoning_via_toolbar_settings_and_palette
     assert!(rt.find("live-entry-0-t1").is_none());
     assert!(rt.find("live-entry-0-a1").is_some());
 
-    click(&mut rt, "peaceful-mode-toggle");
+    choose_workspace_action(&mut rt, "Peaceful mode");
     advance(&mut rt, 0.2);
     assert!(!live(&rt.state).app.preferences.peaceful_mode);
     assert!(rt.find("live-entry-0-r1").is_some());

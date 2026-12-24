@@ -441,6 +441,14 @@ pub(crate) fn thread_rows(
                 }
             };
             let mut content = col().w_full().px(padding).py(density.row_py);
+            if let Entry::Line(index) | Entry::Step(index) = *e
+                && matches!(
+                    c.thread.lines[index].speaker,
+                    Speaker::Tool(_) | Speaker::ReasoningSummary
+                )
+            {
+                content = group::step(content, density, reduced);
+            }
             if let Entry::Line(index) = *e
                 && let Some(mark) = live(s).catchup.get(&rows_session)
                 && mark.reply == line_key(&c.thread.lines[index], index)
@@ -454,7 +462,7 @@ pub(crate) fn thread_rows(
                 return frame.row(line_key(&c.thread.lines[index], index).into_owned(), body);
             }
             if matches!(e, Entry::Step(_)) {
-                group::nested(body, padding, density, &kit)
+                group::nested(body, padding, &kit)
             } else {
                 body
             }
@@ -481,7 +489,7 @@ fn user(
         message.to_owned(),
         |source| {
             crate::diagrams::linked(
-                crate::diagrams::chat_markdown(s, k, owner, source),
+                crate::diagrams::markdown(s, k, owner, source),
                 session.clone(),
             )
         },
@@ -530,7 +538,7 @@ fn reply(
         reduced,
     }
     .render(s, k, item, || {
-        crate::diagrams::chat_markdown(s, k, owner, message)
+        crate::diagrams::markdown(s, k, owner, message)
     })
     .children((!partial).then(|| {
         crate::copy_feedback::response(s, k, copy_key, message.to_owned())
