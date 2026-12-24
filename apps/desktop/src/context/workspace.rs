@@ -34,9 +34,10 @@ fn open_menu(
     origin: String,
     selected: Option<String>,
 ) {
-    let checkout = panels::inspector_project(live(s));
-    let remote = live(s).managed_thread();
-    let terminal = panels::terminal_owner(live(s)).is_some();
+    let l = live(s);
+    let checkout = panels::inspector_project(l);
+    let remote = l.managed_thread();
+    let terminal = panels::terminal_owner(l).is_some();
     let mut menu = Menu::new();
     if selected.is_some() {
         menu = menu
@@ -73,7 +74,22 @@ fn open_menu(
                 .shortcut(crate::keys::TERMINAL_SHORTCUT_LABEL)
                 .enabled(terminal),
         )
-        .separator()
+        .separator();
+    if l.focused_session().is_some() {
+        if crate::split::composer_target(l).is_some() {
+            menu = menu.item(
+                Item::new("timeline", "Timeline")
+                    .key("timeline")
+                    .icon(&ui::CLOCK),
+            );
+        }
+        let mut peaceful = Item::new("peaceful", "Peaceful mode")
+            .key("peaceful-mode-toggle")
+            .icon(&ui::PEACEFUL);
+        peaceful.selected = Some(l.app.preferences.peaceful_mode);
+        menu = menu.item(peaceful).separator();
+    }
+    menu = menu
         .item(
             Item::new("new", "New session")
                 .icon(&crate::PLUS)
@@ -96,6 +112,8 @@ fn open_menu(
         "changes" if remote => crate::remote::open_changes(s),
         "changes" => panels::show(s, panels::Screen::Changes),
         "terminal" => panels::open_terminal(s, tx),
+        "timeline" => crate::commands::open_timeline(s),
+        "peaceful" => crate::live::live_mut(s).toggle_peaceful_mode(),
         "new" => s.new_session(),
         "open" => crate::live::open_project(s, tx),
         "settings" => panels::show(s, panels::Screen::Settings),

@@ -47,6 +47,12 @@ fn populated_machine_and_usage_rows_fit_inside_their_cards() {
         }
         let elements = rt.elements();
         let pane = rt.presented("main-pane").unwrap().0;
+        if width >= 800. {
+            let machines = rt.presented("overview-machines").unwrap().0;
+            let allowances = rt.presented("overview-allowances").unwrap().0;
+            assert_eq!(machines[1], allowances[1]);
+            assert!(machines[0] + machines[2] <= allowances[0]);
+        }
         for key in ["overview-card-machines", "overview-card-usage"] {
             let body = elements
                 .iter()

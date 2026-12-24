@@ -49,7 +49,7 @@ pub(crate) fn open(
     // Once the list has a review column, use it for subsequent results too.
     let split =
         split || (l.panels.screen == crate::panels::Screen::Overview && l.review_in_split());
-    l.overview.preview_requested = false;
+    l.overview.preview_mode = super::PreviewMode::Automatic;
     l.overview.cursor = Some(Target::PullRequest {
         project: project.clone(),
         url: url.clone(),

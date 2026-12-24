@@ -227,34 +227,3 @@ pub(crate) fn session_badges(s: &Workspace, k: &Kit, index: usize, split: bool) 
                 .flatten(),
         )
 }
-
-/// Keep the timeline visually distinct from the open-thread switcher beside it.
-pub(crate) fn browse_button(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
-    let l = s.live.as_ref()?;
-    let session = l.app.sessions.get(index)?;
-    let title = ui::tabs::title_line(session.display_title());
-    Some(
-        k.interactive(
-            row()
-                .size(24.0, 24.0)
-                .center()
-                .radius(6.0)
-                .hover_group()
-                .child(
-                    icon(&ui::CLOCK, 14.0)
-                        .color(k.c.icon_muted)
-                        .group_color(k.c.icon_base)
-                        .a11y_hidden(),
-                ),
-        )
-        .key("conversation-heading")
-        .role("button")
-        .label(format!("{title} · Timeline"))
-        .help("Find a prompt or reply in this conversation")
-        .focusable(true)
-        .focus_ring(1.5, 0.0, k.c.border_focus)
-        .on_press(move |s: &mut Workspace| {
-            crate::commands::browse_turns(super::live_mut(s), index, None)
-        }),
-    )
-}

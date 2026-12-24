@@ -2,6 +2,7 @@
 use serde_json::Value;
 
 use super::{entry_outcome, entry_visible, outcome, Entry, EntryKind, Outcome, Tool};
+use crate::remote::{Line, Speaker, ToolState};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TurnSummary {
@@ -18,6 +19,15 @@ pub struct TurnFile {
 }
 
 impl TurnFile {
+    fn path_only(path: String) -> Self {
+        Self {
+            path,
+            additions: None,
+            deletions: None,
+            patch: String::new(),
+        }
+    }
+
     pub fn counts(&self) -> Option<(u64, u64)> {
         self.additions.zip(self.deletions)
     }
@@ -90,14 +100,36 @@ pub fn turn_summary(entries: &[Entry], position: usize) -> Option<TurnSummary> {
     }
     let start = super::turn_start(entries, position).map_or(0, |index| index + 1);
 
-    let mut files = Vec::new();
+    let turn = &entries[start..boundary];
+    let files = turn_files(turn);
     let mut checks = Vec::new();
-    for entry in &entries[start..boundary] {
-        collect_edits(entry, &mut files);
+    for entry in turn {
         collect_checks(entry, &mut checks);
     }
     let summary = TurnSummary { files, checks };
     (!summary.is_empty()).then_some(summary)
+}
+
+/// Completed edits in a single turn, including work before the final reply.
+pub fn turn_files(turn: &[Entry]) -> Vec<TurnFile> {
+    let mut files = Vec::new();
+    for entry in turn {
+        collect_edits(entry, &mut files);
+    }
+    files
+}
+
+/// Managed VM tool records retain checkout-relative paths, but not patches.
+pub fn managed_turn_files(turn: &[Line]) -> Vec<TurnFile> {
+    let mut files = Vec::new();
+    for line in turn {
+        if line.speaker == Speaker::Tool(ToolState::Complete) && is_edit_name(&line.text) {
+            if let Some(path) = &line.tool_detail {
+                merge_file(&mut files, TurnFile::path_only(path.clone()));
+            }
+        }
+    }
+    files
 }
 
 fn is_edit_name(name: &str) -> bool {
@@ -152,15 +184,7 @@ fn collect_edits(entry: &Entry, files: &mut Vec<TurnFile>) {
 
     if patches.is_empty() {
         for path in paths {
-            merge_file(
-                files,
-                TurnFile {
-                    path,
-                    additions: None,
-                    deletions: None,
-                    patch: String::new(),
-                },
-            );
+            merge_file(files, TurnFile::path_only(path));
         }
         return;
     }

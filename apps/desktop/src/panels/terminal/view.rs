@@ -9,7 +9,7 @@ use super::{
     resize, scroll_terminal, select_terminal, terminal_key, terminal_owner,
 };
 
-const HANDLE_W: f32 = 16.0;
+const HANDLE_W: f32 = ui::workspace::GUTTER * 2.;
 const HEADER_H: f32 = 42.0;
 const MIN_PANE_W: f32 = 300.0;
 const MIN_WORKSPACE_W: f32 = 320.0;
@@ -17,8 +17,10 @@ const MIN_WORKSPACE_W: f32 = 320.0;
 /// Reserve a usable column on each side; share the space if neither minimum fits.
 fn width_bounds(available_width: f32, workspace: f32) -> (f32, f32) {
     let minimum = (available_width * 0.5).min(MIN_PANE_W);
-    let maximum = (available_width - workspace).max(minimum);
-    (minimum, maximum)
+    // At the split breakpoint let the terminal absorb the closed sidebar's
+    // gutter rather than narrowing two editors below their combined minimum.
+    let maximum = (available_width - workspace).max(minimum - ui::workspace::GUTTER);
+    (minimum.min(maximum), maximum)
 }
 
 /// Keep the conversation wider on first open; dragging may give either side more room.
@@ -261,50 +263,25 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32, scale: f32) -> 
         .w(width)
         .h_full()
         .min_h(0.0)
-        .pl(HANDLE_W * 0.5)
-        .pr(14.0)
-        .pt(14.0)
-        .pb(18.0)
-        .fill(k.c.bg_base)
+        .px(ui::workspace::GUTTER)
         .child(terminal_surface(header, status, screen, k))
         .child(handle)
 }
 
 fn terminal_surface(header: El, status: Option<El>, screen: El, k: &Kit) -> El {
-    let radius = k.radius.lg * 2.0;
-    // Clip the contents, leaving the frame free to cast a shadow into the gutter.
     let content = col()
         .w_full()
         .h_full()
-        .clip_rounded(radius)
-        .continuous_corners()
         .child(header)
         .child(col().w_full().px(SCREEN_PAD_X).child(ui::divider(k)))
         .children(status)
         .child(screen);
-    // A faint ambient edge keeps the elevation visible even on a black canvas.
-    let (fill, edge, ambient) = if k.dark {
-        (k.c.layer_01, k.c.border_base, 0.05)
-    } else {
-        (k.c.bg_base, k.c.border_weak, 0.08)
-    };
-    let surface = col()
+    ui::workspace::canvas(k, content)
         .key("terminal-surface")
-        .grow(1.0)
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .radius(radius)
-        .continuous_corners()
-        .fill(fill)
-        .border(1.0, edge)
-        .shadow(0.0, 18.0, k.alpha(k.c.text_base, ambient))
         .focus_ring_for("terminal-screen", 1.5, -1.5, k.c.border_focus)
         .on_press(|_: &mut Workspace| {})
         .role("region")
         .label("Checkout terminal")
-        .child(content);
-    k.elevate(surface, &k.elevation.md)
 }
 
 fn terminal_screen(tab: &terminal::Tab, cells: terminal::Cells, focused: bool, k: &Kit) -> El {

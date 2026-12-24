@@ -2,6 +2,7 @@
 mod badge;
 mod feed;
 mod group;
+mod icons;
 mod list;
 mod reorder;
 mod row;
@@ -26,8 +27,9 @@ use crate::{
 };
 use feed::Feed;
 use group::Item;
+pub(crate) use icons::decode as decode_project_icon;
 pub(crate) use sections::open_section;
-pub(crate) const SESSION_ROW_HEIGHT: f32 = row::HEIGHT;
+pub(crate) const SESSION_ROW_HEIGHT: f32 = row::HEIGHT + row::GAP;
 
 enum Recency {
     Paused {
@@ -86,6 +88,14 @@ impl Default for State {
 }
 
 impl State {
+    pub(super) fn start_project_icons(&mut self, wake: rune::Waker) {
+        self.badges.icons.start(wake);
+    }
+
+    pub(crate) fn seed_project_icon(&mut self, path: &str, image: rune::Image) {
+        self.badges.icons.seed(path, image);
+    }
+
     pub(crate) fn project_ink(&self, app: &Application, path: &str, k: &Kit) -> rune::Color {
         self.badges.ink(app, path, k)
     }
@@ -313,27 +323,12 @@ fn age(at: Option<u64>, now: u64) -> (String, Option<u64>) {
     )
 }
 
-pub fn sidebar(s: &Workspace, k: &Kit, translucent: bool) -> El {
-    let threads = threads(s, k)
+pub fn sidebar(s: &Workspace, k: &Kit) -> El {
+    threads(s, k)
         .px(12.0)
         .children(super::approval_rules::background(s, k, true))
         .child(ui::divider(k))
-        .child(ui::navigation::footer(live(s), k));
-    if translucent {
-        let tint = k.alpha(k.c.bg_deep, if k.dark { 0.82 } else { 0.87 });
-        col()
-            .key("workspace-sidebar-material")
-            .w_full()
-            .h_full()
-            .system_material(rune::SystemMaterial::Sidebar)
-            .fill(k.c.bg_deep)
-            .child(threads.linear_gradient(
-                std::f32::consts::PI,
-                [(0., k.c.bg_deep), (0.06, tint), (1., tint)],
-            ))
-    } else {
-        threads
-    }
+        .child(ui::navigation::footer(s, k))
 }
 
 fn grouped(l: &super::Live, rows: Vec<FeedSession>, projects: bool) -> Vec<Item> {
@@ -524,7 +519,10 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
                     } else {
                         rune::Color::TRANSPARENT
                     })
-                    .children((!compact && !all).then(|| l.feed.project_badge(&l.app, project, k)))
+                    .children(
+                        (!compact && !all)
+                            .then(|| l.feed.badges.sidebar_marker(&l.app, project, name, k)),
+                    )
                     .child(
                         text(if all { "All projects" } else { name })
                             .key("sidebar-project-name")

@@ -175,27 +175,35 @@ pub fn active(l: &Live, index: usize) -> Option<&QuestionPrompt> {
         .or_else(|| l.app.questions.iter().find(|p| belongs(p, session)))
 }
 
+pub(crate) fn visible_fields<'a>(
+    l: &Live,
+    prompt: &'a QuestionPrompt,
+) -> impl Iterator<Item = &'a Value> {
+    let visible = l
+        .forms
+        .drafts
+        .get(&key(prompt))
+        .map(|draft| answer(prompt, draft).active);
+    prompt.fields.iter().filter(move |field| {
+        visible
+            .as_ref()
+            .is_none_or(|keys| keys.iter().any(|k| field["key"] == *k))
+    })
+}
+
+pub(crate) fn question_title(prompt: &QuestionPrompt) -> Option<&str> {
+    let title = prompt.title.trim();
+    (!title.is_empty()
+        && !["Question", "Questions"]
+            .iter()
+            .any(|s| title.eq_ignore_ascii_case(s)))
+    .then_some(title)
+}
+
 pub(crate) fn preview(l: &Live, index: usize) -> Option<String> {
     let prompt = active(l, index)?;
-    let title = prompt.title.trim();
-    let question = if title.is_empty()
-        || ["Question", "Questions"]
-            .iter()
-            .any(|s| title.eq_ignore_ascii_case(s))
-    {
-        let visible = l
-            .forms
-            .drafts
-            .get(&key(prompt))
-            .map(|draft| answer(prompt, draft).active);
-        prompt
-            .fields
-            .iter()
-            .filter(|field| {
-                visible
-                    .as_ref()
-                    .is_none_or(|keys| keys.iter().any(|k| field["key"] == *k))
-            })
+    let question = question_title(prompt).unwrap_or_else(|| {
+        visible_fields(l, prompt)
             .find_map(|field| {
                 ["description", "label", "title"]
                     .iter()
@@ -203,9 +211,7 @@ pub(crate) fn preview(l: &Live, index: usize) -> Option<String> {
                     .find(|s| !s.trim().is_empty())
             })
             .unwrap_or("The agent has a question.")
-    } else {
-        title
-    };
+    });
     Some(caelum_core::application::presentation::excerpt(question))
 }
 

@@ -43,6 +43,7 @@ impl Live {
 
     fn start_locked(&mut self, store: Store, wake: Waker) {
         self.wake = Some(wake.clone());
+        self.feed.start_project_icons(wake.clone());
         self.media = crate::media::State::new(wake.clone());
         self.runtime = Some(Runtime::new(move || wake()));
         crate::composer::voice::refresh(self);

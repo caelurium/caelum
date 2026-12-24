@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn compact_titlebar_keeps_the_thread_and_dock_controls_in_reach() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    assert!(rt.find("conversation-heading").is_none());
+    assert!(rt.find("peaceful-mode-toggle").is_none());
+    let project = element(&rt, "thread-project");
+    let title = element(&rt, "group-title");
+    assert_eq!(project.text.as_deref(), Some("caelum"));
+    assert_eq!(title.text.as_deref(), Some("Refine the session workspace"));
+    let mut right = title.rect[0] + title.rect[2];
+    for key in [
+        "thread-tabs-new",
+        "files-toggle",
+        "terminal-toggle",
+        "workspace-trigger",
+    ] {
+        let button = element(&rt, key);
+        assert!(
+            button.rect[0] >= right && button.visible[2] >= 20.,
+            "{button:?}"
+        );
+        right = button.rect[0] + button.rect[2];
+    }
+    click(&mut rt, "files-toggle");
+    advance(&mut rt, 0.4);
+    assert_eq!(element(&rt, "files-toggle").expanded, Some(true));
+    click(&mut rt, "nav-changes");
+    assert_eq!(element(&rt, "files-toggle").expanded, Some(false));
+    click(&mut rt, "files-toggle");
+    assert_eq!(
+        crate::live::live(&rt.state).panels.inspector,
+        crate::panels::Screen::Files
+    );
+    click(&mut rt, "files-toggle");
+    advance(&mut rt, 0.4);
+    assert!(!rt.state.inspector.is_open());
+    click(&mut rt, "live-session-3");
+    advance(&mut rt, 0.4);
+    assert!(rt.find("thread-project").is_none());
+    assert!(rt.find("t-local-0").is_some() && rt.find("t-local-3").is_some());
+}
+
+#[test]
 fn resizing_with_an_inspector_keeps_one_navigation_surface() {
     let mut rt = design_runtime("messages", (1280., 900.));
     choose_workspace_action(&mut rt, "View local changes");
@@ -149,7 +191,8 @@ fn overview_shares_sidebar_visibility_and_width_with_conversations() {
         rt.pointer_up(x - 40., y);
         advance(&mut rt, 0.4);
         assert_eq!(element(&rt, "sidebar-pane").rect[2], 260.);
-        assert_eq!(element(&rt, "conversation-overview").rect[0], 260.);
+        assert_eq!(element(&rt, "workspace-canvas").rect[0], 260.);
+        assert_eq!(element(&rt, "conversation-overview").rect[0], 261.);
         assert!(element(&rt, "overview-tab-sessions").visible[0] >= 260.);
         assert!(element(&rt, "overview-filter-unread").visible[0] >= 260.);
         let draft = if open {
@@ -174,6 +217,9 @@ fn overview_swap_keeps_history_anchored_and_respects_reduced_motion() {
         let mut rt = design_runtime("session-feed", (800., 620.));
         rt.set_system_reduced_motion(reduced);
         click(&mut rt, "live-session-3");
+        assert_eq!(element(&rt, "conversation-pane").opacity, 1.);
+        assert_eq!(element(&rt, "live-transcript-3").opacity, 1.);
+        assert_eq!(element(&rt, "live-draft-3").opacity, 1.);
         advance(&mut rt, 0.4);
         let controls = [
             "sidebar-toggle",
@@ -199,6 +245,44 @@ fn overview_swap_keeps_history_anchored_and_respects_reduced_motion() {
             assert_eq!(element(&rt, pane).opacity, 1.);
             assert_eq!(positions(&rt), before);
         }
+    }
+}
+
+#[test]
+fn workspace_modes_fade_once_unless_motion_is_reduced() {
+    for reduced in [false, true] {
+        let mut rt = design_runtime("session-feed", (800., 620.));
+        rt.set_system_reduced_motion(reduced);
+        let mut swap = |pane: &str, open: fn(&mut Workspace)| {
+            rt.update(|s, tx| {
+                tx.animated();
+                open(s);
+            });
+            advance(&mut rt, 0.05);
+            let opacity = element(&rt, pane).opacity;
+            assert!(
+                opacity > 0. && (opacity == 1.) == reduced,
+                "{pane}: {opacity}, reduced={reduced}"
+            );
+            advance(&mut rt, 0.12);
+            assert_eq!(element(&rt, pane).opacity, 1., "{pane}");
+        };
+        swap("automations-page", crate::automations::open_active);
+        swap("home-canvas", crate::home::open);
+        swap("review-pane", |s| {
+            crate::panels::open_review(
+                s,
+                "/projects/caelum".into(),
+                "https://github.com/example/caelum/pull/1".into(),
+            )
+        });
+        swap("settings-page", |s| {
+            crate::panels::show(s, crate::panels::Screen::Settings)
+        });
+        key(&mut rt, Key::Escape, Mods::default());
+        assert_eq!(element(&rt, "review-pane").opacity == 1., reduced);
+        advance(&mut rt, 0.16);
+        assert_eq!(element(&rt, "review-pane").opacity, 1.);
     }
 }
 
@@ -258,10 +342,10 @@ fn translucent_theme_covers_the_window_even_with_sidebar_hidden() {
 }
 
 #[test]
-fn translucent_sidebar_follows_the_open_pane_only_on_macos() {
+fn translucent_sidebar_spans_the_shell_only_while_docked_on_macos() {
     let mut rt = design_runtime("messages", (800., 620.));
     assert!(rt.system_materials().is_empty());
-    let opaque = element(&rt, "shell").fill;
+    let opaque = element(&rt, "window-tint").fill;
     assert_eq!(opaque.a, 1.0);
     choose_workspace_action(&mut rt, "Settings…");
     advance(&mut rt, 0.3);
@@ -271,22 +355,20 @@ fn translucent_sidebar_follows_the_open_pane_only_on_macos() {
     advance(&mut rt, 0.4);
     if cfg!(target_os = "macos") {
         assert_eq!(element(&rt, "shell").fill.a, 0.0);
-        assert_eq!(element(&rt, "main-pane").fill.a, 1.0);
-        let pane = element(&rt, "sidebar-pane").rect;
+        assert_eq!(element(&rt, "workspace-canvas").fill.a, 1.0);
         let draws = rt.system_materials();
         assert_eq!(draws.len(), 1);
         assert_eq!(draws[0].material, rune::SystemMaterial::Sidebar);
         let (bounds, _) = draws[0].points(rt.window_scale());
-        assert!((bounds[0] - f64::from(pane[0])).abs() < 1.0);
-        assert!((bounds[2] - f64::from(pane[2])).abs() < 1.0);
-        assert!(bounds[1] >= f64::from(crate::ui::TITLEBAR_HEIGHT) - 1.0);
+        assert!(bounds[0].abs() < 1. && bounds[1].abs() < 1.);
+        assert!((bounds[2] - 800.).abs() < 1. && (bounds[3] - 620.).abs() < 1.);
     } else {
         assert!(rt.system_materials().is_empty());
     }
     click(&mut rt, "sidebar-toggle");
     advance(&mut rt, 0.4);
     assert!(rt.system_materials().is_empty());
-    assert_eq!(element(&rt, "shell").fill, opaque);
+    assert_eq!(element(&rt, "window-tint").fill, opaque);
 }
 
 #[test]

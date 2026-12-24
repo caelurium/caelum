@@ -522,14 +522,21 @@ fn inline_patches_fit_short_changes_and_shrink_when_files_collapse() {
             let preview = "patch-preview-0-opencode-tool-patch";
             let expand = "expand-patch-0-opencode-tool-patch";
             let compact = element(&rt, preview);
-            assert!(compact.rect[3] <= 206.0);
+            assert!(compact.rect[3] <= 218.0);
             assert!(
                 (compact.rect[3] - compact.visible[3]).abs() < 1.0,
                 "{scene} at {size:?}: {compact:?}"
             );
-            if scene == "patch-short" {
+            if scene != "patch-long" {
                 assert!(rt.find(expand).is_none());
-                let last = element(&rt, "df0.n1");
+                let last = element(
+                    &rt,
+                    if scene == "patch-short" {
+                        "df0.n1"
+                    } else {
+                        "df2.n1"
+                    },
+                );
                 assert!((last.visible[3] - last.rect[3]).abs() < 1.0);
                 assert!(
                     (compact.rect[1] + compact.rect[3] - last.rect[1] - last.rect[3] - 1.0).abs()
@@ -599,6 +606,22 @@ fn inline_patch_navigation_copy_and_selection_survive_theme_changes() {
     let owner = (0, "opencode-tool-patch".to_owned());
     let view = format!("tool-{}", crate::code_view::source_key("0", &owner.1));
     let draft = rt.state.live.as_ref().unwrap().drafts[0].text.clone();
+    // Three two-line edits now fit exactly. Add a fourth to exercise scrolling.
+    rt.update(|s, _| {
+        let entry = s.live.as_mut().unwrap().app.sessions[0]
+            .conversation
+            .entries
+            .iter_mut()
+            .find(|entry| entry.id == owner.1)
+            .unwrap();
+        let mut input: serde_json::Value = serde_json::from_str(&entry.input).unwrap();
+        let patch = input["patch"].as_str().unwrap();
+        input["patch"] =
+            format!("{patch}--- a/src/ui.rs\n+++ b/src/ui.rs\n@@ -1 +1 @@\n-old();\n+new();\n")
+                .into();
+        entry.input = input.to_string();
+    });
+    advance(&mut rt, 0.4);
     click(&mut rt, &view);
     rt.update(|s, _| {
         s.live
@@ -628,7 +651,7 @@ fn inline_patch_navigation_copy_and_selection_survive_theme_changes() {
             });
             advance(&mut rt, 0.8);
             let palette = crate::theme::appearance(dark, family, "theme");
-            assert_eq!(element(&rt, &view).fill, palette.c.bg_base);
+            assert_eq!(element(&rt, &view).fill, palette.c.surface_base);
             let header = rt
                 .elements()
                 .into_iter()
@@ -639,7 +662,8 @@ fn inline_patch_navigation_copy_and_selection_survive_theme_changes() {
                         && e.visible[3] > 0.0
                 })
                 .unwrap();
-            assert_eq!(header.fill, palette.c.bg_base);
+            assert_eq!(header.fill, palette.c.layer_01);
+            assert_eq!(header.rect[3], 32.);
             assert_eq!(
                 rt.state.live.as_ref().unwrap().patches[&owner]
                     .diff

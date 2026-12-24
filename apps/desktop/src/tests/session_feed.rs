@@ -36,7 +36,7 @@ fn assert_current_project(rt: &Runtime<Workspace>, name: &str, path: &str) {
     let check = element(rt, "current-project-check");
     assert!(check.path.starts_with(&heading.path) && check.visible[2] > 0.);
     assert!(rt.elements().iter().any(|e| !e.exiting
-        && e.key.as_deref() == Some("project-badge")
+        && e.key.as_deref() == Some("project-marker")
         && e.path.starts_with(&heading.path)));
 }
 

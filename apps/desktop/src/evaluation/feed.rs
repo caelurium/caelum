@@ -6,6 +6,25 @@ mod machines;
 
 const NOW: u64 = 1_800_000_000_000;
 
+pub(super) fn design_project(l: &mut Live, project: &str) {
+    use std::sync::LazyLock;
+    static ICONS: LazyLock<[rune::Image; 2]> = LazyLock::new(|| {
+        let website = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+            <rect width="32" height="32" rx="8" fill="#5362d5"/>
+            <path fill="white" d="M16 4Q16 16 28 16Q16 16 16 28Q16 16 4 16Q16 16 16 4Z"/>
+        </svg>"##;
+        [include_bytes!("../../assets/icon.png").as_slice(), website]
+            .map(|bytes| crate::live::decode_project_icon(bytes).expect("fixture project icon"))
+    });
+    l.app.projects.push(caelum_protocol::ProjectInfo {
+        name: "caelum".into(),
+        path: project.into(),
+    });
+    l.feed.seed_project_icon(project, ICONS[0].clone());
+    l.feed
+        .seed_project_icon("/projects/website", ICONS[1].clone());
+}
+
 fn active_step(session: &mut Session, title: &str) {
     session.conversation.set_working(true);
     session
@@ -458,6 +477,12 @@ fn overview(l: &mut Live) {
     let session = &mut l.app.sessions[1];
     session.title = "Reconnect after sleep".into();
     session.remote_id = Some("reconnect-example".into());
+    session.conversation.entries.push(Entry::new(
+        "reconnect".into(),
+        EntryKind::User,
+        "Reconnect to the remote workspace when the laptop wakes up.".into(),
+        true,
+    ));
     l.app.questions.push(caelum_protocol::QuestionPrompt {
         provider: session.scope.provider.as_str().into(),
         project_path: session.scope.project.clone(),
@@ -472,6 +497,17 @@ fn overview(l: &mut Live) {
     let adapters = &mut l.app.sessions[2];
     adapters.title = "Review the provider adapters".into();
     adapters.unread = true;
+    let mut edit = Entry::new(
+        "model-selection".into(),
+        EntryKind::Tool,
+        String::new(),
+        true,
+    );
+    edit.name = "fileChange".into();
+    edit.metadata = json!({"changes":[
+        {"path":"src/providers.rs","diff":"@@ -1 +1,2 @@\n-defaults.model = model;\n+let provider = defaults.for_provider(id);\n+provider.model = model;"},
+        {"path":"tests/providers.rs","diff":"@@ -1 +1,2 @@\n switch_provider();\n+assert_eq!(model(), saved);"}
+    ]});
     adapters.conversation.entries.extend([
         Entry::new(
             "defaults".into(),
@@ -479,21 +515,30 @@ fn overview(l: &mut Live) {
             "Check that switching providers preserves each model selection.".into(),
             true,
         ),
+        edit,
         Entry::new(
             "adapters".into(),
             EntryKind::Assistant,
-            "All three providers now keep their own session and model defaults.".into(),
+            "All three providers now keep their own session and model defaults.\n\nSwitching back to **Codex** restores the last selected model. I added a regression test for the round trip through `OpenCode`.".into(),
             true,
         ),
     ]);
     let focus = &mut l.app.sessions[3].conversation;
+    focus.entries.push(Entry::new(
+        "focus".into(),
+        EntryKind::User,
+        "Keep the editor focused when I open the inspector.".into(),
+        true,
+    ));
     focus.begin_turn(None, NOW - 180_000);
     focus.apply(Provider::Codex, "item/agentMessage/delta",
         &json!({"itemId":"focus-progress", "delta":"I’m tracing where the editor loses focus when the inspector opens."}));
     let session = &l.app.sessions[4];
     l.app.approvals.push(caelum_protocol::ApprovalPrompt {
         attempt: "fixture".into(),
-        repeatable: None,
+        repeatable: Some(caelum_protocol::ApprovalRule::ExactCommand(
+            "cargo test --workspace --locked".into(),
+        )),
         provider: session.scope.provider.as_str().into(),
         project_path: session.scope.project.clone(),
         session_id: session.remote_id.clone(),

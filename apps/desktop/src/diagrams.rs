@@ -87,7 +87,7 @@ pub(crate) fn transcript(
     source: impl Into<String>,
 ) -> Markdown {
     let session = &live(s).app.sessions[index];
-    chat_markdown(
+    markdown(
         s,
         k,
         (
@@ -108,33 +108,11 @@ pub(crate) fn markdown(
     owner: impl Hash,
     source: impl Into<String>,
 ) -> Markdown {
-    render_markdown(s, k, owner, source, false)
-}
-
-pub(crate) fn chat_markdown(
-    s: &Workspace,
-    k: &Kit,
-    owner: impl Hash,
-    source: impl Into<String>,
-) -> Markdown {
-    render_markdown(s, k, owner, source, true)
-}
-
-fn render_markdown(
-    s: &Workspace,
-    k: &Kit,
-    owner: impl Hash,
-    source: impl Into<String>,
-    chat: bool,
-) -> Markdown {
     let source = source.into();
     let diagrams = s.live.as_ref().and_then(|l| {
         let plan = l.diagrams.cache.fences(fences::candidate(&source)?)?;
         Some((l.diagrams.clone(), plan))
     });
-    if !chat && diagrams.is_none() {
-        return Markdown::new(source);
-    }
     let mut id = DefaultHasher::new();
     owner.hash(&mut id);
     let owner = id.finish();
@@ -143,13 +121,14 @@ fn render_markdown(
         None => source,
     };
     let copy = crate::copy_feedback::CodeCopy::new(s, owner);
-    let mut doc = Markdown::new(source);
-    if chat {
-        let kit = k.clone();
-        let diff = copy.clone();
-        doc = doc
-            .diff_frame(move |raw, frame| diff.frame(raw, &kit, "diff", frame.index, frame.source));
-    }
+    let diff = copy.clone();
+    let diff_kit = k.clone();
+    let doc = Markdown::new(source)
+        .scroll_wide(true)
+        .diff_frame(move |raw, frame| {
+            let action = diff.button(&diff_kit, "diff", frame.index, frame.source, "Copy code");
+            crate::ui::markdown::frame(&diff_kit, Some("diff"), action, raw)
+        });
     let kit = k.clone();
     doc.code_frame(move |raw, frame| {
         if let Some((state, plan)) = &diagrams
@@ -160,13 +139,14 @@ fn render_markdown(
         {
             let block = (owner, frame.index);
             let source_view = state.source_views.contains(&block);
-            return card::view(&kit, block, frame.source, image, source_view, raw, &copy);
+            return card::view(&kit, block, frame.source, image, source_view, &copy);
         }
-        if chat {
-            copy.frame(raw, &kit, "block", frame.index, frame.source)
-        } else {
-            raw
-        }
+        let language = match frame.language {
+            Some(fences::FRAME_LANGUAGE) => Some("mermaid"),
+            other => other,
+        };
+        let action = copy.button(&kit, "block", frame.index, frame.source, "Copy code");
+        crate::ui::markdown::frame(&kit, language, action, raw)
     })
 }
 

@@ -453,6 +453,7 @@ fn source(
         move |s: &mut Workspace| &mut live_mut(s).panels.documents.get_mut(&edit).unwrap().diff,
     )
     .key(key)
+    .syntax_theme(crate::theme::syntax(k))
     .file_header(|_, _, _| rune::el())
     .on_select(move |s: &mut Workspace, range, _| {
         let l = live_mut(s);

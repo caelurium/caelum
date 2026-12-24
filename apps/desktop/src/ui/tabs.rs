@@ -451,6 +451,7 @@ struct Label<'a> {
     slot: groups::Slot,
     tab: &'a Open,
     group: Option<&'a str>,
+    breadcrumb: Option<&'a str>,
     title: &'a str,
     active: bool,
     text: &'a str,
@@ -475,8 +476,11 @@ fn labels<'a>(
             let group = tab.feed().project_group(&l.app);
             let active = selected == Some(slot.index);
             let (title, _) = identity(&l.app, tab);
+            let breadcrumb = (active && tabs.open.len() == 1).then(|| {
+                group.map_or("Chats", |path| crate::checkouts::project_name(&l.app, path))
+            });
             let text = group
-                .filter(|_| titled != Some(slot.index) && !slot.scoped)
+                .filter(|_| breadcrumb.is_none() && titled != Some(slot.index) && !slot.scoped)
                 .map(|path| crate::checkouts::project_name(&l.app, path))
                 .filter(|name| !name.is_empty())
                 .unwrap_or(title);
@@ -485,11 +489,13 @@ fn labels<'a>(
                 slot,
                 tab,
                 group,
+                breadcrumb,
                 title,
                 active,
                 text,
                 status,
-                text_width: rune::text::measure(text, &[], font, None).0.ceil(),
+                text_width: rune::text::measure(text, &[], font, None).0.ceil()
+                    + breadcrumb.map_or(0., |project| layout::breadcrumb_width(project, k)),
             }
         })
         .collect()
@@ -504,7 +510,8 @@ fn item<'a>(
     divider: bool,
 ) -> TabItem<'a, Workspace> {
     let l = live(s);
-    let text = if label.slot.scoped {
+    let custom_title = label.slot.scoped || label.breadcrumb.is_some();
+    let text = if custom_title {
         std::borrow::Cow::Borrowed("")
     } else {
         layout::shorten(&label, width, k)
@@ -516,7 +523,7 @@ fn item<'a>(
     if label.active && label.text != label.title {
         item = item.help(label.title);
     }
-    if label.slot.scoped {
+    if custom_title {
         item = item.avatar(rune::el());
     } else {
         item = item.avatar(l.feed.project_badge(&l.app, label.group, k).size(16., 16.));
@@ -536,36 +543,12 @@ fn item<'a>(
         if let Some(path) = label.group {
             slot = crate::context::project_tab(slot, path, format!("t-{}", label.tab.id()));
         }
-        if label.slot.scoped {
+        if custom_title {
             slot = slot.hover_group().label(label.title);
             // Rune reserves a leading avatar even when empty. Let the label use
             // that space and keep the native close/status target at the end.
             if !editing {
-                slot = slot.child(
-                    row()
-                        .pin(
-                            Some(layout::TITLE_START),
-                            Some(0.),
-                            Some(layout::TITLE_END),
-                            Some(0.),
-                        )
-                        .center_y()
-                        .child(
-                            rune::text(label.title)
-                                .key("group-title")
-                                .font(layout::font(k))
-                                .color(if label.active {
-                                    k.c.text_base
-                                } else {
-                                    k.c.text_muted
-                                })
-                                .group_color(k.c.text_base)
-                                .truncate()
-                                .min_w(0.)
-                                .shrink()
-                                .a11y_hidden(),
-                        ),
-                );
+                slot = slot.child(layout::title(&label, k, width));
             }
             if divider {
                 slot = slot.child(
@@ -624,7 +607,11 @@ fn threads(s: &Workspace, k: &Kit, viewport: Option<f32>) -> El {
     let slots: Vec<_> = labels.iter().map(|label| label.slot).collect();
     let scoped = slots.iter().any(|slot| slot.scoped);
     let single = l.tabs.open.len() == 1;
-    let strip_kit = (k.c.bg_deep.a < 1. || single).then(|| groups::strip_kit(k, single));
+    let translucent = k.c.bg_deep.a < 1.
+        || cfg!(target_os = "macos")
+            && l.app.preferences.translucent_sidebar
+            && s.sidebar_visible();
+    let strip_kit = (translucent || single).then(|| groups::strip_kit(k, single, translucent));
     let selected = selected.and_then(|i| slots.iter().position(|slot| slot.represents(i)));
     let titled = sizing
         .title

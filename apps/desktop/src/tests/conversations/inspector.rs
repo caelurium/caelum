@@ -13,7 +13,7 @@ fn overview_keeps_unread_out_of_folded_history_and_previews_without_acknowledgin
         rt.find("overview-session-4").is_none(),
         "approval takes priority over unread"
     );
-    click(&mut rt, "overview-session-2");
+    assert!(element(&rt, "overview-session-2").item_selected);
     assert!(tile_shows(
         &rt,
         "overview-preview",
@@ -57,7 +57,8 @@ fn reopening_overview_returns_to_live_work_after_browsing_history() {
 #[test]
 fn overview_arrows_start_at_the_first_request_and_follow_an_unread_reply() {
     let mut rt = design_runtime("conversation-overview", (1280., 900.));
-    for index in [1, 4, 2] {
+    assert!(element(&rt, "overview-session-1").item_selected);
+    for index in [4, 2] {
         key(&mut rt, Key::Down, Mods::default());
         assert!(element(&rt, &format!("overview-session-{index}")).item_selected);
     }
@@ -69,10 +70,87 @@ fn overview_arrows_start_at_the_first_request_and_follow_an_unread_reply() {
 }
 
 #[test]
+fn inbox_keeps_streaming_past_the_row_excerpt() {
+    let mut rt = design_runtime("conversation-overview", (1280., 1000.));
+    click(&mut rt, "overview-session-3");
+    let delta = |text: &str| {
+        Event::Codex(caelum_protocol::CodexEvent {
+            project_path: "/projects/rune".into(),
+            method: "item/agentMessage/delta".into(),
+            params: serde_json::json!({"threadId":"fixture-3","itemId":"focus-progress","delta":text}),
+            request_id: None,
+        })
+    };
+    rt.update(|s, _| assert!(live_mut(s).apply_events([delta(&" progress".repeat(40))])));
+    advance(&mut rt, 0.2);
+    rt.update(|s, _| assert!(live_mut(s).apply_events([delta(" still streaming")])));
+    advance(&mut rt, 0.2);
+    assert!(tile_shows(&rt, "overview-preview-reply", "still streaming"));
+}
+
+#[test]
+fn inbox_drops_the_previous_reply_and_edits_on_a_new_turn() {
+    let mut rt = design_runtime("conversation-overview", (1280., 1000.));
+    click(&mut rt, "overview-session-2");
+    assert!(tile_shows(&rt, "overview-preview", "Edited files · 2"));
+    rt.update(|s, _| {
+        let conversation = &mut live_mut(s).app.sessions[2].conversation;
+        conversation.entries.push(Entry::new(
+            "next".into(),
+            EntryKind::User,
+            "Run the tests".into(),
+            true,
+        ));
+        conversation.set_working(true);
+    });
+    advance(&mut rt, 0.3);
+    assert!(tile_shows(&rt, "overview-preview", "Run the tests"));
+    assert!(!tile_shows(&rt, "overview-preview", "Edited files"));
+    assert!(rt.find("overview-preview-reply").is_none());
+}
+
+#[test]
+fn inbox_shows_the_whole_queued_prompt_separately_from_the_last_exchange() {
+    let mut rt = design_runtime("conversation-overview", (1280., 1000.));
+    rt.update(|s, _| {
+        let session = &mut live_mut(s).app.sessions[5];
+        session.queue[0].text = "Compare build times.\n\nInclude a **cold** build.".into();
+        session.conversation.entries.push(Entry::new(
+            "earlier".into(),
+            EntryKind::User,
+            "List the build targets.".into(),
+            true,
+        ));
+    });
+    click(&mut rt, "overview-session-5");
+    assert!(tile_shows(&rt, "overview-preview-queued", "build."));
+    assert!(tile_shows(
+        &rt,
+        "overview-preview-prompt",
+        "List the build targets."
+    ));
+}
+
+#[test]
 fn overview_does_not_pair_a_vm_prompt_with_an_earlier_reply() {
-    use caelum_core::remote::{Line, Speaker};
+    use caelum_core::remote::{Line, Speaker, ToolState};
     let mut rt = design_runtime("", (1440., 900.));
-    rt.update(|s, _| crate::remote::scene(s, "remote-machine"));
+    rt.update(|s, _| {
+        crate::remote::scene(s, "remote-machine");
+        let saved = &mut live_mut(s).app.remote.saved;
+        let checkout = saved.checkouts.get_mut("checkout-example").unwrap();
+        for (tool, state, path) in [
+            ("Read", ToolState::Complete, "src/routes.rs"),
+            ("Edit", ToolState::Complete, "src/server.rs"),
+            ("Edit", ToolState::Complete, "src/server.rs"),
+            ("Write", ToolState::Failed, "tests/health.rs"),
+        ] {
+            checkout.thread.lines.push(Line {
+                tool_detail: Some(path.into()),
+                ..Line::new(Speaker::Tool(state), tool)
+            });
+        }
+    });
     advance(&mut rt, 0.2);
     key(&mut rt, Key::Escape, Mods::default());
     overview_shortcut(&mut rt);
@@ -82,6 +160,7 @@ fn overview_does_not_pair_a_vm_prompt_with_an_earlier_reply() {
         "overview-preview",
         "I added a health check"
     ));
+    assert!(tile_shows(&rt, "overview-preview", "Edited files · 1"));
     rt.update(|s, _| {
         let saved = &mut live_mut(s).app.remote.saved;
         let checkout = saved.checkouts.get_mut("checkout-example").unwrap();
@@ -92,6 +171,7 @@ fn overview_does_not_pair_a_vm_prompt_with_an_earlier_reply() {
     });
     advance(&mut rt, 0.2);
     assert!(tile_shows(&rt, "overview-preview", "Can you test it?"));
+    assert!(!tile_shows(&rt, "overview-preview", "Edited files"));
     assert!(!tile_shows(
         &rt,
         "conversation-overview",
@@ -128,8 +208,8 @@ fn stacked_overview_keeps_navigation_reachable_while_viewing_usage() {
     let search = element(&rt, "overview-search").rect;
     click(&mut rt, "overview-tab-activity");
     advance(&mut rt, 0.3);
-    let activity = element(&rt, "overview-card-activity");
-    assert!(activity.visible[3] >= activity.rect[3] - 1.);
+    let machines = element(&rt, "overview-card-machines");
+    assert!(machines.visible[3] >= machines.rect[3] - 1.);
     assert!(rt.find("overview-search").is_none());
     click(&mut rt, "overview-tab-sessions");
     assert_eq!(element(&rt, "overview-search").rect, search);
@@ -141,12 +221,15 @@ fn stacked_overview_keeps_navigation_reachable_while_viewing_usage() {
 }
 
 #[test]
-fn wide_overview_only_shows_a_rail_for_the_selected_result() {
-    let mut rt = design_runtime("conversation-overview", (1600., 950.));
-    let full = element(&rt, "overview-scroll").rect;
-    assert!(rt.find("overview-rail").is_none());
-    click(&mut rt, "overview-session-1");
-    advance(&mut rt, 0.2);
+fn wide_overview_starts_at_a_question_and_respects_an_explicit_close() {
+    let mut rt = design_runtime("conversation-overview", (1280., 1000.));
+    assert!(element(&rt, "overview-session-1").item_selected);
+    assert!(tile_shows(
+        &rt,
+        "overview-preview",
+        "Should a manual disconnect"
+    ));
+    assert!(tile_shows(&rt, "overview-preview", "Yes · No"));
     let rail = element(&rt, "overview-rail");
     let list = element(&rt, "overview-scroll");
     assert!(list.rect[0] + list.rect[2] <= rail.rect[0]);
@@ -159,13 +242,75 @@ fn wide_overview_only_shows_a_rail_for_the_selected_result() {
     click(&mut rt, "overview-preview-close");
     advance(&mut rt, 0.3);
     assert!(rt.find("overview-rail").is_none());
-    assert_eq!(element(&rt, "overview-scroll").rect, full);
+    assert!(element(&rt, "overview-scroll").rect[2] > list.rect[2]);
+    click(&mut rt, "overview-session-1");
+    assert!(rt.find("overview-rail").is_some());
     click(&mut rt, "overview-tab-prs");
     fill(&mut rt, "overview-search", "rune #42");
     assert!(tile_shows(&rt, "overview-prs", "+124"));
     assert!(tile_shows(&rt, "overview-preview", "Desktop"));
     click(&mut rt, "overview-preview-open");
     assert_eq!(live(&rt.state).panels.screen, Screen::Review);
+}
+
+#[test]
+fn session_preview_bounds_the_full_reply_and_marks_read_only_on_request() {
+    let mut rt = design_runtime("conversation-overview", (1280., 1000.));
+    let selected = live(&rt.state).app.selected;
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        app.questions.clear();
+        app.approvals.clear();
+        app.sessions[4].unread = false;
+        let entries = &mut app.sessions[2].conversation.entries;
+        let reply = entries.last_mut().unwrap();
+        reply.text = format!("{}\n\n**Last line**", "A long paragraph.\n\n".repeat(40));
+    });
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "overview-session-2").item_selected);
+    let reply = element(&rt, "overview-preview-reply");
+    assert!(reply.scroll_axes[1] && reply.rect[3] <= 320.);
+    assert!(tile_shows(&rt, "overview-preview-reply", "Last line"));
+    assert!(tile_shows(&rt, "overview-preview", "Edited files · 2"));
+    assert!(live(&rt.state).app.sessions[2].unread);
+    click(&mut rt, "overview-preview-mark-read");
+    let l = live(&rt.state);
+    assert!(!l.app.sessions[2].unread);
+    assert_eq!(l.app.selected, selected);
+    assert_eq!(l.panels.screen, Screen::Overview);
+    assert!(rt.find("overview-rail").is_none());
+}
+
+#[test]
+fn approval_detail_preserves_the_exact_request_and_scopes_the_grant_to_its_session() {
+    use caelum_core::application::Reply;
+    let mut rt = design_runtime("conversation-overview", (1280., 1000.));
+    click(&mut rt, "overview-session-4");
+    let prompt = live(&rt.state).app.approvals[0].clone();
+    let owner = live(&rt.state).app.sessions[4].key().unwrap();
+    assert!(tile_shows(&rt, "overview-preview", &prompt.description));
+    assert!(
+        element(&rt, "overview-approve-4")
+            .path
+            .contains("overview-preview")
+    );
+    assert!(
+        element(&rt, "overview-deny-4")
+            .path
+            .contains("overview-preview")
+    );
+    click(&mut rt, "overview-allow-similar-4");
+    assert!(!element(&rt, "overview-deny-4").focusable);
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        let (request, _) = app.commands().into_iter().find(|(_, c)| {
+            matches!(c, Command::Approve(p, caelum_protocol::ApprovalDecision::AllowOnce) if p == &prompt)
+        }).unwrap();
+        app.apply(Event::Approvals(vec![]));
+        app.apply(Event::Completed(request, Ok(Reply::Done)));
+        assert_eq!(app.approval_rules(&owner), prompt.repeatable.as_slice());
+    });
+    assert_eq!(live(&rt.state).panels.screen, Screen::Overview);
 }
 
 #[test]

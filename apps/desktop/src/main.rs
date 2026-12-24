@@ -48,7 +48,7 @@ use app::spec;
 use rune::{
     Cx, El, Icon, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, icon, row, text, text_input,
 };
-use rune_kit::diff::{DiffMode, DiffView};
+use rune_kit::diff::DiffMode;
 use rune_kit::shell::{
     self, PaneMotion, RowStatus, Sidebar, SidebarHeader, SidebarToggle, SplitView, Toolbar,
 };
@@ -89,9 +89,9 @@ fn quiet_button(glyph: &'static Icon, label: &str) -> IconButton {
         .control_size(ControlSize::Regular)
 }
 
-fn sidebar(s: &Workspace, k: &Kit, translucent: bool) -> El {
+fn sidebar(s: &Workspace, k: &Kit) -> El {
     if s.live.is_some() {
-        return live::sidebar(s, k, translucent);
+        return live::sidebar(s, k);
     }
     let mut sidebar = Sidebar::new()
         .label("Sessions")
@@ -221,7 +221,7 @@ fn transcript(
             theme::density(Default::default()),
             &format!("sample-{i}"),
             turn.prompt.clone(),
-            |text| diagrams::chat_markdown(s, k, ("sample-user", s.selected, i), text),
+            |text| diagrams::markdown(s, k, ("sample-user", s.selected, i), text),
             None,
         );
         let mut entry = col()
@@ -292,7 +292,7 @@ fn transcript(
                     ),
             )
             .child(
-                diagrams::chat_markdown(s, k, ("sample-reply", s.selected, i), turn.response())
+                diagrams::markdown(s, k, ("sample-reply", s.selected, i), turn.response())
                     .selectable(true)
                     .streaming(working)
                     .reveal(if reduced_motion { 0.0 } else { 0.12 })
@@ -416,35 +416,7 @@ fn inspector(s: &Workspace, k: &Kit) -> El {
             .self_start()
             .ml(8.0),
         )
-        .child(DiffView::new(|s: &Workspace| &s.diff, |s: &mut Workspace| &mut s.diff).build(s, k))
-}
-
-fn peaceful_toggle(s: &Workspace, k: &Kit) -> Option<El> {
-    let l = live::live(s);
-    if l.panels.placement(l.window_width.get()) == Some(panels::Placement::Page)
-        || !matches!(l.panels.screen, panels::Screen::Conversation)
-    {
-        return None;
-    }
-    let active = l.app.preferences.peaceful_mode;
-    let button = if active {
-        quiet_button(&ui::PEACEFUL_FILLED, "Peaceful mode")
-            .variant(IconButtonVariant::Ghost)
-            .help("Peaceful mode · Show tools and reasoning")
-    } else {
-        quiet_button(&ui::PEACEFUL, "Peaceful mode")
-            .help("Peaceful mode · Hide tools and reasoning")
-    };
-    Some(
-        button
-            .on_press(|s: &mut Workspace| {
-                let p = &mut live::live_mut(s).app.preferences;
-                p.peaceful_mode = !p.peaceful_mode;
-            })
-            .build(k)
-            .checked(active)
-            .key("peaceful-mode-toggle"),
-    )
+        .child(code_view::patch(k, |s| &s.diff, |s| &mut s.diff).build(s, k))
 }
 
 fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
@@ -462,6 +434,7 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
         k.c.border_base
     };
     let mut layers = Vec::new();
+    let reduced = cx.is_reduced_motion();
     if settings::is_open(s) {
         return settings::window(s, &k, cx.titlebar_inset(), &mut layers, glass);
     }
@@ -490,59 +463,30 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
         padding
     };
     let composer_wide = width > 760.0;
-    let titlebar_rule = || ui::titlebar::rule(pane_border, sidebar_pane.is_open());
-    let workspace_pane = |key: &'static str| {
-        let pane = col().w_full().h_full().min_h(0.0).child(titlebar_rule());
-        if split_visible || s.live.is_none() {
-            return pane;
-        }
-        // Fade the whole pane once, keeping the shell and individual thread switches stable.
-        let pane = pane.key(key).transition(rune::Transition::opacity());
-        if cx.is_reduced_motion() {
-            pane.transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
-        } else {
-            pane.transition_motion(
-                rune::Curve::tween(0.14, rune::Easing::EASE_OUT),
-                rune::Curve::tween(0.10, rune::Easing::EASE_OUT),
-            )
-        }
-    };
+    let pane = col().w_full().h_full().min_h(0.);
     let page = route == Some(panels::Placement::Page);
     let mut page_header = None;
     let main = if page {
-        let (view, header) = panels::route_view(s, &k, &mut layers, pane_border);
+        let (view, header) = panels::route_view(s, &k, &mut layers);
         page_header = header;
         view
     } else if layout.inspector_in_main {
         inspector(s, &k)
     } else if home::is_home(s) {
-        home::view(
-            s,
-            &k,
-            sidebar_pane.is_open(),
-            inspector_pane.is_open(),
-            cx.is_reduced_motion(),
-            &mut layers,
-        )
+        home::view(s, &k, reduced, &mut layers)
     } else if automations::active(s) {
         automations::view(s, &k, &mut layers)
     } else if overview::is_overview(s) {
-        let mut pane = workspace_pane("overview-pane");
+        let mut pane = pane.key("overview-pane");
         if overview::needs_bookmark(s) {
             pane = pane
-                .child(transcript(
-                    s,
-                    &k,
-                    cx.is_reduced_motion(),
-                    transcript_padding,
-                    &mut layers,
-                ))
+                .child(transcript(s, &k, reduced, transcript_padding, &mut layers))
                 .children((!split_visible).then(|| {
                     composer::overlay(composer(s, &k, padding, width > 760.0, &mut layers))
                 }))
                 .child(
                     col()
-                        .pin(Some(0.0), Some(1.0), Some(0.0), Some(0.0))
+                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                         .fill(k.c.surface_base)
                         .child(overview::view(s, &k, &mut layers)),
                 );
@@ -551,15 +495,22 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
         }
         pane
     } else {
-        workspace_pane("conversation-pane")
-            .items_center()
-            .child(transcript(
-                s,
-                &k,
-                cx.is_reduced_motion(),
-                transcript_padding,
-                &mut layers,
-            ))
+        let review = s
+            .live
+            .as_ref()
+            .is_some_and(|l| l.panels.screen == panels::Screen::Review);
+        pane.key(if review {
+            "review-pane"
+        } else {
+            "conversation-pane"
+        })
+        .items_center()
+        .child(transcript(s, &k, reduced, transcript_padding, &mut layers))
+    };
+    let main = if s.live.is_some() && !split_visible && !layout.inspector_in_main {
+        ui::workspace::mode(main, reduced)
+    } else {
+        main
     };
     let has_composer = s.live.as_ref().is_none_or(|live| {
         if split_visible {
@@ -581,7 +532,7 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
             s,
             &k,
             main,
-            cx.is_reduced_motion(),
+            reduced,
             window_width,
             (width, height),
             transcript_padding,
@@ -608,26 +559,6 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
     } else {
         main
     };
-    let sidebar_divider = |left, right| {
-        rune::el()
-            .key("sidebar-divider")
-            .w(1.0)
-            .pin(left, Some(8.0), right, Some(12.0))
-            .linear_gradient(
-                std::f32::consts::PI,
-                [
-                    (0.0, rune::Color::TRANSPARENT),
-                    (0.04, pane_border),
-                    (0.96, pane_border),
-                    (1.0, rune::Color::TRANSPARENT),
-                ],
-            )
-            .a11y_hidden()
-    };
-    let main = main.children(
-        (vercel && sidebar_pane.is_open() && !home::is_home(s))
-            .then(|| sidebar_divider(Some(0.0), None)),
-    );
     // In the live workspace the single global titlebar above covers this band; the shell
     // keeps it only as the reserved drag/traffic-light height. Fixture views keep the
     // standalone header.
@@ -652,22 +583,10 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
             )
     };
 
-    let mut shell_kit = k.clone();
-    shell_kit.radius.lg = 0.0;
-    shell_kit.c.border_muted = k.c.bg_base;
-    if vercel && layout.peek_sidebar {
-        // Rune's peek surface already paints the same bg_deep as the dock.
-        shell_kit.elevation.floating.clear();
-    }
-    let translucent = cfg!(target_os = "macos")
-        && !glass
-        && sidebar_pane.is_open()
-        && s.live
-            .as_ref()
-            .is_some_and(|l| l.app.preferences.translucent_sidebar);
-    if translucent || glass {
-        // The material is behind the Metal layer; an opaque SplitView would hide it.
-        shell_kit.c.bg_deep = rune::Color::TRANSPARENT;
+    let mut shell_kit = ui::workspace::shell_kit(&k);
+    if layout.peek_sidebar {
+        // Rune's floating sidebar needs its own opaque backing above the canvas.
+        shell_kit.c.bg_deep = k.c.surface_weak;
     }
     let main = if let Some(bar) = s.live.as_ref().and_then(|_| remote::native::banner(s, &k)) {
         col()
@@ -680,7 +599,7 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
         main
     };
     let inset = if s.live.is_some() { 0.0 } else { 12.0 };
-    let shell = SplitView::new(main)
+    let shell = SplitView::new(ui::workspace::canvas(&k, main).key("workspace-canvas"))
         .sidebar(
             &sidebar_pane,
             move |s: &mut Workspace| {
@@ -690,16 +609,8 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
                     &mut s.sidebar
                 }
             },
-            if vercel && sidebar_pane.is_peeking() {
-                sidebar(s, &k, false)
-                    .fill(k.c.surface_weak)
-                    .child(sidebar_divider(None, Some(0.0)))
-            } else if sidebar_pane.is_peeking() {
-                sidebar(s, &k, false)
-                    .fill(k.c.layer_01)
-                    .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_base)
-            } else if sidebar_pane.is_open() {
-                sidebar(s, &k, translucent)
+            if sidebar_pane.is_open() || sidebar_pane.is_peeking() {
+                sidebar(s, &k)
             } else {
                 rune::el()
             },
@@ -713,21 +624,25 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
                     &mut s.inspector
                 }
             },
-            if route == Some(panels::Placement::Detail) {
-                panels::route_view(s, &k, &mut layers, pane_border).0
-            } else if inspector_pane.is_open() {
-                inspector(s, &k)
+            if inspector_pane.is_open() {
+                let body = if route == Some(panels::Placement::Detail) {
+                    panels::route_view(s, &k, &mut layers).0
+                } else {
+                    inspector(s, &k)
+                };
+                ui::workspace::inspector(&k, body)
             } else {
                 rune::el()
             },
         )
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
-        .frame_inset(0.0)
+        .flat_main(true)
+        .frame_inset(ui::workspace::GUTTER)
         .sidebar_padding(inset, inset)
         .sidebar_toggle(SidebarToggle::new())
         .pane_motion(PaneMotion::new().spring(k.motion.disclosure))
-        .reduced_motion(cx.is_reduced_motion());
+        .reduced_motion(reduced);
     let shell = if layout.peek_sidebar {
         shell.sidebar_peek(shell::SidebarPeek::new().edge(0.0, std::time::Duration::ZERO))
     } else {
@@ -738,7 +653,8 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
     } else {
         shell
     }
-    .build(&shell_kit);
+    .build(&shell_kit)
+    .fill(rune::Color::TRANSPARENT);
     if s.live.is_some() {
         live::overlays(s, &k, &mut layers);
         panels::overlays(s, &k, &mut layers);
@@ -755,7 +671,11 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
         pane_border,
         page_header,
     );
-    let body = layout.columns(s, &k, shell, pane_border, cx.env().scale);
+    let body = layout.columns(s, &k, shell, cx.env().scale);
+    let translucent = sidebar_pane.is_open()
+        && s.live
+            .as_ref()
+            .is_some_and(|l| l.app.preferences.translucent_sidebar);
     col()
         .key("workspace-root")
         .w_full()
@@ -768,15 +688,7 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
             }
         })
         .on_secondary_press(context::workspace)
-        .child(theme::window_tint(&k, glass))
-        .children(translucent.then(|| {
-            rune::el()
-                .absolute(0.0, 0.0)
-                .w_full()
-                .h(shell::TOOLBAR_HEIGHT)
-                .fill(k.c.bg_deep)
-                .a11y_hidden()
-        }))
+        .child(theme::window_tint(&k, glass, translucent))
         .child(body)
         .children(monitor::view(s, &k, window_width))
         .children(

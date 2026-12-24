@@ -1,5 +1,6 @@
 //! Workspace Overview: cross-project sessions, pull requests, worktrees and usage.
 mod cards;
+mod inbox;
 mod inspector;
 mod navigation;
 mod pull_requests;
@@ -94,10 +95,17 @@ impl Section {
     const ALL: [Self; 4] = [Self::Waiting, Self::Unread, Self::Running, Self::Settled];
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PreviewMode {
+    Automatic,
+    Requested,
+    Dismissed,
+}
+
 #[derive(Default)]
 pub(super) struct Frame {
     side_by_side: bool,
-    preview: bool,
+    preview: Option<Target>,
     turns: HashSet<usize>,
     ssh_rows: Vec<(String, rune::Live<[f32; 4]>)>,
     ssh_viewports: Vec<rune::Live<[f32; 4]>>,
@@ -107,7 +115,7 @@ pub(super) struct Frame {
 impl Frame {
     pub(super) fn reset(&mut self) {
         self.side_by_side = false;
-        self.preview = false;
+        self.preview = None;
         self.turns.clear();
         self.ssh_rows.clear();
         self.ssh_viewports.clear();
@@ -145,8 +153,9 @@ pub struct State {
     pub tab: Tab,
     pub search: TextEdit,
     pub archived: bool,
-    preview_requested: bool,
-    review_preview: Option<inspector::ReviewPreview>,
+    preview_mode: PreviewMode,
+    details: Option<inspector::Details>,
+    expanded_files: Option<FeedSession>,
     filter: Option<Section>,
     filtered_collapsed: [bool; Section::ALL.len()],
     cursor: Option<Target>,
@@ -167,8 +176,9 @@ impl Default for State {
             tab: Tab::Sessions,
             search: TextEdit::new(""),
             archived: false,
-            preview_requested: false,
-            review_preview: None,
+            preview_mode: PreviewMode::Automatic,
+            details: None,
+            expanded_files: None,
             filter: None,
             filtered_collapsed: Default::default(),
             cursor: None,
@@ -200,6 +210,10 @@ impl State {
         self.frame.borrow().turns.contains(&index)
     }
 
+    pub(crate) fn previews_session(&self, index: usize) -> bool {
+        self.frame.borrow().preview == Some(Target::Session(FeedSession::Local(index)))
+    }
+
     pub(super) fn watch_turn(&self, index: usize) {
         self.frame.borrow_mut().turns.insert(index);
     }
@@ -227,7 +241,9 @@ impl State {
 
     fn reset_results(&mut self, tx: &mut Tx) {
         self.cursor = None;
-        self.preview_requested = false;
+        self.preview_mode = PreviewMode::Automatic;
+        self.frame.get_mut().preview = None;
+        self.details = None;
         self.filtered_collapsed.fill(false);
         tx.scroll_to_instant("overview-scroll", 0., 0.);
     }
@@ -594,7 +610,7 @@ pub(super) fn next_waiting(s: &mut Workspace, tx: &mut Tx) {
     let next = l
         .overview
         .session_cursor()
-        .and_then(|id| rows.iter().position(|r| r == id))
+        .and_then(|id| rows.iter().position(|r| r == &id))
         .and_then(|i| rows.get(i + 1))
         .or_else(|| rows.first());
     if let Some(id) = next {
@@ -628,7 +644,7 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Escape {
         if !tx.key_repeat() {
             let o = &live(s).overview;
-            if o.frame.borrow().preview && !o.frame.borrow().side_by_side {
+            if o.frame.borrow().preview.is_some() && !o.frame.borrow().side_by_side {
                 inspector::dismiss(s, tx);
             } else {
                 close(s, tx);

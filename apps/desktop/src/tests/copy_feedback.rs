@@ -42,6 +42,17 @@ fn copy_code_uses_only_the_selected_block_and_reports_clipboard_results() {
         .map(|e| e.key.unwrap())
         .collect();
     assert_eq!(keys.len(), 3, "{keys:?}");
+    for (key, language) in keys.iter().zip([Some("rust"), Some("diff"), None]) {
+        let copy = element(&rt, key);
+        let header = copy.path.rsplit_once('/').unwrap().0;
+        let labels: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.path.starts_with(header))
+            .filter_map(|e| e.text)
+            .collect();
+        assert_eq!(labels, language.into_iter().collect::<Vec<_>>());
+    }
     for (index, expected) in [first, "-old\n+new", "last"].iter().enumerate() {
         click(&mut rt, &keys[index]);
         advance(&mut rt, 0.1);
