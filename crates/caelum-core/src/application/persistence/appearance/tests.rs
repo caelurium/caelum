@@ -66,21 +66,21 @@ fn density_defaults_to_comfortable_and_migrates_the_legacy_name() {
 
 #[test]
 fn independent_mode_families_do_not_rewrite_the_other_mode_or_legacy_family() {
-    assert_eq!(Preferences::default().theme_family, "vercel");
+    assert_eq!(Preferences::default().theme_family, "caelum");
     let mut preferences: Preferences =
-        serde_json::from_value(json!({"themeFamily": "caelum"})).unwrap();
-    assert_eq!(preferences.theme_family_for(true), "caelum");
-    assert_eq!(preferences.theme_family_for(false), "caelum");
+        serde_json::from_value(json!({"themeFamily": "vercel"})).unwrap();
+    assert_eq!(preferences.theme_family_for(true), "vercel");
+    assert_eq!(preferences.theme_family_for(false), "vercel");
 
     preferences.set_theme_family_for(false, "linear");
-    assert_eq!(preferences.theme_family, "caelum");
-    assert_eq!(preferences.theme_family_for(false), "linear");
-    assert_eq!(preferences.theme_family_for(true), "caelum");
-
-    preferences.set_theme_family_for(true, "vercel");
-    assert_eq!(preferences.theme_family, "caelum");
+    assert_eq!(preferences.theme_family, "vercel");
     assert_eq!(preferences.theme_family_for(false), "linear");
     assert_eq!(preferences.theme_family_for(true), "vercel");
+
+    preferences.set_theme_family_for(true, "caelum");
+    assert_eq!(preferences.theme_family, "vercel");
+    assert_eq!(preferences.theme_family_for(false), "linear");
+    assert_eq!(preferences.theme_family_for(true), "caelum");
 }
 
 #[test]

@@ -234,6 +234,13 @@ fn vercel_keeps_neutral_layers_and_a_true_black_dark_canvas() {
 #[test]
 fn switching_to_vercel_separates_the_composer_from_user_bubbles() {
     let mut rt = design_runtime("patch-multi", (800., 620.));
+    let caelum = crate::theme::kit(true).c;
+    assert_eq!(
+        element(&rt, "workspace-canvas").fill,
+        rune::color::hex("#0a0a0b").unwrap()
+    );
+    assert_eq!(element(&rt, "message-composer").fill, caelum.layer_02);
+
     let mut switch = |family: &str| {
         rt.update(|s, _| {
             live_mut(s)
@@ -643,7 +650,7 @@ fn mode_families_and_previews_are_independent() {
     click(&mut rt, "option1");
     advance(&mut rt, 0.3);
     let p = &live(&rt.state).app.preferences;
-    assert_eq!(p.theme_family, "vercel");
+    assert_eq!(p.theme_family, "caelum");
     assert_eq!(p.theme_family_for(false), "linear");
     assert_eq!(p.theme_family_for(true), "vercel");
     assert_eq!(
@@ -715,7 +722,7 @@ fn ui_and_code_fonts_apply_live_and_fall_back_when_missing() {
     advance(&mut rt, 0.4);
     let p = &live(&rt.state).app.preferences;
     assert_eq!(p.theme, "system");
-    assert_eq!(p.theme_family, "vercel");
+    assert_eq!(p.theme_family, "caelum");
     assert_eq!(p.accent_color, "theme");
     assert_eq!(p.density, TranscriptDensity::Comfortable);
     assert_eq!(p.contrast, 0);

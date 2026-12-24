@@ -890,13 +890,14 @@ the last view, visibility and section choices across launches.
 Open **Settings** at the foot of the sidebar, use **… → Settings…** in the
 workspace toolbar, or press **⌘,**. In **Appearance**,
 choose System, Light or Dark. The **Light theme** and **Dark theme** menus each
-offer Caelum, Vercel, Linear, Catppuccin, Nord and Tokyo Night. Use the theme’s
-default accent or choose one of six colours.
+offer Caelum, Vercel, Linear, Catppuccin, Nord, Tokyo Night and Translucent.
+Use the theme’s default accent or choose one of six colours.
 
 Use **…** beside **Appearance** for **Copy JSON**, **Import theme JSON…** or
 **Reset appearance**. Settings search can take you straight to each action.
-New installations and **Reset appearance** use **Vercel** in both modes. It pairs a
-pure-black dark workspace with a white light workspace and monochrome controls.
+New installations and **Reset appearance** use **Caelum** in both modes, with a
+near-black canvas in dark mode and white in light mode. Choose **Vercel** for
+pure black in dark mode and neutral greys in both modes.
 Saved theme choices take precedence. The former **Black backgrounds** setting
 migrates to Vercel. Switching to Vercel also selects its default accent.
 Under **Fonts**, enter a UI or code font and choose **Apply**. Clear either

@@ -425,11 +425,11 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
     if s.live.as_ref().is_some_and(|l| l.recovery.is_some()) {
         return live::recovery::view(s, &k, cx.titlebar_inset());
     }
-    let vercel = s
+    let flat = s
         .live
         .as_ref()
         .is_some_and(|l| theme::flat(&l.app.preferences, k.dark));
-    let pane_border = if vercel {
+    let pane_border = if flat {
         k.c.border_weak
     } else {
         k.c.border_base

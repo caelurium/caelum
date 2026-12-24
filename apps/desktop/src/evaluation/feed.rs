@@ -403,6 +403,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
         super::usage::apply_stats(l, "/projects/caelum", "stats");
         crate::overview::open(state, &mut rune::Tx::default());
     } else if name == "vercel-workspace" {
+        l.app.preferences.theme_family = "vercel".into();
         overview(l);
         workspace(state);
     }
@@ -424,6 +425,7 @@ pub(super) fn catchup(s: &mut Workspace) {
 pub(super) fn solo(s: &mut Workspace) {
     s.sidebar.set_open(false);
     let l = crate::live::live_mut(s);
+    l.app.preferences.theme_family = "vercel".into();
     l.feed.set_display_clock(NOW);
     conversation(
         l,

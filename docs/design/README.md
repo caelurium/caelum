@@ -1,8 +1,9 @@
 # Native workspace design
 
-Caelum defaults to Vercel. A [solo conversation](previews/rune-dark-vercel-solo.png)
-uses a centred reading column on a black or white canvas. The composer aligns
-with the edges of the conversation. At Comfortable density, prose is 14/22 pt,
+The default **Caelum** theme uses a near-black canvas in dark mode and white
+in light mode. A [solo conversation](previews/rune-dark-vercel-solo.png) uses a
+centred reading column. The composer aligns with the edges of the conversation.
+At Comfortable density, prose is 14/22 pt,
 controls are 13/20 pt and metadata is 12/16 pt.
 
 [Your messages](previews/rune-light-messages.png) fit their contents and align
@@ -684,7 +685,7 @@ and running work for reopening.
 records the previous composer, Files inspector, merge panel and tool-header pass
 using matching fixture content.
 
-Settings offers six theme families and six accent colours plus the theme default.
+Settings offers seven theme families and six accent colours plus the theme default.
 The light and dark menus each have a live preview. **Vercel** uses a pure-black
 dark workspace, a white light workspace, hairline dividers and monochrome controls.
 Saved choices take precedence. Existing Black backgrounds preferences migrate to Vercel.

@@ -39,7 +39,10 @@ pub fn kit(dark: bool) -> Kit {
 }
 
 pub fn flat(p: &Preferences, dark: bool) -> bool {
-    matches!(p.theme_family_for(dark), "vercel" | "translucent")
+    matches!(
+        p.theme_family_for(dark),
+        "caelum" | "vercel" | "translucent"
+    )
 }
 
 pub(crate) struct MessageColors {
@@ -202,14 +205,6 @@ pub fn appearance(dark: bool, family: &str, accent_name: &str) -> Kit {
             "#ffffff", "#fafafa", "#fafafa", "#f2f2f2", "#eaeaea", "#e8e8e8", "#d4d4d4", "#a8a8a8",
             "#171717", "#666666", "#737373", "#171717", "#171717", "#007a43", "#c92035", "#946200",
         ],
-        ("translucent", true) => [
-            "#0a0a0b", "#111113", "#161618", "#1b1b1e", "#232327", "#242427", "#343437", "#494949",
-            "#ededed", "#a8a8a8", "#898989", "#ededed", "#dcdcdc", "#46c983", "#ff6369", "#d9ad57",
-        ],
-        ("translucent", false) => [
-            "#ffffff", "#f5f5f7", "#fafafb", "#f6f6f8", "#ededf0", "#ebebee", "#d9d9dc", "#bdbdbd",
-            "#171717", "#606060", "#747474", "#171717", "#171717", "#007a43", "#c92035", "#946200",
-        ],
         ("linear", true) => [
             "#0f1011", "#08090a", "#141517", "#1b1c1f", "#23252a", "#2a2c31", "#353840", "#494c56",
             "#f7f8f8", "#8a8f98", "#7e838c", "#7170ff", "#5e6ad2", "#4cb782", "#eb5757", "#d9ad57",
@@ -242,13 +237,14 @@ pub fn appearance(dark: bool, family: &str, accent_name: &str) -> Kit {
             "#e1e2e7", "#d5d6db", "#e9eaef", "#f0f0f4", "#cbd0df", "#c2c7d6", "#adb6cb", "#95a0ba",
             "#343b58", "#4d5a72", "#5b6780", "#2e5f9d", "#34548a", "#385f0d", "#9f2240", "#7a4f00",
         ],
+        // Translucent uses the default Caelum palette with a system material in window().
         (_, true) => [
-            "#0c0c0d", "#111113", "#161618", "#1c1c1f", "#242428", "#2a2a30", "#383840", "#4a4a54",
-            "#f2f2f4", "#a1a3ad", "#8b8e99", "#f2f2f4", "#e0e0e0", "#46c983", "#ff6369", "#d9ad57",
+            "#0a0a0b", "#111113", "#161618", "#1b1b1e", "#232327", "#242427", "#343437", "#494949",
+            "#ededed", "#a8a8a8", "#898989", "#ededed", "#dcdcdc", "#46c983", "#ff6369", "#d9ad57",
         ],
         (_, false) => [
-            "#ffffff", "#f5f5f6", "#f7f7f8", "#f1f1f4", "#e7e7eb", "#dedee3", "#d0d0d6", "#b8b8c0",
-            "#16161a", "#555761", "#5f616c", "#16161a", "#16161a", "#007a43", "#c92035", "#946200",
+            "#ffffff", "#f5f5f7", "#fafafb", "#f6f6f8", "#ededf0", "#ebebee", "#d9d9dc", "#bdbdbd",
+            "#171717", "#606060", "#747474", "#171717", "#171717", "#007a43", "#c92035", "#946200",
         ],
     };
     let [
