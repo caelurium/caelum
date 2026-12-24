@@ -313,6 +313,9 @@ fn working_session_leaves_a_single_second_tick_after_animation() {
     for _ in 0..180 {
         rt.frame(1. / 120.);
     }
+    // Stop the sidebar Loader's 30 Hz spinner so only poll-scheduled timers remain.
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
 
     let commits = rt.stats.commits;
     let first = rt.wake_deadline().unwrap();
