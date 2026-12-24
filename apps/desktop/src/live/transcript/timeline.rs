@@ -438,7 +438,7 @@ pub(super) fn timeline_row(
                                 let (text, attachments) =
                                     caelum_core::application::split_context(&prompt);
                                 live.drafts[index] = TextEdit::new(text);
-                                live.app.sessions[index].attachments = attachments;
+                                live.app.sessions[index].attachments = attachments.into();
                                 live.drafts[index].focused = true;
                                 live.app.sessions[index].failed_prompt = None;
                             }

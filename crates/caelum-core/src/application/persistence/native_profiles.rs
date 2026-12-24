@@ -204,7 +204,7 @@ impl Store {
                 );
                 draft.draft = old.home.text;
                 draft.options = old.home.options;
-                draft.attachments = old.home.attachments;
+                draft.attachments = old.home.attachments.into();
                 state.sessions.push(draft);
             }
             state.remote.imported_profiles.insert(id.clone());

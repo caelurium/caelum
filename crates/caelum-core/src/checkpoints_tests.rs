@@ -235,9 +235,12 @@ fn workspace_records_and_snapshots_turn_checkpoints() {
         turn_id: None,
     };
     app.apply(Event::Completed(req_id, Ok(Reply::Sent(Some(cp.clone())))));
-    assert_eq!(app.sessions[idx].checkpoints, vec![cp.clone()]);
+    assert_eq!(
+        app.sessions[idx].checkpoints.as_slice(),
+        std::slice::from_ref(&cp)
+    );
     let snap = app.snapshot();
-    assert_eq!(snap.sessions[0].checkpoints, vec![cp]);
+    assert_eq!(snap.sessions[0].checkpoints.as_slice(), [cp]);
 }
 
 fn turn_patch(path: &str, old: &str, new: &str) -> TurnEdit {

@@ -108,7 +108,8 @@ fn populated() -> Workspace {
                 created_at: i,
                 turn_id: Some(format!("turn-{i}")),
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
     }
     l.app.sessions[0].conversation.set_working(true);
     l.app.select(0);

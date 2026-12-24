@@ -66,7 +66,7 @@ use caelum_protocol::{ApprovalPrompt, ProjectInfo, ProviderChoices, QuestionProm
 
 use super::{
     Attachment, Command, Conversation, Options, Preferences, Provider, QueuedPrompt, Scope,
-    Services, SessionKey, Summary, Task,
+    Services, SessionKey, SnapshotList, Summary, Task,
 };
 #[cfg(test)]
 pub(super) use archive::ArchiveFixture;
@@ -102,7 +102,7 @@ pub struct Session {
     pub failed_prompt: Option<String>,
     pub draft: String,
     paste: paste::State,
-    pub attachments: Vec<Attachment>,
+    pub attachments: SnapshotList<Attachment>,
     pub attaching: usize,
     pub attachment_errors: Vec<(String, String)>,
     pub completion_caret: Option<usize>,
@@ -120,7 +120,7 @@ pub struct Session {
     pub unbound: bool,
     pub(crate) draft_only: bool,
     pub bookmarked_entries: Vec<String>,
-    pub checkpoints: Vec<crate::checkpoints::TurnCheckpoint>,
+    pub checkpoints: SnapshotList<crate::checkpoints::TurnCheckpoint>,
     pub shells: Vec<caelum_protocol::OpenCodeBackgroundShell>,
     pub background_tasks: Vec<crate::opencode::BackgroundTask>,
     pub background_dirty: bool,
@@ -198,7 +198,7 @@ impl Session {
             failed_prompt: None,
             draft: String::new(),
             paste: Default::default(),
-            attachments: Vec::new(),
+            attachments: SnapshotList::default(),
             attaching: 0,
             attachment_errors: Vec::new(),
             completion_caret: None,
@@ -216,7 +216,7 @@ impl Session {
             unbound: false,
             draft_only: false,
             bookmarked_entries: Vec::new(),
-            checkpoints: Vec::new(),
+            checkpoints: SnapshotList::default(),
             shells: Vec::new(),
             background_tasks: Vec::new(),
             background_dirty: false,

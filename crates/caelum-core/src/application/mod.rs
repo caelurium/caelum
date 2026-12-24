@@ -39,7 +39,7 @@ pub use notifications::Notification;
 pub use paste::PasteKind;
 pub use persistence::{
     MonitorKind, MonitorPreferences, Preferences, RecoveryCopy, RecoveryPreview, SavedSession,
-    Snapshot, Store, StoreLock, TranscriptDensity,
+    Snapshot, SnapshotList, Store, StoreLock, TranscriptDensity,
 };
 pub use runtime::{Command, Event, OpenCodeMove, ProviderRuntime, Reply, Runtime};
 pub use services::{Checkout, Review, Services, Task, TaskReply};

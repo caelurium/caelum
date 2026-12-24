@@ -228,6 +228,56 @@ fn projection_handles_forgotten_indices_and_live_file_overrides() {
 }
 
 #[test]
+fn snapshots_keep_their_own_checkpoint_and_attachment_contents() {
+    let mut app = workspace();
+    app.sessions[0].record_checkpoint(crate::checkpoints::TurnCheckpoint {
+        id: "turn".into(),
+        tree_oid: "tree".into(),
+        ref_name: "refs/caelum/checkpoint".into(),
+        prompt_excerpt: "Check edits".into(),
+        created_at: 1,
+        turn_id: None,
+    });
+    let saved = app.snapshot();
+    let data = serde_json::to_value(&saved).unwrap();
+    assert_eq!(data["sessions"][0]["checkpoints"][0]["id"], "turn");
+    assert!(app.matches_snapshot(&serde_json::from_value(data).unwrap()));
+
+    app.sessions[0].checkpoints[0].turn_id = Some("provider-id".into());
+    assert!(!app.matches_snapshot(&saved));
+    assert_eq!(saved.sessions[0].checkpoints[0].turn_id, None);
+    let next = app.snapshot();
+    app.sessions[0].attachments[0].content = "other context".into();
+    assert!(!app.matches_snapshot(&next));
+    assert_eq!(next.sessions[0].attachments[0].content, "saved context");
+    app.sessions[0].attachments[0].content = "saved context".into();
+    assert!(app.matches_snapshot(&next));
+    let pending = app.snapshot();
+    app.sessions[0].attachments.clear();
+    assert!(!app.matches_snapshot(&pending));
+    assert_eq!(pending.sessions[0].attachments[0].content, "saved context");
+}
+
+#[test]
+fn file_projection_detects_extra_keys_even_when_the_other_map_covers_every_saved_path() {
+    let mut app = workspace();
+    for path in ["/b", "/d"] {
+        app.preferences.files.entry(path.into()).or_default();
+        app.services.checkouts.entry(path.into()).or_default();
+    }
+    let saved = app.snapshot();
+    for path in ["/a", "/c", "/e"] {
+        app.services.checkouts.entry(path.into()).or_default();
+        assert!(!app.matches_snapshot(&saved));
+        app.services.checkouts.remove(path);
+        app.preferences.files.entry(path.into()).or_default();
+        assert!(!app.matches_snapshot(&saved));
+        app.preferences.files.remove(path);
+        assert!(app.matches_snapshot(&saved));
+    }
+}
+
+#[test]
 fn direct_edits_save_again_but_transcript_updates_do_not() {
     let mut app = workspace();
     app.enable_store("/unused-in-reducer-test".into());

@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    ops::{Deref, DerefMut},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 mod appearance;
@@ -280,6 +282,50 @@ pub struct SessionBrief {
     pub next: Option<String>,
 }
 
+/// A live session and its in-flight and saved snapshots usually have identical
+/// attachments and checkpoints. Share both the payload and the equality fast
+/// path until an edit, while keeping the original array format on disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SnapshotList<T>(Arc<Vec<T>>);
+
+impl<T> SnapshotList<T> {
+    pub fn clear(&mut self) {
+        // Sending a draft drops its attachments; don't copy them first.
+        if let Some(items) = Arc::get_mut(&mut self.0) {
+            items.clear();
+        } else if !self.is_empty() {
+            *self = Self::default();
+        }
+    }
+}
+
+impl<T> Default for SnapshotList<T> {
+    fn default() -> Self {
+        Self(Arc::default())
+    }
+}
+
+impl<T> From<Vec<T>> for SnapshotList<T> {
+    fn from(items: Vec<T>) -> Self {
+        Self(Arc::new(items))
+    }
+}
+
+impl<T> Deref for SnapshotList<T> {
+    type Target = Vec<T>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<T: Clone> DerefMut for SnapshotList<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -309,7 +355,7 @@ pub struct SavedSession {
     pub brief: Option<SessionBrief>,
     pub options: Options,
     pub draft: String,
-    pub attachments: Vec<Attachment>,
+    pub attachments: SnapshotList<Attachment>,
     pub failed_prompt: Option<String>,
     #[serde(default)]
     pub pending_submission: Option<QueuedPrompt>,
@@ -335,7 +381,7 @@ pub struct SavedSession {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bookmarked_entries: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub checkpoints: Vec<crate::checkpoints::TurnCheckpoint>,
+    pub checkpoints: SnapshotList<crate::checkpoints::TurnCheckpoint>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

@@ -343,7 +343,7 @@ impl Workspace {
         session.draft_only = true;
         session.options = options;
         session.draft = std::mem::take(&mut self.home.draft.text);
-        session.attachments = std::mem::take(&mut self.home.draft.attachments);
+        session.attachments = std::mem::take(&mut self.home.draft.attachments).into();
         self.reset_home_permissions();
         self.home.generation += 1;
         self.home.error = None;
@@ -386,7 +386,7 @@ impl Workspace {
         let mut session = Session::new(scope);
         session.unbound = unbound;
         session.options = options;
-        session.attachments = self.home.draft.attachments.clone();
+        session.attachments = self.home.draft.attachments.clone().into();
         let index = self.sessions.len();
         self.sessions.push(session);
         if !self.send_draft(index, prompt, skills) {

@@ -392,7 +392,7 @@ fn local_actions(s: &Workspace, k: &Kit, index: usize, position: usize) -> El {
                 let queued = l.app.sessions[index].queue.remove(position);
                 let (text, attachments) = caelum_core::application::split_context(&queued.text);
                 l.drafts[index] = TextEdit::new(text);
-                l.app.sessions[index].attachments = attachments;
+                l.app.sessions[index].attachments = attachments.into();
                 l.app.sessions[index].options = queued.options;
                 l.app.options_changed(index);
                 l.panels.expanded_queues.remove(&index);
