@@ -309,9 +309,8 @@ fn refresh(s: &mut Workspace) {
     paths.push(scope.project.clone());
     paths.sort();
     paths.dedup();
-    for project in paths {
-        l.app.discover_sessions(Scope { project, provider });
-    }
+    l.app
+        .discover_session_lists(paths.into_iter().map(|project| Scope { project, provider }));
 }
 
 fn close(s: &mut Workspace) {

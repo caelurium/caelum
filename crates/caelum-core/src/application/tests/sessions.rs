@@ -321,6 +321,30 @@ fn discovery_during_creation_adopts_the_stable_local_session_once() {
 }
 
 #[test]
+fn bulk_discovery_coalesces_active_and_archived_reads_independently() {
+    let mut app = Workspace::default();
+    let scopes = || ["/a", "/b", "/a"].into_iter().flat_map(Scope::for_project);
+    app.discover_session_lists(scopes());
+    let requests = app.commands();
+    assert_eq!(requests.len(), 2 * 2 * Provider::ALL.len());
+    // Complete opposite halves of two scopes, leaving all other requests pending.
+    let active = scope(Provider::Codex, "/a");
+    let archived = scope(Provider::OpenCode, "/b");
+    for (id, command) in requests {
+        if matches!(command, Command::List(ref s) if *s == active)
+            || matches!(command, Command::ListArchived(ref s) if *s == archived)
+        {
+            app.apply(Event::Completed(id, Ok(Reply::Sessions(vec![]))));
+        }
+    }
+    app.discover_session_lists(scopes());
+    let next = app.commands();
+    assert_eq!(next.len(), 2);
+    assert!(matches!(&next[0].1, Command::List(s) if *s == active));
+    assert!(matches!(&next[1].1, Command::ListArchived(s) if *s == archived));
+}
+
+#[test]
 fn provider_session_discovery_includes_archived_history() {
     let mut workspace = Workspace::default();
     let scope = scope(Provider::OpenCode, "/a");

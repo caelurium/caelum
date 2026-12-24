@@ -304,11 +304,7 @@ fn populated_frame_profile() {
         .collect();
     measure("managed", || {
         for tree in &trees {
-            black_box(
-                l.app
-                    .managed_worktrees("/evaluation")
-                    .any(|t| t.path == tree.path),
-            );
+            black_box(l.app.is_managed_worktree("/evaluation", tree));
         }
     });
     measure("available", || {

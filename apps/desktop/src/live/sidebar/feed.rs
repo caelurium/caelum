@@ -1,6 +1,6 @@
 use super::{group, live_mut, search_query};
 use crate::{live::Live, panels::Screen};
-use caelum_core::application::{FeedSession, Provider, Scope, SessionScope, Workspace};
+use caelum_core::application::{FeedSession, Scope, SessionScope, Workspace};
 use std::{cell::Cell, collections::HashMap};
 
 /// Hold positions, not session data. Activity, renames, additions and removals
@@ -182,6 +182,16 @@ impl Feed {
         *self != Self::General && app.feed_includes_project(path, self.project_override())
     }
 
+    pub(super) fn projects<'a>(
+        &'a self,
+        app: &'a Workspace,
+    ) -> impl Iterator<Item = &'a str> + Clone {
+        (*self != Self::General)
+            .then(|| app.feed_projects(self.project_override()))
+            .into_iter()
+            .flatten()
+    }
+
     pub(super) fn refresh_pull_requests(&self, app: &mut Workspace) {
         if *self != Self::General {
             app.refresh_feed_pull_requests(self.project_override());
@@ -212,20 +222,8 @@ impl Feed {
         {
             app.refresh_checkout(path);
         }
-        let projects: Vec<_> = app
-            .projects
-            .iter()
-            .filter(|p| self.includes_project(app, &p.path))
-            .map(|p| p.path.clone())
-            .collect();
-        for project in projects {
-            for &provider in Provider::for_project(Some(&project)) {
-                app.discover_sessions(Scope {
-                    project: project.clone(),
-                    provider,
-                });
-            }
-        }
+        let scopes: Vec<_> = self.projects(app).flat_map(Scope::for_project).collect();
+        app.discover_session_lists(scopes);
         let archived_general = archived && *self == Self::General;
         for row in self.rows(app, "", archived_general) {
             if let FeedSession::Local(index) = row {

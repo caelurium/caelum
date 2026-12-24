@@ -440,6 +440,7 @@ impl Workspace {
                 } else {
                     root
                 };
+                let mut pending_choices = None;
                 for worktree in &listing.worktrees {
                     if worktree.project.path != root
                         && !managed.contains(worktree.project.path.as_str())
@@ -475,6 +476,17 @@ impl Workspace {
                             project.name = project_info.name;
                         } else {
                             self.projects.push(project_info);
+                            // New rows have distinct paths, so only earlier requests
+                            // can overlap their catalogue reads. Index them once.
+                            let pending = pending_choices.get_or_insert_with(|| {
+                                self.pending
+                                    .values()
+                                    .filter_map(|p| match p {
+                                        Pending::Choices { scope, .. } => Some(scope.clone()),
+                                        _ => None,
+                                    })
+                                    .collect::<std::collections::HashSet<_>>()
+                            });
                             for provider in Provider::ALL {
                                 let scope = Scope {
                                     project: worktree.project.path.clone(),
@@ -484,7 +496,9 @@ impl Workspace {
                                     Command::List(scope.clone()),
                                     Pending::List(scope.clone()),
                                 );
-                                self.refresh_choices_for(scope);
+                                if scope.provider_available() && !pending.contains(&scope) {
+                                    self.request_catalogue(scope);
+                                }
                             }
                         }
                     }

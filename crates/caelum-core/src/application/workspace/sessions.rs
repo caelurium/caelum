@@ -102,26 +102,50 @@ impl Workspace {
 
     /// Refresh both active and archived provider sessions for a picker.
     pub fn discover_sessions(&mut self, scope: Scope) {
-        if !scope.provider_available() {
+        self.discover_session_lists([scope]);
+    }
+
+    /// Coalesce a discovery pass against just the requests already in flight.
+    /// A large listing can add hundreds of scopes and thousands of requests.
+    pub fn discover_session_lists(&mut self, scopes: impl IntoIterator<Item = Scope>) {
+        let scopes: Vec<_> = scopes
+            .into_iter()
+            .filter(Scope::provider_available)
+            .collect();
+        if scopes.is_empty() {
             return;
         }
-        self.notices.remove(&scope);
-        if !self
-            .pending
-            .values()
-            .any(|pending| matches!(pending, Pending::List(current) if current == &scope))
-        {
-            self.request(Command::List(scope.clone()), Pending::List(scope.clone()));
+        let mut needed: std::collections::HashMap<_, _> =
+            scopes.iter().map(|s| (s, (true, true))).collect();
+        for pending in self.pending.values() {
+            match pending {
+                Pending::List(scope) => {
+                    if let Some((active, _)) = needed.get_mut(scope) {
+                        *active = false;
+                    }
+                }
+                Pending::ListArchived(scope) => {
+                    if let Some((_, archived)) = needed.get_mut(scope) {
+                        *archived = false;
+                    }
+                }
+                _ => {}
+            }
         }
-        if !self
-            .pending
-            .values()
-            .any(|pending| matches!(pending, Pending::ListArchived(current) if current == &scope))
-        {
-            self.request(
-                Command::ListArchived(scope.clone()),
-                Pending::ListArchived(scope),
-            );
+        for scope in &scopes {
+            let Some((active, archived)) = needed.remove(scope) else {
+                continue;
+            };
+            self.notices.remove(scope);
+            if active {
+                self.request(Command::List(scope.clone()), Pending::List(scope.clone()));
+            }
+            if archived {
+                self.request(
+                    Command::ListArchived(scope.clone()),
+                    Pending::ListArchived(scope.clone()),
+                );
+            }
         }
     }
 
@@ -136,6 +160,10 @@ impl Workspace {
         if !scope.provider_available() || self.pending_choices(&scope).is_some() {
             return;
         }
+        self.request_catalogue(scope);
+    }
+
+    pub(super) fn request_catalogue(&mut self, scope: Scope) {
         self.notices.remove(&scope);
         self.request_choices(scope.clone());
         if matches!(scope.provider, Provider::OpenCode | Provider::Antigravity) {

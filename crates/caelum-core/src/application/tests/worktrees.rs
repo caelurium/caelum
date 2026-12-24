@@ -529,6 +529,9 @@ fn discovering_worktrees_loads_their_provider_choices() {
         .unwrap()
         .0;
 
+    // A session may already have asked for this checkout's catalogue.
+    let pending = scope(Provider::OpenCode, "/worktrees/linked");
+    app.refresh_choices_for(pending.clone());
     app.apply(Event::Completed(
         listing,
         Ok(Reply::Task(TaskReply::Worktrees(Some(
@@ -550,10 +553,21 @@ fn discovering_worktrees_loads_their_provider_choices() {
     let commands = app.commands();
     for provider in Provider::ALL {
         let scope = scope(provider, "/worktrees/linked");
-        assert!(commands.iter().any(|(_, command)| {
-            matches!(command, Command::Choices(requested) if requested == &scope)
-        }));
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|(_, c)| matches!(c, Command::Choices(s) if s == &scope))
+                .count(),
+            1
+        );
     }
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|(_, c)| matches!(c, Command::Commands(s) if s == &pending))
+            .count(),
+        1
+    );
     assert!(!commands.iter().any(|(_, command)| {
         matches!(command, Command::Choices(scope) | Command::Commands(scope) | Command::List(scope)
             if scope.project == "/external")
