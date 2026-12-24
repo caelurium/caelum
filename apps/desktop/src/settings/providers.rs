@@ -199,14 +199,18 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     }
     let mut body = col().w_full().child(heading.pb(16.));
     let mut tabs = ui::segmented_track().label("Provider settings");
-    // Setup stays reachable for missing CLIs even when another one is installed.
+    // Keep setup and diagnostics accessible even for missing local CLIs.
     for &p in Provider::for_project(project.as_deref()) {
+        let installed = available.contains(&p);
         tabs = tabs.child(
             ui::segment(ui::provider_name(p), p == provider, k)
                 .on_press(move |s: &mut Workspace| {
+                    live_mut(s).panels.diagnostics = None;
                     live_mut(s).panels.settings_provider = p;
                     live_mut(s).panels.settings_menu = None;
-                    refresh_choices(s, p);
+                    if installed {
+                        refresh_choices(s, p);
+                    }
                 })
                 .key(format!("settings-provider-{}", p.as_str())),
         );
@@ -235,21 +239,22 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     } else {
         ("Not connected", k.c.text_muted)
     };
-    let status = row()
-        .center_y()
-        .gap(6.0)
-        .child(ui::status_dot(status_color))
-        .child(
-            ui::caption(status_label, k)
-                .role("status")
-                .label(format!("{}: {status_label}", ui::provider_name(provider))),
-        )
-        .child(
-            crate::quiet_button(&ui::REFRESH, "Refresh provider status")
-                .on_press(move |s: &mut Workspace| refresh_choices(s, provider))
-                .build(k)
-                .key("settings-provider-refresh"),
-        );
+    let mut actions = row().center_y().gap(6.);
+    if !show_setup {
+        actions = actions
+            .child(ui::status_dot(status_color))
+            .child(
+                ui::caption(status_label, k)
+                    .role("status")
+                    .label(format!("{}: {status_label}", ui::provider_name(provider))),
+            )
+            .child(
+                crate::quiet_button(&ui::REFRESH, "Refresh provider status")
+                    .on_press(move |s: &mut Workspace| refresh_choices(s, provider))
+                    .build(k)
+                    .key("settings-provider-refresh"),
+            );
+    }
     let reset_scope = scope.clone();
     let reset = Button::new("Reset")
         .variant(ButtonVariant::GhostMuted)
@@ -272,17 +277,16 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .center_y()
             .justify_between()
             .child(tabs)
-            .child(if show_setup {
-                reset
-            } else {
-                status
+            .child(
+                actions
+                    .child(super::diagnostics::control(s, &scope, k))
                     .child(el().w(1.).h(14.).fill(k.c.border_weak).a11y_hidden())
-                    .child(reset)
-            }),
+                    .child(reset),
+            ),
     );
-    if show_setup {
-        body = body.child(setup(s, provider, k));
-    } else if let Some(error) = notice {
+    if let Some(results) = super::diagnostics::results(s, &scope, k) {
+        body = body.child(results);
+    } else if !show_setup && let Some(error) = notice {
         body = body.child(
             ui::caption(error, k)
                 .w_full()
@@ -291,6 +295,9 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .selectable(true)
                 .role("alert"),
         );
+    }
+    if show_setup {
+        body = body.child(setup(s, provider, k));
     }
     let options = app.provider_options(&scope).cloned().unwrap_or_default();
     let model = choices.and_then(|c| {

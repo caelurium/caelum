@@ -262,6 +262,13 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
     },
     SearchEntry {
         page: Page::Providers,
+        title: "Diagnose provider connection",
+        terms: "diagnostics checkout authentication login version timeout",
+        target: Target::control("provider-diagnose"),
+        available: Some(project_open),
+    },
+    SearchEntry {
+        page: Page::Providers,
         title: "Default for new sessions",
         terms: "providers default new sessions codex opencode antigravity pi",
         target: Target::Row("default-provider-trigger"),

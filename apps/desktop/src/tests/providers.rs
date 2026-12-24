@@ -4,6 +4,31 @@ use caelum_core::application::{Provider, Scope};
 use serde_json::json;
 
 #[test]
+fn diagnostics_copy_only_statuses_and_clear_when_switching_providers() {
+    let mut rt = design_runtime("provider-agents", (800., 620.));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    click(&mut rt, "provider-diagnose");
+    click(&mut rt, "provider-copy-summary");
+    assert_eq!(
+        clipboard.text().unwrap().as_str(),
+        "OpenCode · Local\nMachine: Ready\nCheckout: Ready\nProvider: Ready\nVersion: Ready\nAuthentication: Unsupported"
+    );
+    click(&mut rt, "settings-provider-codex");
+    assert!(rt.find("provider-copy-summary").is_none());
+    click(&mut rt, "settings-provider-opencode");
+    assert!(rt.find("provider-copy-summary").is_none());
+}
+
+#[test]
+fn missing_cli_supports_diagnostics_alongside_setup() {
+    let mut rt = design_runtime("provider-error", (800., 620.));
+    click(&mut rt, "provider-diagnose");
+    assert!(rt.find("provider-copy-summary").is_some());
+    assert!(rt.find("settings-provider-setup").is_some());
+}
+
+#[test]
 fn missing_cli_setup_copies_the_command_and_refreshes_the_provider_in_scope() {
     use caelum_core::application::Command;
     let mut rt = design_runtime("provider-error", (800., 620.));

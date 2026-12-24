@@ -41,7 +41,12 @@ as a new worktree.
   Press **⌘O** to add a folder from disk.
 - **Settings → Providers says “No project open”.** Open a folder first, then
   return to this page to see its models and agents.
-- **Provider missing or unavailable.** Select it in **Settings → Providers**.
+- **Provider missing or unavailable.** Open **Settings → Providers** from
+  the affected checkout and choose **Diagnose**. Check the machine, directory,
+  provider, version and sign-in results, then choose **Retry** after fixing a
+  problem. **Unsupported** means there is no read-only check; **Not checked**
+  means a prerequisite failed. **Copy redacted summary** omits machine names,
+  paths and command output.
   If the local CLI is missing, click **Copy**, run the command in a terminal,
   then click **Refresh**. For [OpenCode](opencode.md#setup), enter `/connect`
   in the terminal interface to sign in. If the CLI works in your shell, check

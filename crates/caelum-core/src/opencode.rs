@@ -668,6 +668,12 @@ fn reserve_local_port() -> Result<u16, OpenCodeError> {
         .map_err(OpenCodeError::PortAssignment)
 }
 
+pub(crate) fn registered_service_ready() -> bool {
+    service_file()
+        .and_then(|path| server::discover_service(&path))
+        .is_some()
+}
+
 fn find_opencode_executable() -> Result<PathBuf, OpenCodeError> {
     crate::executable::find("opencode").ok_or(OpenCodeError::NotInstalled)
 }

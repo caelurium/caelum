@@ -24,6 +24,11 @@ interactions = {
     ]),
     "session-focus-model": ("provider-agents", [{"t": 0.25, "key": "settings-focus-model-trigger"}]),
     "ssh-providers": ("ssh-worktree", [{"t": 0.25, "key": "nav-settings"}, {"t": 0.5, "key": "settings-providers"}]),
+    "ssh-diagnostics": ("ssh-worktree", [
+        {"t": 0.25, "key": "nav-settings"},
+        {"t": 0.5, "key": "settings-providers"},
+        {"t": 0.75, "key": "provider-diagnose"},
+    ]),
     "vm-providers": ("native-connected", [{"t": 0.25, "key": "nav-settings"}, {"t": 0.5, "key": "settings-providers"}]),
     "sidebar-provider-error": ("provider-error", [{"t": 0.25, "type": "key", "name": "Escape"}]),
     "thread-groups": ("thread-groups", []),
