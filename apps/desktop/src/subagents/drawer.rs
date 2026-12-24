@@ -60,7 +60,7 @@ impl State {
         if self.displayed_at.get().is_none() {
             return false;
         }
-        tx.wake_after(std::time::Duration::from_secs(1));
+        crate::state::wake::next_second(tx);
         if tick {
             self.displayed_at.take();
         }

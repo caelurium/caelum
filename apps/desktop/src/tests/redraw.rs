@@ -302,6 +302,26 @@ fn bundled_history_and_selected_updates_invalidate_mixed_streams() {
 }
 
 #[test]
+fn working_session_leaves_a_single_second_tick_after_animation() {
+    let mut state = state(Provider::Codex);
+    state.live.as_mut().unwrap().app.sessions[0]
+        .conversation
+        .set_working(true);
+    let app = spec();
+    let mut rt = Runtime::new(state, app.view, (800., 620.), Env::new(true, 1.));
+    rt.poll = app.poll;
+    for _ in 0..180 {
+        rt.frame(1. / 120.);
+    }
+
+    let commits = rt.stats.commits;
+    let first = rt.wake_deadline().unwrap();
+    rt.frame(first - rt.clock());
+    assert!(rt.stats.commits > commits, "the visible timer should tick");
+    assert!(rt.wake_deadline().unwrap() - first > 0.99);
+}
+
+#[test]
 fn idle_parent_only_refreshes_while_subagent_timers_are_shown() {
     let mut rt = live_runtime_size((800., 620.));
     rt.update(|s, _| {

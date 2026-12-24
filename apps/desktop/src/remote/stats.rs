@@ -7,7 +7,7 @@ use crate::{
 use caelum_core::remote::{Activity, Checkout, Job, Lifetime, Monitor, Phase, Process};
 use rune::{El, Tx, col, row, text};
 use rune_kit::{ButtonVariant, Kit};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub(super) fn wide() -> bool {
     rune::memo::window_layout("main-pane").is_none_or(|r| r[2] >= 520.0)
@@ -68,11 +68,8 @@ pub(super) fn sync(l: &mut Live, tx: &mut Tx, now: Instant) {
         } else {
             deadline.saturating_add(6)
         };
-        let remaining = at.saturating_sub(unix_now);
-        if remaining > 0 {
-            let remaining = Duration::from_secs(remaining as u64);
-            next_auto_stop =
-                Some(next_auto_stop.map_or(remaining, |next: Duration| next.min(remaining)));
+        if at > unix_now {
+            next_auto_stop = Some(next_auto_stop.map_or(at, |next: i64| next.min(at)));
             continue;
         }
         let key = (machine, deadline);
@@ -85,7 +82,7 @@ pub(super) fn sync(l: &mut Live, tx: &mut Tx, now: Instant) {
         }
     }
     if let Some(at) = next_auto_stop {
-        tx.wake_after(at);
+        tx.wake_at_unix_key(crate::state::wake::VM_AUTO_STOP, at.saturating_mul(1_000));
     }
     let inspected = super::inspection::owner(l);
     let id = if l.app.window_background {

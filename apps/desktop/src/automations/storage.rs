@@ -48,7 +48,10 @@ pub(crate) fn poll(l: &mut Live, now: u64, tx: &mut Tx) {
         storage.view.busy = true;
         storage.next_cleanup = now.saturating_add(86_400_000);
     }
-    tx.wake_after(std::time::Duration::from_millis(storage.next_cleanup - now));
+    tx.wake_at_unix_key(
+        crate::state::wake::AUTOMATION_CLEANUP,
+        i64::try_from(storage.next_cleanup).unwrap_or(i64::MAX),
+    );
 }
 
 pub(super) fn refresh(l: &mut Live) {

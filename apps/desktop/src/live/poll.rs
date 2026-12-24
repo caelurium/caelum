@@ -319,7 +319,7 @@ impl Live {
                         && s.shell_controls_available())
             })
         {
-            tx.wake_after(std::time::Duration::from_secs(1));
+            crate::state::wake::next_second(tx);
         }
         changed |= crate::updates::poll(self, tx);
         changed
