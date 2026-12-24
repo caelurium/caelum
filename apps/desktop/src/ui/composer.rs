@@ -1,3 +1,4 @@
+use crate::{Workspace, theme};
 use rune::{Color, El, col, row};
 use rune_kit::{Kit, ScrollBar, ScrollBarStyle};
 
@@ -50,8 +51,15 @@ fn dock(padding: f32) -> El {
         .pb(18.)
 }
 
-pub(crate) fn composer(input: El, controls: El, context: El, padding: f32, k: &Kit) -> El {
-    dock(padding).child(composer_card(input, controls, context, k))
+pub(crate) fn composer(
+    s: &Workspace,
+    input: El,
+    controls: El,
+    context: El,
+    padding: f32,
+    k: &Kit,
+) -> El {
+    dock(padding).child(composer_card(s, input, controls, context, k))
 }
 
 pub(crate) fn composer_disclosure(k: &Kit, open: bool) -> El {
@@ -72,24 +80,26 @@ pub(crate) fn composer_disclosure(k: &Kit, open: bool) -> El {
 
 /// Share the context scroller with attachments, keeping the disclosure and the
 /// edge above the editor in place as the list scrolls between them.
-pub(crate) fn composer_list(section: El, header: El, rows: El, k: &Kit) -> El {
+pub(crate) fn composer_list(s: &Workspace, section: El, header: El, rows: El, k: &Kit) -> El {
+    let fill = theme::message_colors(s, k).composer;
     section
         .mb(-6.) // Cover the context gap with the sticky divider's background.
-        .child(header.fill(k.c.layer_02).sticky_top(0.))
+        .child(header.fill(fill).sticky_top(0.))
         .child(rows)
         .child(
             col()
                 .w_full()
                 .pt(5.)
                 .pb(6.)
-                .fill(k.c.layer_02)
+                .fill(fill)
                 .sticky_bottom(0.)
                 .child(super::divider(k)),
         )
 }
 
-pub(crate) fn composer_card(input: El, controls: El, context: El, k: &Kit) -> El {
+pub(crate) fn composer_card(s: &Workspace, input: El, controls: El, context: El, k: &Kit) -> El {
     composer_surface(
+        s,
         col()
             .key("message-composer")
             .role("form")
@@ -109,24 +119,24 @@ pub(crate) fn composer_card(input: El, controls: El, context: El, k: &Kit) -> El
     )
 }
 
-pub(crate) fn composer_dock(content: El, padding: f32, k: &Kit) -> El {
-    dock(padding).child(composer_surface(content, k))
+pub(crate) fn composer_dock(s: &Workspace, content: El, padding: f32, k: &Kit) -> El {
+    dock(padding).child(composer_surface(s, content, k))
 }
 
-pub(crate) fn composer_surface(content: El, k: &Kit) -> El {
+pub(crate) fn composer_surface(s: &Workspace, content: El, k: &Kit) -> El {
     const INSET: f32 = 10.;
+    let colors = theme::message_colors(s, k);
     let content = if k.dark {
-        content.border(1., k.c.border_base)
-    } else {
         content
-            .border(1., k.c.border_weak)
-            .shadow(2., 8., k.dark_a(0.07))
+    } else {
+        content.shadow(2., 8., k.dark_a(0.07))
     };
     content
         .w_full()
         .padding(INSET)
         .radius(super::Button::RADIUS + INSET)
-        .fill(k.c.layer_02)
+        .fill(colors.composer)
+        .border(1., colors.composer_border)
         .hover_border(k.c.border_hover)
         .focus_within_ring(1., 0., k.c.border_strong)
         .focus_within_flat()
@@ -134,5 +144,5 @@ pub(crate) fn composer_surface(content: El, k: &Kit) -> El {
         .matched_motion(k.motion.disclosure)
         .matched_crop()
         .matched_in_place()
-        .on_press(|_: &mut crate::Workspace| {})
+        .on_press(|_: &mut Workspace| {})
 }

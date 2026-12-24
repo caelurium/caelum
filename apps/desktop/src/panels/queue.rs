@@ -182,7 +182,8 @@ pub fn queue_section(s: &Workspace, k: &Kit, index: usize, activity: Option<El>)
                 .map(|waiting| auto_resume_banner(waiting, index, k)),
         )
         .child(queued_messages(s, k, index));
-    ui::composer_list(section, status.pb(4.), rows, k).on_key(move |s: &mut Workspace, ev, tx| {
+    let list = ui::composer_list(s, section, status.pb(4.), rows, k);
+    list.on_key(move |s: &mut Workspace, ev, tx| {
         if ev.key != Key::Escape {
             return false;
         }

@@ -100,6 +100,7 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         (context, actions, None)
     };
     let card = ui::composer_card(
+        s,
         col()
             .w_full()
             .gap(strip_gap)

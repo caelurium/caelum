@@ -212,6 +212,52 @@ fn contrast(fg: rune::Color, bg: rune::Color) -> f32 {
 }
 
 #[test]
+fn vercel_keeps_neutral_layers_and_a_true_black_dark_canvas() {
+    let dark = crate::theme::appearance(true, "vercel", "theme").c;
+    let light = crate::theme::appearance(false, "vercel", "theme").c;
+    assert_eq!(dark.surface_base, rune::Color::BLACK);
+    assert_eq!(light.surface_base, rune::Color::WHITE);
+    for family in ["caelum", "translucent"] {
+        let lifted = crate::theme::appearance(true, family, "theme").c;
+        assert_ne!(dark.surface_base, lifted.surface_base, "{family}");
+    }
+    for c in [dark, light] {
+        for color in [c.bg_deep, c.layer_01, c.layer_02, c.layer_03] {
+            assert!(color.r == color.g && color.g == color.b, "{}", color.hex());
+        }
+        for ink in [c.success.fg, c.danger.fg, c.warning.fg] {
+            assert!(contrast(ink, c.layer_01) >= 4.5, "{}", ink.hex());
+        }
+    }
+}
+
+#[test]
+fn switching_to_vercel_separates_the_composer_from_user_bubbles() {
+    let mut rt = design_runtime("patch-multi", (800., 620.));
+    let mut switch = |family: &str| {
+        rt.update(|s, _| {
+            live_mut(s)
+                .app
+                .preferences
+                .set_theme_family_for(true, family);
+        });
+        advance(&mut rt, 0.4);
+        element(&rt, "message-composer")
+    };
+    let glass = crate::theme::appearance(true, "translucent", "theme").c;
+    let composer = switch("translucent");
+    assert_eq!(composer.fill, glass.layer_02);
+    assert_eq!(composer.border_color, Some(glass.border_base));
+
+    let vercel = crate::theme::appearance(true, "vercel", "theme").c;
+    let composer = switch("vercel");
+    assert_eq!(composer.fill, vercel.layer_01);
+    assert_eq!(composer.border_color, Some(vercel.border_weak));
+    let bubble = element(&rt, "user-bubble-0-opencode-prompt");
+    assert_eq!(bubble.fill, vercel.layer_02);
+}
+
+#[test]
 fn syntax_stays_legible_on_code_blocks_and_the_canvas() {
     use rune_kit::syntax::Syntax;
     for dark in [false, true] {

@@ -322,6 +322,7 @@ pub fn side_view(s: &Workspace, k: &Kit, index: usize, padding: f32) -> El {
             );
     }
     ui::composer_dock(
+        s,
         body.role("region")
             .label("Side question")
             .key("side-question")

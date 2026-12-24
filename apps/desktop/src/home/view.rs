@@ -335,5 +335,5 @@ fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .help("Start session · Enter\nShift+Enter for a new line"),
             None,
         ));
-    chrome::dock(s, k, ui::composer_surface(card, k), None, layers)
+    chrome::dock(s, k, ui::composer_surface(s, card, k), None, layers)
 }

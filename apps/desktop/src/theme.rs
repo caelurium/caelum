@@ -42,6 +42,38 @@ pub fn flat(p: &Preferences, dark: bool) -> bool {
     matches!(p.theme_family_for(dark), "vercel" | "translucent")
 }
 
+pub(crate) struct MessageColors {
+    pub composer: Color,
+    pub composer_border: Color,
+    pub bubble: Color,
+}
+
+pub(crate) fn message_colors(s: &crate::Workspace, k: &Kit) -> MessageColors {
+    let family = s
+        .live
+        .as_ref()
+        .map_or(Preferences::DEFAULT_THEME_FAMILY, |l| {
+            l.app.preferences.theme_family_for(k.dark)
+        });
+    if family == "vercel" {
+        MessageColors {
+            composer: k.c.layer_01,
+            composer_border: k.c.border_weak,
+            bubble: k.c.layer_02,
+        }
+    } else {
+        MessageColors {
+            composer: k.c.layer_02,
+            composer_border: if k.dark {
+                k.c.border_base
+            } else {
+                k.c.border_weak
+            },
+            bubble: k.c.layer_01.mix(k.c.layer_03, 0.6),
+        }
+    }
+}
+
 pub fn window(
     preferences: Option<&Preferences>,
     dark: bool,
@@ -161,11 +193,20 @@ pub fn appearance(dark: bool, family: &str, accent_name: &str) -> Kit {
     let color = |light, dark_value| hex(if dark { dark_value } else { light }).unwrap();
 
     let values = match (family, dark) {
-        ("vercel" | "translucent", true) => [
+        ("vercel", true) => [
+            "#000000", "#0a0a0a", "#0e0e0e", "#161616", "#1f1f1f", "#1f1f1f", "#2e2e2e", "#454545",
+            "#ededed", "#a1a1a1", "#737373", "#ededed", "#dcdcdc", "#46c983", "#ff6369", "#d9ad57",
+        ],
+        // The hairline needs two more gray steps than hover to clear 1.09:1 on layer_02.
+        ("vercel", false) => [
+            "#ffffff", "#fafafa", "#fafafa", "#f2f2f2", "#eaeaea", "#e8e8e8", "#d4d4d4", "#a8a8a8",
+            "#171717", "#666666", "#737373", "#171717", "#171717", "#007a43", "#c92035", "#946200",
+        ],
+        ("translucent", true) => [
             "#0a0a0b", "#111113", "#161618", "#1b1b1e", "#232327", "#242427", "#343437", "#494949",
             "#ededed", "#a8a8a8", "#898989", "#ededed", "#dcdcdc", "#46c983", "#ff6369", "#d9ad57",
         ],
-        ("vercel" | "translucent", false) => [
+        ("translucent", false) => [
             "#ffffff", "#f5f5f7", "#fafafb", "#f6f6f8", "#ededf0", "#ebebee", "#d9d9dc", "#bdbdbd",
             "#171717", "#606060", "#747474", "#171717", "#171717", "#007a43", "#c92035", "#946200",
         ],

@@ -20,7 +20,7 @@ pub(crate) fn prompt(
         .px(density.bubble_px)
         .py(density.bubble_py)
         .radius(k.radius.lg + 5.)
-        .fill(k.c.layer_01.mix(k.c.layer_03, 0.6))
+        .fill(theme::message_colors(s, k).bubble)
         .children(has_text.then(|| {
             let style = theme::markdown(k)
                 .inline_code_bg(ui::tonal_fill(k))

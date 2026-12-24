@@ -360,6 +360,7 @@ fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut Vec<E
         );
     }
     ui::composer(
+        s,
         ui::composer_editor(input, 56.0, 180.0),
         controls.child(submit),
         rune::el(),
