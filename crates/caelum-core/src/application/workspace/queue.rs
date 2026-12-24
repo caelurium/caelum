@@ -170,6 +170,19 @@ impl Workspace {
     }
 
     pub(super) fn advance_queue(&mut self, index: usize) {
+        // Every completion revisits every session. Only sendable prompts
+        // and prune notices need to wait for an in-flight inbox read.
+        let session = &self.sessions[index];
+        let blocker = self.worktree_prune_blocker(&session.scope.project);
+        if blocker.is_none()
+            && (session.queue.is_empty()
+                || session.queue_paused()
+                || !session.inbox.items.is_empty()
+                || session.error.is_some()
+                || !session.can_send())
+        {
+            return;
+        }
         if self
             .pending
             .values()
@@ -177,21 +190,14 @@ impl Workspace {
         {
             return;
         }
-        if let Some(blocker) = self.worktree_prune_blocker(&self.sessions[index].scope.project) {
+        if let Some(blocker) = blocker {
             self.sessions[index].error = Some(blocker.into());
             return;
         }
         let session = &mut self.sessions[index];
-        if !session.queue_paused()
-            && session.inbox.items.is_empty()
-            && session.can_send()
-            && !session.queue.is_empty()
-            && session.error.is_none()
-        {
-            let queued = session.queue.remove(0);
-            let dirty = session.options_dirty || session.options != queued.options;
-            self.submit_prompt(index, queued, Origin::Queue);
-            self.sessions[index].options_dirty = dirty;
-        }
+        let queued = session.queue.remove(0);
+        let dirty = session.options_dirty || session.options != queued.options;
+        self.submit_prompt(index, queued, Origin::Queue);
+        self.sessions[index].options_dirty = dirty;
     }
 }

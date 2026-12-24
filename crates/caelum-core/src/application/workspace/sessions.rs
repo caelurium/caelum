@@ -677,6 +677,9 @@ impl Workspace {
     }
 
     pub(super) fn schedule_details(&mut self) {
+        if self.detail_queue.is_empty() {
+            return;
+        }
         let count = self
             .pending
             .values()
