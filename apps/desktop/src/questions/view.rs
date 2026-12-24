@@ -280,6 +280,7 @@ pub fn view(
         shortcuts = ui::shortcut("⌘↵ Submit");
     }
     ui::composer_dock(
+        s,
         col()
             .key("question-composer")
             .focusable(pending || matches!(draft.status, Status::Failed(_)))

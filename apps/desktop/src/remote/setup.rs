@@ -125,7 +125,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, id: &str, c: &Checkout, padding: f32)
             (!matches!(job, Some(Job::Busy(_) | Job::Wait(_) | Job::Deleting(_))))
                 .then(|| actions(s, k, id, c)),
         );
-    ui::composer_dock(card, padding, k)
+    ui::composer_dock(s, card, padding, k)
 }
 
 fn actions(s: &Workspace, k: &Kit, id: &str, c: &Checkout) -> El {

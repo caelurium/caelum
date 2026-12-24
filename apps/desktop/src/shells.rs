@@ -173,16 +173,15 @@ pub(crate) fn view(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
     let list = col()
         .w_full()
         .children(rows.iter().map(|row| row.view(s, k, index, &owner, true)));
-    Some(ui::composer_list(body, header(rows.len()), list, k).on_key(
-        move |s: &mut Workspace, ev, tx| {
-            if ev.key != Key::Escape {
-                return false;
-            }
-            live_mut(s).open_shells.remove(&owner);
-            tx.focus("toggle-background-shells", true);
-            true
-        },
-    ))
+    let list = ui::composer_list(s, body, header(rows.len()), list, k);
+    Some(list.on_key(move |s: &mut Workspace, ev, tx| {
+        if ev.key != Key::Escape {
+            return false;
+        }
+        live_mut(s).open_shells.remove(&owner);
+        tx.focus("toggle-background-shells", true);
+        true
+    }))
 }
 
 struct CommandRow<'a> {

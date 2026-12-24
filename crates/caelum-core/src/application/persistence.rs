@@ -148,7 +148,7 @@ pub struct FileWorkspace {
 }
 
 impl Preferences {
-    pub const DEFAULT_THEME_FAMILY: &str = "vercel";
+    pub const DEFAULT_THEME_FAMILY: &str = "caelum";
 
     pub fn context_thresholds(&self) -> super::ContextThresholds {
         super::ContextThresholds {

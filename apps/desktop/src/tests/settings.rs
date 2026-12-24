@@ -223,8 +223,8 @@ fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() 
     assert_eq!(prefs.theme_family_for(false), "linear");
     assert!(prefs.export_appearance_json().contains("\"vercel\""));
     prefs.reset_appearance();
-    assert_eq!(prefs.theme_family_for(true), "vercel");
-    assert_eq!(prefs.theme_family_for(false), "vercel");
+    assert_eq!(prefs.theme_family_for(true), "caelum");
+    assert_eq!(prefs.theme_family_for(false), "caelum");
     assert_eq!(prefs.contrast, 0);
 }
 
