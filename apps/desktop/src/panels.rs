@@ -7,7 +7,6 @@ mod files;
 pub(crate) mod handoff;
 mod history;
 mod inspector_view;
-pub(crate) use inspector_view::surface as inspector_surface;
 pub(crate) use inspector_view::view as inspector;
 mod keys;
 pub(crate) use history::{
@@ -171,6 +170,7 @@ pub struct Panels {
     pub settings_search: TextEdit,
     pub settings_search_cursor: Option<crate::settings::SearchCursor>,
     pub(crate) settings_project: Option<String>,
+    pub(crate) diagnostics: Option<crate::settings::diagnostics::Check>,
     pub(crate) appearance: AppearanceState,
     pub screen: Screen,
     pub inspector: Screen,
@@ -236,6 +236,7 @@ impl Default for Panels {
             settings_search: TextEdit::new(""),
             settings_search_cursor: None,
             settings_project: None,
+            diagnostics: None,
             appearance: Default::default(),
             screen: Screen::Conversation,
             inspector: Screen::Files,

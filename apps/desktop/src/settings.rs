@@ -1,4 +1,5 @@
 //! Settings navigation and native controls. Preferences and async work live in core.
+pub(crate) mod diagnostics;
 mod providers;
 mod search;
 mod sections;
@@ -67,9 +68,7 @@ impl Page {
 }
 
 fn settings_provider(s: &Workspace) -> Provider {
-    let available = live(s)
-        .app
-        .selectable_providers(settings_project(s).as_deref());
+    let available = Provider::for_project(settings_project(s).as_deref());
     let current = live(s).panels.settings_provider;
     if available.contains(&current) {
         current
@@ -106,10 +105,11 @@ pub(crate) fn provider_location(l: &crate::live::Live) -> String {
     };
     let machine =
         crate::checkouts::session_machine(l, project).unwrap_or_else(|| checkout.title().into());
-    let folder = checkout
-        .root
-        .as_deref()
-        .unwrap_or(&checkout.source.repository);
+    let folder = if checkout.root.is_some() {
+        l.app.checkout_directory(project)
+    } else {
+        checkout.source.repository.as_str().into()
+    };
     format!("Remote ({kind}) · {machine} · {folder}")
 }
 
@@ -215,7 +215,7 @@ pub(crate) fn window(
         .leading(back_button(s, k))
         .title("Settings")
         .flat_main(true)
-        .build(k);
+        .build(&ui::workspace::shell_kit(k));
     crate::live::overlays(s, k, layers);
     panels::overlays(s, k, layers);
     crate::models::overlay(s, k, layers);
@@ -226,7 +226,11 @@ pub(crate) fn window(
         .h_full()
         .on_key(crate::keys::on_key)
         .on_secondary_press(crate::context::workspace)
-        .child(crate::theme::window_tint(k, glass))
+        .child(crate::theme::window_tint(
+            k,
+            glass,
+            live(s).app.preferences.translucent_sidebar,
+        ))
         .child(page)
         .children(std::mem::take(layers))
 }
@@ -242,8 +246,15 @@ fn surface(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .h_full()
         .min_h(0.0)
         .child(navigation(s, k))
-        .child(el().w(1.0).h_full().fill(k.c.border_weak).a11y_hidden())
-        .child(content(s, k, layers))
+        .child(
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .h_full()
+                .pr(ui::workspace::GUTTER)
+                .pb(ui::workspace::GUTTER)
+                .child(ui::workspace::canvas(k, content(s, k, layers)).key("settings-canvas")),
+        )
 }
 
 fn back_button(s: &Workspace, k: &Kit) -> El {
@@ -282,8 +293,11 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     let page = l.panels.settings_page;
     let query = &l.panels.settings_search;
-    let compact = rune::memo::window_layout("shell").is_some_and(|r| r[2] < 960.0);
-    let width = if compact { 196.0 } else { 232.0 };
+    let width = match rune::memo::window_layout("shell") {
+        Some(r) if r[2] < 800. => 184.,
+        Some(r) if r[2] < 960. => 196.,
+        _ => 232.,
+    };
     let search = ui::picker::sidebar(
         ui::picker::input(query, "Search settings", "Search settings…", k)
             .on_input_key(search::input_key),
@@ -371,7 +385,6 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
         .pt(12.0)
         .pb(12.0)
         .gap(6.0)
-        .fill(k.c.bg_deep)
         .child(search)
         .child(sections.pt(6.0))
         .child(el().grow(1.0))

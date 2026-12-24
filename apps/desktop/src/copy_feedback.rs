@@ -163,11 +163,4 @@ impl CodeCopy {
             .key(key)
             .size(24., 24.)
     }
-
-    pub(crate) fn frame(&self, card: El, k: &Kit, kind: &str, index: usize, source: &str) -> El {
-        let action = self.button(k, kind, index, source, "Copy code");
-        card.min_h(32.)
-            .pr(32.)
-            .child(action.pin(None, Some(4.), Some(4.), None))
-    }
 }

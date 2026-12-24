@@ -26,19 +26,10 @@ pub(crate) fn wordmark(k: &Kit, scale: f32) -> El {
         .label("Caelum")
 }
 
-pub fn view(
-    s: &Workspace,
-    k: &Kit,
-    sidebar_open: bool,
-    inspector_open: bool,
-    reduced_motion: bool,
-    layers: &mut Vec<El>,
-) -> El {
+pub fn view(s: &Workspace, k: &Kit, reduced_motion: bool, layers: &mut Vec<El>) -> El {
     let l = live(s);
-    let size = rune::memo::window_layout("main-pane").unwrap_or([0.0, 0.0, 1000.0, 900.0]);
+    let size = rune::memo::window_layout("home-canvas").unwrap_or([0.0, 0.0, 1000.0, 900.0]);
     let compact = size[3] < 680.0;
-    let inset = 8.0;
-    let radius = k.radius.lg + 2.0;
     let background = el()
         .key("home-background")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -122,25 +113,15 @@ pub fn view(
             k.alpha(k.c.surface_base, 0.76),
         )
     };
-    let canvas = col()
+    col()
         .key("home-canvas")
         .w_full()
         .h_full()
         .min_h(0.0)
-        .radius(radius)
-        .continuous_corners()
-        .clip_rounded(radius)
         .child(background)
         .child(
             el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .gradient(top, bottom)
-                .a11y_hidden(),
-        )
-        .child(
-            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .radius(radius)
-                .continuous_corners()
-                .border(1.0, k.c.border_weak)
                 .a11y_hidden(),
         )
         .child(
@@ -155,23 +136,13 @@ pub fn view(
                 .child(
                     col()
                         .w_full()
-                        .min_h((size[3] - inset).max(0.0))
+                        .min_h(size[3])
                         .py(32.0)
                         .items_center()
                         .justify_center()
                         .child(content),
                 ),
-        );
-    col()
-        .key("home")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .fill(k.c.bg_deep)
-        .pl(if sidebar_open { 0.0 } else { inset })
-        .pr(if inspector_open { 0.0 } else { inset })
-        .pb(inset)
-        .child(canvas)
+        )
 }
 
 fn starter(s: &Workspace, k: &Kit) -> Option<El> {
@@ -180,6 +151,9 @@ fn starter(s: &Workspace, k: &Kit) -> Option<El> {
         return Some(ui::busy_text("Opening project…", k.ty.small, k).role("status"));
     }
     if app.home.draft.project.is_none() && app.projects.is_empty() {
+        if crate::palette::destinations::picker_shown(live(s)) {
+            return None;
+        }
         return Some(
             row()
                 .center_y()

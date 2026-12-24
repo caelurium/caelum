@@ -173,7 +173,7 @@ fn a_deep_file_stays_visible_as_the_narrow_tree_makes_room_for_its_preview() {
     };
     let name = child("inspector_view.rs");
     let status = child("A");
-    assert!(name.text_cut && name.visible[2] > 70.);
+    assert!(!name.text_cut && name.visible[2] > 70.);
     assert!(name.rect[0] + name.rect[2] <= status.rect[0]);
     assert!(status.visible[2] >= status.rect[2] - 1.);
     let full = element(&rt, "file-list").rect[3];

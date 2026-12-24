@@ -4,6 +4,96 @@ use caelum_core::application::{Provider, Scope};
 use serde_json::json;
 
 #[test]
+fn diagnostics_copy_only_statuses_and_clear_when_switching_providers() {
+    let mut rt = design_runtime("provider-agents", (800., 620.));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    click(&mut rt, "provider-diagnose");
+    click(&mut rt, "provider-copy-summary");
+    assert_eq!(
+        clipboard.text().unwrap().as_str(),
+        "OpenCode · Local\nMachine: Ready\nCheckout: Ready\nProvider: Ready\nVersion: Ready\nAuthentication: Unsupported"
+    );
+    click(&mut rt, "settings-provider-codex");
+    assert!(rt.find("provider-copy-summary").is_none());
+    click(&mut rt, "settings-provider-opencode");
+    assert!(rt.find("provider-copy-summary").is_none());
+}
+
+#[test]
+fn missing_cli_supports_diagnostics_alongside_setup() {
+    let mut rt = design_runtime("provider-error", (800., 620.));
+    click(&mut rt, "provider-diagnose");
+    assert!(rt.find("provider-copy-summary").is_some());
+    assert!(rt.find("settings-provider-setup").is_some());
+}
+
+#[test]
+fn missing_cli_setup_copies_the_command_and_refreshes_the_provider_in_scope() {
+    use caelum_core::application::Command;
+    let mut rt = design_runtime("provider-error", (800., 620.));
+    let scope = live(&rt.state).app.sessions[0].scope.clone();
+    assert!(rt.find("settings-provider-setup").is_some());
+    assert!(rt.elements().iter().any(|e| {
+        e.text.as_deref() == Some("npm i -g @openai/codex && codex login") && !e.text_cut
+    }));
+    click(&mut rt, "settings-provider-copy");
+    assert_eq!(
+        element(&rt, "settings-provider-copy").label.as_deref(),
+        Some("Copied")
+    );
+    live_mut(&mut rt.state).app.commands();
+    click(&mut rt, "settings-provider-refresh");
+    assert!(
+        live_mut(&mut rt.state)
+            .app
+            .commands()
+            .iter()
+            .any(|(_, c)| { matches!(c, Command::Choices(owner) if owner == &scope) })
+    );
+    rt.update(|s, _| {
+        live_mut(s)
+            .app
+            .notices
+            .insert(scope, "Client unavailable: sign in again".into());
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find("settings-provider-setup").is_none());
+    assert!(rt.elements().iter().any(
+        |e| e.role == "alert" && e.text.as_deref() == Some("Client unavailable: sign in again")
+    ));
+}
+
+#[test]
+fn provider_setup_is_reachable_before_opening_a_project() {
+    let mut rt = design_runtime("home-empty", (800., 620.));
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.set_installed_providers(vec![Provider::Codex]);
+        l.panels.settings_page = crate::settings::Page::Providers;
+        crate::panels::show(s, crate::panels::Screen::Settings);
+    });
+    advance(&mut rt, 0.2);
+    for (provider, text) in [
+        ("opencode", "/connect"),
+        ("antigravity", "agy not found on PATH"),
+    ] {
+        click(&mut rt, &format!("settings-provider-{provider}"));
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.text.as_deref() == Some(text))
+        );
+        assert!(rt.find("settings-provider-copy").is_some());
+        assert!(rt.find("settings-provider-refresh").is_some());
+    }
+    assert_eq!(
+        live(&rt.state).app.default_provider_for(None),
+        Provider::Codex
+    );
+}
+
+#[test]
 fn background_model_picker_is_independent_of_chat_and_subagents() {
     let mut rt = design_runtime("provider-agents", (800., 620.));
     assert_eq!(
@@ -282,18 +372,30 @@ fn refreshing_a_remote_provider_notice_uses_the_displayed_checkout() {
         provider: Provider::Codex,
     };
     rt.update(|s, _| {
-        crate::remote::scene(s, "remote-working");
-        live_mut(s).panels.settings_page = crate::settings::Page::Providers;
-        crate::panels::show(s, crate::panels::Screen::Settings);
         live_mut(s)
             .app
             .notices
             .insert(scope.clone(), "VM offline".into());
     });
     advance(&mut rt, 0.2);
+    assert!(
+        rt.find("nav-provider").is_none(),
+        "notice for a different checkout"
+    );
+    rt.update(|s, _| crate::remote::scene(s, "remote-working"));
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        element(&rt, "nav-provider").label.as_deref(),
+        Some("Codex unavailable")
+    );
+    click(&mut rt, "nav-provider");
+    advance(&mut rt, 0.2);
     assert!(rt.elements().iter().any(|e| {
         e.path.contains("settings-scroll") && e.text.as_deref() == Some("VM offline")
     }));
     click(&mut rt, "settings-provider-refresh");
     assert!(!live(&rt.state).app.notices.contains_key(&scope));
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(rt.find("nav-provider").is_none());
 }

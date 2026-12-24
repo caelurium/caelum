@@ -1,11 +1,11 @@
 use std::{collections::HashMap, ops::Range, rc::Rc};
 
 use caelum_core::application::FeedSession;
-use rune::{El, col, el};
+use rune::{El, col};
 use rune_kit::Kit;
 
 use super::{Item, group, live, live_mut, reorder, row, session, vm};
-use crate::{Workspace, live::Live};
+use crate::{Workspace, live::Live, ui};
 
 // Rune reports a range within each virtual list even when its entire
 // section is offscreen. The sticky heading tells us which lists are in view.
@@ -122,34 +122,20 @@ pub(super) fn threads(
         i += 1;
         if !collapsed {
             let end = i + count;
-            let children = window(
-                col().w_full(),
+            let indent = if matches!(group, group::Group::Project(_)) {
+                16.
+            } else {
+                0.
+            };
+            section = section.child(window(
+                col().w_full().pl(indent),
                 k,
                 &items,
                 i..end,
                 Some(group.clone()),
                 false,
                 None,
-            );
-            section = section.child(if let group::Group::Project(_) = group {
-                let active = group.current(current);
-                col()
-                    .w_full()
-                    .pl(14. + row::GUIDE_CLEARANCE)
-                    .child(
-                        el().w(1.)
-                            .fill(if active {
-                                k.c.border_strong
-                            } else {
-                                k.c.border_base
-                            })
-                            .pin(Some(14.), Some(2.), None, Some(5.))
-                            .a11y_hidden(),
-                    )
-                    .child(children)
-            } else {
-                children
-            });
+            ));
             i = end;
         }
         root = root.child(section.children(tail));
@@ -174,7 +160,11 @@ fn window(
     let projects = matches!(section, Some(group::Group::Project(_)));
     let switcher = switcher.map(str::to_owned);
     let kit = k.clone();
-    root.growth(rune::GrowthSpec::default())
+    // Virtual rows retain measured heights, but not margins, when unmounted.
+    // Keep spacing on the stack so scrolling past wrapped rows stays stable.
+    root.gap(row::GAP)
+        .pb(row::GAP)
+        .growth(rune::GrowthSpec::default())
         .virtual_rows(
             range.len(),
             row::HEIGHT,
@@ -216,7 +206,7 @@ fn window(
                     let chosen = filter.cursor.as_ref() == Some(target);
                     let item = if filter.cursor.is_some() {
                         item.fill(if chosen {
-                            kit.c.hover
+                            ui::tonal_fill(&kit)
                         } else {
                             rune::Color::TRANSPARENT
                         })
@@ -236,7 +226,7 @@ fn window(
                 {
                     let chosen = builders[i].thread() == Some(cursor);
                     return item.focus_selected(chosen).fill(if chosen {
-                        kit.c.hover
+                        ui::tonal_fill(&kit)
                     } else {
                         rune::Color::TRANSPARENT
                     });

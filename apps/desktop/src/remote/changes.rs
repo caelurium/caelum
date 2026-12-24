@@ -8,7 +8,7 @@ use caelum_core::remote::Changes;
 use rune::{El, TextEdit, col, icon, row, text};
 use rune_kit::{
     Kit,
-    diff::{self, DiffState, DiffView},
+    diff::{self, DiffState},
 };
 
 #[derive(Default)]
@@ -207,7 +207,8 @@ pub(crate) fn inspector(s: &Workspace, k: &Kit) -> El {
             },
         ))
         .child(
-            DiffView::new(
+            crate::code_view::patch(
+                k,
                 |s: &Workspace| &live(s).remote.review.diff,
                 |s: &mut Workspace| &mut live_mut(s).remote.review.diff,
             )

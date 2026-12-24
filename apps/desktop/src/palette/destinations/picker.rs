@@ -152,10 +152,13 @@ fn destinations(l: &Live, k: &Kit, state: &State, picker: &Picker, width: f32, h
         .gap(2.0)
         .role("list")
         .label("Projects, worktrees and VMs");
-    if results.general {
-        list = list.child(rows::general(l, k, focused));
+    if results.choices.contains(&Choice::General) {
+        list = list.child(rows::home(l, k, Choice::General, focused));
     }
-    if results.groups.is_empty() && !results.general {
+    if results.choices.contains(&Choice::OpenFolder) {
+        list = list.child(rows::home(l, k, Choice::OpenFolder, focused));
+    }
+    if results.groups.is_empty() && results.choices.is_empty() {
         list = list.child(
             ui::caption("No matching destinations", k)
                 .px(8.0)
@@ -219,9 +222,10 @@ fn view(s: &Workspace, k: &Kit, state: &State, picker: &Picker, outer: f32, heig
         .on_key_preview(menu::key)
 }
 
-fn activate(s: &mut Workspace, choice: &Choice) {
+fn activate(s: &mut Workspace, choice: &Choice, tx: &mut Tx) {
     match choice {
         Choice::General => switch::general(s),
+        Choice::OpenFolder => return crate::home::open_project(s, tx),
         Choice::Project(path) | Choice::Local(path) => switch::local(s, path),
         Choice::Vm(id) => switch::vm(s, id),
         Choice::Ssh(..) => unreachable!("SSH hosts are only listed in the new-session launcher"),
@@ -239,6 +243,12 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Mode::Projects(picker) = &state.mode else {
         return false;
     };
+    if ev.is_command('o') {
+        if !tx.key_repeat() {
+            menu::activate(s, tx, &menu::Action::OpenFolder);
+        }
+        return true;
+    }
     if picker.menu {
         return menu::key(s, ev, tx);
     }

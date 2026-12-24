@@ -212,6 +212,35 @@ fn contrast(fg: rune::Color, bg: rune::Color) -> f32 {
 }
 
 #[test]
+fn syntax_stays_legible_on_code_blocks_and_the_canvas() {
+    use rune_kit::syntax::Syntax;
+    for dark in [false, true] {
+        for (family, _) in crate::theme::FAMILIES {
+            let k = crate::theme::appearance(dark, family, "theme");
+            let theme = crate::theme::syntax(&k);
+            for token in [
+                Syntax::Keyword,
+                Syntax::Type,
+                Syntax::Function,
+                Syntax::String,
+                Syntax::Number,
+                Syntax::Property,
+                Syntax::Attribute,
+                Syntax::Comment,
+            ] {
+                for bg in [k.c.layer_01, k.c.surface_base] {
+                    assert!(
+                        contrast(theme.color(token), bg) >= 4.5,
+                        "{family} {token:?} on {}",
+                        bg.hex()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn focus_stands_out_from_hover_on_light_and_dark_surfaces() {
     for dark in [false, true] {
         for (family, _) in crate::theme::FAMILIES {

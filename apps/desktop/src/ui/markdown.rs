@@ -1,5 +1,36 @@
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use regex::Regex;
+use rune::{El, col, row};
+use rune_kit::Kit;
+
+pub(crate) fn frame(k: &Kit, language: Option<&str>, actions: El, body: El) -> El {
+    let header = row()
+        .w_full()
+        .h(crate::theme::CODE_HEADER - 1.)
+        .pl(12.)
+        .pr(4.)
+        .center_y()
+        .justify_end()
+        .children(language.filter(|s| !s.is_empty()).map(|label| {
+            super::caption(label, k)
+                .truncate()
+                .min_w(0.)
+                .grow(1.)
+                .help_when_truncated(label)
+        }))
+        .child(actions);
+    col()
+        .w_full()
+        .min_w(0.)
+        .radius(k.radius.md)
+        .clip_rounded(k.radius.md)
+        .fill(k.c.layer_01)
+        .border(1., k.c.border_weak)
+        .border_layout()
+        .child(header)
+        .child(super::divider(k))
+        .child(body)
+}
 
 pub(crate) fn has_markup(text: &str) -> bool {
     text.contains(['[', '`', '*', '_', '~', '#', '>', '&']) || text.contains("- ")

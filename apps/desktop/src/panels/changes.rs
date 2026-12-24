@@ -1,13 +1,12 @@
 use caelum_core::application::Task;
 use rune::{El, col, row, text};
 use rune_kit::{
-    ButtonVariant, Kit,
-    diff::{self, DiffMode, DiffState, DiffView},
+    Kit,
+    diff::{self, DiffMode, DiffState},
 };
 
 use crate::live::{live, live_mut};
-use crate::ui::Button;
-use crate::{Workspace, quiet_button, ui};
+use crate::{Workspace, code_view, quiet_button, ui};
 
 use super::feedback::thread_view;
 use super::review::{Owner, comment_on_line};
@@ -102,7 +101,8 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
         }))
         .child(
             (if review {
-                let view = DiffView::new(
+                let view = code_view::patch(
+                    k,
                     |s: &Workspace| &live(s).panels.review_view.diff,
                     |s| &mut live_mut(s).panels.review_view.diff,
                 )
@@ -122,7 +122,8 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
                     view
                 }
             } else {
-                DiffView::new(
+                code_view::patch(
+                    k,
                     |s: &Workspace| &live(s).panels.change_diff,
                     |s| &mut live_mut(s).panels.change_diff,
                 )
@@ -158,10 +159,8 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
                     && file.patch.is_none()
                 {
                     let url = format!("{}/files", key.1);
-                    return Button::new("Open on GitHub")
-                        .icon(&ui::EXTERNAL)
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press_tx(move |_: &mut Workspace, tx| {
+                    return quiet_button(&ui::EXTERNAL, "Open on GitHub")
+                        .on_press(move |_: &mut Workspace, tx: &mut rune::Tx| {
                             let _ = tx.open_url(&url);
                         })
                         .build(&action_kit)
@@ -197,22 +196,19 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
                 }
                 let key = format!("patch-context-{path}");
                 let feedback = key.clone();
-                let copied = s.copy_feedback.is_active(&key, s.clock);
+                let label = if selected.is_some() {
+                    "Copy selection"
+                } else {
+                    "Copy patch"
+                };
                 crate::context::file(
-                    Button::new(if copied {
-                        "Copied"
-                    } else if selected.is_some() {
-                        "Copy selection"
-                    } else {
-                        "Copy patch"
-                    })
-                    .variant(ButtonVariant::GhostMuted)
-                    .on_press_tx(move |s: &mut Workspace, tx| {
-                        crate::copy_feedback::text(s, tx, feedback.clone(), copy.clone());
-                    })
-                    .build(&action_kit)
-                    .self_center()
-                    .key(key.clone()),
+                    crate::copy_feedback::button(s, &key, label)
+                        .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
+                            crate::copy_feedback::text(s, tx, feedback.clone(), copy.clone());
+                        })
+                        .build(&action_kit)
+                        .self_center()
+                        .key(key.clone()),
                     project.clone(),
                     path.clone(),
                     content,

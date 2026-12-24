@@ -23,8 +23,14 @@ interactions = {
         {"t": 0.30, "type": "key", "name": "Tab", "ctrl": True},
     ]),
     "session-focus-model": ("provider-agents", [{"t": 0.25, "key": "settings-focus-model-trigger"}]),
-    "ssh-providers": ("ssh-worktree", [{"t": 0.25, "key": "nav-provider"}]),
-    "vm-providers": ("native-connected", [{"t": 0.25, "key": "nav-provider"}]),
+    "ssh-providers": ("ssh-worktree", [{"t": 0.25, "key": "nav-settings"}, {"t": 0.5, "key": "settings-providers"}]),
+    "ssh-diagnostics": ("ssh-worktree", [
+        {"t": 0.25, "key": "nav-settings"},
+        {"t": 0.5, "key": "settings-providers"},
+        {"t": 0.75, "key": "provider-diagnose"},
+    ]),
+    "vm-providers": ("native-connected", [{"t": 0.25, "key": "nav-settings"}, {"t": 0.5, "key": "settings-providers"}]),
+    "sidebar-provider-error": ("provider-error", [{"t": 0.25, "type": "key", "name": "Escape"}]),
     "thread-groups": ("thread-groups", []),
     "thread-groups-open": ("thread-groups", [{"t": 0.35, "key": "t-project-/projects/caelum"}]),
     "thread-pins": ("thread-groups", [
@@ -134,10 +140,12 @@ interactions = {
         {"t": 0.25, "key": "nav-overview"},
         {"t": 0.5, "type": "move", "x": 0, "y": 0},
     ]),
+    "overview-approval": ("conversation-overview", [
+        {"t": 0.25, "type": "key", "name": "Down"},
+    ]),
     "overview-unread": ("conversation-overview", [
         {"t": 0.25, "type": "key", "name": "Down"},
         {"t": 0.4, "type": "key", "name": "Down"},
-        {"t": 0.55, "type": "key", "name": "Down"},
     ]),
     "overview-pr-list": ("session-feed", [
         {"t": 0.25, "key": "nav-overview"}, {"t": 0.45, "key": "overview-tab-prs"},
@@ -422,6 +430,7 @@ interactions = {
         {"t": 0.81, "key": "review-summary-input"}, {"t": 0.9, "paste": "The new reading position survives a refresh."},
     ]),
     "review-thread-reply": ("review", [{"t": 0.25, "key": "thread-reply-thread-0"}]),
+    "home-empty-picker": ("home-empty", [{"t": 0.2, "key": "home-destination-trigger"}]),
     "clone-project": ("home-empty", [{"t": 0.2, "key": "home-clone"}, {"t": 0.35, "key": "clone-source"}, {"t": 0.4, "paste": "caelurium/caelum"}]),
     "shells-waiting-session": ("shells-many", [{"t": 0.25, "key": "live-session-1"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
     "shells-hide": ("shells-many", [{"t": 0.25, "key": "toggle-background-shells"}, {"t": 0.55, "type": "move", "x": 0, "y": 0}]),
@@ -449,7 +458,7 @@ interactions = {
         {"t": 0.15, "type": "scroll", "key": "live-transcript-0", "dy": 180, "dur": 0.15},
         {"t": 0.7, "type": "move", "key": "tool-0-opencode-tool-read"},
     ]),
-    "work-fold-exit-peaceful": ("work-fold-exit", [{"t": 0.25, "key": "peaceful-mode-toggle"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
+    "work-fold-exit-peaceful": ("work-fold-exit", [{"t": 0.1, "key": "workspace-trigger"}, {"t": 0.35, "key": "peaceful-mode-toggle"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
     "work-fold-off": ("work-fold-live", [
         {"t": 0.15, "key": "nav-settings"}, {"t": 0.35, "key": "settings-search"},
         {"t": 0.5, "paste": "group tool calls"}, {"t": 0.65, "type": "key", "name": "Enter"},
@@ -551,6 +560,8 @@ EXPECTATIONS = {
     "home-all-projects": Expect((("form", "Start a new session"), ("button", "Chats"), ("button", "rune threads"))),
     "sidebar-chats": Expect((("button", "Projects"), ("button", "New chat")), texts=("Workshop notes",)),
     "home-empty": Expect((("image", "Caelum"), ("textbox", "Home message"), ("button", "Clone repository…"))),
+    "home-empty-picker": Expect((("button", "No project"), ("button", "Open folder…"))),
+    "provider-error": Expect((("button", "Copy"), ("button", "Refresh")), texts=("npm i -g @openai/codex && codex login",)),
     "home-draft": Expect((("button", "Remove src/workspace.rs"),), texts=("Help me make a little room",)),
     "home-continue-on-vm": Expect(
         (("region", "Continue on VM"), ("button", "Home draft"), ("button", "Refine the session workspace")),
@@ -570,6 +581,7 @@ EXPECTATIONS = {
     "session-focus-model": Expect((("dialog", "Choose model"),), texts=("Provider titles", "Local machine")),
     "ssh-providers": Expect(texts=("Remote (SSH) · build-box · /srv/caelum", "Session titles and progress")),
     "vm-providers": Expect(texts=("Remote (VM) · dev-01 · /home/user/project", "Session titles and progress")),
+    "sidebar-provider-error": Expect((("button", "Codex unavailable"),)),
     "thread-preview": Expect((("tooltip", "Ship the refreshed landing page"),), texts=("Thinking…",)),
     "split-switcher": Expect((("menu", "Split panes"), ("menuitemcheckbox", "Review keyboard navigation"), ("menuitemcheckbox", "Keep keyboard focus in the editor"))),
     "split-overview": Expect((("region", "Overview"), ("region", "Conversation")), texts=("review", "Review keyboard navigation")),
@@ -684,7 +696,7 @@ EXPECTATIONS = {
         texts=("Refine session navigation", "Changes requested"),
     ),
     "conversation-overview": Expect(
-        (("button", "Unread 1"), ("button", "Answer question")),
+        (("button", "Unread 1"),),
         texts=("All three providers now keep their own session and model defaults.",),
     ),
     "overview-activity-usage": Expect(texts=("Machines", "Allowances", "Statistics", "Observed time")),
@@ -776,6 +788,9 @@ def capture_plan(binary, output, only=()):
                 if only and label not in only:
                     continue
                 scene, events = interactions.get(label, (label, None))
+                if compact and label in ("overview-approval", "overview-unread"):
+                    # The single-column list starts without a selection.
+                    events = [*events, {"t": 0.55, "type": "key", "name": "Down"}]
                 if compact and label == "overview-pr-preview":
                     # Open the sole matching row when the preview replaces the list.
                     events = [*events[:2], {"t": 0.65, "paste": "#95"}, {"t": 0.8, "key": "overview-prs"}, events[-1]]
@@ -804,6 +819,12 @@ def capture_plan(binary, output, only=()):
                     *(["--script", str(script)] if events else []),
                 ]
                 expect = EXPECTATIONS.get(label, EXPECTATIONS.get(scene))
+                if not compact and label == "conversation-overview":
+                    expect = Expect((("button", "Open session"),), texts=("Should a manual disconnect stop automatic retries?", "Yes · No"))
+                if not compact and label == "overview-approval":
+                    expect = Expect((("button", "Allow similar in session"),), texts=("Working directory: /projects/website",))
+                if not compact and label == "overview-unread":
+                    expect = Expect((("button", "Mark read"),), texts=("Check that switching providers", "Latest reply", "Edited files · 2"))
                 if expect:
                     # Advance Rune's virtual clock first. Only spend wall time on
                     # asynchronous content if the resulting tree isn't ready.

@@ -5,8 +5,9 @@
 If you haven’t installed Caelum and a coding agent yet, [start here](../README.md#get-started).
 Shortcuts below use **⌘** on macOS. On Linux, use **Ctrl** instead.
 
-1. Select **Home** in the sidebar. Press **⌘O** to open a folder, or click
-   the project picker above the message field and choose **… → Open folder…**.
+1. Select **Home** in the sidebar. Press **⌘O** or choose **Open folder…**
+   in the project picker above the message field. If you already have projects,
+   look under **…** in the picker.
 2. Check the folder name before sending. **No project** means the chat isn’t
    attached to a project. Choose a folder if you want to attach project files.
 3. Choose your provider in the message toolbar and leave the target on **Local**
@@ -36,15 +37,20 @@ as a new worktree.
 
 ## First-session troubleshooting
 
-- **Only “No project” appears in the picker.** Search filters existing projects.
+- **Folder missing from the picker.** Search filters existing projects.
   Press **⌘O** to add a folder from disk.
 - **Settings → Providers says “No project open”.** Open a folder first, then
   return to this page to see its models and agents.
-- **Provider missing or unavailable.** Check [Codex](codex.md#setup) or
-  [OpenCode](opencode.md#setup) in a terminal. If it works there, check that
-  the app can find the executable. A [Linux desktop](linux.md#install-and-update)
-  can have a different `PATH` from your shell. After signing in, select the
-  provider in **Settings → Providers** and click **Refresh provider status**.
+- **Provider missing or unavailable.** Open **Settings → Providers** from
+  the affected checkout and choose **Diagnose**. Check the machine, directory,
+  provider, version and sign-in results, then choose **Retry** after fixing a
+  problem. **Unsupported** means there is no read-only check; **Not checked**
+  means a prerequisite failed. **Copy redacted summary** omits machine names,
+  paths and command output.
+  If the local CLI is missing, click **Copy**, run the command in a terminal,
+  then click **Refresh**. For [OpenCode](opencode.md#setup), enter `/connect`
+  in the terminal interface to sign in. If the CLI works in your shell, check
+  the app’s `PATH`, especially on [Linux](linux.md#install-and-update).
 - **“This workspace is already open, or cannot be locked”.** Check for another
   copy of Caelum using the same saved workspace. On macOS, **⌘Q** quits the
   app; closing the window leaves it running. If no other copy is running,
@@ -179,10 +185,12 @@ Click the waiting count below search to jump to the next request. Click
 **Unread**, **Running** or **Settled** to filter, then click again
 to clear the filter. Search also finds sessions inside collapsed groups.
 Use ↑/↓ to select a result and Enter to open it at your reading position.
-On wide windows, select a session to [preview the request and reply](design/previews/rune-dark-overview-unread.png)
-without marking it read. Switch tabs to browse **Pull requests** or **Worktrees**.
-**Activity & usage** shows the 14-day activity chart, machines, provider
-allowances and statistics.
+On wide windows, the first waiting or unread session is selected automatically.
+[Preview the request, reply and edits](design/previews/rune-dark-overview-unread.png)
+without marking the session read. Approve or deny a command here, or use
+**Open session** to answer a question. **Mark read** clears the unread flag.
+Switch tabs to browse **Pull requests** or **Worktrees**. **Activity & usage**
+shows machines and provider allowances above activity, token and model statistics.
 
 Press Escape to go back without changing your draft. Overview shares the
 conversation sidebar and temporarily tucks away the inspector and terminal.

@@ -26,6 +26,92 @@ fn refresh_choices(s: &mut Workspace, provider: Provider) {
     }
 }
 
+fn missing_cli(error: &str) -> bool {
+    error.contains("CLI was not found") || error.contains("Could not find `agy` on PATH")
+}
+
+fn setup(s: &Workspace, provider: Provider, k: &Kit) -> El {
+    let (status, command) = match provider {
+        Provider::Codex => (
+            "Codex CLI not found",
+            "npm i -g @openai/codex && codex login",
+        ),
+        Provider::OpenCode => (
+            "OpenCode CLI not found",
+            "npm i -g @opencode/cli && opencode",
+        ),
+        Provider::Antigravity => (
+            "agy not found on PATH",
+            "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        ),
+    };
+    let key = format!("settings-copy-{}", provider.as_str());
+    let copied = s.copy_feedback.is_active(&key, s.clock);
+    let copy = Button::new(if copied { "Copied" } else { "Copy" })
+        .variant(ButtonVariant::GhostMuted)
+        .on_press_tx(move |s, tx| crate::copy_feedback::text(s, tx, key.clone(), command))
+        .build(k)
+        .h(28.)
+        .px(8.)
+        .key("settings-provider-copy");
+    let refresh = Button::new("Refresh")
+        .on_press(move |s: &mut Workspace| {
+            live_mut(s).refresh_installed_providers();
+            refresh_choices(s, provider);
+        })
+        .build(k)
+        .h(28.)
+        .px(10.)
+        .key("settings-provider-refresh");
+    ui::group_surface(k)
+        .key("settings-provider-setup")
+        .mt(12.)
+        .py(12.)
+        .gap(6.)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(6.)
+                .child(ui::status_dot(k.c.warning.fg))
+                .child(
+                    text(status)
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base)
+                        .role("status"),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.)
+                .child(
+                    text(command)
+                        .font(k.ty.mono)
+                        .color(k.c.text_base)
+                        .selectable(true)
+                        .wrap_anywhere()
+                        .min_w(0.)
+                        .grow(1.),
+                )
+                .child(copy)
+                .child(refresh),
+        )
+        .children((provider == Provider::OpenCode).then(|| {
+            row()
+                .center_y()
+                .gap(6.)
+                .child(ui::caption("In OpenCode", k))
+                .child(
+                    text("/connect")
+                        .font(k.ty.mono)
+                        .color(k.c.text_base)
+                        .selectable(true),
+                )
+        }))
+}
+
 pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let app = &live(s).app;
     let project = settings_project(s);
@@ -113,27 +199,39 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     }
     let mut body = col().w_full().child(heading.pb(16.));
     let mut tabs = ui::segmented_track().label("Provider settings");
-    for &p in &available {
+    // Keep setup and diagnostics accessible even for missing local CLIs.
+    for &p in Provider::for_project(project.as_deref()) {
+        let installed = available.contains(&p);
         tabs = tabs.child(
             ui::segment(ui::provider_name(p), p == provider, k)
                 .on_press(move |s: &mut Workspace| {
+                    live_mut(s).panels.diagnostics = None;
                     live_mut(s).panels.settings_provider = p;
                     live_mut(s).panels.settings_menu = None;
-                    refresh_choices(s, p);
+                    if installed {
+                        refresh_choices(s, p);
+                    }
                 })
                 .key(format!("settings-provider-{}", p.as_str())),
         );
     }
+    let missing = !remote
+        && app
+            .services
+            .installed_providers
+            .as_ref()
+            .is_some_and(|installed| !installed.contains(&provider));
     let Some(project) = project else {
-        return body.child(tabs.py(10.0)).child(ui::empty(
-            "No project open",
-            "Open a project to discover available models and agents.",
-            k,
-        ));
+        return body.child(tabs).child(if missing {
+            setup(s, provider, k)
+        } else {
+            ui::empty("No project open", "", k)
+        });
     };
     let scope = Scope { provider, project };
     let choices = app.choices.get(&scope);
     let notice = app.notices.get(&scope);
+    let show_setup = !remote && notice.map_or(missing, |error| missing_cli(error));
     let (status_label, status_color) = if notice.is_some() {
         ("Unavailable", k.c.danger.fg)
     } else if choices.is_some() {
@@ -141,21 +239,22 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     } else {
         ("Not connected", k.c.text_muted)
     };
-    let status = row()
-        .center_y()
-        .gap(6.0)
-        .child(ui::status_dot(status_color))
-        .child(
-            ui::caption(status_label, k)
-                .role("status")
-                .label(format!("{}: {status_label}", ui::provider_name(provider))),
-        )
-        .child(
-            crate::quiet_button(&ui::REFRESH, "Refresh provider status")
-                .on_press(move |s: &mut Workspace| refresh_choices(s, provider))
-                .build(k)
-                .key("settings-provider-refresh"),
-        );
+    let mut actions = row().center_y().gap(6.);
+    if !show_setup {
+        actions = actions
+            .child(ui::status_dot(status_color))
+            .child(
+                ui::caption(status_label, k)
+                    .role("status")
+                    .label(format!("{}: {status_label}", ui::provider_name(provider))),
+            )
+            .child(
+                crate::quiet_button(&ui::REFRESH, "Refresh provider status")
+                    .on_press(move |s: &mut Workspace| refresh_choices(s, provider))
+                    .build(k)
+                    .key("settings-provider-refresh"),
+            );
+    }
     let reset_scope = scope.clone();
     let reset = Button::new("Reset")
         .variant(ButtonVariant::GhostMuted)
@@ -179,12 +278,15 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .justify_between()
             .child(tabs)
             .child(
-                status
+                actions
+                    .child(super::diagnostics::control(s, &scope, k))
                     .child(el().w(1.).h(14.).fill(k.c.border_weak).a11y_hidden())
                     .child(reset),
             ),
     );
-    if let Some(error) = notice {
+    if let Some(results) = super::diagnostics::results(s, &scope, k) {
+        body = body.child(results);
+    } else if !show_setup && let Some(error) = notice {
         body = body.child(
             ui::caption(error, k)
                 .w_full()
@@ -193,6 +295,9 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .selectable(true)
                 .role("alert"),
         );
+    }
+    if show_setup {
+        body = body.child(setup(s, provider, k));
     }
     let options = app.provider_options(&scope).cloned().unwrap_or_default();
     let model = choices.and_then(|c| {

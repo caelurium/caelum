@@ -167,7 +167,7 @@ pub(crate) fn highlight(k: &Kit, language: Option<&str>, text: &str) -> Vec<Span
     language.hash(&mut hasher);
     text.hash(&mut hasher);
     let key = hasher.finish();
-    let theme = syntax::SyntaxTheme::from_kit(k);
+    let theme = crate::theme::syntax(k);
     HIGHLIGHT_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if let Some(tokens) = cache.get(&key) {

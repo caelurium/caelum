@@ -18,11 +18,36 @@ fn assert_unread(rt: &Runtime<Workspace>, index: usize) {
 }
 
 #[test]
-fn narrow_rows_keep_the_project_and_queue_and_move_the_branch_to_hover() {
+fn a_non_ascii_initial_keeps_the_whole_monogram_in_inter() {
+    let mut rt = design_runtime("session-feed", (1280., 1000.));
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        let project = app
+            .projects
+            .iter_mut()
+            .find(|p| p.path == "/projects/rune")
+            .unwrap();
+        project.name = "rune-été".into();
+    });
+    advance(&mut rt, 0.3);
+    let group = element(&rt, "thread-group-project-/projects/rune");
+    let mark = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.path.starts_with(&group.path) && e.text.as_deref() == Some("RÉ"))
+        .unwrap();
+    assert!(!mark.text_cut);
+    assert_eq!(mark.text_style.unwrap().family.as_deref(), Some("Inter"));
+}
+
+#[test]
+fn narrow_rows_keep_the_queue_and_branch_visible_together() {
     let mut rt = design_runtime("sidebar-worktrees", (800., 620.));
     rt.update(|s, _| s.sidebar.set_width(200.));
     advance(&mut rt, 0.3);
-    assert!(!element(&rt, "sidebar-project-name").text_cut);
+    let project = element(&rt, "sidebar-project-name");
+    assert_eq!(project.text.as_deref(), Some("caelum"));
+    assert!(!project.text_cut);
     let app = &crate::live::live(&rt.state).app;
     let index = app
         .sessions
@@ -30,8 +55,8 @@ fn narrow_rows_keep_the_project_and_queue_and_move_the_branch_to_hover() {
         .position(|s| !s.queue.is_empty())
         .unwrap();
     let branch = app.session_branch(&app.sessions[index]).unwrap().to_owned();
-    assert!(!row_has(&rt, index, &branch));
-    assert!(!row_text(&rt, index, "caelum").text_cut);
+    let label = row_text(&rt, index, &branch);
+    assert!(!label.text_cut && label.visible[2] >= label.rect[2] - 1.);
     let queue = row_text(&rt, index, "1 queued");
     let actions = element(&rt, &format!("session-actions-{index}"));
     assert!(!queue.text_cut && queue.rect[0] + queue.rect[2] <= actions.rect[0]);
@@ -42,14 +67,14 @@ fn narrow_rows_keep_the_project_and_queue_and_move_the_branch_to_hover() {
 }
 
 #[test]
-fn pr_branch_yields_to_status_and_never_borrows_a_different_checkout_branch() {
+fn pr_branch_stays_visible_and_never_borrows_a_different_checkout_branch() {
     let mut rt = design_runtime("session-feed", (800., 620.));
     let branch = "fix/editor-focus";
     let pr = element(&rt, "session-pull-request-3");
     let label = row_text(&rt, 3, branch);
     let actions = element(&rt, "session-actions-3");
     let title = row_text(&rt, 3, "Keep keyboard focus in the editor");
-    assert!((pr.rect[0] - title.rect[0]).abs() < 1.);
+    assert!((row_text(&rt, 3, "#42").rect[0] - title.rect[0]).abs() < 1.);
     assert!(pr.rect[0] + pr.rect[2] <= label.rect[0]);
     assert!(label.rect[0] + label.rect[2] <= actions.rect[0]);
     assert!(!label.text_cut);
@@ -58,7 +83,7 @@ fn pr_branch_yields_to_status_and_never_borrows_a_different_checkout_branch() {
 
     rt.update(|s, _| s.sidebar.set_width(200.));
     advance(&mut rt, 0.3);
-    assert!(!row_has(&rt, 3, branch));
+    assert!(!row_text(&rt, 3, branch).text_cut);
     let (x, y) = rt.find("session-pull-request-3").unwrap();
     rt.pointer_move(x, y);
     advance(&mut rt, 1.);
@@ -72,7 +97,7 @@ fn pr_branch_yields_to_status_and_never_borrows_a_different_checkout_branch() {
         app.services.revision += 1;
     });
     advance(&mut rt, 0.3);
-    assert!(!row_has(&rt, 3, "unrelated") && !row_has(&rt, 3, branch));
+    assert!(!row_has(&rt, 3, "unrelated") && !row_text(&rt, 3, branch).text_cut);
     assert!(
         element(&rt, "live-session-3")
             .description
@@ -89,6 +114,38 @@ fn pr_branch_yields_to_status_and_never_borrows_a_different_checkout_branch() {
             .1
             .ends_with("/42")
     );
+}
+
+#[test]
+fn sidebar_status_pr_branch_and_age_fit_together_without_hover() {
+    let mut rt = design_runtime("conversation-overview", (800., 620.));
+    for width in [312., 200.] {
+        rt.update(|s, _| s.sidebar.set_width(width));
+        advance(&mut rt, 0.3);
+        for (index, fields) in [
+            (3, ["Replying…", "#42", "fix/editor-focus", "2m"]),
+            (4, ["Approval needed", "#42", "feat/homepage", "7m"]),
+            (5, ["1 queued", "#42", "build/dev-app", "45m"]),
+        ] {
+            let key = format!("live-session-{index}");
+            reveal(&mut rt, &key);
+            let row = element(&rt, &key);
+            for value in fields {
+                let field = row_text(&rt, index, value);
+                let [x, y, w, h] = field.rect;
+                assert!(
+                    !field.text_cut
+                        && field.opacity > 0.99
+                        && field.visible[2] >= w - 1.
+                        && field.visible[3] >= h - 1.
+                        && x + w <= row.rect[0] + row.rect[2] + 1.
+                        && y + h <= row.rect[1] + row.rect[3] + 1.,
+                    "{width}: {value} in {:?}: {field:?}",
+                    row.rect,
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -149,7 +206,7 @@ fn folded_groups_surface_hidden_activity_and_resume_the_selected_session() {
 }
 
 #[test]
-fn settled_summary_shares_the_pr_line_and_previews_without_reflow() {
+fn settled_summary_keeps_the_pr_and_branch_and_previews_without_reflow() {
     let mut rt = design_runtime("session-feed-details", (800., 620.));
     rt.update(|s, _| s.sidebar.set_width(200.));
     advance(&mut rt, 0.3);
@@ -157,9 +214,9 @@ fn settled_summary_shares_the_pr_line_and_previews_without_reflow() {
     let row = element(&rt, "live-session-3");
     let summary = element(&rt, "session-focus-3");
     let pr = element(&rt, "session-pull-request-3");
-    assert!(summary.rect[0] + summary.rect[2] <= pr.rect[0]);
-    assert!((summary.rect[1] - pr.rect[1]).abs() < 2.);
-    assert!(row.rect[3] < element(&rt, "live-session-4").rect[3]);
+    assert!(summary.rect[1] + summary.rect[3] <= pr.rect[1]);
+    let branch = row_text(&rt, 3, "fix/editor-focus");
+    assert!(!branch.text_cut && branch.rect[1] + branch.rect[3] <= row.rect[1] + row.rect[3]);
     assert!(row.description.unwrap().contains("fix/editor-focus"));
     let (x, y) = rt.find("session-title-3").unwrap();
     rt.pointer_move(x, y);
@@ -186,7 +243,7 @@ fn settled_summary_shares_the_pr_line_and_previews_without_reflow() {
 }
 
 #[test]
-fn active_plan_keeps_activity_and_checkout_context_and_yields_to_queue_counts() {
+fn active_plan_keeps_activity_checkout_context_and_queue_counts() {
     let mut rt = design_runtime("session-feed-details", (800., 620.));
     let task = "Verify narrow layouts on the checkout page before publishing the release";
     rt.update(|s, _| {
@@ -206,6 +263,10 @@ fn active_plan_keeps_activity_and_checkout_context_and_yields_to_queue_counts() 
         }
     });
     advance(&mut rt, 0.3);
+    assert!(!row_text(&rt, 1, "2 queued").text_cut);
+    assert_eq!(element(&rt, "session-focus-1").label.as_deref(), Some(task));
+    reveal(&mut rt, "live-session-4");
+    advance(&mut rt, 0.4);
     let row = element(&rt, "live-session-4");
     let progress = element(&rt, "session-focus-4");
     assert_eq!(progress.label.as_deref(), Some(task));
@@ -218,8 +279,6 @@ fn active_plan_keeps_activity_and_checkout_context_and_yields_to_queue_counts() 
     assert!(progress.rect[1] + progress.rect[3] <= pr.rect[1]);
     assert!(!action.text_cut && pr.rect[0] + pr.rect[2] <= action.rect[0]);
     assert!(row.description.unwrap().contains(task));
-    assert!(!row_text(&rt, 1, "2 queued").text_cut);
-    assert!(rt.find("session-focus-1").is_none());
 
     let (x, y) = rt.find("session-focus-4").unwrap();
     rt.pointer_move(x, y);
@@ -234,7 +293,10 @@ fn active_plan_keeps_activity_and_checkout_context_and_yields_to_queue_counts() 
     );
     let actions = element(&rt, "session-actions-4");
     assert!(actions.opacity > 0.99 && action.rect[0] + action.rect[2] <= actions.rect[0]);
-    assert_eq!(element(&rt, "session-focus-4").rect, progress.rect);
+    assert_eq!(
+        element(&rt, "session-focus-4").rect.map(f32::round),
+        progress.rect.map(f32::round)
+    );
 
     // Without a PR, the checkout branch sits beside the live action.
     rt.update(|s, _| {
@@ -249,7 +311,7 @@ fn active_plan_keeps_activity_and_checkout_context_and_yields_to_queue_counts() 
 }
 
 #[test]
-fn background_queue_counts_both_lanes_and_keeps_activity_on_the_indicator() {
+fn background_queue_counts_both_lanes_alongside_live_activity() {
     let mut rt = design_runtime("session-feed-details", (800., 620.));
     assert!(!row_text(&rt, 4, "Reading…").text_cut);
     assert!(!row_text(&rt, 1, "2 queued").text_cut);
@@ -273,6 +335,7 @@ fn background_queue_counts_both_lanes_and_keeps_activity_on_the_indicator() {
     advance(&mut rt, 0.3);
     let queue = row_text(&rt, 1, "3 queued");
     assert!(!queue.text_cut);
+    assert!(!row_text(&rt, 1, "Editing…").text_cut);
     let [x, y, ..] = element(&rt, "live-session-1").rect;
     rt.pointer_move(x + 14., y + 14.);
     advance(&mut rt, 1.);
@@ -323,5 +386,5 @@ fn a_draft_follows_its_session_and_includes_attachment_only_messages() {
     rt.update(|s, _| live_mut(s).app.sessions[0].unread = true);
     advance(&mut rt, 0.2);
     assert_unread(&rt, 0);
-    assert!(!row_has(&rt, 0, "Draft"));
+    assert!(!row_text(&rt, 0, "Draft").text_cut);
 }

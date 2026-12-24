@@ -25,6 +25,7 @@ pub use client::Notice;
 pub use client::Status;
 pub(crate) use profile::retire;
 pub(super) use runner::prepare_runner;
+pub use ssh::diagnose;
 pub(crate) use ssh::Access;
 pub use ssh::{
     add_ssh_worktree, browse_ssh_directory, create_ssh_checkout, inspect_ssh_worktrees,

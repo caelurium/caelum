@@ -1,11 +1,71 @@
 //! Fit workspace panes without changing the user's saved dock settings.
-use rune::{El, col, row};
+use rune::{Color, El, col, row};
 use rune_kit::{
     Kit,
     shell::{self, PaneState},
 };
 
 use crate::{Workspace, panels, split};
+
+pub(crate) const GUTTER: f32 = 8.;
+
+/// Fade once at the mode boundary. Conversation keeps the same key across threads.
+pub(crate) fn mode(body: El, reduced: bool) -> El {
+    if reduced {
+        // An instant parent alone would leave each newly mounted child fading in.
+        body.transition(rune::Transition::none())
+            .instant_entrances()
+    } else {
+        body.transition(rune::Transition::opacity())
+            .transition_motion(
+                rune::Curve::tween(0.14, rune::Easing::EASE_OUT),
+                rune::Curve::tween(0.12, rune::Easing::EASE_OUT),
+            )
+    }
+}
+
+/// SplitView owns pane geometry and motion. Leave its flat slots clear so the
+/// same surface can cast a shadow in the main slot, either dock, and Settings.
+pub(crate) fn shell_kit(k: &Kit) -> Kit {
+    let mut shell = k.clone();
+    shell.c.bg_base = Color::TRANSPARENT;
+    shell.c.border_muted = Color::TRANSPARENT;
+    shell.c.bg_deep = Color::TRANSPARENT;
+    shell
+}
+
+pub(crate) fn canvas(k: &Kit, body: El) -> El {
+    let frame = col()
+        .w_full()
+        .h_full()
+        .min_w(0.)
+        .min_h(0.)
+        .radius(k.radius.lg)
+        .continuous_corners()
+        .fill(k.c.surface_base)
+        .border(1., k.c.border_weak)
+        .padding(1.)
+        .child(
+            col()
+                .w_full()
+                .h_full()
+                .clip_rounded(k.radius.lg - 1.)
+                .continuous_corners()
+                .child(body.grow(1.).min_h(0.)),
+        );
+    if k.dark {
+        frame
+    } else {
+        frame.shadow(1., 5., k.dark_a(0.06))
+    }
+}
+
+pub(crate) fn inspector(k: &Kit, body: El) -> El {
+    col()
+        .px(GUTTER)
+        .pb(GUTTER)
+        .child(canvas(k, body).key("inspector-surface"))
+}
 
 pub(crate) struct Layout {
     pub sidebar: PaneState,
@@ -112,7 +172,7 @@ impl Layout {
         if peek_sidebar {
             sidebar = s.compact_sidebar.with_width(sidebar.width());
         }
-        let available = room - sidebar.shown_width();
+        let available = room - sidebar.shown_width() - if sidebar.is_open() { 0. } else { GUTTER };
         let min_main = min_main(terminal.is_some());
         let inspector_in_main = terminal.is_some()
             && inspector.is_open()
@@ -134,14 +194,7 @@ impl Layout {
         }
     }
 
-    pub(crate) fn columns(
-        self,
-        s: &Workspace,
-        k: &Kit,
-        shell: El,
-        pane_border: rune::Color,
-        scale: f32,
-    ) -> El {
+    pub(crate) fn columns(self, s: &Workspace, k: &Kit, shell: El, scale: f32) -> El {
         row()
             .w_full()
             .grow(1.0)
@@ -151,12 +204,11 @@ impl Layout {
                 col()
                     .key("terminal-column")
                     .h_full()
-                    .pt(shell::TOOLBAR_HEIGHT)
-                    .fill(k.c.bg_deep)
-                    .child(
-                        panels::terminal_pane(s, k, space, scale)
-                            .border_sides([1.0, 0.0, 0.0, 0.0], pane_border),
-                    )
+                    .pt(shell::toolbar_height(k))
+                    .pb(GUTTER)
+                    // The resize handle shares the preceding pane's right gutter.
+                    .ml(-GUTTER)
+                    .child(panels::terminal_pane(s, k, space, scale))
             }))
     }
 }
