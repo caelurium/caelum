@@ -3,6 +3,8 @@ use crate::live;
 use caelum_core::application::{Command, Event, FeedSession, Provider};
 use serde_json::json;
 
+mod pane;
+
 fn fixture(size: (f32, f32), status: &str) -> Runtime<Workspace> {
     let mut rt = live_runtime_size(size);
     rt.update(|s, _| {
@@ -119,16 +121,20 @@ fn composer_keeps_live_counts_and_waiting_children_ahead_of_history() {
     let waiting = "subagent-drawer-row-0-opencode-tool-review-0";
     assert_eq!(
         element(&rt, "subagent-drawer-stop-all").label.as_deref(),
-        Some("Stop all (7)")
+        Some("Stop all")
     );
     click(&mut rt, "subagent-filter-running");
     assert!(rt.find(waiting).is_none());
     click(&mut rt, "subagent-filter-waiting");
-    assert!(rt.find(waiting).is_some());
+    click(&mut rt, waiting);
     assert!(rt.find("subagent-detail-respond").is_some());
     assert!(rt.find("subagent-detail-open").is_none());
     rt.update(|s, _| live::live_mut(s).apply(Event::Questions(vec![])));
     advance(&mut rt, 0.3);
+    assert!(rt.find("subagent-detail-respond").is_none());
+    assert!(rt.find("subagent-detail-open").is_some());
+    click(&mut rt, "subagents-tab-list");
+    assert!(rt.find(waiting).is_none());
     assert_drawer_counts(&rt, 0, 7, 1);
     assert_eq!(sidebar_counts(&rt), "7 subagents running");
 }
@@ -217,6 +223,16 @@ fn assert_drawer_counts(rt: &Runtime<Workspace>, waiting: usize, running: usize,
     }
 }
 
+fn assert_small_list(rt: &Runtime<Workspace>, summary: &str) {
+    assert!(rt.find("subagent-search").is_none());
+    assert!(rt.find("subagent-filter-all").is_none());
+    assert!(rt.find("subagent-detail-scroll").is_none());
+    assert_eq!(
+        element(rt, "subagents-summary").text.as_deref(),
+        Some(summary)
+    );
+}
+
 #[test]
 fn single_active_subagent_uses_flat_row_with_singular_stop_and_inspect() {
     let mut rt = fixture((800.0, 620.0), "running");
@@ -298,9 +314,16 @@ fn idle_parent_shows_running_sibling_until_its_own_terminal_report() {
     report(&mut rt, "ses_a", "completed", 1400);
     assert_parent_composer(&rt, 1);
     click(&mut rt, "subagents-composer-inspect");
-    assert_drawer_counts(&rt, 0, 1, 1);
-    assert!(rt.find("subagent-drawer-stop-0-opencode-tool-a").is_none());
-    assert!(rt.find("subagent-drawer-stop-0-opencode-tool-b").is_some());
+    assert_small_list(&rt, "1 running · 1 done · 2 subagents");
+    assert_eq!(
+        element(&rt, "subagent-drawer-stop-all").label.as_deref(),
+        Some("Stop")
+    );
+    click(&mut rt, "subagent-drawer-row-0-opencode-tool-a");
+    assert!(rt.find("subagent-detail-stop").is_none());
+    click(&mut rt, "subagents-tab-list");
+    click(&mut rt, "subagent-drawer-row-0-opencode-tool-b");
+    assert!(rt.find("subagent-detail-stop").is_some());
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.3);
 
@@ -343,7 +366,7 @@ fn idle_parent_shows_running_sibling_until_its_own_terminal_report() {
     report(&mut rt, "ses_b", "running", 61500);
     assert_parent_composer(&rt, 1);
     click(&mut rt, "subagents-composer-inspect");
-    assert_drawer_counts(&rt, 0, 1, 1);
+    assert_small_list(&rt, "1 running · 1 done · 2 subagents");
     provider_event(
         &mut rt,
         "ses_parent",
@@ -354,9 +377,8 @@ fn idle_parent_shows_running_sibling_until_its_own_terminal_report() {
             "text":"<background-result kind=\"subagent\" sessionID=\"ses_b\" state=\"completed\" description=\"Task b\">\nDone.\n</background-result>"
         }}}),
     );
-    assert_drawer_counts(&rt, 0, 0, 2);
+    assert_small_list(&rt, "2 done · 2 subagents");
     assert!(rt.find("subagent-drawer-stop-all").is_none());
-    assert!(rt.find("subagent-drawer-stop-0-opencode-tool-b").is_none());
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.3);
     assert_parent_composer(&rt, 0);
@@ -527,7 +549,7 @@ fn peeking_loads_the_child_without_navigating_and_shows_its_own_question() {
     };
     assert!(!shows(&rt, delegation));
     click(&mut rt, "subagents-composer-inspect");
-    click(&mut rt, "subagent-drawer-peek-0-opencode-tool-explore");
+    click(&mut rt, "subagent-drawer-row-0-opencode-tool-explore");
     assert!(!shows(&rt, delegation));
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.3);
@@ -651,7 +673,8 @@ fn finished_launch_only_surfaces_live_input_from_a_resumed_child() {
     assert!(rt.find("subagents-composer-stop-all").is_none());
     assert!(rt.find("subagents-composer-inspect").is_some());
     click(&mut rt, "subagents-composer-inspect");
-    assert_drawer_counts(&rt, 1, 0, 0);
+    assert_small_list(&rt, "1 waiting · 1 subagent");
+    assert!(rt.find("subagent-drawer-stop-all").is_none());
     key(&mut rt, Key::Escape, Mods::default());
     rt.update(|s, _| {
         let l = live::live_mut(s);
@@ -744,46 +767,26 @@ fn failed_results_and_long_text_stay_readable_and_bounded_in_compact_layouts() {
 }
 
 #[test]
-fn subagent_drawer_filters_searches_stops_and_opens_children() {
+fn subagent_drawer_loads_only_on_selection_and_stops_from_the_footer() {
     let families = spec().families;
     let _fonts = rune::text::with_families(families.0, families.1);
     let mut rt = fixture((900.0, 680.0), "running");
-    assert!(rt.find("subagents-composer-strip").is_some());
-    assert!(rt.find("subagents-composer-toggle").is_none());
-    let strip = composer_strip_text(&rt);
-    assert!(strip.contains("Map request flow"), "{strip}");
-    assert!(strip.contains("Running"), "{strip}");
     click(&mut rt, "subagents-composer-inspect");
-    assert_eq!(
-        live::live(&rt.state).panels.overlay(),
-        Some(crate::panels::Screen::Subagents)
-    );
+    assert_small_list(&rt, "1 running · 1 subagent");
     assert!(
-        rt.find("subagent-drawer-row-0-opencode-tool-explore")
-            .is_some()
+        live::live(&rt.state)
+            .app
+            .subagent_session(0, "ses_explore")
+            .is_none()
     );
-    rt.update(|s, _| {
-        let _ = s.live.as_mut().unwrap().app.commands();
-    });
-    click(&mut rt, "subagent-drawer-stop-0-opencode-tool-explore");
+    click(&mut rt, "subagent-drawer-stop-all");
     let commands = rt.state.live.as_mut().unwrap().app.commands();
     assert!(commands.iter().any(|(_, cmd)| matches!(
         cmd,
         Command::Cancel(key) if key.id == "ses_explore"
     )));
-    click(&mut rt, "subagent-filter-completed");
-    assert!(
-        rt.find("subagent-drawer-row-0-opencode-tool-explore")
-            .is_none()
-    );
-    click(&mut rt, "subagent-filter-all");
-    fill(&mut rt, "subagent-search", "no-match-xyz");
-    assert!(
-        rt.find("subagent-drawer-row-0-opencode-tool-explore")
-            .is_none()
-    );
-    fill(&mut rt, "subagent-search", "");
-    click(&mut rt, "subagent-drawer-open-0-opencode-tool-explore");
+    click(&mut rt, "subagent-drawer-row-0-opencode-tool-explore");
+    click(&mut rt, "subagent-detail-open");
     assert!(live::live(&rt.state).panels.overlay().is_none());
     assert_ne!(live::live(&rt.state).app.selected, Some(0));
 }
@@ -802,7 +805,7 @@ fn inspecting_secondary_children_survives_focus_change_and_returns_in_the_same_p
     advance(&mut rt, 0.2);
     assert!(live::live(&rt.state).panels.modal().is_none());
     rt.update(|s, _| split::focus_pane(s, ActivePane::Primary));
-    click(&mut rt, "subagent-drawer-peek-0-opencode-tool-explore");
+    click(&mut rt, "subagent-drawer-row-0-opencode-tool-explore");
     let child = live::live(&rt.state)
         .app
         .subagent_session(0, "ses_explore")
@@ -820,7 +823,7 @@ fn inspecting_secondary_children_survives_focus_change_and_returns_in_the_same_p
     assert!(rt.elements().iter().any(
         |e| e.path.starts_with(&inspector) && e.text.as_deref() == Some("Reading the router.")
     ));
-    click(&mut rt, "subagent-drawer-stop-all");
+    click(&mut rt, "subagent-detail-stop");
     assert!(
         live::live_mut(&mut rt.state)
             .app
@@ -828,7 +831,7 @@ fn inspecting_secondary_children_survives_focus_change_and_returns_in_the_same_p
             .iter()
             .any(|(_, c)| { matches!(c, Command::Cancel(key) if key.id == "ses_explore") })
     );
-    click(&mut rt, "subagent-drawer-open-0-opencode-tool-explore");
+    click(&mut rt, "subagent-detail-open");
     assert_eq!(
         live::live(&rt.state).split.visible_secondary(),
         Some(&SecondaryPane::Session(child))
@@ -954,7 +957,7 @@ fn nested_orchestrator_workers_appear_in_composer_strip_and_drawer() {
     assert!(strip.to_lowercase().contains("1 completed"), "{strip}");
     assert_eq!(sidebar_counts(&rt), "1 subagent running");
     click(&mut rt, "subagents-composer-inspect");
-    click(&mut rt, "subagent-filter-completed");
+    assert_small_list(&rt, "1 running · 1 done · 2 subagents");
     assert!(
         rt.find("subagent-drawer-row-0-opencode-tool-orch")
             .is_some()
@@ -964,24 +967,8 @@ fn nested_orchestrator_workers_appear_in_composer_strip_and_drawer() {
         .subagent_session(0, "ses_orch")
         .unwrap();
     let worker_row = format!("subagent-drawer-row-{orchestrator}-opencode-tool-w1");
-    assert!(rt.find(&worker_row).is_none());
-    fill(&mut rt, "subagent-search", "no-match-xyz");
-    assert!(
-        rt.find("subagent-drawer-row-0-opencode-tool-orch")
-            .is_none()
-    );
-    key(&mut rt, Key::Escape, Mods::default());
-    advance(&mut rt, 0.3);
-    click(&mut rt, "subagents-composer-inspect");
-    assert!(
-        rt.find("subagent-drawer-row-0-opencode-tool-orch")
-            .is_some()
-    );
-    assert!(rt.find(&worker_row).is_some());
-    click(
-        &mut rt,
-        &format!("subagent-drawer-open-{orchestrator}-opencode-tool-w1"),
-    );
+    click(&mut rt, &worker_row);
+    click(&mut rt, "subagent-detail-open");
     let selected = live::live(&rt.state).app.selected.unwrap();
     assert_eq!(
         live::live(&rt.state).app.sessions[selected]

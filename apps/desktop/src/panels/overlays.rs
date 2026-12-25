@@ -9,6 +9,7 @@ use super::{Panels, Screen};
 /// Build the title actions and the body from the same preview snapshot.
 pub(crate) struct Content {
     pub body: El,
+    pub heading: Option<El>,
     pub media_actions: Option<El>,
 }
 
@@ -16,6 +17,7 @@ impl From<El> for Content {
     fn from(body: El) -> Self {
         Self {
             body,
+            heading: None,
             media_actions: None,
         }
     }
@@ -280,7 +282,7 @@ impl Overlay {
                 StandardOverlay::Settings => crate::settings::view(s, k, menus),
                 StandardOverlay::VmSetup => crate::remote::setup_page(s, k),
                 StandardOverlay::Worktrees => crate::overview::worktrees::scoped(s, k, menus),
-                StandardOverlay::Subagents => crate::subagents::panel(s, k),
+                StandardOverlay::Subagents => return crate::subagents::panel(s, k),
                 StandardOverlay::Runner => crate::runner::panel(s, k),
                 StandardOverlay::Timeline => crate::commands::timeline(s, k),
                 StandardOverlay::Stats => crate::overview::statistics::view(s, k),
@@ -325,6 +327,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     let mut menus = Vec::new();
     let Content {
         body,
+        heading,
         media_actions,
     } = payload.view(s, k, &mut menus);
     let padding = 24.0;
@@ -333,6 +336,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         .min_h(0.0)
         .px(padding)
         .pb(padding)
+        .children(heading)
         .children(media_actions)
         .child(body);
     let shell = rune::memo::window_layout("shell");

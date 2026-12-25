@@ -340,6 +340,7 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> (El, O
     let title = route.content.title(s);
     let super::Content {
         body,
+        heading,
         media_actions,
     } = route.content.view(s, k, layers);
     let page = l.panels.placement(l.window_width.get()) == Some(Placement::Page);
@@ -377,17 +378,19 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> (El, O
     .key("workspace-back")
     .self_center();
     let viewer = media_actions.is_some();
-    let heading = if viewer {
-        let filename = title.rsplit(['/', '\\']).next().unwrap_or(title);
-        text(filename).truncate_middle().help(title)
-    } else {
-        text(title).truncate()
-    }
-    .key("workspace-route-title")
-    .font(k.ty.ui_medium)
-    .color(k.c.text_base)
-    .min_w(0.)
-    .grow(1.);
+    let heading = heading.unwrap_or_else(|| {
+        if viewer {
+            let filename = title.rsplit(['/', '\\']).next().unwrap_or(title);
+            text(filename).truncate_middle().help(title)
+        } else {
+            text(title).truncate()
+        }
+        .key("workspace-route-title")
+        .font(k.ty.ui_medium)
+        .color(k.c.text_base)
+        .min_w(0.)
+        .grow(1.)
+    });
     let (toolbar, docked) = if page {
         let bar = header
             .child(button)

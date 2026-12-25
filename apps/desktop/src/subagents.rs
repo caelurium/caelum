@@ -2,9 +2,11 @@
 mod detail;
 mod drawer;
 mod strip;
+mod summary;
+mod tabs;
 
-pub(crate) use drawer::active_counts;
-pub use drawer::{State, panel};
+pub use drawer::State;
+pub(crate) use drawer::{active_counts, panel};
 pub use strip::{composer_strip, transcript_rows};
 
 use crate::{
@@ -425,7 +427,7 @@ pub(crate) fn scene(s: &mut Workspace, status: &str) {
     } else {
         status
     };
-    if status != "running" {
+    if !matches!(status, "running" | "peek") {
         messages.push(json!({"id":"msg_report", "type":"synthetic", "time":{"created":start+9000}, "description":"Map request flow",
             "metadata":{"source":"subagent", "childID":"ses_explore", "agent":"explore", "state":status},
             "text": if status == "error" { "The review could not finish: the service was unavailable." } else { "Requests enter through the router, pass through validation, and reach the persistence worker.\n\nThe session owns the request generation, so late replies cannot overwrite newer work." }}));
@@ -434,4 +436,62 @@ pub(crate) fn scene(s: &mut Workspace, status: &str) {
         .conversation
         .history(Provider::OpenCode, &messages, false);
     l.expanded.insert((0, "opencode-tool-explore".into()));
+    if status == "peek" {
+        let child = l.app.peek_subagent(0, "opencode-tool-explore").unwrap();
+        l.app.sessions[child].conversation.entries.push(Entry::new(
+            "child-reply".into(), caelum_core::application::EntryKind::Assistant,
+            "I found where the retry timer is armed. I’m checking what happens after a manual disconnect.".into(), true));
+        l.sync_editors();
+    }
+}
+
+pub(crate) fn pane_scene(s: &mut Workspace) {
+    use caelum_core::application::Provider;
+    use serde_json::json;
+
+    let l = live_mut(s);
+    let parent = &mut l.app.sessions[0];
+    parent.scope.provider = Provider::OpenCode;
+    parent.remote_id = Some("ses_parent".into());
+    parent.title = "Map the workspace".into();
+    parent.conversation = Default::default();
+    let start = now().saturating_sub(18_000);
+    let earlier = start - 120_000;
+    let report = "The desktop app lives in `apps/desktop`. It renders native views and routes editor actions to the shared workspace.\n\n`crates/caelum-core` owns session state and provider events. Both the desktop app and the CLI use it.";
+    parent.conversation.history(Provider::OpenCode, &[
+        json!({"id":"prompt", "type":"user", "text":"Find the desktop entry points and the checks to run before a change."}),
+        json!({"id":"tasks","type":"assistant","time":{"created":earlier,"completed":start+13_000},"content":[
+            {"id":"checks","type":"tool","name":"subagent","state":{
+                "status":"completed","time":{"start":earlier,"end":earlier+5000},
+                "input":{"agent":"explore","description":"Check the test workflow","model":"opencode/claude-sonnet-4-6","prompt":"Identify the checks used by CI."},
+                "metadata":{"sessionID":"ses_checks"},
+                "content":[{"type":"text","text":"<task_result>Run `make check` for lint and tests.</task_result>"}]}},
+            {"id":"layout","type":"tool","name":"subagent","state":{
+                "status":"completed","time":{"start":start,"end":start+13_000},
+                "input":{"agent":"explore","description":"Repo layout recon","model":"openai/gpt-5.4","prompt":"Find the desktop entry point and the boundary between the UI and shared session state."},
+                "metadata":{"sessionID":"ses_layout"},
+                "content":[{"type":"text","text":report}]}}
+        ]}),
+    ], false);
+    l.app.choices.insert(
+        parent.scope.clone(),
+        serde_json::from_value(json!({
+            "agents": [], "models":[
+                {"id":"openai/gpt-5.4","name":"GPT-5.4","efforts":[]},
+                {"id":"opencode/claude-sonnet-4-6","name":"Claude Sonnet 4.6","efforts":[]}
+            ]
+        }))
+        .unwrap(),
+    );
+    let child = l.app.peek_subagent(0, "opencode-tool-layout").unwrap();
+    l.app.sessions[child].conversation.history(Provider::OpenCode, &[
+        json!({"id":"work","type":"assistant","time":{"created":start,"completed":start+13_000},"content":[
+            {"id":"manifest","type":"tool","name":"read","state":{"status":"completed","input":{"filePath":"Cargo.toml"},"time":{"start":start,"end":start+500}}},
+            {"id":"main","type":"tool","name":"read","state":{"status":"completed","input":{"filePath":"apps/desktop/src/main.rs"},"time":{"start":start+1000,"end":start+1800}}},
+            {"id":"workspace","type":"tool","name":"grep","state":{"status":"completed","input":{"pattern":"struct Workspace"},"time":{"start":start+2000,"end":start+3400}}},
+            {"id":"summary","type":"text","text":report}
+        ]})
+    ], false);
+    l.sync_editors();
+    drawer::open(s, 0);
 }

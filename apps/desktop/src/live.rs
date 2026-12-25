@@ -33,6 +33,7 @@ pub(crate) use navigation::select_feed;
 pub(crate) use reading::{Bookmark, Place, ScrollFrame};
 pub use runtime::setup;
 pub(crate) use sidebar::SESSION_ROW_HEIGHT;
+pub(crate) use sidebar::age as short_age;
 pub(crate) use sidebar::decode_project_icon;
 pub use sidebar::on_key as sidebar_key;
 pub(crate) use sidebar::open_section;

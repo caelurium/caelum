@@ -411,6 +411,12 @@ interactions = {
     "subagents-hover": ("subagents-mixed", [{"t": 0.25, "type": "move", "key": "subagents-composer-toggle"}]),
     "subagents-transcript-expanded": ("subagents-mixed", [{"t": 0.25, "key": "subagent-0-batch-opencode-tool-explore"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
     "subagents-inspector": ("subagents-mixed", [{"t": 0.25, "key": "subagents-composer-inspect"}]),
+    **{
+        f"{prefix}subagents-detail": (f"{prefix}subagents-list", [
+            {"t": 0.25, "key": "subagent-drawer-row-0-opencode-tool-layout"},
+            {"t": 0.5, "type": "move", "x": 0, "y": 0},
+        ]) for prefix in ("", "vercel-")
+    },
     "subagent-visit": ("subagent-peek", [{"t": 0.25, "key": "subagent-open-0-opencode-tool-explore"}]),
     "subagent-return": ("subagent-peek", [
         {"t": 0.25, "key": "subagent-open-0-opencode-tool-explore"}, {"t": 0.6, "key": "subagent-parent"},
@@ -531,6 +537,7 @@ scenes += ("shells-collapsed", "scheduled-watch", "vercel", "vercel-settings", "
 scenes += ("shell-completed", "shell-output-completed", "shell-output-expired")
 scenes += ("checkout-output",)
 scenes += ("subagent-running", "subagent-completed", "subagent-failed", "subagent-peek", "subagents-mixed")
+scenes += ("subagents-list", "vercel-subagents-list")
 scenes += ("session-feed", "session-feed-details", "session-feed-child", "session-feed-current", "session-feed-empty", "session-feed-many", "session-feed-colours", "session-review-feedback")
 scenes += ("conversation-overview",)
 scenes += ("changes-projects",)
@@ -627,6 +634,16 @@ EXPECTATIONS = {
     "thread-tabs": Expect((("button", "All projects, switch project, current: caelum"),), texts=("Search", "work/session-4")),
     "subagents-expanded": Expect((("region", "Active subagents"), ("button", "Inspect all")), texts=("7 running · 1 completed",)),
     "subagents-scrolled": Expect((("region", "Active subagents"), ("button", "Open subagent Check router retries"))),
+    **{
+        f"{prefix}subagents-{view}": expect
+        for prefix in ("", "vercel-")
+        for view, expect in (
+            ("list", Expect((("tab", "Subagents"), ("button", "Inspect subagent Repo layout recon")),
+                            texts=("2 done · 2 subagents", "13s", "5s", "Claude Sonnet 4.6 · Run make check"))),
+            ("detail", Expect((("tab", "Subagents"), ("tab", "Repo layout recon"), ("button", "Open session")),
+                              texts=("Activity", "Output", "Both the desktop app and the CLI use it."))),
+        )
+    },
     "thread-subagents": Expect((("button", "2 queued"), ("button", "Stop all")), texts=("1 waiting · 6 running",)),
     "thread-subagents-expanded": Expect(
         (("region", "Active subagents"), ("button", "2 queued"), ("button", "Open subagent Check router retries")),

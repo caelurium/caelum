@@ -164,8 +164,10 @@ impl Live {
                 && s.remote_id.as_deref() == Some(id)
         });
         let (index, session) = owners.next()?;
-        // The inbox renders the full reply, even beyond the list excerpt's cutoff.
+        // Open details render the full reply, even beyond the list excerpt's cutoff.
         if self.overview.previews_session(index)
+            || (self.panels.overlay() == Some(Screen::Subagents)
+                && self.subagents.reading_detail(index))
             || (self.secondary_session() == Some(index) && !self.base_obscured())
             || (self.app.selected == Some(index)
                 && self.panels.screen != Screen::Home
