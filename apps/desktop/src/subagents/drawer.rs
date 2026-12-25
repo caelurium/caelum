@@ -11,30 +11,16 @@ use caelum_core::application::{
     presentation::{Outcome, Tool, completed_at, now},
     subagents,
 };
-use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
 };
 
-const SEARCH_THRESHOLD: usize = 6;
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-enum Filter {
-    #[default]
-    All,
-    NeedsInput,
-    Running,
-    Completed,
-    Failed,
-}
-
 #[derive(Default)]
 pub struct State {
     pub(super) owner: Option<usize>,
-    filter: Filter,
-    search: TextEdit,
     pub(super) tabs: Tabs,
     visible_children: RefCell<HashSet<usize>>,
     pub(super) return_to: HashMap<usize, usize>,
@@ -106,9 +92,6 @@ pub fn open(s: &mut Workspace, index: usize) {
     let l = live_mut(s);
     l.subagents.owner = Some(index);
     l.subagents.tabs = Tabs::default();
-    l.subagents.filter = Filter::All;
-    l.subagents.search.clear();
-    l.subagents.search.focused = false;
     crate::panels::open_detail(l, Screen::Subagents);
 }
 
@@ -134,32 +117,6 @@ pub(super) struct RowItem {
 impl RowItem {
     pub(super) fn can_stop(&self) -> bool {
         self.outcome == Outcome::Running && self.session_id.is_some()
-    }
-
-    fn matches_filter(&self, filter: Filter) -> bool {
-        match filter {
-            Filter::All => true,
-            Filter::NeedsInput => self.needs_input,
-            _ if self.needs_input => false,
-            Filter::Running => self.outcome == Outcome::Running,
-            Filter::Completed => self.outcome == Outcome::Success,
-            Filter::Failed => matches!(self.outcome, Outcome::Failure | Outcome::Interrupted),
-        }
-    }
-
-    fn matches_query(&self, l: &crate::live::Live, query: &str) -> bool {
-        if query.is_empty() {
-            return true;
-        }
-        ui::picker::matches_terms(
-            query,
-            &[
-                &self.description,
-                &self.agent,
-                self.model.as_deref().unwrap_or_default(),
-                summary::model(l, self),
-            ],
-        )
     }
 
     fn sort_rank(&self) -> (u8, std::cmp::Reverse<usize>) {
@@ -435,51 +392,6 @@ pub(crate) fn panel(s: &Workspace, k: &Kit, reduced: bool) -> Content {
     }
 }
 
-fn controls(state: &State, items: &[RowItem], k: &Kit) -> El {
-    let search = ui::picker::sidebar(
-        ui::picker::input(&state.search, "Filter subagents", "Filter subagents…", k)
-            .on_input_key(crate::on_key),
-        "subagent-search",
-        &state.search,
-        |s| Some(&mut live_mut(s).subagents.search),
-        |_, tx| tx.scroll_to_instant("subagents-scroll", 0., 0.),
-        k,
-    );
-    let mut filters = ui::tab_list().w_full().label("Subagent status").flex_wrap();
-    for (tab, name, key) in [
-        (Filter::All, "All", "subagent-filter-all"),
-        (Filter::NeedsInput, "Waiting", "subagent-filter-waiting"),
-        (Filter::Running, "Running", "subagent-filter-running"),
-        (Filter::Completed, "Completed", "subagent-filter-completed"),
-        (Filter::Failed, "Failed", "subagent-filter-failed"),
-    ] {
-        let count = items.iter().filter(|i| i.matches_filter(tab)).count();
-        if count == 0 && tab != state.filter && tab != Filter::All {
-            continue;
-        }
-        filters = filters.child(
-            ui::inline_choice(
-                &format!("{name} ({count})"),
-                state.filter == tab,
-                k.ty.small,
-                k,
-            )
-            .key(key)
-            .press_on_return()
-            .on_press(move |s: &mut Workspace, tx: &mut Tx| {
-                live_mut(s).subagents.filter = tab;
-                tx.scroll_to_instant("subagents-scroll", 0., 0.);
-            }),
-        );
-    }
-    col()
-        .w_full()
-        .gap(4.)
-        .child(search)
-        .child(filters)
-        .child(ui::divider(k))
-}
-
 pub(super) fn footer_row() -> El {
     row().w_full().center_y().pt(8.).px(6.).gap(8.)
 }
@@ -517,9 +429,6 @@ fn footer(index: usize, items: &[RowItem], k: &Kit) -> El {
 
 fn list(s: &Workspace, k: &Kit, index: usize, items: &[RowItem], current_now: u64) -> El {
     let state = &live(s).subagents;
-    let query = state.search.text.trim().to_lowercase();
-    let filtering =
-        items.len() >= SEARCH_THRESHOLD || state.filter != Filter::All || !query.is_empty();
     let mut rows = col()
         .key("subagents-scroll")
         .w_full()
@@ -528,32 +437,21 @@ fn list(s: &Workspace, k: &Kit, index: usize, items: &[RowItem], current_now: u6
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
-    let mut empty = true;
-    for item in items
-        .iter()
-        .filter(|item| item.matches_filter(state.filter) && item.matches_query(live(s), &query))
-    {
-        if !empty {
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
             rows = rows.child(ui::divider(k));
         }
-        empty = false;
         state.visible_children.borrow_mut().extend(item.child_index);
         state.show_timer(current_now, item.outcome, &item.timing);
         rows = rows.child(render_row(s, k, item, current_now));
     }
-    if empty {
-        let label = if items.is_empty() {
-            "No subagents yet."
-        } else {
-            "No matching subagents."
-        };
-        rows = rows.child(ui::caption(label, k).padding(12.));
+    if items.is_empty() {
+        rows = rows.child(ui::caption("No subagents yet.", k).padding(12.));
     }
     col()
         .w_full()
         .h_full()
         .min_h(0.)
-        .children(filtering.then(|| controls(state, items, k)))
         .child(rows.scroll_bar(k))
         .children((!items.is_empty()).then(|| ui::divider(k)))
         .children((!items.is_empty()).then(|| footer(index, items, k)))

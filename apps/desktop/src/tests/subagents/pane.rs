@@ -32,13 +32,12 @@ fn completed_tasks_use_the_whole_pane_and_keep_their_tabs() {
     let _fonts = rune::text::with_families(families.0, families.1);
     for size in [(800., 620.), (1280., 1000.)] {
         let mut rt = pane(size);
-        assert_small_list(&rt, "2 done · 2 subagents");
+        assert_list(&rt, "2 done · 2 subagents");
         assert!(rt.find("subagent-drawer-stop-all").is_none());
         assert!(rt.find(LAYOUT_TAB).is_none());
         let pane = element(&rt, "workspace-route").rect;
         let footer = element(&rt, "subagents-summary").rect;
         assert!(pane[1] + pane[3] - footer[1] - footer[3] < 20.);
-        assert!(element(&rt, "subagents-scroll").visible[3] > pane[3] - 120.);
         let first = contents(&rt, LAYOUT);
         assert!(
             first.contains("GPT-5.4 · The desktop app lives in apps/desktop"),
@@ -74,7 +73,7 @@ fn completed_tasks_use_the_whole_pane_and_keep_their_tabs() {
         let dock = element(&rt, FOOTER).rect;
         assert!(pane[1] + pane[3] - dock[1] - dock[3] < 20.);
         click(&mut rt, "subagent-detail-back");
-        assert_small_list(&rt, "2 done · 2 subagents");
+        assert_list(&rt, "2 done · 2 subagents");
         click(&mut rt, CHECKS);
         let recorded = contents(&rt, SCROLL);
         assert!(
@@ -90,13 +89,13 @@ fn completed_tasks_use_the_whole_pane_and_keep_their_tabs() {
         click(&mut rt, LAYOUT_TAB);
         assert!(rt.find("subagent-detail-0-opencode-tool-layout").is_some());
         click(&mut rt, &format!("close-{LAYOUT_TAB}"));
-        assert_small_list(&rt, "2 done · 2 subagents");
+        assert_list(&rt, "2 done · 2 subagents");
         assert!(rt.find(LAYOUT_TAB).is_none());
         click(&mut rt, CHECKS_TAB);
         click(&mut rt, &format!("close-{CHECKS_TAB}"));
         assert!(rt.find(CHECKS_TAB).is_none());
         assert_eq!(live::live(&rt.state).app.selected, Some(0));
-        assert_small_list(&rt, "2 done · 2 subagents");
+        assert_list(&rt, "2 done · 2 subagents");
     }
 }
 
@@ -205,7 +204,7 @@ fn waiting_rows_surface_the_request_and_respond_in_the_child() {
     advance(&mut rt, 0.2);
     click(&mut rt, "subagents-composer-inspect");
     let row = "subagent-drawer-row-0-opencode-tool-explore";
-    assert_small_list(&rt, "1 waiting · 1 subagent");
+    assert_list(&rt, "1 waiting · 1 subagent");
     assert_eq!(
         status_dot(&rt, row),
         Some(crate::theme::kit(true).c.warning.fg)
@@ -235,7 +234,7 @@ fn failed_launch_shows_a_clean_report_and_no_stop_action() {
     );
     advance(&mut rt, 0.3); // Let the running spinner settle into the failure dot.
     let row = "subagent-drawer-row-0-opencode-tool-explore";
-    assert_small_list(&rt, "1 failed · 1 subagent");
+    assert_list(&rt, "1 failed · 1 subagent");
     assert_eq!(
         status_dot(&rt, row),
         Some(crate::theme::kit(true).c.danger.fg)
@@ -279,47 +278,6 @@ fn overflow_keeps_the_list_and_the_selected_tab_reachable() {
             .is_some()
     );
     assert!(rt.find(LIST).is_some());
-}
-
-#[test]
-fn six_tasks_enable_search_and_active_filters_survive_a_shrinking_list() {
-    let mut rt = fixture((800., 620.), "mixed");
-    rt.update(|s, _| {
-        live::live_mut(s).app.sessions[0]
-            .conversation
-            .entries
-            .truncate(7)
-    });
-    click(&mut rt, "subagents-composer-inspect");
-    assert_drawer_counts(&rt, 0, 5, 1);
-    let first = "subagent-drawer-row-0-opencode-tool-explore";
-    click(&mut rt, "subagent-filter-running");
-    assert!(rt.find(first).is_none());
-    fill(&mut rt, "subagent-search", "no-match-xyz");
-    rt.update(|s, _| {
-        live::live_mut(s).app.sessions[0]
-            .conversation
-            .entries
-            .truncate(6)
-    });
-    advance(&mut rt, 0.2);
-    assert!(contents(&rt, "subagents-scroll").contains("No matching subagents"));
-    click(&mut rt, "subagent-filter-all");
-    assert!(rt.find(first).is_none());
-    fill(&mut rt, "subagent-search", "MAP request");
-    click(&mut rt, first);
-    assert!(rt.find("subagent-search").is_none());
-    click(&mut rt, LIST);
-    assert!(rt.find(first).is_some());
-    assert!(
-        rt.find("subagent-drawer-row-0-opencode-tool-review-0")
-            .is_none()
-    );
-    click(&mut rt, "subagent-filter-completed");
-    click(&mut rt, "subagent-search-clear");
-    assert!(rt.find("subagent-search").is_some());
-    click(&mut rt, "subagent-filter-all");
-    assert_small_list(&rt, "4 running · 1 done · 5 subagents");
 }
 
 #[test]

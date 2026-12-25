@@ -73,8 +73,7 @@ impl Tabs {
         k: &Kit,
         items: &'a [RowItem],
     ) -> (El, Option<&'a RowItem>) {
-        // Resolve by launch, never by row position: live tasks reorder and a
-        // status change can take an open task out of the filtered list.
+        // Resolve by launch: status changes can reorder live tasks.
         let mut selected = None;
         // Fit short runs before scrolling, leaving the list and close targets
         // reachable even when the inspector is at its minimum width.

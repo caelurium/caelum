@@ -117,16 +117,17 @@ fn composer_keeps_live_counts_and_waiting_children_ahead_of_history() {
     assert!(parent.working() && !parent.stopping());
 
     click(&mut rt, "subagents-composer-inspect");
-    assert_drawer_counts(&rt, 1, 6, 1);
-    let waiting = "subagent-drawer-row-0-opencode-tool-review-0";
+    assert_list(&rt, "1 waiting · 6 running · 1 done · 8 subagents");
+    let review = "subagent-drawer-row-0-opencode-tool-review-0";
+    let running = element(&rt, "subagent-drawer-row-0-opencode-tool-review-6");
+    let completed = element(&rt, "subagent-drawer-row-0-opencode-tool-explore");
+    assert!(element(&rt, review).rect[1] < running.rect[1]);
+    assert!(running.rect[1] < completed.rect[1]);
     assert_eq!(
         element(&rt, "subagent-drawer-stop-all").label.as_deref(),
         Some("Stop all")
     );
-    click(&mut rt, "subagent-filter-running");
-    assert!(rt.find(waiting).is_none());
-    click(&mut rt, "subagent-filter-waiting");
-    click(&mut rt, waiting);
+    click(&mut rt, review);
     assert!(rt.find("subagent-detail-respond").is_some());
     assert!(rt.find("subagent-detail-open").is_none());
     rt.update(|s, _| live::live_mut(s).apply(Event::Questions(vec![])));
@@ -134,8 +135,8 @@ fn composer_keeps_live_counts_and_waiting_children_ahead_of_history() {
     assert!(rt.find("subagent-detail-respond").is_none());
     assert!(rt.find("subagent-detail-open").is_some());
     click(&mut rt, "subagents-tab-list");
-    assert!(rt.find(waiting).is_none());
-    assert_drawer_counts(&rt, 0, 7, 1);
+    assert_list(&rt, "7 running · 1 done · 8 subagents");
+    assert_eq!(element(&rt, review).description.as_deref(), Some("Running"));
     assert_eq!(sidebar_counts(&rt), "7 subagents running");
 }
 
@@ -206,26 +207,9 @@ fn assert_parent_composer(rt: &Runtime<Workspace>, running: usize) {
     assert!(toggle.visible[3] > 0.0);
 }
 
-fn assert_drawer_counts(rt: &Runtime<Workspace>, waiting: usize, running: usize, completed: usize) {
-    if waiting > 0 {
-        assert_eq!(
-            element(rt, "subagent-filter-waiting").label,
-            Some(format!("Waiting ({waiting})"))
-        );
-    }
-    for (key, label) in [
-        ("all", format!("All ({})", waiting + running + completed)),
-        ("running", format!("Running ({running})")),
-        ("completed", format!("Completed ({completed})")),
-    ] {
-        let tab = element(rt, &format!("subagent-filter-{key}"));
-        assert_eq!(tab.label.as_deref(), Some(label.as_str()));
-    }
-}
-
-fn assert_small_list(rt: &Runtime<Workspace>, summary: &str) {
-    assert!(rt.find("subagent-search").is_none());
-    assert!(rt.find("subagent-filter-all").is_none());
+fn assert_list(rt: &Runtime<Workspace>, summary: &str) {
+    let pane = element(rt, "workspace-route").rect;
+    assert!(element(rt, "subagents-scroll").visible[3] > pane[3] - 120.);
     assert!(rt.find("subagent-detail-scroll").is_none());
     assert_eq!(
         element(rt, "subagents-summary").text.as_deref(),
@@ -314,7 +298,7 @@ fn idle_parent_shows_running_sibling_until_its_own_terminal_report() {
     report(&mut rt, "ses_a", "completed", 1400);
     assert_parent_composer(&rt, 1);
     click(&mut rt, "subagents-composer-inspect");
-    assert_small_list(&rt, "1 running · 1 done · 2 subagents");
+    assert_list(&rt, "1 running · 1 done · 2 subagents");
     assert_eq!(
         element(&rt, "subagent-drawer-stop-all").label.as_deref(),
         Some("Stop")
@@ -366,7 +350,7 @@ fn idle_parent_shows_running_sibling_until_its_own_terminal_report() {
     report(&mut rt, "ses_b", "running", 61500);
     assert_parent_composer(&rt, 1);
     click(&mut rt, "subagents-composer-inspect");
-    assert_small_list(&rt, "1 running · 1 done · 2 subagents");
+    assert_list(&rt, "1 running · 1 done · 2 subagents");
     provider_event(
         &mut rt,
         "ses_parent",
@@ -377,7 +361,7 @@ fn idle_parent_shows_running_sibling_until_its_own_terminal_report() {
             "text":"<background-result kind=\"subagent\" sessionID=\"ses_b\" state=\"completed\" description=\"Task b\">\nDone.\n</background-result>"
         }}}),
     );
-    assert_small_list(&rt, "2 done · 2 subagents");
+    assert_list(&rt, "2 done · 2 subagents");
     assert!(rt.find("subagent-drawer-stop-all").is_none());
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.3);
@@ -673,7 +657,7 @@ fn finished_launch_only_surfaces_live_input_from_a_resumed_child() {
     assert!(rt.find("subagents-composer-stop-all").is_none());
     assert!(rt.find("subagents-composer-inspect").is_some());
     click(&mut rt, "subagents-composer-inspect");
-    assert_small_list(&rt, "1 waiting · 1 subagent");
+    assert_list(&rt, "1 waiting · 1 subagent");
     assert!(rt.find("subagent-drawer-stop-all").is_none());
     key(&mut rt, Key::Escape, Mods::default());
     rt.update(|s, _| {
@@ -772,7 +756,7 @@ fn subagent_drawer_loads_only_on_selection_and_stops_from_the_footer() {
     let _fonts = rune::text::with_families(families.0, families.1);
     let mut rt = fixture((900.0, 680.0), "running");
     click(&mut rt, "subagents-composer-inspect");
-    assert_small_list(&rt, "1 running · 1 subagent");
+    assert_list(&rt, "1 running · 1 subagent");
     assert!(
         live::live(&rt.state)
             .app
@@ -957,7 +941,7 @@ fn nested_orchestrator_workers_appear_in_composer_strip_and_drawer() {
     assert!(strip.to_lowercase().contains("1 completed"), "{strip}");
     assert_eq!(sidebar_counts(&rt), "1 subagent running");
     click(&mut rt, "subagents-composer-inspect");
-    assert_small_list(&rt, "1 running · 1 done · 2 subagents");
+    assert_list(&rt, "1 running · 1 done · 2 subagents");
     assert!(
         rt.find("subagent-drawer-row-0-opencode-tool-orch")
             .is_some()
