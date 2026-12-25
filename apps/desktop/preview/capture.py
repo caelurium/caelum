@@ -179,8 +179,8 @@ interactions = {
         {"t": 0.65, "type": "key", "name": "Enter", "shift": True},
         {"t": 0.9, "key": "review-tab-1"},
     ]),
-    "overview-activity-usage": ("conversation-overview", [
-        {"t": 0.25, "key": "nav-usage"},
+    "overview-machines": ("conversation-overview", [
+        {"t": 0.25, "key": "overview-tab-machines"},
         {"t": 0.5, "type": "move", "x": 0, "y": 0},
     ]),
     "overview-sidebar": ("conversation-overview", [
@@ -328,7 +328,7 @@ interactions = {
         {"t": 0.6, "type": "key", "name": "Down"},
         {"t": 0.7, "type": "move", "x": 0, "y": 0},
     ]),
-    "ssh-stats-overview": ("ssh-overview", [{"t": 0.25, "key": "overview-tab-activity"}]),
+    "ssh-stats-overview": ("ssh-overview", [{"t": 0.25, "key": "overview-tab-machines"}]),
     "ssh-stats-details": ("ssh-worktree", [{"t": 0.25, "key": "composer-target"}, {"t": 0.5, "key": "target-machine-stats"}]),
     "ssh-stats-settings": ("ssh-machine-detail", [{"t": 0.25, "key": "ssh-show-stats"}]),
     "ssh-new-worktree": ("ssh-worktree", [{"t": 0.25, "key": "composer-target"}, {"t": 0.5, "key": "checkout-new"}]),
@@ -404,6 +404,13 @@ interactions = {
     "stats-details": ("stats", [{"t": 0.25, "type": "scroll", "key": "command-results", "dy": -420, "dur": 0.2}]),
     "stats-projects": ("stats", [{"t": 0.25, "key": "stats-project-trigger"}]),
     "stats-providers": ("stats", [{"t": 0.25, "key": "stats-provider-trigger"}]),
+    **{
+        f"{prefix}usage-{mode}": (f"{prefix}stats", [
+            {"t": 0.25, "key": f"usage-{mode}"},
+            {"t": 0.5, "type": "move", "x": 0, "y": 0},
+        ])
+        for prefix in ("", "vercel-") for mode in ("tokens", "cost", "limits")
+    },
     "timeline-search": ("timeline", [{"t": 0.25, "key": "timeline-search"}, {"t": 0.3, "paste": "tab strip"}]),
     "timeline-bookmarks": ("vercel-timeline", [{"t": 0.25, "key": "timeline-filter-bookmarked"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
     "review-navigation": ("review", [{"t": 0.25, "key": "review-nav-toggle"}]),
@@ -707,11 +714,19 @@ EXPECTATIONS = {
         (("button", "Unread 1"),),
         texts=("All three providers now keep their own session and model defaults.",),
     ),
-    "overview-activity-usage": Expect(texts=("Machines", "Allowances", "Statistics", "Observed time")),
+    "overview-machines": Expect(texts=("Machines", "MacBook Pro", "Last 36%")),
+    **{
+        f"{prefix}usage-{mode}": Expect(texts=("Usage", "Cost", "Tokens", "Limits", *labels))
+        for prefix in ("", "vercel-") for mode, labels in (
+            ("tokens", ("Daily processed tokens", "9.13B")),
+            ("cost", ("Daily cost", "$2,902.90")),
+            ("limits", ("Go session", "Go weekly", "Go monthly", "Gemini")),
+        )
+    },
     "native-auth": Expect((("button", "Open Boat"),), texts=("Codex sign-in rejected on this VM (401)",)),
     "overview-sidebar": Expect(
         (("navigation", "Workspace navigation"), ("separator", "Resize sidebar"), ("region", "Overview")),
-        texts=("Activity & usage", "Waiting for you"),
+        texts=("Machines", "Waiting for you"),
     ),
     "overview-sidebar-folded": Expect(
         (("button", "rune threads"), ("button", "website threads")),

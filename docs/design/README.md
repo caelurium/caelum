@@ -396,10 +396,10 @@ the last output available to copy.
 The sidebar shows a waiting label in the workspace accent until foreground
 work resumes or the last command finishes. Prompts use a left rule and a
 neutral fill. Response actions appear on hover or keyboard focus.
-Statistics pairs the summary metrics at narrow widths. The daily chart supports
-hover and arrow keys, with the step count and peak for the visible range below
-it. Proportional bars show the token mix; model rows align tokens, steps and
-cost.
+Usage stacks the daily chart below the provider totals at narrow widths.
+Hover or use the arrow keys to inspect a day. A segmented bar shows the token
+or cost mix. Switch the breakdown between models and days, or open **Limits**
+to compare remaining allowances and reset times.
 
 Timeline connects turns along a thin line. The filled dot tracks the reading
 position while the row highlight follows keyboard selection. Prompts wrap above
@@ -418,7 +418,8 @@ keeps finished replies above **Running** and out of folded history. On wide
 windows, the first waiting or unread session opens in a preview. Respond to
 approvals there or [read a reply](previews/rune-dark-overview-unread.png)
 alongside the prompt and edited files without marking it read.
-**Activity & usage** leads with machines and allowances above the statistics.
+**Machines** shows local and remote resources. The **Usage** footer shortcut
+opens **Cost**, **Tokens** and **Limits** on a dedicated page.
 
 Tabs and search stay above the scrolling list. The counts under search jump to
 the next request or filter by status. While work is waiting or running,

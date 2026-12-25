@@ -54,11 +54,6 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
         Action::ChooseModel => crate::models::open(s, None),
         Action::Timeline => crate::commands::open_timeline(s),
         Action::Checkpoints => crate::commands::open_checkpoints(s),
-        Action::Usage => {
-            if let Some(index) = crate::split::composer_target(live(s)).or(live(s).app.selected) {
-                crate::commands::open_session_usage(s, index);
-            }
-        }
         Action::Stats => crate::commands::open_stats(s),
         Action::Monitor(kind) => crate::monitor::toggle(s, kind, tx),
         Action::ProviderSessions => {

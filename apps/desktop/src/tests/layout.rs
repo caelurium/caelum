@@ -688,23 +688,26 @@ fn sidebar_footer_fits_six_icon_targets_and_moves_focus_horizontally() {
 }
 
 #[test]
-fn sidebar_shortcuts_open_the_requested_overview_tab_in_one_click() {
+fn sidebar_shortcuts_open_the_requested_destination_in_one_click() {
     for (button, tab) in [
         ("nav-pull-requests", "overview-tab-prs"),
-        ("nav-usage", "overview-tab-activity"),
+        ("nav-usage", "usage-tokens"),
     ] {
         let mut rt = design_runtime("session-feed", (800., 620.));
         click(&mut rt, button);
         advance(&mut rt, 0.3);
         assert!(element(&rt, tab).item_selected);
-        assert!(element(&rt, button).item_selected);
-        assert!(!element(&rt, "nav-overview").item_selected);
         if button == "nav-usage" {
             assert!(rt.find("overview-search").is_none());
-            assert!(crate::live::live(&rt.state).commands.stats_target.is_some());
+            assert!(crate::live::live(&rt.state).commands.stats.target.is_some());
+            assert!(rt.find("conversation-overview").is_none());
+            click(&mut rt, "sidebar-toggle");
+            advance(&mut rt, 0.3);
         } else {
             assert!(element(&rt, "overview-search").focused);
         }
+        assert!(element(&rt, button).item_selected);
+        assert!(!element(&rt, "nav-overview").item_selected);
         click(&mut rt, "nav-overview");
         assert!(element(&rt, "overview-tab-sessions").item_selected);
         assert!(!element(&rt, button).item_selected);
@@ -716,7 +719,7 @@ fn sidebar_shortcuts_open_the_requested_overview_tab_in_one_click() {
 #[test]
 fn statistics_page_highlights_usage_in_the_peek_and_can_open_sessions() {
     let mut rt = design_runtime("stats", (800., 620.));
-    assert!(element(&rt, "nav-overview").item_selected);
+    assert!(!element(&rt, "nav-overview").item_selected);
     click(&mut rt, "sidebar-toggle");
     advance(&mut rt, 0.3);
     assert!(element(&rt, "nav-usage").item_selected);

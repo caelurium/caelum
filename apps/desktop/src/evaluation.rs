@@ -402,6 +402,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "usage"
             | "usage-loading"
             | "stats"
+            | "vercel-stats"
             | "stats-loading"
             | "stats-error"
             | "stats-empty"
@@ -410,27 +411,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             scenes::apply_timeline(l, name);
             return true;
         }
-        if name.starts_with("usage") {
-            usage::apply_usage(&mut l.app, project, name);
-            crate::commands::open_session_usage(state, 0);
-        } else {
-            crate::commands::open_stats(state);
-        }
-        let l = crate::live::live_mut(state);
-        if matches!(name, "stats" | "stats-empty" | "usage") {
-            finish_fixture_reads(l);
-        }
-        if matches!(name, "stats" | "stats-empty") {
-            usage::apply_stats(l, project, name);
-        }
-        if name == "stats-error" {
-            for (id, _) in l.app.commands() {
-                l.app.apply(Event::Completed(
-                    id,
-                    Err("Statistics service is unavailable. Try again in a moment.".into()),
-                ));
-            }
-        }
+        usage::scene(state, project, name);
         return true;
     }
     if matches!(

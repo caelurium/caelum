@@ -3,7 +3,7 @@ use rune_kit::{Kit, ScrollBar, glyphs};
 
 use super::{
     PreviewMode, Section, Tab, cards, inspector, navigation, next_waiting, on_key, pull_requests,
-    refresh_all, sessions, statistics, worktrees,
+    refresh_all, sessions, worktrees,
 };
 use crate::{
     Workspace,
@@ -41,7 +41,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let side_by_side = match state.tab {
         Tab::Sessions | Tab::PullRequests => width >= 820. && !l.review_in_split(),
         Tab::Worktrees => pane >= 1100.,
-        Tab::Activity => false,
+        Tab::Machines => false,
     };
     let active = sessions::Groups::new(l, "", false);
     let mut page = col()
@@ -95,14 +95,10 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             Tab::Sessions => sessions::view(s, groups, list_width, k),
             Tab::PullRequests => pull_requests::view(s, list_width, k),
             Tab::Worktrees => worktrees::view(s, k, layers),
-            Tab::Activity => col()
-                .w_full()
-                .gap(20.)
-                .child(cards::view(s, width, compact, k))
-                .child(statistics::inline(s, k, layers, width)),
+            Tab::Machines => cards::view(s, width, k),
         };
         let mut scroll = viewport("overview-scroll").grow(1.).child(body.pb(24.));
-        if state.tab == Tab::Activity {
+        if state.tab == Tab::Machines {
             scroll = state.frame.borrow_mut().ssh_viewport(scroll);
         } else if state.hold_approval_position.get() {
             // Keep the viewport here as approvals leave and re-enter Waiting.
@@ -247,12 +243,7 @@ fn tab_bar(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
             "Worktrees",
             worktree_count,
         ),
-        (
-            Tab::Activity,
-            "overview-tab-activity",
-            "Activity & usage",
-            0,
-        ),
+        (Tab::Machines, "overview-tab-machines", "Machines", 0),
     ] {
         tabs = tabs.child(
             ui::segment(title, l.overview.tab == tab, k)
@@ -309,7 +300,7 @@ fn tab_bar(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
         Tab::Sessions => "Filter sessions…",
         Tab::PullRequests => "Filter pull requests…",
         Tab::Worktrees => "Filter worktrees…",
-        Tab::Activity => return controls.child(refresh),
+        Tab::Machines => return controls.child(refresh),
     };
     let search = ui::picker::sidebar(
         ui::picker::input(&l.overview.search, "Filter overview", placeholder, k)

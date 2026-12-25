@@ -331,6 +331,8 @@ fn project_sessions_can_be_listed_started_resumed_and_cancelled() {
     );
     assert_eq!(sessions.threads[0].id, "thread-existing");
     assert_eq!(sessions.threads[0].updated_at, Some(123));
+    let usage = provider.usage_limits(&sessions.project.path).unwrap();
+    assert_eq!(usage["rateLimits"]["primary"]["usedPercent"], 35);
     assert!(matches!(
         provider.send_prompt(&project_path, "another-project-thread", "Do work"),
         Err(CodexError::ThreadNotInProject)

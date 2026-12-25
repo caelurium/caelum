@@ -18,6 +18,7 @@ mod session;
 mod tests;
 mod turns;
 
+pub use meter::estimated_cost_by_type;
 use meter::Meter;
 pub(crate) use resonance::execution_enabled;
 pub use session::SessionSpend;

@@ -90,14 +90,7 @@ impl Meter {
         };
     }
     pub(super) fn price(&self, model: &str) -> Option<f64> {
-        let (input, cached, write, output) = match model.rsplit('/').next()? {
-            "gpt-5" | "gpt-5-codex" | "gpt-5.1-codex" | "gpt-5.1-codex-max" => {
-                (1.25, 0.125, 1.25, 10.0)
-            }
-            "gpt-5.2" | "gpt-5.2-codex" | "gpt-5.3-codex" => (1.75, 0.175, 1.75, 14.0),
-            "claude-sonnet-4-6" => (3.0, 0.30, 3.75, 15.0),
-            _ => return None,
-        };
+        let [input, cached, write, _, output] = rates(model)?;
         Some(
             (self.input as f64 * input
                 + self.read as f64 * cached
@@ -106,6 +99,28 @@ impl Meter {
                 / 1_000_000.0,
         )
     }
+}
+
+fn rates(model: &str) -> Option<[f64; 5]> {
+    let (input, cached, write, output) = match model.rsplit('/').next()? {
+        "gpt-5" | "gpt-5-codex" | "gpt-5.1-codex" | "gpt-5.1-codex-max" => {
+            (1.25, 0.125, 1.25, 10.0)
+        }
+        "gpt-5.2" | "gpt-5.2-codex" | "gpt-5.3-codex" => (1.75, 0.175, 1.75, 14.0),
+        "claude-sonnet-4-6" => (3.0, 0.30, 3.75, 15.0),
+        _ => return None,
+    };
+    Some([input, cached, write, output, output])
+}
+
+/// Allocate a model's actual total by relative API rates in `StatsTokens::by_type`
+/// order. Leave unknown models unattributed rather than assuming equal rates.
+pub fn estimated_cost_by_type(model: &caelum_protocol::StatsModelUsage) -> Option<[f64; 5]> {
+    let rates = rates(&model.model.id)?;
+    let tokens = model.tokens.by_type();
+    let weights: [f64; 5] = std::array::from_fn(|i| tokens[i] * rates[i]);
+    let total = weights.iter().sum::<f64>();
+    (total > 0.).then(|| weights.map(|weight| model.cost * weight / total))
 }
 
 fn usd(v: &Value) -> Option<f64> {

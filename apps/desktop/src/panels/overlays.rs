@@ -23,7 +23,6 @@ impl From<El> for Content {
 
 pub(super) enum Overlay {
     Standard(StandardOverlay),
-    Allowances(caelum_core::application::Scope, Option<usize>),
     Attachment(Box<crate::composer::Preview>),
     Recorded(Box<super::recorded::Edits>),
     Diagram(crate::diagrams::Preview),
@@ -84,7 +83,6 @@ impl Overlay {
     pub(super) fn screen(&self) -> Screen {
         match self {
             Self::Standard(screen) => screen.screen(),
-            Self::Allowances(..) => Screen::Usage,
             Self::Attachment(_) => Screen::Attachment,
             Self::Recorded(_) => Screen::Recorded,
             Self::Diagram(_) => Screen::Diagram,
@@ -99,14 +97,6 @@ impl Overlay {
 }
 
 impl Panels {
-    pub(crate) fn allowances(
-        &mut self,
-        scope: caelum_core::application::Scope,
-        session: Option<usize>,
-    ) {
-        self.overlay = Some(Overlay::Allowances(scope, session));
-    }
-
     fn payload(&self) -> Option<&Overlay> {
         self.overlay
             .as_ref()
@@ -262,12 +252,11 @@ impl Overlay {
                 StandardOverlay::RestoreCheckpoint => "Restore checkpoint files?",
                 StandardOverlay::VmLogin => "ChatGPT sign-in on VM",
                 StandardOverlay::Fork => "Confirm rewind",
-                StandardOverlay::Stats => "Overview / Statistics",
+                StandardOverlay::Stats => "Usage",
             },
             Self::VmStats(_) => "Machine stats",
             Self::RemoveVm(removal) if removal.machine.is_some() => "Delete VM on Boat?",
             Self::RemoveVm(_) => "Remove VM setup?",
-            Self::Allowances(..) => "Overview / Allowances",
             Self::ExpandedMedia(picture) => &picture.name,
             Self::Diagram(_) => "Mermaid diagram",
             Self::Image(preview) => &preview.media.name,
@@ -293,9 +282,8 @@ impl Overlay {
                 StandardOverlay::Worktrees => crate::overview::worktrees::scoped(s, k, menus),
                 StandardOverlay::Subagents => crate::subagents::panel(s, k),
                 StandardOverlay::Runner => crate::runner::panel(s, k),
-                StandardOverlay::Timeline | StandardOverlay::Stats => {
-                    crate::commands::view(s, k, screen.screen(), menus)
-                }
+                StandardOverlay::Timeline => crate::commands::timeline(s, k),
+                StandardOverlay::Stats => crate::overview::statistics::view(s, k),
                 StandardOverlay::Checkpoints => crate::commands::checkpoints_view(s, k),
                 StandardOverlay::Context => super::context_breakdown::view(s, k),
                 StandardOverlay::ApprovalRules => crate::live::rules_view(s, k),
@@ -305,7 +293,6 @@ impl Overlay {
             },
             Self::VmStats(_) => crate::remote::machine(s, k),
             Self::RemoveVm(_) => crate::remote::removal(s, k),
-            Self::Allowances(scope, index) => crate::commands::usage_view(s, k, scope, *index),
             Self::ExpandedMedia(picture) => return picture.view(s, k, true),
             Self::Diagram(preview) => return preview.view(s, k),
             Self::Image(preview) => {

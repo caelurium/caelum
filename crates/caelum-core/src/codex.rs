@@ -235,6 +235,12 @@ impl CodexProvider {
         }
     }
 
+    pub(crate) fn usage_limits(&self, path: &str) -> Result<Value, CodexError> {
+        let project = self.project(path)?;
+        self.connection(&project)?
+            .request("account/rateLimits/read", Value::Null)
+    }
+
     /// Subscribe to Codex thread, turn, item, and process events.
     pub fn subscribe(&self) -> Receiver<CodexEvent> {
         let (sender, receiver) = mpsc::channel();

@@ -43,7 +43,7 @@ browse, create or open a checkout.
   files, agent and `known_hosts`. It uses strict host-key checking and does not
   add unknown hosts or accept changed host keys automatically. Authentication
   failures and host-key problems are reported with a manual diagnostic command.
-- Opening **Overview → Activity & usage** samples the visible SSH rows.
+- Opening **Overview → Machines** samples the visible SSH rows.
   **Machine stats** also requests readings for the selected host. Caelum reads
   aggregate CPU and memory every five seconds over a verified SSH connection.
   Sampling needs no repository or provider, and the short CPU history stays

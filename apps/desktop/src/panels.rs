@@ -111,7 +111,6 @@ pub enum Screen {
     Context,
     ApprovalRules,
     RestoreCheckpoint,
-    Usage,
     Stats,
     Image,
     Diagram,
@@ -645,12 +644,6 @@ pub(crate) fn scroll(content: El) -> El {
 pub fn show(s: &mut Workspace, screen: Screen) {
     if screen == Screen::Stats {
         crate::commands::open_stats(s);
-        return;
-    }
-    if screen == Screen::Usage {
-        if let Some(i) = crate::split::composer_target(live(s)).or(live(s).app.selected) {
-            crate::commands::open_session_usage(s, i);
-        }
         return;
     }
     if screen == Screen::Settings {

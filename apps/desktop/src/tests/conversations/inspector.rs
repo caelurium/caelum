@@ -180,15 +180,15 @@ fn overview_does_not_pair_a_vm_prompt_with_an_earlier_reply() {
 }
 
 #[test]
-fn overview_allowance_uses_the_clicked_provider_scope_and_returns_to_its_filter() {
+fn usage_from_overview_fetches_limits_in_their_checkout_and_returns_to_the_filter() {
     use caelum_core::application::{Provider, Task};
     let mut rt = design_runtime("conversation-overview", (800., 620.));
     fill(&mut rt, "overview-search", "unchanged");
-    click(&mut rt, "overview-tab-activity");
-    reveal(&mut rt, "overview-allowance-antigravity-Gemini-5h");
-    click(&mut rt, "overview-allowance-antigravity-Gemini-5h");
+    click(&mut rt, "nav-usage");
+    advance(&mut rt, 0.25);
+    click(&mut rt, "usage-limits");
     let l = live_mut(&mut rt.state);
-    assert_eq!(l.panels.overlay(), Some(Screen::Usage));
+    assert_eq!(l.panels.overlay(), Some(Screen::Stats));
     assert_eq!(l.panels.modal(), None);
     assert!(l.app.commands().iter().any(|(_, c)| matches!(c,
         Command::Task(Task::Usage { project, provider: Provider::Antigravity }) if project == "/projects/rune"
@@ -200,21 +200,21 @@ fn overview_allowance_uses_the_clicked_provider_scope_and_returns_to_its_filter(
 }
 
 #[test]
-fn stacked_overview_keeps_navigation_reachable_while_viewing_usage() {
+fn stacked_overview_keeps_navigation_reachable_while_viewing_machines() {
     let mut rt = design_runtime("session-feed", (800., 620.));
     rt.update(|s, _| crate::split::open_session(s, 3, crate::split::SplitOrientation::Horizontal));
     advance(&mut rt, 0.3);
     overview_shortcut(&mut rt);
     let search = element(&rt, "overview-search").rect;
-    click(&mut rt, "overview-tab-activity");
+    click(&mut rt, "overview-tab-machines");
     advance(&mut rt, 0.3);
-    let machines = element(&rt, "overview-card-machines");
+    let machines = element(&rt, "overview-machines");
     assert!(machines.visible[3] >= machines.rect[3] - 1.);
     assert!(rt.find("overview-search").is_none());
     click(&mut rt, "overview-tab-sessions");
     assert_eq!(element(&rt, "overview-search").rect, search);
     fill(&mut rt, "overview-search", "rune editor");
-    assert!(rt.find("overview-statistics").is_none());
+    assert!(rt.find("overview-machines").is_none());
     let hit = element(&rt, "overview-session-3");
     assert!(hit.visible[3] >= hit.rect[3] - 1.);
     assert!(hit.item_selected);

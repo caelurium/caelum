@@ -295,7 +295,7 @@ fn reveal_current(s: &mut Workspace, tx: &mut Tx) {
     }
 }
 
-pub(super) fn timeline(s: &Workspace, k: &Kit) -> El {
+pub(crate) fn timeline(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     let Some(b) = &l.commands.turns else {
         return col();
