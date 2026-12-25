@@ -644,6 +644,16 @@ fn density_settings_and_palette_keep_primary_and_split_reading_anchors() {
 #[test]
 fn mode_families_and_previews_are_independent() {
     let mut rt = settings_runtime();
+    for key in ["Light theme-trigger", "Dark theme-trigger"] {
+        let field = element(&rt, key);
+        assert_eq!(field.rect[2], 232.);
+        assert_eq!(field.rect, field.visible);
+    }
+    let density = element(&rt, "density-comfortable");
+    assert_eq!(density.rect, density.visible);
+    let field = element(&rt, "code-font-field").rect;
+    let apply = element(&rt, "apply-fonts").rect;
+    assert!((field[1] + field[3] - apply[1] - apply[3]).abs() < 1.);
     click(&mut rt, "Light theme-trigger");
     click(&mut rt, "option2");
     click(&mut rt, "Dark theme-trigger");

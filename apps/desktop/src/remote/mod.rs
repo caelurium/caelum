@@ -228,7 +228,7 @@ pub(crate) fn settings(s: &Workspace, k: &Kit) -> El {
     let view = col()
         .w_full()
         .gap(16.0)
-        .child(heading("Remote machines", "", k));
+        .child(heading(crate::settings::Page::Remote, k));
     if let Some(machine) = personal::machine_settings(s, k) {
         return view.child(machine);
     }

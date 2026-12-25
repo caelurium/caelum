@@ -1,5 +1,5 @@
 //! Setting pages shared by the full-window Settings view.
-use super::{Page, group, heading, picker_owner, setting_row};
+use super::{CONTROL_WIDTH, Page, group, heading, picker_owner, setting_row};
 use crate::context::EditMenu;
 use crate::ui::Button;
 use crate::{
@@ -11,7 +11,7 @@ use caelum_core::{
     application::{Preferences, Task},
     updates,
 };
-use rune::{El, FileDialogOptions, TextStyle, col, icon, row, text};
+use rune::{El, FileDialogOptions, col, icon, row, text};
 use rune_kit::{ButtonVariant, Kit, Switch, glyphs};
 
 fn reset_notifications(s: &mut Workspace) {
@@ -36,7 +36,7 @@ fn projects_directory(s: &Workspace, k: &Kit) -> El {
     let root = &live(s).app.preferences.projects_directory;
     let path = if root.is_empty() { "~/Projects" } else { root };
     let controls = row()
-        .w(232.)
+        .w(CONTROL_WIDTH)
         .gap(6.)
         .justify_end()
         .children((!root.is_empty()).then(|| {
@@ -75,7 +75,11 @@ fn projects_directory(s: &Workspace, k: &Kit) -> El {
     setting_row("Local clone directory", path, controls, k)
 }
 
-fn reset_button(key: &'static str, action: impl Fn(&mut Workspace) + 'static, k: &Kit) -> El {
+pub(super) fn reset_button(
+    key: &'static str,
+    action: impl Fn(&mut Workspace) + 'static,
+    k: &Kit,
+) -> El {
     Button::new("Reset")
         .variant(ButtonVariant::GhostMuted)
         .on_press(action)
@@ -192,13 +196,13 @@ pub(super) fn worktrees(s: &Workspace, k: &Kit) -> El {
         });
     let threshold = setting_row(
         "Stale threshold",
-        "Clean worktrees with no recent session activity are badged as stale after this many days.",
+        "Flag clean worktrees after a period of session inactivity.",
         thresholds,
         k,
     );
     let cleanup = setting_row(
         "Weekly cleanup",
-        "While Caelum is open, remove clean, merged worktrees and keep their branches. Ignored files block cleanup unless marked disposable.",
+        "Remove clean, merged worktrees and keep their branches. Ignored files block cleanup unless marked disposable.",
         row().justify_end().child(
             Switch::new(weekly)
                 .label("Weekly worktree cleanup")
@@ -209,6 +213,7 @@ pub(super) fn worktrees(s: &Workspace, k: &Kit) -> El {
                     l.app.set_weekly_worktree_cleanup(!enabled);
                 })
                 .build(k)
+                .help("Run weekly while Caelum is open")
                 .key("weekly-worktree-cleanup"),
         ),
         k,
@@ -216,28 +221,25 @@ pub(super) fn worktrees(s: &Workspace, k: &Kit) -> El {
     col()
         .w_full()
         .gap(16.)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.0)
-                .child(heading("Worktrees", "", k).grow(1.0).min_w(0.0))
-                .child(reset_button("reset-worktrees", reset_worktrees, k)),
-        )
+        .child(heading(Page::Worktrees, k).child(reset_button(
+            "reset-worktrees",
+            reset_worktrees,
+            k,
+        )))
         .child(group("Directories", [projects_directory(s, k), storage], k))
         .child(group("Cleanup", [threshold, cleanup], k))
 }
 
 pub(super) fn notifications(s: &Workspace, k: &Kit) -> El {
     let p = &live(s).app.preferences;
-    let body = col().w_full().gap(16.).child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(8.0)
-            .child(heading("Notifications", "", k).grow(1.0).min_w(0.0))
-            .child(reset_button("reset-notifications", reset_notifications, k)),
-    );
+    let body = col()
+        .w_full()
+        .gap(16.)
+        .child(heading(Page::Notifications, k).child(reset_button(
+            "reset-notifications",
+            reset_notifications,
+            k,
+        )));
     let mut modes = ui::segmented_track();
     for (name, detail, mode) in [
         ("Off", "Keep the workspace quiet", "off"),
@@ -267,7 +269,7 @@ pub(super) fn notifications(s: &Workspace, k: &Kit) -> El {
     }
     let delivery = setting_row(
         "When to notify",
-        "Background: only when the response isn't visible.",
+        "Background only alerts you when the response isn’t visible.",
         modes,
         k,
     );
@@ -383,7 +385,6 @@ pub(super) fn about(s: &Workspace, k: &Kit) -> El {
             .w_full()
             .gap(16.0)
             .center_y()
-            .py(8.0)
             .role("group")
             .label("Caelum version")
             .focusable(true)
@@ -391,12 +392,11 @@ pub(super) fn about(s: &Workspace, k: &Kit) -> El {
             .key("about-summary")
             .child(
                 row()
-                    .size(64.0, 64.0)
+                    .size(52., 52.)
                     .center()
-                    .radius(14.0)
+                    .radius(k.radius.lg)
                     .fill(k.c.layer_01)
-                    .border(1.0, k.c.border_base)
-                    .child(icon(&crate::ORBIT, 34.0).color(k.c.text_accent)),
+                    .child(icon(&crate::ORBIT, 28.).color(k.c.text_accent)),
             )
             .child(
                 col()
@@ -405,10 +405,9 @@ pub(super) fn about(s: &Workspace, k: &Kit) -> El {
                     .gap(3.0)
                     .child(
                         text("Caelum")
-                            .font(TextStyle::new(24.0, 600.0).lh(30.0))
+                            .font(crate::theme::page_title())
                             .color(k.c.text_base),
                     )
-                    .child(ui::caption("A native home for AI coding agents.", k))
                     .child(
                         row()
                             .gap(8.0)

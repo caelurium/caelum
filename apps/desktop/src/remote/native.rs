@@ -26,7 +26,7 @@ pub(crate) fn personal_provider(app: &caelum_core::application::Workspace, id: &
     }
 }
 
-pub(super) fn personal_lane(
+pub(crate) fn personal_lane(
     app: &caelum_core::application::Workspace,
     id: &str,
     provider: Option<Provider>,

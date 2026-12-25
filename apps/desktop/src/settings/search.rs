@@ -38,6 +38,16 @@ struct SearchEntry {
     available: Option<fn(&Workspace) -> bool>,
 }
 
+const fn section(page: Page, terms: &'static str) -> SearchEntry {
+    SearchEntry {
+        page,
+        title: page.label(),
+        terms,
+        target: Target::Section,
+        available: None,
+    }
+}
+
 fn project_open(s: &Workspace) -> bool {
     settings_project(s).is_some()
 }
@@ -45,7 +55,7 @@ fn project_open(s: &Workspace) -> bool {
 fn scope(s: &Workspace) -> Option<Scope> {
     Some(Scope {
         project: settings_project(s)?,
-        provider: settings_provider(s),
+        provider: settings_provider(live(s)),
     })
 }
 
@@ -58,12 +68,12 @@ fn codex_remote_permissions(s: &Workspace) -> bool {
     let Some(scope) = scope(s) else {
         return false;
     };
-    settings_provider(s) == Provider::Codex
+    scope.provider == Provider::Codex
         && caelum_core::remote::native::checkout_id(&scope.project).is_some()
 }
 
 fn opencode_project(s: &Workspace) -> bool {
-    project_open(s) && settings_provider(s) == Provider::OpenCode
+    project_open(s) && settings_provider(live(s)) == Provider::OpenCode
 }
 
 fn opencode_subagents(s: &Workspace) -> bool {
@@ -92,13 +102,7 @@ fn sound_enabled(s: &Workspace) -> bool {
 }
 
 const SEARCH_ENTRIES: &[SearchEntry] = &[
-    SearchEntry {
-        page: Page::Appearance,
-        title: "Appearance",
-        terms: "appearance look visual interface",
-        target: Target::Section,
-        available: None,
-    },
+    section(Page::Appearance, "look visual interface"),
     SearchEntry {
         page: Page::Appearance,
         title: "System",
@@ -253,12 +257,13 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
         target: Target::control("settings-restore-defaults"),
         available: None,
     },
+    section(Page::Providers, "connection model agent cli"),
     SearchEntry {
         page: Page::Providers,
-        title: "Providers",
-        terms: "provider connection model agent cli",
-        target: Target::Section,
-        available: None,
+        title: "Provider scope",
+        terms: "providers local machine ssh remote checkout vm",
+        target: Target::control("provider-scope-trigger"),
+        available: Some(|s| super::scope::can_switch(live(s))),
     },
     SearchEntry {
         page: Page::Providers,
@@ -337,13 +342,7 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
         target: Target::control("reset-provider-defaults"),
         available: Some(project_open),
     },
-    SearchEntry {
-        page: Page::Remote,
-        title: "Remote machines",
-        terms: "remote machines ssh host folder checkout vm boat connected",
-        target: Target::Section,
-        available: None,
-    },
+    section(Page::Remote, "ssh host folder checkout vm boat connected"),
     SearchEntry {
         page: Page::Remote,
         title: "Add SSH machine",
@@ -365,13 +364,7 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
         target: Target::control("settings-create-vm"),
         available: Some(remote_create),
     },
-    SearchEntry {
-        page: Page::Worktrees,
-        title: "Worktrees",
-        terms: "worktrees checkout storage cleanup",
-        target: Target::Section,
-        available: None,
-    },
+    section(Page::Worktrees, "checkout storage cleanup"),
     SearchEntry {
         page: Page::Worktrees,
         title: "Local clone directory",
@@ -407,20 +400,11 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
         target: Target::Row("weekly-worktree-cleanup"),
         available: None,
     },
-    SearchEntry {
-        page: Page::Automations,
-        title: "Automations",
-        terms: "scheduled tasks cron triggers runs inbox",
-        target: Target::Section,
-        available: None,
-    },
-    SearchEntry {
-        page: Page::Notifications,
-        title: "Notifications",
-        terms: "notifications alerts sounds background always off",
-        target: Target::Section,
-        available: None,
-    },
+    section(
+        Page::Automations,
+        "scheduled tasks cron triggers runs inbox manage storage",
+    ),
+    section(Page::Notifications, "alerts sounds background always off"),
     SearchEntry {
         page: Page::Notifications,
         title: "When to notify",
@@ -466,13 +450,7 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
         target: Target::Row("input-needed-switch"),
         available: None,
     },
-    SearchEntry {
-        page: Page::About,
-        title: "About",
-        terms: "about version platform licence license source",
-        target: Target::Section,
-        available: None,
-    },
+    section(Page::About, "version platform licence license source"),
     SearchEntry {
         page: Page::About,
         title: "Version",
@@ -563,17 +541,29 @@ fn matching_entries(s: &Workspace, query: &str) -> Vec<Hit> {
     let mut entries: Vec<_> = SEARCH_ENTRIES
         .iter()
         .filter(|entry| {
-            let haystack = format!("{} {}", entry.title, entry.terms).to_lowercase();
+            let category = if entry.target == Target::Section {
+                entry.page.category().unwrap_or_default()
+            } else {
+                ""
+            };
+            let haystack = format!("{category} {} {}", entry.title, entry.terms).to_lowercase();
             tokens.iter().all(|token| haystack.contains(token))
         })
         .filter(|entry| entry.available.is_none_or(|available| available(s)))
         .map(|entry| Hit {
             page: entry.page,
             title: entry.title.into(),
-            detail: if entry.page == Page::Providers {
-                format!("Providers · {}", super::provider_location(live(s)))
-            } else {
-                entry.page.label().into()
+            detail: {
+                let parent = if entry.target == Target::Section {
+                    entry.page.category().unwrap_or("Settings")
+                } else {
+                    entry.page.label()
+                };
+                if entry.page == Page::Providers {
+                    format!("{parent} · {}", super::provider_location(live(s)))
+                } else {
+                    parent.into()
+                }
             },
             target: entry.target.clone(),
         })
@@ -605,7 +595,13 @@ fn matching_entries(s: &Workspace, query: &str) -> Vec<Hit> {
     );
     entries.sort_by_cached_key(|entry| {
         let title = entry.title.to_lowercase();
-        let rank = if title == trimmed {
+        let rank = if title == trimmed
+            || (entry.target == Target::Section
+                && entry
+                    .page
+                    .category()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(&trimmed)))
+        {
             0
         } else if title.starts_with(&trimmed) {
             1
@@ -727,7 +723,11 @@ pub(super) fn results(s: &Workspace, k: &Kit, query: &str) -> El {
                     ),
             )
             .role("button")
-            .label(format!("{} in {}", entry.title, page.label()))
+            .label(if entry.target == Target::Section {
+                entry.title.clone()
+            } else {
+                format!("{} in {}", entry.title, page.label())
+            })
             .description(&entry.detail)
             .focusable(true)
             .focus_selected(selected)

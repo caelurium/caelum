@@ -1,12 +1,12 @@
 //! One set of starters for the first visit and the editor's template menu.
-use rune::{El, col, icon, row, text};
+use rune::{El, col, row, text};
 use rune_kit::Kit;
 
 use super::{
     controls,
     form::{Editor, PolicyChoice, TriggerKind},
 };
-use crate::{Workspace, live::live_mut, theme, ui};
+use crate::{Workspace, live::live_mut, ui};
 
 pub(super) struct Template {
     pub name: &'static str,
@@ -107,55 +107,29 @@ impl Template {
 
 pub(super) fn starters(compact: bool, k: &Kit) -> El {
     let groups = if compact { col() } else { row() };
-    groups
-        .w_full()
-        .gap(20.)
-        .pt(if compact { 18. } else { 32. })
-        .children(
-            [
-                ("Scheduled templates", &ui::CLOCK, true),
-                ("GitHub templates", &ui::BRANCH, false),
-            ]
-            .map(|(label, glyph, scheduled)| {
-                let mut group = col().gap(10.);
-                if !compact {
-                    group = group.w(0.).grow(1.);
-                }
-                group
-                    .child(
-                        row()
-                            .center_y()
-                            .gap(8.)
-                            .child(icon(glyph, 14.).color(k.c.icon_muted))
-                            .child(text(label).font(theme::row_title(k)).color(k.c.text_muted)),
-                    )
-                    .child(starter_group(scheduled, k))
-            }),
-        )
+    groups.w_full().gap(16.).pt(16.).children(
+        [("Scheduled templates", true), ("GitHub templates", false)].map(|(label, scheduled)| {
+            let group = ui::group(label, starters_for(scheduled, k), k);
+            if compact { group } else { group.w(0.).grow(1.) }
+        }),
+    )
 }
 
-fn starter_group(scheduled: bool, k: &Kit) -> El {
-    let mut list = col().w_full().radius(10.).fill(k.c.layer_01).px(6.);
-    for (i, (index, template)) in ALL
-        .iter()
+fn starters_for(scheduled: bool, k: &Kit) -> impl Iterator<Item = El> {
+    ALL.iter()
         .enumerate()
         .skip(1)
-        .filter(|(_, t)| (t.trigger == TriggerKind::Cron) == scheduled)
-        .enumerate()
-    {
-        let trigger = template.summary();
-        let key = format!("automation-starter-{index}");
-        if i > 0 {
-            list = list.child(ui::divider(k));
-        }
-        list = list.child(
+        .filter(move |(_, t)| (t.trigger == TriggerKind::Cron) == scheduled)
+        .map(move |(index, template)| {
+            let trigger = template.summary();
+            let key = format!("automation-starter-{index}");
             k.interactive(
                 row()
                     .w_full()
                     .center_y()
                     .gap(10.)
-                    .px(10.)
-                    .py(12.)
+                    .px(4.)
+                    .py(8.)
                     .radius(7.)
                     .hover_group()
                     .child(
@@ -187,8 +161,6 @@ fn starter_group(scheduled: bool, k: &Kit) -> El {
                     template.apply(editor);
                     editor.return_to = key.clone();
                 }
-            }),
-        );
-    }
-    list
+            })
+        })
 }

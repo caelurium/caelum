@@ -32,6 +32,10 @@ pub(crate) const SCENES: &[Scene] = &[
     ("remote-changes", |s| remote::scene(s, "remote-changes")),
     ("remote-picker", |s| remote::scene(s, "remote-picker")),
     ("remote-settings", |s| remote::scene(s, "remote-settings")),
+    ("vercel-remote-settings", |s| {
+        scene(s, "vercel");
+        remote::scene(s, "remote-settings");
+    }),
     ("ssh-machines", |s| remote::scene(s, "ssh-machines")),
     ("ssh-overview", |s| remote::scene(s, "ssh-overview")),
     ("ssh-project", |s| remote::scene(s, "ssh-project")),
@@ -289,27 +293,19 @@ pub(crate) const SCENES: &[Scene] = &[
     ("worktrees-empty", |s| scene(s, "worktrees-empty")),
     ("worktrees-loading", |s| scene(s, "worktrees-loading")),
     ("worktrees-error", |s| scene(s, "worktrees-error")),
-    ("automations", |s| {
-        crate::automations::scene(s, "automations");
+    ("automations", |s| scene(s, "automations")),
+    ("vercel-automations", |s| {
+        scene(s, "vercel");
+        scene(s, "automations");
     }),
-    ("automations-storage", |s| {
-        crate::automations::scene(s, "automations-storage");
-    }),
-    ("automations-empty", |s| {
-        crate::automations::scene(s, "automations-empty");
-    }),
-    ("automations-editor", |s| {
-        crate::automations::scene(s, "automations-editor");
-    }),
-    ("automations-gate", |s| {
-        crate::automations::scene(s, "automations-gate");
-    }),
+    ("automations-storage", |s| scene(s, "automations-storage")),
+    ("automations-empty", |s| scene(s, "automations-empty")),
+    ("automations-editor", |s| scene(s, "automations-editor")),
+    ("automations-gate", |s| scene(s, "automations-gate")),
     ("automations-attention", |s| {
-        crate::automations::scene(s, "automations-attention");
+        scene(s, "automations-attention")
     }),
-    ("automations-artifact", |s| {
-        crate::automations::scene(s, "automations-artifact");
-    }),
+    ("automations-artifact", |s| scene(s, "automations-artifact")),
     ("provider-error", |s| scene(s, "provider-error")),
     ("provider-timeout", |s| provider_failure(s, false)),
     ("provider-rejection", |s| provider_failure(s, true)),

@@ -242,22 +242,14 @@ fn settings_pages_keep_controls_visible_and_reset_scrolling_on_navigation() {
             let last = element(&rt, "peaceful-mode-switch");
             assert!((last.visible[3] - last.rect[3]).abs() < 1.0, "{last:?}");
         }
-        let remote_tab = element(&rt, "settings-remote machines");
-        assert_eq!(remote_tab.role, "tab");
-        assert_eq!(remote_tab.label.as_deref(), Some("Remote machines"));
-        for page in [
-            "appearance",
-            "providers",
-            "worktrees",
-            "notifications",
-            "about",
-        ] {
-            click(&mut rt, &format!("settings-{page}"));
+        for page in crate::settings::Page::ALL {
+            click(&mut rt, &page.key());
             advance(&mut rt, 0.3);
+            assert_eq!(crate::live::live(&rt.state).panels.settings_page, page);
             for control in rt
                 .elements()
                 .into_iter()
-                .filter(|e| !e.exiting && e.focusable && e.path.contains("settings-scroll"))
+                .filter(|e| !e.exiting && e.focusable && e.path.contains("settings-canvas"))
             {
                 if control.visible[3] < control.rect[3] {
                     rt.update(|_, tx| {
@@ -278,11 +270,11 @@ fn settings_pages_keep_controls_visible_and_reset_scrolling_on_navigation() {
                         .iter()
                         .zip(control.visible)
                         .all(|(a, b)| (*a - b).abs() < 1.0),
-                    "{page}: {control:?}"
+                    "{page:?}: {control:?}"
                 );
             }
         }
-        click(&mut rt, "settings-appearance");
+        click(&mut rt, "settings-notifications");
         key(&mut rt, Key::Down, Mods::default());
         assert!(element(&rt, "settings-providers").focused);
         key(&mut rt, Key::Text(" ".into()), Mods::default());
@@ -319,6 +311,78 @@ fn settings_pages_keep_controls_visible_and_reset_scrolling_on_navigation() {
         advance(&mut rt, 0.4);
         let control = element(&rt, "settings-model-trigger");
         assert!(control.scrolled[1].abs() < 1.0);
+    }
+}
+
+#[test]
+fn categorized_navigation_and_search_reach_every_page_in_sidebar_order() {
+    use crate::settings::Page;
+    let mut rt = design_runtime("settings", (800., 620.));
+    rt.set_titlebar_inset(82.);
+    advance(&mut rt, 0.3);
+    let nav = element(&rt, "settings-navigation");
+    let elements = rt.elements();
+    let mut labels = Vec::new();
+    for e in elements.iter().filter(|e| e.path.starts_with(&nav.path)) {
+        assert!(!e.text_cut, "{e:?}");
+        if matches!(e.role, "heading" | "tab") {
+            assert_eq!(e.visible, e.rect);
+            labels.push(e.text.as_deref().or(e.label.as_deref()).unwrap());
+        }
+    }
+    assert_eq!(
+        labels,
+        [
+            "Appearance",
+            "Notifications",
+            "Agents",
+            "Providers",
+            "Automations",
+            "Code",
+            "Worktrees",
+            "Connections",
+            "Remote machines",
+            "About"
+        ]
+    );
+    let footer = element(&rt, "settings-restore-defaults");
+    assert_eq!(footer.rect, footer.visible);
+    assert!(footer.rect[1] > 560.);
+    let crumb = element(&rt, "settings-breadcrumb");
+    assert_eq!(crumb.rect[0], element(&rt, "settings-canvas").rect[0]);
+    let close = element(&rt, "workspace-back");
+    assert_eq!(close.label.as_deref(), Some("Close Settings"));
+    assert!(close.rect[0] > 740.);
+    click(&mut rt, "settings-search");
+    key(&mut rt, Key::Tab, Mods::default());
+    for page in Page::ALL {
+        if page != Page::Appearance {
+            key(&mut rt, Key::Down, Mods::default());
+        }
+        assert!(element(&rt, &page.key()).focused);
+        key(&mut rt, Key::Enter, Mods::default());
+        advance(&mut rt, 0.2);
+        let elements = rt.elements();
+        let title: Vec<_> = elements
+            .iter()
+            .filter(|e| !e.exiting && e.path.starts_with(&crumb.path))
+            .filter_map(|e| e.text.as_deref())
+            .collect();
+        assert_eq!(title, ["Settings", "/", page.label()]);
+    }
+    key(&mut rt, Key::Up, Mods::default());
+    assert!(element(&rt, "settings-remote machines").focused);
+    let categories = [("Code", Page::Worktrees), ("Connections", Page::Remote)];
+    for (query, page) in Page::ALL
+        .map(|p| (p.label(), p))
+        .into_iter()
+        .chain(categories)
+    {
+        search_settings(&mut rt, query);
+        key(&mut rt, Key::Enter, Mods::default());
+        advance(&mut rt, 0.2);
+        assert!(element(&rt, &page.key()).focused);
+        assert_eq!(crate::live::live(&rt.state).panels.settings_page, page);
     }
 }
 
@@ -643,26 +707,13 @@ fn settings_is_one_full_window_page_with_search_and_keyboard_results() {
             crate::live::live(&rt.state).panels.overlay(),
             Some(crate::panels::Screen::Settings)
         );
-        assert!(rt.find("settings-navigation").is_some());
-        assert!(rt.find("workspace-back").is_some());
         assert!(rt.find("workspace-route-title").is_none());
         assert!(rt.find("activity-rail").is_none());
         assert!(rt.find("sidebar-toggle").is_none());
         let page = element(&rt, "settings-page");
         assert!(page.rect[2] <= size.0 && page.rect[3] <= size.1);
 
-        key(
-            &mut rt,
-            Key::Command('f'),
-            Mods {
-                cmd: true,
-                ..Default::default()
-            },
-        );
-        advance(&mut rt, 0.2);
-        assert!(element(&rt, "settings-search").focused);
-        fill(&mut rt, "settings-search", "contrast");
-        advance(&mut rt, 0.2);
+        search_settings(&mut rt, "contrast");
         let result = element(&rt, "settings-result-0");
         assert_eq!(result.label.as_deref(), Some("Contrast in Appearance"));
         assert!(result.item_selected);
@@ -804,7 +855,7 @@ fn settings_section_resets_only_touch_their_own_controls() {
 }
 
 #[test]
-fn settings_back_and_escape_restore_the_previous_focus() {
+fn settings_close_and_escape_restore_the_previous_focus() {
     for escape in [false, true] {
         let mut rt = design_runtime("", (1280.0, 1000.0));
         rt.update(|s, _| {

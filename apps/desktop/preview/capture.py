@@ -24,6 +24,10 @@ interactions = {
     ]),
     "session-focus-model": ("provider-agents", [{"t": 0.25, "key": "settings-focus-model-trigger"}]),
     "ssh-providers": ("ssh-worktree", [{"t": 0.25, "key": "nav-settings"}, {"t": 0.5, "key": "settings-providers"}]),
+    "ssh-provider-scope": ("ssh-worktree", [
+        {"t": 0.2, "key": "nav-settings"}, {"t": 0.4, "key": "settings-providers"},
+        {"t": 0.6, "key": "provider-scope-trigger"}, {"t": 0.8, "type": "move", "x": 0, "y": 0},
+    ]),
     "ssh-diagnostics": ("ssh-worktree", [
         {"t": 0.25, "key": "nav-settings"},
         {"t": 0.5, "key": "settings-providers"},
@@ -239,11 +243,16 @@ interactions = {
         {"t": 0.15, "type": "scroll", "key": "live-transcript-0", "dy": 180, "dur": 0.15},
         {"t": 0.6, "type": "move", "key": "copy-user-0-opencode-formatted"},
     ]),
-    "settings-automations": ("automations", [
-        {"t": 0.2, "key": "settings-appearance"}, {"t": 0.4, "key": "settings-automations"},
-        {"t": 0.65, "type": "move", "x": 0, "y": 0},
-    ]),
+    **{
+        f"{prefix}settings-automations": (f"{prefix}automations", [
+            {"t": 0.2, "key": "settings-appearance"}, {"t": 0.4, "key": "settings-automations"},
+            {"t": 0.65, "type": "move", "x": 0, "y": 0},
+        ]) for prefix in ("", "vercel-")
+    },
     "automations-create": ("automations", [{"t": 0.25, "key": "automation-new"}]),
+    "automations-empty-inbox": ("automations-empty", [
+        {"t": 0.25, "key": "automation-inbox"}, {"t": 0.5, "type": "move", "x": 0, "y": 0},
+    ]),
     "automations-cleanup": ("automations-storage", [{"t": 0.25, "key": "automation-cleanup-review"}]),
     "automations-starter": ("automations-empty", [{"t": 0.25, "key": "automation-starter-1"}]),
     "automations-cause": ("automations-attention", [{"t": 0.25, "key": "automation-details-run-prep-failed"}]),
@@ -454,8 +463,11 @@ interactions = {
     "shell-output-files": ("shells-with-files", [{"t": 0.4, "key": "toggle-shell-shell_fixture"}, {"t": 0.7, "type": "move", "x": 0, "y": 0}]),
     "composer-shell-commands": ("shells-many", [{"t": 0.15, "key": "live-draft-0"}, {"t": 0.25, "type": "key", "name": "a", "cmd": True}, {"t": 0.4, "paste": "/"}]),
     "vercel-select": ("settings", [{"t": 0.25, "key": "Dark theme-trigger"}, {"t": 0.5, "key": "option1"}]),
-    "vercel-providers": ("vercel-settings", [{"t": 0.25, "key": "settings-providers"}]),
-    "vercel-notifications": ("vercel-settings", [{"t": 0.25, "key": "settings-notifications"}]),
+    **{
+        f"vercel-{label}": ("vercel-settings", [
+            {"t": 0.25, "key": f"settings-{page}"}, {"t": 0.5, "type": "move", "x": 0, "y": 0},
+        ]) for label, page in (("providers", "providers"), ("notifications", "notifications"), ("storage", "worktrees"))
+    },
     "patch-collapsed": ("vercel-patch-multi", [{"t": 0.25, "key": "tool-0-opencode-tool-patch"}]),
     "patch-expanded": ("vercel-patch-long", [{"t": 0.8, "key": "expand-patch-0-opencode-tool-patch"}]),
     "compaction-summary": ("compaction", [{"t": 0.25, "key": "compaction-0-opencode-compact"}]),
@@ -508,7 +520,7 @@ scenes += ("conversation-overview",)
 scenes += ("changes-projects",)
 scenes += ("sidebar-worktrees", "sidebar-worktrees-many", "sidebar-worktrees-projects", "sidebar-worktrees-vercel", "worktrees-empty")
 scenes += ("vercel-worktrees", "vercel-worktrees-empty", "worktree-manager", "worktree-discard")
-scenes += ("automations", "automations-empty", "automations-editor", "automations-gate", "automations-attention", "automations-artifact", "automations-storage")
+scenes += ("automations", "vercel-automations", "automations-empty", "automations-editor", "automations-gate", "automations-attention", "automations-artifact", "automations-storage")
 scenes += ("vercel-timeline",)
 scenes += ("external-session",)
 scenes += ("patch-short", "patch-long", "patch-multi", "vercel-patch-short", "vercel-patch-long", "vercel-patch-multi")
@@ -522,7 +534,7 @@ scenes += ("models-settings", "provider-agents")
 scenes += ("fork",)
 scenes += ("checkpoints", "handoff")
 scenes += ("remote-working", "remote-creating", "remote-setup-failed", "remote-stopped")
-scenes += ("remote-machine", "remote-changes", "remote-picker", "remote-settings", "remote-create")
+scenes += ("remote-machine", "remote-changes", "remote-picker", "remote-settings", "vercel-remote-settings", "remote-create")
 scenes += ("ssh-machines", "ssh-machine-form", "ssh-machine-detail", "ssh-machine-forget", "ssh-checkout-picker", "ssh-opencode-v1", "ssh-archive", "ssh-delete")
 scenes += ("native-connected", "native-offline", "native-auth")
 scenes += ("remote-runner", "remote-login", "remote-login-error")
@@ -595,6 +607,7 @@ EXPECTATIONS = {
     "recent-threads": Expect((("listbox", "Recent sessions"),), texts=("Checking chart contrast in dark mode",)),
     "session-focus-model": Expect((("dialog", "Choose model"),), texts=("Provider titles", "Local machine")),
     "ssh-providers": Expect(texts=("Remote (SSH) · build-box · /srv/caelum", "Session titles and progress")),
+    "ssh-provider-scope": Expect((("listbox", "Provider scope"), ("option", "Local machine"), ("option", "Remote (SSH) · build-box · /srv/caelum"))),
     "vm-providers": Expect(texts=("Remote (VM) · dev-01 · /home/user/project", "Session titles and progress")),
     "sidebar-provider-error": Expect((("button", "Settings"),)),
     "thread-preview": Expect((("tooltip", "Ship the refreshed landing page"),), texts=("Thinking…",)),
@@ -756,8 +769,12 @@ EXPECTATIONS = {
     "timeline-search": Expect(texts=("The tab strip now restores the selected thread.", "continue")),
     "vercel-timeline": Expect((("button", "Earlier turns"),), texts=("5 turns", "Error", "Running", "Updated the sidebar in PR #42.")),
     "timeline-bookmarks": Expect((("button", "Show all turns"),), texts=("2 bookmarks", "Updated the sidebar in PR #42.")),
-    "settings-automations": Expect((("tab", "Automations"), ("tab", "Inbox"), ("button", "New automation"))),
+    **{
+        f"{prefix}settings-automations": Expect((("tab", "Automations"), ("tab", "Inbox"), ("button", "New automation")))
+        for prefix in ("", "vercel-")
+    },
     "automations-create": Expect((("form", "New automation"),)),
+    "automations-empty-inbox": Expect((("button", "New automation"),), texts=("No automations yet",)),
     "automations-cleanup": Expect(texts=("Remove 1 · 42.0 MiB", "Orphan", "Kept: Contains changes")),
     "automations-storage": Expect(texts=("2 checkouts · 59.0 MiB", "Review cleanup")),
     "automations-starter": Expect((("form", "New automation"), ("combobox", "Repeat"))),

@@ -4,7 +4,7 @@ use rune_kit::{ButtonVariant, Kit, Menu, MenuItem, Placement, Switch};
 
 use crate::live::{live, live_mut};
 use crate::panels::Screen;
-use crate::settings::{group, setting_row};
+use crate::settings::{CONTROL_WIDTH, Page, group, heading, setting_row};
 use crate::{Workspace, theme, ui};
 
 #[derive(Default)]
@@ -209,26 +209,30 @@ fn font_fields(s: &Workspace, preferences: &Preferences, k: &Kit) -> El {
         .on_press(apply_fonts)
         .build(k)
         .key("apply-fonts");
+    let inline = rune::memo::window_layout("settings-page").is_some_and(|r| r[2] >= 1024.);
+    let field = |name: &str, input: El| {
+        if inline {
+            row()
+                .center_y()
+                .gap(8.)
+                .child(text(name).font(theme::row_title(k)).color(k.c.text_base))
+                .child(input.w(CONTROL_WIDTH))
+        } else {
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(6.0)
+                .child(ui::caption(name, k))
+                .child(input)
+        }
+    };
     row()
         .w_full()
-        .gap(8.0)
-        .items_end()
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(4.0)
-                .child(ui::caption("Interface", k))
-                .child(ui_font),
-        )
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(4.0)
-                .child(ui::caption("Code", k))
-                .child(code_font),
-        )
+        .py(12.)
+        .gap(8.)
+        .justify_between()
+        .child(field("UI font", ui_font))
+        .child(field("Code font", code_font))
         .child(apply.self_end())
 }
 
@@ -336,18 +340,7 @@ fn switch_row(
 pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let preferences = &live(s).app.preferences;
     let active_family = preferences.theme_family_for(k.dark);
-    let header = row()
-        .w_full()
-        .flex_wrap()
-        .center_y()
-        .justify_between()
-        .gap(8.0)
-        .child(
-            text("Appearance")
-                .font(theme::page_title())
-                .color(k.c.text_base),
-        )
-        .child(actions(s, k, layers));
+    let header = heading(Page::Appearance, k).child(actions(s, k, layers));
     let mut content = col().w_full().gap(16.).child(header);
     if let Some(error) = &live(s).panels.appearance.error {
         content = content.child(
@@ -447,7 +440,7 @@ pub(crate) fn appearance_settings(s: &Workspace, k: &Kit, layers: &mut Vec<El>) 
         .child(group(
             "Typography",
             [
-                setting_row("Fonts", "", font_fields(s, preferences, k), k),
+                font_fields(s, preferences, k),
                 setting_row("Density", "", densities, k),
             ],
             k,

@@ -1,6 +1,6 @@
 use super::{
-    group, group_heading, group_rows, picker, picker_field, provider_location, row_key,
-    setting_row, settings_project, settings_provider,
+    CONTROL_WIDTH, Page, group, group_heading, group_rows, picker, picker_field, provider_location,
+    row_key, setting_row, settings_project, settings_provider,
 };
 use crate::{
     Workspace,
@@ -12,10 +12,9 @@ use caelum_core::application::{CodexPermissions, Provider, Scope};
 use caelum_core::opencode::ORCHESTRATOR_AGENT_ID;
 use caelum_core::remote::native::checkout_id;
 use caelum_protocol::{ProviderChoices, ProviderModelChoice, SubagentChoice};
-use rune::{El, col, el, icon, row, text};
+use rune::{El, col, row, text};
 use rune_kit::{ButtonVariant, Kit, SelectAppearance, Switch, glyphs};
 
-const MODEL_WIDTH: f32 = 232.0;
 const MODEL_DEFAULT: &str = "Model default";
 
 fn refresh_choices(s: &mut Workspace, provider: Provider) {
@@ -115,49 +114,31 @@ fn setup(s: &Workspace, provider: Provider, k: &Kit) -> El {
 pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let app = &live(s).app;
     let project = settings_project(s);
-    let provider = settings_provider(s);
+    let provider = settings_provider(live(s));
     let available = app.selectable_providers(project.as_deref());
     let remote = project.as_deref().and_then(checkout_id).is_some();
-    let location = provider_location(live(s));
-    let (glyph, ink) = if remote {
-        (&ui::SERVER, k.c.text_accent)
-    } else {
-        (&ui::COMPUTER, k.c.text_muted)
-    };
-    let title = row()
-        .center_y()
-        .gap(6.)
-        .min_w(0.)
-        .shrink()
-        .child(
-            text("Providers")
-                .font(crate::theme::page_title())
-                .color(k.c.text_base)
-                .mr(6.),
+    let scope = project.clone().map(|project| Scope { provider, project });
+    let heading = super::heading(Page::Providers, k).children(scope.clone().map(|scope| {
+        super::sections::reset_button(
+            "reset-provider-defaults",
+            move |s| live_mut(s).app.reset_provider_options(&scope),
+            k,
         )
-        .child(icon(glyph, 14.).color(ink).a11y_hidden())
-        .child(
-            text(&location)
-                .key("settings-provider-location")
-                .font(k.ty.ui_medium)
-                .color(ink)
-                .min_w(0.)
-                .shrink()
-                .truncate_middle()
-                .help(if remote {
-                    format!("Provider defaults for this checkout only\n{location}")
-                } else {
-                    "Provider defaults for all local projects".into()
-                }),
-        );
-    let mut heading = row()
+        .label("Reset provider defaults")
+        .help(format!(
+            "Reset {} defaults\n{}",
+            ui::provider_name(provider),
+            provider_location(live(s))
+        ))
+    }));
+    let mut context = row()
         .w_full()
+        .min_h(28.)
         .center_y()
         .justify_between()
         .gap(8.)
-        .child(title);
+        .child(super::scope::selector(s, k, layers));
     if available.len() > 1 {
-        heading = heading.flex_wrap();
         let names: Vec<String> = available
             .iter()
             .map(|&p| ui::provider_name(p).to_owned())
@@ -180,7 +161,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .appearance(SelectAppearance::Inline)
             .label(title)
             .build(k, layers);
-        heading = heading.child(
+        context = context.flex_wrap().child(
             row()
                 .center_y()
                 .gap(6.)
@@ -195,9 +176,9 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         } else {
             k.c.surface_base
         };
-        heading = heading.fill(fill).sticky_top(0.);
+        context = context.fill(fill).sticky_top(0.);
     }
-    let mut body = col().w_full().child(heading.pb(16.));
+    let mut body = col().w_full().child(heading).child(context.mt(8.).mb(8.));
     let mut tabs = ui::segmented_track().label("Provider settings");
     // Keep setup and diagnostics accessible even for missing local CLIs.
     for &p in Provider::for_project(project.as_deref()) {
@@ -221,14 +202,13 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .installed_providers
             .as_ref()
             .is_some_and(|installed| !installed.contains(&provider));
-    let Some(project) = project else {
+    let Some(scope) = scope else {
         return body.child(tabs).child(if missing {
             setup(s, provider, k)
         } else {
             ui::empty("No project open", "", k)
         });
     };
-    let scope = Scope { provider, project };
     let choices = app.choices.get(&scope);
     let notice = app.notices.get(&scope);
     let show_setup = !remote && notice.map_or(missing, |error| missing_cli(error));
@@ -255,20 +235,6 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                     .key("settings-provider-refresh"),
             );
     }
-    let reset_scope = scope.clone();
-    let reset = Button::new("Reset")
-        .variant(ButtonVariant::GhostMuted)
-        .on_press(move |s: &mut Workspace| live_mut(s).app.reset_provider_options(&reset_scope))
-        .build(k)
-        .h(26.0)
-        .px(8.0)
-        .self_center()
-        .label("Reset provider defaults")
-        .help(format!(
-            "Reset {} defaults\n{location}",
-            ui::provider_name(provider)
-        ))
-        .key("reset-provider-defaults");
     body = body.child(
         row()
             .w_full()
@@ -277,18 +243,14 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .center_y()
             .justify_between()
             .child(tabs)
-            .child(
-                actions
-                    .child(super::diagnostics::control(s, &scope, k))
-                    .child(el().w(1.).h(14.).fill(k.c.border_weak).a11y_hidden())
-                    .child(reset),
-            ),
+            .child(actions.child(super::diagnostics::control(s, &scope, k))),
     );
     if let Some(results) = super::diagnostics::results(s, &scope, k) {
         body = body.child(results);
     } else if !show_setup && let Some(error) = notice {
         body = body.child(
             ui::caption(error, k)
+                .key("settings-provider-error")
                 .w_full()
                 .pt(12.)
                 .color(k.c.danger.fg)
@@ -393,7 +355,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .center_y()
                 .gap(6.)
                 .children(favorite)
-                .child(model.w(MODEL_WIDTH)),
+                .child(model.w(CONTROL_WIDTH)),
             k,
         ));
         defaults.push(setting_row("Reasoning effort", "", effort, k));
@@ -447,11 +409,15 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         "",
         focus
             .trigger(k)
-            .w(MODEL_WIDTH)
+            .w(CONTROL_WIDTH)
             .help("Choosing a model sends recent messages for background updates and may incur usage charges"),
         k,
     ));
-    body = body.child(group("Session defaults", defaults, k).mt(16.));
+    body = body.child(
+        group("Session defaults", defaults, k)
+            .key(format!("settings-defaults-{}", provider.as_str()))
+            .mt(16.),
+    );
     if provider == Provider::OpenCode
         && let Some(choices) = choices
     {
@@ -498,12 +464,12 @@ fn model_row(agent: El, model: El, effort: Option<El>) -> El {
         .gap(if narrow_columns() { 8. } else { 12. })
         .center_y()
         .child(agent.grow(1.0).min_w(132.0))
-        .child(model.w(MODEL_WIDTH).shrink())
+        .child(model.w(CONTROL_WIDTH).shrink())
         .child(
             col()
                 .grow(1.0)
                 .min_w(124.0)
-                .max_w(MODEL_WIDTH)
+                .max_w(CONTROL_WIDTH)
                 .children(effort.map(|e| e.w_full())),
         )
 }
@@ -598,6 +564,7 @@ fn subagents(
             .child(label),
     });
     col()
+        .key("settings-subagents")
         .w_full()
         .mt(16.)
         .gap(6.)

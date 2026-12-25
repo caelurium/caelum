@@ -1,6 +1,7 @@
 //! Settings navigation and native controls. Preferences and async work live in core.
 pub(crate) mod diagnostics;
 mod providers;
+mod scope;
 mod search;
 mod sections;
 
@@ -12,37 +13,49 @@ use crate::{
     panels, ui,
 };
 use crate::{select::Select, ui::Button};
-use caelum_core::{
-    application::{Preferences, Provider},
-    remote::native::checkout_id,
+use caelum_core::application::{Preferences, Provider};
+use rune::{El, ScrollSpec, col, icon, row, text};
+use rune_kit::{
+    Kit, ScrollBar, SelectAppearance, glyphs,
+    shell::{Page as WindowPage, Toolbar},
 };
-use rune::{El, ScrollSpec, col, el, icon, row, text};
-use rune_kit::{Kit, ScrollBar, SelectAppearance, shell::Page as WindowPage};
+
+pub(crate) const CONTENT_WIDTH: f32 = 760.;
+pub(crate) const CONTROL_WIDTH: f32 = 232.;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Page {
     #[default]
     Appearance,
-    Providers,
-    Remote,
-    Worktrees,
-    Automations,
     Notifications,
+    Providers,
+    Automations,
+    Worktrees,
+    Remote,
     About,
 }
 
 impl Page {
     pub(crate) const ALL: [Page; 7] = [
         Page::Appearance,
-        Page::Providers,
-        Page::Remote,
-        Page::Worktrees,
-        Page::Automations,
         Page::Notifications,
+        Page::Providers,
+        Page::Automations,
+        Page::Worktrees,
+        Page::Remote,
         Page::About,
     ];
 
-    pub(crate) fn label(self) -> &'static str {
+    fn category(self) -> Option<&'static str> {
+        match self {
+            Self::Appearance | Self::Notifications | Self::About => None,
+            Self::Providers | Self::Automations => Some("Agents"),
+            Self::Worktrees => Some("Code"),
+            Self::Remote => Some("Connections"),
+        }
+    }
+
+    pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Appearance => "Appearance",
             Self::Providers => "Providers",
@@ -71,9 +84,9 @@ impl Page {
     }
 }
 
-fn settings_provider(s: &Workspace) -> Provider {
-    let available = Provider::for_project(settings_project(s).as_deref());
-    let current = live(s).panels.settings_provider;
+fn settings_provider(l: &crate::live::Live) -> Provider {
+    let available = Provider::for_project(l.panels.settings_project.as_deref());
+    let current = l.panels.settings_provider;
     if available.contains(&current) {
         current
     } else {
@@ -89,32 +102,8 @@ pub(crate) fn provider_project(l: &crate::live::Live) -> Option<String> {
     l.panels.settings_project.clone()
 }
 
-// Use the same project captured when Settings opened as the controls that write defaults.
 pub(crate) fn provider_location(l: &crate::live::Live) -> String {
-    let Some(project) = l
-        .panels
-        .settings_project
-        .as_deref()
-        .filter(|p| checkout_id(p).is_some())
-    else {
-        return "Local machine".into();
-    };
-    let Some(checkout) = l.app.native_checkout(project) else {
-        return "Remote checkout unavailable".into();
-    };
-    let kind = if checkout.ssh_machine_id().is_some() {
-        "SSH"
-    } else {
-        "VM"
-    };
-    let machine =
-        crate::checkouts::session_machine(l, project).unwrap_or_else(|| checkout.title().into());
-    let folder = if checkout.root.is_some() {
-        l.app.checkout_directory(project)
-    } else {
-        checkout.source.repository.as_str().into()
-    };
-    format!("Remote ({kind}) · {machine} · {folder}")
+    scope::location(l, l.panels.settings_project.as_deref())
 }
 
 fn picker_owner(s: &Workspace, route: Option<u64>, page: Page) -> bool {
@@ -136,20 +125,11 @@ pub(crate) fn open_to(l: &mut crate::live::Live, page: Page) {
             l.panels.directory = rune::TextEdit::new(&l.app.preferences.worktree_directory);
             l.panels.directory_loaded = true;
         }
-        l.panels.settings_project = match l.panels.screen {
-            panels::Screen::Home => l.app.home.draft.project.clone(),
-            panels::Screen::Conversation if l.managed_thread() => l
-                .app
-                .remote
-                .saved
-                .selected
-                .as_deref()
-                .map(caelum_core::remote::native::project_key),
-            _ => crate::split::composer_target(l)
-                .and_then(|i| l.app.sessions.get(i))
-                .map(|s| s.scope.project.clone())
-                .or_else(|| l.app.active_project.clone()),
-        };
+        // A resize can hide the split pane that opened this Settings visit.
+        l.panels.settings_origin = scope::workspace_project(l);
+        l.panels
+            .settings_project
+            .clone_from(&l.panels.settings_origin);
         panels::open_page(l, panels::Screen::Settings);
     }
     select_page(l, page);
@@ -172,17 +152,16 @@ pub(crate) fn is_open(s: &Workspace) -> bool {
         .is_some_and(|l| l.panels.route_screen() == Some(panels::Screen::Settings))
 }
 
-pub(crate) fn heading(title: &str, detail: &str, k: &Kit) -> El {
-    col()
-        .w_full()
-        .gap(4.0)
-        .pb(8.0)
-        .child(
-            text(title)
-                .font(crate::theme::page_title())
-                .color(k.c.text_base),
-        )
-        .children((!detail.is_empty()).then(|| ui::caption(detail, k)))
+pub(crate) fn heading(page: Page, k: &Kit) -> El {
+    row().w_full().min_h(30.).center_y().gap(8.).child(
+        text(page.label())
+            .font(crate::theme::section_title())
+            .color(k.c.text_base)
+            .role("heading")
+            .min_w(0.)
+            .grow(1.)
+            .truncate(),
+    )
 }
 
 pub(crate) use ui::{group, group_heading, group_rows};
@@ -220,7 +199,7 @@ pub(crate) fn setting_row(title: &str, detail: &str, control: El, k: &Kit) -> El
         .gaps(6.0, 16.0)
         .center_y()
         .child(label)
-        .child(control.min_w(232.0))
+        .child(control.min_w(CONTROL_WIDTH))
         .role("group")
         .label(title)
         .key(row_key(title))
@@ -233,10 +212,15 @@ pub(crate) fn window(
     layers: &mut Vec<El>,
     glass: bool,
 ) -> El {
+    let width = navigation_width();
+    let toolbar = Toolbar::new()
+        .label("Settings")
+        .leading(breadcrumb(s, k))
+        .trailing(close_button(s, k));
     let page = WindowPage::new(surface(s, k, layers))
         .titlebar_inset(titlebar_inset)
-        .leading(back_button(s, k))
-        .title("Settings")
+        .past_lights((width - titlebar_inset).max(ui::workspace::GUTTER), width)
+        .toolbar(toolbar)
         .flat_main(true)
         .build(&ui::workspace::shell_kit(k));
     crate::live::overlays(s, k, layers);
@@ -280,47 +264,56 @@ fn surface(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         )
 }
 
-fn back_button(s: &Workspace, k: &Kit) -> El {
+fn breadcrumb(s: &Workspace, k: &Kit) -> El {
+    let p = &live(s).panels;
+    let section = if p.settings_search.text.trim().is_empty() {
+        p.settings_page.label()
+    } else {
+        "Search results"
+    };
+    row()
+        .key("settings-breadcrumb")
+        .center_y()
+        .gap(8.)
+        .min_w(0.)
+        .shrink()
+        .child(text("Settings").font(k.ty.ui).color(k.c.text_muted))
+        .child(text("/").font(k.ty.ui).color(k.c.text_faint).a11y_hidden())
+        .child(
+            text(section)
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base)
+                .truncate(),
+        )
+}
+
+fn close_button(s: &Workspace, k: &Kit) -> El {
     let route = live(s).panels.route_id();
-    k.interactive(
-        row()
-            .h(30.0)
-            .px(8.0)
-            .gap(7.0)
-            .center_y()
-            .radius(6.0)
-            .child(icon(&ui::BACK, 14.0).color(k.c.icon_muted).a11y_hidden())
-            .hover_group()
-            .child(
-                text("Back")
-                    .font(k.ty.ui_medium)
-                    .color(k.c.text_muted)
-                    .group_color(k.c.text_base)
-                    .truncate(),
-            ),
-    )
-    .role("button")
-    .label("Back to app")
-    .help("Return to the workspace")
-    .focusable(true)
-    .focus_ring(1.5, 0.0, k.c.border_focus)
-    .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
-        if live(s).panels.route_id() == route {
-            panels::back(s, tx);
-        }
-    })
-    .key("workspace-back")
+    crate::quiet_button(&glyphs::CLOSE, "Close Settings")
+        .help("Close Settings · Esc")
+        .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
+            if live(s).panels.route_id() == route {
+                panels::back(s, tx);
+            }
+        })
+        .build(k)
+        .press_on_return()
+        .key("workspace-back")
+}
+
+fn navigation_width() -> f32 {
+    match rune::memo::window_layout("shell") {
+        Some(r) if r[2] < 800. => 184.,
+        Some(r) if r[2] < 960. => 196.,
+        _ => 232.,
+    }
 }
 
 fn navigation(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     let page = l.panels.settings_page;
     let query = &l.panels.settings_search;
-    let width = match rune::memo::window_layout("shell") {
-        Some(r) if r[2] < 800. => 184.,
-        Some(r) if r[2] < 960. => 196.,
-        _ => 232.,
-    };
+    let width = navigation_width();
     let search = ui::picker::sidebar(
         ui::picker::input(query, "Search settings", "Search settings…", k)
             .on_input_key(search::input_key),
@@ -336,15 +329,42 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
     .key("settings-search-field");
     let mut sections = col()
         .w_full()
+        .min_h(0.)
+        .grow(1.)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
         .gap(2.0)
         .role("tablist")
         .label("Settings sections")
         .focus_group()
         .focus_follows()
         .key("settings-navigation");
+    let mut category = None;
     for target in Page::ALL {
+        if target.category() != category {
+            category = target.category();
+            sections = sections.child(match category {
+                Some(title) => ui::group_heading(title, k)
+                    .font(rune::TextStyle {
+                        size: 11.,
+                        ..k.ty.small_medium
+                    })
+                    .mt(12.)
+                    .px(8.),
+                None => ui::divider(k).mt(12.).mb(8.),
+            });
+        }
         let name = target.label();
-        let attention = target == Page::Automations && crate::automations::attention_count(l) > 0;
+        let status = match target {
+            Page::Providers if scope::local_unavailable(l) => {
+                Some((k.c.danger.fg, "Local provider unavailable"))
+            }
+            Page::Automations if crate::automations::attention_count(l) > 0 => {
+                Some((k.c.warning.fg, "Runs need attention"))
+            }
+            _ => None,
+        };
         sections = sections.child(
             k.interactive(
                 row()
@@ -384,12 +404,13 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
                             .help_when_truncated(name)
                             .truncate(),
                     )
-                    .children(attention.then(|| ui::status_dot(k.c.warning.fg))),
+                    .children(status.map(|(ink, _)| ui::status_dot(ink))),
             )
             .role("tab")
             .label(name)
-            .description(if attention { "Runs need attention" } else { "" })
+            .description(status.map_or("", |(_, label)| label))
             .focusable(true)
+            .press_on_return()
             .focus_selected(page == target)
             .focus_ring(1.5, 0.0, k.c.border_focus)
             .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
@@ -412,8 +433,7 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
         .pb(12.0)
         .gap(6.0)
         .child(search)
-        .child(sections.pt(6.0))
-        .child(el().grow(1.0))
+        .child(sections.pt(6.).scroll_bar(k))
         .child(ui::divider(k))
         .child(
             k.interactive(
@@ -434,13 +454,21 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
         )
 }
 
+pub(crate) fn insets() -> (f32, f32) {
+    match rune::memo::window_layout("settings-page") {
+        Some(r) if r[2] >= 960. => (40., 26.),
+        Some(r) if r[2] < 800. => (12., 16.),
+        _ => (20., 18.),
+    }
+}
+
 fn content(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let panels = &live(s).panels;
     let query = panels.settings_search.text.trim();
     let body = if query.is_empty() {
         match panels.settings_page {
             Page::Appearance => panels::appearance_settings(s, k, layers),
-            Page::Providers => providers(s, k, layers),
+            Page::Providers => providers::providers(s, k, layers),
             Page::Remote => crate::remote::settings(s, k),
             Page::Worktrees => sections::worktrees(s, k),
             // The editor and run list keep their own headers outside the scroller.
@@ -451,16 +479,17 @@ fn content(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     } else {
         search::results(s, k, query)
     };
-    let padding = match rune::memo::window_layout("settings-page") {
-        Some(r) if r[2] >= 960. => 40.,
-        Some(r) if r[2] < 800. => 12.,
-        _ => 24.,
-    };
+    let (x, y) = insets();
     let mut column = col()
+        .key(if query.is_empty() {
+            panels.settings_page.label()
+        } else {
+            "search"
+        })
         .w_full()
-        .max_w(800.0)
-        .px(padding)
-        .py(20.0)
+        .max_w(CONTENT_WIDTH + x * 2.)
+        .px(x)
+        .py(y)
         .gap(12.0)
         .child(body);
     if let Some(error) = live(s).app.persistence_error() {
@@ -536,7 +565,7 @@ fn picker_field(
     let toggle_id = menu_id.clone();
     Select::new(id, values)
         .appearance(SelectAppearance::Field)
-        .width(232.0)
+        .width(CONTROL_WIDTH)
         .current(Some(current))
         .label(id)
         .open(live(s).panels.settings_menu.as_deref() == Some(menu_id.as_str()))
@@ -553,8 +582,4 @@ fn picker_field(
             change(s, value);
             live_mut(s).panels.settings_menu = None;
         })
-}
-
-fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
-    providers::providers(s, k, layers)
 }
