@@ -19,7 +19,7 @@ pub use view::view;
 use std::{path::Path, sync::Arc};
 
 use caelum_core::{
-    application::{Provider, presentation},
+    application::{Provider, Scope, presentation},
     automations::{
         AutomationProvider, AutomationService, AutomationView, ExecutionTarget, RunView,
     },
@@ -31,6 +31,7 @@ use crate::{
     Workspace,
     live::{Live, live, live_mut},
     panels::Screen,
+    settings::{self, Page},
 };
 
 pub(crate) static SCHEDULE: Icon = Icon {
@@ -134,10 +135,10 @@ pub(crate) fn active_root(l: &Live) -> Option<String> {
         .filter(|path| !path.is_empty())
 }
 
-pub fn active(s: &Workspace) -> bool {
-    s.live
-        .as_ref()
-        .is_some_and(|l| l.panels.screen == Screen::Automations)
+pub(crate) fn active(s: &Workspace) -> bool {
+    settings::is_open(s)
+        && live(s).panels.settings_page == Page::Automations
+        && live(s).panels.settings_search.text.trim().is_empty()
 }
 
 pub fn open(s: &mut Workspace, project: String) {
@@ -151,9 +152,10 @@ pub fn open(s: &mut Workspace, project: String) {
 pub fn open_active(s: &mut Workspace) {
     let l = live_mut(s);
     crate::context::close_live(l);
-    l.panels.remember(&mut l.app);
-    l.panels.set_overlay(None);
-    l.panels.screen = Screen::Automations;
+    settings::open_to(l, Page::Automations);
+}
+
+pub(crate) fn prepare(l: &mut Live) {
     l.automations.editor = None;
     l.automations.menu = None;
     l.automations.pending_delete = None;
@@ -393,20 +395,41 @@ fn open_run(s: &mut Workspace, run_id: &str) {
         mark(s, run_id, true, run.archived);
     }
     let l = live_mut(s);
-    let provider = application_provider(run.provider);
-    l.panels.set_overlay(None);
     if let Some(checkout) = run.checkout.as_deref().and_then(|path| path.to_str()) {
-        let checkout = checkout.to_owned();
         if let Some(session_id) = run.session_id {
-            l.app
-                .open_automation_session(run.project, checkout, provider, session_id, run.name);
+            l.panels.clear_routes();
+            let index = l.app.open_automation_session(
+                run.project,
+                checkout.into(),
+                application_provider(run.provider),
+                session_id,
+                run.name,
+            );
             l.sync_editors();
             l.panels.screen = Screen::Conversation;
-            l.focus();
+            l.focus_session(index);
+        } else if l.app.open_automation_checkout(run.project, checkout.into()) {
+            show_run_checkout(l, checkout);
         } else {
-            l.app.open_automation_checkout(run.project, checkout);
+            return;
         }
         crate::panels::show(s, Screen::Changes);
+    }
+}
+
+// The inspector belongs to the visible draft. A result without a provider
+// session can come from a different project than the one behind Settings.
+fn show_run_checkout(l: &mut Live, project: &str) {
+    l.panels.clear_routes();
+    l.panels.screen = Screen::Conversation;
+    if crate::checkouts::focused_project(l) != Some(project) {
+        let scope = Scope {
+            provider: l.app.project_default_provider(project),
+            project: project.into(),
+        };
+        let index = l.app.new_thread(scope, None);
+        l.sync_editors();
+        l.focus_session(index);
     }
 }
 
@@ -440,7 +463,7 @@ fn open_vm_artifact(s: &mut Workspace, run_id: &str, project: String) {
         l.automations.error = Some("The automation run project is unavailable.".into());
         return;
     }
-    l.panels.set_overlay(None);
+    show_run_checkout(l, &project);
     l.automations.error = None;
     if let Some(patch) = &artifact.patch {
         l.app.open_file(project.clone(), path_string(patch));
@@ -450,9 +473,10 @@ fn open_vm_artifact(s: &mut Workspace, run_id: &str, project: String) {
     {
         l.app.open_file(project.clone(), path_string(transcript));
     }
-    l.app.open_file(project.clone(), path_string(&selected));
-    l.panels.inspector = Screen::Files;
+    l.app.open_file(project, path_string(&selected));
     l.focus();
+    s.restore_docks();
+    live_mut(s).panels.inspector = Screen::Files;
     s.inspector.set_open(true);
 }
 

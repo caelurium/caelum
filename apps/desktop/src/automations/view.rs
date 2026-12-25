@@ -20,7 +20,7 @@ static PLAY: Icon = Icon {
 pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let a = &live(s).automations;
     let [_, _, pane, height] =
-        rune::memo::window_layout("main-pane").unwrap_or([0., 0., 968., 952.]);
+        rune::memo::window_layout("settings-canvas").unwrap_or([0., 0., 968., 952.]);
     let compact = pane < 700. || (a.editor.is_some() && height < 640.);
     let page = col()
         .key("automations-page")

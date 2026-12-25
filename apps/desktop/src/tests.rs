@@ -77,6 +77,14 @@ pub(crate) fn element(rt: &Runtime<Workspace>, key: &str) -> ElementInfo {
         .unwrap_or_else(|| panic!("missing {key}"))
 }
 
+fn status_dot(rt: &Runtime<Workspace>, key: &str) -> Option<rune::Color> {
+    let owner = element(rt, key);
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.path.starts_with(&owner.path) && e.visible[2..] == [6., 6.])
+        .map(|e| e.fill)
+}
+
 pub(crate) fn click(rt: &mut Runtime<Workspace>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
     rt.pointer_move(x, y);

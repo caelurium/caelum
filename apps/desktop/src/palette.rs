@@ -450,6 +450,7 @@ fn settings(entries: &mut Vec<Entry>) {
                 "Configure default worktree directory",
                 "git checkout folder path",
             ),
+            SettingsPage::Automations => continue, // Already offered as a direct command.
             SettingsPage::Notifications => (
                 "Desktop alerts when sessions finish or need input",
                 "alerts sound badges",

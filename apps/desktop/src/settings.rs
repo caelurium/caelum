@@ -26,16 +26,18 @@ pub enum Page {
     Providers,
     Remote,
     Worktrees,
+    Automations,
     Notifications,
     About,
 }
 
 impl Page {
-    pub(crate) const ALL: [Page; 6] = [
+    pub(crate) const ALL: [Page; 7] = [
         Page::Appearance,
         Page::Providers,
         Page::Remote,
         Page::Worktrees,
+        Page::Automations,
         Page::Notifications,
         Page::About,
     ];
@@ -46,6 +48,7 @@ impl Page {
             Self::Providers => "Providers",
             Self::Remote => "Remote machines",
             Self::Worktrees => "Worktrees",
+            Self::Automations => "Automations",
             Self::Notifications => "Notifications",
             Self::About => "About",
         }
@@ -57,6 +60,7 @@ impl Page {
             Self::Providers => &ui::SLIDERS,
             Self::Remote => &ui::SERVER,
             Self::Worktrees => &ui::BRANCH,
+            Self::Automations => &crate::automations::SCHEDULE,
             Self::Notifications => &ui::BELL,
             Self::About => &crate::ORBIT,
         }
@@ -122,6 +126,16 @@ fn picker_owner(s: &Workspace, route: Option<u64>, page: Page) -> bool {
 
 pub(crate) fn open(l: &mut crate::live::Live) {
     if l.panels.overlay() != Some(panels::Screen::Settings) {
+        open_to(l, l.panels.settings_page);
+    }
+}
+
+pub(crate) fn open_to(l: &mut crate::live::Live, page: Page) {
+    if l.panels.overlay() != Some(panels::Screen::Settings) {
+        if !l.panels.directory_loaded {
+            l.panels.directory = rune::TextEdit::new(&l.app.preferences.worktree_directory);
+            l.panels.directory_loaded = true;
+        }
         l.panels.settings_project = match l.panels.screen {
             panels::Screen::Home => l.app.home.draft.project.clone(),
             panels::Screen::Conversation if l.managed_thread() => l
@@ -136,10 +150,19 @@ pub(crate) fn open(l: &mut crate::live::Live) {
                 .map(|s| s.scope.project.clone())
                 .or_else(|| l.app.active_project.clone()),
         };
-        l.panels.settings_search.clear();
-        l.panels.settings_search.focused = false;
-        l.panels.settings_search_cursor = None;
         panels::open_page(l, panels::Screen::Settings);
+    }
+    select_page(l, page);
+}
+
+fn select_page(l: &mut crate::live::Live, page: Page) {
+    l.panels.settings_page = page;
+    l.panels.settings_menu = None;
+    l.panels.settings_search.clear();
+    l.panels.settings_search.focused = false;
+    l.panels.settings_search_cursor = None;
+    if page == Page::Automations {
+        crate::automations::prepare(l);
     }
 }
 
@@ -321,6 +344,7 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
         .key("settings-navigation");
     for target in Page::ALL {
         let name = target.label();
+        let attention = target == Page::Automations && crate::automations::attention_count(l) > 0;
         sections = sections.child(
             k.interactive(
                 row()
@@ -348,6 +372,8 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
                     )
                     .child(
                         text(name)
+                            .grow(1.)
+                            .min_w(0.)
                             .font(crate::theme::row_title(k))
                             .color(if page == target {
                                 k.c.text_base
@@ -357,20 +383,20 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
                             .group_color(k.c.text_base)
                             .help_when_truncated(name)
                             .truncate(),
-                    ),
+                    )
+                    .children(attention.then(|| ui::status_dot(k.c.warning.fg))),
             )
             .role("tab")
             .label(name)
+            .description(if attention { "Runs need attention" } else { "" })
             .focusable(true)
             .focus_selected(page == target)
             .focus_ring(1.5, 0.0, k.c.border_focus)
             .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
-                let l = live_mut(s);
-                l.panels.settings_page = target;
-                l.panels.settings_menu = None;
-                l.panels.settings_search.clear();
-                l.panels.settings_search.focused = false;
-                l.panels.settings_search_cursor = None;
+                if target == Page::Automations && crate::automations::active(s) {
+                    return;
+                }
+                select_page(live_mut(s), target);
                 tx.scroll_to_y("settings-scroll", 0.0);
             })
             .key(target.key()),
@@ -409,11 +435,21 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
 }
 
 fn content(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
-    let query = live(s).panels.settings_search.text.trim().to_owned();
+    let panels = &live(s).panels;
+    let query = panels.settings_search.text.trim();
     let body = if query.is_empty() {
-        page_body(s, k, layers)
+        match panels.settings_page {
+            Page::Appearance => panels::appearance_settings(s, k, layers),
+            Page::Providers => providers(s, k, layers),
+            Page::Remote => crate::remote::settings(s, k),
+            Page::Worktrees => sections::worktrees(s, k),
+            // The editor and run list keep their own headers outside the scroller.
+            Page::Automations => return crate::automations::view(s, k, layers),
+            Page::Notifications => sections::notifications(s, k),
+            Page::About => sections::about(s, k),
+        }
     } else {
-        search::results(s, k, &query)
+        search::results(s, k, query)
     };
     let padding = match rune::memo::window_layout("settings-page") {
         Some(r) if r[2] >= 960. => 40.,
@@ -458,17 +494,6 @@ fn content(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .child(column)
         .key("settings-scroll")
         .scroll_bar(k)
-}
-
-fn page_body(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
-    match live(s).panels.settings_page {
-        Page::Appearance => panels::appearance_settings(s, k, layers),
-        Page::Providers => providers(s, k, layers),
-        Page::Remote => crate::remote::settings(s, k),
-        Page::Worktrees => sections::worktrees(s, k),
-        Page::Notifications => sections::notifications(s, k),
-        Page::About => sections::about(s, k),
-    }
 }
 
 fn restore_defaults(s: &mut Workspace) {

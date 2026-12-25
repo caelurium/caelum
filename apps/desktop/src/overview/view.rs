@@ -267,15 +267,7 @@ fn tab_bar(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
                         }),
                 )
                 .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
-                    let o = &mut live_mut(s).overview;
-                    o.tab = tab;
-                    o.search.focused = tab != Tab::Activity;
-                    navigation::search_changed(s, tx);
-                    if tab == Tab::Activity {
-                        statistics::load(s);
-                    } else {
-                        tx.focus_when_shown("overview-search", false);
-                    }
+                    super::select_tab(s, tab, tx)
                 }),
         );
     }

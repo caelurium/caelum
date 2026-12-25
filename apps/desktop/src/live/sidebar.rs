@@ -320,7 +320,7 @@ pub fn sidebar(s: &Workspace, k: &Kit) -> El {
         .px(12.0)
         .children(super::approval_rules::background(s, k, true))
         .child(ui::divider(k))
-        .child(ui::navigation::footer(s, k))
+        .child(ui::navigation::footer(live(s), k))
 }
 
 fn grouped(l: &super::Live, rows: Vec<FeedSession>, projects: bool) -> Vec<Item> {
@@ -350,9 +350,7 @@ fn threads(s: &Workspace, k: &Kit) -> El {
         .h_full()
         .min_h(0.0)
         .gap(if compact { 2. } else { 4. })
-        .label("Threads")
-        .child(ui::navigation::sidebar(l, k).gap(if compact { 0. } else { 2. }))
-        .child(ui::divider(k));
+        .label("Threads");
     if let Some(filter) = &l.commands.sessions {
         let rows = Rc::new(filter.rows(l));
         return scoped_sidebar(s, k, root, filter, rows);
@@ -461,103 +459,118 @@ fn empty_state(title: &str, k: &Kit) -> El {
         .child(ui::caption(title, k).color(k.c.text_muted))
 }
 
+fn action_icon(glyph: &'static rune::Icon, size: f32, k: &Kit) -> El {
+    icon(glyph, size)
+        .color(k.c.icon_muted)
+        .group_color(k.c.icon_base)
+        .a11y_hidden()
+}
+
+fn project_switcher(s: &Workspace, k: &Kit, project: Option<&str>, all: bool) -> El {
+    let l = live(s);
+    let picker_open = crate::palette::destinations::picker_shown(l);
+    let name = project.map_or("Projects", |p| crate::checkouts::project_name(&l.app, p));
+    let switcher = if all {
+        row()
+            .size(24., 24.)
+            .center()
+            .child(action_icon(&ui::FOLDER, 14., k))
+            .label(format!("All projects, switch project, current: {name}"))
+            .help("All projects · Switch project")
+    } else {
+        let compact = s.sidebar.width() < 220.;
+        let help = match project {
+            Some(p) => format!("Switch project · {name}\n{}", l.app.checkout_directory(p)),
+            None => "Switch project".into(),
+        };
+        let switcher = row()
+            .h(28.)
+            .min_w(0.)
+            .shrink()
+            .px(6.)
+            .gap(if compact { 2. } else { 6. })
+            .center_y()
+            .children((!compact).then(|| l.feed.badges.sidebar_marker(&l.app, project, name, k)))
+            .child(
+                text(name)
+                    .key("sidebar-project-name")
+                    .font(rune::TextStyle {
+                        weight: 600.,
+                        ..k.ty.ui_medium
+                    })
+                    .color(k.c.text_base)
+                    .min_w(0.)
+                    .shrink()
+                    .truncate_middle(),
+            )
+            .child(action_icon(&glyphs::CHEVRON_DOWN, 12., k))
+            .label(format!("Switch project, current: {name}"))
+            .help(help);
+        match project.filter(|p| l.app.can_close_project(p)) {
+            Some(p) => crate::context::project(switcher, p.into(), "open-launcher".into()),
+            None => switcher,
+        }
+    };
+    let switcher = ui::selected_row(switcher, picker_open, k);
+    ui::inline_action(k.interactive(switcher), k)
+        .key("open-launcher")
+        .expanded(picker_open)
+        .focus_ring(1.5, -1.5, k.c.border_focus)
+        .on_press(|s: &mut Workspace| {
+            crate::palette::destinations::toggle_projects(s, "open-launcher")
+        })
+}
+
 fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El {
     let l = live(s);
+    // The archive flattens the list without changing its project scope.
+    let all = feed.by_project(&l.app, false);
+    let chats = *feed == Feed::General;
     let search_open = l.panels.searching_sessions;
-    let picker_open = crate::palette::destinations::picker_shown(l);
-    let compact = s.sidebar.width() < 232.;
-    let all = feed.by_project(&l.app, l.panels.archived);
-    let name = project.map_or("Projects", |path| {
-        crate::checkouts::project_name(&l.app, path)
-    });
-    let help = project.map_or_else(
-        || "Switch project".into(),
-        |path| {
-            format!(
-                "Switch project · {name}\n{}",
-                l.app.checkout_directory(path)
-            )
-        },
-    );
+    let label = "Search sessions · ⌘F";
+    let search = if all {
+        let face = row()
+            .h(28.)
+            .px(6.)
+            .gap(6.)
+            .center_y()
+            .child(action_icon(&glyphs::SEARCH, 14., k))
+            .child(ui::caption("Search", k).group_color(k.c.text_base));
+        ui::inline_action(face.radius(k.radius.md), k)
+            .label(ui::shortcut(label))
+            .help(ui::shortcut(label))
+            .expanded(search_open)
+    } else {
+        quiet_button(&glyphs::SEARCH, label)
+            .expanded(search_open)
+            .build(k)
+    }
+    .on_press(toggle_search)
+    .key("search-sessions");
+    let scope = if chats {
+        text("Chats")
+            .role("heading")
+            .font(crate::theme::row_title(k))
+            .color(k.c.text_base)
+            .pl(6.)
+    } else {
+        project_switcher(s, k, project, all)
+    };
+    let (leading, trailing) = if all {
+        (search, scope)
+    } else {
+        (scope, search)
+    };
     row()
         .key("thread-actions")
         .w_full()
         .h(32.0)
-        .gap(if compact { 0. } else { 1. })
+        .gap(if s.sidebar.width() < 232. { 0. } else { 1. })
         .center_y()
         .hover_group()
-        .child(if *feed == Feed::General {
-            ui::Button::new("New chat")
-                .icon(&PLUS)
-                .variant(rune_kit::ButtonVariant::Ghost)
-                .on_press(sections::new_session_default)
-                .build(k)
-                .h(28.)
-                .self_center()
-                .px(6.)
-                .key("new-session")
-        } else {
-            let switcher = k.interactive(
-                row()
-                    .h(28.0)
-                    .min_w(0.)
-                    .shrink()
-                    .px(if compact && all { 0. } else { 6. })
-                    .gap(if compact { 0. } else { 6. })
-                    .center_y()
-                    .radius(6.0)
-                    .fill(if picker_open {
-                        k.c.pressed
-                    } else {
-                        rune::Color::TRANSPARENT
-                    })
-                    .children(
-                        (!compact && !all)
-                            .then(|| l.feed.badges.sidebar_marker(&l.app, project, name, k)),
-                    )
-                    .child(
-                        text(if all { "All projects" } else { name })
-                            .key("sidebar-project-name")
-                            .font(rune::TextStyle {
-                                weight: 600.,
-                                ..if compact && all {
-                                    k.ty.small_medium
-                                } else {
-                                    k.ty.ui_medium
-                                }
-                            })
-                            .color(k.c.text_base)
-                            .min_w(0.)
-                            .shrink()
-                            .truncate_middle(),
-                    )
-                    .child(
-                        icon(&glyphs::CHEVRON_DOWN, 12.)
-                            .color(k.c.icon_muted)
-                            .a11y_hidden(),
-                    ),
-            );
-            match project.filter(|p| !all && l.app.can_close_project(p)) {
-                Some(p) => crate::context::project(switcher, p.into(), "open-launcher".into()),
-                None => switcher,
-            }
-            .key("open-launcher")
-            .role("button")
-            .label(if all {
-                format!("All projects, switch project, current: {name}")
-            } else {
-                format!("Switch project, current: {name}")
-            })
-            .help(help)
-            .expanded(picker_open)
-            .focusable(true)
-            .focus_ring(1.5, -1.5, k.c.border_focus)
-            .on_press(|s: &mut Workspace| {
-                crate::palette::destinations::toggle_projects(s, "open-launcher")
-            })
-        })
+        .child(leading)
         .child(rune::el().grow(1.0))
-        // Reveal secondary actions without displacing Search and New session.
+        // Reveal secondary actions without displacing the permanent controls.
         .child(
             quiet_button(&ui::REFRESH, "Refresh sessions")
                 .disabled(!feed.can_refresh(&l.app, l.panels.archived))
@@ -587,21 +600,20 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
             .group_opacity(if l.panels.archived { 1. } else { 0. }, 1.)
             .key("toggle-archived"),
         )
-        .child(
-            quiet_button(&glyphs::SEARCH, "Search sessions · ⌘F")
-                .expanded(search_open)
-                .on_press(toggle_search)
-                .build(k)
-                .key("search-sessions"),
-        )
-        .children(
-            (l.panels.screen != Screen::Home && *feed != Feed::General).then(|| {
-                quiet_button(&PLUS, "New session in this project")
-                    .on_press(sections::new_session_default)
-                    .build(k)
-                    .key("new-session")
-            }),
-        )
+        .child(trailing)
+        .children((chats || l.panels.screen != Screen::Home).then(|| {
+            quiet_button(
+                &PLUS,
+                if chats {
+                    "New chat"
+                } else {
+                    "New session in this project"
+                },
+            )
+            .on_press(sections::new_session_default)
+            .build(k)
+            .key("new-session")
+        }))
 }
 
 fn search_field(search: &TextEdit, scoped: bool, archived: bool, k: &Kit) -> El {

@@ -863,8 +863,8 @@ fn splitting_projects_keeps_primary_syncs_active_project_and_creates_draft_when_
     assert_eq!(l.split.active, crate::split::ActivePane::Secondary);
     assert_eq!(l.app.active_project.as_deref(), Some(project_b.as_str()));
     assert_eq!(
-        element(&rt, "sidebar-project-name").text.as_deref(),
-        Some("All projects")
+        element(&rt, "open-launcher").label.as_deref(),
+        Some("All projects, switch project, current: beta")
     );
     assert!(
         element(&rt, "composer-target")

@@ -37,9 +37,9 @@ impl Entry {
     pub(super) fn automations() -> Self {
         Self::cmd(
             "Automations",
-            "Manage automations and review results",
+            "Settings · Manage automations and review results",
             None,
-            "schedule cron event prompt background inbox",
+            "settings scheduled cron event prompt background inbox",
             Action::Automations,
         )
     }

@@ -679,8 +679,8 @@ fn project_picker_resumes_the_exact_worktree_or_main_checkout() {
     assert_eq!(app.selected, Some(owner));
     assert_eq!(app.sessions.len(), count);
     assert_eq!(
-        element(&rt, "sidebar-project-name").text.as_deref(),
-        Some("All projects")
+        element(&rt, "open-launcher").label.as_deref(),
+        Some("All projects, switch project, current: rune")
     );
     let heading = element(&rt, "thread-group-project-/projects/rune");
     assert!(

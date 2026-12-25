@@ -148,7 +148,8 @@ interactions = {
         {"t": 0.4, "type": "key", "name": "Down"},
     ]),
     "overview-pr-list": ("session-feed", [
-        {"t": 0.25, "key": "nav-overview"}, {"t": 0.45, "key": "overview-tab-prs"},
+        {"t": 0.25, "key": "nav-pull-requests"},
+        {"t": 0.5, "type": "move", "x": 0, "y": 0},
     ]),
     "overview-search": ("ssh-worktree", [
         {"t": 0.25, "type": "key", "name": "j", "cmd": True},
@@ -178,7 +179,10 @@ interactions = {
         {"t": 0.65, "type": "key", "name": "Enter", "shift": True},
         {"t": 0.9, "key": "review-tab-1"},
     ]),
-    "overview-activity-usage": ("conversation-overview", [{"t": 0.25, "key": "overview-tab-activity"}]),
+    "overview-activity-usage": ("conversation-overview", [
+        {"t": 0.25, "key": "nav-usage"},
+        {"t": 0.5, "type": "move", "x": 0, "y": 0},
+    ]),
     "overview-sidebar": ("conversation-overview", [
         {"t": 0.75, "type": "move", "x": 0, "y": 0},
     ]),
@@ -234,6 +238,10 @@ interactions = {
     "user-copy": ("messages", [
         {"t": 0.15, "type": "scroll", "key": "live-transcript-0", "dy": 180, "dur": 0.15},
         {"t": 0.6, "type": "move", "key": "copy-user-0-opencode-formatted"},
+    ]),
+    "settings-automations": ("automations", [
+        {"t": 0.2, "key": "settings-appearance"}, {"t": 0.4, "key": "settings-automations"},
+        {"t": 0.65, "type": "move", "x": 0, "y": 0},
     ]),
     "automations-create": ("automations", [{"t": 0.25, "key": "automation-new"}]),
     "automations-cleanup": ("automations-storage", [{"t": 0.25, "key": "automation-cleanup-review"}]),
@@ -558,7 +566,7 @@ EXPECTATIONS = {
     # Let Home's background decode during real frames, as it does at launch.
     "home": Expect((("image", "Caelum"), ("form", "Start a new session"))),
     "home-all-projects": Expect((("form", "Start a new session"), ("button", "Chats"), ("button", "rune threads"))),
-    "sidebar-chats": Expect((("button", "Projects"), ("button", "New chat")), texts=("Workshop notes",)),
+    "sidebar-chats": Expect((("button", "Chats"), ("button", "New chat")), texts=("Chats", "Workshop notes")),
     "home-empty": Expect((("image", "Caelum"), ("textbox", "Home message"), ("button", "Clone repository…"))),
     "home-empty-picker": Expect((("button", "No project"), ("button", "Open folder…"))),
     "provider-error": Expect((("button", "Copy"), ("button", "Refresh")), texts=("npm i -g @openai/codex && codex login",)),
@@ -567,7 +575,7 @@ EXPECTATIONS = {
         (("region", "Continue on VM"), ("button", "Home draft"), ("button", "Refine the session workspace")),
     ),
     "home-projects": Expect((("dialog", "Choose a destination"), ("button", "Use project caelum for this draft"))),
-    "thread-tabs": Expect(texts=("All projects", "work/session-4")),
+    "thread-tabs": Expect((("button", "All projects, switch project, current: caelum"),), texts=("Search", "work/session-4")),
     "subagents-expanded": Expect((("region", "Active subagents"), ("button", "Inspect all")), texts=("7 running · 1 completed",)),
     "subagents-scrolled": Expect((("region", "Active subagents"), ("button", "Open subagent Check router retries"))),
     "thread-subagents": Expect((("button", "2 queued"), ("button", "Stop all")), texts=("1 waiting · 6 running",)),
@@ -581,7 +589,7 @@ EXPECTATIONS = {
     "session-focus-model": Expect((("dialog", "Choose model"),), texts=("Provider titles", "Local machine")),
     "ssh-providers": Expect(texts=("Remote (SSH) · build-box · /srv/caelum", "Session titles and progress")),
     "vm-providers": Expect(texts=("Remote (VM) · dev-01 · /home/user/project", "Session titles and progress")),
-    "sidebar-provider-error": Expect((("button", "Codex unavailable"),)),
+    "sidebar-provider-error": Expect((("button", "Settings"),)),
     "thread-preview": Expect((("tooltip", "Ship the refreshed landing page"),), texts=("Thinking…",)),
     "split-switcher": Expect((("menu", "Split panes"), ("menuitemcheckbox", "Review keyboard navigation"), ("menuitemcheckbox", "Keep keyboard focus in the editor"))),
     "split-overview": Expect((("region", "Overview"), ("region", "Conversation")), texts=("review", "Review keyboard navigation")),
@@ -733,6 +741,7 @@ EXPECTATIONS = {
     "timeline-search": Expect(texts=("The tab strip now restores the selected thread.", "continue")),
     "vercel-timeline": Expect((("button", "Earlier turns"),), texts=("5 turns", "Error", "Running", "Updated the sidebar in PR #42.")),
     "timeline-bookmarks": Expect((("button", "Show all turns"),), texts=("2 bookmarks", "Updated the sidebar in PR #42.")),
+    "settings-automations": Expect((("tab", "Automations"), ("tab", "Inbox"), ("button", "New automation"))),
     "automations-create": Expect((("form", "New automation"),)),
     "automations-cleanup": Expect(texts=("Remove 1 · 42.0 MiB", "Orphan", "Kept: Contains changes")),
     "automations-storage": Expect(texts=("2 checkouts · 59.0 MiB", "Review cleanup")),
@@ -794,9 +803,6 @@ def capture_plan(binary, output, only=()):
                 if compact and label == "overview-pr-preview":
                     # Open the sole matching row when the preview replaces the list.
                     events = [*events[:2], {"t": 0.65, "paste": "#95"}, {"t": 0.8, "key": "overview-prs"}, events[-1]]
-                # The last project starts below the fold beneath the vertical navigation.
-                if compact and scene == "session-feed-details" and events:
-                    events = [{"t": 0.05, "type": "scroll", "key": "sidebar-scroll", "dy": -120, "dur": 0.1}, *events]
                 # The side-by-side layout is available only when both columns fit.
                 if compact and label in ("review-split", "split-overview"):
                     events = events[1:]

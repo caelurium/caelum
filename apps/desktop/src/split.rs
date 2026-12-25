@@ -258,10 +258,7 @@ pub(crate) fn sync(l: &mut Live) -> bool {
 }
 
 pub fn composer_target(l: &crate::live::Live) -> Option<usize> {
-    if matches!(
-        l.panels.screen,
-        Screen::Home | Screen::Review | Screen::Automations
-    ) {
+    if matches!(l.panels.screen, Screen::Home | Screen::Review) {
         return None;
     }
     let primary = (l.panels.screen == crate::panels::Screen::Conversation)

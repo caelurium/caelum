@@ -388,12 +388,27 @@ fn prepare(l: &mut Live, tx: &mut Tx) {
 }
 
 pub fn open_from_nav(s: &mut Workspace, tab: Tab, tx: &mut Tx) {
+    s.compact_sidebar.end_peek();
+    live_mut(s).panels.clear_routes();
     open(s, tx);
-    if live(s).overview.tab != tab {
-        live_mut(s).overview.tab = tab;
-        navigation::search_changed(s, tx);
+    if live(s).overview.tab == tab && tab != Tab::Activity {
+        tx.focus_when_shown("overview-search", false);
+    } else {
+        select_tab(s, tab, tx);
     }
-    tx.focus_when_shown("overview-search", false);
+}
+
+fn select_tab(s: &mut Workspace, tab: Tab, tx: &mut Tx) {
+    let o = &mut live_mut(s).overview;
+    o.tab = tab;
+    o.search.focused = tab != Tab::Activity;
+    navigation::search_changed(s, tx);
+    if tab == Tab::Activity {
+        statistics::load(s);
+        tx.focus_when_shown("overview-tab-activity", tx.by_keys());
+    } else {
+        tx.focus_when_shown("overview-search", false);
+    }
 }
 
 pub(crate) fn close(s: &mut Workspace, tx: &mut Tx) {

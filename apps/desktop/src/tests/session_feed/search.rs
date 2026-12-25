@@ -2,6 +2,97 @@ use super::*;
 use crate::live::{live, live_mut};
 
 #[test]
+fn narrow_header_keeps_search_and_project_switching_clear_of_hover_actions() {
+    for (scene, title) in [
+        ("session-feed", "Search"),
+        ("session-feed-current", "caelum"),
+        ("session-feed-chats", "Chats"),
+    ] {
+        let mut rt = design_runtime(scene, (800., 620.));
+        rt.update(|s, _| s.sidebar.set_width(220.));
+        if title == "Chats" {
+            click(&mut rt, "nav-chats");
+        }
+        advance(&mut rt, 0.3);
+        let bar = element(&rt, "thread-actions");
+        let heading = rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                !e.exiting && e.path.starts_with(&bar.path) && e.text.as_deref() == Some(title)
+            })
+            .unwrap();
+        assert!(!heading.text_cut && heading.visible == heading.rect);
+        let search = element(&rt, "search-sessions");
+        assert!(search.focusable && search.role == "button");
+        assert_eq!(
+            search.accessible_name.as_deref(),
+            Some(crate::ui::shortcut("Search sessions · ⌘F").as_ref())
+        );
+        assert_eq!(search.expanded, Some(false));
+        let (x, y) = rt.find("search-sessions").unwrap();
+        rt.pointer_move(x, y);
+        advance(&mut rt, 0.3);
+        let (leading, trailing) = match title {
+            "Search" => (search, "open-launcher"),
+            "Chats" => (heading, "search-sessions"),
+            _ => (element(&rt, "open-launcher"), "search-sessions"),
+        };
+        assert_eq!(leading.visible, leading.rect);
+        let mut right = leading.rect[0] + leading.rect[2];
+        for key in [
+            "refresh-sessions",
+            "toggle-archived",
+            trailing,
+            "new-session",
+        ] {
+            let action = element(&rt, key);
+            assert!(
+                action.focusable && action.role == "button" && action.opacity > 0.99,
+                "{scene}: {key}"
+            );
+            assert_eq!(action.visible, action.rect);
+            assert!(
+                action.rect[0] >= right && action.rect[2] >= 24.,
+                "{scene}: {key}"
+            );
+            right = action.rect[0] + action.rect[2];
+        }
+        assert!(right <= bar.rect[0] + bar.rect[2]);
+        click(&mut rt, "search-sessions");
+        assert!(element(&rt, "session-search").focused);
+        assert_eq!(element(&rt, "search-sessions").expanded, Some(true));
+    }
+}
+
+#[test]
+fn icon_only_project_picker_announces_the_scope_and_opens_from_the_keyboard() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    let launcher = element(&rt, "open-launcher");
+    assert_eq!(
+        launcher.accessible_name.as_deref(),
+        Some("All projects, switch project, current: caelum")
+    );
+    assert_eq!(
+        launcher.help.as_deref(),
+        Some("All projects · Switch project")
+    );
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.path.starts_with(&launcher.path) && e.text.is_some())
+    );
+    assert_eq!(launcher.expanded, Some(false));
+    click(&mut rt, "toggle-archived");
+    assert_eq!(element(&rt, "open-launcher").rect, launcher.rect);
+    rt.update(|_, tx| tx.focus("open-launcher", true));
+    key(&mut rt, Key::Text(" ".into()), Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(rt.find("project-picker").is_some());
+    assert_eq!(element(&rt, "open-launcher").expanded, Some(true));
+}
+
+#[test]
 fn returning_to_projects_restores_the_list_even_when_selection_is_offscreen() {
     let mut rt = design_runtime("session-feed-colours", (800., 620.));
     click(&mut rt, "live-session-6");
@@ -10,7 +101,7 @@ fn returning_to_projects_restores_the_list_even_when_selection_is_offscreen() {
     let before = element(&rt, "thread-group-project-/projects/tools").rect[1];
     click(&mut rt, "nav-chats");
     advance(&mut rt, 0.3);
-    click(&mut rt, "nav-projects");
+    click(&mut rt, "nav-chats");
     advance(&mut rt, 0.3);
     let after = element(&rt, "thread-group-project-/projects/tools").rect[1];
     assert!((before - after).abs() < 1., "{before} -> {after}");
@@ -20,7 +111,6 @@ fn returning_to_projects_restores_the_list_even_when_selection_is_offscreen() {
 #[test]
 fn destinations_resume_drafts_and_scope_search_and_archives() {
     let mut rt = design_runtime("session-feed-colours", (800., 620.));
-    assert!(element(&rt, "nav-projects").item_selected);
     assert!(!element(&rt, "nav-chats").item_selected);
     fill(&mut rt, "live-draft-0", "Project draft");
     click(&mut rt, "search-sessions");
@@ -30,7 +120,13 @@ fn destinations_resume_drafts_and_scope_search_and_archives() {
     advance(&mut rt, 0.3);
     assert_eq!(live(&rt.state).app.selected, Some(8));
     assert!(element(&rt, "nav-chats").item_selected);
-    assert!(!element(&rt, "nav-projects").item_selected);
+    assert_eq!(
+        element(&rt, "new-session").label.as_deref(),
+        Some("New chat")
+    );
+    assert!(rt.elements().iter().any(|e| {
+        e.path.contains("thread-actions") && e.text.as_deref() == Some("Chats") && !e.text_cut
+    }));
     assert!(rt.find("t-local-8").is_some());
     assert!(rt.find("session-search").is_none());
     assert!(rt.find("open-launcher").is_none());
@@ -42,7 +138,8 @@ fn destinations_resume_drafts_and_scope_search_and_archives() {
     assert!(rt.find("live-session-8").is_some());
     assert!(rt.find("t-local-8").is_none());
     click(&mut rt, "toggle-archived");
-    click(&mut rt, "nav-projects");
+    assert!(element(&rt, "nav-chats").item_selected);
+    click(&mut rt, "nav-chats");
     advance(&mut rt, 0.3);
     let l = live(&rt.state);
     assert!(!l.panels.archived);
@@ -70,7 +167,7 @@ fn chats_starts_and_resumes_an_unsent_draft_outside_the_project_picker() {
     assert!(l.showing_chats());
     assert_eq!(l.app.selected, Some(before));
     fill(&mut rt, &format!("live-draft-{before}"), "Keep this chat");
-    click(&mut rt, "nav-projects");
+    click(&mut rt, "nav-chats");
     advance(&mut rt, 0.3);
     assert!(!live(&rt.state).showing_chats());
     click(&mut rt, "open-launcher");
@@ -84,12 +181,36 @@ fn chats_starts_and_resumes_an_unsent_draft_outside_the_project_picker() {
     );
     click(&mut rt, "nav-overview");
     advance(&mut rt, 0.3);
-    assert!(!element(&rt, "nav-projects").item_selected);
+    assert!(!element(&rt, "nav-chats").item_selected);
     click(&mut rt, "nav-chats");
     advance(&mut rt, 0.3);
     let l = live(&rt.state);
     assert_eq!(l.app.selected, Some(before));
     assert_eq!(l.drafts[before].text, "Keep this chat");
+}
+
+#[test]
+fn chats_toggle_signals_only_the_hidden_sections_requests() {
+    let mut rt = design_runtime("conversation-overview", (800., 620.));
+    let amber = Some(crate::theme::kit(true).c.warning.fg);
+    assert_eq!(status_dot(&rt, "nav-overview"), amber);
+    assert_eq!(status_dot(&rt, "nav-chats"), None);
+    // Leave the approval in Projects and put the question in Chats.
+    rt.update(|s, _| live_mut(s).app.sessions[1].unbound = true);
+    advance(&mut rt, 0.3);
+    assert_eq!(status_dot(&rt, "nav-chats"), amber);
+    click(&mut rt, "nav-chats");
+    advance(&mut rt, 0.3);
+    assert!(live(&rt.state).showing_chats());
+    assert_eq!(status_dot(&rt, "nav-chats"), amber);
+    rt.update(|s, _| live_mut(s).app.approvals.clear());
+    advance(&mut rt, 0.3);
+    assert_eq!(status_dot(&rt, "nav-chats"), None);
+    assert_eq!(status_dot(&rt, "nav-overview"), amber);
+    click(&mut rt, "nav-chats");
+    advance(&mut rt, 0.3);
+    assert!(!live(&rt.state).showing_chats());
+    assert_eq!(status_dot(&rt, "nav-chats"), amber);
 }
 
 #[test]

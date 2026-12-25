@@ -408,6 +408,13 @@ const SEARCH_ENTRIES: &[SearchEntry] = &[
         available: None,
     },
     SearchEntry {
+        page: Page::Automations,
+        title: "Automations",
+        terms: "scheduled tasks cron triggers runs inbox",
+        target: Target::Section,
+        available: None,
+    },
+    SearchEntry {
         page: Page::Notifications,
         title: "Notifications",
         terms: "notifications alerts sounds background always off",
@@ -614,11 +621,7 @@ fn matching_entries(s: &Workspace, query: &str) -> Vec<Hit> {
 
 fn choose_result(s: &mut Workspace, entry: &Hit, tx: &mut Tx) {
     let l = live_mut(s);
-    l.panels.settings_page = entry.page;
-    l.panels.settings_menu = None;
-    l.panels.settings_search.clear();
-    l.panels.settings_search.focused = false;
-    l.panels.settings_search_cursor = None;
+    super::select_page(l, entry.page);
     if entry.page == Page::Remote && !matches!(entry.target, Target::Machine(..)) {
         crate::remote::show_machine_list(l);
         if matches!(
