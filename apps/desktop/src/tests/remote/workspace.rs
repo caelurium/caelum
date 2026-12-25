@@ -49,10 +49,14 @@ fn new_vm_draft_stays_in_its_tab_until_send() {
         &format!("remote-draft-{id}"),
         "Keep the earlier draft",
     );
-    click(&mut rt, "search-sessions");
-    fill(&mut rt, "session-search", "No such session");
     click(&mut rt, "toggle-archived");
-    click(&mut rt, "new-session");
+    click(&mut rt, "search-sessions");
+    assert_eq!(
+        element(&rt, "session-search").label.as_deref(),
+        Some("Search archived sessions")
+    );
+    fill(&mut rt, "session-search", "No such session");
+    click(&mut rt, "thread-tabs-new");
 
     let c = &live(&rt.state).app.remote.saved.checkouts[id];
     assert_eq!(c.thread.conversation(), Some("thread-example"));

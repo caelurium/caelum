@@ -16,12 +16,13 @@ use std::{collections::HashSet, rc::Rc};
 
 use super::select_feed;
 use caelum_core::application::{FeedSession, Scope, Workspace as Application};
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, icon, row, text};
 use rune_kit::{Kit, ScrollBar, ScrollBarStyle, glyphs};
 
 use super::{live, live_mut};
 use crate::{
     PLUS, Workspace,
+    context::EditMenu,
     panels::{Panels, Screen},
     quiet_button, ui,
 };
@@ -387,12 +388,12 @@ fn threads(s: &Workspace, k: &Kit) -> El {
     } else {
         list::flat(k, items, false, project)
     };
-    root.child(action_bar(s, k, project, &feed))
-        .children(
-            l.panels
-                .searching_sessions
-                .then(|| search_field(&l.panels.sessions, false, l.panels.archived, k)),
-        )
+    let header = if l.panels.searching_sessions {
+        search_bar(&l.panels, k)
+    } else {
+        action_bar(s, k, project, &feed)
+    };
+    root.child(header)
         .child(feed::retain_order(scroll(l, body, k, order)))
 }
 
@@ -404,8 +405,17 @@ fn scoped_sidebar(
     rows: Rc<Vec<FeedSession>>,
 ) -> El {
     let items = Rc::new(rows.iter().cloned().map(Item::Thread).collect::<Vec<_>>());
+    let label = "Search sessions";
+    let field = ui::picker::sidebar(
+        ui::picker::input(&filter.search, label, label, k).on_input_key(on_key),
+        "scoped-session-search",
+        &filter.search,
+        |s| Some(&mut live_mut(s).commands.sessions.as_mut()?.search),
+        crate::commands::sessions::search_changed,
+        k,
+    );
     root.child(filter.header(live(s), rows.len(), k))
-        .child(search_field(&filter.search, true, false, k))
+        .child(field.key("session-search-field"))
         .children(filter.notice(live(s)).map(|msg| ui::caption(msg, k).wrap()))
         .child(scroll(
             live(s),
@@ -526,7 +536,6 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
     // The archive flattens the list without changing its project scope.
     let all = feed.by_project(&l.app, false);
     let chats = *feed == Feed::General;
-    let search_open = l.panels.searching_sessions;
     let label = "Search sessions · ⌘F";
     let search = if all {
         let face = row()
@@ -539,13 +548,10 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
         ui::inline_action(face.radius(k.radius.md), k)
             .label(ui::shortcut(label))
             .help(ui::shortcut(label))
-            .expanded(search_open)
     } else {
-        quiet_button(&glyphs::SEARCH, label)
-            .expanded(search_open)
-            .build(k)
+        quiet_button(&glyphs::SEARCH, label).build(k)
     }
-    .on_press(toggle_search)
+    .on_press(open_search)
     .key("search-sessions");
     let scope = if chats {
         text("Chats")
@@ -616,35 +622,26 @@ fn action_bar(s: &Workspace, k: &Kit, project: Option<&str>, feed: &Feed) -> El 
         }))
 }
 
-fn search_field(search: &TextEdit, scoped: bool, archived: bool, k: &Kit) -> El {
-    let label = if archived {
-        "Search archived sessions"
+fn search_bar(panels: &Panels, k: &Kit) -> El {
+    let (label, placeholder) = if panels.archived {
+        ("Search archived sessions", "Search archive")
     } else {
-        "Search sessions"
+        ("Search sessions", "Search sessions")
     };
-    let input = ui::picker::input(search, label, label, k).on_input_key(on_key);
-    let field = if scoped {
-        ui::picker::sidebar(
-            input,
-            "scoped-session-search",
-            search,
-            |s| Some(&mut live_mut(s).commands.sessions.as_mut()?.search),
-            crate::commands::sessions::search_changed,
-            k,
+    let input = ui::picker::input(&panels.sessions, label, placeholder, k)
+        .on_input_key(on_key)
+        .edit_menu("session-search", |s| Some(&mut live_mut(s).panels.sessions));
+    ui::picker::search(input, k)
+        .key("session-search-field")
+        .pl(6.)
+        .gap(6.)
+        .child(
+            quiet_button(&glyphs::CLOSE, "Close search")
+                .help("Close search · Esc")
+                .on_press(close_search)
+                .build(k)
+                .key("session-search-close"),
         )
-    } else {
-        ui::picker::sidebar(
-            input,
-            "session-search",
-            search,
-            |s| Some(&mut live_mut(s).panels.sessions),
-            // Feed polling resets the cursor on query changes. Invalidating
-            // the scope here would also refresh every project's PRs per edit.
-            |_, _| {},
-            k,
-        )
-    };
-    field.key("session-search-field")
 }
 
 fn search_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -669,14 +666,6 @@ fn search_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         live_mut(s).feed.search_cursor = Some(rows[i].clone());
     }
     true
-}
-
-fn toggle_search(s: &mut Workspace, tx: &mut Tx) {
-    if live(s).panels.searching_sessions {
-        close_search(s, tx);
-    } else {
-        open_search(s, tx);
-    }
 }
 
 fn open_search(s: &mut Workspace, tx: &mut Tx) {
