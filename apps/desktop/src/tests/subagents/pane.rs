@@ -5,6 +5,9 @@ const LAYOUT: &str = "subagent-drawer-row-0-opencode-tool-layout";
 const CHECKS: &str = "subagent-drawer-row-0-opencode-tool-checks";
 const LAYOUT_TAB: &str = "subagent-tab-0-opencode-tool-layout";
 const CHECKS_TAB: &str = "subagent-tab-0-opencode-tool-checks";
+const SCROLL: &str = "subagent-detail-scroll";
+const PROMPT: &str = "subagent-detail-prompt";
+const FOOTER: &str = "subagent-detail-footer";
 
 fn contents(rt: &Runtime<Workspace>, key: &str) -> String {
     let path = element(rt, key).path;
@@ -16,14 +19,19 @@ fn contents(rt: &Runtime<Workspace>, key: &str) -> String {
         .join("\n")
 }
 
+fn pane(size: (f32, f32)) -> Runtime<Workspace> {
+    let mut rt = design_runtime("", size);
+    rt.update(|s, _| crate::subagents::pane_scene(s));
+    advance(&mut rt, 0.3);
+    rt
+}
+
 #[test]
 fn completed_tasks_use_the_whole_pane_and_keep_their_tabs() {
     let families = spec().families;
     let _fonts = rune::text::with_families(families.0, families.1);
     for size in [(800., 620.), (1280., 1000.)] {
-        let mut rt = design_runtime("", size);
-        rt.update(|s, _| crate::subagents::pane_scene(s));
-        advance(&mut rt, 0.3);
+        let mut rt = pane(size);
         assert_small_list(&rt, "2 done · 2 subagents");
         assert!(rt.find("subagent-drawer-stop-all").is_none());
         assert!(rt.find(LAYOUT_TAB).is_none());
@@ -56,15 +64,25 @@ fn completed_tasks_use_the_whole_pane_and_keep_their_tabs() {
         assert!(rt.find("subagents-scroll").is_none());
         assert!(rt.find("subagents-summary").is_none());
         assert_eq!(element(&rt, LAYOUT_TAB).role, "tab");
-        assert!(element(&rt, "subagent-detail-scroll").visible[3] > pane[3] - 120.);
-        assert!(
-            contents(&rt, "subagent-detail-scroll")
-                .contains("Both the desktop app and the CLI use it.")
-        );
-        click(&mut rt, LIST);
+        assert_eq!(element(&rt, LAYOUT_TAB).fill, rune::Color::TRANSPARENT);
+        assert!(element(&rt, SCROLL).visible[3] > pane[3] - 140.);
+        let detail = contents(&rt, SCROLL);
+        assert!(detail.contains("From event to screen"), "{detail}");
+        assert!(detail.contains("Both the desktop app and the CLI use it."));
+        assert!(!detail.contains("###") && !detail.contains('`'));
+        assert_eq!(contents(&rt, FOOTER), "GPT-5.4\nCompleted in 13s");
+        let dock = element(&rt, FOOTER).rect;
+        assert!(pane[1] + pane[3] - dock[1] - dock[3] < 20.);
+        click(&mut rt, "subagent-detail-back");
         assert_small_list(&rt, "2 done · 2 subagents");
         click(&mut rt, CHECKS);
-        assert!(contents(&rt, "subagent-detail-scroll").contains("Run make check"));
+        let recorded = contents(&rt, SCROLL);
+        assert!(
+            recorded.contains("make check") && recorded.contains("Workflow"),
+            "{recorded}"
+        );
+        assert!(!recorded.contains("task_result") && !recorded.contains(['#', '`']));
+        assert_eq!(contents(&rt, FOOTER), "Claude Sonnet 4.6\nCompleted in 5s");
         for key in [LAYOUT_TAB, CHECKS_TAB] {
             let tab = element(&rt, key);
             assert!(tab.visible[2] >= tab.rect[2] - 1., "{tab:?}");
@@ -80,6 +98,94 @@ fn completed_tasks_use_the_whole_pane_and_keep_their_tabs() {
         assert_eq!(live::live(&rt.state).app.selected, Some(0));
         assert_small_list(&rt, "2 done · 2 subagents");
     }
+}
+
+#[test]
+fn delegated_prompt_and_grouped_work_expand_independently() {
+    let mut rt = pane((800., 620.));
+    click(&mut rt, LAYOUT);
+    let fold = "subagent-work-fold-opencode-tool-manifest";
+    let last_line = "Return a short guide with links to the relevant files.";
+    assert_eq!(element(&rt, PROMPT).expanded, Some(false));
+    assert!(contents(&rt, PROMPT).contains("Find the desktop entry point"));
+    assert!(!contents(&rt, SCROLL).contains(last_line));
+    assert_eq!(element(&rt, fold).expanded, Some(false));
+    click(&mut rt, PROMPT);
+    assert_eq!(element(&rt, PROMPT).expanded, Some(true));
+    assert_eq!(contents(&rt, SCROLL).matches(last_line).count(), 1);
+    click(&mut rt, LIST);
+    click(&mut rt, CHECKS);
+    assert_eq!(element(&rt, PROMPT).expanded, Some(false));
+    click(&mut rt, LAYOUT_TAB);
+    assert_eq!(element(&rt, PROMPT).expanded, Some(true));
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    assert_eq!(element(&rt, PROMPT).expanded, Some(false));
+    click(&mut rt, PROMPT);
+    click(&mut rt, PROMPT);
+    assert!(!contents(&rt, SCROLL).contains(last_line));
+
+    let child = live::live(&rt.state)
+        .app
+        .subagent_session(0, "ses_layout")
+        .unwrap();
+    let read = format!("tool-{child}-opencode-tool-manifest");
+    assert!(rt.find(&read).is_none());
+    click(&mut rt, fold);
+    assert!(rt.find(&read).is_some());
+    assert!(contents(&rt, SCROLL).contains("Cargo.toml"));
+    click(&mut rt, fold);
+    assert!(rt.find(&read).is_none());
+    assert_eq!(live::live(&rt.state).app.selected, Some(0));
+}
+
+#[test]
+fn transcript_and_recorded_links_open_files_in_their_own_sessions() {
+    for (task, path) in [(LAYOUT, "apps/desktop/src/main.rs"), (CHECKS, "Makefile")] {
+        let mut rt = pane((1280., 1000.));
+        click(&mut rt, task);
+        let app = &live::live(&rt.state).app;
+        let owner = if task == LAYOUT {
+            app.subagent_session(0, "ses_layout").unwrap()
+        } else {
+            0
+        };
+        assert_eq!(element(&rt, path).role, "link");
+        click(&mut rt, path);
+        let l = live::live(&rt.state);
+        let project = &l.app.sessions[owner].scope.project;
+        assert_eq!(l.app.selected, Some(owner));
+        assert_eq!(l.panels.inspector, crate::panels::Screen::Files);
+        assert_eq!(
+            l.app.services.checkouts[project].selected_file.as_deref(),
+            Some(path)
+        );
+    }
+}
+
+#[test]
+fn a_reused_child_keeps_the_earlier_launch_report() {
+    let mut rt = pane((800., 620.));
+    rt.update(|s, _| {
+        let entries = &mut live::live_mut(s).app.sessions[0].conversation.entries;
+        let layout = entries.last_mut().unwrap();
+        let mut follow_up = layout.clone();
+        follow_up.id = "opencode-tool-follow-up".into();
+        layout.output =
+            "<task_result>### First pass\n\nUse `Vec<Entry>` for history.</task_result>".into();
+        entries.push(follow_up);
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, LAYOUT);
+    let first = contents(&rt, SCROLL);
+    assert!(
+        first.contains("First pass") && first.contains("Vec<Entry>"),
+        "{first}"
+    );
+    assert!(!first.contains("From event to screen"));
+    click(&mut rt, LIST);
+    click(&mut rt, "subagent-drawer-row-0-opencode-tool-follow-up");
+    assert!(contents(&rt, SCROLL).contains("From event to screen"));
 }
 
 #[test]
@@ -106,7 +212,8 @@ fn waiting_rows_surface_the_request_and_respond_in_the_child() {
     );
     assert!(contents(&rt, row).contains(question));
     click(&mut rt, row);
-    assert!(contents(&rt, "subagent-detail-scroll").contains(question));
+    let detail = contents(&rt, "subagent-detail-0-opencode-tool-explore");
+    assert!(detail.contains("Waiting for input") && detail.contains(question));
     assert!(rt.find("subagent-detail-stop").is_some());
     click(&mut rt, "subagent-detail-respond");
     let l = live::live(&rt.state);
@@ -139,7 +246,12 @@ fn failed_launch_shows_a_clean_report_and_no_stop_action() {
     assert!(!hint.contains(['<', '>', '*']) && !hint.contains("Failed"));
     click(&mut rt, row);
     assert!(rt.find("subagent-detail-stop").is_none());
-    assert!(!contents(&rt, "subagent-detail-scroll").contains("background-result"));
+    let report = contents(&rt, SCROLL);
+    assert!(
+        report.starts_with("Error") && report.contains("The router timed out."),
+        "{report}"
+    );
+    assert!(!report.contains("background-result"));
 }
 
 #[test]
@@ -245,5 +357,27 @@ fn streamed_text_replaces_the_live_hint_without_exposing_provider_markup() {
         assert!(l.apply_events([delta("Last line.")]));
     });
     advance(&mut rt, 0.1);
-    assert!(contents(&rt, "subagent-detail-scroll").contains("Last line."));
+    assert!(contents(&rt, SCROLL).contains("Last line."));
+    assert!(contents(&rt, FOOTER).contains("Running · "));
+    rt.update(|s, _| {
+        live::live_mut(s).apply_events([delta(&"\n\nNext paragraph.".repeat(48))]);
+    });
+    advance(&mut rt, 0.5);
+    assert_eq!(rt.scroll_at_bottom(SCROLL), Some(true));
+    let (x, y) = rt.find(SCROLL).unwrap();
+    rt.wheel(x, y, 240.);
+    advance(&mut rt, 0.3);
+    assert_eq!(rt.scroll_at_bottom(SCROLL), Some(false));
+    let end = "subagent-detail-end";
+    assert_eq!(element(&rt, end).label.as_deref(), Some("Scroll to end"));
+    rt.update(|s, _| {
+        live::live_mut(s).apply_events([delta("\n\n**Finished** tracing.")]);
+    });
+    advance(&mut rt, 0.3);
+    assert_eq!(rt.scroll_at_bottom(SCROLL), Some(false));
+    click(&mut rt, end);
+    advance(&mut rt, 0.5);
+    assert_eq!(rt.scroll_at_bottom(SCROLL), Some(true));
+    assert!(rt.find(end).is_none());
+    assert!(contents(&rt, SCROLL).contains("Finished tracing."));
 }

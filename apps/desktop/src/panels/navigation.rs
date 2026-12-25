@@ -332,7 +332,12 @@ impl Panels {
 }
 
 /// Details own their header. A page lends the same controls to the window titlebar.
-pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> (El, Option<El>) {
+pub(crate) fn route_view(
+    s: &Workspace,
+    k: &Kit,
+    reduced: bool,
+    layers: &mut Vec<El>,
+) -> (El, Option<El>) {
     let l = live(s);
     let Some(route) = l.panels.route().filter(|_| !l.panels.stale_page(l)) else {
         return (col(), None);
@@ -342,7 +347,7 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> (El, O
         body,
         heading,
         media_actions,
-    } = route.content.view(s, k, layers);
+    } = route.content.view(s, k, reduced, layers);
     let page = l.panels.placement(l.window_width.get()) == Some(Placement::Page);
     let view = col()
         .key("workspace-route")

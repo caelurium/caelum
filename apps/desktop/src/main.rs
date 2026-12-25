@@ -468,7 +468,7 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
     let page = route == Some(panels::Placement::Page);
     let mut page_header = None;
     let main = if page {
-        let (view, header) = panels::route_view(s, &k, &mut layers);
+        let (view, header) = panels::route_view(s, &k, reduced, &mut layers);
         page_header = header;
         view
     } else if layout.inspector_in_main {
@@ -622,7 +622,7 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
             },
             if inspector_pane.is_open() {
                 let body = if route == Some(panels::Placement::Detail) {
-                    panels::route_view(s, &k, &mut layers).0
+                    panels::route_view(s, &k, reduced, &mut layers).0
                 } else {
                     inspector(s, &k)
                 };

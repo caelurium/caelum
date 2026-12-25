@@ -96,7 +96,22 @@ pub(super) fn plain(value: &str) -> String {
     }
 }
 
-fn snippet(value: &str) -> Option<String> {
+// Only unwrap the provider envelope. Tags inside code, links and indentation
+// are part of the Markdown report, unlike the compact list excerpt.
+pub(super) fn report(value: &str) -> String {
+    static ENVELOPE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?s)^<(task_result|background-result|subagent|result)\b(?:[^>"']|"[^"]*"|'[^']*')*>"#).unwrap()
+    });
+    let trimmed = value.trim();
+    if let Some(open) = ENVELOPE.captures(trimmed)
+        && let Some(body) = trimmed[open[0].len()..].strip_suffix(&format!("</{}>", &open[1]))
+    {
+        return visible_text(body.trim_matches(['\n', '\r']));
+    }
+    visible_text(value)
+}
+
+pub(super) fn snippet(value: &str) -> Option<String> {
     if value.is_empty() {
         return None;
     }

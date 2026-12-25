@@ -44,6 +44,14 @@ pub struct State {
 }
 
 impl State {
+    pub(crate) fn collapse_prompt(&mut self, tx: &mut Tx) -> bool {
+        if self.tabs.collapse_prompt() {
+            tx.keep_on_screen(detail::PROMPT);
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn peeking(&self, index: usize) -> bool {
         self.visible_children.borrow().contains(&index)
     }
@@ -391,7 +399,7 @@ pub(super) fn short_model(model: &str) -> &str {
     model.rsplit_once('/').map_or(model, |(_, name)| name)
 }
 
-pub(crate) fn panel(s: &Workspace, k: &Kit) -> Content {
+pub(crate) fn panel(s: &Workspace, k: &Kit, reduced: bool) -> Content {
     let state = &live(s).subagents;
     let Some(index) = state.owner else {
         return ui::caption("Select a session to inspect its subagents.", k).into();
@@ -402,9 +410,21 @@ pub(crate) fn panel(s: &Workspace, k: &Kit) -> Content {
     state.visible_children.borrow_mut().clear();
     state.next_age.set(None);
     let body = if let Some(item) = selected {
-        state.visible_children.borrow_mut().extend(item.child_index);
+        // A later launch can reuse the same child. Its conversation no longer
+        // belongs to a finished task that has its own recorded result.
+        let historical = item.outcome != Outcome::Running
+            && !item.needs_input
+            && !item.output.is_empty()
+            && item.child_index.is_some()
+            && items.iter().any(|other| {
+                other.owner_index == item.owner_index
+                    && other.child_index == item.child_index
+                    && other.order > item.order
+            });
+        let child = item.child_index.filter(|_| !historical);
+        state.visible_children.borrow_mut().extend(child);
         state.show_timer(current_now, item.outcome, &item.timing);
-        detail::view(s, k, index, item)
+        detail::view(s, k, index, item, child, reduced)
     } else {
         list(s, k, index, &items, current_now)
     };
@@ -460,11 +480,15 @@ fn controls(state: &State, items: &[RowItem], k: &Kit) -> El {
         .child(ui::divider(k))
 }
 
+pub(super) fn footer_row() -> El {
+    row().w_full().center_y().pt(8.).px(6.).gap(8.)
+}
+
 fn footer(index: usize, items: &[RowItem], k: &Kit) -> El {
     let total = items.len();
     let noun = if total == 1 { "subagent" } else { "subagents" };
     let summary = format!("{} · {total} {noun}", summary::counts(items, "done"));
-    let mut footer = row().w_full().center_y().pt(8.).px(6.).gap(8.).child(
+    let mut footer = footer_row().child(
         ui::caption(&summary, k)
             .key("subagents-summary")
             .min_w(0.)

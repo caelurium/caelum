@@ -4,8 +4,9 @@ use crate::{
     live::{live, live_mut},
     quiet_button, ui,
 };
-use rune::{El, Tx, icon, row, text};
+use rune::{El, Tx, row};
 use rune_kit::{Kit, glyphs};
+use std::collections::HashSet;
 
 const LIST: &str = "subagents-tab-list";
 type Task = (usize, String);
@@ -14,6 +15,8 @@ type Task = (usize, String);
 pub(super) struct Tabs {
     open: Vec<Task>,
     pub active: Option<Task>,
+    expanded: HashSet<Task>,
+    pub above_end: bool,
 }
 
 pub(super) fn open(s: &mut Workspace, parent: usize, id: &str, tx: &mut Tx) {
@@ -25,13 +28,45 @@ pub(super) fn open(s: &mut Workspace, parent: usize, id: &str, tx: &mut Tx) {
             l.sync_editors();
         }
     }
-    l.subagents.tabs.active = Some(task);
+    l.subagents.tabs.select(Some(task));
     let key = format!("subagent-tab-{parent}-{id}");
     tx.scroll_into_view(&key);
     tx.focus_when_shown(key, tx.press_point().is_none());
 }
 
+pub(super) fn list(s: &mut Workspace, tx: &mut Tx) {
+    live_mut(s).subagents.tabs.select(None);
+    tx.focus(LIST, tx.press_point().is_none());
+}
+
 impl Tabs {
+    fn select(&mut self, task: Option<Task>) {
+        if self.active != task {
+            self.above_end = false;
+            self.active = task;
+        }
+    }
+
+    pub fn prompt_expanded(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|id| self.expanded.contains(id))
+    }
+
+    pub fn collapse_prompt(&mut self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|id| self.expanded.remove(id))
+    }
+
+    pub fn toggle_prompt(&mut self) {
+        if !self.collapse_prompt()
+            && let Some(task) = &self.active
+        {
+            self.expanded.insert(task.clone());
+        }
+    }
+
     pub fn view<'a>(
         &self,
         s: &Workspace,
@@ -65,66 +100,20 @@ impl Tabs {
             }
             children = children.child(task_tab(s, k, task, &item.description, active, limit));
         }
-        let list = tab(k, "Subagents", selected.is_none())
+        let list = ui::segment("Subagents", selected.is_none(), k)
             .key(LIST)
-            .px(8.)
-            .gap(6.)
-            .child(
-                icon(&ui::SUBAGENTS, 14.)
-                    .color(k.c.icon_muted)
-                    .a11y_hidden(),
-            )
-            .child(title(k, "Subagents", selected.is_none()))
-            .on_press(|s: &mut Workspace| live_mut(s).subagents.tabs.active = None);
-        let list = if self.open.is_empty() {
-            list.fill(rune::Color::TRANSPARENT)
-        } else {
-            list
-        };
-        let bar = row()
-            .role("tablist")
+            .press_on_return()
+            .on_press(list);
+        let bar = ui::tab_list()
             .label("Subagents")
             .focus_group()
             .focus_follows()
             .grow(1.)
             .min_w(0.)
-            .gap(4.)
-            .center_y()
             .child(list)
             .child(children.child(rune::el().w(6.)));
         (bar, selected)
     }
-}
-
-fn tab(k: &Kit, title: &str, selected: bool) -> El {
-    let tab = row().h(30.).center_y().radius(k.radius.md);
-    k.interactive(if selected {
-        tab.fill(ui::tonal_fill(k))
-    } else {
-        tab
-    })
-    .role("tab")
-    .label(title)
-    .hover_group()
-    .focusable(true)
-    .press_on_return()
-    .focus_selected(selected)
-    .focus_ring(1.5, -1.5, k.c.border_focus)
-}
-
-fn title(k: &Kit, name: &str, selected: bool) -> El {
-    text(name)
-        .font(k.ty.ui_medium)
-        .color(if selected {
-            k.c.text_base
-        } else {
-            k.c.text_muted
-        })
-        .group_color(k.c.text_base)
-        .truncate()
-        .help_when_truncated(name)
-        .shrink()
-        .min_w(0.)
 }
 
 fn task_tab(s: &Workspace, k: &Kit, task: &Task, name: &str, selected: bool, limit: f32) -> El {
@@ -139,9 +128,9 @@ fn task_tab(s: &Workspace, k: &Kit, task: &Task, name: &str, selected: bool, lim
         .on_press(move |s: &mut Workspace, tx: &mut Tx| {
             let tabs = &mut live_mut(s).subagents.tabs;
             tabs.open.retain(|id| id != &closing);
+            tabs.expanded.remove(&closing);
             if tabs.active.as_ref() == Some(&closing) {
-                tabs.active = None;
-                tx.focus(LIST, tx.press_point().is_none());
+                list(s, tx);
             }
         })
         .build(k)
@@ -149,22 +138,23 @@ fn task_tab(s: &Workspace, k: &Kit, task: &Task, name: &str, selected: bool, lim
         .label(format!("Close {name}"))
         .size(20., 24.)
         .group_opacity(if selected || focused { 1. } else { 0. }, 1.);
-    let width = rune::text::measure(name, &[], k.ty.ui_medium, None)
-        .0
-        .ceil()
-        + 34.;
+    let font = rune::TextStyle {
+        weight: 600.,
+        ..k.ty.ui
+    };
+    let width = rune::text::measure(name, &[], font, None).0.ceil() + ui::CHOICE_INSET + 25.;
     let task = task.clone();
-    tab(k, name, selected)
+    let tab = ui::segment(name, selected, k)
         .key(&key)
+        .press_on_return()
         .focus_group()
         .w(width.min(limit))
-        .pl(8.)
         .pr(2.)
         .gap(3.)
-        .child(title(k, name, selected).grow(1.))
         .child(close)
         .on_press(move |s: &mut Workspace, tx: &mut Tx| {
-            live_mut(s).subagents.tabs.active = Some(task.clone());
+            live_mut(s).subagents.tabs.select(Some(task.clone()));
             tx.scroll_into_view(&key);
-        })
+        });
+    if width > limit { tab.help(name) } else { tab }
 }

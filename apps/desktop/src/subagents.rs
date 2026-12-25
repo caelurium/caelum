@@ -457,7 +457,20 @@ pub(crate) fn pane_scene(s: &mut Workspace) {
     parent.conversation = Default::default();
     let start = now().saturating_sub(18_000);
     let earlier = start - 120_000;
-    let report = "The desktop app lives in `apps/desktop`. It renders native views and routes editor actions to the shared workspace.\n\n`crates/caelum-core` owns session state and provider events. Both the desktop app and the CLI use it.";
+    let prompt = "Find the desktop entry point and trace how a provider event reaches the conversation view. Start with the workspace manifest, then follow the imports from the desktop binary into the shared crates.
+
+Identify which layer owns the session history, which layer renders messages, and where a new client would subscribe to changes. Check whether the CLI uses the same state.
+
+Return a short guide with links to the relevant files. Keep the investigation read-only.";
+    let report = "The desktop app lives in `apps/desktop`. It renders native views and sends editor actions to the shared workspace.
+
+### From event to screen
+
+- [main.rs](apps/desktop/src/main.rs) builds the window and lays out the conversation.
+- [events.rs](apps/desktop/src/live/events.rs) applies provider updates to the active session.
+- [transcript.rs](apps/desktop/src/live/transcript.rs) turns visible entries into messages and groups related tool calls.
+
+**Session state** lives in `crates/caelum-core`. Both the desktop app and the CLI use it.";
     parent.conversation.history(Provider::OpenCode, &[
         json!({"id":"prompt", "type":"user", "text":"Find the desktop entry points and the checks to run before a change."}),
         json!({"id":"tasks","type":"assistant","time":{"created":earlier,"completed":start+13_000},"content":[
@@ -465,10 +478,10 @@ pub(crate) fn pane_scene(s: &mut Workspace) {
                 "status":"completed","time":{"start":earlier,"end":earlier+5000},
                 "input":{"agent":"explore","description":"Check the test workflow","model":"opencode/claude-sonnet-4-6","prompt":"Identify the checks used by CI."},
                 "metadata":{"sessionID":"ses_checks"},
-                "content":[{"type":"text","text":"<task_result>Run `make check` for lint and tests.</task_result>"}]}},
+                "content":[{"type":"text","text":"<task_result>Run `make check` for lint and tests.\n\n### Workflow\n\n- See the [Makefile](Makefile) for the full check target.\n- Use `make previews` to review theme changes.</task_result>"}]}},
             {"id":"layout","type":"tool","name":"subagent","state":{
                 "status":"completed","time":{"start":start,"end":start+13_000},
-                "input":{"agent":"explore","description":"Repo layout recon","model":"openai/gpt-5.4","prompt":"Find the desktop entry point and the boundary between the UI and shared session state."},
+                "input":{"agent":"explore","description":"Repo layout recon","model":"openai/gpt-5.4","prompt":prompt},
                 "metadata":{"sessionID":"ses_layout"},
                 "content":[{"type":"text","text":report}]}}
         ]}),
@@ -485,6 +498,7 @@ pub(crate) fn pane_scene(s: &mut Workspace) {
     );
     let child = l.app.peek_subagent(0, "opencode-tool-layout").unwrap();
     l.app.sessions[child].conversation.history(Provider::OpenCode, &[
+        json!({"id":"delegation","type":"user","text":prompt}),
         json!({"id":"work","type":"assistant","time":{"created":start,"completed":start+13_000},"content":[
             {"id":"manifest","type":"tool","name":"read","state":{"status":"completed","input":{"filePath":"Cargo.toml"},"time":{"start":start,"end":start+500}}},
             {"id":"main","type":"tool","name":"read","state":{"status":"completed","input":{"filePath":"apps/desktop/src/main.rs"},"time":{"start":start+1000,"end":start+1800}}},

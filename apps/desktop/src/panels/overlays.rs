@@ -276,13 +276,19 @@ impl Overlay {
         }
     }
 
-    pub(super) fn view(&self, s: &Workspace, k: &Kit, menus: &mut Vec<El>) -> Content {
+    pub(super) fn view(
+        &self,
+        s: &Workspace,
+        k: &Kit,
+        reduced: bool,
+        menus: &mut Vec<El>,
+    ) -> Content {
         let body = match self {
             Self::Standard(screen) => match screen {
                 StandardOverlay::Settings => crate::settings::view(s, k, menus),
                 StandardOverlay::VmSetup => crate::remote::setup_page(s, k),
                 StandardOverlay::Worktrees => crate::overview::worktrees::scoped(s, k, menus),
-                StandardOverlay::Subagents => return crate::subagents::panel(s, k),
+                StandardOverlay::Subagents => return crate::subagents::panel(s, k, reduced),
                 StandardOverlay::Runner => crate::runner::panel(s, k),
                 StandardOverlay::Timeline => crate::commands::timeline(s, k),
                 StandardOverlay::Stats => crate::overview::statistics::view(s, k),
@@ -329,7 +335,7 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         body,
         heading,
         media_actions,
-    } = payload.view(s, k, &mut menus);
+    } = payload.view(s, k, true, &mut menus);
     let padding = 24.0;
     let frame = col()
         .w_full()

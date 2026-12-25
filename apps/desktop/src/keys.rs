@@ -84,6 +84,13 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     {
         return true;
     }
+    if ev.key == Key::Escape
+        && let Some(l) = &mut s.live
+        && l.panels.route_screen() == Some(panels::Screen::Subagents)
+        && l.subagents.collapse_prompt(tx)
+    {
+        return true;
+    }
     if let Some(l) = &s.live
         && l.panels.route_id().is_some()
     {

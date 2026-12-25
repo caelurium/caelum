@@ -640,8 +640,10 @@ EXPECTATIONS = {
         for view, expect in (
             ("list", Expect((("tab", "Subagents"), ("button", "Inspect subagent Repo layout recon")),
                             texts=("2 done · 2 subagents", "13s", "5s", "Claude Sonnet 4.6 · Run make check"))),
-            ("detail", Expect((("tab", "Subagents"), ("tab", "Repo layout recon"), ("button", "Open session")),
-                              texts=("Activity", "Output", "Both the desktop app and the CLI use it."))),
+            ("detail", Expect((("tab", "Subagents"), ("tab", "Repo layout recon"), ("button", "Back to subagents"),
+                               ("button", "Task"), ("button", "2 reads · 1 tool call"), ("button", "Open session")),
+                              texts=("From event to screen", "Both the desktop app and the CLI use it.", "Completed in 13s"),
+                              collapsed="subagent-detail-prompt")),
         )
     },
     "thread-subagents": Expect((("button", "2 queued"), ("button", "Stop all")), texts=("1 waiting · 6 running",)),

@@ -115,6 +115,9 @@ pub(super) fn timeline_row(
         .gap(density.row_gap);
     let session = &live.app.sessions[index];
     let Some(entries) = entries else {
+        if prefix == SUBAGENT {
+            return content.child(older_messages(index, session.loading(), k));
+        }
         content = content.children(crate::subagents::parent(s, k, index));
         if let Some(error) = &live.app.error {
             content = content.child(text(error).font(k.ty.ui).color(k.c.text_accent).wrap());
@@ -191,10 +194,9 @@ pub(super) fn timeline_row(
     {
         let row_id = session.transcript_id(entry);
         let source = session.previous_scope(entry).unwrap_or(&session.scope);
-        let mut item = col()
-            .w_full()
-            .gap(density.item_gap)
-            .key(format!("live-entry-{index}-{row_id}"));
+        let pane = if prefix == SUBAGENT { SUBAGENT } else { "live" };
+        let entry_key = format!("{pane}-entry-{index}-{row_id}");
+        let mut item = col().w_full().gap(density.item_gap).key(&entry_key);
         match entry.kind() {
             EntryKind::User => {
                 let (_, files) = caelum_core::application::split_context(&entry.text);
@@ -258,10 +260,11 @@ pub(super) fn timeline_row(
             }
             EntryKind::Assistant => {
                 let message = caelum_core::application::presentation::entry_text(entry);
-                if let Some(mark) = live
-                    .catchup
-                    .local(index)
-                    .filter(|mark| mark.reply == row_id)
+                if prefix != SUBAGENT
+                    && let Some(mark) = live
+                        .catchup
+                        .local(index)
+                        .filter(|mark| mark.reply == row_id)
                 {
                     item = item.child(
                         mark.divider(caelum_core::application::FeedSession::Local(index), k),
@@ -337,7 +340,7 @@ pub(super) fn timeline_row(
             item,
             index,
             start,
-            format!("live-entry-{index}-{row_id}"),
+            entry_key,
             (entry.kind() == EntryKind::User
                 && !entry.optimistic()
                 && session.previous_scope(entry).is_none())

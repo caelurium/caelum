@@ -30,7 +30,7 @@ pub(crate) use heading::{heading, session_badges, session_heading};
 pub(crate) use menus::archive_disabled;
 pub use menus::{delete_confirmation, new_general_session, overlays};
 pub(crate) use navigation::select_feed;
-pub(crate) use reading::{Bookmark, Place, ScrollFrame};
+pub(crate) use reading::{Bookmark, Place, ScrollFrame, jump_button};
 pub use runtime::setup;
 pub(crate) use sidebar::SESSION_ROW_HEIGHT;
 pub(crate) use sidebar::age as short_age;
