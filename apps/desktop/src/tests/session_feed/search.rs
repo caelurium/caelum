@@ -29,7 +29,6 @@ fn narrow_header_keeps_search_and_project_switching_clear_of_hover_actions() {
             search.accessible_name.as_deref(),
             Some(crate::ui::shortcut("Search sessions · ⌘F").as_ref())
         );
-        assert_eq!(search.expanded, Some(false));
         let (x, y) = rt.find("search-sessions").unwrap();
         rt.pointer_move(x, y);
         advance(&mut rt, 0.3);
@@ -59,9 +58,47 @@ fn narrow_header_keeps_search_and_project_switching_clear_of_hover_actions() {
             right = action.rect[0] + action.rect[2];
         }
         assert!(right <= bar.rect[0] + bar.rect[2]);
-        click(&mut rt, "search-sessions");
-        assert!(element(&rt, "session-search").focused);
-        assert_eq!(element(&rt, "search-sessions").expanded, Some(true));
+    }
+}
+
+#[test]
+fn search_replaces_each_sidebar_header_without_moving_the_list() {
+    for (width, size) in [(312., (1280., 1000.)), (220., (800., 620.))] {
+        for scene in ["session-feed", "session-feed-current", "session-feed-chats"] {
+            let mut rt = design_runtime(scene, size);
+            rt.update(|s, _| s.sidebar.set_width(width));
+            if scene == "session-feed-chats" {
+                click(&mut rt, "nav-chats");
+            }
+            advance(&mut rt, 0.5);
+            let header = element(&rt, "thread-actions").rect;
+            let list = element(&rt, "sidebar-scroll").rect;
+            click(&mut rt, "search-sessions");
+            assert!(rt.find("thread-actions").is_none());
+            assert!(rt.find("search-sessions").is_none());
+            let field = element(&rt, "session-search-field");
+            assert_eq!(field.rect, header);
+            assert_eq!(field.border_color, None);
+            assert_eq!(element(&rt, "sidebar-scroll").rect, list);
+            let input = element(&rt, "session-search");
+            let close = element(&rt, "session-search-close");
+            assert!(input.focused && input.visible == input.rect);
+            assert!(close.focusable && close.visible == close.rect);
+            assert!(input.rect[0] + input.rect[2] <= close.rect[0]);
+            assert!(close.rect[0] + close.rect[2] <= header[0] + header[2]);
+
+            let query = "A search query wider than the sidebar";
+            rt.paste(query);
+            advance(&mut rt, 0.1);
+            assert_eq!(live(&rt.state).panels.sessions.text, query);
+            assert_eq!(element(&rt, "session-search-close").rect, close.rect);
+            assert_eq!(element(&rt, "sidebar-scroll").rect, list);
+            click(&mut rt, "session-search-close");
+            assert!(live(&rt.state).panels.sessions.text.is_empty());
+            assert!(rt.find("session-search").is_none());
+            assert_eq!(element(&rt, "thread-actions").rect, header);
+            assert_eq!(element(&rt, "sidebar-scroll").rect, list);
+        }
     }
 }
 
@@ -253,9 +290,10 @@ fn session_search_navigates_distant_results_without_switching_until_enter() {
     advance(&mut rt, 0.1);
     key(&mut rt, Key::Enter, Mods::default());
     assert_eq!(live(&rt.state).app.selected, Some(0));
-    click(&mut rt, "session-search-clear");
+    click(&mut rt, "session-search-close");
+    click(&mut rt, "search-sessions");
     assert!(element(&rt, "session-search").focused);
-    assert!(rt.find("session-search-clear").is_none());
+    assert!(live(&rt.state).panels.sessions.text.is_empty());
     fill(&mut rt, "session-search", "  historical   rune  ");
     assert!(element(&rt, "live-session-6").item_selected);
     let first_y = element(&rt, "live-session-6").rect[1];

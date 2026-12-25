@@ -178,7 +178,7 @@ fn editing_and_clearing_a_sidebar_search_only_filters_local_results() {
     }
     click(&mut rt, "search-sessions");
     fill(&mut rt, "session-search", "focus");
-    click(&mut rt, "session-search-clear");
+    click(&mut rt, "session-search-close");
     let commands = super::live_mut(&mut rt.state).app.commands();
     assert!(
         !commands
