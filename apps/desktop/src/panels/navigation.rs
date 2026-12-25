@@ -341,7 +341,12 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> (El, O
             back(s, tx);
         }
     };
-    let button = if page {
+    let usage = page && route.content.screen() == Screen::Stats;
+    let button = if usage {
+        crate::quiet_button(&ui::BACK, "Back")
+            .on_press(close)
+            .build(k)
+    } else if page {
         ui::Button::new("Back")
             .icon(&ui::BACK)
             .variant(ButtonVariant::GhostMuted)
@@ -367,7 +372,10 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> (El, O
     .min_w(0.)
     .grow(1.);
     let header = row().w_full().min_w(0.).center_y().gap(8.);
-    let (toolbar, docked) = if page {
+    let (toolbar, docked) = if usage {
+        let controls = crate::overview::statistics::toolbar(s, k, layers);
+        (Some(header.gap(4.).child(button).child(controls)), None)
+    } else if page {
         let bar = header
             .child(button)
             .child(heading)

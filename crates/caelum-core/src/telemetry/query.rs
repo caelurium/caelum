@@ -31,19 +31,34 @@ pub(super) fn read(
             bind,
             |r| r.get(0),
         )?,
-        sessions: db.query_row(
-            &format!(
-                "SELECT count(*) FROM (SELECT DISTINCT provider,project_path,session_id {included})"
-            ),
-            bind,
-            |r| r.get(0),
-        )?,
         range: StatsRange {
             from: filter.from.or(first).unwrap_or_default() as f64,
             to: filter.to.or(last).unwrap_or_default() as f64,
         },
         ..Default::default()
     };
+    // Session IDs are scoped to both a checkout and a provider. A session can
+    // span multiple models and days, so count it before either grouping.
+    let mut sessions = db.prepare(&format!(
+        "SELECT provider, count(*) FROM (
+             SELECT DISTINCT provider,project_path,session_id {included}
+         ) GROUP BY provider"
+    ))?;
+    let mut rows = sessions.query(bind)?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(0)?;
+        let Some(provider) = StatsProvider::ALL.into_iter().find(|p| p.name() == name) else {
+            continue;
+        };
+        let sessions = row.get(1)?;
+        stats.sessions += sessions;
+        stats.providers.push(StatsProviderUsage {
+            provider,
+            sessions,
+            tokens: 0.,
+            cost: 0.,
+        });
+    }
     let mut groups = db.prepare(&format!(
         "SELECT provider, model, sum(steps), sum(input_tokens), sum(output_tokens),
                 sum(reasoning_tokens), sum(cached_tokens), sum(cache_write_tokens),
@@ -79,16 +94,29 @@ pub(super) fn read(
         stats.unpriced += r.get::<_, u64>(9)?;
         stats.estimated_turns += r.get::<_, u64>(10)?;
         add_tokens(&mut stats.tokens, &m.tokens);
+        if let Some(p) = stats
+            .providers
+            .iter_mut()
+            .find(|p| p.provider.name() == m.model.provider_id)
+        {
+            p.tokens += m.tokens.total();
+            p.cost += m.cost;
+        }
         stats.models.push(m);
     }
     let mut days = db.prepare(&format!(
-        "SELECT date(timestamp/1000,'unixepoch') AS day,sum(steps) {included} GROUP BY day ORDER BY day"
+        "SELECT date(timestamp/1000,'unixepoch') AS day, sum(steps),
+                total(input_tokens + output_tokens + reasoning_tokens + cached_tokens + cache_write_tokens),
+                total(estimated_cost_usd)
+         {included} GROUP BY day ORDER BY day"
     ))?;
     stats.activity = days
         .query_map(bind, |r| {
             Ok(StatsActivity {
                 date: r.get(0)?,
                 steps: r.get(1)?,
+                tokens: r.get(2)?,
+                cost: r.get(3)?,
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -120,7 +148,17 @@ fn add_tokens(a: &mut StatsTokens, b: &StatsTokens) {
     a.cache.write += b.cache.write;
 }
 
-pub(super) fn merge(local: &mut OpenCodeStats, server: OpenCodeStats) {
+pub(super) fn merge(local: &mut OpenCodeStats, mut server: OpenCodeStats) {
+    // The server owns OpenCode history; its model provider IDs are upstream
+    // brands, not separate Caelum sessions.
+    if server.sessions > 0 || server.steps > 0 || server.tokens.total() > 0. || server.cost > 0. {
+        server.providers = vec![StatsProviderUsage {
+            provider: StatsProvider::OpenCode,
+            sessions: server.sessions,
+            tokens: server.tokens.total(),
+            cost: server.cost,
+        }];
+    }
     if local.prompts == 0 {
         let (duration, dropped) = (local.duration_ms, local.dropped);
         *local = server;
@@ -139,16 +177,18 @@ pub(super) fn merge(local: &mut OpenCodeStats, server: OpenCodeStats) {
     local.unpriced += server.unpriced;
     local.cost += server.cost;
     add_tokens(&mut local.tokens, &server.tokens);
+    local.providers.extend(server.providers);
     local.models.extend(server.models);
     local.models.sort_by_key(|m| std::cmp::Reverse(m.steps));
-    let mut days = BTreeMap::new();
+    let mut days = BTreeMap::<String, StatsActivity>::new();
     for d in local.activity.drain(..).chain(server.activity) {
-        *days.entry(d.date).or_insert(0) += d.steps;
+        let day = days.entry(d.date.clone()).or_default();
+        day.date = d.date;
+        day.steps += d.steps;
+        day.tokens += d.tokens;
+        day.cost += d.cost;
     }
-    local.activity = days
-        .into_iter()
-        .map(|(date, steps)| StatsActivity { date, steps })
-        .collect();
+    local.activity = days.into_values().collect();
     activity(local);
 }
 

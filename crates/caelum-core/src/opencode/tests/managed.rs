@@ -170,6 +170,11 @@ fn managed_server_lists_creates_restores_prompts_streams_and_shuts_down() {
     let result = provider.session_stats(&project_path, &filter).unwrap();
     assert_eq!(result.sessions, 2);
     assert_eq!(result.tokens.cache.read, 200.0);
+    assert_eq!(
+        (result.activity[0].tokens, result.activity[0].cost),
+        (0., 0.)
+    );
+    assert!(result.providers.is_empty());
     let query: Value =
         serde_json::from_slice(&fs::read(project_path.join("stats-query.json")).unwrap()).unwrap();
     assert_eq!(

@@ -79,16 +79,9 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if ev.key == Key::Escape
         && let Some(l) = &s.live
-        && (l.panels.overlay() == Some(panels::Screen::Stats)
-            || (overview::active(l)
-                && l.overview.tab == overview::Tab::Activity
-                && !l.base_obscured()))
-        && let Some(menu) = l.commands.stats_menu
+        && l.panels.overlay() == Some(panels::Screen::Stats)
+        && overview::statistics::dismiss_menu(s, tx)
     {
-        let c = &mut live::live_mut(s).commands;
-        c.stats_menu = None;
-        c.stats_search.focused = false;
-        tx.focus_when_shown(menu.trigger(), true);
         return true;
     }
     if let Some(l) = &s.live

@@ -189,8 +189,8 @@ On wide windows, the first waiting or unread session is selected automatically.
 [Preview the request, reply and edits](design/previews/rune-dark-overview-unread.png)
 without marking the session read. Approve or deny a command here, or use
 **Open session** to answer a question. **Mark read** clears the unread flag.
-Switch tabs to browse **Pull requests** or **Worktrees**. **Activity & usage**
-shows machines and provider allowances above activity, token and model statistics.
+Switch tabs to browse **Pull requests**, **Worktrees** or **Machines**. Open
+**Usage** from the sidebar footer for token counts, cost and provider limits.
 
 Press Escape to go back without changing your draft. Overview shares the
 conversation sidebar and temporarily tucks away the inspector and terminal.
@@ -614,24 +614,29 @@ a timestamp. Search loaded prompts and replies, or use the bookmark icon in
 the search field to show only saved messages. Press ↑/↓ and Enter to jump to
 the selected message. **Earlier turns** at the top loads more history.
 
-Use `/stats` or **Statistics** in the command palette to filter by date, project
-and provider, including Boat. OpenCode server history takes precedence over
+Open **Usage** from the sidebar footer, `/stats` or **Statistics** in the command
+palette. Choose **Tokens** or **Cost** to filter by date, project and provider,
+including Boat. OpenCode server history takes precedence over
 locally observed OpenCode turns. Other providers and offline OpenCode use
 completed turns observed by Caelum. Observed time is summed turn duration;
 concurrent turns can overlap. Native and managed VM turns belong to their Boat
-checkout. Activity dates are UTC. Hover a bar or use the arrow keys in the chart
-to inspect a day. The total and peak below the bars cover the displayed dates
-(up to 60 days). The token breakdown and per-model usage cover the full filter.
+checkout. Activity dates are UTC. Hover the curve or use the arrow keys in the
+chart to inspect a day. Switch **Breakdown** between **Model** and **Day**.
+Older servers that only report daily steps show a steps curve.
 Locally recorded OpenCode prompts count each completed step. Older records and
-turns without step events count as one step per prompt. The cached input
-percentage is cache reads divided by all input, including cache writes.
-Hover a model name to see its recorded ID.
+turns without step events count as one step per prompt. Hover a model name
+to see its recorded ID.
 
 Turn measurements live in `usage-v1.sqlite3` beside `branches.sqlite3`, with no
 prompts or replies. When a provider omits token usage, Caelum approximates one
 token per four visible message bytes. Costs use reported USD when available,
 otherwise a known model’s standard API rates; they are not subscription charges.
-Unpriced turns are marked and excluded from cost totals.
+Unpriced turns are marked and excluded from cost totals. Cost by type allocates
+each model’s total using its relative API rates. Costs without known rates are
+unattributed.
+
+**Limits** shows the remaining allowance and reset time for each provider
+window. A notch marks how much would remain at an even pace.
 
 ### Optional Resonance export
 

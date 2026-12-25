@@ -21,7 +21,7 @@ fn remote_rows(rt: &Runtime<crate::Workspace>) -> usize {
 }
 
 #[test]
-fn populated_machine_and_usage_rows_fit_inside_their_cards() {
+fn populated_machine_rows_fit_inside_the_overview() {
     for (width, height) in [
         (610.0, 620.0),
         (748.0, 620.0),
@@ -39,7 +39,7 @@ fn populated_machine_and_usage_rows_fit_inside_their_cards() {
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
-        let (x, y) = rt.find("overview-tab-activity").unwrap();
+        let (x, y) = rt.find("overview-tab-machines").unwrap();
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         for _ in 0..10 {
@@ -47,19 +47,13 @@ fn populated_machine_and_usage_rows_fit_inside_their_cards() {
         }
         let elements = rt.elements();
         let pane = rt.presented("main-pane").unwrap().0;
-        if width >= 800. {
-            let machines = rt.presented("overview-machines").unwrap().0;
-            let allowances = rt.presented("overview-allowances").unwrap().0;
-            assert_eq!(machines[1], allowances[1]);
-            assert!(machines[0] + machines[2] <= allowances[0]);
-        }
-        for key in ["overview-card-machines", "overview-card-usage"] {
+        {
+            let key = "overview-machines";
             let body = elements
                 .iter()
                 .find(|e| e.key.as_deref() == Some(key))
                 .unwrap();
-            let parent = body.path.rsplit_once('/').unwrap().0;
-            let [x, y, w, h] = elements.iter().find(|e| e.path == parent).unwrap().rect;
+            let [x, y, w, h] = body.rect;
             assert!(
                 x >= pane[0] - 1.0 && x + w <= pane[0] + pane[2] + 1.0,
                 "{key} at {width}"
@@ -112,7 +106,7 @@ fn saved_ssh_host_is_listed_once_and_opens_its_folder_chooser() {
         Env::new(true, 1.0),
     );
     frames(&mut rt, 30);
-    let (x, y) = rt.find("overview-tab-activity").unwrap();
+    let (x, y) = rt.find("overview-tab-machines").unwrap();
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
@@ -174,7 +168,7 @@ fn host_beyond_the_two_row_limit_can_be_focused_scrolled_to_and_clicked() {
         Env::new(true, 1.0),
     );
     frames(&mut rt, 30);
-    let (x, y) = rt.find("overview-tab-activity").unwrap();
+    let (x, y) = rt.find("overview-tab-machines").unwrap();
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);

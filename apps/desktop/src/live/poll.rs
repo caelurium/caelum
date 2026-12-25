@@ -49,6 +49,7 @@ impl Live {
         changed |= crate::automations::sync(self);
         changed |= crate::panels::poll_task_rail(self, tx);
         let now = caelum_core::application::presentation::now();
+        changed |= crate::overview::statistics::tick(self, now, tx);
         changed |= self.tick_archive(now);
         changed |= crate::panels::poll_auto_resume(self, now, tx);
         changed |= crate::checkouts::poll_cleanup(self, now, tx);

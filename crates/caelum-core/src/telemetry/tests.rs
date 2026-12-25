@@ -286,6 +286,18 @@ fn store_persists_deduplicates_filters_and_merges_opencode_history() {
     assert_eq!(all.steps, 4);
     assert_eq!(all.models[0].steps, 3);
     assert_eq!(all.activity[1].steps, 3);
+    assert_eq!(all.activity[0].tokens, 1800.);
+    assert_eq!((all.activity[1].tokens, all.activity[1].cost), (600., 0.15));
+    assert_eq!(all.providers.len(), 2);
+    let oc = all
+        .providers
+        .iter()
+        .find(|p| p.provider == StatsProvider::OpenCode)
+        .unwrap();
+    assert_eq!((oc.sessions, oc.tokens, oc.cost), (1, 600., 0.15));
+    let parts = estimated_cost_by_type(&all.models[0]).unwrap();
+    assert!((parts.iter().sum::<f64>() - 0.15).abs() < 1e-10);
+    assert!(parts[4] > parts[0]);
     assert_eq!(all.duration_ms, 5000);
     assert_eq!(all.active_days, 2);
     assert_eq!(all.streak, 2);
@@ -307,6 +319,9 @@ fn store_persists_deduplicates_filters_and_merges_opencode_history() {
     assert_eq!(codex_only.prompts, 1);
     assert!(!codex_only.recorded_only);
     assert!(codex_only.cost > 0.0);
+    assert_eq!(codex_only.providers.len(), 1);
+    assert_eq!(codex_only.providers[0].provider, StatsProvider::Codex);
+    assert_eq!(codex_only.providers[0].cost, all.activity[0].cost);
 
     // Invalid range is rejected.
     assert!(store
@@ -331,14 +346,37 @@ fn store_persists_deduplicates_filters_and_merges_opencode_history() {
         steps: 10,
         sessions: 3,
         cost: 2.5,
+        tokens: caelum_protocol::StatsTokens {
+            input: 500.,
+            ..Default::default()
+        },
+        activity: vec![caelum_protocol::StatsActivity {
+            date: all.activity[0].date.clone(),
+            steps: 10,
+            tokens: 500.,
+            cost: 2.5,
+        }],
         ..Default::default()
     };
+    let mut server_only = OpenCodeStats::default();
+    query::merge(&mut server_only, server.clone());
+    assert_eq!(server_only.providers[0].provider, StatsProvider::OpenCode);
+    assert_eq!(server_only.providers[0].sessions, 3);
     query::merge(&mut local_non_oc, server);
     assert_eq!(local_non_oc.prompts, 11);
     assert_eq!(local_non_oc.unpriced, 2);
     assert_eq!(local_non_oc.estimated_turns, 3);
     assert_eq!(local_non_oc.sessions, 4);
     assert_eq!(local_non_oc.duration_ms, 5000);
+    assert_eq!(local_non_oc.providers.len(), 2);
+    let oc = &local_non_oc.providers[1];
+    assert_eq!((oc.sessions, oc.tokens, oc.cost), (3, 500., 2.5));
+    assert_eq!(local_non_oc.activity.len(), 1);
+    let day = &local_non_oc.activity[0];
+    assert_eq!(
+        (day.steps, day.tokens, day.cost),
+        (11, 2300., 2.5 + codex_only.cost)
+    );
 }
 
 #[test]
@@ -444,6 +482,21 @@ fn session_spend_is_scoped_deduplicated_and_restored_across_models() {
     reopened.open(&path);
     assert_eq!(load(&reopened, &key), total);
     assert_eq!(load(&reopened, &key), total);
+
+    // The same ID in another checkout or provider is a separate session;
+    // changing models and replaying turns within one checkout is not.
+    let (stats, _) = reopened.stats(None, &Default::default()).unwrap();
+    assert_eq!(stats.sessions, 4);
+    let codex = stats
+        .providers
+        .iter()
+        .find(|p| p.provider == StatsProvider::Codex)
+        .unwrap();
+    assert_eq!((codex.sessions, codex.tokens), (3, 6000.));
+    assert!((codex.cost - 1.50125).abs() < 1e-8);
+    assert_eq!(stats.activity.len(), 1);
+    assert_eq!(stats.activity[0].tokens, 7000.);
+    assert!((stats.activity[0].cost - 2.00125).abs() < 1e-8);
 }
 
 #[test]

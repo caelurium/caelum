@@ -22,6 +22,8 @@ for raw in sys.stdin:
         assert params['capabilities']['experimentalApi'] is True
         version = '0.142.0' if os.path.exists('old-codex') else ('0.148.0' if os.path.exists('checkpoint-codex') else '0.143.0')
         result = {'userAgent': 'caelum/' + version + ' (test)'}
+    elif method == 'account/rateLimits/read':
+        result = {'rateLimits': {'primary': {'usedPercent': 35, 'windowDurationMins': 300, 'resetsAt': 1800000000}}}
     elif method == 'thread/list':
         present = ('thread-existing' in archived) == params['archived'] and 'thread-existing' not in deleted
         result = {'data': [{'id': 'thread-existing', 'name': 'Existing', 'preview': 'Earlier work', 'updatedAt': 123, 'status': {'type': 'active' if os.path.exists('active-thread') else 'idle'}}] if present else [], 'nextCursor': None}

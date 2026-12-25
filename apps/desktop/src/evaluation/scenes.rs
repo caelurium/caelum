@@ -449,6 +449,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("vercel-timeline", |s| scene(s, "vercel-timeline")),
     ("usage", |s| scene(s, "usage")),
     ("stats", |s| scene(s, "stats")),
+    ("vercel-stats", |s| scene(s, "vercel-stats")),
     ("monitor-session", |s| {
         turns::timed_turn(s);
         let c = &mut crate::live::live_mut(s).app.sessions[0].conversation;

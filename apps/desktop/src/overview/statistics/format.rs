@@ -1,5 +1,4 @@
-//! Pure value formatters for the Statistics screen.
-use caelum_protocol::StatsTokens;
+//! Value formatters shared by the Usage chart, totals and table.
 
 pub(super) fn model_name(id: &str) -> String {
     let slug = id.rsplit('/').next().unwrap_or(id);
@@ -26,28 +25,60 @@ pub(super) fn model_name(id: &str) -> String {
     name
 }
 
-pub(super) fn token_total(tokens: &StatsTokens) -> f64 {
-    tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write
+pub(super) fn dollars(usd: f64) -> String {
+    let amount = format!("{usd:.2}");
+    let (whole, cents) = amount.split_once('.').unwrap();
+    let mut value = String::from("$");
+    for (i, digit) in whole.chars().enumerate() {
+        if i != 0 && (whole.len() - i).is_multiple_of(3) {
+            value.push(',');
+        }
+        value.push(digit);
+    }
+    format!("{value}.{cents}")
 }
 
 pub(super) fn cost(usd: f64, unknown: u64, count: u64) -> String {
     if unknown > 0 && unknown == count && usd == 0. {
         "—".into()
     } else if unknown > 0 {
-        format!("${usd:.2}+")
+        format!("{}+", dollars(usd))
     } else {
-        format!("${usd:.2}")
+        dollars(usd)
     }
 }
 
 pub(super) fn compact(n: f64) -> String {
-    if n >= 1e9 {
-        format!("{:.1}B", n / 1e9)
-    } else if n >= 1e6 {
-        format!("{:.1}M", n / 1e6)
-    } else if n >= 1e3 {
-        format!("{:.1}K", n / 1e3)
+    for (scale, unit) in [(1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")] {
+        if n >= scale {
+            let value = n / scale;
+            let digits = if value < 10. { 2 } else { 1 };
+            let number = format!("{value:.digits$}");
+            return format!(
+                "{}{unit}",
+                number.trim_end_matches('0').trim_end_matches('.')
+            );
+        }
+    }
+    format!("{n:.0}")
+}
+
+pub(super) fn percent(share: f64) -> String {
+    if share > 0. && share < 0.001 {
+        "<0.1%".into()
+    } else if share > 0.999 && share < 1. {
+        ">99.9%".into()
+    } else if share == 0. || share >= 1. {
+        format!("{:.0}%", share.min(1.) * 100.)
     } else {
-        format!("{n:.0}")
+        format!("{:.1}%", share * 100.)
+    }
+}
+
+pub(super) fn sessions(count: u64) -> String {
+    if count == 1 {
+        "1 session".to_owned()
+    } else {
+        format!("{count} sessions")
     }
 }

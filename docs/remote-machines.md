@@ -213,7 +213,7 @@ conversation. If a running service fails verification, run
 
 ### Check machine stats
 
-In **Overview**, select **Activity & usage**. **Machines** shows your laptop
+In **Overview**, select **Machines** to see your laptop
 and each saved SSH host once, even if it has several checkouts. Click a host
 to see its CPU percentage, recent CPU history and memory used out of total.
 You can also select the host in **Settings → Remote machines** and click

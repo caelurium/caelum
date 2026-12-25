@@ -6,10 +6,8 @@ mod fork;
 pub(crate) mod rename;
 pub(crate) mod sessions;
 mod timeline;
-mod usage;
-pub(crate) use crate::overview::statistics::open as open_stats;
-pub(crate) use usage::{
-    open as open_usage, open_session as open_session_usage, view as usage_view,
+pub(crate) use crate::overview::statistics::{
+    open as open_stats, open_session as open_session_usage,
 };
 
 pub(crate) use checkpoints::confirmation as restore_confirmation;
@@ -20,7 +18,7 @@ pub(crate) use controls::{export, history};
 pub use dispatch::dispatch;
 pub(crate) use fork::confirmation as rewind_confirmation;
 pub(crate) use timeline::open as open_timeline;
-use timeline::timeline;
+pub(crate) use timeline::timeline;
 pub use timeline::timeline_key;
 pub(crate) use timeline::{after_history_result, before_history_result};
 pub(crate) use timeline::{browse as browse_turns, title as timeline_title};
@@ -30,52 +28,22 @@ use crate::ui::Button;
 use crate::{
     Workspace,
     live::{live, live_mut},
-    panels::Screen,
     quiet_button, theme, ui,
 };
-use caelum_core::application::Task;
-use caelum_protocol::StatsProvider;
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
 use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 use std::collections::HashMap;
 
+#[derive(Default)]
 pub struct State {
     rename: Option<rename::Form>,
     rename_title: TextEdit,
-    pub stats_search: TextEdit,
-    pub stats_project: Option<String>,
-    pub stats_provider: Option<StatsProvider>,
-    pub stats_target: Option<String>,
-    pub stats_days: Option<u64>,
-    pub(crate) stats_sort: crate::overview::statistics::ModelSort,
-    pub stats_anchor: u64,
-    pub(crate) stats_menu: Option<crate::overview::statistics::FilterMenu>,
+    pub stats: crate::overview::statistics::State,
     pub sessions: Option<sessions::Filter>,
     pub(crate) turns: Option<timeline::Browser>,
     pub side_editors: HashMap<usize, TextEdit>,
     pub previous_drafts: Vec<TextEdit>,
     checkpoints: Option<checkpoints::Browser>,
-}
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            rename: None,
-            rename_title: TextEdit::default(),
-            stats_search: TextEdit::new(""),
-            stats_project: None,
-            stats_provider: None,
-            stats_target: None,
-            stats_days: None,
-            stats_sort: Default::default(),
-            stats_anchor: 0,
-            stats_menu: None,
-            sessions: None,
-            turns: None,
-            side_editors: HashMap::new(),
-            previous_drafts: Vec::new(),
-            checkpoints: None,
-        }
-    }
 }
 
 fn restore_draft(l: &mut crate::live::Live, index: usize) {
@@ -330,64 +298,4 @@ pub fn side_view(s: &Workspace, k: &Kit, index: usize, padding: f32) -> El {
         padding,
         k,
     )
-}
-
-pub fn view(s: &Workspace, k: &Kit, screen: Screen, layers: &mut Vec<El>) -> El {
-    match screen {
-        Screen::Timeline => timeline(s, k),
-        Screen::Stats => crate::overview::statistics::view(s, k, layers),
-        _ => col(),
-    }
-}
-
-pub(crate) fn service_refresh(s: &Workspace, k: &Kit, task: Task) -> El {
-    let services = &live(s).app.services;
-    Button::new(if services.busy(&task) {
-        "Loading…"
-    } else if services.error(&task).is_some() {
-        "Retry"
-    } else {
-        "Refresh"
-    })
-    .icon(&ui::REFRESH)
-    .variant(ButtonVariant::GhostMuted)
-    .disabled(services.busy(&task))
-    .on_press(move |s: &mut Workspace| live_mut(s).app.task(task.clone()))
-    .build(k)
-}
-
-pub(crate) fn service_body(mut body: El, s: &Workspace, k: &Kit, task: Task, cached: bool) -> El {
-    let services = &live(s).app.services;
-    if let Some(error) = services.error(&task) {
-        body = body.child(ui::notice(
-            "Couldn’t load results",
-            &format!(
-                "{error}{}",
-                if cached {
-                    " · Showing the last reported result."
-                } else {
-                    ""
-                }
-            ),
-            k,
-        ));
-    }
-    body
-}
-
-pub(crate) fn service_status(body: El, s: &Workspace, k: &Kit, task: Task, cached: bool) -> El {
-    service_scroll(service_body(body, s, k, task, cached), k)
-}
-
-pub(crate) fn service_scroll(body: El, k: &Kit) -> El {
-    col()
-        .key("command-results")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(body.self_center())
-        .scroll_bar(k)
 }

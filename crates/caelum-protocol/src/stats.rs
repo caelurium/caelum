@@ -10,6 +10,8 @@ pub enum StatsProvider {
 }
 
 impl StatsProvider {
+    pub const ALL: [Self; 4] = [Self::Codex, Self::OpenCode, Self::Antigravity, Self::Boat];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Codex => "Codex",
@@ -59,6 +61,22 @@ pub struct StatsTokens {
     pub cache: StatsCacheTokens,
 }
 
+impl StatsTokens {
+    pub fn by_type(&self) -> [f64; 5] {
+        [
+            self.input,
+            self.cache.read,
+            self.cache.write,
+            self.reasoning,
+            self.output,
+        ]
+    }
+
+    pub fn total(&self) -> f64 {
+        self.by_type().iter().sum()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StatsModelRef {
@@ -78,10 +96,22 @@ pub struct StatsModelUsage {
     pub unpriced: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StatsActivity {
     pub date: String,
     pub steps: u64,
+    #[serde(default)]
+    pub tokens: f64,
+    #[serde(default)]
+    pub cost: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StatsProviderUsage {
+    pub provider: StatsProvider,
+    pub sessions: u64,
+    pub tokens: f64,
+    pub cost: f64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -98,6 +128,8 @@ pub struct OpenCodeStats {
     pub streak: u64,
     pub activity: Vec<StatsActivity>,
     pub models: Vec<StatsModelUsage>,
+    #[serde(default)]
+    pub providers: Vec<StatsProviderUsage>,
     #[serde(default)]
     pub duration_ms: u64,
     #[serde(default)]

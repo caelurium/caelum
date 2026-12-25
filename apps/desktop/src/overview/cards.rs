@@ -1,4 +1,4 @@
-use super::{LAPTOP, usage};
+use super::LAPTOP;
 use crate::{
     Workspace,
     live::{Live, live},
@@ -16,44 +16,11 @@ use rune_kit::{Kit, ScrollBar};
 #[cfg(test)]
 mod tests;
 
-pub(super) fn view(s: &Workspace, pane_width: f32, compact: bool, k: &Kit) -> El {
-    let paired = pane_width >= 440.;
-    let gap = if compact { 12. } else { 18. };
-    let card_width = if paired {
-        (pane_width - gap) / 2. - 28.
-    } else {
-        pane_width - 28.
-    };
-    let machines =
-        section_card("Machines", machines_card(s, card_width, k), k).key("overview-machines");
-    let usage = section_card("Allowances", usage::card(s, card_width < 300., k), k)
-        .key("overview-allowances");
-    let resources = if paired {
-        row().equal_columns(2)
-    } else {
-        col()
-    };
-    resources
-        .key("overview-cards")
-        .w_full()
-        .gap(gap)
-        .children([machines, usage])
-}
-
-fn section_card(title: &str, body: El, k: &Kit) -> El {
-    col()
-        .w_full()
-        .min_w(0.0)
-        .gap(6.0)
-        .child(ui::group_heading(title, k))
-        .child(ui::group_surface(k).py(12.).grow(1.).child(body))
-}
-
-fn machines_card(s: &Workspace, width: f32, k: &Kit) -> El {
+pub(super) fn view(s: &Workspace, width: f32, k: &Kit) -> El {
     let l = live(s);
     let compact = width < 300.;
     let mut rows = col()
-        .key("overview-card-machines")
+        .key("overview-machines")
         .w_full()
         .gap(if compact { 6.0 } else { 10.0 });
     if let Some(host) = &l.app.services.host {

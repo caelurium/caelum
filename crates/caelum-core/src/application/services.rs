@@ -290,7 +290,8 @@ impl Task {
                 super::Provider::Antigravity => {
                     reply!(runtime.antigravity.usage_limits(project), Usage)
                 }
-                _ => reply!(runtime.opencode.usage_limits(project), Usage),
+                super::Provider::OpenCode => reply!(runtime.opencode.usage_limits(project), Usage),
+                super::Provider::Codex => reply!(runtime.codex.usage_limits(project), Usage),
             },
             Self::VmChatGptLoginStart { project } => {
                 if runtime.vm.is_none() {

@@ -133,8 +133,8 @@ fn settings_button(l: &Live, k: &Kit) -> El {
 }
 
 fn active_tab(l: &Live) -> Option<Tab> {
-    if l.panels.route_screen() == Some(Screen::Stats) || l.panels.screen == Screen::Stats {
-        Some(Tab::Activity)
+    if l.panels.route_screen() == Some(Screen::Stats) {
+        None
     } else if overview::active(l) {
         Some(l.overview.tab)
     } else if l.review_visible() {
@@ -205,7 +205,7 @@ pub(crate) fn footer(l: &Live, k: &Kit) -> El {
         .child(settings_button(l, k))
         .child(home_button(l, k))
         .child(overview_button(
-            matches!(tab, Some(Tab::Sessions | Tab::Worktrees)),
+            matches!(tab, Some(Tab::Sessions | Tab::Worktrees | Tab::Machines)),
             chat_requests + project_requests > 0,
             k,
         ))
@@ -224,12 +224,12 @@ pub(crate) fn footer(l: &Live, k: &Kit) -> El {
             button(
                 &ui::ACTIVITY,
                 "Usage",
-                tab == Some(Tab::Activity),
+                l.panels.route_screen() == Some(Screen::Stats),
                 None,
                 k,
-                |s, tx| overview::open_from_nav(s, Tab::Activity, tx),
+                |s, _| crate::commands::open_stats(s),
             )
-            .help("Activity & usage")
+            .help("Usage")
             .key("nav-usage"),
         )
         .child(

@@ -1,4 +1,4 @@
-//! Workspace Overview: cross-project sessions, pull requests, worktrees and usage.
+//! Workspace Overview: cross-project sessions, pull requests, worktrees and machines.
 mod cards;
 mod inbox;
 mod inspector;
@@ -6,8 +6,6 @@ mod navigation;
 mod pull_requests;
 mod sessions;
 pub(crate) mod statistics;
-mod usage;
-pub(crate) use usage::antigravity_reset;
 mod view;
 pub(crate) mod worktrees;
 
@@ -22,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use caelum_core::application::{FeedSession, Provider, Task};
+use caelum_core::application::{FeedSession, Task};
 use rune::{Color, El, Icon, Key, KeyEvent, LoopSpec, TextEdit, Tx, el, icon};
 
 use crate::{
@@ -79,7 +77,7 @@ pub enum Tab {
     Sessions,
     PullRequests,
     Worktrees,
-    Activity,
+    Machines,
 }
 
 /// Unread is a presentation split of settled work, not a new session lifecycle.
@@ -167,7 +165,6 @@ pub struct State {
     pub(super) frame: RefCell<Frame>,
     wake_at: Option<u64>,
     host_poll_at: Option<Instant>,
-    usage_requested: bool,
 }
 
 impl Default for State {
@@ -190,7 +187,6 @@ impl Default for State {
             frame: RefCell::new(Frame::default()),
             wake_at: None,
             host_poll_at: None,
-            usage_requested: false,
         }
     }
 }
@@ -373,7 +369,6 @@ fn prepare(l: &mut Live, tx: &mut Tx) {
     l.overview.reset_results(tx);
     l.overview.search.clear();
     l.overview.search.focused = true;
-    l.overview.usage_requested = false;
     l.panels.set_overlay(None);
     l.models = Default::default();
     l.completion = Default::default();
@@ -391,7 +386,7 @@ pub fn open_from_nav(s: &mut Workspace, tab: Tab, tx: &mut Tx) {
     s.compact_sidebar.end_peek();
     live_mut(s).panels.clear_routes();
     open(s, tx);
-    if live(s).overview.tab == tab && tab != Tab::Activity {
+    if live(s).overview.tab == tab && tab != Tab::Machines {
         tx.focus_when_shown("overview-search", false);
     } else {
         select_tab(s, tab, tx);
@@ -401,11 +396,10 @@ pub fn open_from_nav(s: &mut Workspace, tab: Tab, tx: &mut Tx) {
 fn select_tab(s: &mut Workspace, tab: Tab, tx: &mut Tx) {
     let o = &mut live_mut(s).overview;
     o.tab = tab;
-    o.search.focused = tab != Tab::Activity;
+    o.search.focused = tab != Tab::Machines;
     navigation::search_changed(s, tx);
-    if tab == Tab::Activity {
-        statistics::load(s);
-        tx.focus_when_shown("overview-tab-activity", tx.by_keys());
+    if tab == Tab::Machines {
+        tx.focus_when_shown("overview-tab-machines", tx.by_keys());
     } else {
         tx.focus_when_shown("overview-search", false);
     }
@@ -451,7 +445,7 @@ pub(crate) fn close(s: &mut Workspace, tx: &mut Tx) {
 }
 
 pub(crate) fn visible_ssh(l: &Live) -> Vec<String> {
-    if l.overview.tab != Tab::Activity || !visible(l) || l.base_obscured() {
+    if l.overview.tab != Tab::Machines || !visible(l) || l.base_obscured() {
         return Vec::new();
     }
     let frame = l.overview.frame.borrow();
@@ -495,7 +489,7 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
             changed |= l.overview.tick(l.feed.displayed_at(), tx);
             inspector::request_details(l, tx);
         }
-        let metrics = dashboard && l.overview.tab == Tab::Activity;
+        let metrics = dashboard && l.overview.tab == Tab::Machines;
         if !machines && !metrics {
             return changed;
         }
@@ -510,52 +504,11 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
             changed = true;
         }
         tx.wake_after(Duration::from_secs(5));
-        if metrics && !l.overview.usage_requested {
-            l.overview.usage_requested = true;
-            request_usage(l);
-        }
     }
     changed
 }
 
-fn request_usage(l: &mut Live) {
-    let Some(project) = l
-        .app
-        .active_project
-        .clone()
-        .or_else(|| l.app.projects.first().map(|p| p.path.clone()))
-    else {
-        return;
-    };
-    for provider in [Provider::Antigravity, Provider::OpenCode] {
-        let has_session = l
-            .app
-            .sessions
-            .iter()
-            .any(|s| !s.forgotten() && s.scope.provider == provider);
-        if !has_session && l.app.preferences.default_provider != provider {
-            continue;
-        }
-        let task = Task::Usage {
-            project: project.clone(),
-            provider,
-        };
-        let cached = l
-            .app
-            .services
-            .checkouts
-            .get(&project)
-            .is_some_and(|c| c.usage.contains_key(&provider));
-        if !cached && !l.app.services.busy(&task) {
-            l.app.task(task);
-        }
-    }
-}
-
 pub(super) fn refresh_all(s: &mut Workspace) {
-    if live(s).overview.tab == Tab::Activity {
-        statistics::load(s);
-    }
     let l = live_mut(s);
     crate::remote::ssh_stats::retry_failed(l);
     l.app.refresh_project();
@@ -565,19 +518,6 @@ pub(super) fn refresh_all(s: &mut Workspace) {
     if !l.fixture {
         l.app.task(Task::HostStats);
         l.overview.host_poll_at = Some(Instant::now());
-        if let Some(project) = l
-            .app
-            .active_project
-            .clone()
-            .or_else(|| l.app.projects.first().map(|p| p.path.clone()))
-        {
-            for provider in [Provider::Antigravity, Provider::OpenCode] {
-                l.app.task(Task::Usage {
-                    project: project.clone(),
-                    provider,
-                });
-            }
-        }
     }
 }
 

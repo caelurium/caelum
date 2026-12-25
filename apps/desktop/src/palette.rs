@@ -21,7 +21,7 @@ use crate::{
     split::SplitOrientation,
     ui,
 };
-use caelum_core::application::{FeedSession, Provider};
+use caelum_core::application::FeedSession;
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Kit, ScrollBar};
 
@@ -131,7 +131,6 @@ enum Action {
     ChooseModel,
     Timeline,
     Checkpoints,
-    Usage,
     Stats,
     Monitor(Option<caelum_core::application::MonitorKind>),
     ProviderSessions,
@@ -218,7 +217,6 @@ fn commands(s: &Workspace, entries: &mut Vec<Entry>) {
         .or(l.app.selected)
         .and_then(|i| l.app.sessions.get(i));
     let has_project = l.app.active_project.is_some();
-    let provider = active_session.map(|sess| sess.scope.provider);
     let provider_available = active_session.is_some_and(|sess| sess.scope.provider_available());
     let has_remote_session = active_session.is_some_and(|sess| sess.remote_id.is_some());
 
@@ -232,7 +230,7 @@ fn commands(s: &Workspace, entries: &mut Vec<Entry>) {
         ),
         Entry::cmd(
             "Overview",
-            "Sessions, worktrees, activity and usage",
+            "Sessions, pull requests, worktrees and machines",
             Some("⌘J"),
             "overview active conversations switcher dashboard",
             Action::Overview,
@@ -324,9 +322,9 @@ fn commands(s: &Workspace, entries: &mut Vec<Entry>) {
     splits::commands(l, entries);
     entries.push(Entry::cmd(
         "Statistics",
-        "Inspect token usage, cost, and activity history",
+        "View usage, cost, tokens and provider limits",
         None,
-        "tokens cost metrics stats",
+        "usage tokens cost metrics stats quota limits allowance",
         Action::Stats,
     ));
     monitor::commands(entries);
@@ -368,15 +366,6 @@ fn commands(s: &Workspace, entries: &mut Vec<Entry>) {
                 None,
                 "title label",
                 Action::Rename,
-            ));
-        }
-        if matches!(provider, Some(Provider::OpenCode | Provider::Antigravity)) {
-            entries.push(Entry::cmd(
-                "Usage",
-                "Check provider subscription allowances and reset windows",
-                None,
-                "quota limits allowance",
-                Action::Usage,
             ));
         }
         if let Some(index) = composer
