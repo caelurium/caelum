@@ -19,6 +19,8 @@ use work_fold::{Row as FoldedRow, dismissible_notice};
 
 use super::{live, live_mut, open_project};
 
+const SUBAGENT: &str = "subagent";
+
 pub fn transcript(s: &Workspace, k: &Kit, reduced: bool, padding: f32, layers: &mut Vec<El>) -> El {
     if live(s).panels.screen == crate::panels::Screen::Review {
         return crate::panels::view(s, k, layers);
@@ -119,7 +121,10 @@ fn render(
         viewport = viewport.drawn_rect_into(&frame.viewport);
     }
     let rows = match &owner {
-        FeedSession::Local(i) => session_rows(s, k, *i, reduced, padding, split, frame),
+        FeedSession::Local(i) => {
+            l.capture_density_anchor();
+            session_rows(s, k, *i, reduced, padding, prefix, frame)
+        }
         FeedSession::Vm(link) => crate::remote::thread_rows(s, k, link, padding, reduced, frame),
     };
     let mut body = viewport.child(rows);
@@ -140,17 +145,20 @@ fn render(
     )
 }
 
+pub(crate) fn subagent_rows(s: &Workspace, k: &Kit, index: usize, reduced: bool) -> El {
+    session_rows(s, k, index, reduced, 6., SUBAGENT, None)
+}
+
 fn session_rows(
     s: &Workspace,
     k: &Kit,
     index: usize,
     reduced: bool,
     padding: f32,
-    split: bool,
+    prefix: &'static str,
     frame: Option<std::rc::Rc<super::reading::ScrollFrame>>,
 ) -> El {
     let live = live(s);
-    live.capture_density_anchor();
     if index >= live.app.sessions.len() {
         return ui::empty(
             "Session unavailable",
@@ -158,10 +166,9 @@ fn session_rows(
             k,
         );
     }
-    let prefix = if split { "split" } else { "live" };
+    let embedded = prefix == SUBAGENT;
     let peaceful = live.app.preferences.peaceful_mode;
     let density = theme::density(live.app.preferences.density);
-    let clearance = transcript_clearance(live);
     let session = &live.app.sessions[index];
     let (raw_visible, rows_hash) = live
         .caches
@@ -178,11 +185,31 @@ fn session_rows(
     );
     let mut version = DefaultHasher::new();
     fold_version.hash(&mut version);
-    let marker = live.catchup.local(index);
-    marker.map(|m| &m.reply).hash(&mut version);
     density.preset.hash(&mut version);
-    (clearance.round() as u32).hash(&mut version);
-    let count = visible.len();
+    // The task pane owns its header, initial delegation and status. Only the
+    // conversation panes have a composer, catch-up marker and trailing controls.
+    let window = if embedded {
+        let start = if session.next_cursor().is_some() {
+            0 // Keep the history paging control until the first turn is loaded.
+        } else if visible
+            .first()
+            .is_some_and(|row| session.conversation.entries[row.start()].kind() == EntryKind::User)
+        {
+            2
+        } else {
+            1
+        };
+        start..visible.len() + 1
+    } else {
+        live.catchup
+            .local(index)
+            .map(|m| &m.reply)
+            .hash(&mut version);
+        (transcript_clearance(live).round() as u32).hash(&mut version);
+        0..visible.len() + 2
+    };
+    let start = window.start;
+    start.hash(&mut version);
     let keys = visible.clone();
     let rows = visible.clone();
     let kit = k.clone();
@@ -190,9 +217,10 @@ fn session_rows(
     row_window(
         format!("{prefix}-rows-{index}"),
         version.finish(),
-        count + 2,
+        window.len(),
         density.estimated_row_height,
         move |s: &Workspace, row| {
+            let row = row + start;
             if row == 0 {
                 return format!("{prefix}-header-{index}").into();
             }
@@ -214,6 +242,7 @@ fn session_rows(
             }
         },
         move |s: &Workspace, row| {
+            let row = row + start;
             let item = row.checked_sub(1).and_then(|i| rows.get(i));
             let entries = match item {
                 Some(FoldedRow::FoldedWork { group, .. }) => {
@@ -261,7 +290,7 @@ fn session_rows(
     )
     .on_visible_rows(move |s: &mut Workspace, range| {
         let mut mounted = range
-            .filter_map(|row| visible.get(row.checked_sub(1)?))
+            .filter_map(|row| visible.get((row + start).checked_sub(1)?))
             .peekable();
         let first = mounted.peek().map(|row| row.start());
         // A disclosure locates the current prompt but has no media or patch of its own.
@@ -269,7 +298,15 @@ fn session_rows(
             .filter(|row| !matches!(row, FoldedRow::FoldedWork { .. }))
             .map(FoldedRow::start)
             .collect();
-        let l = s.live.as_mut().unwrap();
+        let requested = crate::media::request(s, index, &positions);
+        let l = live_mut(s);
+        if requested {
+            l.schedule();
+        }
+        if embedded {
+            // An inspector must not replace either workspace pane's reading state.
+            return requested;
+        }
         let entries = &l.app.sessions[index].conversation.entries;
         let current = first
             .and_then(|i| entries.get(..=i))
@@ -288,7 +325,7 @@ fn session_rows(
                     .map(|e| (index, l.app.sessions[index].transcript_id(e).into_owned()))
             })
             .collect();
-        if split {
+        if prefix == "split" {
             l.secondary_prompt = current.map(|id| (index, id));
             l.secondary_visible_entries = next;
         } else {
@@ -296,10 +333,6 @@ fn session_rows(
             l.current_prompt = current;
         }
 
-        let requested = crate::media::request(s, index, &positions);
-        if requested {
-            s.live.as_mut().unwrap().schedule();
-        }
         requested
     })
 }

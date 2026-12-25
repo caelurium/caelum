@@ -1,47 +1,49 @@
+use super::{detail, summary, tabs::Tabs};
 use crate::{
     Workspace,
-    context::EditMenu,
-    live::{live, live_mut},
-    panels::Screen,
+    live::{live, live_mut, short_age},
+    panels::{Content, Screen},
+    state::wake,
     ui,
 };
 use caelum_core::application::{
     Entry, EntryKind, Session,
-    presentation::{Outcome, Tool, excerpt, latest_assistant_message, now},
+    presentation::{Outcome, Tool, completed_at, now},
     subagents,
 };
-use rune::{El, ScrollSpec, TextEdit, col, icon, row, text, text_input};
-use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
+use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune_kit::{ButtonVariant, Kit, ScrollBar};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
 };
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum Filter {
-    #[default]
-    All,
-    NeedsInput,
-    Running,
-    Completed,
-    Failed,
-}
 
 #[derive(Default)]
 pub struct State {
     pub(super) owner: Option<usize>,
-    pub filter: Filter,
-    pub search: TextEdit,
-    selected: Option<(usize, String)>,
-    expanded: HashMap<(usize, String), usize>,
+    pub(super) tabs: Tabs,
+    visible_children: RefCell<HashSet<usize>>,
     pub(super) return_to: HashMap<usize, usize>,
     pub composer_expanded: HashSet<usize>,
     displayed_at: Cell<Option<u64>>,
+    next_age: Cell<Option<u64>>,
 }
 
 impl State {
+    pub(crate) fn collapse_prompt(&mut self, tx: &mut Tx) -> bool {
+        if self.tabs.collapse_prompt() {
+            tx.keep_on_screen(detail::PROMPT);
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn peeking(&self, index: usize) -> bool {
-        self.expanded.values().any(|child| *child == index)
+        self.visible_children.borrow().contains(&index)
+    }
+
+    pub(crate) fn reading_detail(&self, index: usize) -> bool {
+        self.tabs.active.is_some() && self.peeking(index)
     }
 
     pub(super) fn displayed_at(&self) -> u64 {
@@ -57,35 +59,39 @@ impl State {
     // A rendered timer requests the next tick, even if the parent is idle.
     // Pointer motion and scrolling between ticks use the same elapsed time.
     pub(crate) fn tick(&mut self, tick: bool, tx: &mut rune::Tx) -> bool {
-        if self.displayed_at.get().is_none() {
-            return false;
+        let mut changed = false;
+        if self.displayed_at.get().is_some() {
+            wake::next_second(tx);
+            if tick {
+                self.displayed_at.take();
+                changed = true;
+            }
         }
-        crate::state::wake::next_second(tx);
-        if tick {
-            self.displayed_at.take();
+        if let Some(at) = self.next_age.get() {
+            if at <= now() {
+                self.next_age.take();
+                changed = true;
+            } else if let Ok(deadline) = at.try_into() {
+                tx.wake_at_unix_key(wake::SUBAGENT_AGE, deadline);
+            }
         }
-        tick
+        changed
+    }
+
+    fn age(&self, at: Option<u64>, now: u64) -> String {
+        let (age, next) = short_age(at, now);
+        if let Some(next) = next {
+            self.next_age
+                .set(Some(self.next_age.get().map_or(next, |at| at.min(next))));
+        }
+        if age == "now" { "just now".into() } else { age }
     }
 }
 
 pub fn open(s: &mut Workspace, index: usize) {
-    let initial = collect_items(s, index, now())
-        .into_iter()
-        .next()
-        .map(|item| (item.owner_index, item.entry_id));
     let l = live_mut(s);
     l.subagents.owner = Some(index);
-    l.subagents.expanded.clear();
-    l.subagents.selected = initial.clone();
-    l.subagents.filter = Filter::All;
-    l.subagents.search.clear();
-    l.subagents.search.focused = false;
-    if let Some((parent, entry_id)) = initial
-        && let Some(child) = l.app.peek_subagent(parent, &entry_id)
-    {
-        l.subagents.expanded.insert((parent, entry_id), child);
-        l.sync_editors();
-    }
+    l.subagents.tabs = Tabs::default();
     crate::panels::open_detail(l, Screen::Subagents);
 }
 
@@ -99,42 +105,18 @@ pub(super) struct RowItem {
     pub prompt: String,
     pub model: Option<String>,
     pub session_id: Option<String>,
+    pub child_index: Option<usize>,
     pub outcome: Outcome,
     pub timing: String,
     pub error: String,
     pub output: String,
     pub needs_input: bool,
-    pub preview: Option<String>,
+    at: Option<u64>,
 }
 
 impl RowItem {
     pub(super) fn can_stop(&self) -> bool {
         self.outcome == Outcome::Running && self.session_id.is_some()
-    }
-
-    fn matches_filter(&self, filter: Filter) -> bool {
-        match filter {
-            Filter::All => true,
-            Filter::NeedsInput => self.needs_input,
-            _ if self.needs_input => false,
-            Filter::Running => self.outcome == Outcome::Running,
-            Filter::Completed => self.outcome == Outcome::Success,
-            Filter::Failed => matches!(self.outcome, Outcome::Failure | Outcome::Interrupted),
-        }
-    }
-
-    fn matches_query(&self, query: &str) -> bool {
-        if query.is_empty() {
-            return true;
-        }
-        let haystack = format!(
-            "{} {} {}",
-            self.description,
-            self.agent,
-            self.model.as_deref().unwrap_or_default()
-        )
-        .to_lowercase();
-        haystack.contains(query)
     }
 
     fn sort_rank(&self) -> (u8, std::cmp::Reverse<usize>) {
@@ -166,18 +148,7 @@ pub(super) fn order_tasks(items: &mut Vec<RowItem>) {
 pub(super) fn collect_items(s: &Workspace, root_index: usize, current_now: u64) -> Vec<RowItem> {
     let mut visited = HashSet::new();
     let mut out = Vec::new();
-    collect_tree(s, root_index, 0, current_now, true, &mut visited, &mut out);
-    out
-}
-
-pub(super) fn collect_composer_items(
-    s: &Workspace,
-    root_index: usize,
-    current_now: u64,
-) -> Vec<RowItem> {
-    let mut visited = HashSet::new();
-    let mut out = Vec::new();
-    collect_tree(s, root_index, 0, current_now, false, &mut visited, &mut out);
+    collect_tree(s, root_index, 0, current_now, &mut visited, &mut out);
     out
 }
 
@@ -186,7 +157,6 @@ fn collect_tree(
     owner_index: usize,
     depth: usize,
     current_now: u64,
-    include_preview: bool,
     visited: &mut HashSet<usize>,
     out: &mut Vec<RowItem>,
 ) {
@@ -203,35 +173,14 @@ fn collect_tree(
         .iter()
         .filter(|e| e.kind() == EntryKind::Tool && e.name == "subagent")
         .enumerate()
-        .filter_map(|(order, entry)| {
-            build_item_with_preview(
-                s,
-                owner_index,
-                depth,
-                order,
-                entry,
-                current_now,
-                include_preview,
-            )
-        })
+        .filter_map(|(order, entry)| build_item(s, owner_index, depth, order, entry, current_now))
         .collect();
     order_tasks(&mut siblings);
     for item in siblings {
-        let child_idx = item
-            .session_id
-            .as_deref()
-            .and_then(|id| l.app.subagent_session(owner_index, id));
+        let child_idx = item.child_index;
         out.push(item);
         if let Some(child_idx) = child_idx {
-            collect_tree(
-                s,
-                child_idx,
-                depth + 1,
-                current_now,
-                include_preview,
-                visited,
-                out,
-            );
+            collect_tree(s, child_idx, depth + 1, current_now, visited, out);
         }
     }
 }
@@ -314,18 +263,6 @@ pub(super) fn build_item(
     entry: &Entry,
     current_now: u64,
 ) -> Option<RowItem> {
-    build_item_with_preview(s, index, depth, order, entry, current_now, false)
-}
-
-fn build_item_with_preview(
-    s: &Workspace,
-    index: usize,
-    depth: usize,
-    order: usize,
-    entry: &Entry,
-    current_now: u64,
-    include_preview: bool,
-) -> Option<RowItem> {
     let l = live(s);
     let task = subagents::Subagent::from_entry(entry)?;
     let tool = Tool::from_entry(entry, current_now);
@@ -344,18 +281,26 @@ fn build_item_with_preview(
             task.session_id.as_deref(),
             child_index,
         );
-    let preview = include_preview
-        .then(|| {
-            child_index.and_then(|child_idx| {
-                if needs_input && let Some(question) = crate::questions::preview(l, child_idx) {
-                    return Some(format!("Question · {question}"));
-                }
-                let child = &l.app.sessions[child_idx];
-                latest_assistant_message(&child.conversation.entries)
-                    .or_else(|| child.error.as_deref().map(excerpt))
-            })
+    let model = task
+        .model
+        .or_else(|| {
+            let child = &l.app.sessions[child_index?];
+            child
+                .conversation
+                .usage_model
+                .clone()
+                .or_else(|| child.options.model.clone())
         })
-        .flatten();
+        .or_else(|| {
+            l.app
+                .choices
+                .get(&owner.scope)?
+                .subagents
+                .iter()
+                .find(|agent| agent.id == task.agent)?
+                .model
+                .clone()
+        });
     Some(RowItem {
         owner_index: index,
         depth,
@@ -364,14 +309,18 @@ fn build_item_with_preview(
         agent: crate::select::agent_label(&task.agent).to_owned(),
         description: task.description,
         prompt: task.prompt,
-        model: task.model,
+        model,
         session_id: task.session_id,
+        child_index,
         outcome: tool.outcome,
         timing: tool.timing,
         error: tool.error,
         output: tool.output,
         needs_input,
-        preview,
+        at: completed_at(entry)
+            .or_else(|| entry.metadata["subagentObservedAt"].as_u64())
+            .or(entry.started_at)
+            .filter(|at| *at > 0),
     })
 }
 
@@ -407,52 +356,63 @@ pub(super) fn short_model(model: &str) -> &str {
     model.rsplit_once('/').map_or(model, |(_, name)| name)
 }
 
-pub fn panel(s: &Workspace, k: &Kit) -> El {
-    let l = live(s);
-    let Some(index) = l.subagents.owner else {
-        return ui::caption("Select a session to inspect its subagents.", k);
+pub(crate) fn panel(s: &Workspace, k: &Kit, reduced: bool) -> Content {
+    let state = &live(s).subagents;
+    let Some(index) = state.owner else {
+        return ui::caption("Select a session to inspect its subagents.", k).into();
     };
-    let current_now = l.subagents.displayed_at();
+    let current_now = state.displayed_at();
     let items = collect_items(s, index, current_now);
-
-    if items.is_empty() {
-        return ui::caption("This session has not spawned any subagents yet.", k);
+    let (tabs, selected) = state.tabs.view(s, k, &items);
+    state.visible_children.borrow_mut().clear();
+    state.next_age.set(None);
+    let body = if let Some(item) = selected {
+        // A later launch can reuse the same child. Its conversation no longer
+        // belongs to a finished task that has its own recorded result.
+        let historical = item.outcome != Outcome::Running
+            && !item.needs_input
+            && !item.output.is_empty()
+            && item.child_index.is_some()
+            && items.iter().any(|other| {
+                other.owner_index == item.owner_index
+                    && other.child_index == item.child_index
+                    && other.order > item.order
+            });
+        let child = item.child_index.filter(|_| !historical);
+        state.visible_children.borrow_mut().extend(child);
+        state.show_timer(current_now, item.outcome, &item.timing);
+        detail::view(s, k, index, item, child, reduced)
+    } else {
+        list(s, k, index, &items, current_now)
+    };
+    Content {
+        body,
+        heading: Some(tabs),
+        media_actions: None,
     }
+}
 
-    let filter = l.subagents.filter;
-    let query = l.subagents.search.text.trim().to_lowercase();
-    let mut filters = ui::tab_list()
-        .label("Subagent status")
-        .min_w(0.0)
-        .grow(1.0)
-        .flex_wrap();
-    for (tab, name, key) in [
-        (Filter::All, "All", "subagent-filter-all"),
-        (Filter::NeedsInput, "Waiting", "subagent-filter-waiting"),
-        (Filter::Running, "Running", "subagent-filter-running"),
-        (Filter::Completed, "Completed", "subagent-filter-completed"),
-        (Filter::Failed, "Failed", "subagent-filter-failed"),
-    ] {
-        let count = items.iter().filter(|i| i.matches_filter(tab)).count();
-        if count == 0 && tab != filter && matches!(tab, Filter::NeedsInput | Filter::Failed) {
-            continue;
-        }
-        filters = filters.child(
-            ui::segment(&format!("{name} ({count})"), filter == tab, k)
-                .key(key)
-                .on_press(move |s: &mut Workspace| live_mut(s).subagents.filter = tab),
-        );
-    }
-    let mut filter_bar = row().w_full().center_y().gap(6.0).child(filters);
+pub(super) fn footer_row() -> El {
+    row().w_full().center_y().pt(8.).px(6.).gap(8.)
+}
+
+fn footer(index: usize, items: &[RowItem], k: &Kit) -> El {
+    let total = items.len();
+    let noun = if total == 1 { "subagent" } else { "subagents" };
+    let summary = format!("{} · {total} {noun}", summary::counts(items, "done"));
+    let mut footer = footer_row().child(
+        ui::caption(&summary, k)
+            .key("subagents-summary")
+            .min_w(0.)
+            .grow(1.)
+            .truncate()
+            .help_when_truncated(summary),
+    );
     // A waiting launch can still be stopped, even though it isn't in Running.
     let stoppable = items.iter().filter(|item| item.can_stop()).count();
     if stoppable > 0 {
-        let stop_label = if stoppable == 1 {
-            "Stop".to_owned()
-        } else {
-            format!("Stop all ({stoppable})")
-        };
-        filter_bar = filter_bar.child(
+        let stop_label = if stoppable == 1 { "Stop" } else { "Stop all" };
+        footer = footer.child(
             ui::Button::new(stop_label)
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(move |s: &mut Workspace| {
@@ -464,256 +424,90 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
                 .key("subagent-drawer-stop-all"),
         );
     }
+    footer
+}
 
-    let search_edit = &l.subagents.search;
-    let search = row()
-        .w_full()
-        .h(28.0)
-        .center_y()
-        .gap(6.0)
-        .px(8.0)
-        .radius(6.0)
-        .fill(if search_edit.focused {
-            k.c.bg_base
-        } else {
-            ui::tonal_fill(k)
-        })
-        .border(
-            1.0,
-            if search_edit.focused {
-                k.c.border_focus
-            } else {
-                rune::Color::TRANSPARENT
-            },
-        )
-        .child(
-            icon(&glyphs::SEARCH, 13.0)
-                .color(k.c.icon_muted)
-                .a11y_hidden(),
-        )
-        .child(
-            text_input(search_edit, k.ty.small)
-                .single_line()
-                .label("Filter subagents")
-                .placeholder("Filter subagents", k.c.text_muted)
-                .color(k.c.text_base)
-                .selection_color(k.selection())
-                .grow(1.0)
-                .min_w(0.0)
-                .key("subagent-search")
-                .edit_menu("subagent-search", |s| {
-                    Some(&mut live_mut(s).subagents.search)
-                })
-                .on_input_key(crate::on_key),
-        );
-
-    let visible: Vec<_> = items
-        .into_iter()
-        .filter(|item| item.matches_filter(filter) && item.matches_query(&query))
-        .collect();
-    let selected_idx = l
-        .subagents
-        .selected
-        .as_ref()
-        .and_then(|(owner, id)| {
-            visible
-                .iter()
-                .position(|item| item.owner_index == *owner && item.entry_id == *id)
-        })
-        .or_else(|| (!visible.is_empty()).then_some(0));
-
-    let mut list = col().w_full().gap(2.0);
-    if visible.is_empty() {
-        list = list.child(ui::caption("No subagents match this filter.", k).padding(12.0));
-    } else {
-        for (i, item) in visible.iter().enumerate() {
-            l.subagents
-                .show_timer(current_now, item.outcome, &item.timing);
-            if i > 0 {
-                list = list.child(ui::divider(k));
-            }
-            list = list.child(render_row(s, k, item, selected_idx == Some(i)));
-        }
-    }
-
-    let detail = selected_idx.map(|i| super::detail::view(s, k, index, &visible[i]));
-    let list_scroll = col()
+fn list(s: &Workspace, k: &Kit, index: usize, items: &[RowItem], current_now: u64) -> El {
+    let state = &live(s).subagents;
+    let mut rows = col()
         .key("subagents-scroll")
         .w_full()
-        .max_h(if detail.is_some() { 232.0 } else { f32::MAX })
+        .grow(1.)
         .min_h(0.0)
         .scroll(ScrollSpec {
             stick_bottom: false,
-        })
-        .child(list)
-        .scroll_bar(k);
-
-    let mut panel = col()
+        });
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            rows = rows.child(ui::divider(k));
+        }
+        state.visible_children.borrow_mut().extend(item.child_index);
+        state.show_timer(current_now, item.outcome, &item.timing);
+        rows = rows.child(render_row(s, k, item, current_now));
+    }
+    if items.is_empty() {
+        rows = rows.child(ui::caption("No subagents yet.", k).padding(12.));
+    }
+    col()
         .w_full()
         .h_full()
-        .min_h(0.0)
-        .gap(6.0)
-        .child(search)
-        .child(filter_bar)
-        .child(ui::divider(k))
-        .child(if detail.is_some() {
-            list_scroll
-        } else {
-            list_scroll.grow(1.0)
-        });
-    if let Some(detail) = detail {
-        panel = panel.child(ui::divider(k)).child(detail);
-    }
-    panel
+        .min_h(0.)
+        .child(rows.scroll_bar(k))
+        .children((!items.is_empty()).then(|| ui::divider(k)))
+        .children((!items.is_empty()).then(|| footer(index, items, k)))
 }
 
-fn render_row(s: &Workspace, k: &Kit, item: &RowItem, selected: bool) -> El {
-    let parent = item.owner_index;
-    let indent = 12.0 * item.depth.min(3) as f32;
+fn render_row(s: &Workspace, k: &Kit, item: &RowItem, current_now: u64) -> El {
     let l = live(s);
-    let key = (parent, item.entry_id.clone());
-    let ink = status_color(item, k);
-    let compact = item.outcome == Outcome::Success && !item.needs_input && item.error.is_empty();
-
-    let mut meta_parts = vec![item.agent.clone()];
-    if let Some(model) = item.model.as_deref() {
-        meta_parts.push(short_model(model).to_owned());
-    }
-    if !compact && item.outcome != Outcome::Running {
-        meta_parts.push(status_label(item).to_owned());
-    }
-    if !item.timing.is_empty() {
-        meta_parts.push(item.timing.clone());
-    }
-    let meta = meta_parts.join(" · ");
-
-    let origin = l.subagents.owner.unwrap_or(parent);
-    let mut actions = row().center_y().gap(2.0);
-    if item.session_id.is_some() {
-        if item.can_stop() {
-            let stop_id = item.entry_id.clone();
-            actions = actions.child(
-                crate::quiet_button(&crate::STOP, "Stop subagent")
-                    .on_press(move |s: &mut Workspace| {
-                        live_mut(s).app.stop_subagent(parent, &stop_id);
-                    })
-                    .build(k)
-                    .key(format!("subagent-drawer-stop-{parent}-{}", item.entry_id)),
-            );
-        }
-        let open_id = item.entry_id.clone();
-        let label = if item.needs_input {
-            "Respond"
-        } else {
-            "Open session"
-        };
-        actions = actions.child(
-            crate::quiet_button(&glyphs::CARET_RIGHT, label)
-                .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
-                    super::open_child(s, origin, parent, &open_id, tx)
-                })
-                .build(k)
-                .key(format!("subagent-drawer-open-{parent}-{}", item.entry_id)),
-        );
-    }
-
-    let hint = (!compact)
-        .then(|| super::detail::row_live_hint(s, item))
-        .flatten();
-    let text_col = col()
-        .min_w(0.0)
-        .grow(1.0)
-        .gap(2.0)
+    let parent = item.owner_index;
+    let id = item.entry_id.clone();
+    let model = summary::model(l, item);
+    let hint = match summary::hint(l, item) {
+        Some(excerpt) => format!("{model} · {excerpt}"),
+        None => model.to_owned(),
+    };
+    let age = l.subagents.age(item.at, current_now);
+    let task = col()
+        .min_w(0.)
+        .grow(1.)
+        .gap(2.)
         .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.0)
-                .child(
-                    text(&item.description)
-                        .font(if compact {
-                            k.ty.small
-                        } else {
-                            k.ty.small_medium
-                        })
-                        .color(if compact {
-                            k.c.text_muted
-                        } else {
-                            k.c.text_base
-                        })
-                        .group_color(k.c.text_base)
-                        .help_when_truncated(&item.description)
-                        .truncate()
-                        .min_w(0.0)
-                        .grow(1.0),
-                )
-                .child(
-                    ui::caption(&meta, k)
-                        .group_color(k.c.text_base)
-                        .help_when_truncated(meta)
-                        .truncate(),
-                ),
+            text(&item.description)
+                .font(rune::TextStyle {
+                    weight: 600.,
+                    ..crate::theme::row_title(k)
+                })
+                .color(k.c.text_base)
+                .help_when_truncated(&item.description)
+                .truncate(),
         )
-        .children(hint.map(|(line, warning)| {
-            let color = if !item.error.is_empty() {
-                k.c.danger.fg
-            } else if warning {
-                k.c.warning.fg
-            } else {
-                k.c.text_muted
-            };
-            ui::caption(&line, k)
-                .color(color)
-                .help_when_truncated(line)
-                .truncate()
-        }));
-
-    let summary_inner = row()
-        .min_w(0.0)
-        .grow(1.0)
-        .gap(8.0)
-        .px(6.0)
-        .py(if compact { 5.0 } else { 6.0 })
-        .radius(6.0)
-        .child(ui::status_dot(ink).mt(5.))
-        .child(text_col);
-
-    let has_session = item.session_id.is_some();
-    let peek_id = item.entry_id.clone();
-    let summary = ui::inline_action(summary_inner, k)
-        .label(format!("Inspect subagent {}", item.description))
-        .expanded(selected)
-        .key(format!("subagent-drawer-peek-{parent}-{}", item.entry_id))
-        .on_press(move |s: &mut Workspace| {
-            let l = live_mut(s);
-            l.subagents.selected = Some(key.clone());
-            if has_session
-                && !l.subagents.expanded.contains_key(&key)
-                && let Some(child) = l.app.peek_subagent(parent, &peek_id)
-            {
-                l.subagents.expanded.insert(key.clone(), child);
-                l.sync_editors();
-            }
-        });
-
-    let mut container = row()
+        .child(ui::caption(&hint, k).help_when_truncated(hint).truncate());
+    let times = col()
+        .items_end()
+        .gap(2.)
+        .child(
+            text(summary::duration(item))
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        )
+        .child(ui::caption(age, k));
+    let line = row()
         .w_full()
         .center_y()
-        .hover_group()
-        .gap(4.0)
-        .pl(indent)
-        .pr(2.0)
-        .py(1.0)
-        .radius(6.0)
-        .key(format!("subagent-drawer-row-{parent}-{}", item.entry_id))
-        .child(summary)
-        .child(
-            actions
-                .group_opacity(if selected { 1.0 } else { 0.0 }, 1.0)
-                .group_motion(k.motion.control, k.motion.control),
-        );
-    if selected {
-        container = container.fill(ui::tonal_fill(k));
-    }
-    container
+        .gap(10.)
+        .pl(6. + 12. * item.depth.min(3) as f32)
+        .pr(8.)
+        .py(9.)
+        .radius(k.radius.md)
+        .hover(k.c.hover)
+        .child(summary::mark(l, item, k))
+        .child(task)
+        .child(times);
+    ui::inline_action(line, k)
+        .label(format!("Inspect subagent {}", item.description))
+        .description(status_label(item))
+        .press_on_return()
+        .focus_ring(1.5, -1.5, k.c.border_focus)
+        .key(format!("subagent-drawer-row-{parent}-{id}"))
+        .on_press(move |s: &mut Workspace, tx: &mut Tx| super::tabs::open(s, parent, &id, tx))
 }

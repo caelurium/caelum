@@ -293,7 +293,7 @@ fn search_query(panels: &Panels) -> &str {
     }
 }
 
-fn age(at: Option<u64>, now: u64) -> (String, Option<u64>) {
+pub(crate) fn age(at: Option<u64>, now: u64) -> (String, Option<u64>) {
     let Some(at) = at else {
         return (String::new(), None);
     };

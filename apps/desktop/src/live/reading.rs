@@ -85,40 +85,18 @@ pub(crate) fn wrap_with_jump(
         let activity = marker.map_or(working, |m| !m.reached);
         let label = if activity { "New activity" } else { "Latest" };
         let pill_w = if activity { 116.0 } else { 82.0 };
-        let left =
-            rune::memo::window_layout(&transcript_key).map(|r| ((r[2] - pill_w) / 2.0).max(12.0));
-        k.interactive(
-            row()
-                .w(pill_w)
-                .h(30.0)
-                .center()
-                .gap(5.0)
-                .radius(999.0)
-                .fill(k.c.layer_02)
-                .border(1.0, k.c.border_base)
-                .child(icon(&glyphs::CHEVRON_DOWN, 12.0).color(k.c.icon_muted))
-                .child(text(label).font(k.ty.small_medium).color(k.c.text_base)),
-        )
-        .key(format!("{prefix}-jump-latest-{index}"))
-        .role("button")
-        .label(format!("Jump to {label}"))
-        .focusable(true)
-        .focus_ring(1.5, 0.0, k.c.border_focus)
-        .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
-            let catchup = &mut super::live_mut(s).catchup;
-            if let Some(mark) = catchup.get(&owner).filter(|m| !m.reached) {
-                mark.jump(prefix, &owner, tx);
-            } else {
-                catchup.clear(&owner);
-                tx.scroll_to_bottom(transcript_key.clone());
-            }
-        })
-        .transition(rune::Transition::offset(0.0, 6.0).combined(rune::Transition::opacity()))
-        .transition_motion(
-            rune::Curve::tween(0.14, rune::Easing::EASE_OUT),
-            rune::Curve::tween(0.10, rune::Easing::EASE_IN),
-        )
-        .pin(left, left.is_none().then_some(20.0), None, Some(bottom))
+        jump_button(&transcript_key, label, pill_w, bottom, k)
+            .key(format!("{prefix}-jump-latest-{index}"))
+            .label(format!("Jump to {label}"))
+            .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
+                let catchup = &mut super::live_mut(s).catchup;
+                if let Some(mark) = catchup.get(&owner).filter(|m| !m.reached) {
+                    mark.jump(prefix, &owner, tx);
+                } else {
+                    catchup.clear(&owner);
+                    tx.scroll_to_bottom(transcript_key.clone());
+                }
+            })
     });
     col()
         .w_full()
@@ -126,6 +104,32 @@ pub(crate) fn wrap_with_jump(
         .min_h(0.0)
         .child(body)
         .children(pill)
+}
+
+pub(crate) fn jump_button(viewport: &str, label: &str, width: f32, bottom: f32, k: &Kit) -> El {
+    let left = rune::memo::window_layout(viewport).map(|r| ((r[2] - width) / 2.).max(12.));
+    k.interactive(
+        row()
+            .w(width)
+            .h(30.)
+            .center()
+            .gap(5.)
+            .radius(999.)
+            .fill(k.c.layer_02)
+            .border(1., k.c.border_base)
+            .child(icon(&glyphs::CHEVRON_DOWN, 12.).color(k.c.icon_muted))
+            .child(text(label).font(k.ty.small_medium).color(k.c.text_base)),
+    )
+    .role("button")
+    .label(label)
+    .focusable(true)
+    .focus_ring(1.5, 0., k.c.border_focus)
+    .transition(rune::Transition::offset(0., 6.).combined(rune::Transition::opacity()))
+    .transition_motion(
+        rune::Curve::tween(0.14, rune::Easing::EASE_OUT),
+        rune::Curve::tween(0.10, rune::Easing::EASE_IN),
+    )
+    .pin(left, left.is_none().then_some(20.), None, Some(bottom))
 }
 
 #[derive(Clone)]

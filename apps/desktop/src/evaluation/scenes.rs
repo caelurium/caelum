@@ -56,14 +56,11 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     ("subagent-running", |s| subagents::scene(s, "running")),
     ("subagents-mixed", |s| subagents::scene(s, "mixed")),
-    ("subagent-peek", |s| {
-        subagents::scene(s, "running");
-        let l = s.live.as_mut().unwrap();
-        let child = l.app.peek_subagent(0, "opencode-tool-explore").unwrap();
-        l.app.sessions[child].conversation.entries.push(caelum_core::application::Entry::new(
-            "child-reply".into(), caelum_core::application::EntryKind::Assistant,
-            "I found where the retry timer is armed. I’m checking what happens after a manual disconnect.".into(), true));
-        l.sync_editors();
+    ("subagent-peek", |s| subagents::scene(s, "peek")),
+    ("subagents-list", subagents::pane_scene),
+    ("vercel-subagents-list", |s| {
+        scene(s, "vercel");
+        subagents::pane_scene(s);
     }),
     ("subagent-completed", |s| subagents::scene(s, "completed")),
     ("subagent-failed", |s| subagents::scene(s, "error")),

@@ -1,7 +1,7 @@
 use super::drawer::{
-    RowItem, build_item, collect_composer_items, open, order_tasks, short_model, status_color,
-    status_label,
+    RowItem, build_item, collect_items, open, order_tasks, short_model, status_color, status_label,
 };
+use super::summary;
 use crate::{
     Workspace,
     live::{live, live_mut},
@@ -55,7 +55,7 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
         return None;
     }
     let current_now = l.subagents.displayed_at();
-    let (mut items, completed) = composer_items(collect_composer_items(s, index, current_now));
+    let (mut items, completed) = composer_items(collect_items(s, index, current_now));
     if items.is_empty() {
         return None;
     }
@@ -154,7 +154,7 @@ fn summary_button(k: &Kit, items: &[RowItem], completed: usize, expanded: bool) 
         |s: &str| width.is_none_or(|w| rune::text::measure(s, &[], k.ty.small_medium, None).0 <= w);
     let waiting = items.iter().any(|i| i.needs_input);
     let roles = nested_roles(items);
-    let active = summary_text(items);
+    let active = summary::counts(items, "completed");
     let mut label = match (&roles, waiting) {
         (Some(roles), true) => format!("{roles} · {active}"),
         (Some(roles), false) => roles.clone(),
@@ -289,7 +289,7 @@ pub fn batch_view(s: &Workspace, k: &Kit, index: usize, entries: &[Entry]) -> El
     } else {
         format!("{} subagents", items.len())
     };
-    let summary = summary_text(&items);
+    let summary = summary::counts(&items, "completed");
     let header = super::disclosure_row(k)
         .child(text(&title).font(k.ty.small_medium).color(k.c.text_base))
         .child(
@@ -334,27 +334,6 @@ pub fn batch_view(s: &Workspace, k: &Kit, index: usize, entries: &[Entry]) -> El
         group = group.child(compact_row(k, index, item));
     }
     group.child(actions)
-}
-
-fn summary_text(items: &[RowItem]) -> String {
-    let mut parts = Vec::new();
-    for status in [
-        "Waiting",
-        "Running",
-        "Completed",
-        "Failed",
-        "Cancelled",
-        "Finished",
-    ] {
-        let count = items
-            .iter()
-            .filter(|item| status_label(item) == status)
-            .count();
-        if count > 0 {
-            parts.push(format!("{count} {}", status.to_lowercase()));
-        }
-    }
-    parts.join(" · ")
 }
 
 fn nested_roles(items: &[RowItem]) -> Option<String> {

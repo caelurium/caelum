@@ -335,6 +335,7 @@ pub(crate) mod wake {
     pub const WORKTREE_CLEANUP: WakeKey = WakeKey::new(2);
     pub const AUTOMATION_CLEANUP: WakeKey = WakeKey::new(3);
     pub const VM_AUTO_STOP: WakeKey = WakeKey::new(4);
+    pub const SUBAGENT_AGE: WakeKey = WakeKey::new(5);
 
     pub fn next_second(tx: &mut Tx) {
         tx.wake_at_key(TICK, tx.clock().trunc() + 1.);

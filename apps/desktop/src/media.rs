@@ -511,6 +511,7 @@ impl Picture {
         };
         Content {
             body,
+            heading: None,
             media_actions: Some(self.actions(s, k, expanded)),
         }
     }
