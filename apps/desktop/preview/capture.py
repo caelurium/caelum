@@ -575,7 +575,7 @@ EXPECTATIONS = {
         (("region", "Continue on VM"), ("button", "Home draft"), ("button", "Refine the session workspace")),
     ),
     "home-projects": Expect((("dialog", "Choose a destination"), ("button", "Use project caelum for this draft"))),
-    "thread-tabs": Expect(texts=("All projects", "work/session-4")),
+    "thread-tabs": Expect((("button", "All projects, switch project, current: caelum"),), texts=("Search", "work/session-4")),
     "subagents-expanded": Expect((("region", "Active subagents"), ("button", "Inspect all")), texts=("7 running · 1 completed",)),
     "subagents-scrolled": Expect((("region", "Active subagents"), ("button", "Open subagent Check router retries"))),
     "thread-subagents": Expect((("button", "2 queued"), ("button", "Stop all")), texts=("1 waiting · 6 running",)),

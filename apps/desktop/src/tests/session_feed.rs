@@ -27,11 +27,11 @@ fn click_row(rt: &mut Runtime<Workspace>, key: &str) {
 }
 
 fn assert_current_project(rt: &Runtime<Workspace>, name: &str, path: &str) {
+    assert!(rt.find("sidebar-project-name").is_none());
     assert_eq!(
-        element(rt, "sidebar-project-name").text.as_deref(),
-        Some("All projects")
+        element(rt, "open-launcher").label.unwrap(),
+        format!("All projects, switch project, current: {name}")
     );
-    assert!(element(rt, "open-launcher").label.unwrap().ends_with(name));
     let heading = element(rt, &format!("thread-group-project-{path}"));
     let check = element(rt, "current-project-check");
     assert!(check.path.starts_with(&heading.path) && check.visible[2] > 0.);
@@ -80,7 +80,7 @@ fn project_identity_follows_the_session_even_when_its_group_is_folded_or_searche
 
 #[test]
 fn long_project_names_leave_room_for_the_sidebar_actions_at_minimum_width() {
-    let mut rt = design_runtime("session-feed", (800., 620.));
+    let mut rt = design_runtime("session-feed-current", (800., 620.));
     let name = "caelum-integration-tools-for-desktop";
     rt.update(|s, _| {
         s.sidebar.set_width(200.);
