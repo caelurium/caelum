@@ -173,13 +173,19 @@ pub(crate) fn seed(l: &mut Live) {
     l.automations.runs.sort_by_key(|run| run.terminal);
 }
 
+fn open(l: &mut Live) {
+    seed(l);
+    crate::settings::open_to(l, crate::settings::Page::Automations);
+    l.automations.inbox = false;
+}
+
 pub(crate) fn scene(state: &mut Workspace, name: &str) -> bool {
     let Some(l) = state.live.as_mut().filter(|l| l.fixture) else {
         return false;
     };
     match name {
         "automations-storage" => {
-            seed(l);
+            open(l);
             let mut entries = Vec::new();
             for (id, size, skip) in [
                 ("audit", 42, None),
@@ -202,20 +208,15 @@ pub(crate) fn scene(state: &mut Workspace, name: &str) -> bool {
             }
             l.automations.storage.view.entries = entries.into();
             l.automations.storage.open = true;
-            open(l);
         }
-        "automations" => {
-            seed(l);
-            open(l);
-        }
+        "automations" => open(l),
         "automations-empty" => {
-            seed(l);
+            open(l);
             l.automations.definitions.clear();
             l.automations.runs.clear();
-            open(l);
         }
         "automations-editor" => {
-            seed(l);
+            open(l);
             let mut editor = Editor::new();
             editor.trigger = TriggerKind::Cron;
             editor.name = TextEdit::new("Weekday dependency review");
@@ -223,10 +224,9 @@ pub(crate) fn scene(state: &mut Workspace, name: &str) -> bool {
                 "Review dependency updates, run the focused checks, and summarise anything that needs a human decision.",
             );
             l.automations.editor = Some(editor);
-            open(l);
         }
         "automations-gate" => {
-            seed(l);
+            open(l);
             l.automations.fixture = false;
             let mut editor = Editor::new();
             editor.name = TextEdit::new("Remote cleanup");
@@ -236,14 +236,12 @@ pub(crate) fn scene(state: &mut Workspace, name: &str) -> bool {
             l.app.remote.inventory = None;
             l.app.remote.connection = caelum_core::remote::Connection::SignedOut;
             l.automations.editor = Some(editor);
-            open(l);
         }
         "automations-attention" => {
-            seed(l);
-            let now = presentation::now() as i64;
-            l.automations.definitions[0].next_due_ms = Some(now + 30 * 60_000);
             open(l);
             l.automations.inbox = true;
+            let now = presentation::now() as i64;
+            l.automations.definitions[0].next_due_ms = Some(now + 30 * 60_000);
         }
         "automations-artifact" => {
             seed(l);
@@ -298,9 +296,4 @@ fn artifact_scene(state: &mut Workspace) {
         l.panels.set_overlay(None);
     }
     state.inspector.set_open(true);
-}
-
-fn open(l: &mut Live) {
-    l.panels.set_overlay(None);
-    l.panels.screen = Screen::Automations;
 }

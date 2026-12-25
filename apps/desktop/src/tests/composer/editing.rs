@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn composer_border_stays_quiet_on_hover_and_while_typing() {
+    for scene in ["patch-multi", "vercel-patch-multi"] {
+        let mut rt = design_runtime(scene, (800., 620.));
+        rt.update(|_, tx| tx.focus("search-sessions", true));
+        advance(&mut rt, 0.3);
+        let k = crate::theme::active(&crate::live::live(&rt.state).app.preferences, true);
+        let border = Some(crate::theme::message_colors(&rt.state, &k).composer_border);
+        assert!(!element(&rt, "live-draft-0").focused);
+        assert_eq!(element(&rt, "message-composer").border_color, border);
+        let (x, y) = rt.find("live-draft-0").unwrap();
+        rt.pointer_move(x, y);
+        advance(&mut rt, 0.3);
+        assert_eq!(element(&rt, "message-composer").border_color, border);
+        fill(&mut rt, "live-draft-0", "A quiet draft");
+        rt.pointer_move(0., 0.);
+        advance(&mut rt, 0.3);
+        assert!(element(&rt, "live-draft-0").caret.is_some());
+        assert_eq!(element(&rt, "message-composer").border_color, border);
+    }
+}
+
+#[test]
 fn composer_typing_during_streaming_preserves_transcript_reading_position() {
     use caelum_core::application::{Event, Provider};
 

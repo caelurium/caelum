@@ -1,6 +1,12 @@
-use crate::{Workspace, live::live_mut, panels::Screen, ui};
+use crate::{
+    Workspace,
+    live::{Live, live_mut},
+    overview::{self, Tab},
+    panels::Screen,
+    settings, ui,
+};
 use caelum_core::application::Scope;
-use rune::{Color, El, Icon, Tx, col, icon, row, text};
+use rune::{Color, El, Icon, Tx, icon, row};
 use rune_kit::Kit;
 
 pub(crate) const CHAT_ICON: Icon = Icon {
@@ -21,75 +27,35 @@ pub(crate) const OVERVIEW_ICON: Icon = Icon {
     body: r#"<rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="2.2" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="2.2" y="9" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="9" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.4"/>"#,
 };
 
-#[derive(Clone, Copy)]
-enum Style {
-    Icon,
-    Labelled,
-}
-
 fn button(
     glyph: &'static Icon,
-    label: impl Into<String>,
+    label: &str,
     active: bool,
     dot: Option<Color>,
-    style: Style,
     k: &Kit,
     on_press: impl Fn(&mut Workspace, &mut Tx) + 'static,
 ) -> El {
-    let label = label.into();
-    let active_ink = match style {
-        Style::Icon => k.c.text_accent,
-        Style::Labelled => k.c.text_base,
+    let glyph = icon(glyph, 14.).a11y_hidden();
+    let glyph = if active {
+        glyph.color(k.c.text_accent)
+    } else {
+        glyph.color(k.c.icon_muted).group_color(k.c.icon_base)
     };
     let face = row()
-        .h(30.)
+        .size(28., 28.)
         .center()
-        .radius(8.)
+        .radius(6.)
         .fill(if active {
-            k.alpha(active_ink, if k.dark { 0.13 } else { 0.10 })
+            k.alpha(k.c.text_accent, if k.dark { 0.13 } else { 0.10 })
         } else {
             Color::TRANSPARENT
         })
-        .hover_group();
-    let glyph = |size| {
-        let icon = icon(glyph, size).a11y_hidden();
-        if active {
-            icon.color(active_ink)
-        } else {
-            icon.color(k.c.icon_muted).group_color(k.c.icon_base)
-        }
-    };
-    let name = |mut font: rune::TextStyle| {
-        if active {
-            font.weight = 600.;
-        }
-        text(&label)
-            .font(font)
-            .color(if active {
-                k.c.text_base
-            } else {
-                k.c.text_muted
-            })
-            .group_color(k.c.text_base)
-            .min_w(0.)
-            .truncate()
-    };
-    let face = match style {
-        Style::Icon => face
-            .w(30.)
-            .child(glyph(15.))
-            .children(dot.map(|c| ui::status_dot(c).pin(None, Some(2.), Some(2.), None))),
-        Style::Labelled => face
-            .w_full()
-            .px(8.)
-            .gap(7.)
-            .child(glyph(14.))
-            .child(name(k.ty.ui_medium).grow(1.))
-            .children(dot.map(ui::status_dot)),
-    };
+        .hover_group()
+        .child(glyph)
+        .children(dot.map(|c| ui::status_dot(c).pin(None, Some(2.), Some(2.), None)));
     k.interactive(face)
         .role("button")
-        .label(label.clone())
+        .label(label)
         .help(label)
         .hover_motion(k.motion.control, k.motion.control)
         .focusable(true)
@@ -98,7 +64,7 @@ fn button(
         .on_press(on_press)
 }
 
-fn unavailable_provider(l: &crate::live::Live) -> Option<Scope> {
+fn unavailable_provider(l: &Live) -> Option<Scope> {
     if l.app.notices.is_empty() {
         return None;
     }
@@ -133,156 +99,150 @@ fn unavailable_provider(l: &crate::live::Live) -> Option<Scope> {
     l.app.notices.contains_key(&scope).then_some(scope)
 }
 
-pub(super) fn titlebar(l: &crate::live::Live, k: &Kit) -> [El; 2] {
-    destinations(l, k, Style::Icon)
+fn settings_button(l: &Live, k: &Kit) -> El {
+    let provider = unavailable_provider(l);
+    let (dot, help) = if let Some(scope) = &provider {
+        (
+            Some(k.c.danger.fg),
+            format!(
+                "{} unavailable · Settings → Providers",
+                scope.provider.name()
+            ),
+        )
+    } else if crate::automations::attention_count(l) > 0 {
+        (
+            Some(k.c.warning.fg),
+            "Automations need attention · Settings".into(),
+        )
+    } else {
+        (None, ui::shortcut("Settings · ⌘,").into_owned())
+    };
+    button(&ui::SETTINGS, "Settings", false, dot, k, move |s, _| {
+        s.compact_sidebar.end_peek();
+        let l = live_mut(s);
+        if let Some(scope) = &provider {
+            settings::open_to(l, settings::Page::Providers);
+            l.panels.settings_provider = scope.provider;
+            l.panels.settings_project = Some(scope.project.clone());
+        } else {
+            settings::open(l);
+        }
+    })
+    .key("nav-settings")
+    .help(help)
 }
 
-fn destinations(l: &crate::live::Live, k: &Kit, style: Style) -> [El; 2] {
-    let screen = l.panels.screen;
-    let waiting = matches!(style, Style::Icon) && l.app.waiting_session_count() > 0;
+fn active_tab(l: &Live) -> Option<Tab> {
+    if l.panels.route_screen() == Some(Screen::Stats) || l.panels.screen == Screen::Stats {
+        Some(Tab::Activity)
+    } else if overview::active(l) {
+        Some(l.overview.tab)
+    } else if l.review_visible() {
+        Some(Tab::PullRequests)
+    } else {
+        None
+    }
+}
+
+fn home_button(l: &Live, k: &Kit) -> El {
+    let home = l.panels.screen == Screen::Home && l.panels.route_screen() != Some(Screen::Stats);
+    button(&HOME_ICON, "Home", home, None, k, |s, _| {
+        crate::home::open(s);
+        s.compact_sidebar.end_peek();
+    })
+    .key("nav-home")
+}
+
+fn overview_button(active: bool, waiting: bool, k: &Kit) -> El {
+    button(
+        &OVERVIEW_ICON,
+        "Overview",
+        active,
+        waiting.then_some(k.c.warning.fg),
+        k,
+        |s, tx| overview::open_from_nav(s, Tab::Sessions, tx),
+    )
+    .help(ui::shortcut("Overview · ⌘J"))
+    .description(if waiting { "Sessions waiting" } else { "" })
+    .key("nav-overview")
+}
+
+pub(super) fn titlebar(l: &Live, k: &Kit) -> [El; 2] {
     [
-        button(
-            &HOME_ICON,
-            "Home",
-            screen == Screen::Home,
-            None,
-            style,
+        home_button(l, k),
+        overview_button(
+            active_tab(l).is_some(),
+            l.app.waiting_session_count() > 0,
             k,
-            |s, _| {
-                crate::home::open(s);
-                s.compact_sidebar.end_peek();
-            },
-        )
-        .key("nav-home"),
-        button(
-            &OVERVIEW_ICON,
-            "Overview",
-            screen == Screen::Stats || crate::overview::active(l) || l.review_visible(),
-            waiting.then_some(k.c.warning.fg),
-            style,
-            k,
-            |s, tx| {
-                crate::overview::open_from_nav(s, crate::overview::Tab::Sessions, tx);
-                s.compact_sidebar.end_peek();
-            },
-        )
-        .help(ui::shortcut("Overview · ⌘J"))
-        .description(if waiting { "Sessions waiting" } else { "" })
-        .key("nav-overview"),
+        ),
     ]
 }
 
-pub(crate) fn conversation_active(l: &crate::live::Live) -> bool {
-    l.panels.screen == Screen::Conversation && !crate::overview::active(l) && !l.review_visible()
+pub(crate) fn conversation_active(l: &Live) -> bool {
+    l.panels.screen == Screen::Conversation && !overview::active(l) && !l.review_visible()
 }
 
-pub(crate) fn sidebar(l: &crate::live::Live, k: &Kit) -> El {
+pub(crate) fn footer(l: &Live, k: &Kit) -> El {
+    let tab = active_tab(l);
     let chats = l.showing_chats();
-    let conversation = conversation_active(l);
     let (chat_requests, project_requests) = l.app.waiting_by_section();
-    let style = Style::Labelled;
-    let attention = crate::automations::attention_count(l) > 0;
-    let automations = button(
-        &crate::automations::SCHEDULE,
-        "Automations",
-        l.panels.screen == Screen::Automations,
-        attention.then_some(k.c.warning.fg),
-        style,
-        k,
-        |s, _| {
-            crate::automations::open_active(s);
-            s.compact_sidebar.end_peek();
-        },
-    )
-    .description(if attention { "Runs need attention" } else { "" })
-    .key("nav-automations");
-    col()
+    let waiting = if chats {
+        project_requests > 0
+    } else {
+        chat_requests > 0
+    };
+    row()
         .key("sidebar-navigation")
         .role("navigation")
         .label("Workspace navigation")
         .focus_group()
-        .w_full()
-        .children(destinations(l, k, style))
-        .child(automations)
-        .children(
-            [
-                ("nav-chats", "Chats", &CHAT_ICON, true, chat_requests),
-                (
-                    "nav-projects",
-                    "Projects",
-                    &ui::FOLDER,
-                    false,
-                    project_requests,
-                ),
-            ]
-            .map(|(key, name, glyph, is_chat, waiting)| {
-                let attention = waiting > 0 && chats != is_chat;
-                button(
-                    glyph,
-                    name,
-                    conversation && chats == is_chat,
-                    attention.then_some(k.c.warning.fg),
-                    style,
-                    k,
-                    move |s, tx| crate::live::open_section(s, is_chat, tx),
-                )
-                .description(if attention { "Sessions waiting" } else { "" })
-                .key(key)
-            }),
-        )
-}
-
-pub(crate) fn footer(s: &Workspace, k: &Kit) -> El {
-    row()
-        .w_full()
-        .center_y()
-        .gap(4.0)
-        .py(6.0)
+        // Borrow half the list gutter on each side at the 200pt dock minimum.
+        .self_stretch()
+        .mx(-6.)
+        .center()
+        .gap(4.)
+        .py(6.)
+        .child(settings_button(l, k))
+        .child(home_button(l, k))
+        .child(overview_button(
+            matches!(tab, Some(Tab::Sessions | Tab::Worktrees)),
+            chat_requests + project_requests > 0,
+            k,
+        ))
         .child(
             button(
-                &ui::SETTINGS,
-                "Settings",
-                false,
+                &ui::PULL_REQUEST,
+                "Pull requests",
+                tab == Some(Tab::PullRequests),
                 None,
-                Style::Labelled,
                 k,
-                |s, _| crate::settings::open(live_mut(s)),
+                |s, tx| overview::open_from_nav(s, Tab::PullRequests, tx),
             )
-            .key("nav-settings")
-            .w(0.)
-            .grow(1.),
+            .key("nav-pull-requests"),
         )
-        .children(unavailable_provider(crate::live::live(s)).map(|scope| {
-            let label = format!("{} unavailable", scope.provider.name());
-            let compact = s.sidebar.width() < 272.;
-            ui::inline_action(
-                row()
-                    .h(30.)
-                    .center_y()
-                    .pr(6.)
-                    .gap(6.)
-                    .children((!compact).then(|| ui::status_dot(k.c.danger.fg)))
-                    .child(
-                        text(if compact { "Provider error" } else { &label })
-                            .font(k.ty.small)
-                            .color(if compact {
-                                k.c.danger.fg
-                            } else {
-                                k.c.text_muted
-                            })
-                            .group_color(k.c.text_base),
-                    ),
+        .child(
+            button(
+                &ui::ACTIVITY,
+                "Usage",
+                tab == Some(Tab::Activity),
+                None,
                 k,
+                |s, tx| overview::open_from_nav(s, Tab::Activity, tx),
             )
-            .key("nav-provider")
-            .help(format!("{label} · Settings → Providers"))
-            .label(label)
-            .on_press(move |s: &mut Workspace| {
-                let l = live_mut(s);
-                crate::settings::open(l);
-                l.panels.settings_page = crate::settings::Page::Providers;
-                l.panels.settings_provider = scope.provider;
-                l.panels.settings_project = Some(scope.project.clone());
-            })
-        }))
+            .help("Activity & usage")
+            .key("nav-usage"),
+        )
+        .child(
+            button(
+                &CHAT_ICON,
+                "Chats",
+                chats,
+                waiting.then_some(k.c.warning.fg),
+                k,
+                move |s, tx| crate::live::open_section(s, !chats, tx),
+            )
+            .key("nav-chats")
+            .help(if chats { "Switch to projects" } else { "Chats" })
+            .description(if waiting { "Sessions waiting" } else { "" }),
+        )
 }

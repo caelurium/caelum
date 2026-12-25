@@ -26,10 +26,7 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
         Action::PullRequests => {
             crate::overview::open_from_nav(s, crate::overview::Tab::PullRequests, tx)
         }
-        Action::Settings(page) => {
-            live_mut(s).panels.settings_page = page;
-            panels::show(s, Screen::Settings);
-        }
+        Action::Settings(page) => crate::settings::open_to(live_mut(s), page),
         Action::Worktrees => panels::show(s, Screen::Worktrees),
         Action::Automations => crate::automations::open_active(s),
         Action::ToggleSidebar => {

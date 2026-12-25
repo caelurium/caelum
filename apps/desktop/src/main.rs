@@ -475,8 +475,6 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
         inspector(s, &k)
     } else if home::is_home(s) {
         home::view(s, &k, reduced, &mut layers)
-    } else if automations::active(s) {
-        automations::view(s, &k, &mut layers)
     } else if overview::is_overview(s) {
         let mut pane = pane.key("overview-pane");
         if overview::needs_bookmark(s) {
@@ -519,10 +517,7 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
         } else {
             !matches!(
                 live.panels.screen,
-                panels::Screen::Home
-                    | panels::Screen::Automations
-                    | panels::Screen::Overview
-                    | panels::Screen::Review
+                panels::Screen::Home | panels::Screen::Overview | panels::Screen::Review
             )
         }
     });

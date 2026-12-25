@@ -208,7 +208,7 @@ fn session_hover_swaps_the_age_for_actions_without_covering_the_title_or_pr() {
 
 #[test]
 fn dragging_between_the_session_and_resize_grip_scrolls_the_list() {
-    let mut rt = design_runtime("session-feed", (800., 620.));
+    let mut rt = design_runtime("session-feed-colours", (800., 480.));
     let [left, top, width, height] = element(&rt, "live-session-4").rect;
     let grip = element(&rt, "sidebar-grip").rect;
     let x = (left + width + grip[0]) / 2.;

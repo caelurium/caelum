@@ -284,7 +284,7 @@ fn compact_requests_leave_both_projects_in_view_and_keep_decision_targets_still(
         let row = element(&rt, key);
         assert!(row.visible[3] >= row.rect[3] - 1., "{row:?}");
     }
-    assert!(rt.find("nav-provider").is_none());
+    assert_eq!(status_dot(&rt, "nav-settings"), None);
     rt.update(|s, _| {
         s.sidebar.set_width(200.);
         let app = &mut live_mut(s).app;
@@ -302,7 +302,8 @@ fn compact_requests_leave_both_projects_in_view_and_keep_decision_targets_still(
         click(&mut rt, decision);
         advance(&mut rt, 0.4);
         assert_eq!(actions(&rt), initial);
-        for key in ["nav-settings", "nav-provider"] {
+        assert!(status_dot(&rt, "nav-settings").is_some());
+        for key in ["nav-settings", "nav-chats"] {
             let button = element(&rt, key);
             assert!(button.rect[1] + button.rect[3] <= 620., "{button:?}");
         }

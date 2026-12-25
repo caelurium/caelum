@@ -168,7 +168,6 @@ pub(crate) fn worktree_branch<'a>(app: &'a Application, tree: &'a GitWorktree) -
 /// `active_project` pointing at the hidden pane until the window widens.
 pub(crate) fn displayed_project(l: &Live) -> Option<&str> {
     match l.panels.screen {
-        Screen::Automations => navigation_path(l),
         Screen::Home | Screen::Conversation => focused_project(l),
         _ if crate::split::composer_target(l).is_some() => focused_project(l),
         _ if l

@@ -43,7 +43,7 @@ fn palette_opens_the_pr_tab_and_preview_jumps_to_the_requested_file() {
     fill(&mut rt, "palette-search", "Pull requests");
     key(&mut rt, Key::Enter, Mods::default());
     advance(&mut rt, 0.3);
-    assert!(element(&rt, "nav-overview").item_selected);
+    assert!(element(&rt, "nav-pull-requests").item_selected);
     assert!(element(&rt, "overview-tab-prs").item_selected);
     assert!(element(&rt, "overview-search").focused);
     fill(&mut rt, "overview-search", "#95");
@@ -57,6 +57,10 @@ fn palette_opens_the_pr_tab_and_preview_jumps_to_the_requested_file() {
     assert!(element(&rt, "diff").focused);
     assert_eq!(selected_file(&rt).as_deref(), Some(path));
     assert!(diff_offset(&rt) > 1000.);
+    click(&mut rt, "sidebar-toggle");
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "nav-pull-requests").item_selected);
+    assert!(!element(&rt, "nav-overview").item_selected);
 }
 
 #[test]

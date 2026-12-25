@@ -366,7 +366,7 @@ fn empty_provider_settings_keep_the_global_default_editable() {
 
 #[test]
 fn refreshing_a_remote_provider_notice_uses_the_displayed_checkout() {
-    let mut rt = design_runtime("", (800.0, 620.0));
+    let mut rt = design_runtime("patch-multi", (800.0, 620.0));
     let scope = Scope {
         project: caelum_core::remote::native::project_key("checkout-example"),
         provider: Provider::Codex,
@@ -378,18 +378,27 @@ fn refreshing_a_remote_provider_notice_uses_the_displayed_checkout() {
             .insert(scope.clone(), "VM offline".into());
     });
     advance(&mut rt, 0.2);
-    assert!(
-        rt.find("nav-provider").is_none(),
+    assert_eq!(
+        status_dot(&rt, "nav-settings"),
+        None,
         "notice for a different checkout"
     );
     rt.update(|s, _| crate::remote::scene(s, "remote-working"));
     advance(&mut rt, 0.2);
     assert_eq!(
-        element(&rt, "nav-provider").label.as_deref(),
-        Some("Codex unavailable")
+        element(&rt, "nav-settings").help.as_deref(),
+        Some("Codex unavailable · Settings → Providers")
     );
-    click(&mut rt, "nav-provider");
+    assert_eq!(
+        status_dot(&rt, "nav-settings"),
+        Some(crate::theme::kit(true).c.danger.fg)
+    );
+    click(&mut rt, "nav-settings");
     advance(&mut rt, 0.2);
+    let panels = &live(&rt.state).panels;
+    assert_eq!(panels.settings_page, crate::settings::Page::Providers);
+    assert_eq!(panels.settings_provider, scope.provider);
+    assert_eq!(panels.settings_project.as_ref(), Some(&scope.project));
     assert!(rt.elements().iter().any(|e| {
         e.path.contains("settings-scroll") && e.text.as_deref() == Some("VM offline")
     }));
@@ -397,5 +406,5 @@ fn refreshing_a_remote_provider_notice_uses_the_displayed_checkout() {
     assert!(!live(&rt.state).app.notices.contains_key(&scope));
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.3);
-    assert!(rt.find("nav-provider").is_none());
+    assert_eq!(status_dot(&rt, "nav-settings"), None);
 }

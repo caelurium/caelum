@@ -1,13 +1,18 @@
 use super::*;
 use caelum_core::application::Provider;
 
-use crate::panels::Screen;
+use crate::{panels::Screen, settings::Page};
 
 #[test]
 fn inbox_actions_and_definition_history_are_scoped_to_the_selected_run() {
     let mut rt = design_runtime("automations-attention", (1000., 800.));
+    assert_eq!(
+        status_dot(&rt, "settings-automations"),
+        Some(crate::theme::kit(true).c.warning.fg)
+    );
     click(&mut rt, "automation-read-run-audit-failed");
     click(&mut rt, "automation-archive-run-prep-failed");
+    assert_eq!(status_dot(&rt, "settings-automations"), None);
     assert!(rt.find("automation-run-result-run-prep-failed").is_none());
     rt.update(|s, _| {
         assert_eq!(
@@ -153,7 +158,7 @@ fn compact_repeat_reopens_from_the_keyboard_without_covering_save() {
     advance(&mut rt, 0.2);
     let [x, y, w, _] = element(&rt, "automation-repeat-content").rect;
     let [left, top, _, h] = element(&rt, "automation-cancel").rect;
-    assert!(y >= element(&rt, "main-pane").rect[1]);
+    assert!(y >= element(&rt, "settings-canvas").rect[1]);
     assert!(x + w <= left || y >= top + h);
     key(&mut rt, Key::End, Mods::default());
     key(&mut rt, Key::Enter, Mods::default());
@@ -204,6 +209,21 @@ fn editing_a_schedule_keeps_the_draft_on_an_invalid_custom_expression() {
 #[test]
 fn failed_run_opens_its_provider_session_and_retained_changes() {
     let mut rt = design_runtime("automations-attention", (1280.0, 1000.0));
+    click(&mut rt, "workspace-back");
+    advance(&mut rt, 0.3);
+    click(&mut rt, "open-launcher");
+    secondary(&mut rt, &launch_key("/projects/caelum"));
+    choose_context(&mut rt, "Automations…");
+    assert!(element(&rt, "settings-automations").item_selected);
+    assert!(element(&rt, "automation-manage").item_selected);
+    assert_eq!(
+        crate::live::live(&rt.state)
+            .automations
+            .project_filter
+            .as_deref(),
+        Some("/projects/caelum")
+    );
+    click(&mut rt, "automation-inbox");
     click(&mut rt, "automation-run-result-run-audit-failed");
 
     rt.update(|s, _| {
@@ -244,16 +264,27 @@ fn checkout_storage_reviews_only_eligible_bytes_and_keeps_orphan_reasons() {
 }
 
 #[test]
-fn global_attention_opens_completed_and_failed_runs_for_the_active_project() {
+fn settings_attention_opens_completed_and_failed_runs_for_the_active_project() {
     let mut rt = design_runtime("automations", (1280.0, 1000.0));
-    assert!(rt.find("nav-automations").is_some());
+    click(&mut rt, "settings-appearance");
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.2);
-    click(&mut rt, "nav-automations");
+    assert_eq!(
+        status_dot(&rt, "nav-settings"),
+        Some(crate::theme::kit(true).c.warning.fg)
+    );
+    assert_eq!(
+        element(&rt, "nav-settings").help.as_deref(),
+        Some("Automations need attention · Settings")
+    );
+    click(&mut rt, "nav-settings");
+    assert!(element(&rt, "settings-appearance").item_selected);
+    click(&mut rt, "settings-automations");
 
     rt.update(|s, _| {
         let l = s.live.as_ref().unwrap();
-        assert_eq!(l.panels.screen, Screen::Automations);
+        assert_eq!(l.panels.overlay(), Some(Screen::Settings));
+        assert_eq!(l.panels.settings_page, Page::Automations);
         assert!(l.automations.inbox);
         assert_eq!(l.automations.project.as_deref(), Some("/projects/caelum"));
     });
@@ -266,8 +297,36 @@ fn global_attention_opens_completed_and_failed_runs_for_the_active_project() {
 }
 
 #[test]
+fn provider_error_takes_priority_over_automation_attention_on_settings() {
+    let mut rt = design_runtime("automations-attention", (800., 620.));
+    click(&mut rt, "workspace-back");
+    rt.update(|s, _| {
+        let app = &mut crate::live::live_mut(s).app;
+        app.notices
+            .insert(app.sessions[0].scope.clone(), "Offline".into());
+    });
+    advance(&mut rt, 0.3);
+    assert_eq!(
+        status_dot(&rt, "nav-settings"),
+        Some(crate::theme::kit(true).c.danger.fg)
+    );
+    click(&mut rt, "nav-settings");
+    assert!(element(&rt, "settings-providers").item_selected);
+    assert_eq!(
+        status_dot(&rt, "settings-automations"),
+        Some(crate::theme::kit(true).c.warning.fg)
+    );
+}
+
+#[test]
 fn fresh_vm_run_opens_saved_artifact_without_resuming_the_deleted_vm_session() {
     let mut rt = design_runtime("automations-attention", (1280.0, 1000.0));
+    click(&mut rt, "workspace-back");
+    advance(&mut rt, 0.3);
+    click(&mut rt, "nav-chats");
+    advance(&mut rt, 0.3);
+    click(&mut rt, "nav-settings");
+    advance(&mut rt, 0.3);
     let directory = std::env::temp_dir().join(format!(
         "caelum-automation-artifact-test-{}-{}",
         std::process::id(),
@@ -295,6 +354,10 @@ fn fresh_vm_run_opens_saved_artifact_without_resuming_the_deleted_vm_session() {
         assert_eq!(l.panels.inspector, Screen::Files);
         assert!(s.inspector.is_open());
         assert_eq!(l.app.active_project.as_deref(), Some("/projects/caelum"));
+        assert_eq!(
+            crate::panels::inspector_project(l).as_deref(),
+            Some("/projects/caelum")
+        );
         assert!(
             l.app.sessions.iter().all(|session| {
                 session.remote_id.as_deref() != Some("ses_automation_vm_failed")
@@ -333,7 +396,8 @@ fn missing_fresh_vm_artifact_keeps_the_run_out_of_an_unrelated_session() {
 
     rt.update(|s, _| {
         let l = s.live.as_ref().unwrap();
-        assert_eq!(l.panels.screen, Screen::Automations);
+        assert_eq!(l.panels.overlay(), Some(Screen::Settings));
+        assert_eq!(l.panels.settings_page, Page::Automations);
         assert!(
             l.automations
                 .error
@@ -349,27 +413,42 @@ fn missing_fresh_vm_artifact_keeps_the_run_out_of_an_unrelated_session() {
 }
 
 #[test]
-fn global_attention_entry_includes_only_completed_runs() {
+fn palette_opens_the_automations_inbox_in_settings_and_back_restores_the_workspace() {
     let mut rt = design_runtime("automations", (1280.0, 1000.0));
     rt.update(|s, _| {
         let l = s.live.as_mut().unwrap();
         l.automations.runs.retain(|run| run.status == "succeeded");
     });
     advance(&mut rt, 0.1);
-    assert_eq!(
-        element(&rt, "nav-automations").label.as_deref(),
-        Some("Automations")
-    );
+    assert_eq!(status_dot(&rt, "settings-automations"), None);
+    click(&mut rt, "settings-appearance");
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.2);
-    click(&mut rt, "nav-automations");
+    assert_eq!(status_dot(&rt, "nav-settings"), None);
+    key(
+        &mut rt,
+        Key::Command('k'),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    advance(&mut rt, 0.2);
+    fill(&mut rt, "palette-search", "Automations");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.3);
     rt.update(|s, _| {
         let l = s.live.as_ref().unwrap();
-        assert_eq!(l.panels.screen, Screen::Automations);
+        assert_eq!(l.panels.overlay(), Some(Screen::Settings));
+        assert_eq!(l.panels.settings_page, Page::Automations);
         assert!(l.automations.inbox);
     });
     assert!(rt.find("automation-run-result-run-audit-ok").is_some());
     assert!(rt.find("automation-run-result-run-vm-cleanup").is_some());
+    click(&mut rt, "workspace-back");
+    advance(&mut rt, 0.2);
+    assert!(rt.find("live-draft-0").is_some());
+    assert!(rt.find("settings-page").is_none());
 }
 
 #[test]
@@ -387,13 +466,43 @@ fn fresh_vm_gate_checks_boat_without_hiding_local_provider_choices() {
 }
 
 #[test]
-fn attention_nav_stays_usable_at_narrow_width() {
+fn settings_search_finds_automations_and_escape_returns_from_the_editor() {
     let mut rt = design_runtime("automations", (800.0, 620.0));
-    let row = element(&rt, "nav-automations");
-    assert!(row.visible[2] > 0.0);
-    assert!(row.visible[0] >= 0.0);
+    for query in ["automations", "scheduled"] {
+        click(&mut rt, "settings-appearance");
+        search_settings(&mut rt, query);
+        key(&mut rt, Key::Enter, Mods::default());
+        advance(&mut rt, 0.3);
+        assert!(element(&rt, "settings-automations").item_selected);
+        assert!(element(&rt, "automation-inbox").item_selected);
+        assert!(
+            element(&rt, "automations-page")
+                .path
+                .contains("settings-canvas")
+        );
+    }
+    click(&mut rt, "automation-new");
+    fill(&mut rt, "automation-name", "Daily review");
+    click(&mut rt, "settings-automations");
+    assert_eq!(
+        element(&rt, "automation-name").text.as_deref(),
+        Some("Daily review")
+    );
+    click(&mut rt, "automation-name");
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.2);
-    click(&mut rt, "nav-automations");
-    assert!(rt.find("automation-manage").is_some());
+    assert!(element(&rt, "automation-new").focused);
+}
+
+#[test]
+fn delete_confirmation_fits_in_the_narrow_settings_pane_and_restores_focus() {
+    let mut rt = design_runtime("automations", (800., 620.));
+    click(&mut rt, "automation-actions-nightly-audit");
+    let delete = menu_item(&rt, "automation-menu", "Delete").key.unwrap();
+    click(&mut rt, &delete);
+    advance(&mut rt, 0.3);
+    let confirm = element(&rt, "automation-confirm-delete-nightly-audit");
+    assert_eq!(confirm.visible, confirm.rect);
+    click(&mut rt, "automation-cancel-delete");
+    assert!(element(&rt, "automation-actions-nightly-audit").focused);
 }

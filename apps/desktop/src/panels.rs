@@ -89,7 +89,6 @@ use std::{
 pub enum Screen {
     Home,
     Overview,
-    Automations,
     #[default]
     Conversation,
     Files,
@@ -214,7 +213,7 @@ pub struct Panels {
     pub rename_worktree: Option<crate::worktree::RenameForm>,
     pub(crate) worktree_form: Option<Box<crate::worktree::Form>>,
     pub(crate) directory: TextEdit,
-    directory_loaded: bool,
+    pub(crate) directory_loaded: bool,
     pub(crate) terminal: terminal::State,
     pub(crate) history: history::SessionHistory,
     pub(crate) terminals: crate::terminal::Terminals,
@@ -655,12 +654,7 @@ pub fn show(s: &mut Workspace, screen: Screen) {
         return;
     }
     if screen == Screen::Settings {
-        let l = live_mut(s);
-        if !l.panels.directory_loaded {
-            l.panels.directory = TextEdit::new(&l.app.preferences.worktree_directory);
-            l.panels.directory_loaded = true;
-        }
-        crate::settings::open(l);
+        crate::settings::open(live_mut(s));
         return;
     }
     if matches!(screen, Screen::Files | Screen::Changes) {
