@@ -701,11 +701,11 @@ fn sidebar_shortcuts_open_the_requested_destination_in_one_click() {
             assert!(rt.find("overview-search").is_none());
             assert!(crate::live::live(&rt.state).commands.stats.target.is_some());
             assert!(rt.find("conversation-overview").is_none());
-            click(&mut rt, "sidebar-toggle");
-            advance(&mut rt, 0.3);
         } else {
             assert!(element(&rt, "overview-search").focused);
         }
+        click(&mut rt, "sidebar-toggle");
+        advance(&mut rt, 0.3);
         assert!(element(&rt, button).item_selected);
         assert!(!element(&rt, "nav-overview").item_selected);
         click(&mut rt, "nav-overview");

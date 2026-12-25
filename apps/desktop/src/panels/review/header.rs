@@ -10,6 +10,12 @@ use crate::{
     quiet_button, ui,
 };
 
+pub(crate) fn repository_number(url: &str) -> Option<(&str, &str)> {
+    let (_, rest) = url.split_once("://")?;
+    let (_, path) = rest.split_once('/')?;
+    path.split_once("/pull/")
+}
+
 pub(crate) fn navigation(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     let target = l.panels.review.as_ref();
@@ -51,11 +57,7 @@ pub(crate) fn navigation(s: &Workspace, k: &Kit) -> El {
         .key("back-to-session")
     }));
     if let Some((project, url)) = target {
-        let (repository, number) = url
-            .split_once("://")
-            .and_then(|(_, rest)| rest.split_once('/'))
-            .and_then(|(_, path)| path.split_once("/pull/"))
-            .unwrap_or(("Pull request", ""));
+        let (repository, number) = repository_number(url).unwrap_or(("Pull request", ""));
         navigation = navigation
             .child(
                 ui::caption(repository, k)

@@ -3,6 +3,10 @@ use crate::Workspace;
 use serde_json::json;
 
 pub(super) fn scene(state: &mut Workspace, name: &str) {
+    if name.starts_with("pr-inbox") || name.starts_with("vercel-pr-inbox") {
+        inbox(state, name);
+        return;
+    }
     if name == "review-threads" {
         scene(state, "review");
         let l = state.live.as_mut().unwrap();
@@ -340,6 +344,105 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
             super::finish_fixture_reads(state.live.as_mut().unwrap());
         }
     }
+}
+
+pub(super) fn review_inbox(state: &mut Workspace) {
+    super::feed::scene(state, "session-feed");
+    scene(state, "session-review-feedback");
+}
+
+fn inbox(state: &mut Workspace, name: &str) {
+    super::feed::scene(state, "session-feed");
+    scene(
+        state,
+        if name.ends_with("-blocked") {
+            "overview-blocked"
+        } else {
+            "overview"
+        },
+    );
+    let l = crate::live::live_mut(state);
+    if name.starts_with("vercel-") {
+        l.app.preferences.theme_family = "vercel".into();
+        l.app.preferences.accent_color = "theme".into();
+    }
+    l.panels.screen = crate::panels::Screen::Conversation;
+    let owner = l.panels.review.take().unwrap();
+    let review = l.app.services.reviews.get_mut(&owner).unwrap();
+    let mut details = review.details().unwrap().clone();
+    details.pull_request.title = "Restore session context on tab switch".into();
+    details.pull_request.base_ref_name = "main".into();
+    details.head_ref_name = "feat/session-navigation".into();
+    details.body = "## Session navigation\n\nSwitching tabs now restores the **draft and reading position** for each session.\n\n### What changed\n\n- Restore the active worktree before focusing the composer.\n- Keep pending review comments with the original branch.\n- Preserve the `Session` scroll anchor during background updates.\n\nSee the [desktop guide](docs/desktop.md) for keyboard shortcuts.".into();
+    details.labels.push(caelum_protocol::GitHubLabel {
+        name: "desktop".into(),
+    });
+    details.additions = review.files().iter().map(|f| f.additions).sum();
+    details.deletions = review.files().iter().map(|f| f.deletions).sum();
+    details.pull_request.summary = Some(caelum_protocol::GitHubPullRequestSummary {
+        created_at: "2027-01-11T17:00:00Z".into(),
+        updated_at: "2027-01-15T04:00:00Z".into(),
+        author: details.author.clone(),
+        head_ref_name: details.head_ref_name.clone(),
+        additions: details.additions,
+        deletions: details.deletions,
+        status_check_rollup: details.status_check_rollup.clone(),
+    });
+    l.app.sessions[0].details = Some(caelum_protocol::SessionDetails {
+        branch: Some(details.head_ref_name.clone()),
+        branches: vec![],
+        branch_is_current: false,
+        changes: None,
+    });
+    l.app
+        .services
+        .checkouts
+        .get_mut(&owner.0)
+        .unwrap()
+        .pull_requests[0] = details.pull_request.clone();
+    review.set_details(details);
+    for (name, created, updated, added, removed, draft) in [
+        (
+            "rune",
+            "2027-01-14T18:00:00Z",
+            "2027-01-14T19:00:00Z",
+            24,
+            3,
+            false,
+        ),
+        (
+            "tools",
+            "2027-01-10T08:00:00Z",
+            "2027-01-13T07:00:00Z",
+            486,
+            24,
+            false,
+        ),
+        (
+            "website",
+            "2027-01-12T08:00:00Z",
+            "2027-01-14T03:00:00Z",
+            71,
+            15,
+            true,
+        ),
+    ] {
+        let path = format!("/projects/{name}");
+        let pr = &mut l
+            .app
+            .services
+            .checkouts
+            .get_mut(&path)
+            .unwrap()
+            .pull_requests[0];
+        pr.is_draft = draft;
+        let summary = pr.summary.as_mut().unwrap();
+        summary.created_at = created.into();
+        summary.updated_at = updated.into();
+        summary.additions = added;
+        summary.deletions = removed;
+    }
+    l.app.services.revision += 1;
 }
 
 pub(super) fn large(live: &mut crate::live::Live) {

@@ -332,6 +332,39 @@ fn changed_head_invalidates_a_mounted_summary_and_its_submit_button() {
 }
 
 #[test]
+fn pr_files_promotes_the_patch_without_losing_an_unqueued_comment() {
+    let mut rt = design_runtime("pr-inbox", (1280., 1000.));
+    click(&mut rt, "nav-pull-requests");
+    click(&mut rt, "pr-tab-files");
+    click(&mut rt, "overview-preview-open");
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "review-tab-1").item_selected);
+    let gutter = "df0.o2/gutter/plus";
+    let (x, y) = rt.find(gutter).unwrap();
+    rt.pointer_move(x, y);
+    advance(&mut rt, 0.2);
+    click(&mut rt, gutter);
+    fill(
+        &mut rt,
+        "review-line-input",
+        "Keep this draft attached to the old line.",
+    );
+    click(&mut rt, "back-to-session");
+    advance(&mut rt, 0.3);
+    assert!(rt.find("pr-diff").is_some());
+    assert!(rt.find("review-line-input").is_none());
+    click(&mut rt, "overview-preview-file-src/composer.rs");
+    click(&mut rt, "overview-preview-file-src/workspace.rs");
+    click(&mut rt, "overview-preview-open");
+    advance(&mut rt, 0.3);
+    assert_eq!(
+        element(&rt, "review-line-input").text.as_deref(),
+        Some("Keep this draft attached to the old line.")
+    );
+    assert_no_write(&mut rt);
+}
+
+#[test]
 fn unqueued_line_comment_and_file_search_follow_their_pr_across_reviews() {
     use crate::live::{live, live_mut};
     let mut rt = design_runtime("review", (1280., 1000.));

@@ -10,7 +10,9 @@ mod view;
 pub(crate) mod worktrees;
 
 use navigation::Target;
+pub(crate) use pull_requests::changes;
 pub(crate) use pull_requests::{matching as matching_pull_requests, open as open_pull_request};
+pub(crate) use view::tabs;
 pub use view::view;
 
 use std::{
@@ -153,6 +155,7 @@ pub struct State {
     pub archived: bool,
     preview_mode: PreviewMode,
     details: Option<inspector::Details>,
+    pub(crate) prs: pull_requests::State,
     expanded_files: Option<FeedSession>,
     filter: Option<Section>,
     filtered_collapsed: [bool; Section::ALL.len()],
@@ -175,6 +178,7 @@ impl Default for State {
             archived: false,
             preview_mode: PreviewMode::Automatic,
             details: None,
+            prs: Default::default(),
             expanded_files: None,
             filter: None,
             filtered_collapsed: Default::default(),
@@ -236,6 +240,7 @@ impl State {
     }
 
     fn reset_results(&mut self, tx: &mut Tx) {
+        self.prs.reset_detail();
         self.cursor = None;
         self.preview_mode = PreviewMode::Automatic;
         self.frame.get_mut().preview = None;
@@ -306,7 +311,7 @@ pub fn open(s: &mut Workspace, tx: &mut Tx) {
                 crate::split::ActivePane::Secondary
             };
         }
-        l.overview.resume_after_review(tx);
+        l.overview.resume_list(tx);
         return;
     }
     let split = l.shows_split(l.window_width.get());
@@ -366,6 +371,7 @@ fn prepare(l: &mut Live, tx: &mut Tx) {
     l.overview.tab = Tab::Sessions;
     l.overview.archived = false;
     l.overview.filter = None;
+    l.overview.prs = Default::default();
     l.overview.reset_results(tx);
     l.overview.search.clear();
     l.overview.search.focused = true;
@@ -386,7 +392,10 @@ pub fn open_from_nav(s: &mut Workspace, tab: Tab, tx: &mut Tx) {
     s.compact_sidebar.end_peek();
     live_mut(s).panels.clear_routes();
     open(s, tx);
-    if live(s).overview.tab == tab && tab != Tab::Machines {
+    if tab == Tab::PullRequests && live(s).overview.tab != tab {
+        live_mut(s).overview.search.clear();
+    }
+    if live(s).overview.tab == tab && !matches!(tab, Tab::Machines | Tab::PullRequests) {
         tx.focus_when_shown("overview-search", false);
     } else {
         select_tab(s, tab, tx);
@@ -484,6 +493,9 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
         }
     }
     let mut changed = false;
+    if dashboard && l.overview.tab == Tab::PullRequests {
+        changed |= pull_requests::sync_files(l);
+    }
     if !l.fixture && !l.app.window_background {
         if dashboard {
             changed |= l.overview.tick(l.feed.displayed_at(), tx);
@@ -595,6 +607,9 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if !active(live(s)) {
         return false;
+    }
+    if live(s).overview.tab == Tab::PullRequests && pull_requests::menu_key(s, ev, tx) {
+        return true;
     }
     if ev.key == Key::Escape {
         if !tx.key_repeat() {

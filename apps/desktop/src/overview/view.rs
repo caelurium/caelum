@@ -2,8 +2,8 @@ use rune::{El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::{Kit, ScrollBar, glyphs};
 
 use super::{
-    PreviewMode, Section, Tab, cards, inspector, navigation, next_waiting, on_key, pull_requests,
-    refresh_all, sessions, worktrees,
+    Section, Tab, cards, inspector, navigation, next_waiting, on_key, pull_requests, refresh_all,
+    sessions, worktrees,
 };
 use crate::{
     Workspace,
@@ -27,6 +27,22 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let [_, _, pane, height] = rune::memo::window_layout("conversation-overview")
         .or_else(|| rune::memo::window_layout("main-pane"))
         .unwrap_or([0., 0., l.window_width.get(), 900.]);
+    let mut page = col()
+        .key("conversation-overview")
+        .role("region")
+        .label("Overview")
+        .w_full()
+        .h_full()
+        .min_h(0.)
+        .min_w(0.);
+    if state.tab == Tab::PullRequests {
+        state.hold_approval_position.set(false);
+        // In a user-created split the titlebar belongs to the split controls.
+        if !l.dedicated_workspace() {
+            page = page.child(tabs(s, None, k).flex_wrap().px(8.));
+        }
+        return page.child(pull_requests::view(s, pane, height, k, layers));
+    }
     let inset = if pane < 700. { 16. } else { 24. };
     let width = pane.min(COLUMN) - 2. * inset;
     let short = height < 350.;
@@ -39,12 +55,12 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         14.
     };
     let side_by_side = match state.tab {
-        Tab::Sessions | Tab::PullRequests => width >= 820. && !l.review_in_split(),
+        Tab::Sessions => width >= 820. && !l.review_in_split(),
         Tab::Worktrees => pane >= 1100.,
-        Tab::Machines => false,
+        Tab::Machines | Tab::PullRequests => false,
     };
     let active = sessions::Groups::new(l, "", false);
-    let mut page = col()
+    let mut column = col()
         .w_full()
         .max_w(COLUMN)
         .self_center()
@@ -60,7 +76,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         })
         .child(tab_bar(s, active.total(), width, k).mb(gap));
     if state.tab == Tab::Sessions {
-        page = page.child(filters(&active, state.filter, width, k).mb(gap));
+        column = column.child(filters(&active, state.filter, width, k).mb(gap));
     } else {
         state.hold_approval_position.set(false);
     }
@@ -71,12 +87,9 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         } else {
             active
         };
-    let preview = (side_by_side
-        || (state.tab == Tab::PullRequests
-            && state.preview_mode == PreviewMode::Requested
-            && !l.review_in_split()))
-    .then(|| inspector::view(s, &groups, k))
-    .flatten();
+    let preview = side_by_side
+        .then(|| inspector::view(s, &groups, k))
+        .flatten();
     let inspector_width = if state.tab == Tab::Sessions {
         width * 0.44
     } else {
@@ -84,55 +97,40 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     };
     state.frame.borrow_mut().side_by_side = side_by_side;
     let mut content = row().key("overview-content").w_full().grow(1.).min_h(0.);
-    if preview.is_none() || side_by_side {
-        let list_width = width
-            - if preview.is_some() {
-                inspector_width + 33.
-            } else {
-                0.
-            };
-        let body = match state.tab {
-            Tab::Sessions => sessions::view(s, groups, list_width, k),
-            Tab::PullRequests => pull_requests::view(s, list_width, k),
-            Tab::Worktrees => worktrees::view(s, k, layers),
-            Tab::Machines => cards::view(s, width, k),
-        };
-        let mut scroll = viewport("overview-scroll").grow(1.).child(body.pb(24.));
-        if state.tab == Tab::Machines {
-            scroll = state.frame.borrow_mut().ssh_viewport(scroll);
-        } else if state.hold_approval_position.get() {
-            // Keep the viewport here as approvals leave and re-enter Waiting.
-            let hold = state.hold_approval_position.clone();
-            scroll = scroll.no_scroll_anchor().on_scroll_offset(move |position| {
-                if position.source != rune::ScrollSource::None {
-                    hold.set(false);
-                }
-            });
-        }
-        content = content.child(scroll.scroll_bar(k));
-    }
-    if let Some(preview) = preview {
-        let mut rail = viewport("overview-rail");
-        if side_by_side {
-            content = content.child(el().w(1.).mx(16.).h_full().fill(k.c.border_weak));
-            rail = rail.w(inspector_width);
+    let list_width = width
+        - if preview.is_some() {
+            inspector_width + 33.
         } else {
-            rail = rail.w_full();
-        }
+            0.
+        };
+    let body = match state.tab {
+        Tab::Sessions => sessions::view(s, groups, list_width, k),
+        Tab::PullRequests => unreachable!(),
+        Tab::Worktrees => worktrees::view(s, k, layers),
+        Tab::Machines => cards::view(s, width, k),
+    };
+    let mut scroll = viewport("overview-scroll").grow(1.).child(body.pb(24.));
+    if state.tab == Tab::Machines {
+        scroll = state.frame.borrow_mut().ssh_viewport(scroll);
+    } else if state.hold_approval_position.get() {
+        // Keep the viewport here as approvals leave and re-enter Waiting.
+        let hold = state.hold_approval_position.clone();
+        scroll = scroll.no_scroll_anchor().on_scroll_offset(move |position| {
+            if position.source != rune::ScrollSource::None {
+                hold.set(false);
+            }
+        });
+    }
+    content = content.child(scroll.scroll_bar(k));
+    if let Some(preview) = preview {
+        content = content.child(el().w(1.).mx(16.).h_full().fill(k.c.border_weak));
+        let rail = viewport("overview-rail").w(inspector_width);
         content = content.child(rail.child(preview.pb(24.)).scroll_bar(k));
     }
-    col()
-        .key("conversation-overview")
-        .role("region")
-        .label("Overview")
-        .w_full()
-        .h_full()
-        .min_h(0.)
-        .min_w(0.)
-        .child(page.child(content))
+    page.child(column.child(content))
 }
 
-fn viewport(key: &str) -> El {
+pub(super) fn viewport(key: &str) -> El {
     col()
         .key(key)
         .h_full()
@@ -214,10 +212,11 @@ fn filters(groups: &sessions::Groups, filter: Option<Section>, width: f32, k: &K
     bar
 }
 
-fn tab_bar(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
+pub(crate) fn tabs(s: &Workspace, counts: Option<(usize, f32)>, k: &Kit) -> El {
     let l = live(s);
-    let pr_count = l.app.open_pull_requests().len();
-    let worktree_count = worktrees::count(l);
+    let (session_count, width) = counts.unwrap_or_default();
+    let pr_count = counts.map_or(0, |_| l.app.open_pull_requests().len());
+    let worktree_count = counts.map_or(0, |_| worktrees::count(l));
     let (sessions, session_count) = if l.overview.archived {
         ("Archived", l.app.dashboard_sessions("", true).len())
     } else {
@@ -250,7 +249,9 @@ fn tab_bar(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
                 .key(key)
                 .gap(5.)
                 .children(
-                    (count > 0 && (width >= 520. || (tab == Tab::Sessions && l.overview.archived)))
+                    (counts.is_some()
+                        && count > 0
+                        && (width >= 520. || (tab == Tab::Sessions && l.overview.archived)))
                         .then(|| {
                             text(count.to_string())
                                 .font(k.ty.small)
@@ -262,12 +263,22 @@ fn tab_bar(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
                 }),
         );
     }
+    tabs
+}
+
+fn tab_bar(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
+    let l = live(s);
     let controls = row()
         .key("overview-controls")
         .w_full()
         .center_y()
         .gap(6.)
-        .child(tabs.flex_wrap().shrink().min_w(0.))
+        .child(
+            tabs(s, Some((session_count, width)), k)
+                .flex_wrap()
+                .shrink()
+                .min_w(0.),
+        )
         .child(el().grow(1.).min_w(0.))
         .children((l.overview.tab == Tab::Sessions).then(|| {
             quiet_button(
@@ -298,7 +309,7 @@ fn tab_bar(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
     .key("overview-refresh");
     let placeholder = match l.overview.tab {
         Tab::Sessions => "Filter sessions…",
-        Tab::PullRequests => "Filter pull requests…",
+        Tab::PullRequests => unreachable!(),
         Tab::Worktrees => "Filter worktrees…",
         Tab::Machines => return controls.child(refresh),
     };

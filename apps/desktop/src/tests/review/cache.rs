@@ -48,10 +48,16 @@ fn palette_opens_the_pr_tab_and_preview_jumps_to_the_requested_file() {
     assert!(element(&rt, "overview-search").focused);
     fill(&mut rt, "overview-search", "#95");
     assert!(rt.find("overview-preview-session").is_some());
+    click(&mut rt, "pr-tab-files");
     let path = "crates/core/src/session_6.rs";
     let file = format!("overview-preview-file-{path}");
+    rt.update(|_, tx| tx.scroll_to_y("pr-files-list", 250.));
+    advance(&mut rt, 0.3);
     reveal(&mut rt, &file);
     click(&mut rt, &file);
+    assert!(element(&rt, "pr-diff").focused);
+    assert!(rt.find("review-header").is_none());
+    click(&mut rt, "overview-preview-open");
     advance(&mut rt, 0.3);
     assert!(element(&rt, "nav-overview").item_selected);
     assert!(element(&rt, "diff").focused);

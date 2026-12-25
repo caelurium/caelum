@@ -629,6 +629,7 @@ fn check_result(check: &GitHubStatusCheck) -> (&str, &str, Outcome) {
 
 pub struct CheckSummary<'a> {
     pub finished: usize,
+    pub failed: usize,
     pub title: &'static str,
     pub detail: String,
     pub outcome: Outcome,
@@ -641,18 +642,14 @@ impl<'a> CheckSummary<'a> {
             return Self {
                 title: "Waiting for checks",
                 finished: 0,
+                failed: 0,
                 detail: "GitHub hasn't reported check results yet.".into(),
                 outcome: Outcome::Running,
                 first_failure: None,
             };
         };
-        let mut passed = 0;
-        let mut failed = 0;
-        let mut running = 0;
-        let mut cancelled = 0;
-        let mut skipped = 0;
-        let mut neutral = 0;
-        let mut unknown = 0;
+        let (mut passed, mut failed, mut running) = (0, 0, 0);
+        let (mut cancelled, mut skipped, mut neutral, mut unknown) = (0, 0, 0, 0);
         let mut first_failure = None;
         for (name, label, result) in checks.iter().map(check_result) {
             match result {
@@ -684,6 +681,7 @@ impl<'a> CheckSummary<'a> {
             return Self {
                 title: "No checks reported",
                 finished: 0,
+                failed: 0,
                 detail: "This repository hasn't reported any checks.".into(),
                 outcome: Outcome::Neutral,
                 first_failure: None,
@@ -692,6 +690,7 @@ impl<'a> CheckSummary<'a> {
         Self {
             title: "Checks",
             finished: passed + failed + cancelled + skipped + neutral,
+            failed,
             detail: results
                 .map(|(n, label, _)| format!("{n} {label}"))
                 .collect::<Vec<_>>()

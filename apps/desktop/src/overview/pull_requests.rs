@@ -1,28 +1,155 @@
-use super::Target;
+//! The PR inbox owns its selection and patch preview independently of full Review.
+mod detail;
+
+use super::{PreviewMode, Target, navigation, on_key, view::viewport};
 use crate::{
     Workspace, checkouts,
     live::{Live, live, live_mut},
+    panels, quiet_button,
+    select::Select,
     ui,
 };
 use caelum_core::application::{
-    Workspace as Application,
+    Review, Task, Workspace as Application,
     presentation::{CheckSummary, Outcome, timestamp},
 };
 use caelum_protocol::{GitHubPullRequest, GitHubPullRequestDetails, GitHubStatusCheck};
-use rune::{Color, El, col, icon, row, text};
-use rune_kit::Kit;
+use rune::{Color, El, Key, KeyEvent, Tx, col, el, icon, row, text};
+use rune_kit::{Kit, ScrollBar};
+use std::cmp::Reverse;
+
+const PR_SPLIT_WIDTH: f32 = 900.;
+
+#[derive(Default)]
+pub(crate) struct State {
+    sort: Sort,
+    filter: Filter,
+    menu: Option<Menu>,
+    tab: detail::Tab,
+    pub(crate) files: panels::ReviewPreview,
+}
+
+impl State {
+    pub(super) fn reset_detail(&mut self) {
+        self.menu = None;
+        self.tab = detail::Tab::Summary;
+        self.files = Default::default();
+    }
+}
+
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Sort {
+    #[default]
+    Updated,
+    Newest,
+    Changes,
+}
+
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Filter {
+    #[default]
+    All,
+    Open,
+    Draft,
+    ChangesRequested,
+    ChecksFailing,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Menu {
+    Sort,
+    Status,
+}
+
+impl Menu {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Sort => "pr-sort",
+            Self::Status => "pr-status",
+        }
+    }
+
+    fn select(self, state: &State) -> Select {
+        const SORT: [(&str, Sort); 3] = [
+            ("Updated", Sort::Updated),
+            ("Newest", Sort::Newest),
+            ("Changes", Sort::Changes),
+        ];
+        const STATUS: [(&str, Filter); 5] = [
+            ("All", Filter::All),
+            ("Open", Filter::Open),
+            ("Draft", Filter::Draft),
+            ("Changes requested", Filter::ChangesRequested),
+            ("Checks failing", Filter::ChecksFailing),
+        ];
+        let select = match self {
+            Self::Sort => Select::new(self.key(), &SORT.map(|o| o.0))
+                .label("Sort pull requests")
+                .current(SORT.iter().find(|o| o.1 == state.sort).map(|o| o.0)),
+            Self::Status => Select::new(self.key(), &STATUS.map(|o| o.0))
+                .label("Pull request status")
+                .current(STATUS.iter().find(|o| o.1 == state.filter).map(|o| o.0)),
+        };
+        select
+            .compact_menu()
+            .open(state.menu == Some(self))
+            .on_toggle(move |s: &mut Workspace| {
+                let menu = &mut live_mut(s).overview.prs.menu;
+                *menu = (*menu != Some(self)).then_some(self);
+            })
+            .on_close(|s: &mut Workspace| live_mut(s).overview.prs.menu = None)
+            .on_choose(move |s: &mut Workspace, value, tx| {
+                let state = &mut live_mut(s).overview.prs;
+                match self {
+                    Self::Sort => {
+                        state.sort = SORT
+                            .iter()
+                            .find(|o| o.0 == value)
+                            .map(|o| o.1)
+                            .unwrap_or_default();
+                    }
+                    Self::Status => {
+                        state.filter = STATUS
+                            .iter()
+                            .find(|o| o.0 == value)
+                            .map(|o| o.1)
+                            .unwrap_or_default();
+                    }
+                }
+                navigation::search_changed(s, tx);
+                tx.focus_when_shown("overview-search", false);
+            })
+    }
+}
+
+pub(super) fn menu_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let state = &mut live_mut(s).overview.prs;
+    if ev.key == Key::Escape
+        && let Some(menu) = state.menu.take()
+    {
+        tx.focus_when_shown(format!("{}-trigger", menu.key()), true);
+        return true;
+    }
+    false
+}
 
 pub(crate) fn matching<'a>(
     app: &'a Application,
     query: &str,
 ) -> impl Iterator<Item = (&'a str, &'a GitHubPullRequest)> {
+    matching_items(app, query).map(|item| (item.project, item.pr))
+}
+
+fn matching_items<'a>(app: &'a Application, query: &str) -> impl Iterator<Item = Item<'a>> {
     let query = query.trim().to_lowercase();
     app.open_pull_requests()
         .into_iter()
-        .filter(move |(project, pr)| {
+        .map(|(project, pr)| Item::new(app, project, pr))
+        .filter(move |item| {
             if query.is_empty() {
                 return true;
             }
+            let (project, pr) = (item.project, item.pr);
             let name = checkouts::project_name(app, app.group_path(project));
             ui::picker::matches_terms(
                 &query,
@@ -32,36 +159,31 @@ pub(crate) fn matching<'a>(
                     name,
                     project,
                     &pr.base_ref_name,
+                    item.head().unwrap_or_default(),
+                    item.author().unwrap_or_default(),
                     &pr.url,
                 ],
             )
         })
 }
 
-pub(crate) fn open(
-    s: &mut Workspace,
-    project: String,
-    url: String,
-    split: bool,
-    tx: &mut rune::Tx,
-) {
+pub(crate) fn open(s: &mut Workspace, project: String, url: String, split: bool, tx: &mut Tx) {
     let l = live_mut(s);
     // Once the list has a review column, use it for subsequent results too.
-    let split =
-        split || (l.panels.screen == crate::panels::Screen::Overview && l.review_in_split());
-    l.overview.preview_mode = super::PreviewMode::Automatic;
+    let split = split || (l.panels.screen == panels::Screen::Overview && l.review_in_split());
+    l.overview.preview_mode = PreviewMode::Automatic;
     l.overview.cursor = Some(Target::PullRequest {
         project: project.clone(),
         url: url.clone(),
     });
-    crate::panels::open_review(s, project, url);
+    panels::open_review(s, project, url);
     if split {
         crate::split::open_review(s, tx);
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Status {
+enum Status {
     Open,
     Draft,
     Merged,
@@ -69,15 +191,6 @@ pub(super) enum Status {
 }
 
 impl Status {
-    pub(super) fn of(pr: &GitHubPullRequest, details: Option<&GitHubPullRequestDetails>) -> Self {
-        match details.map(|d| d.state.as_str()) {
-            Some("MERGED") => Self::Merged,
-            Some("CLOSED") => Self::Closed,
-            _ if pr.is_draft => Self::Draft,
-            _ => Self::Open,
-        }
-    }
-
     fn label(self) -> &'static str {
         match self {
             Self::Open => "Open",
@@ -86,58 +199,125 @@ impl Status {
             Self::Closed => "Closed",
         }
     }
-
-    pub(super) fn display(self, pr: &GitHubPullRequest, k: &Kit) -> (&'static str, Color) {
-        let tone = match self {
-            Self::Open => match pr.review_decision.as_deref() {
-                Some("CHANGES_REQUESTED") => return ("Changes requested", k.c.warning.fg),
-                Some("REVIEW_REQUIRED") => return ("Review required", k.c.warning.fg),
-                Some("APPROVED") => return ("Approved", k.c.success.fg),
-                _ => k.c.success.fg,
-            },
-            Self::Draft => k.c.text_muted,
-            Self::Merged => crate::theme::merged_pull_request(k),
-            Self::Closed => k.c.danger.fg,
-        };
-        (self.label(), tone)
-    }
 }
 
 struct Item<'a> {
     project: &'a str,
     pr: &'a GitHubPullRequest,
+    review: Option<&'a Review>,
     details: Option<&'a GitHubPullRequestDetails>,
     status: Status,
 }
 
-impl Item<'_> {
+impl<'a> Item<'a> {
+    fn new(app: &'a Application, project: &'a str, pr: &'a GitHubPullRequest) -> Self {
+        let review = app.services.reviews.get(&(project.into(), pr.url.clone()));
+        let details = review.and_then(Review::details);
+        let status = match details.map(|d| d.state.as_str()) {
+            Some("MERGED") => Status::Merged,
+            Some("CLOSED") => Status::Closed,
+            _ if pr.is_draft => Status::Draft,
+            _ => Status::Open,
+        };
+        Self {
+            project,
+            pr,
+            review,
+            details,
+            status,
+        }
+    }
+
     fn target(&self) -> Target {
         Target::PullRequest {
             project: self.project.into(),
             url: self.pr.url.clone(),
         }
     }
+
+    fn decision(&self) -> Option<&'static str> {
+        match self.pr.review_decision.as_deref() {
+            Some("CHANGES_REQUESTED") => Some("Changes requested"),
+            Some("REVIEW_REQUIRED") => Some("Review required"),
+            Some("APPROVED") => Some("Approved"),
+            _ => None,
+        }
+    }
+
+    fn display(&self, k: &Kit) -> (&'static str, Color) {
+        match self.status {
+            Status::Open => match self.decision() {
+                Some("Approved") => ("Approved", k.c.success.fg),
+                Some(required) => (required, k.c.warning.fg),
+                None => ("Open", k.c.success.fg),
+            },
+            Status::Draft => ("Draft", k.c.text_muted),
+            Status::Merged => ("Merged", crate::theme::merged_pull_request(k)),
+            Status::Closed => ("Closed", k.c.danger.fg),
+        }
+    }
+
+    fn author(&self) -> Option<&str> {
+        self.details
+            .and_then(|d| d.author.as_ref())
+            .or_else(|| self.pr.summary.as_ref()?.author.as_ref())
+            .map(|a| a.login.as_str())
+            .filter(|s| !s.is_empty())
+    }
+
+    fn head(&self) -> Option<&str> {
+        self.details
+            .map(|d| d.head_ref_name.as_str())
+            .or_else(|| self.pr.summary.as_ref().map(|m| m.head_ref_name.as_str()))
+            .filter(|s| !s.is_empty())
+    }
+
+    fn age(&self, l: &Live) -> Option<String> {
+        let at = timestamp(&self.pr.summary.as_ref()?.updated_at)?;
+        let age = l.overview.frame.borrow_mut().age(at, l.feed.displayed_at());
+        Some(age.map_or_else(|| "now".into(), |age| format!("{age} ago")))
+    }
+
+    fn counts(&self) -> Option<(u64, u64)> {
+        self.details
+            .map(|d| (d.additions, d.deletions))
+            .or_else(|| self.pr.summary.as_ref().map(|m| (m.additions, m.deletions)))
+    }
+
+    fn checks(&self) -> Option<&[GitHubStatusCheck]> {
+        // Cached patches are useful while refreshing; their check results may be stale.
+        self.details
+            .filter(|_| !self.review.is_some_and(Review::cached))
+            .and_then(|d| d.status_check_rollup.as_deref())
+            .or_else(|| self.pr.summary.as_ref()?.status_check_rollup.as_deref())
+    }
+
+    fn matches(&self, filter: Filter) -> bool {
+        match filter {
+            Filter::All => true,
+            Filter::Open => self.status == Status::Open,
+            Filter::Draft => self.status == Status::Draft,
+            Filter::ChangesRequested => self.decision() == Some("Changes requested"),
+            Filter::ChecksFailing => CheckSummary::new(self.checks()).failed > 0,
+        }
+    }
+
+    fn rank(&self, sort: Sort) -> Option<u64> {
+        match sort {
+            Sort::Updated => timestamp(&self.pr.summary.as_ref()?.updated_at),
+            Sort::Newest => timestamp(&self.pr.summary.as_ref()?.created_at),
+            Sort::Changes => self.counts().map(|(a, d)| a.saturating_add(d)),
+        }
+    }
 }
 
 // Keep keyboard traversal in exactly the same group order as the visible list.
 fn items(l: &Live) -> Vec<Item<'_>> {
-    let mut items: Vec<_> = matching(&l.app, &l.overview.search.text)
-        .map(|(project, pr)| {
-            let details = l
-                .app
-                .services
-                .reviews
-                .get(&(project.into(), pr.url.clone()))
-                .and_then(|r| r.details());
-            Item {
-                project,
-                pr,
-                details,
-                status: Status::of(pr, details),
-            }
-        })
+    let state = &l.overview.prs;
+    let mut items: Vec<_> = matching_items(&l.app, &l.overview.search.text)
+        .filter(|item| item.matches(state.filter))
         .collect();
-    items.sort_by_key(|item| item.status);
+    items.sort_by_cached_key(|item| (item.status, Reverse(item.rank(state.sort))));
     items
 }
 
@@ -145,7 +325,18 @@ pub(super) fn targets(l: &Live) -> Vec<Target> {
     items(l).iter().map(Item::target).collect()
 }
 
-pub(super) fn changes(added: u64, removed: u64, k: &Kit) -> El {
+pub(super) fn sync_files(l: &mut Live) -> bool {
+    let o = &mut l.overview;
+    if o.prs.tab != detail::Tab::Files {
+        return false;
+    }
+    let Some(Target::PullRequest { project, url }) = &o.frame.get_mut().preview else {
+        return false;
+    };
+    o.prs.files.sync(&l.app, project, url)
+}
+
+pub(crate) fn changes(added: u64, removed: u64, k: &Kit) -> El {
     row()
         .center_y()
         .gap(6.)
@@ -153,34 +344,179 @@ pub(super) fn changes(added: u64, removed: u64, k: &Kit) -> El {
         .child(ui::metadata(format!("−{removed}"), k).color(k.c.danger.fg))
 }
 
-fn checks(checks: &[GitHubStatusCheck], k: &Kit) -> El {
+fn checks(checks: &[GitHubStatusCheck], full: bool, k: &Kit) -> El {
     let summary = CheckSummary::new(Some(checks));
-    let tone = match summary.outcome {
-        Outcome::Success => k.c.success.fg,
-        Outcome::Failure => k.c.danger.fg,
-        Outcome::Running | Outcome::Interrupted => k.c.warning.fg,
-        _ => k.c.text_muted,
+    let (caption, tone) = match summary.outcome {
+        Outcome::Success => (
+            if full {
+                "All checks passed"
+            } else {
+                "Checks passing"
+            }
+            .into(),
+            k.c.success.fg,
+        ),
+        Outcome::Failure => {
+            let n = summary.failed;
+            let label = match (full, n) {
+                (false, _) => format!("{n} failed"),
+                (true, 1) => "1 check failed".into(),
+                _ => format!("{n} checks failed"),
+            };
+            (label, k.c.danger.fg)
+        }
+        Outcome::Running => ("Checks running".into(), k.c.warning.fg),
+        Outcome::Interrupted => ("Cancelled".into(), k.c.warning.fg),
+        _ => (summary.detail.clone(), k.c.text_muted),
     };
-    ui::caption(&summary.detail, k)
-        .color(tone)
-        .truncate()
+    row()
+        .center_y()
+        .gap(3.)
         .shrink()
         .min_w(0.)
+        .child(ui::outcome(summary.outcome, k))
+        .child(
+            ui::caption(caption, k)
+                .truncate()
+                .shrink()
+                .min_w(0.)
+                .color(tone),
+        )
         .help(match summary.first_failure {
             Some(name) => format!("{}\n{name}", summary.detail),
             None => summary.detail,
         })
 }
 
-pub(super) fn view(s: &Workspace, width: f32, k: &Kit) -> El {
+fn refresh(s: &mut Workspace) {
+    let l = live_mut(s);
+    l.app.refresh_feed_pull_requests(None);
+    if let Some(Target::PullRequest { project, url }) = l.overview.frame.get_mut().preview.clone() {
+        l.app.services.refresh_review(&project, &url);
+        l.app.task(Task::Details { project, url });
+    }
+}
+
+fn toolbar(l: &Live, k: &Kit, layers: &mut Vec<El>) -> El {
+    let state = &l.overview.prs;
+    let search = ui::picker::sidebar(
+        ui::picker::input(
+            &l.overview.search,
+            "Search pull requests",
+            "Search pull requests…",
+            k,
+        )
+        .on_input_key(on_key),
+        "overview-search",
+        &l.overview.search,
+        |s| Some(&mut live_mut(s).overview.search),
+        navigation::search_changed,
+        k,
+    );
+    col()
+        .w_full()
+        .px(14.)
+        .pt(14.)
+        .pb(6.)
+        .gap(6.)
+        .child(search)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(4.)
+                .child(Menu::Sort.select(state).build(k, layers))
+                .child(
+                    Menu::Status
+                        .select(state)
+                        .build(k, layers)
+                        .min_w(0.)
+                        .shrink(),
+                )
+                .child(el().min_w(0.).grow(1.))
+                .child(
+                    quiet_button(&ui::REFRESH, "Refresh pull requests")
+                        .on_press(refresh)
+                        .build(k)
+                        .key("overview-refresh"),
+                ),
+        )
+}
+
+pub(super) fn view(s: &Workspace, width: f32, height: f32, k: &Kit, layers: &mut Vec<El>) -> El {
     let l = live(s);
+    let state = &l.overview;
     let items = items(l);
-    if items.is_empty() {
-        let label = if l.overview.search.text.trim().is_empty() {
-            "No open pull requests"
+    let wide = l.window_width.get() >= PR_SPLIT_WIDTH && width >= 760. && !l.review_in_split();
+    // An explicit selection is owned by the URL; a live refresh must not redirect Enter.
+    let selected = match &state.cursor {
+        Some(Target::PullRequest { project, url }) => items
+            .iter()
+            .find(|item| item.project == project && item.pr.url == *url),
+        None if wide && state.preview_mode != PreviewMode::Dismissed => items.first(),
+        _ => None,
+    };
+    let preview = selected
+        .filter(|_| wide || (state.preview_mode == PreviewMode::Requested && !l.review_in_split()));
+    {
+        let mut frame = state.frame.borrow_mut();
+        frame.side_by_side = wide;
+        frame.preview = preview.map(Item::target);
+    }
+    let mut workspace = row()
+        .key("pr-workspace")
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .role("region")
+        .label("Pull requests")
+        .fill(k.c.surface_base);
+    let split = wide && preview.is_some();
+    let list_width = if split { (width * 0.37).round() } else { width };
+    if wide || preview.is_none() {
+        let list = col()
+            .key("pr-master")
+            .h_full()
+            .min_h(0.)
+            .min_w(0.)
+            .child(toolbar(l, k, layers))
+            .child(ui::divider(k))
+            .child(
+                viewport("overview-scroll")
+                    .w_full()
+                    .h(0.)
+                    .grow(1.)
+                    .child(list(l, &items, selected, k))
+                    .scroll_bar(k),
+            );
+        workspace = workspace.child(if split {
+            list.w(list_width)
         } else {
-            "No matching pull requests"
+            list.w_full()
+        });
+    }
+    if split {
+        workspace = workspace.child(el().w(1.).h_full().fill(k.c.border_weak));
+    }
+    if let Some(item) = preview {
+        let room = if split {
+            width - list_width - 1.
+        } else {
+            width
         };
+        workspace = workspace.child(detail::view(s, item, room, height, k));
+    }
+    workspace
+}
+
+fn list(l: &Live, items: &[Item], selected: Option<&Item>, k: &Kit) -> El {
+    if items.is_empty() {
+        let label =
+            if l.overview.search.text.trim().is_empty() && l.overview.prs.filter == Filter::All {
+                "No open pull requests"
+            } else {
+                "No matching pull requests"
+            };
         return ui::empty(label, "", k);
     }
     let mut list = col()
@@ -188,72 +524,41 @@ pub(super) fn view(s: &Workspace, width: f32, k: &Kit) -> El {
         .role("list")
         .label("Pull requests")
         .w_full()
-        .gap(18.)
+        .px(8.)
+        .pb(20.)
         .focus_group();
     for group in items.chunk_by(|a, b| a.status == b.status) {
         let label = group[0].status.label();
-        let rows = group.iter().map(|item| pr_row(l, item, width, k));
         list = list.child(
-            col()
-                .w_full()
-                .gap(6.)
-                .child(ui::group_heading(label, k))
-                .child(ui::group_rows(rows, k).px(6.).py(2.)),
+            ui::group_heading(&format!("{label} · {}", group.len()), k)
+                .px(8.)
+                .pt(14.)
+                .pb(6.),
         );
+        for (i, item) in group.iter().enumerate() {
+            if i > 0 {
+                list = list.child(ui::divider(k));
+            }
+            let active = selected.is_some_and(|s| s.pr.url == item.pr.url);
+            list = list.child(pr_row(l, item, active, k));
+        }
     }
     list
 }
 
-fn pr_row(l: &Live, item: &Item, width: f32, k: &Kit) -> El {
+fn pr_row(l: &Live, item: &Item, selected: bool, k: &Kit) -> El {
     let pr = item.pr;
     let project = item.project;
     let target = item.target();
-    let selected = l.overview.cursor.as_ref() == Some(&target);
     let name = checkouts::project_name(&l.app, l.app.group_path(project));
-    let (status, tone) = item.status.display(pr, k);
-    let summary = pr.summary.as_ref();
-    let counts = summary
-        .map(|m| (m.additions, m.deletions))
-        .or_else(|| item.details.map(|d| (d.additions, d.deletions)));
-    let jobs = item
-        .details
-        .and_then(|d| d.status_check_rollup.as_deref())
-        .or_else(|| summary?.status_check_rollup.as_deref())
-        .filter(|c| !c.is_empty());
-    let meta = format!("{name} · #{} · into {}", pr.number, pr.base_ref_name);
-    let detail = row()
-        .w_full()
-        .center_y()
-        .gap(6.)
-        .child(
-            ui::caption(&meta, k)
-                .truncate()
-                .shrink()
-                .min_w(0.)
-                .help_when_truncated(&meta),
-        )
-        .children(jobs.map(|jobs| {
-            // Let a long base branch yield before cutting off check outcomes.
-            row()
-                .min_w(0.)
-                .max_w(width * 0.64)
-                .shrink_by(0.)
-                .gap(6.)
-                .center_y()
-                .child(ui::caption("·", k).a11y_hidden())
-                .child(checks(jobs, k))
-        }));
-    let age = summary.and_then(|m| {
-        let at = timestamp(&m.updated_at)?;
-        Some(
-            ui::metadata(l.overview.age(Some(at), l.feed.displayed_at()), k)
-                .help(format!("Updated {}", m.updated_at)),
-        )
-    });
+    let (status, tone) = item.display(k);
+    let meta = item
+        .author()
+        .map_or_else(|| name.to_owned(), |author| format!("{name} · {author}"));
     let primary = row()
         .w_full()
-        .gap(10.)
         .center_y()
+        .gap(8.)
         .child(
             text(&pr.title)
                 .font(crate::theme::row_title(k))
@@ -263,17 +568,30 @@ fn pr_row(l: &Live, item: &Item, width: f32, k: &Kit) -> El {
                 .min_w(0.)
                 .help_when_truncated(&pr.title),
         )
-        .children(
-            counts
-                .filter(|_| width >= 360.)
-                .map(|(added, removed)| changes(added, removed, k)),
+        .child(ui::metadata(format!("#{}", pr.number), k))
+        .children(item.counts().map(|(a, d)| changes(a, d, k)));
+    let secondary = row()
+        .w_full()
+        .center_y()
+        .gap(8.)
+        .child(
+            ui::caption(&meta, k)
+                .truncate()
+                .grow(1.)
+                .min_w(0.)
+                .help_when_truncated(&meta),
         )
-        .children(age.map(|age| row().min_w(34.).justify_end().child(age)));
+        .children(
+            item.checks()
+                .filter(|c| !c.is_empty())
+                .map(|c| checks(c, false, k)),
+        )
+        .children(item.age(l).map(|age| ui::caption(age, k)));
     let content = row()
         .w_full()
         .px(8.)
-        .py(10.)
-        .gap(10.)
+        .py(9.)
+        .gap(8.)
         .child(
             icon(&ui::PULL_REQUEST, 14.)
                 .mt(3.)
@@ -288,7 +606,7 @@ fn pr_row(l: &Live, item: &Item, width: f32, k: &Kit) -> El {
                 .grow(1.)
                 .gap(3.)
                 .child(primary)
-                .child(detail),
+                .child(secondary),
         );
     let item = k
         .interactive(ui::selected_row(content, selected, k))
@@ -303,6 +621,6 @@ fn pr_row(l: &Live, item: &Item, width: f32, k: &Kit) -> El {
         .focusable(true)
         .focus_selected(selected)
         .focus_ring(1.5, 0., k.c.border_focus)
-        .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| target.clone().press(s, tx));
+        .on_press(move |s: &mut Workspace, tx: &mut Tx| target.clone().press(s, tx));
     crate::context::pull_request(item, project.into(), pr.url.clone())
 }

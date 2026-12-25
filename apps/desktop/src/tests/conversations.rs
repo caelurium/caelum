@@ -178,7 +178,11 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
         assert!(rt.find("overview-prs").is_some());
         assert!(element(&rt, "overview-tab-prs").item_selected);
         assert!(rt.find("overview-requests").is_none());
-        assert_eq!(tabs.map(|key| element(&rt, key).rect), bounds);
+        for key in tabs {
+            let tab = element(&rt, key);
+            assert!(tab.path.contains("workspace-titlebar"));
+            assert!(tab.visible[2] >= tab.rect[2] - 1., "{size:?}: {tab:?}");
+        }
         click(&mut rt, "overview-tab-worktrees");
         advance(&mut rt, 0.2);
         assert!(

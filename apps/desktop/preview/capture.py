@@ -151,10 +151,16 @@ interactions = {
         {"t": 0.25, "type": "key", "name": "Down"},
         {"t": 0.4, "type": "key", "name": "Down"},
     ]),
-    "overview-pr-list": ("session-feed", [
-        {"t": 0.25, "key": "nav-pull-requests"},
-        {"t": 0.5, "type": "move", "x": 0, "y": 0},
-    ]),
+    **{
+        f"{prefix}overview-pr-{mode}": (
+            f"{prefix}pr-inbox" + ("-blocked" if mode in ("blocked", "checks") else ""),
+            [
+                {"t": 0.2, "key": "nav-pull-requests"},
+                *([{"t": 0.9, "key": f"pr-tab-{mode}"}] if mode in ("files", "checks") else []),
+                {"t": 1.1, "type": "move", "x": 0, "y": 0},
+            ],
+        ) for prefix in ("", "vercel-") for mode in ("list", "preview", "blocked", "files", "checks")
+    },
     "overview-search": ("ssh-worktree", [
         {"t": 0.25, "type": "key", "name": "j", "cmd": True},
         {"t": 0.5, "paste": "build-box /srv"},
@@ -173,12 +179,7 @@ interactions = {
         {"t": 0.25, "key": "nav-overview"}, {"t": 0.45, "key": "overview-tab-prs"},
         {"t": 0.65, "key": "overview-search"}, {"t": 0.85, "paste": "rune #42"},
     ]),
-    "overview-pr-preview": ("review-inbox", [
-        {"t": 0.25, "key": "nav-overview"}, {"t": 0.45, "key": "overview-tab-prs"},
-        {"t": 0.65, "type": "key", "name": "Down"},
-        {"t": 0.9, "type": "move", "x": 0, "y": 0},
-    ]),
-    "overview-review": ("review-inbox", [
+    "overview-review": ("pr-inbox", [
         {"t": 0.25, "key": "nav-overview"}, {"t": 0.45, "key": "overview-tab-prs"},
         {"t": 0.65, "type": "key", "name": "Enter", "shift": True},
         {"t": 0.9, "key": "review-tab-1"},
@@ -748,9 +749,18 @@ EXPECTATIONS = {
     "overview-search": Expect((("button", "Clear search"),), texts=("build-box · /srv/caelum · main",)),
     "overview-archive": Expect((("button", "Show active sessions"),), texts=("Archived", "build-box · /srv/caelum")),
     "overview-worktree-search": Expect(texts=("New worktree", "fix/key-navigation")),
-    "overview-pr-search": Expect(texts=("Keep keyboard focus in the editor", "rune · #42 · into main")),
-    "overview-pr-preview": Expect(texts=("Changes requested", "Review", "Open on GitHub", "Open session", "Checks", "workspace.rs")),
-    "overview-review": Expect(texts=("Refine session navigation", "feat/session-navigation", "src/workspace.rs")),
+    "overview-pr-search": Expect(texts=("Keep keyboard focus in the editor", "rune", "#42")),
+    **{
+        f"{prefix}overview-pr-{mode}": Expect(texts=texts)
+        for prefix in ("", "vercel-") for mode, texts in (
+            ("list", ("Open · 3", "Draft · 1", "Updated")),
+            ("preview", ("Session navigation", "All checks passed", "Open session", "Native interactions")),
+            ("blocked", ("Session navigation", "Changes requested", "1 check failed", "Failed")),
+            ("files", ("Open full review", "workspace.rs", "composer.rs")),
+            ("checks", ("1 check failed", "Logs", "Cancelled", "Passed")),
+        )
+    },
+    "overview-review": Expect(texts=("Restore session context on tab switch", "feat/session-navigation", "src/workspace.rs")),
     "overview-image": Expect((("link", "Starry Columns background"),), texts=("Description", "1 cancelled · 2 passed")),
     "check-details": Expect((("button", "Logs"), ("button", "Fix in child session")), texts=("1 failed · 1 running · 1 cancelled · 1 passed", "Previous build")),
     "project-switcher": Expect(
@@ -832,9 +842,13 @@ def capture_plan(binary, output, only=()):
                 if compact and label in ("overview-approval", "overview-unread"):
                     # The single-column list starts without a selection.
                     events = [*events, {"t": 0.55, "type": "key", "name": "Down"}]
-                if compact and label == "overview-pr-preview":
-                    # Open the sole matching row when the preview replaces the list.
-                    events = [*events[:2], {"t": 0.65, "paste": "#95"}, {"t": 0.8, "key": "overview-prs"}, events[-1]]
+                if not compact and label.removeprefix("vercel-") == "overview-pr-list":
+                    events = [events[0], {"t": 0.65, "key": "overview-preview-close"}, *events[1:]]
+                if compact and label.removeprefix("vercel-") in (
+                    "overview-pr-preview", "overview-pr-blocked", "overview-pr-files", "overview-pr-checks",
+                ):
+                    # Drill into the sole matching row on a single-column window.
+                    events = [events[0], {"t": 0.45, "paste": "#95"}, {"t": 0.65, "key": "overview-prs"}, *events[1:]]
                 # The side-by-side layout is available only when both columns fit.
                 if compact and label in ("review-split", "split-overview"):
                     events = events[1:]
