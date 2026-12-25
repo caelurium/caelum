@@ -215,19 +215,16 @@ pub(crate) fn toolbar(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .map_or(l.window_width.get(), |rect| rect[2])
         < 680.;
     let separator = || text("/").font(k.ty.ui).color(k.c.text_faint).a11y_hidden();
+    let font = if compact { k.ty.small } else { k.ty.ui };
     let mut modes = ui::segmented_track().label("Usage view");
     for (title, choice) in [
         ("Cost", Mode::Cost),
         ("Tokens", Mode::Tokens),
         ("Limits", Mode::Limits),
     ] {
-        let tab = if compact {
-            ui::inline_choice(title, mode == choice, k.ty.small_medium, k).px(6.)
-        } else {
-            ui::segment(title, mode == choice, k)
-        };
         modes = modes.child(
-            tab.key(format!("usage-{}", title.to_lowercase()))
+            ui::inline_choice(title, mode == choice, font, k)
+                .key(format!("usage-{}", title.to_lowercase()))
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| switch(s, choice, tx)),
         );
     }

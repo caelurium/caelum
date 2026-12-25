@@ -170,8 +170,6 @@ impl Search {
             ]
             .map(|(name, content, help)| {
                 ui::inline_choice(name, self.content == content, k.ty.small, k)
-                    .h(24.)
-                    .px(7.)
                     .key(format!("file-mode-{}", name.to_lowercase()))
                     .help(ui::shortcut(help))
                     .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {

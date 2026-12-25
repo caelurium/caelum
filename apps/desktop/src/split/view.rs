@@ -252,7 +252,6 @@ pub fn composer_target_bar(s: &Workspace, k: &Kit) -> Option<El> {
             |session| session.working(),
         );
         ui::inline_choice(&label, selected, k.ty.small, k)
-            .h(24.0)
             .gap(6.0)
             .min_w(0.0)
             .max_w(200.0)
@@ -313,10 +312,10 @@ pub fn composer_target_bar(s: &Workspace, k: &Kit) -> Option<El> {
             ));
     }
 
-    let hint = match (
-        l.split.orientation,
-        first.is_some() && l.window_width.get() >= super::COMPACT_WIDTH,
-    ) {
+    // Leave room for both session titles before showing shortcut hints.
+    let width = rune::memo::window_layout("split-composer-target")
+        .map_or(l.window_width.get(), |rect| rect[2]);
+    let hint = match (l.split.orientation, first.is_some() && width >= 600.) {
         (SplitOrientation::Vertical, true) => "⌥⌘←/→ · ⌥⌘[/] rotate",
         (SplitOrientation::Vertical, false) => "⌥⌘← / ⌥⌘→",
         (SplitOrientation::Horizontal, true) => "⌥⌘↑/↓ · ⌥⌘[/] rotate",
@@ -333,7 +332,7 @@ pub fn composer_target_bar(s: &Workspace, k: &Kit) -> Option<El> {
             .child(track)
             .children((first.is_some() && inline.is_none()).then(|| switcher(s, k)))
             .child(rune::el().grow(1.0))
-            .children((l.window_width.get() >= 640.0).then(|| {
+            .children((width >= 500.).then(|| {
                 text(ui::shortcut(hint))
                     .font(k.ty.small)
                     .color(k.c.text_muted)

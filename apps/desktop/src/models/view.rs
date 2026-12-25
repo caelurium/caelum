@@ -47,10 +47,7 @@ fn filters(s: &Workspace, items: &[Model], settings: bool, k: &Kit) -> Option<El
         return None;
     }
     // Tab visits each filter; arrow keys belong to the searchable results.
-    let mut rail = row()
-        .gap(2.0)
-        .center_y()
-        .role("tablist")
+    let mut rail = ui::tab_list()
         .label("Filter models")
         .child(
             ui::inline_choice("All", *active == Filter::All, k.ty.small, k)
