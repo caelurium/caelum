@@ -314,24 +314,167 @@ fn approval_detail_preserves_the_exact_request_and_scopes_the_grant_to_its_sessi
 }
 
 #[test]
-fn pr_preview_bounds_markdown_and_keeps_failed_checks_visible() {
-    let mut rt = design_runtime("overview-blocked", (1280., 1000.));
-    overview_shortcut(&mut rt);
-    click(&mut rt, "overview-tab-prs");
-    fill(&mut rt, "overview-search", "#95");
-    let description = element(&rt, "overview-preview-description");
-    assert!(description.scroll_axes[1]);
-    assert!(description.rect[3] > 0. && description.rect[3] <= 160.);
-    let summary = "1 failed · 1 running · 1 cancelled · 1 passed";
-    assert!(rt.elements().iter().any(|e| {
-        e.path.contains("overview-prs") && e.text.as_deref() == Some(summary) && !e.text_cut
-    }));
-    assert!(tile_shows(&rt, "overview-preview", "Failed"));
-    assert!(!tile_shows(&rt, "overview-preview", "Previous build"));
-    click(&mut rt, "overview-preview-checks-toggle");
-    for label in ["Running", "Cancelled", "Passed"] {
-        assert!(tile_shows(&rt, "overview-preview", label));
+fn sidebar_opens_a_full_height_pr_inbox_with_rendered_markdown_and_checks() {
+    for size in [(900., 720.), (1280., 1000.)] {
+        let mut rt = design_runtime("pr-inbox-blocked", size);
+        click(&mut rt, "nav-pull-requests");
+        advance(&mut rt, 0.4);
+        let workspace = element(&rt, "pr-workspace").rect;
+        let list = element(&rt, "pr-master").rect;
+        let detail = element(&rt, "overview-preview").rect;
+        assert!(
+            (list[2] / workspace[2] - 0.37).abs() < 0.01,
+            "{size:?} {list:?} {workspace:?}"
+        );
+        assert_eq!(detail[0] - (list[0] + list[2]), 1.);
+        assert_eq!(list[3], detail[3]);
+        assert_eq!(list[3], element(&rt, "conversation-overview").rect[3]);
+        let first = crate::code_view::source_key(
+            "https://github.com/caelurium/caelum/pull/95",
+            "pull-request",
+        );
+        assert!(element(&rt, &first).item_selected);
+        for text in [
+            "Open · 3",
+            "Draft · 1",
+            "1 failed",
+            "4h ago",
+            "+220",
+            "−218",
+        ] {
+            assert!(tile_shows(&rt, "overview-prs", text), "{text}");
+        }
+        for text in [
+            "Summary",
+            "Files",
+            "Checks",
+            "1 check failed",
+            "Changes requested",
+            "desktop",
+            "main ← feat/session-navigation",
+            "12 files",
+        ] {
+            assert!(tile_shows(&rt, "overview-preview", text), "{text}");
+        }
+        assert!(element(&rt, "pr-tab-summary").item_selected);
+        let description = element(&rt, "overview-preview-description");
+        assert!(!description.scroll_axes[1] && description.rect[3] > 160.);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.path.starts_with(&description.path)
+                    && e.text.as_deref() == Some("Session navigation"))
+        );
+        assert!(!tile_shows(&rt, "overview-preview-description", "**draft"));
+        for text in ["Failed", "Running", "Cancelled", "Passed", "Previous build"] {
+            assert!(tile_shows(&rt, "pr-checks", text), "{text}");
+        }
+        click(&mut rt, "pr-tab-checks");
+        assert!(element(&rt, "pr-tab-checks").item_selected);
+        assert!(rt.find("overview-preview-description").is_none());
+        assert!(element(&rt, "check-logs-0").focusable);
+        assert!(element(&rt, "check-fix-0").focusable);
+        click(&mut rt, "pr-tab-files");
+        assert!(element(&rt, "pr-tab-files").item_selected);
+        assert!(rt.find("pr-checks").is_none());
+        assert!(rt.find("pr-diff").is_some());
+        click(&mut rt, "pr-tab-summary");
+        assert!(rt.find("pr-diff").is_none());
+        assert!(rt.find("overview-preview-description").is_some());
+        assert_eq!(element(&rt, "pr-master").rect, list);
     }
+}
+
+#[test]
+fn pr_filters_and_keyboard_navigation_follow_the_displayed_sort() {
+    let mut rt = design_runtime("pr-inbox-blocked", (1280., 1000.));
+    click(&mut rt, "nav-pull-requests");
+    assert!(tile_shows(&rt, "pr-sort-trigger", "Updated"));
+    assert!(tile_shows(&rt, "pr-status-trigger", "All"));
+    let select = |rt: &mut Runtime<Workspace>, menu, option| {
+        click(rt, menu);
+        click(rt, option);
+        advance(rt, 0.2);
+    };
+    select(&mut rt, "pr-sort-trigger", "option1");
+    assert!(tile_shows(&rt, "pr-title", "Keep keyboard focus"));
+    select(&mut rt, "pr-sort-trigger", "option2");
+    assert!(tile_shows(&rt, "pr-title", "Make local builds"));
+    click(&mut rt, "overview-search");
+    key(&mut rt, Key::Down, Mods::default());
+    assert!(tile_shows(&rt, "pr-title", "Restore session context"));
+    select(&mut rt, "pr-status-trigger", "option1");
+    assert!(!tile_shows(&rt, "overview-prs", "Draft"));
+    select(&mut rt, "pr-status-trigger", "option2");
+    assert!(tile_shows(&rt, "pr-title", "Ship the refreshed"));
+    for option in ["option3", "option4"] {
+        select(&mut rt, "pr-status-trigger", option);
+        assert!(tile_shows(&rt, "overview-prs", "Open · 1"));
+        assert!(tile_shows(&rt, "pr-title", "Restore session context"));
+    }
+    fill(&mut rt, "overview-search", "website");
+    assert!(rt.find("overview-preview").is_none());
+    assert!(tile_shows(&rt, "overview-scroll", "No matching"));
+    click(&mut rt, "overview-search-clear");
+    assert!(rt.find("overview-preview").is_some());
+    click(&mut rt, "pr-more");
+    let copy = menu_item(&rt, "pr-actions-menu", "Copy pull request URL");
+    click(&mut rt, &copy.key.unwrap());
+    assert!(!crate::context::is_open(&rt.state));
+    click(&mut rt, "overview-preview-session");
+    assert_eq!(live(&rt.state).panels.screen, Screen::Conversation);
+    assert_eq!(live(&rt.state).app.selected, Some(0));
+}
+
+#[test]
+fn compact_pr_workspace_drills_into_a_single_detail_and_back() {
+    let mut rt = design_runtime("vercel-pr-inbox", (800., 620.));
+    click(&mut rt, "nav-pull-requests");
+    advance(&mut rt, 0.3);
+    let full = element(&rt, "pr-workspace").rect;
+    assert_eq!(element(&rt, "pr-master").rect, full);
+    assert!(rt.find("overview-preview").is_none());
+    let first = crate::code_view::source_key(
+        "https://github.com/caelurium/caelum/pull/95",
+        "pull-request",
+    );
+    click(&mut rt, &first);
+    advance(&mut rt, 0.3);
+    assert!(rt.find("pr-master").is_none());
+    assert_eq!(element(&rt, "overview-preview").rect, full);
+    assert!(tile_shows(&rt, "overview-preview", "All checks passed"));
+    for id in [
+        "pr-actions",
+        "overview-preview-open",
+        "overview-preview-session",
+        "pr-more",
+        "overview-preview-close",
+        "pr-metadata",
+        "pr-tab-checks",
+        "pr-branch",
+    ] {
+        let e = element(&rt, id);
+        assert!(
+            e.visible[2] >= e.rect[2] - 1. && e.visible[3] >= e.rect[3] - 1. && !e.text_cut,
+            "{id}: {e:?}"
+        );
+    }
+    click(&mut rt, "pr-tab-files");
+    assert!(element(&rt, "pr-diff").visible[3] >= 200.);
+    click(&mut rt, "overview-preview-file-src/composer.rs");
+    assert_eq!(
+        live(&rt.state).overview.prs.files.path(),
+        Some("src/composer.rs")
+    );
+    click(&mut rt, "overview-preview-close");
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "overview-search").focused);
+    assert!(rt.find("overview-preview").is_none());
+    assert!(element(&rt, &first).item_selected);
+    click(&mut rt, &first);
+    assert!(element(&rt, "pr-tab-summary").item_selected);
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("overview-prs").is_some());
 }
 
 #[test]

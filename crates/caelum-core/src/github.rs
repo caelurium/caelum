@@ -88,7 +88,7 @@ fn query_details(
     pull_request_url(url)?;
     let project = executable.project(project_path.as_ref())?;
     let mut command = github_command(executable, project.path());
-    command.args(["pr", "view", url, "--json", "number,title,url,isDraft,body,state,author,baseRefName,baseRefOid,headRefName,headRefOid,mergeable,mergeStateStatus,additions,deletions,changedFiles,reviewDecision,statusCheckRollup,autoMergeRequest"]);
+    command.args(["pr", "view", url, "--json", "number,title,url,isDraft,body,state,author,labels,baseRefName,baseRefOid,headRefName,headRefOid,mergeable,mergeStateStatus,additions,deletions,changedFiles,reviewDecision,statusCheckRollup,autoMergeRequest"]);
     let output = executable.output(command, timeout)?;
     let mut details: GitHubPullRequestDetails = serde_json::from_slice(&output)?;
     identity::check(
@@ -257,7 +257,7 @@ fn query_pull_request(
         .arg(format!("--head={branch}"))
         .args([
             "--json",
-            "number,title,url,isDraft,baseRefName,reviewDecision,updatedAt,additions,deletions,statusCheckRollup",
+            "number,title,url,isDraft,baseRefName,headRefName,author,reviewDecision,createdAt,updatedAt,additions,deletions,statusCheckRollup",
         ]);
     let output = executable.output(command, timeout)?;
     #[derive(serde::Deserialize)]
@@ -477,7 +477,7 @@ mod tests {
 printf '%s\n' "$@" > arguments
 pwd > directory
 printf '%s' "$GH_PROMPT_DISABLED" > no-prompts
-printf '%s' '[{"number":40,"title":"Session UI","url":"https://github.com/example/repo/pull/40","isDraft":true,"baseRefName":"feature/previous","reviewDecision":"CHANGES_REQUESTED","updatedAt":"2026-09-30T10:00:00Z","additions":10,"deletions":2,"statusCheckRollup":[]}]'
+printf '%s' '[{"number":40,"title":"Session UI","url":"https://github.com/example/repo/pull/40","isDraft":true,"baseRefName":"feature/previous","headRefName":"feature/session","author":{"login":"contributor"},"reviewDecision":"CHANGES_REQUESTED","createdAt":"2026-09-27T10:00:00Z","updatedAt":"2026-09-30T10:00:00Z","additions":10,"deletions":2,"statusCheckRollup":[]}]'
 "#,
         );
         let pr = fixture.query("feat/$(touch unexpected)").unwrap().unwrap();
@@ -485,8 +485,12 @@ printf '%s' '[{"number":40,"title":"Session UI","url":"https://github.com/exampl
         assert!(pr.is_draft);
         assert_eq!(pr.base_ref_name, "feature/previous");
         assert_eq!(pr.review_decision.as_deref(), Some("CHANGES_REQUESTED"));
-        assert_eq!(pr.summary.unwrap().additions, 10);
-        assert_eq!(fs::read_to_string(fixture.0.join("arguments")).unwrap(), "pr\nlist\n--state=open\n--limit=2\n--head=feat/$(touch unexpected)\n--json\nnumber,title,url,isDraft,baseRefName,reviewDecision,updatedAt,additions,deletions,statusCheckRollup\n");
+        let summary = pr.summary.unwrap();
+        assert_eq!(summary.additions, 10);
+        assert_eq!(summary.author.unwrap().login, "contributor");
+        assert_eq!(summary.created_at, "2026-09-27T10:00:00Z");
+        assert_eq!(summary.head_ref_name, "feature/session");
+        assert_eq!(fs::read_to_string(fixture.0.join("arguments")).unwrap(), "pr\nlist\n--state=open\n--limit=2\n--head=feat/$(touch unexpected)\n--json\nnumber,title,url,isDraft,baseRefName,headRefName,author,reviewDecision,createdAt,updatedAt,additions,deletions,statusCheckRollup\n");
         assert_eq!(
             fs::read_to_string(fixture.0.join("directory"))
                 .unwrap()
@@ -564,6 +568,7 @@ printf '%s' '[{"number":40,"title":"Session UI","url":"https://github.com/exampl
             "number": 43, "title": "Worktrees", "url": url, "isDraft": false,
             "body": "## Description\nIndependent checkouts", "state": "MERGED",
             "author": { "login": "contributor" }, "headRefName": "feature/worktrees",
+            "labels": [{"name": "desktop", "color": "abc123"}],
             "baseRefName": "main", "additions": 128, "deletions": 42, "changedFiles": 6,
             "headRefOid": "abcdefabcdefabcdefabcdefabcdefabcdefabcd",
             "baseRefOid": "1111111111111111111111111111111111111111",
@@ -588,6 +593,7 @@ printf '%s' '[{"number":40,"title":"Session UI","url":"https://github.com/exampl
         assert_eq!(result.additions, 128);
         assert_eq!(result.deletions, 42);
         assert_eq!(result.changed_files, 6);
+        assert_eq!(result.labels[0].name, "desktop");
         assert_eq!(result.merge_state_status, "CLEAN");
         assert_eq!(
             result.base_ref_oid,

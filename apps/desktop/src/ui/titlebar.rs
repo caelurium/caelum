@@ -129,6 +129,10 @@ pub(crate) fn view(
             cx.layout_size("workspace-titlebar-tabs")
                 .map(|size| size[0]),
         ))
+    } else if screen == panels::Screen::Overview
+        && l.overview.tab == crate::overview::Tab::PullRequests
+    {
+        Some(crate::overview::tabs(s, None, k))
     } else if screen == panels::Screen::Overview && !sidebar_open {
         Some(
             row()

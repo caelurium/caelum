@@ -3,12 +3,14 @@ pub(crate) mod automation;
 mod files;
 pub(crate) mod monitor;
 mod project;
+mod pull_request;
 mod session;
 mod workspace;
 mod worktree;
 
 pub(crate) use files::{link, path};
 pub(crate) use project::{project, project_group, project_tab, remote_checkout};
+pub(crate) use pull_request::{actions as pull_request, button as pull_request_button};
 pub(crate) use session::{actions as session, button as session_button};
 pub(crate) use workspace::{button as workspace_button, workspace};
 pub(crate) use worktree::{actions as worktree, button as worktree_button};
@@ -634,41 +636,6 @@ pub fn file(
             }),
             _ => {}
         });
-    })
-}
-
-pub fn pull_request(el: El, project: String, url: String) -> El {
-    el.on_secondary_press(move |s: &mut Workspace, at, _| {
-        let project = project.clone();
-        let url = url.clone();
-        let mut menu = Menu::new().item(Item::new("open", "Open pull request").icon(&ui::BRANCH));
-        if live(s).can_split_review() {
-            menu = menu.item(
-                Item::new("split", "Open in split right")
-                    .icon(crate::split::SplitOrientation::Vertical.icon())
-                    .shortcut("⇧↵"),
-            );
-        }
-        let menu = menu
-            .item(Item::new("browser", "Open in browser").icon(&ui::EXTERNAL))
-            .separator()
-            .item(Item::new("copy", "Copy pull request URL").icon(&glyphs::COPY));
-        show(
-            s,
-            at,
-            crate::code_view::source_key(&url, "pull-request"),
-            menu,
-            move |s, pick, tx| match pick {
-                "open" | "split" => {
-                    crate::overview::open_pull_request(s, project, url, pick == "split", tx)
-                }
-                "browser" => {
-                    let _ = tx.open_url(&url);
-                }
-                "copy" => tx.copy(url),
-                _ => {}
-            },
-        );
     })
 }
 

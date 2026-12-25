@@ -113,6 +113,12 @@ pub struct GitHubPullRequest {
 #[serde(rename_all = "camelCase")]
 pub struct GitHubPullRequestSummary {
     pub updated_at: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub head_ref_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<GitHubAuthor>,
     pub additions: u64,
     pub deletions: u64,
     pub status_check_rollup: Option<Vec<GitHubStatusCheck>>,
@@ -127,6 +133,8 @@ pub struct GitHubPullRequestDetails {
     pub body: String,
     pub state: String,
     pub author: Option<GitHubAuthor>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<GitHubLabel>,
     pub head_ref_name: String,
     pub head_ref_oid: String,
     #[serde(default)]
@@ -143,6 +151,11 @@ pub struct GitHubPullRequestDetails {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitHubAuthor {
     pub login: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitHubLabel {
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -59,8 +59,8 @@ pub use review::open_review;
 use review::review;
 pub(crate) use review::review_navigation;
 pub(crate) use review::{
-    expand_review, markdown as review_markdown, restore_review, reveal_review_file,
-    review_file_shortcut,
+    ReviewPreview, expand_review, markdown as review_markdown, preview_files, repository_number,
+    restore_review, reveal_review_file, review_file_shortcut,
 };
 pub use task_rail::State as TaskRailState;
 pub use task_rail::poll as poll_task_rail;

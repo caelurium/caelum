@@ -120,7 +120,7 @@ impl Workspace {
 impl Layout {
     pub(crate) fn new(s: &Workspace, window: f32, route: Option<panels::Placement>) -> Self {
         let room = window;
-        // Review has its own file navigator. Overview shares the conversation dock.
+        // Leave room for the PR columns or the single-column patch on small windows.
         let overlay_only = s.live.as_ref().is_some_and(|l| {
             (route == Some(panels::Placement::Page)
                 && matches!(
@@ -132,6 +132,10 @@ impl Layout {
                     Some(panels::Screen::Stats | panels::Screen::Worktrees)
                 )
                 || (l.panels.screen == panels::Screen::Review && l.dedicated_workspace())
+                || (l.panels.screen == panels::Screen::Overview
+                    && l.overview.tab == crate::overview::Tab::PullRequests
+                    && l.dedicated_workspace()
+                    && window - s.sidebar.shown_width() < 800.)
         });
         let workspace = s.live.as_ref().filter(|_| route.is_none());
         let terminal = workspace.filter(|l| l.panels.terminal.is_open());

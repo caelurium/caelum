@@ -168,6 +168,21 @@ fn checks(
     if !open {
         return body;
     }
+    body.child(check_list(
+        s,
+        k,
+        list,
+        Some((project, url, &details.head_ref_oid)),
+    ))
+}
+
+/// Summary links to individual jobs; Checks and full Review also offer failure actions.
+pub(crate) fn check_list(
+    s: &Workspace,
+    k: &Kit,
+    list: &[caelum_protocol::GitHubStatusCheck],
+    actions: Option<(&str, &str, &str)>,
+) -> El {
     let timestamp = now();
     let mut reported: Vec<_> = list.iter().map(|c| Check::new(c, timestamp)).collect();
     reported.sort_by_key(|c| match c.outcome {
@@ -180,20 +195,17 @@ fn checks(
     });
     let mut list = col().w_full();
     for (i, check) in reported.into_iter().enumerate() {
+        if i > 0 {
+            list = list.child(ui::divider(k));
+        }
         list = list.child(check_row(&check, i, k));
-        if check.outcome == Outcome::Failure {
-            list = list.child(failure(
-                s,
-                k,
-                project,
-                url,
-                &details.head_ref_oid,
-                &check,
-                i,
-            ));
+        if check.outcome == Outcome::Failure
+            && let Some((project, url, head)) = actions
+        {
+            list = list.child(failure(s, k, project, url, head, &check, i));
         }
     }
-    body.child(list)
+    list
 }
 
 fn check_row(check: &Check<'_>, i: usize, k: &Kit) -> El {
@@ -217,10 +229,8 @@ fn check_row(check: &Check<'_>, i: usize, k: &Kit) -> El {
                 .help_when_truncated(check.name)
                 .key(format!("check-name-{i}")),
         )
-        .children(
-            (check.outcome != Outcome::Success).then(|| ui::caption(status, k).help(check.label)),
-        )
         .children(timing.map(|time| ui::metadata(time, k)))
+        .child(ui::caption(status, k).help(check.label))
         .key(format!("check-{i}"))
         .label(check.name)
         .description(timing.map_or_else(|| status.to_owned(), |time| format!("{status} · {time}")));

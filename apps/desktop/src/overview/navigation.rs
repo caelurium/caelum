@@ -29,14 +29,26 @@ impl Target {
         let preview_pr = matches!(self, Self::PullRequest { .. }) && !l.review_in_split();
         let state = &mut l.overview;
         let frame = state.frame.borrow();
-        let preview = (frame.side_by_side || preview_pr)
-            && !(frame.preview.is_some() && state.cursor.as_ref() == Some(&self));
+        let preview = preview_pr
+            || (frame.side_by_side
+                && !(frame.preview.is_some() && state.cursor.as_ref() == Some(&self)));
+        let drill_in = preview_pr && !frame.side_by_side;
+        let changed = frame.preview.as_ref() != Some(&self);
         drop(frame);
         if preview {
+            if preview_pr && changed {
+                state.prs.reset_detail();
+            }
             state.preview_mode = PreviewMode::Requested;
             state.cursor = Some(self);
-            tx.scroll_to_instant("overview-rail", 0., 0.);
-            tx.focus("overview-search", false);
+            if changed {
+                tx.scroll_to_instant("overview-rail", 0., 0.);
+            }
+            if drill_in {
+                tx.focus_when_shown("overview-preview-close", false);
+            } else {
+                tx.focus("overview-search", false);
+            }
         } else {
             self.open(s, false, tx);
         }
@@ -60,7 +72,7 @@ impl State {
         }
     }
 
-    pub(crate) fn resume_after_review(&mut self, tx: &mut Tx) {
+    pub(crate) fn resume_list(&mut self, tx: &mut Tx) {
         self.search.focused = true;
         tx.focus_when_shown("overview-search", false);
         if let Some(target) = &self.cursor {
@@ -83,6 +95,9 @@ impl State {
     }
 
     pub(super) fn highlight(&mut self, target: Target, tx: &mut Tx) {
+        if self.tab == Tab::PullRequests && self.selection().as_ref() != Some(&target) {
+            self.prs.reset_detail();
+        }
         self.search.focused = true;
         tx.focus("overview-search", false);
         tx.scroll_center_in_instant("overview-scroll", target.key());

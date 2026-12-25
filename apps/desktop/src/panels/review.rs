@@ -3,6 +3,7 @@ mod composer;
 mod files;
 mod header;
 mod markdown;
+mod preview;
 mod threads;
 
 pub(super) use authoring::Editor;
@@ -11,8 +12,9 @@ pub(crate) use authoring::close as close_editor;
 pub(super) use composer::comment_on_line;
 pub(super) use composer::inline_editor;
 pub(crate) use files::shortcut as review_file_shortcut;
-pub(crate) use header::navigation as review_navigation;
+pub(crate) use header::{navigation as review_navigation, repository_number};
 pub(crate) use markdown::markdown;
+pub(crate) use preview::{ReviewPreview, view as preview_files};
 pub(super) use threads::{ThreadLocation, jump_thread, thread_actions, thread_key};
 
 use caelum_core::application::Task;
@@ -90,7 +92,7 @@ pub(super) fn return_to_workspace(s: &mut Workspace, tx: &mut rune::Tx) {
         crate::split::focus_pane(s, crate::split::ActivePane::Secondary);
         restore_review(s, tx);
     } else if crate::overview::active(l) {
-        l.overview.resume_after_review(tx);
+        l.overview.resume_list(tx);
     } else {
         l.focus();
     }
@@ -579,27 +581,35 @@ fn review_files_view(
                 .children(show_nav.then_some(nav))
                 .child(code.grow(1.0).min_w(0.0)),
         );
-    if !review.cached()
-        && let (Some(page), Some(head), Some(base)) =
-            (review.next_page(), review.head(), review.expected_base())
-    {
-        body = body.child(
-            action(
-                "Load more files",
-                Task::ReviewFiles {
-                    project: project.into(),
-                    url: url.into(),
-                    head: head.into(),
-                    base: base.into(),
-                    page,
-                },
-                s,
-                k,
-            )
-            .key("review-more-files"),
-        );
-    }
+    body = body.children(more_files(s, k, project, url, review));
     body
+}
+
+fn more_files(
+    s: &Workspace,
+    k: &Kit,
+    project: &str,
+    url: &str,
+    review: &caelum_core::application::Review,
+) -> Option<El> {
+    if review.cached() {
+        return None;
+    }
+    Some(
+        action(
+            "Load more files",
+            Task::ReviewFiles {
+                project: project.into(),
+                url: url.into(),
+                head: review.head()?.into(),
+                base: review.expected_base()?.into(),
+                page: review.next_page()?,
+            },
+            s,
+            k,
+        )
+        .key("review-more-files"),
+    )
 }
 
 fn review_thread_link(thread: &GitHubReviewThread, active: bool, k: &Kit) -> El {

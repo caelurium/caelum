@@ -234,6 +234,9 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
                 base_ref_name: "main".into(),
                 review_decision: None,
                 summary: Some(caelum_protocol::GitHubPullRequestSummary {
+                    created_at: "2026-12-14T08:00:00Z".into(),
+                    head_ref_name: branch.into(),
+                    author: None,
                     updated_at: "2026-12-15T10:30:00Z".into(),
                     additions: 124,
                     deletions: 32,

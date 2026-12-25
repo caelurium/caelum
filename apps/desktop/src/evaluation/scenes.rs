@@ -221,9 +221,12 @@ pub(crate) const SCENES: &[Scene] = &[
     ("session-review-feedback", |s| {
         scene(s, "session-review-feedback")
     }),
-    ("review-inbox", |s| {
-        scene(s, "session-feed");
-        scene(s, "session-review-feedback");
+    ("review-inbox", super::review::review_inbox),
+    ("pr-inbox", |s| scene(s, "pr-inbox")),
+    ("pr-inbox-blocked", |s| scene(s, "pr-inbox-blocked")),
+    ("vercel-pr-inbox", |s| scene(s, "vercel-pr-inbox")),
+    ("vercel-pr-inbox-blocked", |s| {
+        scene(s, "vercel-pr-inbox-blocked")
     }),
     ("session-feed-colours", |s| scene(s, "session-feed-colours")),
     ("session-feed-chats", |s| scene(s, "session-feed-chats")),
