@@ -209,7 +209,7 @@ pub(super) fn view(l: &Live, stats: &OpenCodeStats, wide: bool, k: &Kit) -> El {
     }
     let last = days.len() - 1;
     let (unit, count) = ticks(days.iter().map(|d| d.1).fold(0., f64::max));
-    let height = if wide { 156. } else { 120. };
+    let height = if wide { 156. } else { 108. };
     let width = rune::memo::window_layout(PLOT)
         .map_or(600., |r| r[2])
         .max(1.);

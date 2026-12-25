@@ -193,28 +193,28 @@ fn usage_from_overview_fetches_limits_in_their_checkout_and_returns_to_the_filte
     assert!(l.app.commands().iter().any(|(_, c)| matches!(c,
         Command::Task(Task::Usage { project, provider: Provider::Antigravity }) if project == "/projects/rune"
     )));
-    click(&mut rt, "workspace-back");
+    click(&mut rt, "stats-close");
     let l = live(&rt.state);
     assert_eq!(l.panels.screen, Screen::Overview);
     assert_eq!(l.overview.search.text, "unchanged");
 }
 
 #[test]
-fn stacked_overview_keeps_navigation_reachable_while_viewing_machines() {
+fn stacked_overview_keeps_navigation_reachable_while_viewing_worktrees() {
     let mut rt = design_runtime("session-feed", (800., 620.));
     rt.update(|s, _| crate::split::open_session(s, 3, crate::split::SplitOrientation::Horizontal));
     advance(&mut rt, 0.3);
     overview_shortcut(&mut rt);
     let search = element(&rt, "overview-search").rect;
-    click(&mut rt, "overview-tab-machines");
+    click(&mut rt, "overview-tab-worktrees");
     advance(&mut rt, 0.3);
-    let machines = element(&rt, "overview-machines");
-    assert!(machines.visible[3] >= machines.rect[3] - 1.);
-    assert!(rt.find("overview-search").is_none());
+    let tabs = element(&rt, "overview-tabs");
+    assert!(tabs.visible[3] >= tabs.rect[3] - 1.);
+    assert!(element(&rt, "overview-tab-worktrees").item_selected);
     click(&mut rt, "overview-tab-sessions");
     assert_eq!(element(&rt, "overview-search").rect, search);
     fill(&mut rt, "overview-search", "rune editor");
-    assert!(rt.find("overview-machines").is_none());
+    assert!(rt.find("overview-worktrees").is_none());
     let hit = element(&rt, "overview-session-3");
     assert!(hit.visible[3] >= hit.rect[3] - 1.);
     assert!(hit.item_selected);
@@ -245,7 +245,7 @@ fn wide_overview_starts_at_a_question_and_respects_an_explicit_close() {
     assert!(element(&rt, "overview-scroll").rect[2] > list.rect[2]);
     click(&mut rt, "overview-session-1");
     assert!(rt.find("overview-rail").is_some());
-    click(&mut rt, "overview-tab-prs");
+    click(&mut rt, "nav-pull-requests");
     fill(&mut rt, "overview-search", "rune #42");
     assert!(tile_shows(&rt, "overview-prs", "+124"));
     assert!(tile_shows(&rt, "overview-preview", "Desktop"));
@@ -315,8 +315,12 @@ fn approval_detail_preserves_the_exact_request_and_scopes_the_grant_to_its_sessi
 
 #[test]
 fn sidebar_opens_a_full_height_pr_inbox_with_rendered_markdown_and_checks() {
-    for size in [(900., 720.), (1280., 1000.)] {
+    for size in [(900., 720.), (1120., 800.), (1280., 1000.), (1440., 1000.)] {
         let mut rt = design_runtime("pr-inbox-blocked", size);
+        if size.0 == 900. {
+            click(&mut rt, "sidebar-toggle");
+            advance(&mut rt, 0.3);
+        }
         click(&mut rt, "nav-pull-requests");
         advance(&mut rt, 0.4);
         let workspace = element(&rt, "pr-workspace").rect;
@@ -329,6 +333,22 @@ fn sidebar_opens_a_full_height_pr_inbox_with_rendered_markdown_and_checks() {
         assert_eq!(detail[0] - (list[0] + list[2]), 1.);
         assert_eq!(list[3], detail[3]);
         assert_eq!(list[3], element(&rt, "conversation-overview").rect[3]);
+        assert!(rt.find("overview-tabs").is_none());
+        assert!(tile_shows(&rt, "workspace-titlebar", "Pull requests"));
+        for id in [
+            "pr-actions",
+            "overview-preview-open",
+            "overview-preview-session",
+            "pr-more",
+            "overview-preview-close",
+        ] {
+            let e = element(&rt, id);
+            assert!(
+                e.rect[0] + e.rect[2] <= detail[0] + detail[2] + 1.
+                    && e.visible[2] >= e.rect[2] - 1.,
+                "{size:?} {id}: {e:?}"
+            );
+        }
         let first = crate::code_view::source_key(
             "https://github.com/caelurium/caelum/pull/95",
             "pull-request",
@@ -480,7 +500,7 @@ fn compact_pr_workspace_drills_into_a_single_detail_and_back() {
 #[test]
 fn worktree_inspector_tracks_the_filter_and_clears_with_it() {
     let mut rt = design_runtime("sidebar-worktrees-projects", (1600., 950.));
-    click(&mut rt, "nav-overview");
+    overview_shortcut(&mut rt);
     click(&mut rt, "overview-tab-worktrees");
     fill(&mut rt, "overview-search", "rune fix/ navigation");
     assert!(tile_shows(&rt, "overview-preview", "fix/key-navigation"));

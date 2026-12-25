@@ -262,7 +262,7 @@ fn composer_draft_height_and_scroll_are_session_owned() {
     rt.update(|s, _| s.live.as_mut().unwrap().panels.screen = crate::panels::Screen::Review);
     advance(&mut rt, 0.2);
     assert!(rt.find("composer-editor").is_none());
-    click(&mut rt, "back-to-session");
+    click(&mut rt, "nav-pull-requests");
     advance(&mut rt, 0.2);
     assert!((position(&rt, 1) - second).abs() < 1.0);
 }

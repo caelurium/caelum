@@ -153,15 +153,6 @@ pub(crate) fn show_match(s: &mut Workspace, id: &str, checkout: Option<&str>) {
     }
 }
 
-/// Overview opens the live readings even if the very first sample is pending.
-pub(crate) fn open_stats(s: &mut Workspace, id: &str) {
-    open_machine(s, id);
-    let state = active_mut(live_mut(s));
-    if state.view.machine_id() == Some(id) {
-        state.show_stats = true;
-    }
-}
-
 /// Only a project chooser or a project-bound composer supplies a source.
 fn open_machine_for(l: &mut Live, id: &str, project: Option<&str>, owner: Option<&Draft>) {
     if !l.app.remote.saved.ssh_machines.contains_key(id) {

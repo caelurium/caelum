@@ -5,7 +5,7 @@ use rune_kit::{Kit, glyphs};
 pub(crate) fn heading(s: &Workspace, k: &Kit) -> El {
     let base = row().center_y().min_w(0.0).shrink().gap(10.0);
     if crate::overview::is_overview(s) {
-        return base.child(text("Overview").font(k.ty.ui_medium).color(k.c.text_base));
+        return base.child(text(s.title()).font(k.ty.ui_medium).color(k.c.text_base));
     }
     if let Some(l) = &s.live
         && l.panels.screen == Screen::Conversation

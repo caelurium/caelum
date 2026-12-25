@@ -17,7 +17,7 @@ use rune_kit::Kit;
 #[cfg(test)]
 mod tests;
 
-pub(crate) enum Reading {
+enum Reading {
     Sampling,
     Live(HostHistory),
     Failed(String),
@@ -59,15 +59,9 @@ impl Watch {
     }
 }
 
-pub(crate) fn reading<'a>(l: &'a Live, id: &str) -> Option<&'a Reading> {
+fn reading<'a>(l: &'a Live, id: &str) -> Option<&'a Reading> {
     let watch = l.remote.ssh_stats.get(id)?;
     (l.app.remote.saved.ssh_machines.get(id) == Some(&watch.machine)).then_some(&watch.reading)
-}
-
-pub(crate) fn retry_failed(l: &mut Live) {
-    l.remote
-        .ssh_stats
-        .retain(|_, watch| !matches!(watch.reading, Reading::Failed(_)));
 }
 
 pub(super) fn sync(l: &mut Live) -> bool {
@@ -78,31 +72,28 @@ pub(super) fn sync(l: &mut Live) -> bool {
         l.remote.ssh_stats.clear();
         return false;
     }
-    let detail = super::inspection::owner(l)
+    let owner = super::inspection::owner(l)
         .and_then(|id| l.app.remote.saved.checkouts.get(id)?.ssh_machine_id())
-        .or_else(|| super::personal::stats_owner(l));
-    let mut visible = crate::overview::visible_ssh(l);
-    if let Some(id) = detail {
-        visible.push(id.to_owned());
-    }
+        .or_else(|| super::personal::stats_owner(l))
+        .map(str::to_owned);
     let machines = &l.app.remote.saved.ssh_machines;
     let wake = l.waker();
     let watches = &mut l.remote.ssh_stats;
     // Retire hidden or edited endpoints before reading any queued results.
-    watches.retain(|id, watch| visible.contains(id) && machines.get(id) == Some(&watch.machine));
+    watches
+        .retain(|id, watch| owner.as_ref() == Some(id) && machines.get(id) == Some(&watch.machine));
+    let Some(id) = owner else { return false };
+    let Some(machine) = machines.get(&id) else {
+        return false;
+    };
     let mut changed = false;
-    for id in visible {
-        let Some(machine) = machines.get(&id) else {
-            continue;
-        };
-        let watch = watches.entry(id).or_insert_with(|| {
-            changed = true;
-            Watch::start(machine, wake.clone())
-        });
-        if let Some(result) = watch.request.as_ref().and_then(SshStatsRequest::try_recv) {
-            watch.update(result);
-            changed = true;
-        }
+    let watch = watches.entry(id).or_insert_with(|| {
+        changed = true;
+        Watch::start(machine, wake)
+    });
+    if let Some(result) = watch.request.as_ref().and_then(SshStatsRequest::try_recv) {
+        watch.update(result);
+        changed = true;
     }
     changed
 }

@@ -53,7 +53,7 @@ fn resizing_with_an_inspector_keeps_one_navigation_surface() {
         for _ in 0..4 {
             rt.frame(1. / 60.);
             let elements = rt.elements();
-            for destination in ["Home", "Overview"] {
+            for destination in ["Home", "Pull requests"] {
                 let controls: Vec<_> = elements
                     .iter()
                     .filter(|e| {
@@ -86,6 +86,20 @@ fn resizing_with_an_inspector_keeps_one_navigation_surface() {
     advance(&mut rt, 0.3);
     assert!(!rt.state.compact_sidebar.is_peeking());
     assert!(element(&rt, "nav-home").path.contains("workspace-titlebar"));
+    let (x, y) = rt.find("nav-home").unwrap();
+    click(&mut rt, "nav-home");
+    advance(&mut rt, 0.3);
+    assert!(rt.find("close-inspector").is_none());
+    let inbox = rt.find("nav-pull-requests").unwrap();
+    click(&mut rt, "nav-pull-requests");
+    assert_eq!(rt.find("nav-pull-requests"), Some(inbox));
+    assert!(rt.find("rail-back").is_none());
+    click(&mut rt, "nav-pull-requests");
+    assert_eq!(rt.find("nav-home"), Some((x, y)));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    advance(&mut rt, 0.3);
+    assert_eq!(rt.find("nav-home"), Some((x, y)));
     click(&mut rt, "close-inspector");
     advance(&mut rt, 0.3);
     assert!(rt.find("sidebar-navigation").is_some());
@@ -93,7 +107,7 @@ fn resizing_with_an_inspector_keeps_one_navigation_surface() {
     advance(&mut rt, 0.3);
     for (key, screen) in [
         ("nav-home", crate::panels::Screen::Home),
-        ("nav-overview", crate::panels::Screen::Overview),
+        ("nav-pull-requests", crate::panels::Screen::Overview),
     ] {
         let button = element(&rt, key);
         assert!(button.path.contains("workspace-titlebar") && button.visible[2] >= 28.0);
@@ -117,8 +131,7 @@ fn overview_parks_the_inspector_and_terminal_but_keeps_the_sidebar() {
     advance(&mut rt, 0.4);
     assert!(live(&rt.state).panels.terminal.is_open());
     let sidebar = element(&rt, "sidebar-pane").rect;
-    click(&mut rt, "nav-overview");
-    advance(&mut rt, 0.4);
+    overview_shortcut(&mut rt);
     assert_eq!(element(&rt, "sidebar-pane").rect, sidebar);
     assert!(rt.find("terminal-column").is_none());
     assert!(rt.find("inspector-panel").is_none());
@@ -141,12 +154,11 @@ fn overview_keeps_compact_navigation_when_other_docks_are_parked() {
         let mut rt = design_runtime(scene, (800., 620.));
         let toggle = element(&rt, "sidebar-toggle").target;
         assert!(
-            element(&rt, "nav-overview")
+            element(&rt, "nav-pull-requests")
                 .path
                 .contains("workspace-titlebar")
         );
-        click(&mut rt, "nav-overview");
-        advance(&mut rt, 0.4);
+        overview_shortcut(&mut rt);
         assert!(!rt.state.sidebar_visible());
         assert_eq!(element(&rt, "sidebar-toggle").rect, toggle);
         click(&mut rt, "sidebar-toggle");
@@ -174,8 +186,7 @@ fn overview_shares_sidebar_visibility_and_width_with_conversations() {
         advance(&mut rt, 0.4);
         let toggle = element(&rt, "sidebar-toggle").target;
         let main = element(&rt, "main-pane").target;
-        click(&mut rt, "nav-overview");
-        advance(&mut rt, 0.4);
+        overview_shortcut(&mut rt);
         assert_eq!(rt.state.sidebar_visible(), open);
         assert_eq!(rt.find("overview-back").is_some(), !open);
         assert_eq!(element(&rt, "sidebar-toggle").rect, toggle);
@@ -375,7 +386,7 @@ fn project_sidebar_keeps_groups_and_on_demand_search_reachable_at_compact_and_wi
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("session-feed", size);
         assert!(rt.find("sidebar-navigation").is_some());
-        assert!(rt.find("nav-overview").is_some());
+        assert!(rt.find("nav-overview").is_none());
         assert!(rt.find("nav-pull-requests").is_some());
         assert!(element(&rt, "sidebar-scroll").visible[3] >= 80.0);
         assert!(rt.elements().iter().any(|e| {
@@ -635,15 +646,14 @@ fn two_thousand_entries_and_six_streams_keep_the_native_tree_bounded() {
 }
 
 #[test]
-fn sidebar_footer_fits_six_icon_targets_and_moves_focus_horizontally() {
+fn sidebar_footer_fits_five_icon_targets_and_moves_focus_horizontally() {
     let mut rt = design_runtime("session-feed", (800., 620.));
     let destinations = [
-        ("nav-settings", "Settings"),
         ("nav-home", "Home"),
-        ("nav-overview", "Overview"),
         ("nav-pull-requests", "Pull requests"),
         ("nav-usage", "Usage"),
         ("nav-chats", "Chats"),
+        ("nav-settings", "Settings"),
     ];
     for (width, size) in [
         (312., (1280., 1000.)),
@@ -653,7 +663,7 @@ fn sidebar_footer_fits_six_icon_targets_and_moves_focus_horizontally() {
         rt.set_viewport(size, 1.);
         rt.update(|s, tx| {
             s.sidebar.set_width(width);
-            tx.focus("nav-settings", true);
+            tx.focus("nav-home", true);
         });
         advance(&mut rt, 0.4);
         let [x, y, w, h] = element(&rt, "sidebar-threads").rect;
@@ -672,13 +682,13 @@ fn sidebar_footer_fits_six_icon_targets_and_moves_focus_horizontally() {
             assert!((28.0..=30.0).contains(&width) && (28.0..=30.0).contains(&height));
             assert!((top + height / 2. - nav[1] - nav[3] / 2.).abs() < 1.);
             assert!(left >= right + 2. && left + width <= x + w);
-            if id != "nav-settings" {
+            if id != "nav-home" {
                 assert!(left - right <= 4.);
             }
             right = left + width;
             key(&mut rt, Key::Right, Mods::default());
         }
-        assert!(element(&rt, "nav-settings").focused);
+        assert!(element(&rt, "nav-home").focused);
         for (id, _) in destinations.into_iter().rev() {
             key(&mut rt, Key::Left, Mods::default());
             assert!(element(&rt, id).focused, "{id}");
@@ -688,44 +698,62 @@ fn sidebar_footer_fits_six_icon_targets_and_moves_focus_horizontally() {
 }
 
 #[test]
-fn sidebar_shortcuts_open_the_requested_destination_in_one_click() {
-    for (button, tab) in [
-        ("nav-pull-requests", "overview-tab-prs"),
-        ("nav-usage", "usage-tokens"),
-    ] {
-        let mut rt = design_runtime("session-feed", (800., 620.));
-        click(&mut rt, button);
-        advance(&mut rt, 0.3);
-        assert!(element(&rt, tab).item_selected);
-        if button == "nav-usage" {
-            assert!(rt.find("overview-search").is_none());
-            assert!(crate::live::live(&rt.state).commands.stats.target.is_some());
-            assert!(rt.find("conversation-overview").is_none());
-        } else {
-            assert!(element(&rt, "overview-search").focused);
+fn active_destinations_return_to_the_draft_without_moving_the_pointer() {
+    for size in [(800., 620.), (1280., 1000.)] {
+        let mut rt = design_runtime("session-feed", size);
+        fill(&mut rt, "live-draft-0", "Keep this draft");
+        for (button, pane) in [
+            ("nav-home", "home-draft"),
+            ("nav-pull-requests", "pr-workspace"),
+            ("nav-usage", "usage-tokens"),
+            ("nav-settings", "settings-page"),
+            ("nav-home", "home-draft"),
+            ("nav-pull-requests", "pr-workspace"),
+        ] {
+            let (x, y) = rt.find(button).unwrap();
+            click(&mut rt, button);
+            advance(&mut rt, 0.3);
+            assert!(rt.find(pane).is_some(), "{button} {size:?}");
+            let back = element(&rt, button);
+            assert!(back.item_selected, "{button} {size:?}");
+            assert_eq!(back.help.as_deref(), Some("Back"));
+            assert_eq!(back.label.as_deref(), Some("Back"));
+            assert_eq!(rt.find(button), Some((x, y)), "{button} {size:?}");
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            advance(&mut rt, 0.4);
+            assert!(rt.find(pane).is_none(), "{button} {size:?}");
+            assert_eq!(
+                element(&rt, "live-draft-0").text.as_deref(),
+                Some("Keep this draft")
+            );
+            if button == "nav-settings" {
+                click(&mut rt, "sidebar-toggle");
+                advance(&mut rt, 0.3);
+                assert!(rt.find("sidebar-navigation").is_none());
+                assert!(rt.find("nav-overview").is_none());
+            }
         }
-        click(&mut rt, "sidebar-toggle");
-        advance(&mut rt, 0.3);
-        assert!(element(&rt, button).item_selected);
-        assert!(!element(&rt, "nav-overview").item_selected);
-        click(&mut rt, "nav-overview");
-        assert!(element(&rt, "overview-tab-sessions").item_selected);
-        assert!(!element(&rt, button).item_selected);
-        click(&mut rt, "overview-tab-worktrees");
-        assert!(element(&rt, "nav-overview").item_selected);
     }
 }
 
 #[test]
-fn statistics_page_highlights_usage_in_the_peek_and_can_open_sessions() {
-    let mut rt = design_runtime("stats", (800., 620.));
-    assert!(!element(&rt, "nav-overview").item_selected);
-    click(&mut rt, "sidebar-toggle");
-    advance(&mut rt, 0.3);
-    assert!(element(&rt, "nav-usage").item_selected);
-    assert!(!element(&rt, "nav-overview").item_selected);
-    click(&mut rt, "nav-overview");
-    advance(&mut rt, 0.3);
+fn usage_can_cover_the_inbox_and_return_to_its_search() {
+    let mut rt = design_runtime("session-feed", (800., 620.));
+    click(&mut rt, "nav-pull-requests");
+    fill(&mut rt, "overview-search", "rune");
+    click(&mut rt, "nav-usage");
+    assert!(element(&rt, "usage-tokens").item_selected);
+    assert!(crate::live::live(&rt.state).commands.stats.target.is_some());
+    assert!(!element(&rt, "nav-pull-requests").item_selected);
+    click(&mut rt, "nav-usage");
+    assert!(element(&rt, "nav-pull-requests").item_selected);
+    assert_eq!(
+        element(&rt, "overview-search").text.as_deref(),
+        Some("rune")
+    );
+    click(&mut rt, "nav-usage");
+    overview_shortcut(&mut rt);
     assert!(element(&rt, "overview-tab-sessions").item_selected);
     assert!(element(&rt, "overview-search").focused);
     assert!(crate::live::live(&rt.state).panels.route_screen().is_none());
@@ -748,7 +776,7 @@ fn sidebar_owns_navigation_and_tabs_align_with_the_main_pane() {
     for screen in [crate::panels::Screen::Files, crate::panels::Screen::Changes] {
         rt.update(|s, _| crate::panels::show(s, screen));
         advance(&mut rt, 0.4);
-        assert!(element(&rt, "nav-overview").visible[2] >= 28.);
+        assert!(element(&rt, "nav-pull-requests").visible[2] >= 28.);
         let titlebar = element(&rt, "workspace-titlebar");
         assert!(
             element(&rt, "sidebar-navigation").rect[1] >= titlebar.rect[3] - 1.0,
@@ -759,7 +787,7 @@ fn sidebar_owns_navigation_and_tabs_align_with_the_main_pane() {
     advance(&mut rt, 0.4);
     assert!(rt.find("activity-rail").is_none());
     assert!(
-        element(&rt, "nav-overview")
+        element(&rt, "nav-pull-requests")
             .path
             .contains("workspace-titlebar")
     );
@@ -767,6 +795,6 @@ fn sidebar_owns_navigation_and_tabs_align_with_the_main_pane() {
     advance(&mut rt, 0.4);
     assert!(rt.find("sidebar-navigation").is_some());
     assert!(rt.find("nav-home").is_some());
-    assert!(rt.find("nav-overview").is_some());
+    assert!(rt.find("nav-pull-requests").is_some());
     assert!(rt.find("nav-settings").is_some());
 }

@@ -9,7 +9,7 @@ use crate::{
 };
 use caelum_protocol::StatsProvider;
 use rune::{El, Tx, el, row, text};
-use rune_kit::Kit;
+use rune_kit::{Kit, glyphs};
 
 const RANGES: [(&str, Option<u64>); 5] = [
     ("Past 24h", Some(1)),
@@ -211,7 +211,9 @@ fn switch(s: &mut Workspace, next: Mode, tx: &mut Tx) {
 pub(crate) fn toolbar(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let l = live(s);
     let mode = l.commands.stats.mode;
-    let compact = l.window_width.get() < 920.;
+    let compact = rune::memo::window_layout("usage-toolbar")
+        .map_or(l.window_width.get(), |rect| rect[2])
+        < 680.;
     let separator = || text("/").font(k.ty.ui).color(k.c.text_faint).a11y_hidden();
     let mut modes = ui::segmented_track().label("Usage view");
     for (title, choice) in [
@@ -255,5 +257,13 @@ pub(crate) fn toolbar(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .on_press(refresh)
                 .build(k)
                 .key("stats-refresh"),
+        )
+        .child(
+            quiet_button(&glyphs::CLOSE, "Close Usage")
+                .help("Close Usage · Esc")
+                .on_press(crate::panels::back)
+                .build(k)
+                .press_on_return()
+                .key("stats-close"),
         )
 }

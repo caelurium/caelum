@@ -17,7 +17,7 @@ impl Entry {
     pub(super) fn pull_requests() -> Self {
         Self::cmd(
             "Pull requests",
-            "Overview",
+            "Browse and review pull requests",
             None,
             "prs github review",
             Action::PullRequests,

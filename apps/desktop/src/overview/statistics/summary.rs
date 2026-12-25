@@ -23,7 +23,7 @@ pub(super) fn hero(l: &Live, stats: &OpenCodeStats, width: f32, k: &Kit) -> El {
         col()
             .w_full()
             .gap(24.)
-            .child(left.w_full())
+            .child(left.w_full().gap(12.))
             .child(plot.w_full())
     }
 }
@@ -143,7 +143,7 @@ pub(super) fn totals(stats: &OpenCodeStats, width: f32, k: &Kit) -> El {
     let mut strip = col()
         .key("usage-totals")
         .w_full()
-        .gap(12.)
+        .gap(if columns < 5 { 8. } else { 12. })
         .child(heading("Totals", k));
     for chunk in metrics.chunks(columns) {
         let mut cells = row().w_full().equal_columns(columns).gap(12.);

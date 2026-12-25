@@ -5,18 +5,6 @@ use crate::{
 };
 use caelum_core::application::{Command, Entry, EntryKind, Event};
 
-fn overview_shortcut(rt: &mut Runtime<Workspace>) {
-    key(
-        rt,
-        Key::Command('j'),
-        Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    );
-    advance(rt, 0.4);
-}
-
 fn tile_shows(rt: &Runtime<Workspace>, key: &str, content: &str) -> bool {
     let path = element(rt, key).path;
     rt.elements().iter().any(|e| {
@@ -157,12 +145,9 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
             "Compare the cold and incremental"
         ));
 
-        let tabs = [
-            "overview-tab-sessions",
-            "overview-tab-prs",
-            "overview-tab-worktrees",
-            "overview-tab-machines",
-        ];
+        let tabs = ["overview-tab-sessions", "overview-tab-worktrees"];
+        assert!(rt.find("overview-tab-prs").is_none());
+        assert!(rt.find("overview-tab-machines").is_none());
         let bounds = tabs.map(|key| element(&rt, key).rect);
         assert!(
             bounds
@@ -173,14 +158,9 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
         let search = element(&rt, "overview-search").rect;
         assert!(pills[1] >= search[1] + search[3]);
         assert!(pills[1] + pills[3] <= element(&rt, "overview-scroll").rect[1]);
-        click(&mut rt, "overview-tab-prs");
-        advance(&mut rt, 0.2);
-        assert!(rt.find("overview-prs").is_some());
-        assert!(element(&rt, "overview-tab-prs").item_selected);
-        assert!(rt.find("overview-requests").is_none());
         for key in tabs {
             let tab = element(&rt, key);
-            assert!(tab.path.contains("workspace-titlebar"));
+            assert!(tab.path.contains("overview-tabs"));
             assert!(tab.visible[2] >= tab.rect[2] - 1., "{size:?}: {tab:?}");
         }
         click(&mut rt, "overview-tab-worktrees");
@@ -189,14 +169,14 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
             rt.find("overview-worktrees").is_some()
                 || tile_shows(&rt, "conversation-overview", "No worktrees loaded")
         );
-        click(&mut rt, "overview-tab-machines");
-        assert!(rt.find("overview-machines").is_some(), "{size:?}");
-        assert!(rt.find("stats-activity").is_none());
-        assert!(element(&rt, "nav-overview").item_selected);
-        assert!(rt.find("overview-requests").is_none());
-        assert!(rt.find("overview-search").is_none());
-        click(&mut rt, "overview-tab-sessions");
+        click(&mut rt, "nav-pull-requests");
         advance(&mut rt, 0.2);
+        assert!(rt.find("overview-prs").is_some());
+        assert!(rt.find("overview-tabs").is_none());
+        assert!(tile_shows(&rt, "workspace-titlebar", "Pull requests"));
+        assert!(rt.find("overview-requests").is_none());
+        overview_shortcut(&mut rt);
+        assert!(element(&rt, "overview-tab-sessions").item_selected);
 
         click(&mut rt, "overview-requests");
         key(&mut rt, Key::Down, Mods::default());
@@ -465,8 +445,7 @@ fn shift_enter_opens_the_exact_pr_beside_the_focused_thread_and_keeps_the_other_
 #[test]
 fn overview_pr_search_keeps_keyboard_selection_on_the_exact_repository() {
     let mut rt = design_runtime("session-feed", (800., 620.));
-    click(&mut rt, "nav-overview");
-    click(&mut rt, "overview-tab-prs");
+    click(&mut rt, "nav-pull-requests");
     fill(&mut rt, "overview-search", "#42");
     key(&mut rt, Key::Down, Mods::default());
     assert!(element(&rt, "overview-search").focused);
@@ -774,7 +753,7 @@ fn overview_windows_large_projects_and_finds_sessions_outside_the_sidebar_filter
         }
         assert_eq!(l.app.overview_sessions("").len(), 200);
     });
-    click(&mut rt, "nav-overview");
+    overview_shortcut(&mut rt);
     advance(&mut rt, 0.4);
     let mounted = rt
         .elements()

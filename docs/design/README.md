@@ -83,7 +83,7 @@ in place. Hovering a truncated title shows the full text beside the row.
 The titlebar aligns with the sidebar and gives a lone
 thread room for its title. If Files or Terminal would
 crowd the conversation, the sidebar opens as an overlay. With the sidebar hidden,
-Home and Overview move into the titlebar and background approvals move from
+Home and Pull requests move into the titlebar and background approvals move from
 below the session list to a strip beneath the workspace.
 
 The [terminal](previews/rune-dark-terminal-single-small.png) groups the checkout
@@ -319,7 +319,7 @@ In Remote machines, **Add SSH machine** sits beside the list of saved hosts
 and **Create VM** beside the Boat connection. Settings search can jump to a
 saved host or a matching checkout. SSH details pair the host and endpoint
 with harness selection and saved paths. Expand **Machine stats** to see
-the same CPU history and memory usage as Overview. Boat machine stats show
+CPU history and memory usage. Boat machine stats show
 thread status, capacity and process usage above the auto-stop controls.
 Settings sections have quiet icons. About uses a theme-aware Orbit mark, a compact
 version/platform line, grouped project links and a dedicated update-status panel.
@@ -372,7 +372,7 @@ Switching PRs preserves each review’s tab, file filter, reading position and
 pending comment. A new revision invalidates comments on the previous head.
 On wide windows, choose **Split right** in review or press ⇧↵ on a pull
 request in ⌘K. The conversation and [review](previews/rune-light-review-split.png)
-each have an editor in their own column. **Expand review** and **Back to split**
+each have an editor in their own column. **Expand review** and **Back**
 keep the same diff, pending comment and conversation draft.
 The [PR overview](previews/rune-dark-overview-image.png) gives the description
 and discussion their own reading column. At 936 points and wider, merge actions
@@ -418,7 +418,7 @@ keeps finished replies above **Running** and out of folded history. On wide
 windows, the first waiting or unread session opens in a preview. Respond to
 approvals there or [read a reply](previews/rune-dark-overview-unread.png)
 alongside the prompt and edited files without marking it read.
-**Machines** shows local and remote resources. The **Usage** footer shortcut
+The tabs switch between **Sessions** and **Worktrees**. The **Usage** footer shortcut
 opens **Cost**, **Tokens** and **Limits** on a dedicated page.
 
 Tabs and search stay above the scrolling list. The counts under search jump to
@@ -427,14 +427,15 @@ three or more **Settled** sessions start folded. [Search](previews/rune-dark-ove
 reveals matches inside folded groups. Clear the field to restore the previous
 disclosures. The archive button switches the tab to [Archived](previews/rune-light-overview-archive-small.png)
 with its own count. Selecting a live status returns to active sessions.
-Search can also combine a project with a [pull request number](previews/rune-light-overview-pr-search-small.png)
-or a [worktree branch](previews/rune-dark-overview-worktree-search-small.png).
-Use ↑/↓ in the search field to move through any of the three lists, then
+Search can combine a project with a [worktree branch](previews/rune-dark-overview-worktree-search-small.png).
+Use ↑/↓ in the search field to move through results, then
 Enter to open the highlighted result. In a [split](previews/rune-dark-split-overview.png),
 ⌘J opens Overview in the focused pane or focuses the existing Overview.
 The other conversation stays in view, even in a
 [stacked layout](previews/rune-light-split-overview-small.png).
-From **Pull requests**, Back or Escape returns to the same filter and highlighted
+Open **Pull requests** from the footer and search by project and
+[pull request number](previews/rune-light-overview-pr-search-small.png).
+From review, Back or Escape returns to the same filter and highlighted
 PR. On wide windows, press ⇧↵ to [review beside the list](previews/rune-dark-overview-review.png).
 Choosing another PR updates that column. At 800 points the
 [review fills the window](previews/rune-light-overview-review-small.png).
@@ -644,9 +645,9 @@ shows the fit-to-width view; expand the diagram to inspect its labels.
 | --- | --- |
 | ![Undo with the archived session and host](previews/rune-light-ssh-archive-small.png) | ![Confirmation identifying the session, machine and provider](previews/rune-dark-ssh-delete-small.png) |
 
-| Laptop and SSH activity | SSH stats in Settings |
+| Active SSH machine | SSH stats in Settings |
 | --- | --- |
-| ![Recent CPU and memory for each machine](previews/rune-dark-ssh-stats-overview.png) | ![Machine stats before opening an SSH checkout](previews/rune-light-ssh-stats-settings-small.png) |
+| ![Recent CPU and memory for the active host](previews/rune-light-ssh-stats-details-small.png) | ![Machine stats before opening an SSH checkout](previews/rune-light-ssh-stats-settings-small.png) |
 
 | Boat machine stats | Appearance actions |
 | --- | --- |

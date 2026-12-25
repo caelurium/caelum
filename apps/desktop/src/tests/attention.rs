@@ -65,7 +65,7 @@ fn session_feedback_opens_the_scoped_review_and_pending_input_takes_priority() {
         ))
     );
     assert!(rt.find("session-title-review").is_none());
-    click(&mut rt, "back-to-session");
+    click(&mut rt, "nav-pull-requests");
     assert_eq!(live(&rt.state).drafts[0].selected(), "Let");
     rt.update(|s, _| {
         s.live

@@ -16,31 +16,21 @@ fn a_second_review_from_overview_returns_to_the_original_vm_without_a_loop() {
     key(&mut rt, Key::Enter, Mods::default());
     advance(&mut rt, 0.2);
     assert_eq!(
-        element(&rt, "back-to-session").label.as_deref(),
+        element(&rt, "nav-pull-requests").description.as_deref(),
         Some("Back to session")
     );
     assert!(rt.find("review-split-right").is_none());
-    let overview = |rt: &mut Runtime<Workspace>| {
-        key(
-            rt,
-            Key::Command('j'),
-            Mods {
-                cmd: true,
-                ..Default::default()
-            },
-        );
-        advance(rt, 0.3);
-    };
-    overview(&mut rt);
-    click(&mut rt, "overview-tab-prs");
+    overview_shortcut(&mut rt);
+    click(&mut rt, "nav-pull-requests");
     fill(&mut rt, "overview-search", "website #42");
     key(&mut rt, Key::Enter, Mods::default());
     advance(&mut rt, 0.2);
     assert_eq!(
-        element(&rt, "back-to-session").label.as_deref(),
-        Some("Back to Overview")
+        element(&rt, "nav-pull-requests").description.as_deref(),
+        Some("Back to Pull requests")
     );
-    overview(&mut rt);
+    click(&mut rt, "nav-pull-requests");
+    advance(&mut rt, 0.3);
     assert_eq!(
         element(&rt, "overview-search").text.as_deref(),
         Some("website #42")
@@ -60,8 +50,7 @@ fn a_second_review_from_overview_returns_to_the_original_vm_without_a_loop() {
 fn returning_from_review_keeps_the_clicked_result_and_overview_keyboard_focus() {
     let mut rt = design_runtime("session-feed", (800., 620.));
     fill(&mut rt, "live-draft-0", "Back to this draft after Overview");
-    click(&mut rt, "nav-overview");
-    click(&mut rt, "overview-tab-prs");
+    click(&mut rt, "nav-pull-requests");
     fill(&mut rt, "overview-search", "#42");
     let url = crate::live::live(&rt.state).app.open_pull_requests()[1]
         .1
@@ -78,15 +67,16 @@ fn returning_from_review_keeps_the_clicked_result_and_overview_keyboard_focus() 
     click(&mut rt, "overview-preview-open");
     for escape in [false, true] {
         advance(&mut rt, 0.2);
-        assert_eq!(
-            element(&rt, "back-to-session").label.as_deref(),
-            Some("Back to Overview")
-        );
+        let back = element(&rt, "nav-pull-requests");
+        assert!(back.item_selected);
+        assert_eq!(back.help.as_deref(), Some("Back"));
+        assert_eq!(back.description.as_deref(), Some("Back to Pull requests"));
+        assert!(rt.find("back-to-session").is_none());
         assert!(rt.find("review-split-right").is_none());
         if escape {
             key(&mut rt, Key::Escape, Mods::default());
         } else {
-            click(&mut rt, "back-to-session");
+            click(&mut rt, "nav-pull-requests");
         }
         advance(&mut rt, 0.3);
         assert!(element(&rt, "overview-search").focused);
@@ -107,8 +97,7 @@ fn returning_from_review_keeps_the_clicked_result_and_overview_keyboard_focus() 
 #[test]
 fn overview_can_browse_prs_in_one_column_and_return_after_expanding() {
     let mut rt = design_runtime("session-feed", (1280., 900.));
-    click(&mut rt, "nav-overview");
-    click(&mut rt, "overview-tab-prs");
+    click(&mut rt, "nav-pull-requests");
     fill(&mut rt, "overview-search", "#42");
     let urls: Vec<_> = crate::live::live(&rt.state)
         .app
@@ -137,11 +126,15 @@ fn overview_can_browse_prs_in_one_column_and_return_after_expanding() {
     click(&mut rt, "review-expand");
     advance(&mut rt, 0.2);
     assert!(rt.find("overview-search").is_none());
-    click(&mut rt, "back-to-session");
+    click(&mut rt, "nav-pull-requests");
     advance(&mut rt, 0.3);
     assert!(element(&rt, &row(1)).item_selected);
     assert!(rt.find("review-header").is_some());
-    click(&mut rt, "split-close");
+    assert_eq!(
+        element(&rt, "nav-pull-requests").help.as_deref(),
+        Some("Back")
+    );
+    click(&mut rt, "nav-pull-requests");
     advance(&mut rt, 0.3);
     assert!(element(&rt, "overview-search").focused);
     assert!(rt.find("review-header").is_none());
@@ -170,10 +163,10 @@ fn opening_a_pr_from_home_returns_to_the_unsent_home_draft() {
     key(&mut rt, Key::Enter, Mods::default());
     advance(&mut rt, 0.2);
     assert_eq!(
-        element(&rt, "back-to-session").label.as_deref(),
+        element(&rt, "nav-pull-requests").description.as_deref(),
         Some("Back to Home")
     );
-    click(&mut rt, "back-to-session");
+    click(&mut rt, "nav-pull-requests");
     advance(&mut rt, 0.3);
     let draft = element(&rt, "home-draft");
     assert!(draft.focused);
@@ -356,7 +349,7 @@ fn header_identity_refresh_and_back_follow_the_review_and_restore_its_session_dr
     rt.update(|s, _| s.inspector.set_open(true));
     advance(&mut rt, 0.5);
     for key in [
-        "back-to-session",
+        "nav-pull-requests",
         "review-repository",
         "review-number",
         "review-state",
@@ -372,7 +365,7 @@ fn header_identity_refresh_and_back_follow_the_review_and_restore_its_session_dr
             "{key} is clipped: {e:?}"
         );
     }
-    click(&mut rt, "back-to-session");
+    click(&mut rt, "nav-pull-requests");
     let l = rt.state.live.as_ref().unwrap();
     assert_eq!(l.app.selected, Some(0));
     assert_eq!(l.app.active_project.as_deref(), Some("/projects/caelum"));
@@ -403,7 +396,7 @@ fn loading_and_failed_reviews_keep_navigation_and_retained_content_accessible() 
                     .any(|e| e.path.ends_with("/diff/scroll") && !e.exiting)
             );
         }
-        click(&mut rt, "back-to-session");
+        click(&mut rt, "nav-pull-requests");
         assert_eq!(
             rt.state.live.as_ref().unwrap().panels.screen,
             crate::panels::Screen::Conversation
@@ -425,9 +418,8 @@ fn pull_request_rows_use_cached_lifecycle_state_for_merged_and_closed() {
             rt.on_key = app.on_key;
             rt.set_font_families(app.families.0, app.families.1);
             advance(&mut rt, 0.5);
-            rt.update(crate::overview::open);
+            rt.update(crate::overview::open_pull_requests);
             advance(&mut rt, 0.3);
-            click(&mut rt, "overview-tab-prs");
             let status = rt
                 .elements()
                 .into_iter()

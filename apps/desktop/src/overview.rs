@@ -1,5 +1,4 @@
-//! Workspace Overview: cross-project sessions, pull requests, worktrees and machines.
-mod cards;
+//! Cross-project sessions and worktrees, and the standalone pull request inbox.
 mod inbox;
 mod inspector;
 mod navigation;
@@ -12,7 +11,6 @@ pub(crate) mod worktrees;
 use navigation::Target;
 pub(crate) use pull_requests::changes;
 pub(crate) use pull_requests::{matching as matching_pull_requests, open as open_pull_request};
-pub(crate) use view::tabs;
 pub use view::view;
 
 use std::{
@@ -61,12 +59,6 @@ pub(super) fn running_spinner(size: f32, tone: Color) -> El {
         .child(arc)
 }
 
-pub(super) static LAPTOP: Icon = Icon {
-    name: "overview-laptop",
-    view: 16.0,
-    body: r#"<rect x="3" y="3.5" width="10" height="7" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M1.5 12.5h13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>"#,
-};
-
 pub(super) static RESET: Icon = Icon {
     name: "overview-reset",
     view: 16.0,
@@ -79,7 +71,6 @@ pub enum Tab {
     Sessions,
     PullRequests,
     Worktrees,
-    Machines,
 }
 
 /// Unread is a presentation split of settled work, not a new session lifecycle.
@@ -107,8 +98,6 @@ pub(super) struct Frame {
     side_by_side: bool,
     preview: Option<Target>,
     turns: HashSet<usize>,
-    ssh_rows: Vec<(String, rune::Live<[f32; 4]>)>,
-    ssh_viewports: Vec<rune::Live<[f32; 4]>>,
     next_age: Option<u64>,
 }
 
@@ -117,17 +106,7 @@ impl Frame {
         self.side_by_side = false;
         self.preview = None;
         self.turns.clear();
-        self.ssh_rows.clear();
-        self.ssh_viewports.clear();
         self.next_age = None;
-    }
-
-    // Intersect the machine list and the tab viewport from the same drawn frame.
-    fn ssh_viewport(&mut self, el: El) -> El {
-        let rect = rune::Live::new([0.; 4]);
-        let el = el.drawn_rect_into(&rect);
-        self.ssh_viewports.push(rect);
-        el
     }
 
     pub(super) fn age(&mut self, start: u64, now: u64) -> Option<String> {
@@ -196,6 +175,13 @@ impl Default for State {
 }
 
 impl State {
+    pub(crate) fn title(&self) -> &'static str {
+        match self.tab {
+            Tab::PullRequests => "Pull requests",
+            Tab::Sessions | Tab::Worktrees => "Overview",
+        }
+    }
+
     fn age(&self, at: Option<u64>, now: u64) -> String {
         at.map(|at| {
             self.frame
@@ -300,8 +286,18 @@ pub(crate) fn shortcut(event: &KeyEvent) -> bool {
 }
 
 pub fn open(s: &mut Workspace, tx: &mut Tx) {
+    open_workspace(s, tx);
+    if live(s).overview.tab == Tab::PullRequests {
+        live_mut(s).overview.search.clear();
+        select_tab(s, Tab::Sessions, tx);
+    }
+}
+
+fn open_workspace(s: &mut Workspace, tx: &mut Tx) {
     crate::context::close(s);
+    s.compact_sidebar.end_peek();
     let l = live_mut(s);
+    l.panels.clear_routes();
     if l.panels.screen == Screen::Review && l.review_covers_overview() {
         l.panels.screen = l.panels.review_return;
         if l.shows_split(l.window_width.get()) {
@@ -359,7 +355,7 @@ pub(crate) fn open_split(
 ) {
     let l = live_mut(s);
     let pane = crate::split::SecondaryPane::Overview;
-    if !l.split.deck.contains(&pane) {
+    if !l.split.deck.contains(&pane) || l.overview.tab == Tab::PullRequests {
         prepare(l, tx);
     }
     crate::split::open_companion(l, pane, orientation);
@@ -388,30 +384,20 @@ fn prepare(l: &mut Live, tx: &mut Tx) {
     l.home.editor.focused = false;
 }
 
-pub fn open_from_nav(s: &mut Workspace, tab: Tab, tx: &mut Tx) {
-    s.compact_sidebar.end_peek();
-    live_mut(s).panels.clear_routes();
-    open(s, tx);
-    if tab == Tab::PullRequests && live(s).overview.tab != tab {
+pub(crate) fn open_pull_requests(s: &mut Workspace, tx: &mut Tx) {
+    open_workspace(s, tx);
+    if live(s).overview.tab != Tab::PullRequests {
         live_mut(s).overview.search.clear();
     }
-    if live(s).overview.tab == tab && !matches!(tab, Tab::Machines | Tab::PullRequests) {
-        tx.focus_when_shown("overview-search", false);
-    } else {
-        select_tab(s, tab, tx);
-    }
+    select_tab(s, Tab::PullRequests, tx);
 }
 
 fn select_tab(s: &mut Workspace, tab: Tab, tx: &mut Tx) {
     let o = &mut live_mut(s).overview;
     o.tab = tab;
-    o.search.focused = tab != Tab::Machines;
+    o.search.focused = true;
     navigation::search_changed(s, tx);
-    if tab == Tab::Machines {
-        tx.focus_when_shown("overview-tab-machines", tx.by_keys());
-    } else {
-        tx.focus_when_shown("overview-search", false);
-    }
+    tx.focus_when_shown("overview-search", false);
 }
 
 pub(crate) fn close(s: &mut Workspace, tx: &mut Tx) {
@@ -453,27 +439,6 @@ pub(crate) fn close(s: &mut Workspace, tx: &mut Tx) {
     l.focus();
 }
 
-pub(crate) fn visible_ssh(l: &Live) -> Vec<String> {
-    if l.overview.tab != Tab::Machines || !visible(l) || l.base_obscured() {
-        return Vec::new();
-    }
-    let frame = l.overview.frame.borrow();
-    let mut clip = f32::NEG_INFINITY..f32::INFINITY;
-    for viewport in &frame.ssh_viewports {
-        let [_, top, _, height] = viewport.get();
-        clip.start = clip.start.max(top);
-        clip.end = clip.end.min(top + height);
-    }
-    frame
-        .ssh_rows
-        .iter()
-        .filter_map(|(id, rect)| {
-            let [_, y, _, h] = rect.get();
-            (h > 0. && clip.contains(&(y + h / 2.))).then(|| id.clone())
-        })
-        .collect()
-}
-
 pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
     if let Some(mark) = l.overview.captured_bookmark.get_mut().take() {
         l.park_reading(mark);
@@ -501,8 +466,7 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
             changed |= l.overview.tick(l.feed.displayed_at(), tx);
             inspector::request_details(l, tx);
         }
-        let metrics = dashboard && l.overview.tab == Tab::Machines;
-        if !machines && !metrics {
+        if !machines {
             return changed;
         }
         let now = Instant::now();
@@ -522,15 +486,9 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
 
 pub(super) fn refresh_all(s: &mut Workspace) {
     let l = live_mut(s);
-    crate::remote::ssh_stats::retry_failed(l);
     l.app.refresh_project();
-    l.app.refresh_feed_pull_requests(None);
     l.app.discover_open_sessions();
     l.app.refresh_open_sessions();
-    if !l.fixture {
-        l.app.task(Task::HostStats);
-        l.overview.host_poll_at = Some(Instant::now());
-    }
 }
 
 pub(super) fn row_key(id: &FeedSession) -> String {
@@ -597,7 +555,8 @@ pub(crate) fn active(l: &Live) -> bool {
 pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if shortcut(ev) {
         if !tx.key_repeat() {
-            if active(live(s)) {
+            let l = live(s);
+            if l.panels.route_id().is_none() && active(l) && l.overview.tab != Tab::PullRequests {
                 close(s, tx);
             } else {
                 open(s, tx);

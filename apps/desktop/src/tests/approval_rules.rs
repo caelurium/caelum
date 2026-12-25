@@ -549,7 +549,7 @@ fn floating_approval_yields_to_inline_split_and_overview_prompts() {
     rt.update(crate::split::close);
     advance(&mut rt, 0.3);
     assert!(rt.find("floating-approval-overlay").is_some());
-    click(&mut rt, "nav-overview");
+    overview_shortcut(&mut rt);
     advance(&mut rt, 0.3);
     assert!(
         rt.find("floating-approval-overlay").is_none(),
@@ -596,7 +596,7 @@ fn floating_approval_tracks_the_visible_overview_session_list() {
         l.app.apply(Event::Approvals(vec![prompt.clone()]));
     });
     advance(&mut rt, 0.3);
-    click(&mut rt, "nav-overview");
+    overview_shortcut(&mut rt);
     advance(&mut rt, 0.4);
     assert!(
         rt.find("floating-approval-overlay").is_none(),
@@ -604,12 +604,13 @@ fn floating_approval_tracks_the_visible_overview_session_list() {
     );
     assert!(rt.find("overview-approve-1").is_some());
 
-    click(&mut rt, "overview-tab-prs");
+    click(&mut rt, "nav-pull-requests");
     advance(&mut rt, 0.3);
     assert!(
         rt.find("floating-approval-overlay").is_some(),
         "pull requests do not represent the pending approval"
     );
+    overview_shortcut(&mut rt);
     click(&mut rt, "overview-tab-worktrees");
     advance(&mut rt, 0.3);
     assert!(
@@ -689,7 +690,7 @@ fn overview_question_keeps_the_approval_reachable_without_duplicate_controls() {
             }]));
     });
     advance(&mut rt, 0.3);
-    click(&mut rt, "nav-overview");
+    overview_shortcut(&mut rt);
     advance(&mut rt, 0.4);
     assert!(
         rt.find("overview-preview-open").is_some()

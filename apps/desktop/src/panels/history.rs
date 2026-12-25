@@ -9,10 +9,17 @@ const LIMIT: usize = 32;
 pub(crate) struct SessionHistory {
     entries: Vec<FeedSession>,
     cursor: usize,
+    // Home clears the selection, but isn't itself a conversation history entry.
+    detached: bool,
 }
 
 impl SessionHistory {
+    pub(crate) fn leave_conversation(&mut self) {
+        self.detached = true;
+    }
+
     pub(crate) fn record(&mut self, entry: FeedSession) {
+        self.detached = false;
         if self.entries.get(self.cursor) == Some(&entry) {
             return;
         }
@@ -27,7 +34,7 @@ impl SessionHistory {
     }
 
     pub(crate) fn can_go_back(&self) -> bool {
-        self.cursor > 0
+        self.cursor > 0 || (self.detached && !self.entries.is_empty())
     }
 
     pub(crate) fn can_go_forward(&self) -> bool {
@@ -38,7 +45,11 @@ impl SessionHistory {
         if !self.can_go_back() {
             return None;
         }
-        self.cursor -= 1;
+        if self.detached {
+            self.detached = false;
+        } else {
+            self.cursor -= 1;
+        }
         self.entries.get(self.cursor).cloned()
     }
 
@@ -46,6 +57,7 @@ impl SessionHistory {
         if !self.can_go_forward() {
             return None;
         }
+        self.detached = false;
         self.cursor += 1;
         self.entries.get(self.cursor).cloned()
     }

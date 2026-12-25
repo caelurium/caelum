@@ -120,22 +120,20 @@ impl Workspace {
 impl Layout {
     pub(crate) fn new(s: &Workspace, window: f32, route: Option<panels::Placement>) -> Self {
         let room = window;
-        // Leave room for the PR columns or the single-column patch on small windows.
+        // Keep the shared footer in place when switching between workspace panes.
         let overlay_only = s.live.as_ref().is_some_and(|l| {
             (route == Some(panels::Placement::Page)
                 && matches!(
                     l.panels.route_screen(),
                     Some(panels::Screen::Recorded | panels::Screen::ExpandedMedia)
                 ))
-                || matches!(
-                    l.panels.route_screen(),
-                    Some(panels::Screen::Stats | panels::Screen::Worktrees)
-                )
+                || l.panels.route_screen() == Some(panels::Screen::Worktrees)
                 || (l.panels.screen == panels::Screen::Review && l.dedicated_workspace())
-                || (l.panels.screen == panels::Screen::Overview
-                    && l.overview.tab == crate::overview::Tab::PullRequests
-                    && l.dedicated_workspace()
-                    && window - s.sidebar.shown_width() < 800.)
+                || ((l.panels.route_screen() == Some(panels::Screen::Stats)
+                    || (l.panels.screen == panels::Screen::Overview
+                        && l.overview.tab == crate::overview::Tab::PullRequests
+                        && l.dedicated_workspace()))
+                    && window - s.sidebar.shown_width() < 400.)
         });
         let workspace = s.live.as_ref().filter(|_| route.is_none());
         let terminal = workspace.filter(|l| l.panels.terminal.is_open());
@@ -157,15 +155,15 @@ impl Layout {
                 sidebar.set_open(false);
             }
         }
-        // Borrowing the other docks' space for Overview must not bring a
-        // compact sidebar back into the layout or move the titlebar controls.
+        // Parking a dock must not move Back from the titlebar into the sidebar.
+        let home_inspector = workspace.is_some_and(|l| l.home.parked_inspector.is_some());
         let needs_peek = |inspector: PaneState, terminal: bool| {
-            let files = if inspector.is_open() {
+            let files = if inspector.is_open() || home_inspector {
                 inspector.min_width()
             } else {
                 0.
             };
-            (columns || terminal || inspector.is_open())
+            (columns || terminal || files > 0.)
                 && room - sidebar.width() - files < min_main(terminal)
         };
         let peek_sidebar = overlay_only

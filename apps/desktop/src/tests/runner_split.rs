@@ -223,7 +223,7 @@ fn command_palette_split_asks_which_session_to_open_and_keeps_the_primary_draft(
 }
 
 #[test]
-fn overview_can_open_directly_beside_a_draft_and_keep_its_query_across_sidebar_tabs() {
+fn overview_and_pull_requests_share_a_split_beside_the_draft_with_separate_searches() {
     use crate::{live::live, split::SecondaryPane};
     for (size, pane) in [
         ((800., 620.), "split-bottom-pane"),
@@ -248,11 +248,18 @@ fn overview_can_open_directly_beside_a_draft_and_keep_its_query_across_sidebar_t
         assert_eq!(live(&rt.state).split.deck, [SecondaryPane::Overview]);
         fill(&mut rt, "overview-search", "rune keyboard");
         assert!(element(&rt, "overview-session-3").item_selected);
-        click(&mut rt, "overview-tab-prs");
+        click(&mut rt, "nav-pull-requests");
         advance(&mut rt, 0.2);
+        assert!(rt.find("overview-tabs").is_none());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.text.as_deref() == Some("Pull requests"))
+        );
         let search = element(&rt, "overview-search");
         assert!(search.focused);
-        assert_eq!(search.text.as_deref(), Some("rune keyboard"));
+        assert_eq!(search.text.as_deref(), Some(""));
+        fill(&mut rt, "overview-search", "rune keyboard");
         key(&mut rt, Key::Enter, Mods::default());
         assert!(
             matches!(&live(&rt.state).panels.review, Some((p,u)) if p == "/projects/rune" && u.ends_with("/42"))

@@ -181,13 +181,13 @@ fn expanding_a_review_and_returning_keeps_the_comment_and_split_deck() {
     assert!(rt.find("review-split-right").is_none());
     assert!(rt.find("review-file-list").is_some());
     assert_eq!(
-        element(&rt, "back-to-session").label.as_deref(),
+        element(&rt, "nav-pull-requests").description.as_deref(),
         Some("Back to split")
     );
     assert!(element(&rt, "review-line-input").focused);
     rt.paste(" again");
     advance(&mut rt, 0.2);
-    click(&mut rt, "back-to-session");
+    click(&mut rt, "nav-pull-requests");
     advance(&mut rt, 0.3);
     let l = live(&rt.state);
     assert_eq!(l.split.deck, deck);
@@ -349,7 +349,7 @@ fn pr_files_promotes_the_patch_without_losing_an_unqueued_comment() {
         "review-line-input",
         "Keep this draft attached to the old line.",
     );
-    click(&mut rt, "back-to-session");
+    click(&mut rt, "nav-pull-requests");
     advance(&mut rt, 0.3);
     assert!(rt.find("pr-diff").is_some());
     assert!(rt.find("review-line-input").is_none());
@@ -376,7 +376,7 @@ fn unqueued_line_comment_and_file_search_follow_their_pr_across_reviews() {
     click(&mut rt, gutter);
     fill(&mut rt, "review-line-input", "Only on the original line");
     let first = live(&rt.state).panels.review.clone().unwrap();
-    click(&mut rt, "back-to-session");
+    click(&mut rt, "nav-pull-requests");
     advance(&mut rt, 0.2);
     for changed in [false, true] {
         rt.update(|s, _| {

@@ -36,7 +36,7 @@ fn selected_file(rt: &Runtime<Workspace>) -> Option<String> {
 }
 
 #[test]
-fn palette_opens_the_pr_tab_and_preview_jumps_to_the_requested_file() {
+fn palette_opens_the_pr_inbox_and_preview_jumps_to_the_requested_file() {
     let mut rt = design_runtime("session-review-feedback", (1280., 900.));
     rt.update(|s, _| crate::palette::open(s));
     advance(&mut rt, 0.2);
@@ -44,7 +44,7 @@ fn palette_opens_the_pr_tab_and_preview_jumps_to_the_requested_file() {
     key(&mut rt, Key::Enter, Mods::default());
     advance(&mut rt, 0.3);
     assert!(element(&rt, "nav-pull-requests").item_selected);
-    assert!(element(&rt, "overview-tab-prs").item_selected);
+    assert!(rt.find("overview-tabs").is_none());
     assert!(element(&rt, "overview-search").focused);
     fill(&mut rt, "overview-search", "#95");
     assert!(rt.find("overview-preview-session").is_some());
@@ -59,14 +59,19 @@ fn palette_opens_the_pr_tab_and_preview_jumps_to_the_requested_file() {
     assert!(rt.find("review-header").is_none());
     click(&mut rt, "overview-preview-open");
     advance(&mut rt, 0.3);
-    assert!(element(&rt, "nav-overview").item_selected);
+    assert!(element(&rt, "nav-pull-requests").item_selected);
     assert!(element(&rt, "diff").focused);
     assert_eq!(selected_file(&rt).as_deref(), Some(path));
     assert!(diff_offset(&rt) > 1000.);
     click(&mut rt, "sidebar-toggle");
     advance(&mut rt, 0.3);
     assert!(element(&rt, "nav-pull-requests").item_selected);
-    assert!(!element(&rt, "nav-overview").item_selected);
+    assert_eq!(
+        element(&rt, "nav-pull-requests").help.as_deref(),
+        Some("Back")
+    );
+    click(&mut rt, "nav-pull-requests");
+    assert!(element(&rt, "overview-search").focused);
 }
 
 #[test]

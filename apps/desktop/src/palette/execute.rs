@@ -23,9 +23,7 @@ pub(super) fn execute(s: &mut Workspace, tx: &mut Tx, action: Action) {
         Action::Launcher => panels::open_launcher(s),
         Action::Home => crate::home::open(s),
         Action::Overview => crate::overview::open(s, tx),
-        Action::PullRequests => {
-            crate::overview::open_from_nav(s, crate::overview::Tab::PullRequests, tx)
-        }
+        Action::PullRequests => crate::overview::open_pull_requests(s, tx),
         Action::Settings(page) => crate::settings::open_to(live_mut(s), page),
         Action::Worktrees => panels::show(s, Screen::Worktrees),
         Action::Automations => crate::automations::open_active(s),

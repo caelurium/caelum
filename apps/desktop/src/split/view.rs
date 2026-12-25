@@ -91,7 +91,7 @@ fn secondary_title(s: &Workspace, k: &Kit, secondary: &SecondaryPane) -> (El, bo
             false,
         ),
         SecondaryPane::Overview => (
-            text("Overview")
+            text(live(s).overview.title())
                 .font(k.ty.ui_medium)
                 .color(k.c.text_base)
                 .truncate()
@@ -386,7 +386,7 @@ fn split_tabs(l: &crate::live::Live) -> Vec<crate::context::Tab> {
                         )),
                     )
                 }
-                SecondaryPane::Overview => ("overview".into(), "Overview".into(), None),
+                SecondaryPane::Overview => ("overview".into(), l.overview.title().into(), None),
                 SecondaryPane::Review(project, url) => (
                     url.clone(),
                     format!("Pull request #{}", url.rsplit('/').next()?),

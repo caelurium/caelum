@@ -714,7 +714,7 @@ fn thousands_of_sessions_mount_only_a_window_and_keyboard_reaches_later_rows() {
 }
 
 #[test]
-fn pull_request_rows_in_overview_keep_repository_identity_and_focus() {
+fn pull_request_rows_keep_repository_identity_and_focus() {
     let rune_url = "https://github.com/example/rune/pull/42";
     let website_url = "https://github.com/example/website/pull/42";
     let rune = crate::code_view::source_key(rune_url, "pull-request");
@@ -722,9 +722,7 @@ fn pull_request_rows_in_overview_keep_repository_identity_and_focus() {
     for size in [(800.0, 620.0), (1440.0, 1000.0)] {
         let mut rt = design_runtime("session-feed", size);
         fill(&mut rt, "live-draft-0", "Preserve this café draft");
-        click(&mut rt, "nav-overview");
-        advance(&mut rt, 0.2);
-        click(&mut rt, "overview-tab-prs");
+        click(&mut rt, "nav-pull-requests");
         advance(&mut rt, 0.2);
         assert!(rt.find(&rune).is_some());
         assert!(rt.find(&website).is_some());
@@ -775,7 +773,7 @@ fn overview_inline_approval_and_stop_act_without_leaving_overview() {
         l.app.sessions[1].remote_id = Some("ses-work".into());
         l.app.sessions[1].conversation.set_working(true);
     });
-    click(&mut rt, "nav-overview");
+    overview_shortcut(&mut rt);
     advance(&mut rt, 0.2);
     assert_eq!(
         rt.state.live.as_ref().unwrap().panels.screen,

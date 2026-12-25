@@ -10,24 +10,15 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
         "ssh-project"
             | "ssh-worktree"
             | "ssh-branches"
-            | "ssh-overview"
             | "ssh-opencode-v1"
             | "ssh-archive"
             | "ssh-delete"
     ) {
-        if name == "ssh-overview" {
-            crate::evaluation::scene(s, "conversation-overview");
-        }
         let l = live_mut(s);
         let machine = l
             .app
             .save_ssh_machine(None, "build-box", "dev@build-box.local", None)
             .unwrap();
-        if name == "ssh-overview" {
-            l.app.remote.saved.checkouts.remove("build-01");
-            super::super::ssh_stats::scene(l, &machine);
-            return;
-        }
         let path = l.app.projects[0].path.clone();
         l.app.sessions[0].remote_id = Some("local-thread".into());
         s.inspector.set_open(false);

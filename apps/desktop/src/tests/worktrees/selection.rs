@@ -54,7 +54,7 @@ fn bulk_delete_only_submits_selected_managed_paths_after_confirmation() {
 #[test]
 fn overview_worktrees_supports_bulk_select_and_delete() {
     let mut rt = design_runtime("sidebar-worktrees-many", (800., 620.));
-    click(&mut rt, "nav-overview");
+    overview_shortcut(&mut rt);
     click(&mut rt, "overview-tab-worktrees");
     advance(&mut rt, 0.2);
     for path in ["/projects/caelum-task-0", "/projects/caelum-task-1"] {

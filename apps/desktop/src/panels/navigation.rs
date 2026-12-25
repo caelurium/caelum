@@ -137,6 +137,14 @@ impl Panels {
         self.navigation.focus = Some((key.into(), false));
     }
 
+    pub(crate) fn focus_route_close(&mut self) {
+        self.focus_route(if self.route_screen() == Some(Screen::Stats) {
+            "stats-close"
+        } else {
+            "workspace-back"
+        });
+    }
+
     /// Search can land on a control far below the initial route viewport.
     pub(crate) fn reveal_route(&mut self, key: impl Into<String>) {
         self.navigation.focus = Some((key.into(), true));
@@ -209,7 +217,7 @@ pub(crate) fn route_current(l: &mut Live, placement: Placement) {
         id: nav.generation,
     });
     nav.returning = None;
-    l.panels.focus_route("workspace-back");
+    l.panels.focus_route_close();
     l.schedule();
 }
 
@@ -335,18 +343,27 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> (El, O
         media_actions,
     } = route.content.view(s, k, layers);
     let page = l.panels.placement(l.window_width.get()) == Some(Placement::Page);
+    let view = col()
+        .key("workspace-route")
+        .role("region")
+        .label(title)
+        .w_full()
+        .h_full()
+        .min_w(0.)
+        .min_h(0.);
+    let content = |body| col().w_full().grow(1.).min_h(0.).padding(12.).child(body);
+    let header = row().w_full().min_w(0.).center_y().gap(8.);
+    if page && route.content.screen() == Screen::Stats {
+        let controls = crate::overview::statistics::toolbar(s, k, layers);
+        return (view.child(content(body)), Some(header.child(controls)));
+    }
     let id = route.id;
     let close = move |s: &mut Workspace, tx: &mut Tx| {
         if live(s).panels.route_id() == Some(id) {
             back(s, tx);
         }
     };
-    let usage = page && route.content.screen() == Screen::Stats;
-    let button = if usage {
-        crate::quiet_button(&ui::BACK, "Back")
-            .on_press(close)
-            .build(k)
-    } else if page {
+    let button = if page {
         ui::Button::new("Back")
             .icon(&ui::BACK)
             .variant(ButtonVariant::GhostMuted)
@@ -371,11 +388,7 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> (El, O
     .color(k.c.text_base)
     .min_w(0.)
     .grow(1.);
-    let header = row().w_full().min_w(0.).center_y().gap(8.);
-    let (toolbar, docked) = if usage {
-        let controls = crate::overview::statistics::toolbar(s, k, layers);
-        (Some(header.gap(4.).child(button).child(controls)), None)
-    } else if page {
+    let (toolbar, docked) = if page {
         let bar = header
             .child(button)
             .child(heading)
@@ -385,14 +398,6 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> (El, O
         let bar = header.child(heading).children(media_actions).child(button);
         (None, Some(bar))
     };
-    let view = col()
-        .key("workspace-route")
-        .role("region")
-        .label(title)
-        .w_full()
-        .h_full()
-        .min_w(0.)
-        .min_h(0.);
     if viewer {
         let view = view
             .focus_ring_for("image-canvas", 1.5, -1.5, k.c.border_focus)
@@ -403,6 +408,6 @@ pub(crate) fn route_view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> (El, O
     let view = view
         .children(docked.map(|header| header.h(42.).px(10.)))
         .children((!page).then(|| ui::divider(k).key("workspace-route-rule")))
-        .child(col().w_full().grow(1.).min_h(0.).padding(12.).child(body));
+        .child(content(body));
     (view, toolbar)
 }

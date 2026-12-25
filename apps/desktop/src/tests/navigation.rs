@@ -51,7 +51,7 @@ fn returning_to_a_project_restores_its_active_worktree_session() {
             rt.update(|s, _| s.live.as_mut().unwrap().drafts[owner].set_selection(2, 8));
             let count = rt.state.live.as_ref().unwrap().app.sessions.len();
             for _ in 0..2 {
-                click(&mut rt, "nav-overview");
+                overview_shortcut(&mut rt);
                 click(&mut rt, "overview-tab-worktrees");
                 reveal(
                     &mut rt,
@@ -72,7 +72,7 @@ fn returning_to_a_project_restores_its_active_worktree_session() {
                         }
                     }
                 });
-                click(&mut rt, "nav-overview");
+                overview_shortcut(&mut rt);
                 click(&mut rt, "overview-tab-worktrees");
                 reveal(
                     &mut rt,

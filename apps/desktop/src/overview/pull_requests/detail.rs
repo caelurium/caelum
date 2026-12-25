@@ -142,7 +142,7 @@ fn actions(s: &Workspace, item: &Item, width: f32, k: &Kit) -> El {
     let link = pr.url.clone();
     let target = item.target();
     let files = l.overview.prs.tab == Tab::Files;
-    let compact = width < 490.;
+    let compact = width < 660.;
     let review = ui::Button::new(if compact {
         "Review"
     } else if files {
@@ -188,6 +188,7 @@ fn actions(s: &Workspace, item: &Item, width: f32, k: &Kit) -> El {
     row()
         .key("pr-actions")
         .w_full()
+        .min_w(0.)
         .center_y()
         .gap(4.)
         .child(
@@ -245,13 +246,13 @@ fn metadata(l: &Live, item: &Item, width: f32, k: &Kit) -> El {
             .truncate()
             .help_when_truncated(a)
     });
-    let age = item.age(l).map(|age| ui::caption(age, k));
+    let age = item.age(l, width < 520.).map(|age| ui::caption(age, k));
     let byline = author.is_some() || age.is_some();
     row()
         .key("pr-metadata")
         .w_full()
         .center_y()
-        .gap(7.)
+        .gap(6.)
         .children(author)
         .children(age)
         .children((byline && !branch.is_empty()).then(|| ui::caption("·", k).a11y_hidden()))

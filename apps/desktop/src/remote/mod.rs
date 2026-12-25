@@ -12,7 +12,7 @@ mod picker;
 mod scene;
 mod setup;
 mod sidebar;
-pub(crate) mod ssh_stats;
+mod ssh_stats;
 mod stats;
 mod status;
 mod threads;
@@ -40,7 +40,6 @@ pub(crate) use launcher::{group as launcher_group, ssh_group as launcher_ssh_gro
 pub(crate) use personal::dismiss_ssh_browser;
 pub(crate) use personal::matching_ssh_machines;
 pub(crate) use personal::open_machine as open_ssh_machine;
-pub(crate) use personal::open_stats as open_ssh_stats;
 pub(crate) use personal::show_machine_list;
 pub(crate) use personal::show_match as show_ssh_match;
 pub(crate) use personal::ssh_machines;

@@ -659,7 +659,7 @@ fn home_keeps_the_working_set_and_creates_from_its_titlebar_plus() {
     advance(&mut rt, 0.4);
     close_tab(&mut rt, 1);
     close_tab(&mut rt, 0);
-    click(&mut rt, "nav-home");
+    assert_eq!(live(&rt.state).panels.screen, crate::panels::Screen::Home);
     assert!(tab(&rt, 0).is_none() && tab(&rt, 1).is_none());
     assert!(rt.find("thread-tabs-new").is_some());
 

@@ -174,7 +174,7 @@ impl Workspace {
                 return "Home";
             }
             if live.panels.screen == crate::panels::Screen::Overview {
-                return "Overview";
+                return live.overview.title();
             }
             if live.managed_primary() {
                 return live

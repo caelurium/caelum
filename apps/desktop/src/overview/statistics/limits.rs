@@ -187,8 +187,7 @@ fn allowance(window: &Window, key: &str, width: f32, k: &Kit) -> El {
                 )
                 .child(label("left", k).mt(6.)),
         );
-    let fill = alert
-        .unwrap_or_else(|| rune::color::hex(if k.dark { "#4a6278" } else { "#9ab7d3" }).unwrap());
+    let fill = alert.unwrap_or_else(|| k.alpha(super::ink(k), 0.65));
     let h = 28.;
     let track_key = format!("{key}-track");
     let w = rune::memo::window_layout(&track_key)

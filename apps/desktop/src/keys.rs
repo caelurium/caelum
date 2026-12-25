@@ -87,6 +87,9 @@ pub(super) fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if let Some(l) = &s.live
         && l.panels.route_id().is_some()
     {
+        if overview::shortcut(ev) {
+            return overview::on_key(s, ev, tx);
+        }
         if ev.key == Key::Escape {
             if l.panels.overlay() != Some(panels::Screen::Timeline)
                 && !l.base_obscured()

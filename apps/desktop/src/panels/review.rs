@@ -81,6 +81,25 @@ pub(crate) fn expand_review(s: &mut Workspace, tx: &mut rune::Tx) {
     restore_review(s, tx);
 }
 
+/// The explicit Back action follows the reviewed branch to its session.
+/// Escape just uncovers the original workspace.
+pub(crate) fn back_from_review(s: &mut Workspace, tx: &mut rune::Tx) {
+    let l = live_mut(s);
+    if l.panels.review_return == Screen::Conversation
+        && l.app.remote.saved.selected.is_none()
+        && !l.split.is_open()
+        && let Some(index) = l
+            .panels
+            .review
+            .as_ref()
+            .and_then(|(project, url)| l.app.pull_request_session(project, url))
+    {
+        l.app.select(index);
+        l.panels.archived = l.app.sessions[index].archived();
+    }
+    return_to_workspace(s, tx);
+}
+
 pub(super) fn return_to_workspace(s: &mut Workspace, tx: &mut rune::Tx) {
     let l = live_mut(s);
     l.panels.screen = match l.panels.review_return {

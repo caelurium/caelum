@@ -272,10 +272,14 @@ impl<'a> Item<'a> {
             .filter(|s| !s.is_empty())
     }
 
-    fn age(&self, l: &Live) -> Option<String> {
+    fn age(&self, l: &Live, compact: bool) -> Option<String> {
         let at = timestamp(&self.pr.summary.as_ref()?.updated_at)?;
         let age = l.overview.frame.borrow_mut().age(at, l.feed.displayed_at());
-        Some(age.map_or_else(|| "now".into(), |age| format!("{age} ago")))
+        Some(match age {
+            Some(age) if compact => age,
+            Some(age) => format!("{age} ago"),
+            None => "now".into(),
+        })
     }
 
     fn counts(&self) -> Option<(u64, u64)> {
@@ -586,7 +590,7 @@ fn pr_row(l: &Live, item: &Item, selected: bool, k: &Kit) -> El {
                 .filter(|c| !c.is_empty())
                 .map(|c| checks(c, false, k)),
         )
-        .children(item.age(l).map(|age| ui::caption(age, k)));
+        .children(item.age(l, false).map(|age| ui::caption(age, k)));
     let content = row()
         .w_full()
         .px(8.)
