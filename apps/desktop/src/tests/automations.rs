@@ -87,6 +87,34 @@ fn compact_template_opens_an_unsaved_draft_and_returns_to_the_starter() {
 }
 
 #[test]
+fn empty_automations_keeps_only_the_tabs_and_creation_action_above_the_inbox() {
+    let mut rt = design_runtime("automations-empty", (800., 620.));
+    click(&mut rt, "automation-inbox");
+    let runs = element(&rt, "automation-runs");
+    let elements = rt.elements();
+    let messages: Vec<_> = elements
+        .iter()
+        .filter(|e| !e.exiting && e.path.starts_with(&runs.path))
+        .filter_map(|e| e.text.as_deref())
+        .collect();
+    assert_eq!(messages, ["No automations yet"]);
+    assert!(rt.find("automation-project-trigger").is_none());
+    for key in [
+        "automation-new",
+        "automation-inbox",
+        "automation-manage",
+        "automation-storage",
+    ] {
+        let control = element(&rt, key);
+        assert_eq!(control.rect, control.visible);
+    }
+    click(&mut rt, "automation-storage");
+    assert!(rt.find("automation-storage-list").is_some());
+    click(&mut rt, "automation-manage");
+    assert!(rt.find("automation-starter-1").is_some());
+}
+
+#[test]
 fn choosing_a_folder_belongs_to_the_open_automation_draft() {
     let mut rt = design_runtime("automations-empty", (800., 620.));
     let browse = |rt: &mut Runtime<Workspace>| {
@@ -313,6 +341,10 @@ fn provider_error_takes_priority_over_automation_attention_on_settings() {
     click(&mut rt, "nav-settings");
     assert!(element(&rt, "settings-providers").item_selected);
     assert_eq!(
+        status_dot(&rt, "settings-providers"),
+        Some(crate::theme::kit(true).c.danger.fg)
+    );
+    assert_eq!(
         status_dot(&rt, "settings-automations"),
         Some(crate::theme::kit(true).c.warning.fg)
     );
@@ -468,9 +500,16 @@ fn fresh_vm_gate_checks_boat_without_hiding_local_provider_choices() {
 #[test]
 fn settings_search_finds_automations_and_escape_returns_from_the_editor() {
     let mut rt = design_runtime("automations", (800.0, 620.0));
-    for query in ["automations", "scheduled"] {
+    for query in ["automations", "scheduled", "agents"] {
         click(&mut rt, "settings-appearance");
         search_settings(&mut rt, query);
+        if query == "agents" {
+            assert_eq!(
+                element(&rt, "settings-result-0").label.as_deref(),
+                Some("Providers")
+            );
+            key(&mut rt, Key::Down, Mods::default());
+        }
         key(&mut rt, Key::Enter, Mods::default());
         advance(&mut rt, 0.3);
         assert!(element(&rt, "settings-automations").item_selected);

@@ -112,7 +112,7 @@ fn result(run: &RunView, expanded: bool, compact: bool, k: &Kit) -> El {
         .w_full()
         .py(8.)
         .child(title)
-        .child(disclosure(run, expanded, k));
+        .child(disclosure(run, expanded, compact, k));
     if expanded {
         let unread_id = (run.terminal && !run.read && !run.archived).then(|| run.id.clone());
         result = result.child(
@@ -209,7 +209,7 @@ fn open_result(run: &RunView, k: &Kit) -> El {
     .on_press(move |s: &mut Workspace| super::open_run(s, &id))
 }
 
-fn disclosure(run: &RunView, expanded: bool, k: &Kit) -> El {
+fn disclosure(run: &RunView, expanded: bool, compact: bool, k: &Kit) -> El {
     let id = run.id.clone();
     let summary = if run.detail.trim().is_empty() {
         format::run_meta(run)
@@ -220,7 +220,7 @@ fn disclosure(run: &RunView, expanded: bool, k: &Kit) -> El {
         .min_w(0.)
         .grow(1.)
         .group_color(k.c.text_base);
-    let preview = if !expanded && format::attention(run) {
+    let preview = if !expanded && (compact || format::attention(run)) {
         preview.wrap_anywhere().max_lines(2)
     } else {
         preview.truncate()

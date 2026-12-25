@@ -87,7 +87,7 @@ fn runner_id(l: &Live) -> Option<String> {
     is_runner(l, &id).then_some(id)
 }
 
-fn runner_project(id: &str) -> String {
+pub(crate) fn runner_project(id: &str) -> String {
     project_key(&format!("{id}/opencode"))
 }
 

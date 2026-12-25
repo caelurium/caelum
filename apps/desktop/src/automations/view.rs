@@ -1,13 +1,13 @@
 //! Automation navigation and project-grouped definitions.
 use caelum_core::automations::AutomationView;
-use rune::{El, Icon, ScrollSpec, col, el, row, text};
+use rune::{El, Icon, ScrollSpec, col, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
 use super::{State, choices, controls, format, inbox};
 use crate::{
     Workspace,
     live::{live, live_mut},
-    quiet_button, theme,
+    quiet_button, settings, theme,
     ui::{self, Button},
 };
 
@@ -28,24 +28,17 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .w_full()
         .h_full()
         .min_h(0.)
-        .items_center()
-        .px(if compact { 16. } else { 32. })
-        .pt(if compact { 14. } else { 28. });
+        .items_center();
     if let Some(editor) = &a.editor {
-        return page.child(super::editor::view(s, k, layers, editor, compact));
+        return page
+            .px(if compact { 16. } else { 32. })
+            .pt(if compact { 14. } else { 28. })
+            .child(super::editor::view(s, k, layers, editor, compact));
     }
+    let (x, y) = settings::insets();
+    let page = page.px(x).pt(y);
     let first_visit = a.runs.is_empty() && a.definitions.is_empty();
-    let mut content = col().w_full().max_w(872.).grow(1.).min_h(0.);
-    let mut header = row()
-        .w_full()
-        .center_y()
-        .gap(12.)
-        .child(title("Automations", compact, k));
-    let inline_tabs = compact && pane >= 580.;
-    if inline_tabs {
-        header = header.child(tabs(a, k));
-    }
-    header = header.child(el().min_w(0.).grow(1.)).child(
+    let header = settings::heading(settings::Page::Automations, k).child(
         controls::primary(
             Button::new("New automation")
                 .icon(&crate::PLUS)
@@ -56,27 +49,24 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .key("automation-new")
         .label("New automation"),
     );
-    content = content.child(header);
-    if !inline_tabs || (!a.storage.open && !first_visit) {
-        let mut tools = row()
-            .w_full()
-            .center_y()
-            .gap(8.)
-            .pt(if compact { 6. } else { 16. })
-            .pb(8.);
-        if !inline_tabs {
-            tools = tools
-                .child(tabs(a, k))
-                .child(el().min_w(0.).grow(1.))
-                .flex_wrap();
-        }
-        if !a.storage.open && !first_visit {
-            tools = tools.child(choices::filters(s, k, layers));
-        }
-        content = content.child(tools).child(ui::divider(k));
-    } else {
-        content = content.child(ui::divider(k).mt(8.));
-    }
+    let tools = row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .flex_wrap()
+        .gap(8.)
+        .pt(12.)
+        .pb(8.)
+        .child(tabs(a, k))
+        .children((!a.storage.open && !first_visit).then(|| choices::filters(s, k, layers)));
+    let mut content = col()
+        .w_full()
+        .max_w(settings::CONTENT_WIDTH)
+        .grow(1.)
+        .min_h(0.)
+        .child(header)
+        .child(tools)
+        .child(ui::divider(k));
     if let Some(error) = &a.error {
         content = content.child(
             row()
@@ -107,6 +97,8 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     }
     let rows = if a.storage.open {
         super::storage::view(a, k)
+    } else if first_visit && a.inbox {
+        empty("No automations yet", false, k)
     } else if a.inbox {
         inbox::rows(a, k, compact)
     } else if first_visit {
@@ -161,12 +153,8 @@ pub(super) fn scroll(key: &str, rows: El, k: &Kit) -> El {
 }
 
 fn tabs(a: &State, k: &Kit) -> El {
-    let active = if k.dark { k.c.layer_03 } else { k.c.page };
     ui::segmented_track()
         .key("automation-tabs")
-        .px(3.)
-        .radius(8.)
-        .fill(k.c.layer_01)
         .label("Automations")
         .children(["Inbox", "Manage", "Storage"].map(|name| {
             let inbox = name == "Inbox";
@@ -176,13 +164,8 @@ fn tabs(a: &State, k: &Kit) -> El {
             } else {
                 !a.storage.open && a.inbox == inbox
             };
-            let tab = ui::segment(name, selected, k);
-            let tab = if selected {
-                tab.fill(active).border(1., k.c.border_base)
-            } else {
-                tab
-            };
-            tab.press_on_return()
+            ui::segment(name, selected, k)
+                .press_on_return()
                 .key(if storage {
                     "automation-storage"
                 } else if inbox {

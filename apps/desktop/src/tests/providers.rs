@@ -33,6 +33,10 @@ fn missing_cli_setup_copies_the_command_and_refreshes_the_provider_in_scope() {
     use caelum_core::application::Command;
     let mut rt = design_runtime("provider-error", (800., 620.));
     let scope = live(&rt.state).app.sessions[0].scope.clone();
+    assert_eq!(
+        status_dot(&rt, "settings-providers"),
+        Some(crate::theme::kit(true).c.danger.fg)
+    );
     assert!(rt.find("settings-provider-setup").is_some());
     assert!(rt.elements().iter().any(|e| {
         e.text.as_deref() == Some("npm i -g @openai/codex && codex login") && !e.text_cut
@@ -44,6 +48,7 @@ fn missing_cli_setup_copies_the_command_and_refreshes_the_provider_in_scope() {
     );
     live_mut(&mut rt.state).app.commands();
     click(&mut rt, "settings-provider-refresh");
+    assert_eq!(status_dot(&rt, "settings-providers"), None);
     assert!(
         live_mut(&mut rt.state)
             .app
@@ -62,6 +67,127 @@ fn missing_cli_setup_copies_the_command_and_refreshes_the_provider_in_scope() {
     assert!(rt.elements().iter().any(
         |e| e.role == "alert" && e.text.as_deref() == Some("Client unavailable: sign in again")
     ));
+}
+
+#[test]
+fn scope_changes_retarget_diagnostics_and_resets_without_switching_the_workspace() {
+    for (scene, provider, location) in [
+        (
+            "ssh-opencode-v1",
+            Provider::OpenCode,
+            "Remote (SSH) · build-box · /srv/caelum",
+        ),
+        (
+            "remote-model-draft",
+            Provider::Codex,
+            "Remote (VM) · dev-01 · /home/user/project",
+        ),
+    ] {
+        let mut rt = design_runtime("", (800., 620.));
+        rt.update(|s, _| crate::remote::scene(s, scene));
+        advance(&mut rt, 0.2);
+        choose_workspace_action(&mut rt, "Settings…");
+        click(&mut rt, "settings-providers");
+        let l = live(&rt.state);
+        let selected = l.app.selected;
+        let checkout = l.app.remote.saved.selected.clone();
+        let remote = Scope {
+            project: l.panels.settings_project.clone().unwrap(),
+            provider,
+        };
+        let local = Scope {
+            project: l.app.projects[0].path.clone(),
+            provider: Provider::Codex,
+        };
+        rt.update(|s, _| {
+            let app = &mut live_mut(s).app;
+            app.set_focus_model(&remote, Some("remote-model".into()));
+            app.set_focus_model(&local, Some("local-model".into()));
+        });
+        advance(&mut rt, 0.2);
+        assert_eq!(status_dot(&rt, "settings-providers"), None);
+        click(&mut rt, "provider-diagnose");
+        assert!(rt.find("provider-diagnostics").is_some());
+        click(&mut rt, "provider-scope-trigger");
+        let popup = element(&rt, "provider-scope-content");
+        assert_eq!(popup.visible, popup.rect);
+        assert_eq!(
+            element(&rt, "option0").label.as_deref(),
+            Some("Local machine")
+        );
+        click(&mut rt, "option0");
+        assert!(rt.find("provider-diagnostics").is_none());
+        assert_eq!(
+            live(&rt.state).panels.settings_project.as_ref(),
+            Some(&local.project)
+        );
+        assert!(rt.find("default-provider-trigger").is_some());
+        click(&mut rt, "provider-diagnose");
+        assert!(rt.elements().iter().any(|e| !e.exiting
+            && e.path.contains("provider-diagnostics")
+            && e.text.as_ref() == Some(&local.project)));
+        search_settings(&mut rt, "provider scope");
+        key(&mut rt, Key::Enter, Mods::default());
+        advance(&mut rt, 0.3);
+        assert!(element(&rt, "provider-scope-trigger").focused);
+        key(&mut rt, Key::Enter, Mods::default());
+        advance(&mut rt, 0.2);
+        assert_eq!(element(&rt, "option1").label.as_deref(), Some(location));
+        key(&mut rt, Key::Down, Mods::default());
+        key(&mut rt, Key::Enter, Mods::default());
+        advance(&mut rt, 0.3);
+        assert!(rt.find("provider-diagnostics").is_none());
+        assert!(rt.find("default-provider-trigger").is_none());
+        assert_eq!(
+            element(&rt, "settings-provider-location").text.as_deref(),
+            Some(location)
+        );
+        click(&mut rt, "reset-provider-defaults");
+        let l = live(&rt.state);
+        assert_eq!(l.panels.settings_project.as_ref(), Some(&remote.project));
+        assert_eq!(l.app.focus_model(&remote), None);
+        assert_eq!(l.app.focus_model(&local), Some("local-model"));
+        assert_eq!(l.app.selected, selected);
+        assert_eq!(l.app.remote.saved.selected, checkout);
+    }
+}
+
+#[test]
+fn local_settings_load_the_saved_provider_lane_for_each_ssh_checkout() {
+    use caelum_core::application::Command;
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| crate::remote::scene(s, "ssh-machines"));
+    advance(&mut rt, 0.2);
+    click(&mut rt, "settings-providers");
+    assert_eq!(
+        element(&rt, "settings-provider-location").text.as_deref(),
+        Some("Local machine")
+    );
+    live_mut(&mut rt.state).app.commands();
+    for (path, provider) in [
+        ("/home/dev/webshop", Provider::OpenCode),
+        ("/srv/caelum", Provider::Codex),
+    ] {
+        click(&mut rt, "provider-scope-trigger");
+        let option = rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                e.role == "option"
+                    && e.label
+                        .as_deref()
+                        .is_some_and(|label| label.ends_with(path))
+            })
+            .unwrap();
+        click(&mut rt, option.key.as_deref().unwrap());
+        let l = live_mut(&mut rt.state);
+        let project = l.panels.settings_project.clone().unwrap();
+        assert_eq!(l.app.checkout_directory(&project), path);
+        let expected = Scope { project, provider };
+        assert!(l.app.commands().into_iter().any(|(_, command)| {
+            matches!(command, Command::Choices(scope) if scope == expected)
+        }));
+    }
 }
 
 #[test]
@@ -143,6 +269,12 @@ fn provider_search_and_model_picker_keep_the_checkout_that_opened_settings() {
             .unwrap(),
         );
         app.select(0);
+        // The secondary session uses OpenCode even though the saved lane is Codex.
+        let id = caelum_core::remote::native::checkout_id(&remote.project).unwrap();
+        app.remote
+            .saved
+            .ssh_providers
+            .insert(id.into(), caelum_core::remote::VmProvider::Codex);
         crate::split::open_session(s, ssh, crate::split::SplitOrientation::Vertical);
     });
     advance(&mut rt, 0.2);
@@ -161,6 +293,14 @@ fn provider_search_and_model_picker_keep_the_checkout_that_opened_settings() {
     let heading = element(&rt, "settings-provider-location");
     assert_eq!(heading.text.as_deref(), Some(location));
     assert!(!heading.text_cut);
+    click(&mut rt, "provider-scope-trigger");
+    click(&mut rt, "option0");
+    click(&mut rt, "provider-scope-trigger");
+    click(&mut rt, "option1");
+    assert_eq!(
+        live(&rt.state).panels.settings_project.as_ref(),
+        Some(&remote.project)
+    );
     click(&mut rt, "settings-focus-model-trigger");
     assert_eq!(
         element(&rt, "model-settings-location").text.as_deref(),
