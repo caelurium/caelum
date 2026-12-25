@@ -32,7 +32,7 @@ fn company_search_and_connection_filters_keep_duplicate_model_identity() {
         element(&rt, "model-result-count").text.as_deref(),
         Some("2 models")
     );
-    assert!(element(&rt, "model-group-OpenAI").visible[3] > 0.0);
+    assert!(element(&rt, "model-item-openai/gpt-shared").visible[3] > 0.0);
     let rows = element(&rt, "model-list").path;
     for connection in ["OpenAI", "OpenCode Go"] {
         assert!(rt.elements().iter().any(|e| !e.exiting
@@ -98,7 +98,19 @@ fn filter_keyboard_focus_empty_results_and_unavailable_favorites_are_usable() {
     let mut rt = grouped_runtime((800.0, 620.0));
     key(&mut rt, Key::Tab, Mods::default());
     assert!(element(&rt, "model-filter-all").focused);
-    key(&mut rt, Key::Tab, Mods::default());
+    for _ in 0..6 {
+        if element(&rt, "model-filter-favorites").focused {
+            break;
+        }
+        key(
+            &mut rt,
+            Key::Tab,
+            Mods {
+                shift: true,
+                ..Default::default()
+            },
+        );
+    }
     assert!(element(&rt, "model-filter-favorites").focused);
     key(&mut rt, Key::Text(" ".into()), Mods::default());
     advance(&mut rt, 0.2);
@@ -109,9 +121,9 @@ fn filter_keyboard_focus_empty_results_and_unavailable_favorites_are_usable() {
     );
     key(&mut rt, Key::Enter, Mods::default());
     assert!(rt.state.live.as_ref().unwrap().models.is_open());
-    click(&mut rt, "model-filter-all");
+    click(&mut rt, "model-tab-opencode");
     fill(&mut rt, "model-search", "Moonshot Go");
-    assert!(element(&rt, "model-group-Moonshot AI").visible[3] > 0.0);
+    assert!(element(&rt, "model-item-opencode-go/kimi-k2").visible[3] > 0.0);
     click(&mut rt, "model-filter-connection-openai");
     assert_eq!(
         element(&rt, "model-result-count").text.as_deref(),
@@ -284,11 +296,9 @@ fn selecting_a_session_loads_its_model_effort_and_agent_controls() {
         ));
     });
     advance(&mut rt, 0.2);
-    assert!(rt.find("model-trigger").is_some());
-    assert!(rt.find("effort-trigger").is_some());
-    click(&mut rt, "effort-trigger");
-    key(&mut rt, Key::End, Mods::default());
-    key(&mut rt, Key::Enter, Mods::default());
+    click(&mut rt, "model-trigger");
+    assert!(element(&rt, "effort-stop-low").item_selected);
+    click(&mut rt, "effort-stop-high");
     click(&mut rt, "agent-trigger");
     key(&mut rt, Key::End, Mods::default());
     key(&mut rt, Key::Enter, Mods::default());
@@ -549,7 +559,7 @@ fn opencode_effort_default_controls_reset_sent_and_queued_prompts() {
                 fill(&mut rt, "live-draft-0", command);
                 key(&mut rt, Key::Enter, Mods::default());
             } else {
-                click(&mut rt, "effort-trigger");
+                click(&mut rt, "model-trigger");
                 click(&mut rt, "effort-reset");
             }
             fill(
@@ -609,10 +619,16 @@ fn settings_provider_and_composer_choices_apply_to_first_send() {
                         default_effort: Some("low".into()),
                     })
                     .collect(),
-                agents: vec![ProviderChoice {
-                    id: "build".into(),
-                    name: "Build".into(),
-                }],
+                agents: vec![
+                    ProviderChoice {
+                        id: "plan".into(),
+                        name: "Plan".into(),
+                    },
+                    ProviderChoice {
+                        id: "build".into(),
+                        name: "Build".into(),
+                    },
+                ],
                 subagents: vec![],
                 default_model: Some("first".into()),
             },

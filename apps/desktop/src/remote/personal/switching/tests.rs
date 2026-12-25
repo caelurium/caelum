@@ -529,9 +529,10 @@ fn ssh_provider_choices_change_the_connection_for_the_same_checkout() {
     let draft = l.drafts[original].text.clone();
     l.app.set_installed_providers(vec![Provider::Codex]);
     let _ = l.app.commands();
-    click(&mut rt, "agent-trigger");
-    assert!(rt.find("agent-provider-antigravity").is_none());
-    click(&mut rt, "agent-provider-opencode");
+    click(&mut rt, "model-trigger");
+    assert!(rt.find("model-tab-antigravity").is_none());
+    click(&mut rt, "model-tab-opencode");
+    click(&mut rt, "option0");
     let l = live_mut(&mut rt.state);
     assert_eq!(l.app.selected, Some(original));
     assert_eq!(l.app.sessions[original].scope.project, runner);
@@ -549,8 +550,9 @@ fn ssh_provider_choices_change_the_connection_for_the_same_checkout() {
     });
     advance(&mut rt, 0.2);
     fill(&mut rt, "home-draft", "Keep this on the box");
-    click(&mut rt, "agent-trigger");
-    click(&mut rt, "agent-provider-codex");
+    click(&mut rt, "home-model-trigger");
+    click(&mut rt, "model-tab-codex");
+    click(&mut rt, "option0");
     let l = live(&rt.state);
     assert_eq!(
         l.app.home_scope().unwrap(),

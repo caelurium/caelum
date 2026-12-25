@@ -460,7 +460,7 @@ pub(crate) fn toolbar(s: &Workspace, k: &Kit, actions: El, status: Option<El>) -
         .gap(4.)
         .child(ui::composer_control(add, adding, k))
         .children(super::voice::trigger(l, k))
-        .child(crate::models::agent_trigger(s, k))
+        .children(crate::models::agent_trigger(s, k))
         .children(inline_target);
     let submit = row()
         .min_w(0.)

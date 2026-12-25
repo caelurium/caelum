@@ -15,7 +15,8 @@ fn the_execution_target_names_the_machine_and_leaves_room_for_the_model() {
             .collect();
         assert_eq!(labels, ["Local"]);
         assert!(target.help.unwrap().contains("caelum · work/session-4"));
-        for label in ["OpenCode · Build", "Local", "GPT-6.3 Astra Fast", "Maximum"] {
+        assert!(rt.find("agent-trigger").is_none());
+        for label in ["Local", "GPT-6.3 Astra Fast", "· Maximum"] {
             assert!(
                 elements.iter().any(|e| !e.exiting
                     && e.text.as_deref() == Some(label)
@@ -59,7 +60,6 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
                 "voice-record",
                 "agent-trigger",
                 "model-trigger",
-                "effort-trigger",
                 "composer-target",
                 "send",
             ] {
@@ -127,11 +127,12 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
                 "context ring sits before Send: {usage:?}, send={send:?}"
             );
             let model = element(&rt, "model-trigger").rect;
-            let effort = element(&rt, "effort-trigger").rect;
-            for (left, right) in [(usage.rect, model), (model, effort)] {
-                let gap = right[0] - left[0] - left[2];
-                assert!((2.0..=6.0).contains(&gap) && (right[1] - left[1]).abs() < 1.);
-            }
+            let gap = model[0] - usage.rect[0] - usage.rect[2];
+            assert!((2.0..=6.0).contains(&gap) && (model[1] - usage.rect[1]).abs() < 1.);
+            assert!(rt.elements().iter().any(|e| !e.exiting
+                && e.path.contains("model-trigger")
+                && e.text.as_deref() == Some("· High")
+                && !e.text_cut));
             for axis in [0, 1] {
                 let inset = composer[axis] + composer[axis + 2] - send[axis] - send[axis + 2];
                 assert!(
@@ -149,7 +150,6 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
             }
             for (trigger, popup) in [
                 ("model-trigger", "model-popover"),
-                ("effort-trigger", "effort-content"),
                 ("agent-trigger", "agent-popover"),
                 ("composer-add", "composer-context-menu"),
                 ("composer-target", "composer-context-menu"),
@@ -160,7 +160,7 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
                     assert!(!element(&rt, "model-tab-codex").focusable);
                 }
                 if trigger == "agent-trigger" && working {
-                    assert!(!element(&rt, "agent-provider-codex").focusable);
+                    assert!(rt.find("agent-provider-codex").is_none());
                     assert!(element(&rt, "agent-choice-plan").focusable);
                 }
                 let menu = element(&rt, popup);
@@ -266,16 +266,18 @@ fn provider_tabs_offer_installed_providers_and_allow_leaving_an_uninstalled_prov
             .set_installed_providers(vec![Provider::OpenCode]);
     });
     advance(&mut rt, 0.2);
-    click(&mut rt, "agent-trigger");
-    assert!(rt.find("agent-provider-antigravity").is_none());
-    click(&mut rt, "agent-provider-opencode");
+    assert!(rt.find("agent-trigger").is_none());
+    click(&mut rt, "model-trigger");
+    assert!(element(&rt, "model-tab-antigravity").item_selected);
+    click(&mut rt, "model-tab-opencode");
+    click(&mut rt, "option0");
     assert_eq!(
         rt.state.live.as_ref().unwrap().app.sessions[0]
             .scope
             .provider,
         Provider::OpenCode
     );
-    assert!(rt.find("agent-popover").is_none());
+    assert!(rt.find("model-popover").is_none());
 }
 
 #[test]
@@ -604,9 +606,8 @@ fn composer_menus_use_provider_ids_restore_defaults_and_dismiss_on_session_chang
             .as_deref(),
         Some("custom-review")
     );
-    click(&mut rt, "effort-trigger");
-    key(&mut rt, Key::Home, Mods::default());
-    key(&mut rt, Key::Enter, Mods::default());
+    click(&mut rt, "model-trigger");
+    click(&mut rt, "effort-stop-Low");
     assert_eq!(
         rt.state.live.as_ref().unwrap().app.sessions[0]
             .options
@@ -614,7 +615,7 @@ fn composer_menus_use_provider_ids_restore_defaults_and_dismiss_on_session_chang
             .as_deref(),
         Some("Low")
     );
-    click(&mut rt, "effort-trigger");
+    click(&mut rt, "model-trigger");
     click(&mut rt, "effort-reset");
     click(&mut rt, "agent-trigger");
     click(&mut rt, "agent-default");

@@ -240,9 +240,8 @@ fn a_late_catalogue_does_not_change_a_draft_and_parked_models_stay_with_their_th
     assert!(!app.set_vm_model(VM, &owner, VmProvider::Pi, Some("route:b")));
     assert!(!app.set_vm_model(VM, &owner, VmProvider::Codex, Some("route:b")));
     click(&mut rt, "vm-model-item-codex-only");
-    click(&mut rt, "vm-effort-trigger");
+    click(&mut rt, "vm-model-trigger");
     click(&mut rt, "effort-stop-high");
-    key(&mut rt, Key::Escape, Mods::default());
     assert_eq!(
         live(&rt.state).app.remote.saved.checkouts[VM].thread.draft,
         DRAFT
@@ -263,8 +262,9 @@ fn a_late_catalogue_does_not_change_a_draft_and_parked_models_stay_with_their_th
         ("", Some("codex-only"))
     );
     assert_eq!(t.effort.as_deref(), Some("high"));
-    click(&mut rt, "agent-trigger");
-    click(&mut rt, "agent-provider-pi");
+    click(&mut rt, "vm-model-trigger");
+    click(&mut rt, "model-tab-pi");
+    click(&mut rt, "vm-model-default");
     let thread = &live(&rt.state).app.remote.saved.checkouts[VM].thread;
     assert_eq!(thread.provider, VmProvider::Pi);
     assert!(thread.model.is_none() && thread.effort.is_none());

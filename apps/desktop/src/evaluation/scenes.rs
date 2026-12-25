@@ -1,5 +1,5 @@
 //! Native preview registrations, shared by the app and interaction harness.
-use super::{scene, turns};
+use super::{models, scene, turns};
 use crate::{Workspace, panels, remote, subagents};
 use caelum_core::application::TranscriptDensity;
 
@@ -365,6 +365,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("vercel-about", |s| scene(s, "vercel-about")),
     ("vercel-about-update", |s| scene(s, "vercel-about-update")),
     ("models", |s| scene(s, "models")),
+    ("vercel-models", models::vercel),
+    ("models-settings", |s| models::scene(s, "models-settings")),
     ("composer-skills", |s| {
         scene(s, "composer-empty");
         let l = crate::live::live_mut(s);
@@ -425,9 +427,6 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     ("composer-split", turns::composer_split),
     ("composer-split-many", turns::split_many),
-    ("models-settings", |s| {
-        super::models::scene(s, "models-settings")
-    }),
     ("launcher", |s| scene(s, "launcher")),
     ("session", |s| scene(s, "session")),
     ("fork", |s| {

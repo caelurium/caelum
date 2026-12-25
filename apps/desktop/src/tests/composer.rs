@@ -50,7 +50,6 @@ fn growing_composer_leaves_transcript_space_and_all_controls_reachable() {
                 "send",
                 "stop",
                 "model-trigger",
-                "effort-trigger",
                 "composer-add",
                 "composer-target",
             ] {

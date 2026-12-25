@@ -44,6 +44,19 @@ impl Source {
         }
     }
 
+    pub(super) fn model<'a>(
+        &self,
+        app: &'a Workspace,
+        id: &str,
+    ) -> Option<&'a ProviderModelChoice> {
+        let id = if id.is_empty() {
+            self.default_model(app)?
+        } else {
+            id
+        };
+        self.models(app).iter().find(|m| m.id == id)
+    }
+
     pub(super) fn refresh(&self, app: &mut Workspace) {
         match self {
             Self::Native(scope) if scope.provider_available() && self.models(app).is_empty() => {

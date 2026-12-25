@@ -4,7 +4,7 @@ use crate::{
     live::{live, live_mut},
     ui::{
         self,
-        slider::{Position, Stop, stepped_slider},
+        slider::{Stop, stepped_slider},
     },
 };
 use rune::{El, col, icon, row, text};
@@ -87,9 +87,9 @@ pub(super) fn machine(s: &Workspace, k: &Kit) -> El {
         &format!("{size_name} · {size_spec}"),
         "vm-size-slider",
         &size_stops,
-        Position::Explicit(size_index),
+        size_index,
         |s, idx| {
-            if let Some(&(size, _, _)) = idx.and_then(|i| SIZES.get(i)) {
+            if let Some(&(size, _, _)) = SIZES.get(idx) {
                 live_mut(s).remote.form.size = size;
             }
         },
@@ -112,9 +112,9 @@ pub(super) fn machine(s: &Workspace, k: &Kit) -> El {
         form.lifetime.label(),
         "vm-lifetime-slider",
         &lifetime_stops,
-        Position::Explicit(lifetime_index),
+        lifetime_index,
         |s, idx| {
-            if let Some(&lifetime) = idx.and_then(|i| Lifetime::CHOICES.get(i)) {
+            if let Some(&lifetime) = Lifetime::CHOICES.get(idx) {
                 live_mut(s).remote.form.lifetime = lifetime;
             }
         },

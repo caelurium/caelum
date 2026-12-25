@@ -139,7 +139,7 @@ fn open_variants(s: &mut Workspace, index: usize) {
         })
         .is_some_and(|model| !model.efforts.is_empty());
     if has_variants {
-        crate::models::open_effort(s);
+        crate::models::open(s, None);
     } else {
         live_mut(s).app.sessions[index].error =
             Some("No model effort variants are available for the selected model.".into());

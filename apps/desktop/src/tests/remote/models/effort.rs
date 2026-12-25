@@ -3,8 +3,8 @@ use caelum_core::remote::{Page, Run, RunStatus, TurnEnd};
 
 fn reasoning_model() -> Runtime<Workspace> {
     let mut rt = fresh();
-    assert!(rt.find("vm-effort-trigger").is_none()); // the account's model is unknown
     click(&mut rt, "vm-model-trigger");
+    assert!(rt.find("effort-content").is_none()); // the account's model is unknown
     click(&mut rt, "model-tab-codex");
     let req = requested(&mut rt);
     complete(&mut rt, req, Ok(Outcome::Models(catalogue())));
@@ -13,7 +13,7 @@ fn reasoning_model() -> Runtime<Workspace> {
 }
 
 fn choose_level(rt: &mut Runtime<Workspace>, label: &str) {
-    click(rt, "vm-effort-trigger");
+    click(rt, "vm-model-trigger");
     let stop = rt
         .elements()
         .into_iter()
@@ -22,7 +22,7 @@ fn choose_level(rt: &mut Runtime<Workspace>, label: &str) {
         .key
         .unwrap();
     click(rt, &stop);
-    key(rt, Key::Escape, Mods::default());
+    assert!(!live(&rt.state).models.is_open());
 }
 
 fn send(
@@ -63,7 +63,7 @@ fn editing_effort_before_and_between_turns_only_applies_on_send() {
     choose_level(&mut rt, "Low");
     choose_level(&mut rt, "Extra high");
     let req = send(&mut rt, DRAFT, Some("xhigh"), None);
-    assert!(!element(&rt, "vm-effort-trigger").focusable);
+    assert!(!element(&rt, "vm-model-trigger").focusable);
     assert!(!live_mut(&mut rt.state).app.set_vm_effort(
         VM,
         &owner,
@@ -117,17 +117,17 @@ fn incompatible_choices_reset_and_a_saved_effort_can_be_cleared_offline() {
     choose_level(&mut rt, "High");
     click(&mut rt, "vm-model-trigger");
     click(&mut rt, "vm-model-item-codex-basic");
-    assert!(rt.find("vm-effort-trigger").is_none());
+    click(&mut rt, "vm-model-trigger");
+    assert!(rt.find("effort-content").is_none());
     let app = &mut live_mut(&mut rt.state).app;
     assert!(app.remote.saved.checkouts[VM].thread.effort.is_none());
     assert!(!app.set_vm_effort(VM, &owner, VmProvider::Codex, "codex-only", Some("high")));
     assert!(!app.set_vm_effort(VM, &owner, VmProvider::Codex, "codex-basic", Some("high")));
-    click(&mut rt, "vm-model-trigger");
     click(&mut rt, "vm-model-item-codex-only");
     choose_level(&mut rt, "High");
     // Reopening a saved chat starts with an unloaded public catalogue.
     rt.update(|s, _| live_mut(s).app.remote.models = ModelCatalogue::Unloaded);
-    click(&mut rt, "vm-effort-trigger");
+    click(&mut rt, "vm-model-trigger");
     let req = requested(&mut rt);
     complete(&mut rt, req, Err("Offline".into()));
     assert_eq!(
@@ -137,7 +137,8 @@ fn incompatible_choices_reset_and_a_saved_effort_can_be_cleared_offline() {
             .as_deref(),
         Some("high")
     );
-    assert!(rt.find("option1").is_none());
+    assert!(!element(&rt, "vm-model-item-codex-only").focusable);
+    assert!(rt.find("effort-stop-high").is_none());
     click(&mut rt, "effort-reset");
     send(&mut rt, DRAFT, None, None);
 }

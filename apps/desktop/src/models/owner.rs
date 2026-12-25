@@ -80,8 +80,15 @@ impl Owner {
         }
     }
 
-    pub(super) fn providers(&self, l: &Live) -> Vec<Source> {
-        match self {
+    pub(super) fn settings(&self) -> bool {
+        matches!(
+            self,
+            Self::Defaults(_) | Self::Focus(_) | Self::Subagent(..)
+        )
+    }
+
+    pub(super) fn tabs(&self, l: &Live) -> Vec<Source> {
+        let mut tabs = match self {
             Self::Session(_, s) | Self::Home(s, _) => l
                 .app
                 .composer_scopes(&s.project)
@@ -93,11 +100,7 @@ impl Owner {
                 .map(|&p| Source::Boat(checkout.clone(), p))
                 .collect(),
             Self::Defaults(_) | Self::Focus(_) | Self::Subagent(..) => vec![],
-        }
-    }
-
-    pub(super) fn tabs(&self, l: &Live) -> Vec<Source> {
-        let mut tabs = self.providers(l);
+        };
         let current = self.source();
         if !tabs.contains(&current) {
             tabs.push(current);
@@ -203,14 +206,6 @@ impl Owner {
         }
     }
 
-    pub(super) fn effort_trigger(&self) -> &'static str {
-        match self {
-            Self::Home(..) => "home-effort-trigger",
-            Self::Boat { .. } => "vm-effort-trigger",
-            _ => "effort-trigger",
-        }
-    }
-
     pub(super) fn editor_key(&self) -> String {
         match self {
             Self::Home(..) => "home-draft".into(),
@@ -220,7 +215,7 @@ impl Owner {
         }
     }
 
-    pub(super) fn select_source(&self, l: &mut Live, source: &Source) -> bool {
+    fn select_source(&self, l: &mut Live, source: &Source) -> bool {
         if !self.active(l) || !self.can_browse(l, source) {
             return false;
         }
@@ -245,13 +240,18 @@ impl Owner {
         }
     }
 
-    pub(super) fn choose(&self, l: &mut Live, source: &Source, id: &str) {
+    pub(super) fn choose(&self, l: &mut Live, source: &Source, id: &str) -> bool {
         if (!id.is_empty() && !source.models(&l.app).iter().any(|m| m.id == id))
+            || matches!(source, Source::Native(scope) if !scope.provider_available())
             || !self.select_source(l, source)
         {
-            return;
+            return false;
         }
         let model = (!id.is_empty()).then(|| id.to_owned());
+        if !self.settings() && self.source() == *source && self.options(l).model == model {
+            // Confirming the highlighted model must not reset its effort.
+            return true;
+        }
         match (self, source) {
             (
                 Self::Boat {
@@ -261,11 +261,11 @@ impl Owner {
             ) => {
                 l.app.set_vm_model(checkout, thread, *p, model.as_deref());
             }
-            (_, Source::Native(scope)) if scope.provider_available() => {
+            (_, Source::Native(scope)) => {
                 if matches!(self, Self::Focus(_)) {
                     l.app.set_focus_model(scope, model);
                     l.schedule();
-                    return;
+                    return true;
                 }
                 let model = model.or_else(|| {
                     matches!(self, Self::Session(..))
@@ -281,7 +281,7 @@ impl Owner {
                     l.app
                         .set_subagent_model(scope.clone(), agent.clone(), model, effort);
                     l.schedule();
-                    return;
+                    return true;
                 }
                 let update = |o: &mut Options| {
                     o.model = model;
@@ -303,7 +303,8 @@ impl Owner {
                     _ => {}
                 }
             }
-            _ => {}
+            _ => return false,
         }
+        true
     }
 }
