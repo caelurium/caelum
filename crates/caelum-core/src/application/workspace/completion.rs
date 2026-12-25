@@ -413,6 +413,9 @@ impl Workspace {
                                 session
                             })
                             .collect();
+                        for index in 0..self.sessions.len() {
+                            self.reconcile_relocated_chat(index, request);
+                        }
                         // Older snapshots recorded subagent visits as ordinary tabs.
                         snapshot.open_tabs.retain(|tab| match tab {
                             FeedSession::Local(i) => {
@@ -421,19 +424,21 @@ impl Workspace {
                             FeedSession::Vm(_) => true,
                         });
                         self.open_tabs = snapshot.open_tabs;
+                        let project_session = |s: &Session| !s.unbound && s.can_open_tab();
                         for (i, s) in self
                             .sessions
                             .iter()
                             .enumerate()
-                            .filter(|(_, s)| s.can_open_tab())
+                            .filter(|(_, s)| project_session(s))
                         {
                             self.remembered.insert(s.scope.project.clone(), i);
                             self.remembered_checkouts.insert(s.scope.project.clone(), i);
                         }
-                        self.remembered
-                            .extend(snapshot.remembered.into_iter().filter(|(_, i)| {
-                                self.sessions.get(*i).is_some_and(Session::can_open_tab)
-                            }));
+                        self.remembered.extend(
+                            snapshot.remembered.into_iter().filter(|(_, i)| {
+                                self.sessions.get(*i).is_some_and(project_session)
+                            }),
+                        );
                         self.remembered_checkouts.extend(
                             self.remembered
                                 .iter()
@@ -446,7 +451,7 @@ impl Workspace {
                                 .into_iter()
                                 .filter(|(path, i)| {
                                     self.sessions.get(*i).is_some_and(|s| {
-                                        s.scope.project == *path && s.can_open_tab()
+                                        s.scope.project == *path && project_session(s)
                                     })
                                 }),
                         );

@@ -271,6 +271,40 @@ fn polling_tracks_the_home_destination_independently_of_the_active_project() {
 }
 
 #[test]
+fn relocation_restore_separates_the_project_thread_from_remaining_chats() {
+    let mut app = Workspace::default();
+    app.preferences.session_scope = SessionScope::CurrentProject;
+    add_project(&mut app, "/repo");
+    app.project_roots.insert("/tree".into(), "/repo".into());
+    let scratch = app.new_general_session(Provider::OpenCode);
+    app.sessions[scratch].remote_id = Some("ses_chat".into());
+    let moved = app.new_session(Scope {
+        project: "/tree".into(),
+        provider: Provider::OpenCode,
+    });
+    app.sessions[moved].remote_id = Some("ses_moved".into());
+    app.sessions[moved].unbound = true;
+
+    let mut restored = Workspace::default();
+    restored.enable_store("unused-sidebar-test.json".into());
+    let load = restored.commands().pop().unwrap().0;
+    restored.apply(Event::Completed(
+        load,
+        Ok(Reply::Snapshot(Some(Box::new(app.snapshot())))),
+    ));
+    let feed = Feed::for_screen(&restored, Screen::Conversation, restored.selected);
+    assert!(feed.includes_project(&restored, "/repo"));
+    assert_eq!(feed.rows(&restored, "", false), [FeedSession::Local(moved)]);
+    restored.select(scratch);
+    let feed = Feed::for_screen(&restored, Screen::Conversation, restored.selected);
+    assert!(feed == Feed::General);
+    assert_eq!(
+        feed.rows(&restored, "", false),
+        [FeedSession::Local(scratch)]
+    );
+}
+
+#[test]
 fn current_project_refresh_on_home_discovers_and_reloads_only_the_destination_group() {
     let mut app = Workspace::default();
     app.preferences.session_scope = SessionScope::CurrentProject;

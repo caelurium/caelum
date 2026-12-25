@@ -1,6 +1,8 @@
 use super::*;
 use crate::remote::native::{checkout_id, project_key, Binding};
 
+mod general;
+
 fn fixture() -> (Workspace, usize) {
     let mut app = Workspace::default();
     app.projects.push(ProjectInfo {
@@ -33,7 +35,9 @@ fn refresh(app: &mut Workspace, index: usize) -> (u64, SessionKey) {
     app.commands()
         .into_iter()
         .find_map(|(id, command)| match command {
-            Command::Resume(key) => Some((id, key)),
+            Command::Resume(key) if app.sessions[index].key().as_ref() == Some(&key) => {
+                Some((id, key))
+            }
             _ => None,
         })
         .unwrap()
@@ -72,7 +76,7 @@ fn move_check(app: &mut Workspace, path: &str) -> (u64, OpenCodeMove) {
         .filter_map(|(id, command)| match command {
             Command::VerifyOpenCodeMove { from, destination } => {
                 assert_eq!(destination, path);
-                assert_eq!(from.scope.project, "/old");
+                assert!(app.sessions.iter().any(|s| s.key().as_ref() == Some(&from)));
                 Some((
                     id,
                     OpenCodeMove {
@@ -310,6 +314,7 @@ fn moving_a_session_discards_old_shell_handles_and_in_flight_reads() {
 #[test]
 fn moved_session_preserves_its_local_slot_and_reconnects_in_the_verified_checkout() {
     let (mut app, index) = fixture();
+    let local_id = app.sessions[index].local_id;
     app.sessions[index].queue.push(QueuedPrompt {
         skills: Vec::new(),
         provider_command: false,
@@ -324,6 +329,8 @@ fn moved_session_preserves_its_local_slot_and_reconnects_in_the_verified_checkou
     assert_eq!(app.active_project.as_deref(), Some("/new"));
     assert_eq!(app.group_path("/new"), "/project");
     let session = &app.sessions[index];
+    assert_eq!(session.local_id, local_id);
+    assert!(!session.unbound);
     assert_eq!(session.scope.project, "/new");
     assert_eq!(session.remote_id.as_deref(), Some("ses_moved"));
     assert_eq!(session.draft, "Keep the draft");
@@ -402,6 +409,7 @@ fn destination_discovery_reconnects_the_saved_session_instead_of_creating_anothe
     app.apply(Event::Completed(check, Ok(Reply::SessionMoved(change))));
     assert_eq!(app.sessions.len(), count);
     assert_eq!(app.sessions[index].scope.project, "/new");
+    assert!(!app.sessions[index].unbound);
     assert_eq!(app.group_path("/new"), "/new");
     assert_eq!(app.selected, selected);
     assert_eq!(app.sessions[index].draft, "Keep the draft");
@@ -411,6 +419,37 @@ fn destination_discovery_reconnects_the_saved_session_instead_of_creating_anothe
         .commands()
         .iter()
         .any(|(_, cmd)| matches!(cmd, Command::Resume(key) if key.scope.project == "/new")));
+}
+
+#[test]
+fn discovery_after_a_repository_rename_keeps_the_original_conversation() {
+    let repo = crate::worktrees::TestRepository::new();
+    let old = crate::projects::Project::open(&repo.repo).unwrap().info();
+    let mut app = Workspace::default();
+    app.projects.push(old.clone());
+    let index = app.new_session(scope(Provider::OpenCode, &old.path));
+    let local_id = app.sessions[index].local_id;
+    app.sessions[index].remote_id = Some("ses_moved".into());
+
+    let renamed = repo.repo.with_file_name("renamed");
+    std::fs::rename(&repo.repo, &renamed).unwrap();
+    let new = crate::projects::Project::open(renamed).unwrap().info();
+    app.projects.push(new.clone());
+    let destination = scope(Provider::OpenCode, &new.path);
+    let list = discover_session_list(&mut app, &destination, false);
+    let summary = summary(destination, "ses_moved");
+    let key = summary.key.clone();
+    app.apply(Event::Completed(list, Ok(Reply::Sessions(vec![summary]))));
+    let (check, change) = move_check(&mut app, &new.path);
+    assert_eq!(change.from.scope.project, old.path);
+    app.apply(Event::Completed(check, Ok(Reply::SessionMoved(change))));
+
+    assert_eq!(app.sessions.len(), 1);
+    assert_eq!(app.sessions[index].local_id, local_id);
+    assert_eq!(app.sessions[index].key(), Some(key));
+    assert!(!app.sessions[index].unbound);
+    assert_eq!(app.active_project.as_ref(), Some(&new.path));
+    assert!(!app.snapshot().remembered_checkouts.contains_key(&old.path));
 }
 
 #[test]

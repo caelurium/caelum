@@ -240,6 +240,7 @@ impl Workspace {
             self.complete_history(index, request, page);
         }
         if key.scope.provider == Provider::OpenCode {
+            self.reconcile_relocated_chat(index, request);
             self.sessions[index].shell_poll_failed = false;
             self.sessions[index].background_dirty = true;
             self.request_shells(index);
