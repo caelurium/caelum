@@ -288,7 +288,7 @@ pub(super) fn notifications(s: &Workspace, k: &Kit) -> El {
             description: None,
         })
         .collect();
-    let position = ui::slider::Position::Explicit(((p.sound_volume as usize + 12) / 25).min(4));
+    let position = ((p.sound_volume as usize + 12) / 25).min(4);
     let volume_slider = ui::slider::stepped_slider(
         "Volume",
         &format!("{}%", p.sound_volume),
@@ -296,7 +296,7 @@ pub(super) fn notifications(s: &Workspace, k: &Kit) -> El {
         &stops,
         position,
         |s, idx| {
-            if let Some(&(value, _)) = idx.and_then(|i| VOLUME_STOPS.get(i)) {
+            if let Some(&(value, _)) = VOLUME_STOPS.get(idx) {
                 live_mut(s).app.preferences.sound_volume = value;
             }
         },

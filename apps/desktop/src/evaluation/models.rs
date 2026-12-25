@@ -38,10 +38,27 @@ pub(super) fn agent_defaults(l: &mut crate::live::Live) {
     );
 }
 
+pub(super) fn vercel(state: &mut Workspace) {
+    super::scene(state, "vercel");
+    scene(state, "models");
+}
+
 pub(super) fn scene(state: &mut Workspace, name: &str) {
     let l = state.live.as_mut().unwrap();
+    let efforts = ["low", "medium", "high", "xhigh", "max"].map(|id| json!({"id":id,"name":id}));
+    let codex = l.app.sessions[0].scope.clone();
+    l.app.choices.insert(codex, serde_json::from_value(json!({
+        "models":[{"id":"gpt-5.3-codex","name":"GPT-5.3 Codex","efforts":efforts,"defaultEffort":"medium"}],
+        "agents":[{"id":"default","name":"Default"}],"defaultModel":"gpt-5.3-codex"
+    })).unwrap());
+    l.app
+        .preferences
+        .favorite_models
+        .insert("codex".into(), vec!["gpt-5.3-codex".into()]);
     l.app.sessions[0].scope.provider = Provider::OpenCode;
     l.app.sessions[0].options.model = Some("openai/gpt-5.4".into());
+    l.app.sessions[0].options.effort = Some("high".into());
+    l.app.sessions[0].options.agent = Some("build".into());
     let scope = l.app.sessions[0].scope.clone();
 
     let mut models = Vec::new();
@@ -60,7 +77,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
         ("o3", "o3", 200_000),
         ("o4-mini", "o4 Mini", 200_000),
     ] {
-        models.push(json!({"id":format!("openai/{id}"),"name":name,"provider":{"id":"openai","name":"OpenAI"},"contextWindow":context,"efforts":[]}));
+        models.push(json!({"id":format!("openai/{id}"),"name":name,"provider":{"id":"openai","name":"OpenAI"},"contextWindow":context,"efforts":efforts,"defaultEffort":"medium"}));
     }
     for (id, name, context) in [
         ("kimi-k2.5", "Kimi K2.5", 262_144),
@@ -90,7 +107,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
     l.app.choices.insert(
         scope.clone(),
         serde_json::from_value(
-            json!({"models":models,"agents":[],"defaultModel":"openai/gpt-5.4"}),
+            json!({"models":models,"agents":[{"id":"build","name":"Build"},{"id":"plan","name":"Plan"}],"defaultModel":"openai/gpt-5.4"}),
         )
         .unwrap(),
     );

@@ -6,17 +6,22 @@ fn reasoning_catalogue(l: &mut crate::live::Live, project: &str, provider: Provi
     l.app.choices.insert(Scope { project: project.into(), provider }, serde_json::from_value(serde_json::json!({
         "models":[{"id":"sample/reasoner","name":"Sample reasoner","efforts":[
             {"id":"quick","name":"Quick"},{"id":"deep","name":"Deep"}],"defaultEffort":"quick"}],
-        "agents":[{"id":"review","name":"Review changes"}], "defaultModel":"sample/reasoner"
+        "agents":[{"id":"build","name":"Build"},{"id":"review","name":"Review changes"}], "defaultModel":"sample/reasoner"
     })).unwrap());
 }
 
 #[test]
-fn effort_labels_fit_and_line_up_with_their_slider_stops() {
+fn model_and_effort_share_a_trigger_and_provider_levels_fit_in_the_picker() {
     let mut rt = design_runtime("thread-tabs", (800., 620.));
-    click(&mut rt, "effort-trigger");
-    let popup = element(&rt, "effort-content");
-    assert!(popup.rect[0] >= 0. && popup.rect[0] + popup.rect[2] <= 800.);
-    let (_, y) = rt.find("effort-slider").unwrap();
+    assert!(rt.find("agent-trigger").is_none());
+    assert!(rt.find("effort-trigger").is_none());
+    click(&mut rt, "model-trigger");
+    assert!(element(&rt, "model-search").focused);
+    let rail = element(&rt, "model-providers").rect;
+    let list = element(&rt, "model-scroll").rect;
+    let effort = element(&rt, "effort-content").rect;
+    assert!(rail[0] >= 0. && rail[0] + rail[2] <= list[0]);
+    assert!(list[0] + list[2] <= effort[0] && effort[0] + effort[2] <= 800.);
     let ids = ["low", "medium", "high", "xhigh", "max", "ultra", "personal"];
     for id in ids {
         let stop = element(&rt, &format!("effort-stop-{id}"));
@@ -29,86 +34,57 @@ fn effort_labels_fit_and_line_up_with_their_slider_stops() {
             !label.text_cut && label.visible[2] >= label.rect[2] - 1.,
             "{id}"
         );
-        let center = stop.rect[0] + stop.rect[2] / 2.;
-        rt.pointer_down(center, y);
-        rt.pointer_up(center, y);
-        advance(&mut rt, 0.1);
-        let (thumb, _) = rt.find("orbit-thumb").unwrap();
-        assert!((center - thumb).abs() <= 1., "{id}: {center} vs {thumb}");
-        assert_eq!(
-            live(&rt.state).app.sessions[0].options.effort.as_deref(),
-            Some(id)
-        );
-        assert_eq!(element(&rt, "effort-content").rect[2], popup.rect[2]);
+        assert_eq!(stop.item_selected, id == "max");
     }
+    click(&mut rt, "effort-stop-high");
+    assert!(element(&rt, "live-draft-0").focused);
+    assert_eq!(
+        live(&rt.state).app.sessions[0].options.effort.as_deref(),
+        Some("high")
+    );
+    click(&mut rt, "model-trigger");
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(
+        live(&rt.state).app.sessions[0].options.effort.as_deref(),
+        Some("high")
+    );
 }
 
 #[test]
-fn effort_track_stays_pinned_while_dragging_and_streaming() {
-    // Exercise both alignment flips: resizing the effort label in a wide window
-    // and adding Stop beside the inspector with a longer list of levels.
-    for (width, inspector, levels) in [(1550., false, 5), (800., false, 5), (900., true, 7)] {
-        let mut rt = design_runtime("thread-tabs", (width, 620.));
-        rt.update(|s, _| {
-            s.inspector.set_open(inspector);
-            let app = &mut live_mut(s).app;
-            let session = &mut app.sessions[0];
-            session.remote_id = Some("stream".into());
-            app.choices.get_mut(&session.scope).unwrap().models[0]
-                .efforts
-                .truncate(levels);
-        });
-        advance(&mut rt, 0.6);
-        click(&mut rt, "effort-trigger");
-        let track = element(&rt, "effort-slider").rect;
-        let (low, _) = rt.find("effort-stop-low").unwrap();
-        let (xhigh, _) = rt.find("effort-stop-xhigh").unwrap();
-        let (max, _) = rt.find("effort-stop-max").unwrap();
-        let y = track[1] + track[3] / 2.;
-        let check_pinned = |rt: &mut Runtime<Workspace>, effort: &str| {
-            for _ in 0..6 {
-                rt.frame(1. / 60.);
-                let current = element(rt, "effort-slider").rect;
-                assert!(
-                    track.iter().zip(current).all(|(a, b)| (a - b).abs() < 1.),
-                    "{width} {effort}: {track:?} -> {current:?}"
-                );
-            }
-            assert_eq!(
-                live(&rt.state).app.sessions[0].options.effort.as_deref(),
-                Some(effort)
-            );
-        };
-        rt.pointer_down(max, y);
-        rt.pointer_move(low, y);
-        check_pinned(&mut rt, "low");
-        for _ in 0..3 {
-            rt.update(|s, tx| {
-                let l = live_mut(s);
-                let before = l.stream_snapshot();
-                l.apply(Event::OpenCode(caelum_protocol::OpenCodeEvent {
-                    project_path: l.app.sessions[0].scope.project.clone(),
-                    event_type: "session.text.delta".into(),
-                    data: serde_json::json!({
-                        "sessionID": "stream", "assistantMessageID": "reply",
-                        "delta": "Another streamed line.\n".repeat(10)
-                    }),
-                    id: None,
-                    created: None,
-                    location: None,
-                }));
-                assert!(l.finish_stream_poll(&before, tx));
-            });
-            check_pinned(&mut rt, "low");
-            assert_eq!(rt.scroll_at_bottom("live-transcript-0"), Some(true));
-        }
-        assert!(rt.find("stop").is_some());
-        rt.pointer_move(xhigh, y);
-        rt.pointer_up(xhigh, y);
-        check_pinned(&mut rt, "xhigh");
-        rt.update(|s, _| live_mut(s).app.sessions[0].conversation.set_working(false));
-        check_pinned(&mut rt, "xhigh");
-    }
+fn streaming_locks_other_providers_but_keeps_current_reasoning_available() {
+    let mut rt = design_runtime("thread-tabs", (800., 620.));
+    rt.update(|s, _| live_mut(s).app.sessions[0].remote_id = Some("stream".into()));
+    click(&mut rt, "model-trigger");
+    assert!(element(&rt, "model-tab-codex").focusable);
+    rt.update(|s, tx| {
+        let l = live_mut(s);
+        let before = l.stream_snapshot();
+        l.apply(Event::OpenCode(caelum_protocol::OpenCodeEvent {
+            project_path: l.app.sessions[0].scope.project.clone(),
+            event_type: "session.text.delta".into(),
+            data: serde_json::json!({
+                "sessionID": "stream", "assistantMessageID": "reply",
+                "delta": "Another streamed line.\n".repeat(10)
+            }),
+            id: None,
+            created: None,
+            location: None,
+        }));
+        assert!(l.finish_stream_poll(&before, tx));
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find("stop").is_some());
+    assert!(!element(&rt, "model-tab-codex").focusable);
+    assert!(element(&rt, "model-tab-opencode").focusable);
+    click(&mut rt, "effort-stop-xhigh");
+    assert_eq!(
+        live(&rt.state).app.sessions[0].options.effort.as_deref(),
+        Some("xhigh")
+    );
+    assert_eq!(rt.scroll_at_bottom("live-transcript-0"), Some(true));
+    rt.update(|s, _| live_mut(s).app.sessions[0].conversation.set_working(false));
+    click(&mut rt, "model-trigger");
+    assert!(element(&rt, "model-tab-codex").focusable);
 }
 
 #[test]
@@ -124,13 +100,11 @@ fn long_effort_lists_keep_provider_labels_and_keyboard_selection_visible() {
                 name: format!("Custom reasoning profile {i}"),
             }));
     });
-    click(&mut rt, "effort-trigger");
+    click(&mut rt, "model-trigger");
+    key(&mut rt, Key::Right, Mods::default());
     assert!(element(&rt, "effort-stop-max").focused);
     key(&mut rt, Key::Down, Mods::default());
-    assert_eq!(
-        live(&rt.state).app.sessions[0].options.effort.as_deref(),
-        Some("ultra")
-    );
+    assert!(element(&rt, "effort-stop-ultra").focused);
     key(&mut rt, Key::End, Mods::default());
     advance(&mut rt, 0.4);
     let last = element(&rt, "effort-stop-custom-8");
@@ -144,10 +118,22 @@ fn long_effort_lists_keep_provider_labels_and_keyboard_selection_visible() {
             .any(|e| e.text.as_deref() == Some("Custom reasoning profile 8") && !e.text_cut)
     );
     key(&mut rt, Key::Up, Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "live-draft-0").focused);
     assert_eq!(
         live(&rt.state).app.sessions[0].options.effort.as_deref(),
         Some("custom-7")
     );
+    click(&mut rt, "model-trigger");
+    key(&mut rt, Key::Right, Mods::default());
+    advance(&mut rt, 0.3);
+    let current = element(&rt, "effort-stop-custom-7");
+    assert!(current.item_selected && current.focused && current.visible[3] >= 31.);
+    key(&mut rt, Key::Home, Mods::default());
+    advance(&mut rt, 0.3);
+    let reset = element(&rt, "effort-reset");
+    assert!(reset.focused && reset.visible[3] >= 31.);
     click(&mut rt, "effort-reset");
     assert_eq!(
         live(&rt.state).app.sessions[0].options.effort.as_deref(),
@@ -182,8 +168,11 @@ fn home_tabs_and_effort_keep_native_selection_and_undo() {
     );
     key(&mut rt, Key::Escape, Mods::default());
     assert!(element(&rt, "home-draft").focused);
-    click(&mut rt, "agent-trigger");
-    click(&mut rt, "agent-provider-opencode");
+    assert!(rt.find("agent-trigger").is_none());
+    click(&mut rt, "home-model-trigger");
+    click(&mut rt, "model-tab-opencode");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
     assert_eq!(live(&rt.state).app.home_provider(), Provider::OpenCode);
     click(&mut rt, "agent-trigger");
     click(&mut rt, "agent-choice-review");
@@ -197,15 +186,14 @@ fn home_tabs_and_effort_keep_native_selection_and_undo() {
     fill(&mut rt, "model-search", "reasoner");
     key(&mut rt, Key::Enter, Mods::default());
     assert_eq!(live(&rt.state).app.home_provider(), Provider::OpenCode);
-    click(&mut rt, "home-effort-trigger");
+    click(&mut rt, "home-model-trigger");
     assert!(rt.find("effort-stop-deep").is_some());
     assert!(rt.find("effort-stop-medium").is_none());
-    key(&mut rt, Key::Right, Mods::default());
+    click(&mut rt, "effort-stop-deep");
     assert_eq!(
         live(&rt.state).app.home_options().effort.as_deref(),
         Some("deep")
     );
-    key(&mut rt, Key::Escape, Mods::default());
     let editor = &live(&rt.state).home.editor;
     assert_eq!((editor.anchor, editor.focus), (2, 7));
     assert!(element(&rt, "home-draft").focused);
@@ -235,25 +223,19 @@ fn a_secondary_pane_can_change_provider_and_effort_without_selecting_the_primary
     click(&mut rt, "model-trigger");
     click(&mut rt, "model-tab-antigravity");
     fill(&mut rt, "model-search", "reasoner");
-    key(&mut rt, Key::Enter, Mods::default());
+    click(&mut rt, "effort-stop-deep");
     advance(&mut rt, 0.3);
     assert!(element(&rt, "live-draft-1").focused);
     assert_eq!(
         live(&rt.state).app.sessions[1].options.model.as_deref(),
         Some("sample/reasoner")
     );
-    click(&mut rt, "effort-trigger");
-    let track = element(&rt, "effort-slider").rect;
-    rt.pointer_down(track[0] + track[2] - 10., track[1] + 12.);
-    rt.pointer_up(track[0] + track[2] - 10., track[1] + 12.);
-    advance(&mut rt, 0.1);
     let l = live(&rt.state);
     assert_eq!(l.app.selected, Some(0));
     assert_eq!(l.app.sessions[0].options, primary);
     assert_eq!(l.app.sessions[1].scope.provider, Provider::Antigravity);
     assert_eq!(l.app.sessions[1].options.effort.as_deref(), Some("deep"));
     assert_eq!(l.drafts[1].text, "Secondary draft");
-    key(&mut rt, Key::Escape, Mods::default());
     click(&mut rt, "agent-trigger");
     click(&mut rt, "agent-choice-review");
     assert!(element(&rt, "live-draft-1").focused);
@@ -412,7 +394,7 @@ fn a_late_orchestrator_registration_updates_the_open_agent_menu() {
     assert!(
         rt.elements()
             .iter()
-            .any(|e| !e.exiting && e.text.as_deref() == Some("OpenCode · Orchestrator"))
+            .any(|e| !e.exiting && e.text.as_deref() == Some("Orchestrator"))
     );
 }
 

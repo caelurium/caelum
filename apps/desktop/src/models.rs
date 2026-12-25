@@ -1,4 +1,4 @@
-//! Draft-owned pickers for the provider, agent, model and reasoning effort.
+//! Draft-owned model and agent pickers.
 mod agent;
 mod brand;
 mod catalog;
@@ -13,7 +13,6 @@ mod view;
 pub(crate) use agent::cycle as cycle_agent;
 pub(crate) use agent::trigger as agent_trigger;
 pub(crate) use brand::glyph_for as brand_glyph;
-pub(crate) use effort::open as open_effort;
 pub(crate) use pill::pill;
 
 use crate::{
@@ -23,7 +22,7 @@ use crate::{
 use caelum_core::application::{Provider, Scope};
 use catalog::{Model, matches};
 use owner::Owner;
-use rune::{El, Key, KeyEvent, TextEdit, Tx};
+use rune::{Chord, ChordKey, ChordMod, El, Key, KeyEvent, TextEdit, Tx};
 use rune_kit::Kit;
 use source::Source;
 
@@ -38,14 +37,14 @@ enum Filter {
 enum Menu {
     Agent(Owner),
     Models(Owner, Source),
-    Effort(Owner, String),
 }
 
 #[derive(Default)]
 pub struct Picker {
     pub query: TextEdit,
     menu: Option<Menu>,
-    selected: Option<String>,
+    selected: Option<(Source, String)>,
+    visible: std::ops::Range<usize>,
     filter: Filter,
     pub reveal: Option<usize>,
 }
@@ -75,6 +74,17 @@ impl Picker {
             Some(Menu::Models(owner, source)) => Some((owner, source)),
             _ => None,
         }
+    }
+
+    fn shortcuts(&self, items: &[Model]) -> impl Iterator<Item = usize> {
+        self.visible
+            .clone()
+            .filter(|&i| {
+                items
+                    .get(i)
+                    .is_some_and(|m| m.available && !m.id.is_empty())
+            })
+            .take(9)
     }
 }
 
@@ -151,7 +161,8 @@ fn open_owner(s: &mut Workspace, owner: Owner) {
     blur(l, &owner);
     let source = owner.source();
     source.refresh(&mut l.app);
-    l.models.selected = owner.options(l).model;
+    l.models.selected = owner.options(l).model.map(|id| (source.clone(), id));
+    l.models.visible = 0..0;
     l.models.menu = Some(Menu::Models(owner, source));
     l.models.filter = Filter::All;
     l.models.query.clear();
@@ -173,9 +184,8 @@ pub fn close(s: &mut Workspace) {
 
 pub(super) fn sync(l: &mut Live) -> bool {
     let stale = match &l.models.menu {
-        Some(Menu::Agent(o)) => !o.active(l),
+        Some(Menu::Agent(o)) => !o.active(l) || !o.has_agents(l),
         Some(Menu::Models(o, source)) => !o.active(l) || !o.can_browse(l, source),
-        Some(Menu::Effort(o, id)) => !o.active(l) || !effort::available(l, o, id),
         None => false,
     };
     if stale {
@@ -187,13 +197,30 @@ pub(super) fn sync(l: &mut Live) -> bool {
 fn selected_index(s: &Workspace, items: &[Model]) -> Option<usize> {
     match &live(s).models.selected {
         // Keep a missing model visible, but never silently choose its replacement.
-        Some(id) => items.iter().position(|m| m.id == *id),
+        Some((source, id)) => items
+            .iter()
+            .position(|m| m.source == *source && m.id == *id),
         None => items.iter().position(|m| m.available),
     }
 }
 
 fn filter(s: &mut Workspace, filter: Filter, tx: &mut Tx) {
-    live_mut(s).models.filter = filter;
+    let l = live_mut(s);
+    if filter == Filter::Favorites
+        && let Some((owner, _)) = l.models.browsing()
+    {
+        for source in owner.tabs(l) {
+            if owner.can_browse(l, &source)
+                && source.favorites(&l.app).is_some_and(|f| !f.is_empty())
+            {
+                source.refresh(&mut l.app);
+            }
+        }
+        // Favourites are independent of the last provider tab. Keep the
+        // draft's provider as the owner of Save as default and of the menu.
+        l.models.menu = Some(Menu::Models(owner.clone(), owner.source()));
+    }
+    l.models.filter = filter;
     reset_results(s, tx);
 }
 
@@ -202,7 +229,7 @@ fn reset_results(s: &mut Workspace, tx: &mut Tx) {
     picker.selected = None;
     picker.reveal = None;
     picker.query.focused = true;
-    tx.scroll_to_y("model-scroll", 0.0);
+    tx.scroll_to_instant("model-scroll", 0., 0.);
 }
 
 fn browse(s: &mut Workspace, source: Source, tx: &mut Tx) {
@@ -218,17 +245,25 @@ fn browse(s: &mut Workspace, source: Source, tx: &mut Tx) {
     filter(s, Filter::All, tx);
 }
 
+fn target(l: &Live, source: &Source, id: &str) -> Option<Owner> {
+    let (owner, tab) = l.models.browsing()?;
+    let listed = if l.models.filter == Filter::Favorites {
+        source
+            .favorites(&l.app)
+            .is_some_and(|ids| ids.iter().any(|v| v == id))
+    } else {
+        tab == source
+    };
+    (listed && owner.active(l) && owner.can_browse(l, source)).then(|| owner.clone())
+}
+
 fn favorite(s: &mut Workspace, source: &Source, id: &str) {
     let l = live_mut(s);
-    if !l
-        .models
-        .browsing()
-        .is_some_and(|(owner, tab)| tab == source && owner.active(l))
-    {
+    if target(l, source, id).is_none() {
         return;
     }
     source.star(l, id);
-    l.models.selected = Some(id.to_owned());
+    l.models.selected = Some((source.clone(), id.to_owned()));
     l.models.query.focused = true;
     let items = matches(s);
     if selected_index(s, &items).is_none() {
@@ -239,10 +274,9 @@ fn favorite(s: &mut Workspace, source: &Source, id: &str) {
 
 fn choose(s: &mut Workspace, source: &Source, id: &str) {
     let l = live_mut(s);
-    if let Some((owner, tab)) = l.models.browsing()
-        && tab == source
+    if let Some(owner) = target(l, source, id)
+        && owner.choose(l, source, id)
     {
-        owner.clone().choose(l, source, id);
         close(s);
     }
 }
@@ -252,25 +286,42 @@ pub fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         close(s);
         return true;
     }
-    if let Some(Menu::Effort(..)) = live(s).models.menu {
-        if ev.key == Key::Enter && tx.focused() == Some("effort-reset") {
-            return false;
-        }
-        return effort::key(s, ev, tx);
-    }
-    let Some((owner, source)) = live(s).models.browsing() else {
+    let l = live(s);
+    let Some((owner, source)) = l.models.browsing() else {
         return false;
     };
+    if let Some(n) = ('1'..='9').position(|c| {
+        Chord::new(ChordKey::Char(c))
+            .with(ChordMod::Primary)
+            .matches_tx(ev, tx)
+    }) {
+        let items = matches(s);
+        let row = l.models.shortcuts(&items).nth(n);
+        if let Some(i) = row
+            && !tx.key_repeat()
+        {
+            choose(s, &items[i].source, &items[i].id);
+        }
+        return true;
+    }
     if matches!(ev.key, Key::Left | Key::Right)
         && (ev.mods.alt || tx.focused().is_some_and(|k| k.starts_with("model-tab-")))
     {
-        let l = live(s);
         let tabs: Vec<_> = owner
             .tabs(l)
             .into_iter()
             .filter(|p| owner.can_browse(l, p))
             .collect();
-        if let Some(i) = tabs.iter().position(|p| p == source) {
+        if l.models.filter == Filter::Favorites {
+            let tab = if ev.key == Key::Right {
+                tabs.first()
+            } else {
+                tabs.last()
+            };
+            if let Some(tab) = tab {
+                browse(s, tab.clone(), tx);
+            }
+        } else if let Some(i) = tabs.iter().position(|p| p == source) {
             let next = if ev.key == Key::Right {
                 i + 1
             } else {
@@ -280,26 +331,22 @@ pub fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    match ev.key {
-        Key::Enter
-            if tx.focused().is_some_and(|key| {
-                key.starts_with("model-tab-")
-                    || key.starts_with("model-filter-")
-                    || key.starts_with("model-favorite-")
-                    || key.starts_with("model-item-")
-                    || key.starts_with("vm-model-item-")
-                    || matches!(
-                        key,
-                        "save-provider-defaults"
-                            | "vm-model-default"
-                            | "vm-model-refresh"
-                            | "model-search-clear"
-                            | "vm-model-search-clear"
-                    )
-            }) =>
-        {
-            false
+    if tx.focus_within("effort-list") {
+        if ev.key == Key::Left {
+            live_mut(s).models.query.focused = true;
+            return true;
         }
+        return false;
+    }
+    if ev.key == Key::Right
+        && l.models.query.focused
+        && l.models.query.text.is_empty()
+        && !owner.settings()
+    {
+        return effort::focus(s, owner, tx);
+    }
+    match ev.key {
+        Key::Enter if !l.models.query.focused => false,
         Key::Down | Key::Up | Key::Enter => {
             let items = matches(s);
             let current = selected_index(s, &items);
@@ -309,7 +356,7 @@ pub fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
                     && !tx.key_repeat()
                 {
                     let m = &items[i];
-                    choose(s, &source.clone(), &m.id);
+                    choose(s, &m.source, &m.id);
                 }
             } else {
                 let next = if ev.key == Key::Down {
@@ -321,7 +368,7 @@ pub fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 };
                 if let Some(i) = next {
                     let picker = &mut live_mut(s).models;
-                    picker.selected = Some(items[i].id.clone());
+                    picker.selected = Some(items[i].key());
                     picker.query.focused = true;
                     tx.scroll_center_in_instant("model-scroll", format!("option{i}"));
                 }
@@ -339,9 +386,6 @@ pub fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         Some(Menu::Agent(owner)) if owner.active(live(s)) => agent::overlay(s, k, layers, owner),
         Some(Menu::Models(owner, source)) if owner.active(live(s)) => {
             view::overlay(s, k, layers, owner, source)
-        }
-        Some(Menu::Effort(owner, id)) if owner.active(live(s)) => {
-            effort::overlay(s, k, layers, owner, id)
         }
         _ => {}
     }

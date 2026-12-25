@@ -105,8 +105,14 @@ fn favorites_are_scoped_and_missing_models_remain_removable() {
             .favorite
     );
     filter(&mut s, Filter::Favorites, &mut Tx::default());
-    assert_eq!(matches(&s).len(), 2);
+    let items = matches(&s);
+    assert_eq!(items.len(), 3);
+    let other = items.iter().find(|m| m.id == "local/custom").unwrap();
+    assert_eq!(other.source.id(), "codex");
+    assert!(!other.available);
     favorite(&mut s, &source, "missing/model");
+    assert_eq!(matches(&s).len(), 2);
+    favorite(&mut s, &other.source, &other.id);
     assert_eq!(matches(&s).len(), 1);
     filter(&mut s, Filter::All, &mut Tx::default());
     assert_eq!(

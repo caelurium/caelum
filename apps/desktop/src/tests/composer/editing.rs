@@ -107,7 +107,6 @@ fn composer_content_stays_docked_and_bounded_in_both_themes() {
                 "message-composer",
                 "composer-editor",
                 "model-trigger",
-                "effort-trigger",
                 "composer-add",
                 "send",
             ] {

@@ -1,6 +1,6 @@
-use super::{Menu, Owner, Source, brand::Brand, effort, open};
+use super::{Owner, Source, brand::Brand, effort, open};
 use crate::{Workspace, live::live, ui};
-use rune::{El, Icon, el, row, text};
+use rune::{El, Icon, el, icon, row, text};
 use rune_kit::Kit;
 
 pub(super) fn glyph(source: &Source) -> &'static Icon {
@@ -28,10 +28,7 @@ pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
     let source = owner.source();
     let options = owner.options(l);
     let id = options.model.as_deref().or(source.default_model(&l.app));
-    let model = source
-        .models(&l.app)
-        .iter()
-        .find(|m| Some(m.id.as_str()) == id);
+    let model = id.and_then(|id| source.model(&l.app, id));
     let name =
         model
             .map(|m| m.name.as_str())
@@ -41,30 +38,45 @@ pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
             } else {
                 "Provider default"
             });
-    // The agent can serve other companies' models, so only use model metadata.
+    // Prefer the model's brand when a provider serves several companies.
     let vendor = model
         .and_then(|m| m.provider.as_ref())
         .map_or("", |p| p.id.as_str());
-    let brand = id.and_then(|id| Brand::model(id, name, vendor));
+    let mark = id
+        .and_then(|id| Brand::model(id, name, vendor))
+        .map_or_else(
+            || icon(glyph(&source), 14.).color(k.c.icon_base).a11y_hidden(),
+            |brand| brand.mark(14., k),
+        );
     let enabled = owner.editable(l);
-    let selector = |label: &str, value: &str, open: bool, mark: Option<Brand>, face: El| {
-        let control = row()
-            .shrink()
-            .center_y()
-            .gap(4.)
-            .children(mark.map(|brand| brand.mark(14., k)))
-            .child(face.min_w(0.).shrink().truncate());
-        ui::composer_control(control, open, k)
-            .role("combobox")
-            .label(label)
-            .a11y_value(value)
-            .help(format!("{label}: {value}"))
-            .expanded(open)
-            .disabled(!enabled)
-            .focusable(enabled)
-            .focus_ring(1.5, 0., k.c.border_focus)
-    };
-    let mut pill = row()
+    let expanded = l.models.browsing().is_some();
+    let effort = effort::display(model, options.effort.as_deref());
+    let value = effort.map_or_else(|| name.to_owned(), |level| format!("{name} · {level}"));
+    let face = row()
+        .min_w(48.)
+        .max_w(232.)
+        .shrink()
+        .center_y()
+        .gap(5.)
+        .child(mark)
+        .child(
+            text(name)
+                .font(k.ty.small_medium)
+                .color(k.c.text_base)
+                .min_w(0.)
+                .shrink()
+                .truncate(),
+        )
+        .children(effort.map(|level| {
+            text(format!("· {level}"))
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .group_color(k.c.text_base)
+                .max_w(88.)
+                .truncate()
+                .shrink_by(0.)
+        }));
+    row()
         .key("composer-model-effort")
         .min_w(0.)
         .shrink()
@@ -72,36 +84,16 @@ pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
         .gap(4.)
         .children(context)
         .child(
-            selector(
-                "Model",
-                name,
-                l.models.browsing().is_some(),
-                brand,
-                text(name).font(k.ty.small_medium).color(k.c.text_base),
-            )
-            .min_w(42.)
-            .max_w(174.)
-            .key(owner.model_trigger())
-            .on_press(|s: &mut Workspace| open(s, None)),
-        );
-    if id.is_some_and(|id| effort::available(l, &owner, id)) {
-        let value = effort::display(model, options.effort.as_deref());
-        pill = pill.child(
-            selector(
-                "Reasoning effort",
-                value,
-                matches!(l.models.menu, Some(Menu::Effort(..))),
-                None,
-                text(value)
-                    .font(k.ty.small)
-                    .color(k.c.text_muted)
-                    .group_color(k.c.text_base),
-            )
-            .min_w(36.)
-            .max_w(96.)
-            .key(owner.effort_trigger())
-            .on_press(effort::open),
-        );
-    }
-    pill
+            ui::composer_control(face, expanded, k)
+                .key(owner.model_trigger())
+                .role("combobox")
+                .label("Model")
+                .a11y_value(&value)
+                .help(format!("{} · {value}", source.name()))
+                .expanded(expanded)
+                .disabled(!enabled)
+                .focusable(enabled)
+                .focus_ring(1.5, 0., k.c.border_focus)
+                .on_press(|s: &mut Workspace| open(s, None)),
+        )
 }

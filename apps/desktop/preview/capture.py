@@ -109,7 +109,7 @@ interactions = {
     "vm-work": ("remote-work", []),
     "vm-work-expanded": ("remote-work", [{"t": 0.25, "key": "vm-work-checkout-example-summary"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
     "vm-reasoning-summary": ("remote-trace", [{"t": 0.2, "key": "vm-tool-checkout-example-test-call"}, {"t": 0.45, "key": "vm-summary-checkout-example-summary"}]),
-    "vm-first-effort": ("remote-model-draft", [{"t": 0.1, "key": "vm-model-trigger"}, {"t": 0.24, "key": "model-tab-codex"}, {"t": 0.42, "key": "vm-model-item-example/reasoner"}, {"t": 0.58, "key": "vm-effort-trigger"}, {"t": 0.76, "key": "effort-stop-high"}]),
+    "vm-first-effort": ("remote-model-draft", [{"t": 0.1, "key": "vm-model-trigger"}, {"t": 0.24, "key": "model-tab-codex"}, {"t": 0.42, "type": "move", "key": "vm-model-item-example/reasoner"}, {"t": 0.76, "key": "effort-stop-high"}]),
     "vm-first-model": ("remote-model-draft", [{"t": 0.2, "key": "vm-model-trigger"}, {"t": 0.4, "key": "vm-model-item-example/fast"}, {"t": 0.65, "key": "vm-model-trigger"}]),
     "vm-session-launcher": ("remote-machine", [{"t": 0.1, "type": "key", "name": "Escape"}, {"t": 0.3, "type": "key", "name": "n", "cmd": True, "shift": True}, {"t": 0.5, "key": "launch-provider-codex"}]),
     "vm-session-sidebar": ("remote-machine", [
@@ -118,7 +118,7 @@ interactions = {
         {"t": 0.45, "key": "new-vm-session"},
         {"t": 0.6, "type": "move", "x": 0, "y": 0},
     ]),
-    "remote-provider": ("remote-machine", [{"t": 0.1, "type": "key", "name": "Escape"}, {"t": 0.35, "key": "agent-trigger"}]),
+    "remote-provider": ("remote-machine", [{"t": 0.1, "type": "key", "name": "Escape"}, {"t": 0.35, "key": "vm-model-trigger"}]),
     "remote-sessions": ("remote-machine", [{"t": 0.1, "type": "key", "name": "Escape"}, {"t": 0.25, "key": "vm-threads"}, {"t": 0.45, "key": "new-vm-session"}, {"t": 0.7, "key": "vm-threads"}]),
     "remote-create-ready": ("remote-create", []),
     "remote-project-choice": ("remote-create", [{"t": 0.25, "key": "change-vm-project"}]),
@@ -292,7 +292,22 @@ interactions = {
     ]),
     "model-focus": ("models", [{"t": 0.25, "type": "key", "name": "Tab"}]),
     "models-connection": ("models", [{"t": 0.25, "key": "model-filter-connection-opencode-go"}]),
-    "models-favorites": ("models", [{"t": 0.25, "key": "model-filter-favorites"}]),
+    **{
+        f"{prefix}{label}": (f"{prefix}models", events)
+        for prefix in ("", "vercel-")
+        for label, events in (
+            ("models-favorites", [
+                {"t": 0.25, "key": "model-filter-favorites"},
+                {"t": 0.45, "type": "move", "x": 0, "y": 0},
+            ]),
+            ("composer-multi-agent", [{"t": 0.25, "type": "key", "name": "Escape"}]),
+            ("composer-single-agent", [
+                {"t": 0.25, "key": "model-tab-codex"},
+                {"t": 0.5, "key": "model-item-gpt-5.3-codex"},
+                {"t": 0.7, "type": "move", "x": 0, "y": 0},
+            ]),
+        )
+    },
     "models-saved": ("models", [
         {"t": 0.25, "key": "save-provider-defaults"},
         {"t": 0.45, "type": "move", "x": 0, "y": 0},
@@ -344,7 +359,7 @@ interactions = {
     "ssh-stats-settings": ("ssh-machine-detail", [{"t": 0.25, "key": "ssh-show-stats"}]),
     "ssh-new-worktree": ("ssh-worktree", [{"t": 0.25, "key": "composer-target"}, {"t": 0.5, "key": "checkout-new"}]),
     "composer-agent": ("composer-options", [{"t": 0.25, "key": "agent-trigger"}]),
-    "composer-effort": ("thread-tabs", [{"t": 0.25, "key": "effort-trigger"}]),
+    "composer-effort": ("thread-tabs", [{"t": 0.25, "key": "model-trigger"}]),
     "composer-queue-expanded": ("composer-queued", [
         {"t": 0.25, "key": "toggle-queued-messages"},
         {"t": 0.5, "type": "move", "x": 0, "y": 0},
@@ -531,7 +546,7 @@ scenes += ("tool-output-long", "vercel-tool-output-long", "tool-search", "vercel
 scenes += ("composer-empty", "composer-voice", "composer-multiline", "composer-queued", "composer-queue-error", "composer-attachments")
 scenes += ("composer-long", "composer-attachment-status", "composer-attachment-preview", "composer-image-preview")
 scenes += ("composer-paste", "performance", "monitor-session", "monitor-workspace", "monitor-delivery")
-scenes += ("models-settings", "provider-agents")
+scenes += ("models-settings", "provider-agents", "vercel-models")
 scenes += ("fork",)
 scenes += ("checkpoints", "handoff")
 scenes += ("remote-working", "remote-creating", "remote-setup-failed", "remote-stopped")
@@ -566,6 +581,20 @@ EXPECTATIONS = {
     "remote-empty-workspace": Expect(texts=("Empty workspace", "Harness", "Create VM")),
     "terminal-single": Expect((("tab", "Terminal 1"), ("log", "Terminal output")), texts=("$ git status",)),
     "composer": Expect(texts=("Gemini 3 Pro",), collapsed="model-trigger"),
+    "vm-first-effort": Expect(texts=("Example Reasoner", "· High"), collapsed="vm-model-trigger"),
+    "model-hover": Expect(texts=("MiniMax M2",)),
+    "models-connection": Expect(texts=("Kimi K2.5", "MiniMax M2")),
+    "models-search": Expect(texts=("Kimi K2.5", "Kimi K2 Thinking")),
+    **{
+        f"{prefix}{label}": expect
+        for prefix in ("", "vercel-")
+        for label, expect in (
+            ("models", Expect((("radiogroup", "Reasoning effort"), ("tab", "Codex")), texts=("Reasoning", "GPT-5.4"))),
+            ("models-favorites", Expect(texts=("GPT-5.3 Codex", "Kimi K2.5"))),
+            ("composer-single-agent", Expect(texts=("GPT-5.3 Codex", "Medium"), collapsed="model-trigger")),
+            ("composer-multi-agent", Expect(texts=("Build", "GPT-5.4", "High"), collapsed="model-trigger")),
+        )
+    },
     "composer-agent": Expect((("option", "Build"), ("option", "Plan"), ("option", "Orchestrator"))),
     "composer-queue-expanded": Expect((("region", "Queued messages"), ("button", "Pause queue"))),
     "composer-queue-hover": Expect((("region", "Queued messages"), ("button", "Move queued message earlier"))),

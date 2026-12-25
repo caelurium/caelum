@@ -710,7 +710,7 @@ fn home_layout_fits_compact_and_large_windows_and_settles_when_idle() {
                 "home-composer",
                 "home-editor",
                 "home-send",
-                "agent-trigger",
+                "home-model-trigger",
                 "composer-target",
             ] {
                 let e = element(&rt, key);
@@ -723,6 +723,7 @@ fn home_layout_fits_compact_and_large_windows_and_settles_when_idle() {
                 );
             }
             assert!(element(&rt, "home-composer").rect[2] <= 640.1);
+            assert!(rt.find("agent-trigger").is_none());
             assert!(rt.find("message-composer").is_none());
             let commits = rt.stats.commits;
             let image = artwork(&rt.state).image.id();
