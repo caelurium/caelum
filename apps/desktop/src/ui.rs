@@ -244,17 +244,14 @@ pub fn choice(title: &str, detail: &str, selected: bool, k: &Kit) -> El {
     .focus_ring(1.5, 0.0, k.c.border_focus)
 }
 
-pub fn tab(title: &str, selected: bool, k: &Kit) -> El {
-    segment(title, selected, k).h(30.0)
+pub(crate) const CHOICE_INSET: f32 = 6.0;
+
+pub(crate) fn tab_list() -> El {
+    row().gap(4.0).center_y().role("tablist")
 }
 
 pub fn segmented_track() -> El {
-    row()
-        .gap(2.0)
-        .py(3.0)
-        .center_y()
-        .role("tablist")
-        .focus_group()
+    tab_list().py(3.0).focus_group()
 }
 
 pub fn segment(title: &str, selected: bool, k: &Kit) -> El {
@@ -263,43 +260,28 @@ pub fn segment(title: &str, selected: bool, k: &Kit) -> El {
 
 pub fn inline_choice(title: &str, selected: bool, font: TextStyle, k: &Kit) -> El {
     let active = TextStyle {
-        weight: 550.0,
+        weight: 600.0,
         ..font
     };
     // Reserve the selected width so switching choices never shifts the next hit target.
     let width = rune::text::measure(title, &[], active, None).0.ceil();
-    k.interactive(
-        row()
-            .h(26.0)
-            .px(8.0)
-            .radius(6.0)
-            .center()
-            .fill(if selected {
-                tonal_fill(k)
-            } else {
-                rune::Color::TRANSPARENT
-            })
-            .hover_group()
-            .child(
-                text(title)
-                    .w(width)
-                    .shrink()
-                    .font(if selected { active } else { font })
-                    .color(if selected {
-                        k.c.text_base
-                    } else {
-                        k.c.text_muted
-                    })
-                    .group_color(k.c.text_base)
-                    .truncate(),
-            ),
-    )
-    .role("tab")
-    .label(title)
-    .hover_motion(k.motion.control, k.motion.control)
-    .focusable(true)
-    .focus_selected(selected)
-    .focus_ring(1.5, -1.5, k.c.border_focus)
+    let label = text(title)
+        .w(width)
+        .shrink()
+        .font(if selected { active } else { font })
+        .color(if selected {
+            k.c.text_base
+        } else {
+            k.c.text_muted
+        })
+        .group_color(k.c.text_base)
+        .truncate();
+    inline_action(row().h(26.0).px(CHOICE_INSET).center().child(label), k)
+        .role("tab")
+        .label(title)
+        .focus_selected(selected)
+        .focus_ring(1.5, -1.5, k.c.border_focus)
+        .focus_ring_radius(k.radius.md)
 }
 
 pub fn notice(title: &str, detail: &str, k: &Kit) -> El {

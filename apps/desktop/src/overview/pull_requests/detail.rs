@@ -302,7 +302,7 @@ fn tabs(item: &Item, current: Tab, k: &Kit) -> El {
         .w_full()
         .center_y()
         .gap(8.)
-        .child(tabs)
+        .child(tabs.ml(-ui::CHOICE_INSET))
         .child(el().grow(1.).min_w(0.))
         .children(
             item.checks()

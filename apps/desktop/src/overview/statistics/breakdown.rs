@@ -144,7 +144,7 @@ pub(super) fn view(l: &Live, stats: &OpenCodeStats, width: f32, k: &Kit) -> El {
                 .justify_between()
                 .mb(10.)
                 .child(heading("Breakdown", k))
-                .child(switcher),
+                .child(switcher.mr(-ui::CHOICE_INSET)),
         )
         .child(line(name, columns).h(32.));
     if table.days {

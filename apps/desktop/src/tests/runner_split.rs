@@ -587,7 +587,7 @@ fn split_pane_supports_vertical_horizontal_and_offscreen_deck_rotation() {
         "Secondary draft"
     );
 
-    // Clicking the target pills switches active pane and draft.
+    // Clicking the target tabs switches active pane and draft.
     click(&mut rt, "split-target-primary");
     assert_eq!(
         rt.state.live.as_ref().unwrap().split.active,
@@ -750,7 +750,7 @@ fn split_pane_supports_vertical_horizontal_and_offscreen_deck_rotation() {
 }
 
 #[test]
-fn composer_target_bar_keeps_long_titles_vertically_centered_and_within_the_pill() {
+fn composer_target_bar_keeps_long_titles_within_the_tab() {
     let mut rt = live_runtime_size((1280.0, 900.0));
     let first_line =
         "find an implicit state machine in this repository and replace it with an explicit enum";
@@ -763,7 +763,7 @@ fn composer_target_bar_keeps_long_titles_vertically_centered_and_within_the_pill
     });
     advance(&mut rt, 0.2);
     click(&mut rt, "split-target-primary");
-    let pill = element(&rt, "split-target-primary").rect;
+    let tab = element(&rt, "split-target-primary").rect;
     let label = rt
         .elements()
         .iter()
@@ -775,12 +775,12 @@ fn composer_target_bar_keeps_long_titles_vertically_centered_and_within_the_pill
         .expect("missing primary target title")
         .rect;
     assert!(
-        label[1] >= pill[1] - 0.5 && label[1] + label[3] <= pill[1] + pill[3] + 0.5,
-        "target pill title clipped vertically: pill={pill:?} label={label:?}"
+        label[1] >= tab[1] - 0.5 && label[1] + label[3] <= tab[1] + tab[3] + 0.5,
+        "target title clipped vertically: tab={tab:?} label={label:?}"
     );
     assert!(
-        label[0] >= pill[0] && label[0] + label[2] <= pill[0] + pill[2] + 0.5,
-        "target pill title overflowed horizontally: pill={pill:?} label={label:?}"
+        label[0] >= tab[0] && label[0] + label[2] <= tab[0] + tab[2] + 0.5,
+        "target title overflowed horizontally: tab={tab:?} label={label:?}"
     );
 }
 

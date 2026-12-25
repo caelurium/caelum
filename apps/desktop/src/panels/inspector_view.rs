@@ -8,19 +8,25 @@ use super::{Screen, changes, checkout_error, files, show};
 
 pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
     let remote = live(s).managed_thread();
-    let mut tabs = row().w_full().h(48.).px(10.).center_y().gap(2.);
+    let mut tabs = ui::tab_list().label("Inspector");
     for (name, screen) in [("Files", Screen::Files), ("Changes", Screen::Changes)] {
         let selected = live(s).panels.inspector == screen;
-        let tab = ui::tab(name, selected, k)
+        let tab = ui::segment(name, selected, k)
             .on_press(move |s: &mut Workspace| show(s, screen))
-            .h(30.0)
             .key(format!("nav-{}", name.to_lowercase()));
         tabs = tabs.child(tab);
     }
     let panel = live(s).panels.inspector;
-    tabs = tabs.child(rune::el().grow(1.0));
+    let mut header = row()
+        .w_full()
+        .h(48.)
+        .px(10.)
+        .center_y()
+        .gap(2.)
+        .child(tabs)
+        .child(rune::el().grow(1.0));
     if panel == Screen::Files {
-        tabs = tabs.children(files::controls(live(s), k));
+        header = header.children(files::controls(live(s), k));
     }
     let mut content = col()
         .key("inspector-panel")
@@ -28,7 +34,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
         .h_full()
         .min_h(0.0)
         .child(
-            tabs.child(
+            header.child(
                 quiet_button(&glyphs::CLOSE, "Hide inspector")
                     .on_press(|s: &mut Workspace| s.inspector.set_open(false))
                     .build(k)

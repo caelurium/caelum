@@ -76,7 +76,8 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32, scale: f32) -> 
         .and_then(|owner| l.panels.terminals.get(active_id(l, owner)?));
     let single = tabs.len() == 1;
     let tab_pad = if single { 4.0 } else { 2.0 };
-    let mut strip = row().center_y().role("tablist").label("Terminal sessions");
+    let mut targets = ui::tab_list().gap(0.).label("Terminal sessions");
+    let mut close = None;
     for tab in &tabs {
         let id = tab.id;
         let tab_owner = tab.owner.clone();
@@ -87,13 +88,11 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32, scale: f32) -> 
         } else {
             tab.title.strip_prefix("Terminal ").unwrap_or(&tab.title)
         };
-        let mut button = ui::tab(label, selected, k)
-            .fill(rune::Color::TRANSPARENT)
+        let mut button = ui::segment(label, selected, k)
             .px(tab_pad)
             .gap(2.0)
             .min_w(if single { 0.0 } else { 24.0 })
             .shrink()
-            .h(26.0)
             .label(&tab.title)
             .help(format!("{project} · {}", tab.title))
             .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
@@ -104,26 +103,14 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32, scale: f32) -> 
             button = button
                 .description("Shell exited")
                 .help_row("Shell exited")
-                .child(
-                    rune::el()
-                        .size(6.0, 6.0)
-                        .radius(3.0)
-                        .fill(k.c.text_muted)
-                        .a11y_hidden(),
-                );
+                .child(ui::status_dot(k.c.text_muted));
         }
-        let mut slot = row().center_y().hover_group().child(button);
-        if single {
-            slot = slot.shrink().min_w(0.0);
-        }
+        targets = targets.child(button);
         if selected {
             let owner = tab.owner.clone();
             let focused = l.focus_key.as_deref() == Some(&key)
                 || l.focus_key.as_deref() == Some("terminal-close");
-            if !single {
-                slot = slot.fill(ui::tonal_fill(k)).radius(k.radius.md);
-            }
-            slot = slot.child(
+            close = Some(
                 quiet_button(&glyphs::CLOSE, "Close terminal")
                     .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
                         close_terminal(s, owner.clone(), id, tx)
@@ -135,8 +122,13 @@ pub(crate) fn pane(s: &Workspace, k: &Kit, available_width: f32, scale: f32) -> 
                     .group_opacity(if !single || focused { 1.0 } else { 0.0 }, 1.0),
             );
         }
-        strip = strip.child(slot);
     }
+    // Keep the numbered targets stationary when the selected shell changes.
+    let mut strip = row()
+        .center_y()
+        .hover_group()
+        .child(targets.shrink().min_w(0.0))
+        .children(close);
     if single {
         // Align the checkout name with the prompt, including when it is a tab.
         strip = strip.ml(-tab_pad).shrink().min_w(0.0);

@@ -421,7 +421,11 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
 
     let filter = l.subagents.filter;
     let query = l.subagents.search.text.trim().to_lowercase();
-    let mut filters = row().min_w(0.0).grow(1.0).flex_wrap().gap(2.0);
+    let mut filters = ui::tab_list()
+        .label("Subagent status")
+        .min_w(0.0)
+        .grow(1.0)
+        .flex_wrap();
     for (tab, name, key) in [
         (Filter::All, "All", "subagent-filter-all"),
         (Filter::NeedsInput, "Waiting", "subagent-filter-waiting"),
