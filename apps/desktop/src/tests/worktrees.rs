@@ -5,7 +5,7 @@ mod selection;
 #[test]
 fn overview_creation_is_inline_and_back_restores_a_destination_search() {
     let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
-    click(&mut rt, "nav-overview");
+    overview_shortcut(&mut rt);
     click(&mut rt, "overview-tab-worktrees");
     fill(&mut rt, "overview-search", "RUNE fix/ navigation");
     assert!(
@@ -54,7 +54,7 @@ fn overview_creation_is_inline_and_back_restores_a_destination_search() {
 #[test]
 fn overview_search_opens_the_matching_worktree_instead_of_the_parent_checkout() {
     let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
-    click(&mut rt, "nav-overview");
+    overview_shortcut(&mut rt);
     advance(&mut rt, 0.3);
     let search = element(&rt, "overview-search").rect;
     click(&mut rt, "overview-tab-worktrees");
@@ -76,7 +76,7 @@ fn overview_worktree_actions_and_refresh_follow_the_filtered_project() {
     use caelum_core::application::{Command, Task};
 
     let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
-    click(&mut rt, "nav-overview");
+    overview_shortcut(&mut rt);
     click(&mut rt, "overview-tab-worktrees");
     fill(&mut rt, "overview-search", "rune fix/ navigation");
     let path = "/worktrees/rune/key-navigation";

@@ -115,7 +115,6 @@ pub(super) fn targets(l: &Live) -> Vec<Target> {
             .collect(),
         Tab::PullRequests => pull_requests::targets(l),
         Tab::Worktrees => worktrees::targets(l),
-        Tab::Machines => Vec::new(),
     }
 }
 

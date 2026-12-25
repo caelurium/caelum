@@ -430,7 +430,6 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
         .min_h(0.0)
         .px(12.0)
         .pt(12.0)
-        .pb(12.0)
         .gap(6.0)
         .child(search)
         .child(sections.pt(6.).scroll_bar(k))
@@ -452,6 +451,7 @@ fn navigation(s: &Workspace, k: &Kit) -> El {
             .on_press(restore_defaults)
             .key("settings-restore-defaults"),
         )
+        .child(ui::navigation::footer(l, k))
 }
 
 pub(crate) fn insets() -> (f32, f32) {

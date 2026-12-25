@@ -141,7 +141,7 @@ interactions = {
     "question-invalid": ("questions", [{"t": 0.25, "key": "question-fixture-target-0"}, {"t": 0.5, "key": "question-submit-fixture"}]),
     "question-pending": ("questions", [{"t": 0.25, "key": "question-submit-fixture"}]),
     "conversation-overview-idle": ("session-feed", [
-        {"t": 0.25, "key": "nav-overview"},
+        {"t": 0.25, "type": "key", "name": "j", "cmd": True},
         {"t": 0.5, "type": "move", "x": 0, "y": 0},
     ]),
     "overview-approval": ("conversation-overview", [
@@ -152,14 +152,20 @@ interactions = {
         {"t": 0.4, "type": "key", "name": "Down"},
     ]),
     **{
+        f"{prefix}navigation-{mode}": (f"{prefix}pr-inbox", [
+            *([{"t": 0.25, "key": f"nav-{mode}"}] if mode != "footer" else []),
+            {"t": 0.5, "type": "move", "x": 0, "y": 0},
+        ]) for prefix in ("", "vercel-") for mode in ("footer", "home", "settings")
+    },
+    **{
         f"{prefix}overview-pr-{mode}": (
-            f"{prefix}pr-inbox" + ("-blocked" if mode in ("blocked", "checks") else ""),
+            prefix + {"blocked": "pr-inbox-blocked", "checks": "pr-inbox-blocked", "worktree": "pr-worktree"}.get(mode, "pr-inbox"),
             [
                 {"t": 0.2, "key": "nav-pull-requests"},
                 *([{"t": 0.9, "key": f"pr-tab-{mode}"}] if mode in ("files", "checks") else []),
                 {"t": 1.1, "type": "move", "x": 0, "y": 0},
             ],
-        ) for prefix in ("", "vercel-") for mode in ("list", "preview", "blocked", "files", "checks")
+        ) for prefix in ("", "vercel-") for mode in ("list", "preview", "worktree", "blocked", "files", "checks")
     },
     "overview-search": ("ssh-worktree", [
         {"t": 0.25, "type": "key", "name": "j", "cmd": True},
@@ -172,21 +178,17 @@ interactions = {
         {"t": 0.85, "type": "move", "x": 0, "y": 0},
     ]),
     "overview-worktree-search": ("sidebar-worktrees-projects", [
-        {"t": 0.25, "key": "nav-overview"}, {"t": 0.45, "key": "overview-tab-worktrees"},
+        {"t": 0.25, "type": "key", "name": "j", "cmd": True}, {"t": 0.45, "key": "overview-tab-worktrees"},
         {"t": 0.65, "key": "overview-search"}, {"t": 0.85, "paste": "rune fix/ navigation"},
     ]),
     "overview-pr-search": ("session-feed", [
-        {"t": 0.25, "key": "nav-overview"}, {"t": 0.45, "key": "overview-tab-prs"},
+        {"t": 0.25, "key": "nav-pull-requests"},
         {"t": 0.65, "key": "overview-search"}, {"t": 0.85, "paste": "rune #42"},
     ]),
     "overview-review": ("pr-inbox", [
-        {"t": 0.25, "key": "nav-overview"}, {"t": 0.45, "key": "overview-tab-prs"},
+        {"t": 0.25, "key": "nav-pull-requests"},
         {"t": 0.65, "type": "key", "name": "Enter", "shift": True},
         {"t": 0.9, "key": "review-tab-1"},
-    ]),
-    "overview-machines": ("conversation-overview", [
-        {"t": 0.25, "key": "overview-tab-machines"},
-        {"t": 0.5, "type": "move", "x": 0, "y": 0},
     ]),
     "overview-sidebar": ("conversation-overview", [
         {"t": 0.75, "type": "move", "x": 0, "y": 0},
@@ -338,7 +340,6 @@ interactions = {
         {"t": 0.6, "type": "key", "name": "Down"},
         {"t": 0.7, "type": "move", "x": 0, "y": 0},
     ]),
-    "ssh-stats-overview": ("ssh-overview", [{"t": 0.25, "key": "overview-tab-machines"}]),
     "ssh-stats-details": ("ssh-worktree", [{"t": 0.25, "key": "composer-target"}, {"t": 0.5, "key": "target-machine-stats"}]),
     "ssh-stats-settings": ("ssh-machine-detail", [{"t": 0.25, "key": "ssh-show-stats"}]),
     "ssh-new-worktree": ("ssh-worktree", [{"t": 0.25, "key": "composer-target"}, {"t": 0.5, "key": "checkout-new"}]),
@@ -496,8 +497,7 @@ interactions = {
     "tool-output-full": ("tool-output-long", [{"t": 0.25, "key": "tool-output-0-opencode-tool-run-Output-expand"}]),
     "approval-floating-approve": ("approval-floating", [{"t": 0.3, "key": "floating-approval-approve"}]),
     "approval-floating-decided": ("approval-floating", [
-        {"t": 0.2, "key": "nav-overview"},
-        {"t": 0.4, "key": "overview-tab-prs"},
+        {"t": 0.2, "key": "nav-pull-requests"},
         {"t": 0.6, "key": "floating-approval-approve"},
         {"t": 0.8, "key": "floating-approval-deny"},
     ]),
@@ -674,7 +674,6 @@ EXPECTATIONS = {
         (("button", "Retry"),),
         texts=("Connect OpenCode", "Upgrade OpenCode to v2 on dev@build-box.local."),
     ),
-    "ssh-stats-overview": Expect(texts=("Machines", "MacBook Pro", "build-box", "18/64 GB", "38%", "Last 36%")),
     "ssh-stats-details": Expect(texts=("Machine stats", "CPU", "38%", "Memory", "18.4 / 64.0 GB", "/srv/caelum")),
     "ssh-stats-settings": Expect(texts=("Remote machines", "CPU", "38%", "Memory", "18.4 / 64.0 GB", "Saved checkouts")),
     "ssh-new-worktree": Expect(
@@ -690,7 +689,7 @@ EXPECTATIONS = {
     ),
     "approval-floating-decided": Expect(
         (
-            ("region", "Overview"),
+            ("region", "Pull requests"),
             ("alertdialog", "Approval needed"),
             ("button", "Allow once"),
             ("button", "Deny"),
@@ -728,9 +727,8 @@ EXPECTATIONS = {
         (("button", "Unread 1"),),
         texts=("All three providers now keep their own session and model defaults.",),
     ),
-    "overview-machines": Expect(texts=("Machines", "MacBook Pro", "Last 36%")),
     **{
-        f"{prefix}usage-{mode}": Expect(texts=("Usage", "Cost", "Tokens", "Limits", *labels))
+        f"{prefix}usage-{mode}": Expect((("button", "Close Usage"),), texts=("Usage", "Cost", "Tokens", "Limits", *labels))
         for prefix in ("", "vercel-") for mode, labels in (
             ("tokens", ("Daily processed tokens", "9.13B")),
             ("cost", ("Daily cost", "$2,902.90")),
@@ -740,7 +738,7 @@ EXPECTATIONS = {
     "native-auth": Expect((("button", "Open Boat"),), texts=("Codex sign-in rejected on this VM (401)",)),
     "overview-sidebar": Expect(
         (("navigation", "Workspace navigation"), ("separator", "Resize sidebar"), ("region", "Overview")),
-        texts=("Machines", "Waiting for you"),
+        texts=("Worktrees", "Waiting for you"),
     ),
     "overview-sidebar-folded": Expect(
         (("button", "rune threads"), ("button", "website threads")),
@@ -751,12 +749,13 @@ EXPECTATIONS = {
     "overview-worktree-search": Expect(texts=("New worktree", "fix/key-navigation")),
     "overview-pr-search": Expect(texts=("Keep keyboard focus in the editor", "rune", "#42")),
     **{
-        f"{prefix}overview-pr-{mode}": Expect(texts=texts)
+        f"{prefix}overview-pr-{mode}": Expect((("region", "Pull requests"),), texts=("Pull requests", *texts))
         for prefix in ("", "vercel-") for mode, texts in (
             ("list", ("Open · 3", "Draft · 1", "Updated")),
-            ("preview", ("Session navigation", "All checks passed", "Open session", "Native interactions")),
+            ("preview", ("Session navigation", "All checks passed", "Session", "Native interactions")),
+            ("worktree", ("Session navigation", "Worktree", "All checks passed")),
             ("blocked", ("Session navigation", "Changes requested", "1 check failed", "Failed")),
-            ("files", ("Open full review", "workspace.rs", "composer.rs")),
+            ("files", ("Review", "workspace.rs", "composer.rs")),
             ("checks", ("1 check failed", "Logs", "Cancelled", "Passed")),
         )
     },
@@ -845,7 +844,7 @@ def capture_plan(binary, output, only=()):
                 if not compact and label.removeprefix("vercel-") == "overview-pr-list":
                     events = [events[0], {"t": 0.65, "key": "overview-preview-close"}, *events[1:]]
                 if compact and label.removeprefix("vercel-") in (
-                    "overview-pr-preview", "overview-pr-blocked", "overview-pr-files", "overview-pr-checks",
+                    "overview-pr-preview", "overview-pr-worktree", "overview-pr-blocked", "overview-pr-files", "overview-pr-checks",
                 ):
                     # Drill into the sole matching row on a single-column window.
                     events = [events[0], {"t": 0.45, "paste": "#95"}, {"t": 0.65, "key": "overview-prs"}, *events[1:]]
@@ -862,6 +861,7 @@ def capture_plan(binary, output, only=()):
                     *(["--chrome"] if label in ("window-chrome", "window-chrome-collapsed") else []),
                     "--scale", "1", "--at", "1.8" if label in ("patch-expanded", "thread-pins") else "1", "--size",
                     "800x620" if compact or scene in ("compact", "crowded") else
+                    "1120x800" if label.removeprefix("vercel-") == "overview-pr-worktree" else
                     "1600x950" if label in ("conversation-overview-idle", "overview-sidebar") else
                     "1512x982" if scene == "thread-subagents" else
                     "1512x950" if scene in ("thread-tabs", "thread-catchup") else "1280x1000",
@@ -951,7 +951,7 @@ def check_window_chrome(tree, collapsed, diagnostics):
     for e in nav:
         if e["rect"][1] < y + height - 0.5:
             raise ValueError(f"{e['key']} crosses the titlebar")
-    for destination in ("Home", "Overview"):
+    for destination in ("Home", "Pull requests"):
         controls = [e for e in elements if e.get("label") == destination
                     and e.get("role") in ("tab", "button", "link") and not e.get("inert")]
         if len(controls) != 1:

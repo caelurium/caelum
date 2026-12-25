@@ -24,38 +24,7 @@ pub(crate) fn navigation(s: &Workspace, k: &Kit) -> El {
         .and_then(|review| review.details());
     let full = l.panels.screen == Screen::Review;
     let restore_split = l.review_in_split();
-    let mut navigation = row().w_full().center_y().gap(6.0).children(full.then(|| {
-        quiet_button(
-            &ui::BACK,
-            if restore_split {
-                "Back to split"
-            } else if l.review_covers_overview() {
-                "Back to Overview"
-            } else if l.panels.review_return == Screen::Home {
-                "Back to Home"
-            } else {
-                "Back to session"
-            },
-        )
-        .on_press(|s: &mut Workspace, tx: &mut rune::Tx| {
-            let l = live_mut(s);
-            if l.panels.review_return == Screen::Conversation
-                && l.app.remote.saved.selected.is_none()
-                && !l.split.is_open()
-                && let Some(index) = l
-                    .panels
-                    .review
-                    .as_ref()
-                    .and_then(|(project, url)| l.app.pull_request_session(project, url))
-            {
-                l.app.select(index);
-                l.panels.archived = l.app.sessions[index].archived();
-            }
-            super::return_to_workspace(s, tx);
-        })
-        .build(k)
-        .key("back-to-session")
-    }));
+    let mut navigation = row().w_full().center_y().gap(6.0);
     if let Some((project, url)) = target {
         let (repository, number) = repository_number(url).unwrap_or(("Pull request", ""));
         navigation = navigation

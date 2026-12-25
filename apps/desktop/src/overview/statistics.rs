@@ -188,7 +188,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
     let pane = rune::memo::window_layout("command-results")
         .or_else(|| rune::memo::window_layout("main-pane"))
         .map_or(l.window_width.get(), |rect| rect[2]);
-    let inset = if pane < 640. { 8. } else { 24. };
+    let inset = if pane < 640. { 16. } else { 24. };
     let width = pane.min(1120.) - 2. * inset;
     let content = if l.commands.stats.mode == Mode::Limits {
         limits::view(s, width, k)
@@ -209,7 +209,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                 .max_w(1120.)
                 .self_center()
                 .px(inset)
-                .pt(20.)
+                .pt(if pane < 640. { 12. } else { 20. })
                 .pb(32.),
         )
         .scroll_bar(k)
@@ -226,7 +226,9 @@ fn history(l: &Live, width: f32, k: &Kit) -> El {
         .as_ref()
         .and_then(|p| services.checkouts.get(p))
         .and_then(|c| c.stats.as_ref());
-    let mut body = col().key("usage-history").gap(24.);
+    let mut body = col()
+        .key("usage-history")
+        .gap(if width < 640. { 16. } else { 24. });
     if let Some(error) = services.error(&task) {
         body = body.child(ui::notice(
             if stats.is_some() {
@@ -268,7 +270,7 @@ fn history(l: &Live, width: f32, k: &Kit) -> El {
 }
 
 fn ink(k: &Kit) -> Color {
-    rune::color::hex(if k.dark { "#7ba3cc" } else { "#3b6ea5" }).unwrap()
+    k.c.text_accent
 }
 
 fn heading(title: &str, k: &Kit) -> El {

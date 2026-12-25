@@ -382,9 +382,9 @@ fn selections_restored_behind_home_or_overview_do_not_enter_history() {
     rt.update(|s, _| live_mut(s).app.select(1));
     advance(&mut rt, 0.2);
     assert_eq!(live(&rt.state).app.selected, Some(1));
-    assert!(!live(&rt.state).panels.history.can_go_back());
+    assert_eq!(element(&rt, "nav-home").label.as_deref(), Some("Back"));
 
-    click(&mut rt, "nav-overview");
+    overview_shortcut(&mut rt);
     assert_eq!(
         live(&rt.state).panels.screen,
         crate::panels::Screen::Overview
@@ -392,5 +392,22 @@ fn selections_restored_behind_home_or_overview_do_not_enter_history() {
     rt.update(|s, _| live_mut(s).app.select(2));
     advance(&mut rt, 0.2);
     assert_eq!(live(&rt.state).app.selected, Some(2));
+    click(&mut rt, "rail-back");
+    assert_eq!(live(&rt.state).app.selected, Some(0));
     assert!(!live(&rt.state).panels.history.can_go_back());
+    assert!(!live(&rt.state).panels.history.can_go_forward());
+}
+
+#[test]
+fn home_back_restores_the_current_history_entry_and_preserves_forward() {
+    let mut rt = live_runtime_size((800., 620.));
+    click(&mut rt, "live-session-1");
+    click(&mut rt, "live-session-2");
+    click(&mut rt, "rail-back");
+    assert_eq!(live(&rt.state).app.selected, Some(1));
+    click(&mut rt, "nav-home");
+    click(&mut rt, "nav-home");
+    assert_eq!(live(&rt.state).app.selected, Some(1));
+    click(&mut rt, "rail-forward");
+    assert_eq!(live(&rt.state).app.selected, Some(2));
 }

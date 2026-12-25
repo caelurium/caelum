@@ -74,7 +74,7 @@ fn close(s: &mut Workspace) {
     if l.panels.route_id().is_none() {
         l.focus();
     } else {
-        l.panels.focus_route("workspace-back");
+        l.panels.focus_route_close();
     }
 }
 

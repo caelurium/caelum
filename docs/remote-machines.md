@@ -213,22 +213,20 @@ conversation. If a running service fails verification, run
 
 ### Check machine stats
 
-In **Overview**, select **Machines** to see your laptop
-and each saved SSH host once, even if it has several checkouts. Click a host
-to see its CPU percentage, recent CPU history and memory used out of total.
-You can also select the host in **Settings → Remote machines** and click
-**Machine stats**, or choose **Machine stats…** from its composer menu.
+Select a host in **Settings → Remote machines** and click **Machine stats**,
+or choose **Machine stats…** from its composer menu to see CPU percentage,
+recent CPU history and memory used out of total.
 Collapse **Machine stats** in Settings to stop sampling there. The checkout
 path and harness selection stay in place.
 
-| Overview | Active SSH machine |
+| Settings | Active SSH machine |
 | --- | --- |
-| ![Laptop and SSH host usage side by side in Machines](design/previews/rune-dark-ssh-stats-overview.png) | ![CPU history, memory usage and checkout on the active host](design/previews/rune-light-ssh-stats-details-small.png) |
+| ![Machine stats for a saved SSH host](design/previews/rune-light-ssh-stats-settings-small.png) | ![CPU history, memory usage and checkout on the active host](design/previews/rune-light-ssh-stats-details-small.png) |
 
-Caelum samples visible Linux and macOS hosts over SSH every five seconds.
+Caelum samples the selected Linux or macOS host over SSH every five seconds.
 You can check usage before opening a checkout or installing a provider. If
 stats are unavailable, hover over the status for the SSH error, then use
-**Retry machine stats** on the host or refresh Overview.
+**Retry machine stats** on the host.
 In a split, the composer’s **Machine stats…** follows the focused pane.
 Check the path, branch, harness and SSH status there. If the connection
 drops, click **Reconnect** beside the status to retry that checkout.

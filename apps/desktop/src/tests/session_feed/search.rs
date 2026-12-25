@@ -179,7 +179,7 @@ fn chats_starts_and_resumes_an_unsent_draft_outside_the_project_picker() {
         element(&rt, "sidebar-project-name").text.as_deref(),
         Some("rune")
     );
-    click(&mut rt, "nav-overview");
+    overview_shortcut(&mut rt);
     advance(&mut rt, 0.3);
     assert!(!element(&rt, "nav-chats").item_selected);
     click(&mut rt, "nav-chats");
@@ -193,7 +193,6 @@ fn chats_starts_and_resumes_an_unsent_draft_outside_the_project_picker() {
 fn chats_toggle_signals_only_the_hidden_sections_requests() {
     let mut rt = design_runtime("conversation-overview", (800., 620.));
     let amber = Some(crate::theme::kit(true).c.warning.fg);
-    assert_eq!(status_dot(&rt, "nav-overview"), amber);
     assert_eq!(status_dot(&rt, "nav-chats"), None);
     // Leave the approval in Projects and put the question in Chats.
     rt.update(|s, _| live_mut(s).app.sessions[1].unbound = true);
@@ -206,7 +205,6 @@ fn chats_toggle_signals_only_the_hidden_sections_requests() {
     rt.update(|s, _| live_mut(s).app.approvals.clear());
     advance(&mut rt, 0.3);
     assert_eq!(status_dot(&rt, "nav-chats"), None);
-    assert_eq!(status_dot(&rt, "nav-overview"), amber);
     click(&mut rt, "nav-chats");
     advance(&mut rt, 0.3);
     assert!(!live(&rt.state).showing_chats());

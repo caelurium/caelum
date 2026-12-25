@@ -230,7 +230,7 @@ fn commands(s: &Workspace, entries: &mut Vec<Entry>) {
         ),
         Entry::cmd(
             "Overview",
-            "Sessions, pull requests, worktrees and machines",
+            "Sessions and worktrees",
             Some("⌘J"),
             "overview active conversations switcher dashboard",
             Action::Overview,

@@ -576,6 +576,6 @@ fn large_review_files_are_windowed_while_streams_continue() {
             .iter()
             .all(|s| s.working())
     );
-    click(&mut rt, "back-to-session");
+    click(&mut rt, "nav-pull-requests");
     assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(0));
 }

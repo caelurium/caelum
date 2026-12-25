@@ -347,7 +347,9 @@ fn categorized_navigation_and_search_reach_every_page_in_sidebar_order() {
     );
     let footer = element(&rt, "settings-restore-defaults");
     assert_eq!(footer.rect, footer.visible);
-    assert!(footer.rect[1] > 560.);
+    let navigation = element(&rt, "sidebar-navigation").rect;
+    assert_eq!(footer.rect[1] + footer.rect[3] + 6., navigation[1]);
+    assert_eq!(navigation[1] + navigation[3], 620.);
     let crumb = element(&rt, "settings-breadcrumb");
     assert_eq!(crumb.rect[0], element(&rt, "settings-canvas").rect[0]);
     let close = element(&rt, "workspace-back");

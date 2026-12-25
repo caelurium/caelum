@@ -3,12 +3,12 @@
 Install [GitHub CLI](https://cli.github.com/) and run `gh auth login`.
 In your repository folder, run `gh auth status` to check the account and
 `gh pr list` to confirm it can read the repository’s pull requests.
-Open that folder in Caelum and select **Overview → Pull requests**, or
+Open that folder in Caelum and select **Pull requests** in the sidebar footer, or
 search for **Pull requests** in the command palette.
 
 ## Discovery and review
 
-Overview groups open PRs associated with checkout/session branches, including
+**Pull requests** groups open PRs associated with checkout/session branches, including
 stack ancestors. Shared URLs appear once. Caelum records branch history during
 execution and preserves it across restarts and archive/undo. Concurrent sessions
 sharing a checkout do not claim ambiguous branch changes; linked worktrees are
@@ -17,14 +17,14 @@ independent.
 Discovery also reads the review decision. A conversation shows **PR #… · Changes
 requested** for an open PR on its recorded branch or branch history, giving the
 current recorded branch priority. Selecting the link opens the same review screen
-as Overview. A pending agent question or approval takes precedence in the title.
+as the PR list. A pending agent question or approval takes precedence in the title.
 
 Select a PR to preview it. Choose **Review** to open the main review screen,
-or select a changed file to jump to its diff. **Back to session** opens the session
+or select a changed file to jump to its diff. **Session** opens the session
 associated with the PR's source branch and restores its conversation and draft,
 including sessions in linked worktrees and earlier recorded branches. Among matching
 sessions, active sessions take priority, followed by the selected session and recent
-activity. If no association is known, Back returns to the selected session.
+activity. If no association is known, **Worktree** opens the checkout instead.
 A compact header identifies the reviewed repository and PR,
 with its state, title, author, source → destination branches and change counts.
 Long titles use at most two lines; hover truncated titles or branches for the full

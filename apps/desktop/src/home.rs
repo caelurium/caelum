@@ -30,6 +30,7 @@ pub(crate) struct Background {
 pub struct State {
     pub editor: TextEdit,
     pub(crate) background: RefCell<Option<Background>>,
+    pub(crate) parked_inspector: Option<Screen>,
     position: Rc<Cell<ScrollPos>>,
     mounted: bool,
     destination_hovered: bool,
@@ -42,6 +43,7 @@ impl Default for State {
         Self {
             editor: TextEdit::new(""),
             background: RefCell::default(),
+            parked_inspector: None,
             position: Default::default(),
             mounted: false,
             destination_hovered: false,
@@ -71,8 +73,13 @@ pub fn workspace(project: Option<String>) -> Workspace {
 
 pub fn open(s: &mut Workspace) {
     crate::context::close(s);
+    let inspector = s.inspector.is_open() || s.parked_docks().is_some_and(|(i, _)| i.is_open());
     let l = live_mut(s);
+    if inspector {
+        l.home.parked_inspector = Some(l.panels.inspector);
+    }
     l.panels.remember(&mut l.app);
+    l.panels.history.leave_conversation();
     l.app.leave_conversation();
     l.panels.screen = Screen::Home;
     l.panels.set_overlay(None);
@@ -83,6 +90,21 @@ pub fn open(s: &mut Workspace) {
     }
     l.home.editor.focused = true;
     s.inspector.set_open(false);
+}
+
+pub(crate) fn back(s: &mut Workspace, _: &mut Tx) {
+    if let Some(session) = live(s).app.selected_feed_session() {
+        crate::live::select_history(s, &session);
+    } else {
+        crate::panels::history_back(s);
+    }
+    let l = live_mut(s);
+    if l.panels.screen == Screen::Conversation
+        && let Some(tab) = l.home.parked_inspector.take()
+    {
+        l.panels.inspector = tab;
+        s.inspector.set_open(true);
+    }
 }
 
 fn destination_picker(s: &mut Workspace) {
@@ -156,6 +178,10 @@ pub fn send(s: &mut Workspace, tx: &mut Tx) {
 }
 
 pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
+    // A nested inbox can uncover Home again. A new conversation ends the visit.
+    if l.panels.screen == Screen::Conversation {
+        l.home.parked_inspector = None;
+    }
     let shown = l.panels.screen == Screen::Home;
     let mut changed = false;
     let scope = shown.then(|| l.app.home_scope()).flatten();

@@ -175,7 +175,8 @@ return to its transcript and draft. In **Settings → Remote machines**, use
 
 ### Overview
 
-**Overview** (**⌘J**, **Ctrl+J** on Linux) opens [active sessions](design/previews/rune-light-conversation-overview-small.png)
+Choose **Overview** in the command palette or press **⌘J** (**Ctrl+J** on Linux)
+to open [active sessions](design/previews/rune-light-conversation-overview-small.png)
 across your checkouts and VMs. **Waiting for you** puts questions and approvals
 first. **Unread** shows new replies above **Running** so you can catch up
 without expanding **Settled**. When work is waiting or running, **Settled**
@@ -189,11 +190,15 @@ On wide windows, the first waiting or unread session is selected automatically.
 [Preview the request, reply and edits](design/previews/rune-dark-overview-unread.png)
 without marking the session read. Approve or deny a command here, or use
 **Open session** to answer a question. **Mark read** clears the unread flag.
-Switch tabs to browse **Pull requests**, **Worktrees** or **Machines**. Open
-**Usage** from the sidebar footer for token counts, cost and provider limits.
+Switch between **Sessions** and **Worktrees** above the list.
 
 Press Escape to go back without changing your draft. Overview shares the
 conversation sidebar and temporarily tucks away the inspector and terminal.
+
+The sidebar footer has **Home**, **Pull requests**, **Usage**, **Chats** and
+**Settings**. When a shortcut changes to **Back**, click it again to return.
+**Chats** switches between chats and projects. With the sidebar hidden,
+**Home** and **Pull requests** move to the titlebar.
 
 [Thread tabs](design/previews/rune-dark-thread-tabs.png) use the same badges
 as the sidebar. The active tab gets priority for its full session title.
@@ -235,7 +240,7 @@ then **Latest** to skip to the end. The divider clears once you’ve caught up.
 **Needs input** appears on a session row when its agent has a question or approval
 waiting. In the open conversation, the same label appears beside the session title.
 When there is no pending input, **PR #… · Changes requested** links directly to
-review feedback on a branch that session worked on. Use **Back to session** to
+review feedback on a branch that session worked on. Use **Back** to
 return to the conversation and its draft.
 
 In a conversation, **⇧⌘N** opens the new-session launcher for local projects,

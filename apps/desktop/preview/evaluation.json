@@ -2,7 +2,7 @@
   { "t": 0.4, "type": "tap", "key": "pull-request-1" },
   { "t": 0.6, "type": "tap", "key": "review-tab-1" },
   { "t": 0.8, "type": "tap", "key": "review-file-src/file-0.rs" },
-  { "t": 1.6, "type": "tap", "key": "back-to-session" },
+  { "t": 1.6, "type": "tap", "key": "nav-pull-requests" },
   { "t": 2.0, "type": "tap", "key": "live-draft-0" },
   { "t": 2.2, "type": "type", "text": "Keep typing while six sessions stream.", "every": 0.025 },
   { "t": 3.3, "type": "tap", "key": "live-session-1" },

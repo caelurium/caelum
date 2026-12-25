@@ -105,6 +105,18 @@ pub(crate) fn key(rt: &mut Runtime<Workspace>, key: Key, mods: Mods) {
     rt.frame(1.0 / 60.0);
 }
 
+fn overview_shortcut(rt: &mut Runtime<Workspace>) {
+    key(
+        rt,
+        Key::Command('j'),
+        Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    advance(rt, 0.4);
+}
+
 pub(crate) fn fill(rt: &mut Runtime<Workspace>, field: &str, value: &str) {
     click(rt, field);
     key(

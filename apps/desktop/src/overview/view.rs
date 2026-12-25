@@ -2,7 +2,7 @@ use rune::{El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::{Kit, ScrollBar, glyphs};
 
 use super::{
-    Section, Tab, cards, inspector, navigation, next_waiting, on_key, pull_requests, refresh_all,
+    Section, Tab, inspector, navigation, next_waiting, on_key, pull_requests, refresh_all,
     sessions, worktrees,
 };
 use crate::{
@@ -27,20 +27,14 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let [_, _, pane, height] = rune::memo::window_layout("conversation-overview")
         .or_else(|| rune::memo::window_layout("main-pane"))
         .unwrap_or([0., 0., l.window_width.get(), 900.]);
-    let mut page = col()
+    let page = col()
         .key("conversation-overview")
-        .role("region")
-        .label("Overview")
         .w_full()
         .h_full()
         .min_h(0.)
         .min_w(0.);
     if state.tab == Tab::PullRequests {
         state.hold_approval_position.set(false);
-        // In a user-created split the titlebar belongs to the split controls.
-        if !l.dedicated_workspace() {
-            page = page.child(tabs(s, None, k).flex_wrap().px(8.));
-        }
         return page.child(pull_requests::view(s, pane, height, k, layers));
     }
     let inset = if pane < 700. { 16. } else { 24. };
@@ -57,7 +51,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let side_by_side = match state.tab {
         Tab::Sessions => width >= 820. && !l.review_in_split(),
         Tab::Worktrees => pane >= 1100.,
-        Tab::Machines | Tab::PullRequests => false,
+        Tab::PullRequests => unreachable!(),
     };
     let active = sessions::Groups::new(l, "", false);
     let mut column = col()
@@ -107,12 +101,9 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         Tab::Sessions => sessions::view(s, groups, list_width, k),
         Tab::PullRequests => unreachable!(),
         Tab::Worktrees => worktrees::view(s, k, layers),
-        Tab::Machines => cards::view(s, width, k),
     };
     let mut scroll = viewport("overview-scroll").grow(1.).child(body.pb(24.));
-    if state.tab == Tab::Machines {
-        scroll = state.frame.borrow_mut().ssh_viewport(scroll);
-    } else if state.hold_approval_position.get() {
+    if state.hold_approval_position.get() {
         // Keep the viewport here as approvals leave and re-enter Waiting.
         let hold = state.hold_approval_position.clone();
         scroll = scroll.no_scroll_anchor().on_scroll_offset(move |position| {
@@ -127,7 +118,9 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         let rail = viewport("overview-rail").w(inspector_width);
         content = content.child(rail.child(preview.pb(24.)).scroll_bar(k));
     }
-    page.child(column.child(content))
+    page.role("region")
+        .label("Overview")
+        .child(column.child(content))
 }
 
 pub(super) fn viewport(key: &str) -> El {
@@ -212,11 +205,8 @@ fn filters(groups: &sessions::Groups, filter: Option<Section>, width: f32, k: &K
     bar
 }
 
-pub(crate) fn tabs(s: &Workspace, counts: Option<(usize, f32)>, k: &Kit) -> El {
+fn tabs(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
     let l = live(s);
-    let (session_count, width) = counts.unwrap_or_default();
-    let pr_count = counts.map_or(0, |_| l.app.open_pull_requests().len());
-    let worktree_count = counts.map_or(0, |_| worktrees::count(l));
     let (sessions, session_count) = if l.overview.archived {
         ("Archived", l.app.dashboard_sessions("", true).len())
     } else {
@@ -231,27 +221,18 @@ pub(crate) fn tabs(s: &Workspace, counts: Option<(usize, f32)>, k: &Kit) -> El {
             session_count,
         ),
         (
-            Tab::PullRequests,
-            "overview-tab-prs",
-            "Pull requests",
-            pr_count,
-        ),
-        (
             Tab::Worktrees,
             "overview-tab-worktrees",
             "Worktrees",
-            worktree_count,
+            worktrees::count(l),
         ),
-        (Tab::Machines, "overview-tab-machines", "Machines", 0),
     ] {
         tabs = tabs.child(
             ui::segment(title, l.overview.tab == tab, k)
                 .key(key)
                 .gap(5.)
                 .children(
-                    (counts.is_some()
-                        && count > 0
-                        && (width >= 520. || (tab == Tab::Sessions && l.overview.archived)))
+                    (count > 0 && (width >= 520. || (tab == Tab::Sessions && l.overview.archived)))
                         .then(|| {
                             text(count.to_string())
                                 .font(k.ty.small)
@@ -274,7 +255,7 @@ fn tab_bar(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
         .center_y()
         .gap(6.)
         .child(
-            tabs(s, Some((session_count, width)), k)
+            tabs(s, session_count, width, k)
                 .flex_wrap()
                 .shrink()
                 .min_w(0.),
@@ -311,7 +292,6 @@ fn tab_bar(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
         Tab::Sessions => "Filter sessions…",
         Tab::PullRequests => unreachable!(),
         Tab::Worktrees => "Filter worktrees…",
-        Tab::Machines => return controls.child(refresh),
     };
     let search = ui::picker::sidebar(
         ui::picker::input(&l.overview.search, "Filter overview", placeholder, k)

@@ -179,8 +179,8 @@ class CaptureTests(unittest.TestCase):
         toggle = {"key": "sidebar-toggle", "rect": [90, 4, 28, 32], "expanded": True}
         nav = {"key": "sidebar-navigation", "rect": [12, 44, 248, 100]}
         home = {"role": "button", "label": "Home", "rect": [6, 50, 30, 30]}
-        overview = {"role": "button", "label": "Overview", "rect": [6, 86, 30, 30]}
-        tree = {"elements": [titlebar, toggle, nav, home, overview], "viewport": [1280, 1000]}
+        prs = {"role": "button", "label": "Pull requests", "rect": [6, 86, 30, 30]}
+        tree = {"elements": [titlebar, toggle, nav, home, prs], "viewport": [1280, 1000]}
         diagnostic = "rune: chrome: traffic lights at [16.0, 17.0, 14.0, 14.0], 0 overlapping elements"
         check_window_chrome(tree, False, diagnostic)
         with self.assertRaisesRegex(ValueError, "single Home destination"):

@@ -37,7 +37,7 @@ fn palette_and_footer_share_the_same_page_and_last_mode() {
         Some("Usage")
     );
     click(&mut rt, "usage-cost");
-    click(&mut rt, "workspace-back");
+    click(&mut rt, "stats-close");
     advance(&mut rt, 0.3);
     click(&mut rt, "nav-usage");
     advance(&mut rt, 0.3);
@@ -72,6 +72,7 @@ fn usage_keeps_one_toolbar_and_stacks_the_plot_only_when_narrow() {
             "usage-tokens",
             "usage-limits",
             "stats-refresh",
+            "stats-close",
         ] {
             let e = element(&rt, key);
             assert!(
@@ -249,11 +250,20 @@ fn chart_supports_pointer_and_keyboard_and_falls_back_to_steps_for_old_history()
     });
     advance(&mut rt, 0.2);
     assert!(contains(&rt, "usage-chart", "Daily steps"));
-    for next in ["workspace-trigger", "stats-activity"] {
+    for next in ["stats-close", "workspace-trigger"] {
         key(&mut rt, Key::Tab, Mods::default());
         advance(&mut rt, 0.2);
         assert_eq!(rt.presented_focus_key(), Some(next));
     }
+    // The docked sidebar participates in tab order before the chart.
+    for _ in 0..20 {
+        key(&mut rt, Key::Tab, Mods::default());
+        if rt.presented_focus_key() == Some("stats-activity") {
+            break;
+        }
+    }
+    advance(&mut rt, 0.2);
+    assert_eq!(rt.presented_focus_key(), Some("stats-activity"));
     assert_eq!(readout(&rt), "2026-09-01 · 1 step");
     key(&mut rt, Key::End, Mods::default());
     advance(&mut rt, 0.2);

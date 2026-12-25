@@ -3,7 +3,10 @@ use crate::Workspace;
 use serde_json::json;
 
 pub(super) fn scene(state: &mut Workspace, name: &str) {
-    if name.starts_with("pr-inbox") || name.starts_with("vercel-pr-inbox") {
+    if matches!(
+        name.strip_prefix("vercel-").unwrap_or(name),
+        "pr-inbox" | "pr-inbox-blocked" | "pr-worktree"
+    ) {
         inbox(state, name);
         return;
     }
@@ -388,12 +391,13 @@ fn inbox(state: &mut Workspace, name: &str) {
         deletions: details.deletions,
         status_check_rollup: details.status_check_rollup.clone(),
     });
-    l.app.sessions[0].details = Some(caelum_protocol::SessionDetails {
-        branch: Some(details.head_ref_name.clone()),
-        branches: vec![],
-        branch_is_current: false,
-        changes: None,
-    });
+    l.app.sessions[0].details =
+        (!name.ends_with("-worktree")).then(|| caelum_protocol::SessionDetails {
+            branch: Some(details.head_ref_name.clone()),
+            branches: vec![],
+            branch_is_current: false,
+            changes: None,
+        });
     l.app
         .services
         .checkouts

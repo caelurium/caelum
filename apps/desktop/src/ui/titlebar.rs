@@ -62,6 +62,7 @@ pub(crate) fn view(
     let screen = l.panels.screen;
     let page = l.panels.placement(window_width) == Some(panels::Placement::Page);
     let split = l.shows_split(window_width);
+    let inbox = crate::overview::visible(l) && l.overview.tab == crate::overview::Tab::PullRequests;
     let threads = matches!(screen, panels::Screen::Conversation | panels::Screen::Home);
     let can_back = l.panels.history.can_go_back();
     let can_forward = l.panels.history.can_go_forward();
@@ -79,7 +80,16 @@ pub(crate) fn view(
         .build(k)
         .key("sidebar-toggle"),
     );
-    if (can_back || can_forward) && !page && screen != panels::Screen::Review {
+    if !sidebar_open {
+        leading = leading.children(ui::navigation::titlebar(l, k));
+    }
+    // Keep session history out of the inbox and review's Back slot.
+    // Home only needs the history pair when there's a forward branch.
+    if (can_forward || (can_back && screen != panels::Screen::Home))
+        && !page
+        && !inbox
+        && !l.review_visible()
+    {
         leading = leading
             .child(
                 quiet_button(&ui::BACK, "Back")
@@ -98,14 +108,9 @@ pub(crate) fn view(
                     .opacity(if can_forward { 1.0 } else { 0.35 }),
             );
     }
-    if !sidebar.is_open() {
-        leading = leading.children(
-            (!sidebar_open)
-                .then(|| ui::navigation::titlebar(l, k))
-                .into_iter()
-                .flatten(),
-        );
-    } else {
+    let compact_usage = l.panels.route_screen() == Some(panels::Screen::Stats)
+        && window_width - sidebar.shown_width() < 720.;
+    if sidebar.is_open() && !compact_usage {
         let room = sidebar.width() - cx.chrome_insets().leading - 14.0;
         leading = row()
             .w(room.max(80.0))
@@ -129,10 +134,12 @@ pub(crate) fn view(
             cx.layout_size("workspace-titlebar-tabs")
                 .map(|size| size[0]),
         ))
-    } else if screen == panels::Screen::Overview
-        && l.overview.tab == crate::overview::Tab::PullRequests
-    {
-        Some(crate::overview::tabs(s, None, k))
+    } else if inbox {
+        Some(
+            rune::text("Pull requests")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        )
     } else if screen == panels::Screen::Overview && !sidebar_open {
         Some(
             row()

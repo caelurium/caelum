@@ -37,7 +37,6 @@ pub(crate) const SCENES: &[Scene] = &[
         remote::scene(s, "remote-settings");
     }),
     ("ssh-machines", |s| remote::scene(s, "ssh-machines")),
-    ("ssh-overview", |s| remote::scene(s, "ssh-overview")),
     ("ssh-project", |s| remote::scene(s, "ssh-project")),
     ("ssh-worktree", |s| remote::scene(s, "ssh-worktree")),
     ("ssh-branches", |s| remote::scene(s, "ssh-branches")),
@@ -224,10 +223,12 @@ pub(crate) const SCENES: &[Scene] = &[
     ("review-inbox", super::review::review_inbox),
     ("pr-inbox", |s| scene(s, "pr-inbox")),
     ("pr-inbox-blocked", |s| scene(s, "pr-inbox-blocked")),
+    ("pr-worktree", |s| scene(s, "pr-worktree")),
     ("vercel-pr-inbox", |s| scene(s, "vercel-pr-inbox")),
     ("vercel-pr-inbox-blocked", |s| {
         scene(s, "vercel-pr-inbox-blocked")
     }),
+    ("vercel-pr-worktree", |s| scene(s, "vercel-pr-worktree")),
     ("session-feed-colours", |s| scene(s, "session-feed-colours")),
     ("session-feed-chats", |s| scene(s, "session-feed-chats")),
     ("session-feed-current", |s| scene(s, "session-feed-current")),
