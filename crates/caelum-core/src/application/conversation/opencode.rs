@@ -172,6 +172,14 @@ impl Conversation {
             );
             return;
         }
+        if method == "session.inbox.delivered" {
+            if let Some(id) = data["inboxID"].as_str() {
+                let id = format!("opencode-{id}");
+                if let Some(entry) = self.entries.iter_mut().rev().find(|e| e.id == id) {
+                    entry.confirm_user();
+                }
+            }
+        }
         if method == "session.synthetic" {
             if let Some(entry) = shells::synthetic(data) {
                 self.put(entry);

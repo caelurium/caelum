@@ -419,6 +419,7 @@ impl Pending {
             )
             | Self::ConversationControl(i, _, _) => *i == index,
             Self::Enqueue(i, _)
+            | Self::Steer(i)
             | Self::RemoveQueued(i, _)
             | Self::Control(i)
             | Self::Generate(i)

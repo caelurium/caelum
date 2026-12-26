@@ -26,10 +26,7 @@ mod native;
 mod opencode;
 mod worker;
 
-pub use messages::Command;
-pub use messages::Event;
-pub use messages::OpenCodeMove;
-pub use messages::Reply;
+pub use messages::{Command, Event, OpenCodeMove, Reply, Steering};
 
 /// Shared by desktop adapters; constructing this does not start a provider.
 #[derive(Clone)]
@@ -151,10 +148,10 @@ impl ProviderRuntime {
                     .map(Reply::Inbox)
                     .map_err(|e| e.to_string())
             }
-            Command::Enqueue(key, id, text, skills) => self
-                .opencode
-                .enqueue_with_skills(&key.scope.project, &key.id, id, text, skills)
-                .map_err(|e| e.to_string()),
+            Command::Enqueue(key, id, text, skills) => {
+                self.deliver_opencode(key, id, text, skills, crate::opencode::Delivery::Queue)
+            }
+            Command::Steer(key, text, target) => self.steer(key, text, target),
             Command::RemoveQueued(key, id) => self
                 .opencode
                 .cancel_queued_prompt(&key.scope.project, &key.id, id)

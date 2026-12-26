@@ -26,6 +26,7 @@ pub(crate) fn command(phase: &'static str, id: u64, command: &Command) {
         Command::Attach(key) => ("attach", Some(key)),
         Command::History(key, _) => ("history", Some(key)),
         Command::Send(key, ..) => ("send", Some(key)),
+        Command::Steer(key, ..) => ("steer", Some(key)),
         Command::Enqueue(key, ..) => ("enqueue", Some(key)),
         Command::Cancel(key) => ("cancel", Some(key)),
         Command::Inbox(key) => ("inbox", Some(key)),

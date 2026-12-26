@@ -114,6 +114,7 @@ impl Binding {
             | Command::HandoffChat(k)
             | Command::CodexControlHistory(k, _)
             | Command::Send(k, ..)
+            | Command::Steer(k, ..)
             | Command::RunOpenCodeCommand(k, ..)
             | Command::Cancel(k)
             | Command::VerifyOpenCodeMove { from: k, .. } => Some(&mut k.scope.project),

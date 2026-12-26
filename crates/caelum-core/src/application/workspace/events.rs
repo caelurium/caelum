@@ -388,6 +388,7 @@ impl Workspace {
                 }
             }
             let was_working = session.working();
+            let replacing_turn = session.stopping() && session.priority.is_some();
             let activity = session.conversation.activity;
             if method.starts_with("session.inbox.") {
                 let had_items = !session.inbox.items.is_empty();
@@ -544,7 +545,7 @@ impl Workspace {
                     | "antigravity/turnCompleted"
             ) {
                 session.focus.cancel_live();
-                if !awaiting_question {
+                if !awaiting_question && !replacing_turn {
                     session.pause_queue();
                 }
             } else if method == "session.text.ended"
@@ -554,7 +555,12 @@ impl Workspace {
                 focus_updates.push((index, false));
             }
             session.unread |= activity != session.conversation.activity;
-            if was_working && !session.working() && session.loaded() && !awaiting_question {
+            if was_working
+                && !session.working()
+                && session.loaded()
+                && !awaiting_question
+                && !replacing_turn
+            {
                 completed.push(index);
             }
             // Codex may send the same error just before the terminal turn notice.

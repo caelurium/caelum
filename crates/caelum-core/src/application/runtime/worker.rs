@@ -33,6 +33,7 @@ impl Mailboxes {
         let queue = if matches!(
             command,
             Command::Cancel(_)
+                | Command::Steer(..)
                 | Command::StopCommand { .. }
                 | Command::Remote(crate::remote::Operation::Interrupt(..))
                 | Command::Task(Task::Shell { stop: true, .. })
