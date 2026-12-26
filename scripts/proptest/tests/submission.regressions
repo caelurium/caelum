@@ -1,0 +1,4 @@
+# Retryable reconnect failure must schedule another retry.
+cc 7d9bbe655e0a74dd5ef98ae3cf5264312f6d83a636cd523c781f5c42a1b04178
+# Manual resume must clear previous retry state.
+cc 8762c558b05a3ab586671c41499bcb05970cb1a8c9c47b01b39f5d61c8cb672e
