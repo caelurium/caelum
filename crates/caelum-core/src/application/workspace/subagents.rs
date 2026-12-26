@@ -1,5 +1,29 @@
 use super::{Session, Workspace};
-use crate::application::{subagents::Subagent, FeedSession, Provider, SessionKey};
+use crate::application::{
+    conversation::timestamp_ms, subagents::Subagent, FeedSession, Provider, SessionKey,
+};
+use serde_json::Value;
+
+pub(super) enum End<'a> {
+    OpenCode(&'a str),
+    Codex(&'a Value),
+}
+
+impl<'a> End<'a> {
+    pub(super) fn from_history(provider: Provider, last: &'a Value) -> Option<(Self, u64)> {
+        match provider {
+            Provider::OpenCode if last["type"] == "idle" => Some((
+                Self::OpenCode(last["outcome"].as_str()?),
+                last["time"]["created"].as_u64()?,
+            )),
+            Provider::Codex => Some((
+                Self::Codex(last),
+                timestamp_ms(last["completedAt"].as_u64()?),
+            )),
+            _ => None,
+        }
+    }
+}
 
 impl Session {
     pub(in crate::application) fn is_subagent(&self) -> bool {
@@ -35,19 +59,45 @@ impl Workspace {
         None
     }
 
-    pub(super) fn subagent_finished(&mut self, path: &str, child: &str, outcome: &str, at: u64) {
-        let status = match outcome {
-            "succeeded" => "completed",
-            "failed" => "error",
-            "interrupted" => "cancelled",
-            _ => return,
-        };
+    pub(super) fn subagent_finished(&mut self, path: &str, child: &str, end: End<'_>, at: u64) {
         if !crate::application::subagents::valid_id(child) {
             return;
         }
+        let (provider, status, message) = match end {
+            End::OpenCode(outcome) => {
+                let status = match outcome {
+                    "succeeded" => "completed",
+                    "failed" => "error",
+                    "interrupted" => "cancelled",
+                    _ => return,
+                };
+                (Provider::OpenCode, status, None)
+            }
+            End::Codex(turn) => {
+                let (status, message) =
+                    match turn["status"].as_str().or(turn["status"]["type"].as_str()) {
+                        Some("interrupted" | "cancelled") => ("cancelled", None),
+                        state if state == Some("failed") || !turn["error"].is_null() => (
+                            "error",
+                            turn["error"]["message"].as_str().or(turn["error"].as_str()),
+                        ),
+                        Some("completed") | None => {
+                            let reply = turn["items"].as_array().and_then(|items| {
+                                items
+                                    .iter()
+                                    .rev()
+                                    .find(|item| item["type"] == "agentMessage")
+                            });
+                            ("completed", reply.and_then(|item| item["text"].as_str()))
+                        }
+                        _ => return,
+                    };
+                (Provider::Codex, status, message)
+            }
+        };
         for index in 0..self.sessions.len() {
             let owner = &self.sessions[index];
-            if owner.scope.provider == Provider::OpenCode
+            if owner.scope.provider == provider
                 && owner.scope.project == path
                 && !owner.detached()
                 && !owner.forgotten()
@@ -56,7 +106,7 @@ impl Workspace {
             {
                 self.sessions[index]
                     .conversation
-                    .finish_subagent(child, status, at);
+                    .finish_subagent(child, status, at, message);
             }
         }
     }
@@ -90,13 +140,14 @@ impl Workspace {
         let Some(index) = self.resolve_subagent(parent, entry_id) else {
             return false;
         };
-        let Some(key) = self.sessions[index].key() else {
+        let session = &self.sessions[index];
+        if !session.interactive() || session.stopping() || session.submitting() {
+            return false;
+        }
+        let Some(key) = session.key() else {
             return false;
         };
-        self.request(
-            crate::application::Command::Cancel(key),
-            super::Pending::Cancel(index),
-        );
+        self.stop_provider(index, key);
         true
     }
 
@@ -222,7 +273,7 @@ impl Workspace {
             scope: scope.clone(),
             id: child.clone(),
         };
-        if scope.provider != Provider::OpenCode
+        if !matches!(scope.provider, Provider::OpenCode | Provider::Codex)
             || owner.has_previous_key(&key)
             || (scope == owner.scope && owner.remote_id.as_deref() == Some(&child))
         {

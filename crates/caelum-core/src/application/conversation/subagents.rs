@@ -4,7 +4,9 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{json, Value};
 
 use super::{set_metadata, Conversation, Entry, EntryKind};
-use crate::application::subagents::{child_id, valid_id};
+use crate::application::subagents::{child_id, opencode_id};
+
+pub(super) mod codex;
 
 impl Conversation {
     /// The inbox and the live stream can deliver the same synthetic message.
@@ -26,26 +28,45 @@ impl Conversation {
     }
 
     /// The child can finish before the parent receives its report. Retire only
-    /// launches covered by that execution; the report still owns the output.
+    /// launches covered by that execution. Codex may include the reply here.
     pub(in crate::application) fn finish_subagent(
         &mut self,
         child: &str,
         status: &'static str,
         at: u64,
+        message: Option<&str>,
     ) {
         let mut changed = false;
         for entry in &mut self.entries {
-            if entry.complete()
-                || entry.previous_thread.is_some()
+            if entry.previous_thread.is_some()
                 || child_id(entry) != Some(child)
-                || entry.started_at.is_none_or(|start| start > at)
+                || entry
+                    .started_at
+                    .map_or(!codex::is_task(entry), |start| start > at)
                 || observed_at(entry).is_some_and(|observed| observed > at)
+            {
+                continue;
+            }
+            if entry.complete()
+                && !(codex::is_task(entry)
+                    && (entry.status() == status || entry.status() == "completed")
+                    && entry.output.is_empty()
+                    && entry.error.is_empty()
+                    && message.is_some())
             {
                 continue;
             }
             clear_report(entry);
             entry.set_progress(true, status);
             entry.metadata["status"] = status.into();
+            if let Some(message) = message {
+                if status == "error" {
+                    entry.error = message.into();
+                } else {
+                    entry.output = message.into();
+                    entry.history_output.clone_from(&entry.output);
+                }
+            }
             set_report_time(entry, Some(at));
             changed = true;
         }
@@ -59,11 +80,17 @@ pub(super) fn tool(entry: &mut Entry) {
     if entry.name != "subagent" {
         return;
     }
+    if entry.metadata["sessionID"]
+        .as_str()
+        .is_some_and(|id| !opencode_id(id))
+    {
+        entry.metadata.as_object_mut().unwrap().remove("sessionID");
+    }
     // A follow-up already names its child in the input. Its launch receipt
     // can be missing when the stream reconnects mid-call.
     if entry.metadata["sessionID"].is_null() && entry.input.trim_end().ends_with('}') {
         let input = serde_json::from_str::<Value>(&entry.input).unwrap_or_default();
-        if let Some(id) = input["sessionID"].as_str().filter(|id| valid_id(id)) {
+        if let Some(id) = input["sessionID"].as_str().filter(|id| opencode_id(id)) {
             set_metadata(entry, "sessionID", id);
         }
     }
@@ -94,7 +121,7 @@ pub(super) fn report(data: &Value, inbox_id: Option<&str>, created: Option<u64>)
     }
     let child = data["metadata"]["childID"]
         .as_str()
-        .filter(|id| valid_id(id))?;
+        .filter(|id| opencode_id(id))?;
     let id = inbox_id
         .or(data["id"].as_str())
         .map(str::to_owned)
@@ -170,6 +197,13 @@ pub(super) fn report_order(entry: &Entry) -> (bool, Option<u64>) {
 }
 
 pub(super) fn reconcile(entries: &mut Vec<Entry>) {
+    if entries
+        .iter()
+        .rev()
+        .any(|entry| entry.previous_thread.is_none() && codex::is_task(entry))
+    {
+        return codex::reconcile(entries);
+    }
     if !entries.iter().any(|entry| {
         entry.metadata["source"] == "subagent" || (child_id(entry).is_some() && !entry.complete())
     }) {

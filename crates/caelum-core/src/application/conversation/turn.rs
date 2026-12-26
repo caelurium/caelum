@@ -1,7 +1,8 @@
 use serde_json::Value;
 
 use super::{
-    provider_started_at, set_metadata, set_output_duration, Conversation, Entry, EntryKind,
+    agent_name, array, codex_item, provider_started_at, set_metadata, set_output_duration,
+    subagents::codex, timestamp_ms, Conversation, Entry, EntryKind,
 };
 
 #[derive(Debug)]
@@ -29,6 +30,57 @@ pub(super) fn tag_turn(entry: &mut Entry, turn: Option<&str>) {
 
 pub(super) fn tag_event(entry: &mut Entry, data: &Value, active: Option<&str>) {
     tag_turn(entry, data["turnId"].as_str().or(active));
+}
+
+pub(super) fn codex_entries(turn: &Value, tasks_only: bool) -> impl Iterator<Item = Entry> + '_ {
+    let items = array(&turn["items"]);
+    let last_reply = items
+        .iter()
+        .rposition(|item| item["type"] == "agentMessage");
+    let start = turn["startedAt"]
+        .as_u64()
+        .or(turn["createdAt"].as_u64())
+        .map(timestamp_ms);
+    let end = turn["completedAt"]
+        .as_u64()
+        .or(turn["endedAt"].as_u64())
+        .map(timestamp_ms);
+    let complete =
+        turn["status"].as_str().or(turn["status"]["type"].as_str()) != Some("inProgress");
+    items
+        .iter()
+        .enumerate()
+        .filter(move |(_, item)| !tasks_only || codex::is_item(item))
+        .flat_map(move |(position, item)| {
+            codex_item(item, complete)
+                .into_iter()
+                .map(move |mut entry| {
+                    entry.started_at = entry.started_at.or(start);
+                    tag_turn(&mut entry, turn["id"].as_str());
+                    if codex::is_task(&entry) && entry.complete() {
+                        if let Some(end) = end {
+                            set_metadata(&mut entry, "ended", end);
+                        }
+                    } else if entry.kind() == EntryKind::Assistant {
+                        if entry.metadata["agent"].is_null() {
+                            if let Some(agent) = agent_name(&turn["agent"]) {
+                                set_metadata(&mut entry, "agent", agent);
+                            }
+                        }
+                        if Some(position) == last_reply {
+                            if let (Some(start), Some(end)) = (start, end) {
+                                set_metadata(&mut entry, "ended", end);
+                                set_metadata(
+                                    &mut entry,
+                                    "outputDurationMs",
+                                    end.saturating_sub(start),
+                                );
+                            }
+                        }
+                    }
+                    entry
+                })
+        })
 }
 
 impl Timing {

@@ -54,6 +54,47 @@ impl Drop for TestDirectory {
 const PYTHON_FAKE_SERVER: &str = include_str!("tests/fixtures/server.py");
 
 #[test]
+fn codex_subagents_are_scoped_resumable_and_interruptible_but_not_sidebar_roots() {
+    let dir = TestDirectory::new();
+    let root = dir.project().canonicalize().unwrap();
+    fs::write(root.join("subagents"), "").unwrap();
+    let provider = CodexProvider::with_executable(
+        Arc::new(ProcessRegistry::default()),
+        ApprovalBroker::default(),
+        QuestionBroker::default(),
+        dir.fake_codex(true),
+    );
+    let events = provider.subscribe();
+    let roots = provider.list_sessions(&root).unwrap().threads;
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0].id, "thread-existing");
+    for id in ["thread-worker", "thread-unindexed"] {
+        let history = provider.session_history(&root, id, None).unwrap();
+        assert_eq!(history.data[0]["items"][0]["text"], "From the child");
+        assert_eq!(history.is_working, Some(true));
+        let session = provider.resume_session(&root, id).unwrap();
+        assert_eq!(session.thread.id, id);
+        assert_eq!(session.model.as_deref(), Some("worker-model"));
+        if id == "thread-worker" {
+            assert!(provider.ensure_checkout_idle(&root).is_err());
+        }
+        provider.cancel_turn(&root, id).unwrap();
+        let event = events.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(event.method, "turn/completed");
+        assert_eq!(event.params["threadId"], id);
+        assert_eq!(event.params["turn"]["id"], format!("turn-{id}"));
+    }
+    provider.ensure_checkout_idle(&root).unwrap();
+    for id in ["foreign-thread", "wrong-id", "unlisted-root"] {
+        assert!(matches!(
+            provider.cancel_turn(&root, id),
+            Err(CodexError::ThreadNotInProject)
+        ));
+    }
+    provider.shutdown();
+}
+
+#[test]
 fn bounded_fork_rejects_older_servers_and_revalidates_the_thread_checkout_and_activity() {
     for old in [true, false] {
         let dir = TestDirectory::new();

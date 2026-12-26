@@ -1,4 +1,4 @@
-use super::{update_summary, Pending, Session, Workspace};
+use super::{subagents::End, update_summary, Pending, Session, Workspace};
 use crate::application::{Command, Entry, Provider, Summary};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use caelum_protocol::SessionHistoryPage;
@@ -342,19 +342,16 @@ impl Workspace {
         // Only the latest, still-current page can attest to its last execution.
         if !older
             && session.revision == revision
-            && session.scope.provider == Provider::OpenCode
             && session.is_subagent()
             && page.is_working == Some(false)
             && !session.working()
         {
-            if let Some(end) = page.data.last().filter(|m| m["type"] == "idle") {
-                if let (Some(key), Some(outcome), Some(at)) = (
-                    session.key(),
-                    end["outcome"].as_str(),
-                    end["time"]["created"].as_u64(),
-                ) {
-                    self.subagent_finished(&key.scope.project, &key.id, outcome, at);
-                }
+            let end = page
+                .data
+                .last()
+                .and_then(|last| End::from_history(session.scope.provider, last));
+            if let (Some(key), Some((end, at))) = (session.key(), end) {
+                self.subagent_finished(&key.scope.project, &key.id, end, at);
             }
         }
     }

@@ -114,51 +114,7 @@ impl Conversation {
         let entries = match provider {
             Provider::Codex => data
                 .iter()
-                .flat_map(|turn| {
-                    let items = array(&turn["items"]);
-                    let final_assistant = items
-                        .iter()
-                        .rposition(|item| item["type"] == "agentMessage");
-                    let turn_started = turn["createdAt"].as_u64().map(timestamp_ms);
-                    let turn_ended = turn["completedAt"]
-                        .as_u64()
-                        .or(turn["endedAt"].as_u64())
-                        .map(timestamp_ms);
-                    items
-                        .iter()
-                        .enumerate()
-                        .filter_map(move |(position, item)| {
-                            codex::item(
-                                item,
-                                turn["status"].as_str().or(turn["status"]["type"].as_str())
-                                    != Some("inProgress"),
-                            )
-                            .map(|mut entry| {
-                                entry.started_at = entry.started_at.or(turn_started);
-                                turn::tag_turn(&mut entry, turn["id"].as_str());
-                                if entry.kind() == EntryKind::Assistant {
-                                    if let Some(agent) = agent_name(&item["agent"])
-                                        .or_else(|| agent_name(&item["metadata"]["agent"]))
-                                        .or_else(|| agent_name(&turn["agent"]))
-                                    {
-                                        set_metadata(&mut entry, "agent", agent);
-                                    }
-                                    if Some(position) == final_assistant {
-                                        if let (Some(start), Some(end)) = (turn_started, turn_ended)
-                                        {
-                                            set_metadata(&mut entry, "ended", Value::from(end));
-                                            set_metadata(
-                                                &mut entry,
-                                                "outputDurationMs",
-                                                Value::from(end.saturating_sub(start)),
-                                            );
-                                        }
-                                    }
-                                }
-                                entry
-                            })
-                        })
-                })
+                .flat_map(|turn| turn::codex_entries(turn, false))
                 .collect(),
             Provider::OpenCode => data
                 .iter()
@@ -353,9 +309,13 @@ impl Conversation {
             "thread/compacted" => self.clear_context_usage(event_at()),
             "turn/plan/updated" => self.apply_plan_value(&data["plan"], event_at()),
             "item/started" | "item/completed" => {
-                if let Some(mut entry) = codex::item(&data["item"], method == "item/completed") {
+                for mut entry in codex_item(&data["item"], method == "item/completed") {
                     turn::tag_event(&mut entry, data, self.codex_turn.as_deref());
-                    let at = event_at();
+                    let at = data["_created"]
+                        .as_u64()
+                        .or(data["completedAtMs"].as_u64())
+                        .or(data["startedAtMs"].as_u64())
+                        .unwrap_or_else(super::presentation::now);
                     if !entry.complete() {
                         entry.started_at = Some(at);
                     } else {
@@ -365,11 +325,11 @@ impl Conversation {
                         .entries
                         .iter()
                         .any(|e| e.id == entry.id && e.complete());
-                    if !already_complete || entry.complete() {
+                    if !already_complete || entry.complete() || entry.background() {
                         if !already_complete && context::successful_compaction(&entry) {
                             self.clear_context_usage(at);
                         }
-                        if !entry.complete() {
+                        if !entry.complete() && !entry.background() {
                             self.set_working(true);
                         }
                         self.put(entry);
@@ -478,6 +438,11 @@ impl Conversation {
             }
             "thread/status/changed" => self.set_working(data["status"]["type"] == "active"),
             "turn/completed" => {
+                // A reconnect can deliver the turn snapshot without the last
+                // item/completed (notably a wait for several children).
+                for entry in turn::codex_entries(&data["turn"], true) {
+                    self.put(entry);
+                }
                 self.settle_at(event_at());
                 if self.failure.notice().is_some() {
                     self.activity += 1;
@@ -515,7 +480,7 @@ fn agent_name(value: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn timestamp_ms(timestamp: u64) -> u64 {
+pub(super) fn timestamp_ms(timestamp: u64) -> u64 {
     if timestamp < 10_000_000_000 {
         timestamp.saturating_mul(1000)
     } else {
@@ -531,6 +496,16 @@ pub(super) fn provider_started_at(data: &Value) -> u64 {
         .or_else(|| data["turn"]["createdAt"].as_u64().map(timestamp_ms))
         .or_else(|| data["turn"]["startedAt"].as_u64().map(timestamp_ms))
         .unwrap_or_else(super::presentation::now)
+}
+
+fn codex_item(item: &Value, complete: bool) -> Vec<Entry> {
+    let Some(id) = item["id"].as_str() else {
+        return Vec::new();
+    };
+    if subagents::codex::is_item(item) {
+        return subagents::codex::items(item, format!("codex-{id}"), complete);
+    }
+    codex::item(item, complete).into_iter().collect()
 }
 
 fn opencode_message(message: &Value) -> Vec<Entry> {

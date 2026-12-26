@@ -176,8 +176,7 @@ impl Live {
         {
             return None;
         }
-        let peek = provider == Provider::OpenCode
-            && self.panels.screen == crate::panels::Screen::Conversation
+        let peek = self.panels.screen == crate::panels::Screen::Conversation
             && !self.base_obscured()
             && !self.expanded.is_disjoint(&self.visible_entries)
             && self.app.selected.is_some_and(|i| {

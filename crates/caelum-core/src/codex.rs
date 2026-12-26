@@ -20,11 +20,13 @@ mod sandbox;
 mod sessions;
 #[cfg(all(test, unix))]
 mod tests;
+mod threads;
 mod titles;
 pub(crate) use titles::thread_title;
 mod transport;
 mod websocket;
 
+use threads::ThreadList;
 use transport::spawn_reader;
 
 use crate::{
@@ -272,10 +274,14 @@ impl CodexProvider {
                 .unwrap_or_else(|p| p.into_inner())
                 .is_empty();
             if starting
-                || Self::list_sessions_on(&self.project(&path)?, &connection, false)?
-                    .threads
-                    .iter()
-                    .any(|thread| thread.is_working)
+                || Self::list_sessions_on(
+                    &self.project(&path)?,
+                    &connection,
+                    ThreadList::WithSubagents,
+                )?
+                .threads
+                .iter()
+                .any(|thread| thread.is_working)
             {
                 return Err(CodexError::Protocol(
                     "Stop running Codex sessions before removing this worktree.".into(),
@@ -453,39 +459,26 @@ impl CodexProvider {
         if let Some(access) = &self.inner.remote {
             // Resubscribing active threads lets Codex reissue its own pending
             // requests, even for a background session. Never restart a turn.
-            let subscribed = Self::list_sessions_on(project, &connection, false).and_then(|list| {
-                for thread in list.threads.into_iter().filter(|t| t.is_working) {
-                    match connection.request(
-                        "thread/resume",
-                        json!({"threadId":thread.id,"excludeTurns":true}),
-                    ) {
-                        Ok(_) | Err(CodexError::Rpc(_)) => {}
-                        Err(error) => return Err(error),
-                    }
-                }
-                Ok(())
-            });
+            let subscribed =
+                Self::list_sessions_on(project, &connection, ThreadList::WithSubagents).and_then(
+                    |list| {
+                        for thread in list.threads.into_iter().filter(|t| t.is_working) {
+                            match connection.request(
+                                "thread/resume",
+                                json!({"threadId":thread.id,"excludeTurns":true}),
+                            ) {
+                                Ok(_) | Err(CodexError::Rpc(_)) => {}
+                                Err(error) => return Err(error),
+                            }
+                        }
+                        Ok(())
+                    },
+                );
             if let Err(e) = subscribed {
                 connection.close(&self.inner.processes);
                 return Err(e);
             }
             access.codex_used.store(true, Ordering::Release);
-        }
-        Ok(connection)
-    }
-
-    fn connection_for_thread(
-        &self,
-        project: &Project,
-        thread_id: &str,
-    ) -> Result<Arc<CodexConnection>, CodexError> {
-        let mut connection = self.connection(project)?;
-        if !connection.owns_thread(thread_id) {
-            self.list_sessions(project.path())?;
-            connection = self.connection(project)?;
-        }
-        if !connection.owns_thread(thread_id) {
-            return Err(CodexError::ThreadNotInProject);
         }
         Ok(connection)
     }
