@@ -1,5 +1,5 @@
 //! Reconnect provider-moved sessions without changing their stable local slots.
-use super::{Pending, Workspace};
+use super::{scratch, Pending, Session, Workspace};
 use crate::application::{Command, OpenCodeMove, Provider, Reply, Scope, SessionKey, Task};
 use crate::remote::native::{checkout_id, runner_project};
 
@@ -56,6 +56,25 @@ impl Relocation {
             | Self::Checking { request, .. }
             | Self::Verified { request, .. } => *request,
         }
+    }
+}
+
+impl Session {
+    // OpenCode moved the existing backend. Manual attachment would detach it.
+    fn promote_relocated_chat(&mut self) -> bool {
+        if !self.unbound
+            || self.scope.provider != Provider::OpenCode
+            || self.remote_id.is_none()
+            || self.external.is_some()
+            || self.forgotten()
+            || self.relocation.pending()
+            || checkout_id(&self.scope.project).is_some()
+            || scratch::is_scratch(&self.scope.project)
+        {
+            return false;
+        }
+        self.unbound = false;
+        true
     }
 }
 
@@ -327,20 +346,19 @@ impl Workspace {
         {
             return;
         }
-        let root = self
-            .group_path(if open {
-                &change.project.path
-            } else {
-                &change.from.scope.project
-            })
-            .to_owned();
         let source_open = self.project_is_open(&change.from.scope.project);
+        // A Git-verified checkout can inherit a project, never a scratch directory.
+        if !open && !self.sessions[index].unbound {
+            let root = self.group_path(&change.from.scope.project).to_owned();
+            self.project_roots.insert(change.project.path.clone(), root);
+        }
 
         self.pending
             .retain(|_, pending| !pending.location_read(index));
         let session = &mut self.sessions[index];
         session.detach_shells(&mut self.services);
         session.scope.project.clone_from(&change.project.path);
+        let promoted = session.promote_relocated_chat();
         session.observe_archive(change.archived, request);
         session.cancel_history_read();
         session.error = None;
@@ -352,37 +370,34 @@ impl Workspace {
         self.remembered.retain(|_, remembered| *remembered != index);
         self.remembered_checkouts
             .retain(|_, remembered| *remembered != index);
-        self.remembered
-            .entry(scope.project.clone())
-            .or_insert(index);
-        self.remembered_checkouts
-            .entry(scope.project.clone())
-            .or_insert(index);
-        if !open {
-            self.project_roots
-                .insert(change.project.path.clone(), root.clone());
-            if source_open {
-                self.projects.push(change.project);
-            }
+        let visible = open || source_open || promoted;
+        if !open && visible {
+            self.projects.push(change.project);
         }
-        if self.selected == Some(index) {
-            self.active_project = Some(scope.project.clone());
-            self.remembered.insert(scope.project.clone(), index);
-            self.remembered_checkouts
-                .insert(scope.project.clone(), index);
-            if remote {
-                self.remember_native_session(index);
-            } else {
-                self.remembered.insert(root, index);
-            }
-        }
+        self.remember_session_project(index);
         self.refresh(index);
         self.refresh_choices_for(scope.clone());
         self.detail_queue.push(index);
-        if open || source_open {
+        if visible {
             self.task(Task::Git {
                 project: scope.project,
             });
+        }
+    }
+
+    /// Older versions saved the verified directory but kept the General flag.
+    /// Repair only the existing local owner; never infer a move from a listing.
+    pub(super) fn reconcile_relocated_chat(&mut self, index: usize, request: u64) {
+        let session = &self.sessions[index];
+        if !session.unbound
+            || request <= session.relocation.request()
+            || self.closed_since(&session.scope.project, request)
+            || !self.project_is_open(&session.scope.project)
+        {
+            return;
+        }
+        if self.sessions[index].promote_relocated_chat() {
+            self.remember_session_project(index);
         }
     }
 }

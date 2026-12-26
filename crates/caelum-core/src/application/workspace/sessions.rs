@@ -601,28 +601,41 @@ impl Workspace {
             }
             self.navigation += 1;
         }
-        let Some(session) = self.sessions.get(index) else {
-            return;
-        };
-        if session.unbound {
-            self.active_project = None;
-        } else {
-            self.active_project = Some(session.scope.project.clone());
-            if !session.is_subagent() {
-                self.remembered.insert(session.scope.project.clone(), index);
-                self.remembered_checkouts
-                    .insert(session.scope.project.clone(), index);
-                if let Some(root) = self.project_roots.get(&session.scope.project) {
-                    self.remembered.insert(root.clone(), index);
-                }
-            }
-        }
         self.selected = Some(index);
+        self.remember_session_project(index);
+        let session = &self.sessions[index];
         if !self.project_vm_stopped(&session.scope.project) {
             if !session.loaded() || session.disconnected {
                 self.refresh(index);
             }
             self.restore_previous_pages(index);
+        }
+    }
+
+    pub(super) fn remember_session_project(&mut self, index: usize) {
+        let session = &self.sessions[index];
+        let project = &session.scope.project;
+        if self.selected != Some(index) {
+            // A background move must not replace the user's last selection.
+            if !session.unbound && session.can_open_tab() {
+                self.remembered.entry(project.clone()).or_insert(index);
+                self.remembered_checkouts
+                    .entry(project.clone())
+                    .or_insert(index);
+            }
+            return;
+        }
+        if session.unbound {
+            self.active_project = None;
+            return;
+        }
+        self.active_project = Some(project.clone());
+        if !session.is_subagent() {
+            self.remembered.insert(project.clone(), index);
+            self.remembered_checkouts.insert(project.clone(), index);
+            if let Some(root) = self.project_roots.get(project) {
+                self.remembered.insert(root.clone(), index);
+            }
         }
         self.remember_native_session(index);
     }
@@ -652,12 +665,12 @@ impl Workspace {
                 continue;
             }
             if scope.provider == Provider::OpenCode {
-                if let Some(index) = self
-                    .opencode_session(&scope.project, &summary.key.id)
-                    .filter(|&i| self.sessions[i].scope != *scope)
-                {
-                    self.check_discovered_move(index, &scope.project, request);
-                    continue;
+                if let Some(index) = self.opencode_session(&scope.project, &summary.key.id) {
+                    if self.sessions[index].scope != *scope {
+                        self.check_discovered_move(index, &scope.project, request);
+                        continue;
+                    }
+                    self.reconcile_relocated_chat(index, request);
                 }
             }
             if let Some(parent_remote_id) = summary.parent_id {

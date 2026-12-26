@@ -20,6 +20,13 @@ fn scratch_root() -> PathBuf {
     base.join("scratch")
 }
 
+pub(super) fn is_scratch(project: &str) -> bool {
+    let path = Path::new(project);
+    let root = scratch_root();
+    // Project::open resolves symlinks, while a General session stores the allocated path.
+    path.starts_with(&root) || root.canonicalize().is_ok_and(|root| path.starts_with(root))
+}
+
 /// Shared scratch directory used for Home's model/provider choice scope when no project is picked.
 pub fn home_scratch_path() -> String {
     let dir = scratch_root().join("general");
