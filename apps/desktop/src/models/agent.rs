@@ -2,13 +2,21 @@ use super::{Menu, Owner, blur, close};
 use crate::{
     Workspace,
     live::{Live, live, live_mut},
-    select::{Select, agent_option_label, choice_label},
+    select::{Select, agent_option_label},
     ui,
 };
 use caelum_protocol::ProviderChoice;
 use rune::{El, ScrollSpec, col, row, text};
 use rune_kit::{Kit, Placement, ScrollBar, popover};
 use std::rc::Rc;
+
+fn choice_label(choice: &ProviderChoice) -> &str {
+    if choice.name != choice.id {
+        &choice.name
+    } else {
+        agent_option_label(&choice.id)
+    }
+}
 
 impl Owner {
     fn agents<'a>(&self, l: &'a Live) -> &'a [ProviderChoice] {

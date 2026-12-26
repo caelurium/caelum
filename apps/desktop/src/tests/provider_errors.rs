@@ -42,19 +42,38 @@ fn boat_codex_routing_rejection_offers_recovery_only_on_the_vm() {
 
 #[test]
 fn provider_errors_are_readable_copyable_and_dismissible_without_changing_the_draft() {
-    for dark in [true, false] {
+    for (provider, dark) in [
+        (Provider::OpenCode, true),
+        (Provider::OpenCode, false),
+        (Provider::Codex, true),
+        (Provider::Codex, false),
+    ] {
         let mut rt = live_runtime_size((800.0, 620.0));
         let clipboard = rune::clipboard::memory();
         rt.use_clipboard(&clipboard);
         rt.set_system_dark(dark);
         rt.update(|s, _| {
             let app = &mut s.live.as_mut().unwrap().app;
-            app.sessions[0].scope.provider = Provider::OpenCode;
+            app.sessions[0].scope.provider = provider;
             app.sessions[0].remote_id = Some("example".into());
         });
         fill(&mut rt, "live-draft-0", "Keep this café draft");
         let caret = rt.state.live.as_ref().unwrap().drafts[0].focus;
-        rt.update(|s, _| s.live.as_mut().unwrap().apply(failure()));
+        rt.update(|s, _| {
+            let event = if provider == Provider::Codex {
+                Event::Codex(caelum_protocol::CodexEvent {
+                    project_path: "/project".into(),
+                    method: "turn/completed".into(),
+                    params: json!({"threadId":"example", "turn":{"id":"failed","status":"failed",
+                        "error":{"message":"Timed out waiting for response data",
+                                 "codexErrorInfo":"serverOverloaded"}}}),
+                    request_id: None,
+                })
+            } else {
+                failure()
+            };
+            s.live.as_mut().unwrap().apply(event);
+        });
         advance(&mut rt, 0.6);
         reveal(&mut rt, "provider-error-0");
         for control in [
@@ -76,7 +95,14 @@ fn provider_errors_are_readable_copyable_and_dismissible_without_changing_the_dr
         assert!(
             labels
                 .iter()
-                .any(|label| label == "Timed out waiting for response data")
+                .any(|label| label == "Provider needs attention")
+        );
+        assert_eq!(
+            labels
+                .iter()
+                .filter(|label| *label == "Timed out waiting for response data")
+                .count(),
+            1
         );
         assert!(
             !labels
@@ -85,7 +111,11 @@ fn provider_errors_are_readable_copyable_and_dismissible_without_changing_the_dr
         );
         click(&mut rt, "copy-provider-error-0");
         let copied: serde_json::Value = serde_json::from_str(&clipboard.text().unwrap()).unwrap();
-        assert_eq!(copied["type"], "provider.transport");
+        if provider == Provider::Codex {
+            assert_eq!(copied["codexErrorInfo"], "serverOverloaded");
+        } else {
+            assert_eq!(copied["type"], "provider.transport");
+        }
         click(&mut rt, "dismiss-provider-error-0");
         assert!(rt.find("provider-error-0").is_none());
         let l = rt.state.live.as_ref().unwrap();

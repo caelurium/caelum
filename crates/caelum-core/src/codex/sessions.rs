@@ -249,18 +249,24 @@ impl CodexProvider {
                 .and_then(Value::as_array)
                 .ok_or_else(|| CodexError::Protocol("model/list has no data array".into()))?;
             models.extend(data.iter().filter_map(|model| {
-                if model.get("isDefault").and_then(Value::as_bool) == Some(true) {
-                    default_model = model
-                        .get("model")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned);
+                let id = model["model"].as_str()?;
+                if model["isDefault"] == true {
+                    default_model = Some(id.to_owned());
                 }
                 Some(ProviderModelChoice {
-                    id: model.get("model")?.as_str()?.to_owned(),
-                    name: model.get("displayName")?.as_str()?.to_owned(),
+                    id: id.to_owned(),
+                    name: model["displayName"].as_str()?.to_owned(),
                     provider: None,
-
-                    context_window: None,
+                    context_window: [
+                        "contextWindow",
+                        "context_window",
+                        "modelContextWindow",
+                        "model_context_window",
+                        "maxContextTokens",
+                        "max_context_tokens",
+                    ]
+                    .into_iter()
+                    .find_map(|key| model[key].as_u64().filter(|&n| n > 0)),
                     efforts: model
                         .get("supportedReasoningEfforts")
                         .and_then(Value::as_array)
@@ -297,6 +303,15 @@ impl CodexProvider {
         ) {
             if let Some(model) = config.pointer("/config/model").and_then(Value::as_str) {
                 default_model = Some(model.to_owned());
+            }
+            // Some app-server versions only expose the configured model's window.
+            if let Some(model) = models
+                .iter_mut()
+                .find(|m| Some(&m.id) == default_model.as_ref() && m.context_window.is_none())
+            {
+                model.context_window = config["config"]["model_context_window"]
+                    .as_u64()
+                    .filter(|&n| n > 0);
             }
         }
         Ok(ProviderChoices {

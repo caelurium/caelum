@@ -51,6 +51,7 @@ pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
     let enabled = owner.editable(l);
     let expanded = l.models.browsing().is_some();
     let effort = effort::display(model, options.effort.as_deref());
+    let effort = effort.as_deref();
     let value = effort.map_or_else(|| name.to_owned(), |level| format!("{name} · {level}"));
     let face = row()
         .min_w(48.)

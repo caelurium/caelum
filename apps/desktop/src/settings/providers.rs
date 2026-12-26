@@ -336,7 +336,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 });
             },
         )
-        .option_label(agent_option_label)
+        .option_label(|id| agent_option_label(id).into())
         .build(k, layers);
         defaults.push(
             model_row(

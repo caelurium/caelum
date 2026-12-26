@@ -140,18 +140,59 @@ pub struct ContextBreakdown {
 }
 
 impl Conversation {
-    pub(super) fn clear_context_usage(&mut self) {
+    pub(super) fn clear_context_usage(&mut self, at: u64) {
         self.used_tokens = None;
         self.token_usage = None;
+        self.usage_at = at;
     }
 
-    pub(super) fn apply_codex_usage(&mut self, usage: &Value) {
-        let last = &usage["last"];
+    pub(super) fn codex_history_usage(&mut self, turns: &[Value], older: bool) {
+        // A turn may include compaction followed by more live requests. Only
+        // backfill missing usage; the first page on resume is also prepended.
+        if self.used_tokens.is_some() || (older && !self.entries.is_empty()) {
+            return;
+        }
+        for turn in turns.iter().rev() {
+            let at = turn["completedAt"]
+                .as_u64()
+                .or(turn["startedAt"].as_u64())
+                .or(turn["createdAt"].as_u64())
+                .map(super::timestamp_ms)
+                .unwrap_or(0);
+            if at < self.usage_at {
+                return;
+            }
+            let items = super::array(&turn["items"]);
+            for part in std::iter::once(turn).chain(items.iter().rev()) {
+                if part
+                    .get("tokenUsage")
+                    .is_some_and(|usage| self.apply_codex_usage(usage))
+                {
+                    self.usage_model = turn["model"].as_str().map(str::to_owned);
+                    return;
+                }
+                if part["type"] == "contextCompaction"
+                    && super::codex::item(part, turn["status"] != "inProgress")
+                        .as_ref()
+                        .is_some_and(successful_compaction)
+                {
+                    self.clear_context_usage(at);
+                    return;
+                }
+            }
+        }
+    }
+
+    pub(super) fn apply_codex_usage(&mut self, usage: &Value) -> bool {
+        // Thread totals are cumulative; only the last request occupies the window.
+        let last = usage.get("last").unwrap_or(usage);
         if let Some(used) = last["totalTokens"].as_u64() {
             let cached_input = last["cachedInputTokens"]
                 .as_u64()
                 .or(last["cachedReadTokens"].as_u64());
-            let cache_write = last["cachedWriteTokens"].as_u64();
+            let cache_write = last["cacheWriteInputTokens"]
+                .as_u64()
+                .or(last["cachedWriteTokens"].as_u64());
             let input = last["inputTokens"].as_u64().map(|n| {
                 n.saturating_sub(cached_input.unwrap_or(0))
                     .saturating_sub(cache_write.unwrap_or(0))
@@ -172,7 +213,9 @@ impl Conversation {
                 reasoning,
             });
             self.context_window = usage["modelContextWindow"].as_u64().filter(|n| *n > 0);
+            return true;
         }
+        false
     }
 
     /// Computes exact provider totals alongside estimated per-category shares and largest items.
