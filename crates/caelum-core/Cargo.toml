@@ -22,6 +22,7 @@ semver = "1"
 serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 sha2 = "0.11"
+shell-words = "1"
 tempfile = "3"
 thiserror.workspace = true
 time = { version = "0.3", features = ["parsing"] }

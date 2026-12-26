@@ -9,6 +9,8 @@ pub(super) fn glyph(name: &str) -> &'static Icon {
         "Code" => &ui::CODE,
         "Read" => &ui::FILE,
         "Search" => &glyphs::SEARCH,
+        "MCP" => &ui::SERVER,
+        "Plan" => &ui::QUEUE,
         "Patch" => &ui::EDIT,
         "Thinking" | "Thought" => &ui::BRAIN,
         _ => &ui::TOOL,
@@ -21,6 +23,8 @@ pub(super) fn running_label(name: &str) -> &str {
         "Code" => "Running code",
         "Read" => "Reading",
         "Search" => "Searching",
+        "MCP" => "Calling",
+        "Plan" => "Planning",
         "Patch" => "Editing",
         other => other,
     }
@@ -63,6 +67,7 @@ pub(super) fn status(mut header: El, tool: &Tool, k: &Kit) -> El {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Part {
     Command,
+    Arguments,
     Error,
     Output,
 }
@@ -72,6 +77,7 @@ impl Part {
         match self {
             Self::Command if tool.name == "Code" => "Code",
             Self::Command => "Command",
+            Self::Arguments => "Arguments",
             Self::Error => "Error",
             Self::Output => "Output",
         }
@@ -81,7 +87,8 @@ impl Part {
         match self {
             Self::Error => None,
             Self::Command if tool.name == "Code" => Some("js"),
-            Self::Command if tool.name == "Run" => Some("bash"),
+            Self::Command => Some("bash"),
+            Self::Arguments => Some("json"),
             _ if tool.name == "Read" && tool.paths.len() == 1 => {
                 std::path::Path::new(&tool.paths[0]).extension()?.to_str()
             }
@@ -92,6 +99,8 @@ impl Part {
     pub(super) fn value(self, tool: &Tool) -> &str {
         match self {
             Self::Command => tool.command.as_deref().unwrap_or_default(),
+            Self::Arguments if tool.name == "MCP" && tool.input != "{}" => &tool.input,
+            Self::Arguments => "",
             Self::Error => &tool.error,
             Self::Output if tool.output == tool.error => "",
             Self::Output => &tool.output,

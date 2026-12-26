@@ -4,6 +4,8 @@ use caelum_protocol::{GitHubPullRequestDetails, GitHubStatusCheck};
 use serde_json::Value;
 
 mod activity;
+#[cfg(test)]
+mod codex_tests;
 mod entry;
 mod excerpt;
 mod overlap;
@@ -20,7 +22,7 @@ pub(in crate::application) use excerpt::message_head;
 pub use excerpt::{excerpt, latest_assistant_message, latest_message};
 pub use overlap::{EditOverlap, EditOverlaps};
 pub use progress::TurnPreview;
-pub use tool_hint::{running_step, tool_action};
+pub use tool_hint::{command_action, running_step, tool_action};
 pub(crate) use tool_hint::{tool_detail, tool_diagnostic};
 pub use turn_context::{completed_at, relative, steering, turn_prompt, turn_start};
 pub use turn_summary::{
@@ -315,11 +317,14 @@ pub(super) fn tool_label(entry: &Entry) -> &str {
         }
         EntryKind::Compaction => "Context compaction",
         _ => match entry.name.as_str() {
-            "commandExecution" | "shell" | "bash" | "exec_command" | "Background shell" => "Run",
+            "commandExecution" => command_action(entry).unwrap_or("Run"),
+            "shell" | "bash" | "exec_command" | "Background shell" => "Run",
             "execute" => "Code",
             "fileChange" | "apply_patch" | "edit" | "patch" | "write" => "Patch",
-            "read" | "read_file" => "Read",
+            "read" | "read_file" | "imageView" => "Read",
             "grep" | "glob" | "search" | "webSearch" | "websearch" => "Search",
+            "mcpToolCall" => "MCP",
+            "plan" => "Plan",
             "" => "Tool",
             other => other,
         },
@@ -328,9 +333,13 @@ pub(super) fn tool_label(entry: &Entry) -> &str {
 
 impl Tool {
     pub fn from_entry(entry: &Entry, now: u64) -> Self {
-        let mut input: Value =
-            serde_json::from_str(&entry.input).unwrap_or(Value::String(entry.input.clone()));
         let name = tool_label(entry).to_owned();
+        let action = entry.name == "commandExecution" && name != "Run";
+        let mut input = if action {
+            Value::Null
+        } else {
+            tool_hint::input(entry).unwrap_or_else(|| Value::String(entry.input.clone()))
+        };
         if name == "Run" {
             match &mut input {
                 Value::Object(fields) => {
@@ -341,34 +350,15 @@ impl Tool {
             }
         }
         let mut paths = Vec::new();
-        collect_paths(&input, &mut paths);
+        if action && name == "Read" {
+            collect_paths(&entry.metadata["commandActions"], &mut paths);
+        } else if entry.name == "imageView" && !entry.input.is_empty() {
+            paths.push(entry.input.clone());
+        } else {
+            collect_paths(&input, &mut paths);
+        }
         paths.sort();
         paths.dedup();
-        let summary = if matches!(entry.kind(), EntryKind::Reasoning | EntryKind::Compaction) {
-            entry_text(entry)
-                .lines()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or_default()
-                .trim_matches('*')
-                .into()
-        } else {
-            tool_hint::invocation(&entry.name, &input)
-                .or_else(|| {
-                    [
-                        "description",
-                        "path",
-                        "filePath",
-                        "file_path",
-                        "pattern",
-                        "query",
-                    ]
-                    .iter()
-                    .find_map(|key| input[*key].as_str())
-                })
-                .map(str::to_owned)
-                .or_else(|| input.as_str().map(str::to_owned))
-                .unwrap_or_else(|| paths.join(", "))
-        };
         let mut details = Vec::new();
         if let Some(cwd) = input["cwd"]
             .as_str()
@@ -396,16 +386,22 @@ impl Tool {
         } else {
             String::new()
         };
-        if matches!(name.as_str(), "Read" | "Run" | "Code" | "Patch") {
-            if name == "Read" {
-                for (key, label) in [("offset", "From"), ("limit", "Limit")] {
-                    if let Some(n) = input[key].as_u64() {
-                        details.push(format!("{label} {n}"));
-                    }
+        if name == "Read" {
+            for (key, label) in [("offset", "From"), ("limit", "Limit")] {
+                if let Some(n) = input[key].as_u64() {
+                    details.push(format!("{label} {n}"));
                 }
             }
-            trim_tool_input(&mut input, &name, &patch, &summary);
         }
+        let (summary, command) = if action {
+            tool_hint::action_heading(entry)
+        } else {
+            let summary = tool_hint::summary(entry, &input, &paths);
+            if matches!(name.as_str(), "Read" | "Run" | "Code" | "Patch") {
+                trim_tool_input(&mut input, &name, &patch, &summary);
+            }
+            tool_hint::heading(&name, summary)
+        };
         let input = match input {
             Value::Null => String::new(),
             Value::String(text) => text,
@@ -423,7 +419,6 @@ impl Tool {
         };
         let output = visible(&entry.output);
         let error = visible(&entry.error);
-        let (summary, command) = tool_hint::heading(&name, summary);
         Self {
             name,
             summary,
@@ -540,10 +535,13 @@ fn patch_text(input: &Value) -> String {
     if let Some(text) = input.as_str() {
         return text.into();
     }
-    for key in ["patch", "patchText", "diff"] {
+    for key in ["patch", "patchText"] {
         if let Some(text) = input[key].as_str() {
             return text.into();
         }
+    }
+    if let Some(diff) = input["diff"].as_str().filter(|s| !s.trim().is_empty()) {
+        return turn_summary::scoped_patch(input["path"].as_str(), diff);
     }
     if let Some(old) = input["oldString"].as_str().or(input["old_string"].as_str()) {
         let new = input["newString"]
@@ -556,8 +554,13 @@ fn patch_text(input: &Value) -> String {
             .chain(new.lines().map(|l| format!("+{l}\n")))
             .collect();
     }
-    if let Some(values) = input.as_array() {
-        return values.iter().map(patch_text).collect::<Vec<_>>().join("\n");
+    if let Some(values) = input.as_array().or(input["changes"].as_array()) {
+        return values
+            .iter()
+            .map(patch_text)
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
     }
     String::new()
 }

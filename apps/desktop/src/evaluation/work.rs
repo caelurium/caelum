@@ -40,10 +40,57 @@ pub(super) fn expired_shell(s: &mut Workspace) {
     ));
 }
 
+pub(super) fn codex(s: &mut Workspace) {
+    use caelum_core::application::{Provider, presentation};
+    use serde_json::json;
+
+    let l = crate::live::live_mut(s);
+    let session = &mut l.app.sessions[0];
+    session.scope.provider = Provider::Codex;
+    session.remote_id = Some("codex-work".into());
+    let c = &mut session.conversation;
+    *c = Default::default();
+    let mut items = vec![
+        json!({"id":"prompt","type":"userMessage","content":[{"text":"Check the retry timer and run the tests."}]}),
+        json!({"id":"list","type":"commandExecution","command":["/bin/zsh","-lc","ls src"],
+            "commandActions":[{"type":"listFiles","path":"src"}]}),
+        json!({"id":"search","type":"commandExecution","command":"/bin/zsh -lc 'rg retry src'",
+            "commandActions":[{"type":"search","query":"retry","path":"src"}]}),
+        json!({"id":"image","type":"imageView","path":"assets/timer.png"}),
+        json!({"id":"web","type":"webSearch","query":"Rust timer resolution"}),
+        json!({"id":"mcp","type":"mcpToolCall","server":"docs","tool":"lookup",
+            "arguments":{"symbol":"Instant"},"result":"Monotonically nondecreasing clock."}),
+        json!({"id":"git","type":"commandExecution","command":"/bin/bash -lc 'git status'",
+            "commandActions":[{"type":"unknown","command":"git status"}]}),
+    ];
+    for name in [
+        "lib", "retry", "session", "clock", "timer", "client", "poll", "error", "tests",
+    ] {
+        let path = format!("src/{name}.rs");
+        items.push(
+            json!({"id":name,"type":"commandExecution","command":["cat",path],
+            "commandActions":[{"type":"read","path":path}]}),
+        );
+    }
+    c.history(
+        Provider::Codex,
+        &[json!({"id":"turn","status":"completed","items":items})],
+        false,
+    );
+    c.apply(Provider::Codex, "item/started", &json!({
+        "_created":presentation::now().saturating_sub(12_000), "turnId":"turn",
+        "item":{"id":"verify","type":"commandExecution","command":["/bin/zsh","-lc","cargo test"]}
+    }));
+    l.sync_editors();
+}
+
 pub(super) fn fold(s: &mut Workspace, name: &str) {
     use caelum_core::application::Provider;
     use serde_json::json;
 
+    if name == "work-fold-codex" {
+        return codex(s);
+    }
     let now = caelum_core::application::presentation::now();
     let l = s.live.as_mut().unwrap();
     let start = l.feed.displayed_at().saturating_sub(195_000);

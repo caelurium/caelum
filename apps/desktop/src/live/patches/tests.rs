@@ -22,6 +22,30 @@ fn entry<'a>(live: &'a mut Live, key: &Key) -> &'a mut Entry {
 }
 
 #[test]
+fn codex_headerless_hunks_open_in_separate_native_file_previews() {
+    use caelum_core::application::Provider;
+
+    let (mut live, _) = fixture();
+    let key = (0, "codex-changes".to_owned());
+    live.app.sessions[0].conversation.history(
+        Provider::Codex,
+        &[
+            json!({"status":"completed","items":[{"id":"changes","type":"fileChange","changes":[
+                {"path":"src/timer.rs","diff":"@@ -1 +1 @@\n-old\n+new"},
+                {"path":"src/clock.rs","diff":"@@ -5 +5 @@\n-before\n+after"}
+            ]}]}),
+        ],
+        false,
+    );
+    live.visible_entries = HashSet::from([key.clone()]);
+    assert!(live.sync_patches());
+    let files = live.patches[&key].diff.files();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0].path(), "src/timer.rs");
+    assert_eq!(files[1].path(), "src/clock.rs");
+}
+
+#[test]
 fn unchanged_patch_inputs_preserve_native_state_through_output_and_status_updates() {
     let (mut live, key) = fixture();
     assert!(live.sync_patches());

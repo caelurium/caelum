@@ -1,8 +1,7 @@
 use super::excerpt::message_excerpt;
-use super::tool_hint::{executable, tool_action, tool_detail};
+use super::tool_hint::{self, executable, tool_action};
 use crate::application::{subagents, Entry, EntryKind, Provider, Session, Workspace};
 use crate::remote::{Speaker, Thread, ToolState, Turn};
-use serde_json::Value;
 
 /// A turn's status, its latest public update and its start time in Unix milliseconds, when known.
 #[derive(Debug, PartialEq, Eq)]
@@ -16,9 +15,7 @@ fn live_tool(entry: &Entry, root: &str) -> Option<String> {
     if entry.complete() || entry.name.trim().is_empty() {
         return None;
     }
-    let input: Option<Value> = (entry.input.len() <= 8192)
-        .then(|| serde_json::from_str(&entry.input).ok())
-        .flatten();
+    let input = tool_hint::preview_input(entry);
     if let Some(description) = input
         .as_ref()
         .and_then(|v| v["description"].as_str())
@@ -32,15 +29,7 @@ fn live_tool(entry: &Entry, root: &str) -> Option<String> {
             .and_then(|v| v["agent"].as_str())
             .and_then(message_excerpt);
     }
-    let detail = input
-        .as_ref()
-        .and_then(|v| tool_detail(&entry.name, v, Some(root)))
-        .or_else(|| {
-            matches!(entry.name.as_str(), "commandExecution" | "Background shell")
-                .then(|| executable(&entry.input).map(str::to_owned))
-                .flatten()
-        });
-    Some(tool_action(&entry.name, detail.as_deref()))
+    Some(tool_hint::entry_action(entry, input.as_ref(), root))
 }
 
 impl Workspace {
@@ -98,7 +87,7 @@ impl Workspace {
             preview.text = live_tool(task, &root);
             preview.started_at = preview.started_at.or(task.started_at);
         } else if let Some(shell) = session.shells.last() {
-            preview.text = Some(tool_action("shell", executable(&shell.command)));
+            preview.text = Some(tool_action("shell", executable(&shell.command).as_deref()));
             preview.started_at = preview.started_at.or(Some(shell.started_at));
         }
         preview.text = preview.text.or(prompt);

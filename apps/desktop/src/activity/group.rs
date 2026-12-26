@@ -1,6 +1,9 @@
 //! One disclosure for consecutive work. Open steps stay separate virtual rows.
 use crate::{Workspace, theme::Density, ui};
-use caelum_core::application::presentation::{self, Outcome};
+use caelum_core::application::{
+    Entry, EntryKind,
+    presentation::{self, Outcome},
+};
 use rune::{El, col, el, row, text};
 use rune_kit::Kit;
 use std::ops::Range;
@@ -12,10 +15,27 @@ pub(crate) enum Step {
 }
 
 impl Step {
+    pub(crate) fn entry(entry: &Entry) -> Option<Self> {
+        match entry.kind() {
+            EntryKind::Reasoning => Some(Self::Thought),
+            EntryKind::Tool if !entry.background() => {
+                if presentation::command_action(entry).is_some() {
+                    Some(Self::Read)
+                } else {
+                    Self::tool(&entry.name)
+                }
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn tool(name: &str) -> Option<Self> {
         if name.eq_ignore_ascii_case("subagent") || name.eq_ignore_ascii_case("background shell") {
             None
-        } else if name.eq_ignore_ascii_case("read") || name.eq_ignore_ascii_case("read_file") {
+        } else if name.eq_ignore_ascii_case("read")
+            || name.eq_ignore_ascii_case("read_file")
+            || name.eq_ignore_ascii_case("imageView")
+        {
             Some(Self::Read)
         } else {
             Some(Self::Tool)

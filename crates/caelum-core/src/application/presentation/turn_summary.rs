@@ -300,15 +300,23 @@ fn fragment_patch(old: &str, new: &str) -> String {
         .collect()
 }
 
-fn scoped_patch(path: Option<&str>, patch: &str) -> String {
+pub(super) fn scoped_patch(path: Option<&str>, patch: &str) -> String {
     let Some(path) = path.filter(|path| !path.trim().is_empty()) else {
         return patch.to_owned();
     };
-    if patch.contains("*** ") || (patch.starts_with("--- ") && patch.contains("+++ ")) {
-        patch.to_owned()
-    } else {
-        format!("--- a/{path}\n+++ b/{path}\n{patch}")
+    // Inspect the preamble, not the changed text: either can contain `*** `.
+    let mut lines = patch
+        .lines()
+        .take_while(|line| !line.starts_with("@@"))
+        .peekable();
+    while let Some(line) = lines.next() {
+        if line.starts_with("*** ")
+            || (line.starts_with("--- ") && lines.peek().is_some_and(|l| l.starts_with("+++ ")))
+        {
+            return patch.to_owned();
+        }
     }
+    format!("--- a/{path}\n+++ b/{path}\n{patch}")
 }
 
 fn merge_file(files: &mut Vec<TurnFile>, file: TurnFile) {

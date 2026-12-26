@@ -496,6 +496,10 @@ interactions = {
     "compaction-summary": ("compaction", [{"t": 0.25, "key": "compaction-0-opencode-compact"}]),
     "tool-error-expanded": ("tool-failure", [{"t": 0.25, "key": "tool-0-opencode-tool-run"}, {"t": 0.5, "type": "move", "x": 0, "y": 0}]),
     "work-fold-collapsed-hover": ("work-fold", [{"t": 0.7, "type": "move", "key": WORK_GROUP}]),
+    "work-fold-codex-expanded": ("work-fold-codex", [
+        {"t": 0.25, "key": "live-work-fold-codex-list"},
+        {"t": 0.6, "type": "move", "x": 0, "y": 0},
+    ]),
     "work-fold-hover": ("work-fold-expanded", [
         {"t": 0.15, "type": "scroll", "key": "live-transcript-0", "dy": 180, "dur": 0.15},
         {"t": 0.7, "type": "move", "key": WORK_GROUP},
@@ -531,7 +535,7 @@ scenes += ("overview-cached", "overview-image")
 scenes += ("provider-timeout", "provider-rejection")
 scenes += ("turn-summary", "turn-summary-compact", "message-actions", "steering")
 scenes += ("overlapping-edits", "overlapping-edits-many")
-scenes += ("work-fold", "work-fold-expanded", "work-fold-live", "work-fold-failed", "work-fold-exit")
+scenes += ("work-fold", "work-fold-codex", "work-fold-expanded", "work-fold-live", "work-fold-failed", "work-fold-exit")
 scenes += ("composer-skills",)
 scenes += ("shells-collapsed", "scheduled-watch", "vercel", "vercel-settings", "sidebar-projects")
 scenes += ("shell-completed", "shell-output-completed", "shell-output-expired")
@@ -855,6 +859,8 @@ EXPECTATIONS = {
     "mermaid-fallback": Expect(source=FALLBACK_SOURCE),
     "markdown-preview": Expect(MERMAID),
     "work-fold": Expect((("button", "1 thought · 1 read · 2 tool calls"),), texts=("1m 13s",)),
+    "work-fold-codex": Expect((("button", "12 reads · 4 tool calls"),), texts=("Running cargo test",), collapsed="live-work-fold-codex-list"),
+    "work-fold-codex-expanded": Expect((("button", "Search retry"), ("button", "MCP docs/lookup"))),
     "work-fold-expanded": Expect((("button", "1 thought · 1 read · 2 tool calls"), ("button", "Read src/retry.rs"))),
     "work-fold-live": Expect((("button", "1 thought · 2 reads · 3 tool calls"),), texts=("Running cargo test --workspace",), collapsed=WORK_GROUP),
     "work-fold-live-hover": Expect((("button", "1 thought · 2 reads · 3 tool calls"), ("button", "Read src/retry.rs")), texts=("Running cargo test --workspace",)),

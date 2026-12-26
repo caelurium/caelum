@@ -156,15 +156,16 @@ pub fn tool(
     let preview = patch && !live(s).collapsed_patches.contains(&(index, id.clone()));
     let open = if patch { preview } else { expanded };
     let running = presentation.outcome == Outcome::Running;
-    let reasoning = entry.kind() == EntryKind::Reasoning;
+    let narrative = entry.kind() == EntryKind::Reasoning || entry.name == "plan";
     // A search scope can be a directory. It isn't a file result to open.
     let files = !patch && presentation.name != "Search" && !presentation.paths.is_empty();
     let has_details = presentation.command.is_some()
+        || !Part::Arguments.value(&presentation).is_empty()
         || !presentation.output.is_empty()
         || !presentation.error.is_empty()
         || !presentation.details.is_empty()
         || files
-        || (reasoning && !presentation.summary.is_empty());
+        || (narrative && !presentation.summary.is_empty());
     let can_expand = patch || has_details;
     let summary = if patch {
         let count = live(s)
@@ -181,7 +182,7 @@ pub fn tool(
             .min_w(0.)
             .help(&presentation.summary),
         )
-    } else if reasoning && expanded {
+    } else if narrative && expanded {
         rune::el()
     } else {
         text(&presentation.summary)
@@ -470,7 +471,7 @@ pub fn tool(
         }
     }
     if expanded {
-        if reasoning {
+        if narrative {
             let streaming = !entry.complete() && live(s).app.sessions[index].working();
             content = content.child(
                 crate::diagrams::transcript(
@@ -505,7 +506,7 @@ pub fn tool(
                 content =
                     content.child(col().w_full().pl(27.0).scroll_x().child(paths.self_start()));
             }
-            for part in [Part::Command, Part::Error, Part::Output] {
+            for part in [Part::Command, Part::Arguments, Part::Error, Part::Output] {
                 if !part.value(&presentation).is_empty() {
                     content = content.child(tool_output(s, k, index, entry, &presentation, part));
                 }
@@ -563,7 +564,7 @@ fn tool_output(s: &Workspace, k: &Kit, index: usize, entry: &Entry, tool: &Tool,
             .min_h(24.0)
             .pr(32.0)
             .children(error.then(|| ui::caption("Error", k).color(k.c.danger.fg)))
-            .children((part == Part::Command).then(|| ui::caption(name, k)))
+            .children(matches!(part, Part::Command | Part::Arguments).then(|| ui::caption(name, k)))
             .child(
                 col()
                     .key(format!("{key}-scroll"))

@@ -22,6 +22,7 @@ impl Conversation {
         matches!(
             method,
             "item/agentMessage/delta"
+                | "item/plan/delta"
                 | "item/commandExecution/outputDelta"
                 | "item/fileChange/outputDelta"
                 | "item/reasoning/textDelta"
