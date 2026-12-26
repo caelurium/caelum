@@ -12,17 +12,8 @@ struct Service {
 impl Service {
     fn new() -> Self {
         let directory = TestDirectory::new();
-        let executable = directory.0.join("fake-opencode");
-        crate::test_support::write_executable(
-            &executable,
-            include_str!("fixtures/reads_server.py"),
-        );
-        let provider = OpenCodeProvider::with_executable(
-            Arc::new(ProcessRegistry::default()),
-            ApprovalBroker::default(),
-            QuestionBroker::default(),
-            executable,
-        );
+        let provider =
+            ServiceHome::mock(&directory.0, include_str!("fixtures/reads_server.py")).provider();
         let server = provider
             .server(&Project::open(&directory.0).unwrap())
             .unwrap();
@@ -734,10 +725,7 @@ fn relocation_keeps_repository_subdirectory_scopes() {
         let source = service.path().join("src");
 
         let slot = Arc::new(ServerSlot::default());
-        slot.connect(&service.provider.inner.processes, |_| {
-            Ok(service.server.clone())
-        })
-        .unwrap();
+        slot.connect(|_| Ok(service.server.clone())).unwrap();
         service
             .provider
             .inner

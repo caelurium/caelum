@@ -1,9 +1,6 @@
 use std::{
-    io::{self, BufRead, BufReader},
+    io::{self, BufRead},
     path::Path,
-    process::ChildStdout,
-    sync::mpsc::{self, Receiver},
-    thread,
 };
 
 use caelum_protocol::OpenCodeEvent;
@@ -47,28 +44,6 @@ where
         }
     }
     Ok(())
-}
-
-/// Only the successful handshake carries server output. EOF and read errors
-/// close the channel so no output can be interpolated into a CLI diagnostic.
-pub(super) fn capture_server_password(stdout: ChildStdout) -> Receiver<String> {
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let mut reader = BufReader::new(stdout);
-        for line in (&mut reader).lines().map_while(Result::ok) {
-            let Some(password) = line.strip_prefix("server password ") else {
-                continue;
-            };
-            if password.is_empty() || sender.send(password.to_owned()).is_err() {
-                return;
-            }
-            break;
-        }
-        drop(sender);
-        // Keep draining the pipe while the server runs.
-        let _ = io::copy(&mut reader, &mut io::sink());
-    });
-    receiver
 }
 
 pub(super) fn api_url(

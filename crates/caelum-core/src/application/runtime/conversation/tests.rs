@@ -5,18 +5,10 @@ use serde_json::Value;
 #[test]
 fn first_image_send_keeps_its_id_through_session_creation_and_the_prompt_request() {
     let dir = tempfile::tempdir().unwrap();
-    let executable = dir.path().join("fake-opencode");
-    crate::test_support::write_executable(
-        &executable,
-        include_str!("../../../opencode/tests/fixtures/managed_server.py"),
-    );
+    let service = crate::opencode::ServiceHome::managed(dir.path());
     let mut providers = ProviderRuntime::default();
-    providers.opencode = crate::opencode::OpenCodeProvider::with_executable(
-        providers.processes.clone(),
-        providers.approvals.clone(),
-        providers.questions.clone(),
-        executable,
-    );
+    providers.opencode =
+        service.with_brokers(providers.approvals.clone(), providers.questions.clone());
     let mut app = Workspace::default();
     let index = app.new_session(Scope {
         project: dir.path().to_string_lossy().into_owned(),

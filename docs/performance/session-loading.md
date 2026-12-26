@@ -5,9 +5,9 @@ recovery. Eight normal workers continue catalogues, session diffs, Git and GitHu
 discovery; two control workers handle cancellation, approvals and persistence.
 Background I/O cannot consume the conversation workers or the control workers.
 
-OpenCode connection initialization is single-flight **per checkout**. The shared
-map is locked only to find a connection slot. Service discovery, owned-process
-startup, SSE readiness and pending-question recovery run outside that map lock.
+OpenCode service startup is single-flight across local checkouts and Caelum
+instances. The shared map is locked only to find a connection slot. Each checkout
+initializes its own SSE stream and recovers pending questions outside both locks.
 Other checkouts can connect or use an existing connection during a slow attempt.
 Release/shutdown closes the slot and its attempt identity; late results cannot
 replace a newer connection or restore questions from a retired attempt. Failed
@@ -34,7 +34,7 @@ Targets are `selected`, `oldest-open` and `oldest-archived`; they must still bel
 to accessible OpenCode project directories. The supplied snapshot is read only.
 The example completes workspace load/save in memory and admits only read commands.
 It prints counts, sizes and timings, without paths, IDs or conversation contents.
-Provider connections can start owned processes when no registered service exists.
+Provider connections can start the shared background service if it is offline.
 
 Each run uses separate fresh provider adapters for:
 

@@ -46,11 +46,8 @@ impl Service {
     }
 
     fn provider(&self) -> OpenCodeProvider {
-        let mut provider = OpenCodeProvider::new(
-            Arc::new(ProcessRegistry::default()),
-            ApprovalBroker::default(),
-            QuestionBroker::default(),
-        );
+        let mut provider =
+            OpenCodeProvider::new(ApprovalBroker::default(), QuestionBroker::default());
         Arc::get_mut(&mut provider.inner).unwrap().service_file =
             Some(self.directory.0.join("service.json"));
         provider
@@ -231,10 +228,7 @@ fn retired_startup_cannot_replace_a_new_connection_or_restore_stale_questions() 
             .get(project.path())
             .unwrap()
             .clone();
-        let waiter = {
-            let processes = provider.inner.processes.clone();
-            thread::spawn(move || slot.connect(&processes, |_| panic!("retired slot reconnected")))
-        };
+        let waiter = thread::spawn(move || slot.connect(|_| panic!("retired slot reconnected")));
         let replacement = if shutdown {
             provider.shutdown();
             assert!(matches!(
@@ -270,23 +264,17 @@ fn retired_startup_cannot_replace_a_new_connection_or_restore_stale_questions() 
 #[test]
 fn failed_and_disconnected_slots_can_retry_but_closed_slots_cannot() {
     let slot = ServerSlot::default();
-    let processes = ProcessRegistry::default();
-    assert!(slot
-        .connect(&processes, |_| Err(OpenCodeError::Closed))
-        .is_err());
+    assert!(slot.connect(|_| Err(OpenCodeError::Closed)).is_err());
     let connect = |alive| {
-        let mut server = OpenCodeServer::new(None, "http://127.0.0.1:1".into(), None)?;
+        let mut server = OpenCodeServer::new("http://127.0.0.1:1".into(), None)?;
         server.alive = alive;
         Ok(Arc::new(server))
     };
-    let first = slot.connect(&processes, connect).unwrap();
+    let first = slot.connect(connect).unwrap();
     first.alive.store(false, Ordering::Release);
-    let second = slot.connect(&processes, connect).unwrap();
+    let second = slot.connect(connect).unwrap();
     assert!(!Arc::ptr_eq(&first, &second));
-    slot.close(&processes);
+    slot.close();
     assert!(!second.alive.load(Ordering::Acquire));
-    assert!(matches!(
-        slot.connect(&processes, connect),
-        Err(OpenCodeError::Closed)
-    ));
+    assert!(matches!(slot.connect(connect), Err(OpenCodeError::Closed)));
 }

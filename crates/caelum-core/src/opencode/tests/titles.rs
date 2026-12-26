@@ -9,14 +9,7 @@ fn title_regeneration_uses_native_patch_checks_ownership_and_streams_the_new_nam
     let directory = TestDirectory::new();
     let project = directory.0.join("project");
     fs::create_dir_all(&project).unwrap();
-    let executable = directory.0.join("fake-opencode");
-    crate::test_support::write_executable(&executable, include_str!("fixtures/managed_server.py"));
-    let provider = OpenCodeProvider::with_executable(
-        Arc::new(ProcessRegistry::default()),
-        ApprovalBroker::default(),
-        QuestionBroker::default(),
-        &executable,
-    );
+    let provider = ServiceHome::managed(&project).provider();
     let events = provider.subscribe();
     assert!(matches!(
         provider.regenerate_title(&project, "../ses_fake"),

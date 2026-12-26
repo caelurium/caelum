@@ -174,7 +174,6 @@ impl AgentProviders {
                 caelum_core::questions::QuestionBroker::disabled(),
             ),
             opencode: OpenCodeProvider::new(
-                Arc::clone(&processes),
                 approvals.clone(),
                 caelum_core::questions::QuestionBroker::disabled(),
             ),

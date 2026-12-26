@@ -10,7 +10,7 @@ const ROOT: &str = "/workspace";
 const ATTEMPT: &str = "con_0123456789ABCDEFGHIJKLMNOP";
 
 fn login(uri: String) -> OpenCodeServer {
-    OpenCodeServer::new(None, uri, Some("fixture".into())).unwrap()
+    OpenCodeServer::new(uri, Some("fixture".into())).unwrap()
 }
 
 fn integration(methods: Value) -> Value {
