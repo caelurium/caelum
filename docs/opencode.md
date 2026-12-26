@@ -13,7 +13,7 @@ A [Boat runner](remote-machines.md#prepare-an-opencode-runner) needs its own **S
 
 ## Connections and sessions
 
-Caelum integrates with the local OpenCode v2 server API and `/api/event` SSE stream. It attaches to a healthy registered background service so sessions running in other OpenCode clients update live. If no healthy service is available, it starts an owned `opencode serve` process per project, bound to `127.0.0.1` on an available local port.
+All local projects and worktrees share one OpenCode v2 background service. Caelum connects to the registered service or starts it with `opencode serve --service --hostname 127.0.0.1`. Each checkout has its own `/api/event` stream. The service keeps running when Caelum closes, so the next launch can reconnect to ongoing work.
 
 On a personal SSH machine, Caelum reuses or starts the SSH user’s shared OpenCode v2 service and leaves it running when you disconnect.
 
@@ -33,9 +33,9 @@ outside the recent list, paste the exact `ses_…` ID or `opencode://session/ses
 into the search field and press Enter. The link supplies only an ID; it cannot
 choose a host, credentials or directory.
 
-Caelum checks the shared service and current checkout before opening the stream
-and history together. A private fallback server cannot stand in for the shared
-service. Attach reuses an existing local tab and leaves unsent work alone.
+Caelum checks the running service and current checkout before opening the stream
+and history together. Attach requires a live registration, reuses an existing
+local tab and leaves unsent work alone.
 
 * **Live · Interactive** supports prompts, queued follow-ups, answers,
   one-shot approvals and **Cancel turn**. Cancelling affects the original
@@ -143,9 +143,9 @@ you were viewing a nested subagent.
 
 ## Server authentication
 
-Service discovery reads `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`, verifies the loopback endpoint's readiness, PID, and version through `/api/info`, and uses the registered Basic authentication password when present. The shared service remains running when Caelum closes. An explicitly configured executable uses an owned server instead.
+Caelum reads `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`, verifies the loopback endpoint's readiness, PID, and version through `/api/info`, and uses the registered Basic authentication password when present. OpenCode manages the private registration and replaces stale records when the service starts.
 
-OpenCode's managed v2 server always uses Basic authentication: when `OPENCODE_SERVER_PASSWORD` is unset, the CLI generates a random password and prints it during startup. Caelum captures that startup password privately and authenticates using OpenCode's default `opencode` username. If `OPENCODE_SERVER_PASSWORD` is set for Caelum, the managed server inherits and reuses it instead. You do not need to configure a password manually. Authentication failures and HTTP/API errors appear in the relevant session or provider surface.
+Run `opencode service status` to inspect the service. Authentication failures and HTTP/API errors appear in the relevant session or provider surface.
 
 ## Code Mode
 
@@ -267,7 +267,7 @@ Type `$` in the Home or session composer to choose an OpenCode skill for the act
 
 - Chat displays image attachments, Markdown images, and image tool results with expandable previews. Project images use scoped, bounded native reads; `media:` references use the authenticated provider connection. Internal system messages and reminder envelopes are filtered at the presentation boundary, including copy and recall.
 
-- The adapter verifies the local server by listing sessions through `GET /api/session` and scopes all session operations to the canonical project directory.
+- The adapter scopes session operations to the canonical project directory.
 - Sessions are created, restored, and listed through the v2 `/api/session` endpoints. Prompts use `/api/session/{sessionID}/prompt`; cancellation uses `/interrupt`.
 - With **Provider titles** (the default), Caelum requests a fresh title every three successful executions with `PATCH /api/session/{sessionID}` and `{"title":""}`. After 12 hours of inactivity, the first successful prompt refreshes the title and restarts the three-turn cadence. OpenCode chooses the title model and publishes `session.renamed`. Failed or interrupted executions do not count.
 - Choosing a **Session titles and progress** model in **Settings → Providers** replaces that cadence with [background updates](desktop.md). Caelum uses `POST /api/experimental/generate/text` with the selected model and bounded message excerpts, then patches the session only when the title changes. Neither mode adds conversation messages. `/rename` protects the title across restarts.
@@ -280,6 +280,6 @@ Type `$` in the Home or session composer to choose an OpenCode skill for the act
 - Available models, model-specific effort variants, primary agents and subagent profiles come from `/api/model` and `/api/agent`; `/api/model/default` resolves the default model. In **Settings → Providers → OpenCode → Subagents**, you can choose a separate model and effort for each subagent, such as `explore` or `general`. Caelum updates `agents.<id>.model` in the active OpenCode global config file and calls `/api/location/reload` (including over SFTP on Boat OpenCode VMs). New-session model, effort and agent selections are passed together to session creation, avoiding an unnecessary effort-switch history item before the first prompt. Pending model and effort selections in existing sessions are applied through `/api/session/{sessionID}/model` before the next prompt, with effort encoded as `model.variant`. Default effort omits the variant; switching models resets it. Failed submissions retain selections and the draft for retry. Model-selection events and history refreshes keep the configured model and effort current across clients. Prompts carry a client message ID so optimistic messages reconcile with persisted history.
 - Execution failures appear as session-owned, dismissible notices with readable messages and **Copy details** for the original provider error. New submissions, provider retries and resumed responses clear the notice; stale events and history reads cannot restore a superseded failure. A failure pauses queued work until explicit resume. ChatGPT token-sharing connections can reject effort-switch history with `subscription_sharing_unsupported_capability`; affected sessions may require a fresh session with the desired model and effort selected before its first prompt, or an API-key connection configured in OpenCode.
 - `permission.asked` events are shown inline in the requesting session. **Allow once** maps to OpenCode's `once` decision; denial maps to `reject`. Caelum never sends the `always` decision.
-- Owned server processes are registered for application shutdown and restarted on the next provider request after an SSE disconnect. Reconnecting to a shared service rediscovers its current registration.
+- After an SSE disconnect, the next provider request checks the current registration and reconnects.
 
 The integration follows the API exposed by the installed OpenCode binary, so API changes may require an adapter update. The running server's `/openapi.json` is the authoritative schema for that installation.
