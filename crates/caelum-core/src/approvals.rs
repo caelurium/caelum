@@ -112,6 +112,19 @@ impl ApprovalBroker {
         }
     }
 
+    /// A disconnected client cannot answer requests replayed to its successor.
+    pub(crate) fn dismiss_project(&self, provider: &str, project: &str) {
+        let mut state = self.lock();
+        if let BrokerState::Open(open) = &mut *state {
+            let before = open.pending.len();
+            open.pending
+                .retain(|(p, path, _), _| p != provider || path != project);
+            if open.pending.len() != before {
+                Self::publish(open);
+            }
+        }
+    }
+
     pub fn subscribe(&self) -> Receiver<Vec<ApprovalPrompt>> {
         let (sender, receiver) = mpsc::channel();
         let mut state = self.lock();

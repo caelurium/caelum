@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, Sender},
@@ -14,6 +14,7 @@ use caelum_protocol::CodexEvent;
 use serde_json::{json, Value};
 use thiserror::Error;
 
+mod local;
 mod requests;
 pub(crate) use requests::command_description;
 mod sandbox;
@@ -31,7 +32,7 @@ use transport::spawn_reader;
 
 use crate::{
     approvals::ApprovalBroker,
-    processes::{ProcessId, ProcessRegistry},
+    processes::ProcessRegistry,
     projects::{Project, ProjectError},
     questions::QuestionBroker,
 };
@@ -40,11 +41,9 @@ const PROVIDER_NAME: &str = "codex";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-type PendingRequests = Arc<Mutex<HashMap<String, Sender<Result<Value, String>>>>>;
 type EventSubscribers = Arc<Mutex<Vec<Sender<CodexEvent>>>>;
 
-/// Manages project-scoped Codex app-server connections and their threads.
-/// Each connection uses Codex's local stdio JSONL transport.
+/// One WebSocket per checkout, sharing a detached app-server on the local machine.
 #[derive(Clone)]
 pub struct CodexProvider {
     inner: Arc<ProviderInner>,
@@ -54,6 +53,8 @@ struct ProviderInner {
     remote: Option<Arc<crate::remote::native::Access>>,
     executable: Option<PathBuf>,
     processes: Arc<ProcessRegistry>,
+    #[cfg(test)]
+    servers: Arc<local::TestServers>,
     approvals: ApprovalBroker,
     questions: QuestionBroker,
     connections: Mutex<Option<HashMap<PathBuf, Arc<ConnectionSlot>>>>,
@@ -79,7 +80,6 @@ enum ConnectionState {
 impl ConnectionSlot {
     fn connect(
         &self,
-        processes: &ProcessRegistry,
         connect: impl FnOnce(Arc<AtomicBool>) -> Result<Arc<CodexConnection>, CodexError>,
     ) -> Result<Arc<CodexConnection>, CodexError> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -99,14 +99,14 @@ impl ConnectionSlot {
         let previous = std::mem::replace(&mut *state, ConnectionState::Connecting(alive.clone()));
         drop(state);
         if let ConnectionState::Ready(dead) = previous {
-            dead.close(processes);
+            dead.close();
         }
         let result = connect(alive);
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if matches!(*state, ConnectionState::Closed) {
             drop(state);
             if let Ok(connection) = result {
-                connection.close(processes);
+                connection.close();
             }
             return Err(CodexError::Closed);
         }
@@ -161,27 +161,28 @@ impl ConnectionSlot {
 }
 
 struct CodexConnection {
-    process_id: Option<ProcessId>,
     version: std::sync::OnceLock<semver::Version>,
+    reader: Mutex<Option<std::thread::JoinHandle<()>>>,
     writer: Arc<transport::Writer>,
-    pending: PendingRequests,
+    pending: Mutex<HashMap<String, PendingRequest>>,
     next_id: AtomicU64,
     alive: Arc<AtomicBool>,
     thread_ids: Mutex<HashSet<String>>,
-    pending_turns: Arc<Mutex<VecDeque<String>>>,
-    turn_threads: Arc<Mutex<HashMap<String, String>>>,
+    pending_turns: Mutex<VecDeque<String>>,
+    turn_threads: Mutex<HashMap<String, String>>,
+}
+
+struct PendingRequest {
+    reply: Sender<Result<Value, String>>,
+    observe_thread: Option<String>,
 }
 
 struct ReaderContext {
-    pending: PendingRequests,
-    writer: Arc<transport::Writer>,
-    alive: Arc<AtomicBool>,
+    connection: Arc<CodexConnection>,
     subscribers: EventSubscribers,
     approvals: ApprovalBroker,
     questions: QuestionBroker,
-    project_path: PathBuf,
-    pending_turns: Arc<Mutex<VecDeque<String>>>,
-    turn_threads: Arc<Mutex<HashMap<String, String>>>,
+    project: Project,
 }
 
 impl CodexProvider {
@@ -222,6 +223,8 @@ impl CodexProvider {
                 remote: None,
                 executable,
                 processes,
+                #[cfg(test)]
+                servers: Arc::default(),
                 approvals,
                 questions,
                 connections: Mutex::new(Some(HashMap::new())),
@@ -264,6 +267,7 @@ impl CodexProvider {
             .filter(|(path, _)| path.starts_with(checkout))
             .map(|(path, slot)| (path.clone(), Arc::clone(slot)))
             .collect();
+        let mut local = None;
         for (path, slot) in slots {
             let Some(connection) = slot.current() else {
                 continue;
@@ -287,6 +291,12 @@ impl CodexProvider {
                     "Stop running Codex sessions before removing this worktree.".into(),
                 ));
             }
+            local = Some(connection);
+        }
+        if self.inner.remote.is_none() && self.detached_turn_in(checkout, local)? {
+            return Err(CodexError::Protocol(
+                "Stop running Codex sessions before removing this worktree.".into(),
+            ));
         }
         Ok(())
     }
@@ -314,11 +324,11 @@ impl CodexProvider {
                 .collect::<Vec<_>>()
         };
         for connection in removed {
-            connection.close(&self.inner.processes);
+            connection.close();
         }
     }
 
-    /// Terminate every app-server process owned by this provider.
+    /// Disconnect our clients. The server owns the threads, including active turns.
     pub fn shutdown(&self) {
         let Some(connections) = self.inner.lock_connections().take() else {
             return;
@@ -328,7 +338,7 @@ impl CodexProvider {
                 .questions
                 .clear(PROVIDER_NAME, &path.to_string_lossy(), None);
             if let Some(connection) = slot.retire() {
-                connection.close(&self.inner.processes);
+                connection.close();
             }
         }
         self.inner.lock_subscribers().clear();
@@ -344,7 +354,7 @@ impl CodexProvider {
                 .or_default()
                 .clone()
         };
-        slot.connect(&self.inner.processes, |alive| self.connect(project, alive))
+        slot.connect(|alive| self.connect(project, alive))
     }
 
     fn connect(
@@ -356,79 +366,67 @@ impl CodexProvider {
             return Err(CodexError::Closed);
         }
 
-        let (process_id, writer, reader) = if let Some(access) = &self.inner.remote {
-            let url = access.codex().map_err(|error| {
-                if error.contains("CAELUM_CODEX_AUTH_REQUIRED") {
-                    CodexError::NotAuthenticated
-                } else {
-                    CodexError::Transport(error)
-                }
-            })?;
-            let (writer, reader) = websocket::open(access, &url)?;
-            (None, writer, reader)
-        } else {
+        let Some(access) = &self.inner.remote else {
             let executable = match self.inner.executable.as_deref() {
                 Some(path) if crate::executable::executable(path) => path.to_path_buf(),
                 Some(path) => return Err(CodexError::ExecutableNotFound(path.to_path_buf())),
                 None => find_codex_executable()?,
             };
             check_authentication(&executable, project.path())?;
-
-            let mut child = Command::new(&executable)
-                .env("PATH", crate::executable::path(&executable))
-                .args(["app-server", "--listen", "stdio://"])
-                .current_dir(project.path())
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|source| CodexError::StartServer {
-                    executable: executable.clone(),
-                    source,
-                })?;
-            let stdin = child.stdin.take().ok_or_else(|| {
-                CodexError::Protocol("Codex app-server stdin was not piped".into())
-            })?;
-            let stdout = child.stdout.take().ok_or_else(|| {
-                CodexError::Protocol("Codex app-server stdout was not piped".into())
-            })?;
-            let process_id = self.inner.processes.register(child)?;
-            use std::io::{BufRead, BufReader};
-            (
-                Some(process_id),
-                transport::Writer::Stdio(crate::json_lines::JsonLines::new(stdin)),
-                Box::new(BufReader::new(stdout).lines()) as transport::Messages,
-            )
+            return self.connect_local(project, &executable, alive);
         };
+        let url = access.codex().map_err(|error| {
+            if error.contains("CAELUM_CODEX_AUTH_REQUIRED") {
+                CodexError::NotAuthenticated
+            } else {
+                CodexError::Transport(error)
+            }
+        })?;
+        let (writer, reader) = websocket::open(access, &url)?;
+        let connection = self.initialize(project, alive, writer, reader)?;
+        if let Err(e) = Self::resubscribe(project, &connection, None) {
+            connection.close();
+            return Err(e);
+        }
+        access.codex_used.store(true, Ordering::Release);
+        Ok(connection)
+    }
+
+    fn initialize(
+        &self,
+        project: &Project,
+        alive: Arc<AtomicBool>,
+        writer: transport::Writer,
+        reader: transport::Messages,
+    ) -> Result<Arc<CodexConnection>, CodexError> {
         let connection = Arc::new(CodexConnection {
-            process_id,
             version: Default::default(),
+            reader: Mutex::default(),
             writer: Arc::new(writer),
-            pending: Arc::new(Mutex::new(HashMap::new())),
+            pending: Mutex::default(),
             next_id: AtomicU64::new(1),
             alive,
             thread_ids: Mutex::new(HashSet::new()),
-            pending_turns: Arc::new(Mutex::new(VecDeque::new())),
-            turn_threads: Arc::new(Mutex::new(HashMap::new())),
+            pending_turns: Mutex::default(),
+            turn_threads: Mutex::default(),
         });
 
-        spawn_reader(
+        let handle = spawn_reader(
             reader,
             ReaderContext {
-                pending: Arc::clone(&connection.pending),
-                writer: Arc::clone(&connection.writer),
-                alive: Arc::clone(&connection.alive),
+                connection: Arc::clone(&connection),
                 subscribers: Arc::clone(&self.inner.subscribers),
                 approvals: self.inner.approvals.clone(),
                 questions: self.inner.questions.clone(),
-                project_path: project.path().to_path_buf(),
-                pending_turns: Arc::clone(&connection.pending_turns),
-                turn_threads: Arc::clone(&connection.turn_threads),
+                project: project.clone(),
             },
         );
+        if !project.is_remote() {
+            *connection.reader.lock().unwrap_or_else(|p| p.into_inner()) = Some(handle);
+        }
 
         let init_result = connection
-            .request(
+            .request_timeout(
                 "initialize",
                 json!({
                     "capabilities": { "experimentalApi": true },
@@ -438,8 +436,18 @@ impl CodexProvider {
                         "version": env!("CARGO_PKG_VERSION")
                     }
                 }),
+                if project.is_remote() {
+                    REQUEST_TIMEOUT
+                } else {
+                    Duration::from_secs(10)
+                },
             )
             .and_then(|info| {
+                if !project.is_remote() && !info["userAgent"].is_string() {
+                    return Err(CodexError::Protocol(
+                        "Invalid Codex initialize response".into(),
+                    ));
+                }
                 if let Some(version) = info["userAgent"]
                     .as_str()
                     .and_then(|s| s.split_whitespace().next())
@@ -452,35 +460,60 @@ impl CodexProvider {
                 Ok(Value::Null)
             });
         if let Err(error) = init_result {
-            connection.close(&self.inner.processes);
+            connection.close();
             return Err(error);
         }
-
-        if let Some(access) = &self.inner.remote {
-            // Resubscribing active threads lets Codex reissue its own pending
-            // requests, even for a background session. Never restart a turn.
-            let subscribed =
-                Self::list_sessions_on(project, &connection, ThreadList::WithSubagents).and_then(
-                    |list| {
-                        for thread in list.threads.into_iter().filter(|t| t.is_working) {
-                            match connection.request(
-                                "thread/resume",
-                                json!({"threadId":thread.id,"excludeTurns":true}),
-                            ) {
-                                Ok(_) | Err(CodexError::Rpc(_)) => {}
-                                Err(error) => return Err(error),
-                            }
-                        }
-                        Ok(())
-                    },
-                );
-            if let Err(e) = subscribed {
-                connection.close(&self.inner.processes);
-                return Err(e);
-            }
-            access.codex_used.store(true, Ordering::Release);
-        }
         Ok(connection)
+    }
+
+    // Resuming a loaded thread subscribes this socket to live events, unfinished
+    // items and outstanding server requests without submitting another turn.
+    fn resubscribe(
+        project: &Project,
+        connection: &CodexConnection,
+        loaded: Option<Vec<Value>>,
+    ) -> Result<(), CodexError> {
+        let threads = match loaded {
+            // The live set also covers turns not yet indexed by thread/list.
+            Some(threads) => threads
+                .iter()
+                .filter(|t| {
+                    threads::in_checkout(t, project) && !t["ephemeral"].as_bool().unwrap_or(false)
+                })
+                .filter(|t| {
+                    matches!(t["source"].as_str(), Some("cli" | "vscode" | "appServer"))
+                        || t["source"].is_null()
+                        || threads::is_subagent(t)
+                })
+                .filter_map(threads::thread_info)
+                .collect(),
+            None => Self::list_sessions_on(project, connection, ThreadList::WithSubagents)?.threads,
+        };
+        for thread in threads.into_iter().filter(|t| t.is_working) {
+            connection.remember_thread(&thread.id);
+            match connection.request(
+                "thread/resume",
+                json!({"threadId":thread.id,"excludeTurns":true}),
+            ) {
+                Ok(result) => {
+                    if !project.is_remote()
+                        && (result["thread"]["id"] != thread.id
+                            || !threads::in_checkout(&result["thread"], project))
+                    {
+                        return Err(CodexError::ThreadNotInProject);
+                    }
+                }
+                Err(CodexError::Rpc(_)) if project.is_remote() => {}
+                Err(error @ CodexError::Rpc(_)) => {
+                    // The turn may have finished between discovery and resume.
+                    if connection.owned_thread(project, &thread.id, true).is_err() {
+                        return Err(error);
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 }
 
@@ -496,7 +529,7 @@ impl Drop for ProviderInner {
         };
         for (path, slot) in connections {
             if let Some(connection) = slot.retire() {
-                connection.close(&self.processes);
+                connection.close();
             }
             self.questions
                 .clear(PROVIDER_NAME, &path.to_string_lossy(), None);
@@ -505,13 +538,13 @@ impl Drop for ProviderInner {
 }
 
 impl CodexConnection {
-    fn close(&self, processes: &ProcessRegistry) {
+    fn close(&self) {
         self.alive.store(false, Ordering::Release);
-        if let Some(id) = self.process_id {
-            let _ = processes.terminate(id);
-        }
-        if let transport::Writer::WebSocket(_, stop, _) = self.writer.as_ref() {
-            stop.send_replace(true);
+        self.writer.stop.send_replace(true);
+        // Finish clearing local request callbacks before a new client can take
+        // their place. VM sockets are driven by the remote runtime itself.
+        if let Some(reader) = self.reader.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            let _ = reader.join();
         }
     }
 }
@@ -599,8 +632,8 @@ pub enum CodexError {
     EmptyPrompt,
     #[error("Codex provider is shutting down")]
     Closed,
-    #[error(transparent)]
-    Process(#[from] crate::processes::ProcessError),
+    #[error("could not manage the local Codex app-server: {0}")]
+    Local(#[from] std::io::Error),
 }
 
 impl ProviderInner {

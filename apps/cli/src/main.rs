@@ -333,8 +333,8 @@ impl AgentProviders {
 
 impl Drop for AgentProviders {
     fn drop(&mut self) {
-        self.approvals.shutdown();
         self.codex.shutdown();
+        self.approvals.shutdown();
         self.opencode.shutdown();
         self.antigravity.shutdown();
         self.processes.shutdown();
