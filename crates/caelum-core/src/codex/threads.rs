@@ -66,9 +66,7 @@ impl CodexProvider {
                     CodexError::Protocol("thread/list response has no data array".into())
                 })?;
             for value in data {
-                if (project.is_remote() || value.get("cwd").is_some())
-                    && !in_checkout(value, project)
-                {
+                if !in_checkout(value, project) {
                     continue;
                 }
                 if list != ThreadList::WithSubagents && is_subagent(value) {
@@ -138,12 +136,7 @@ impl CodexConnection {
         if id.is_empty() || thread["id"].as_str() != Some(id) || !in_checkout(&thread, project) {
             return Err(CodexError::ThreadNotInProject);
         }
-        if idle
-            && !matches!(
-                thread.pointer("/status/type").and_then(Value::as_str),
-                Some("idle" | "notLoaded" | "systemError")
-            )
-        {
+        if idle && !is_idle(&thread) {
             return Err(CodexError::Protocol(
                 "Wait for the source thread to be idle.".into(),
             ));
@@ -152,7 +145,14 @@ impl CodexConnection {
     }
 }
 
-fn is_subagent(thread: &Value) -> bool {
+pub(super) fn is_idle(thread: &Value) -> bool {
+    matches!(
+        thread["status"]["type"].as_str(),
+        Some("idle" | "notLoaded" | "systemError")
+    )
+}
+
+pub(super) fn is_subagent(thread: &Value) -> bool {
     thread["parentThreadId"].is_string() || !thread["source"]["subAgent"].is_null()
 }
 
