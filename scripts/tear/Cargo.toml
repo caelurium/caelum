@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "caelum-tear"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+caelum-core = { path = "../../crates/caelum-core" }
+caelum-protocol = { path = "../../crates/caelum-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tear-host = { git = "https://github.com/anomalyco/tear", tag = "v0.4.0" }
+
+[profile.dev]
+debug = 0
