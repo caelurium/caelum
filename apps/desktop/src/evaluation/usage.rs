@@ -4,8 +4,8 @@ use crate::{
 };
 use caelum_core::application::{Event, Provider};
 use caelum_protocol::{
-    OpenCodeStats, OpenCodeStatsProject, StatsActivity, StatsCacheTokens, StatsModelRef,
-    StatsModelUsage, StatsProvider, StatsProviderUsage, StatsRange, StatsTokens,
+    OpenCodeStats, ProjectInfo, StatsActivity, StatsCacheTokens, StatsModelRef, StatsModelUsage,
+    StatsProvider, StatsProviderUsage, StatsRange, StatsTokens,
 };
 use chrono::{DateTime, NaiveDate};
 use serde_json::json;
@@ -16,6 +16,20 @@ pub(super) fn scene(s: &mut Workspace, project: &str, name: &str) {
         l.app.preferences.theme_family = "vercel".into();
         l.app.preferences.accent_color = "theme".into();
     }
+    for (path, name) in [
+        ("/projects/website", "website"),
+        ("/projects/rune", "rune"),
+        ("/projects/tools", "developer-tools"),
+        ("/worktrees/rune/keyboard", "keyboard"),
+    ] {
+        l.app.projects.push(ProjectInfo {
+            path: path.into(),
+            name: name.into(),
+        });
+    }
+    l.app
+        .project_roots
+        .insert("/worktrees/rune/keyboard".into(), "/projects/rune".into());
     let now = "2026-12-24T23:59:59Z"
         .parse::<DateTime<chrono::Utc>>()
         .unwrap();
@@ -70,35 +84,36 @@ fn model(id: &str, brand: &str, steps: u64, cost: f64, parts: [f64; 5]) -> Stats
         cost,
         tokens: tokens(parts),
         unpriced: 0,
+        rates: None,
     }
 }
 
 pub(super) fn apply_stats(l: &mut Live, project: &str) {
     let models = vec![
         model(
-            "gpt-5.3-codex",
+            "gpt-6.3-astra",
             "openai",
             26962,
             1551.98,
             [540e6, 4460e6, 80e6, 40e6, 80e6],
         ),
         model(
-            "claude-sonnet-4-6",
+            "claude-opus-4-6",
             "anthropic",
             12121,
             830.32,
             [220e6, 1840e6, 45e6, 20e6, 35e6],
         ),
         model(
-            "gpt-5.2",
+            "gpt-5.4",
             "openai",
             6010,
             316.40,
             [120e6, 1060e6, 25e6, 15e6, 30e6],
         ),
         model(
-            "gpt-5.1-codex-max",
-            "openai",
+            "gemini-3.1-pro",
+            "google",
             2980,
             204.,
             [58e6, 432e6, 10e6, 8e6, 12e6],
@@ -136,6 +151,7 @@ pub(super) fn apply_stats(l: &mut Live, project: &str) {
             steps: distribute(steps as f64, &weights, i) as u64,
             tokens: distribute(tokens.total(), &weights, i),
             cost: distribute(cost * 100., &prices, i) / 100.,
+            ..Default::default()
         })
         .collect();
     let checkout = l.app.services.checkouts.get_mut(project).unwrap();
@@ -165,28 +181,19 @@ pub(super) fn apply_stats(l: &mut Live, project: &str) {
                 sessions: 470,
                 tokens: 9.13e9,
                 cost: 2902.70,
+                unpriced: false,
             },
             StatsProviderUsage {
                 provider: StatsProvider::Codex,
                 sessions: 1,
                 tokens: 92200.,
                 cost: 0.20,
+                unpriced: false,
             },
         ],
         ..Default::default()
     });
     checkout.stats_filter = serde_json::to_string(&l.commands.stats.filter()).unwrap();
-    checkout.stats_projects = [
-        (project, "Caelum"),
-        ("/projects/website", "Website"),
-        ("/projects/rune", "Rune"),
-    ]
-    .map(|(path, name)| OpenCodeStatsProject {
-        id: path.into(),
-        canonical: path.into(),
-        name: Some(name.into()),
-    })
-    .into();
 }
 
 pub(super) fn allowances(l: &mut Live, project: &str) {

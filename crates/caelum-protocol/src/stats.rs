@@ -30,6 +30,9 @@ pub struct OpenCodeStatsFilter {
     /// Exclusive Unix milliseconds.
     pub to: Option<u64>,
     pub project: Option<String>,
+    /// Additional exact checkout paths belonging to the selected project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checkouts: Vec<String>,
     pub timezone: Option<String>,
     pub provider: Option<StatsProvider>,
 }
@@ -39,6 +42,8 @@ pub struct OpenCodeStatsProject {
     pub id: String,
     pub name: Option<String>,
     pub canonical: String,
+    #[serde(default)]
+    pub sandboxes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -94,6 +99,9 @@ pub struct StatsModelUsage {
     pub cost: f64,
     #[serde(default)]
     pub unpriced: u64,
+    /// Resolved USD per million tokens in `StatsTokens::by_type` order.
+    #[serde(skip)]
+    pub rates: Option<[f64; 5]>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -104,6 +112,10 @@ pub struct StatsActivity {
     pub tokens: f64,
     #[serde(default)]
     pub cost: f64,
+    #[serde(default)]
+    pub estimated_cost: bool,
+    #[serde(default)]
+    pub unpriced: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,6 +124,8 @@ pub struct StatsProviderUsage {
     pub sessions: u64,
     pub tokens: f64,
     pub cost: f64,
+    #[serde(default)]
+    pub unpriced: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -140,4 +154,14 @@ pub struct OpenCodeStats {
     pub recorded_only: bool,
     #[serde(default)]
     pub dropped: u64,
+}
+
+impl OpenCodeStats {
+    /// Local history counts unpriced turns. A server can identify missing
+    /// model prices without knowing how many distinct prompts they affect.
+    pub fn has_unpriced_usage(&self) -> bool {
+        self.unpriced > 0
+            || self.providers.iter().any(|p| p.unpriced)
+            || self.models.iter().any(|m| m.unpriced > 0)
+    }
 }

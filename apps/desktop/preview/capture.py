@@ -437,6 +437,13 @@ interactions = {
     "stats-projects": ("stats", [{"t": 0.25, "key": "stats-project-trigger"}]),
     "stats-providers": ("stats", [{"t": 0.25, "key": "stats-provider-trigger"}]),
     **{
+        f"{prefix}usage-projects": (f"{prefix}stats", [
+            {"t": 0.25, "key": "usage-cost"},
+            {"t": 0.5, "key": "stats-project-trigger"},
+            {"t": 0.75, "type": "move", "x": 0, "y": 0},
+        ]) for prefix in ("", "vercel-")
+    },
+    **{
         f"{prefix}usage-{mode}": (f"{prefix}stats", [
             {"t": 0.25, "key": f"usage-{mode}"},
             {"t": 0.5, "type": "move", "x": 0, "y": 0},
@@ -786,6 +793,12 @@ EXPECTATIONS = {
             ("cost", ("Daily cost", "$2,902.90")),
             ("limits", ("Go session", "Go weekly", "Go monthly", "Gemini")),
         )
+    },
+    **{
+        f"{prefix}usage-projects": Expect(
+            (("listbox", "Usage project"), ("option", "All projects"), ("option", "rune")),
+            texts=("Daily cost", "caelum", "website", "developer-tools"),
+        ) for prefix in ("", "vercel-")
     },
     "native-auth": Expect((("button", "Open Boat"),), texts=("Codex sign-in rejected on this VM (401)",)),
     "overview-sidebar": Expect(

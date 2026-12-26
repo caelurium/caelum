@@ -1,6 +1,6 @@
 use super::{
     Mode, chart,
-    format::{compact, cost, dollars, percent, sessions},
+    format::{compact, cost, percent, sessions},
     heading, ink, label,
 };
 use crate::{live::Live, theme, ui};
@@ -33,7 +33,7 @@ fn providers(stats: &OpenCodeStats, mode: Mode, k: &Kit) -> El {
     let mut subtitle = sessions(stats.sessions);
     let value = if mode == Mode::Cost {
         subtitle.push_str(" · API estimate");
-        cost(stats.cost, stats.unpriced, stats.prompts)
+        cost(stats.cost, stats.has_unpriced_usage())
     } else {
         compact(total)
     };
@@ -58,15 +58,18 @@ fn providers(stats: &OpenCodeStats, mode: Mode, k: &Kit) -> El {
     providers.sort_by(|a, b| amount(b).total_cmp(&amount(a)));
     for (i, p) in providers.into_iter().enumerate() {
         let value = amount(p);
+        let price = cost(p.cost, p.unpriced);
         let share = if total > 0. {
             percent(value / total)
         } else {
             "—".into()
         };
-        let detail = if mode == Mode::Cost {
+        let detail = if mode == Mode::Cost && p.unpriced && p.cost == 0. {
+            format!("Unpriced · {} tokens", compact(p.tokens))
+        } else if mode == Mode::Cost {
             format!("{share} of cost · {} tokens", compact(p.tokens))
         } else {
-            format!("{share} of tokens · {}", dollars(p.cost))
+            format!("{share} of tokens · {price}")
         };
         let name = p.provider.name();
         let dot = k.alpha(ink(k), [1., 0.65, 0.45, 0.3][i.min(3)]);
@@ -84,9 +87,13 @@ fn providers(stats: &OpenCodeStats, mode: Mode, k: &Kit) -> El {
             .child(label(sessions(p.sessions), k).shrink().min_w(0.).truncate())
             .child(el().grow(1.))
             .child(
-                text(mode.format(value))
-                    .font(k.ty.ui_medium.features("'tnum' 1"))
-                    .color(k.c.text_base),
+                text(if mode == Mode::Cost {
+                    price
+                } else {
+                    compact(value)
+                })
+                .font(k.ty.ui_medium.features("'tnum' 1"))
+                .color(k.c.text_base),
             );
         block = block.child(
             col()
@@ -164,11 +171,22 @@ pub(super) fn totals(stats: &OpenCodeStats, width: f32, k: &Kit) -> El {
 pub(super) fn by_type(stats: &OpenCodeStats, mode: Mode, k: &Kit) -> El {
     let mut values = stats.tokens.by_type();
     let total = mode.total(stats);
+    let mut unpriced = [false; 5];
     let title = if mode == Mode::Cost {
         values.fill(0.);
-        for costs in stats.models.iter().filter_map(estimated_cost_by_type) {
-            for (amount, cost) in values.iter_mut().zip(costs) {
-                *amount += cost;
+        if stats.models.is_empty() && stats.has_unpriced_usage() {
+            unpriced = stats.tokens.by_type().map(|tokens| tokens > 0.);
+        }
+        for model in &stats.models {
+            if model.unpriced > 0 {
+                for (missing, tokens) in unpriced.iter_mut().zip(model.tokens.by_type()) {
+                    *missing |= tokens > 0.;
+                }
+            }
+            if let Some(costs) = estimated_cost_by_type(model) {
+                for (amount, cost) in values.iter_mut().zip(costs) {
+                    *amount += cost;
+                }
             }
         }
         "Cost by type"
@@ -185,10 +203,11 @@ pub(super) fn by_type(stats: &OpenCodeStats, mode: Mode, k: &Kit) -> El {
     let mut legend = row().w_full().flex_wrap().gap(16.);
     let categories = ["Input", "Cache read", "Cache write", "Reasoning", "Output"];
     let remainder = total - values.iter().sum::<f64>();
-    let parts = categories.into_iter().zip(values).chain(
-        (mode == Mode::Cost && remainder > total * 1e-9).then_some(("Unattributed", remainder)),
+    let parts = categories.into_iter().zip(values).zip(unpriced).chain(
+        (mode == Mode::Cost && remainder > total * 1e-9)
+            .then_some((("Unattributed", remainder), false)),
     );
-    for (i, (name, value)) in parts.enumerate() {
+    for (i, ((name, value), missing)) in parts.enumerate() {
         let color = k.alpha(ink(k), [1., 0.53, 0.83, 0.36, 0.7, 0.22][i]);
         if value > 0. && total > 0. {
             bar = bar.child(el().w_frac((value / total) as f32).h_full().fill(color));
@@ -200,9 +219,13 @@ pub(super) fn by_type(stats: &OpenCodeStats, mode: Mode, k: &Kit) -> El {
                 .child(el().size(6., 6.).radius(1.).fill(color))
                 .child(label(name, k))
                 .child(
-                    text(mode.format(value))
-                        .font(k.ty.small_medium.features("'tnum' 1"))
-                        .color(k.c.text_base),
+                    text(if mode == Mode::Cost {
+                        cost(value, missing)
+                    } else {
+                        compact(value)
+                    })
+                    .font(k.ty.small_medium.features("'tnum' 1"))
+                    .color(k.c.text_base),
                 ),
         );
     }

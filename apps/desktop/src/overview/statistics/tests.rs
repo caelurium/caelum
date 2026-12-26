@@ -5,7 +5,7 @@ use crate::{
     tests::{advance, click, design_runtime, element, fill, key, reveal},
 };
 use caelum_core::application::{Command, Provider, Task};
-use caelum_protocol::StatsActivity;
+use caelum_protocol::{OpenCodeStats, ProjectInfo, StatsActivity};
 use rune::{Key, Mods, Runtime};
 
 fn contains(rt: &Runtime<Workspace>, key: &str, text: &str) -> bool {
@@ -13,6 +13,19 @@ fn contains(rt: &Runtime<Workspace>, key: &str, text: &str) -> bool {
     rt.elements()
         .iter()
         .any(|e| !e.exiting && e.path.starts_with(&path) && e.text.as_deref() == Some(text))
+}
+
+fn report(s: &mut Workspace) -> &mut OpenCodeStats {
+    let l = live_mut(s);
+    let owner = l.commands.stats.target.as_ref().unwrap();
+    l.app
+        .services
+        .checkouts
+        .get_mut(owner)
+        .unwrap()
+        .stats
+        .as_mut()
+        .unwrap()
 }
 
 #[test]
@@ -121,6 +134,29 @@ fn codex_usage_command_opens_limits_for_the_current_session() {
 }
 
 #[test]
+fn limits_keep_the_exact_checkout_while_history_follows_the_project_group() {
+    let mut rt = design_runtime("stats", (800., 620.));
+    let linked = "/worktrees/rune/keyboard";
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        app.sessions[0].scope.project = linked.into();
+        app.sessions[0].scope.provider = Provider::Codex;
+        app.commands();
+        super::open_session(s, 0);
+    });
+    advance(&mut rt, 0.25);
+    assert!(contains(&rt, "stats-project-trigger", "rune"));
+    assert!(live_mut(&mut rt.state).app.commands().iter().any(|(_, c)| matches!(c,
+        Command::Task(Task::Usage { project, provider: Provider::Codex }) if project == linked
+    )));
+    click(&mut rt, "usage-cost");
+    assert!(live_mut(&mut rt.state).app.commands().iter().any(|(_, c)| matches!(c,
+        Command::Task(Task::Stats { filter, .. }) if filter.project.as_deref() == Some("/projects/rune")
+            && filter.checkouts == [linked] && filter.provider == Some(caelum_protocol::StatsProvider::Codex)
+    )));
+}
+
+#[test]
 fn usage_modes_share_history_and_limits_load_each_provider() {
     let mut rt = design_runtime("stats", (1280., 1000.));
     assert!(contains(&rt, "usage-hero", "9.13B"));
@@ -130,6 +166,7 @@ fn usage_modes_share_history_and_limits_load_each_provider() {
     assert!(contains(&rt, "usage-hero", "$2,902.90"));
     assert!(contains(&rt, "usage-chart", "Daily cost"));
     assert!(contains(&rt, "usage-history", "Cost by type"));
+    assert!(!contains(&rt, "usage-history", "Unattributed"));
     assert!(
         !live_mut(&mut rt.state)
             .app
@@ -184,7 +221,7 @@ fn project_search_and_range_apply_together_and_escape_dismisses_the_picker() {
     let mut rt = design_runtime("stats", (800., 620.));
     click(&mut rt, "stats-project-trigger");
     fill(&mut rt, "stats-project-search", "rUnE");
-    assert!(contains(&rt, "option1", "Rune · /projects/rune"));
+    assert!(contains(&rt, "option1", "rune"));
     assert!(rt.find("option2").is_none());
     click(&mut rt, "option1");
     click(&mut rt, "stats-range-trigger");
@@ -193,6 +230,7 @@ fn project_search_and_range_apply_together_and_escape_dismisses_the_picker() {
     assert!(live_mut(&mut rt.state).app.commands().iter().any(|(_, c)| matches!(c,
         Command::Task(Task::Stats { filter, .. })
         if filter.project.as_deref() == Some("/projects/rune") && filter.from == Some(now - 86_400_000)
+            && filter.checkouts == ["/worktrees/rune/keyboard"]
     )));
     click(&mut rt, "stats-provider-trigger");
     key(&mut rt, Key::Escape, Mods::default());
@@ -200,6 +238,230 @@ fn project_search_and_range_apply_together_and_escape_dismisses_the_picker() {
     assert!(element(&rt, "stats-provider-trigger").focused);
     assert!(rt.find("stats-provider-content").is_none());
     assert!(rt.find("workspace-route").is_some());
+}
+
+#[test]
+fn picker_uses_sidebar_groups_badges_and_keyboard_search_instead_of_raw_history() {
+    let mut rt = design_runtime("stats", (800., 620.));
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        for path in [
+            "/",
+            "/Users/oscar",
+            "/Users/oscar/.caelum/scratch/general-123-1",
+        ] {
+            app.services.checkouts.entry(path.into()).or_default().stats =
+                Some(OpenCodeStats::default());
+        }
+        app.projects.push(app.projects[0].clone());
+    });
+    click(&mut rt, "stats-project-trigger");
+    advance(&mut rt, 0.25);
+    assert!(element(&rt, "stats-project-search").focused);
+    for (i, name) in [
+        "All projects",
+        "caelum",
+        "website",
+        "rune",
+        "developer-tools",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let option = element(&rt, &format!("option{i}"));
+        assert_eq!(option.label.as_deref(), Some(*name));
+        assert!(option.visible[2] >= option.rect[2] - 1.);
+        assert_eq!(option.visible[3], 32.);
+        let children: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.path.starts_with(&option.path))
+            .collect();
+        if i > 0 {
+            assert!(
+                children
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("project-badge"))
+            );
+        }
+        if *name == "rune" {
+            assert!(children.iter().any(|e| e.label.as_deref() == Some("RU")));
+        }
+        assert!(
+            !children
+                .iter()
+                .any(|e| e.text.as_deref().is_some_and(|t| t.contains('/')))
+        );
+    }
+    assert!(rt.find("option5").is_none());
+    fill(&mut rt, "stats-project-search", "rUnE keyBoard");
+    assert!(contains(&rt, "option1", "rune"));
+    assert!(rt.find("option2").is_none());
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(contains(&rt, "stats-project-trigger", "rune"));
+    assert!(live_mut(&mut rt.state).app.commands().iter().any(|(_, c)| matches!(c,
+        Command::Task(Task::Stats { filter, .. })
+        if filter.project.as_deref() == Some("/projects/rune") && filter.checkouts == ["/worktrees/rune/keyboard"]
+    )));
+    click(&mut rt, "stats-project-trigger");
+    key(&mut rt, Key::Down, Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(contains(&rt, "stats-project-trigger", "caelum"));
+    click(&mut rt, "stats-project-trigger");
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.2);
+    assert!(rt.find("stats-project-content").is_none());
+    assert!(element(&rt, "stats-project-trigger").focused);
+}
+
+#[test]
+fn project_choice_is_by_path_even_with_identical_names() {
+    let mut rt = design_runtime("stats", (1280., 1000.));
+    rt.update(|s, _| {
+        live_mut(s).app.projects.push(ProjectInfo {
+            path: "/other/rune".into(),
+            name: "rune".into(),
+        });
+    });
+    click(&mut rt, "stats-project-trigger");
+    fill(&mut rt, "stats-project-search", "rune");
+    assert!(contains(&rt, "option1", "/projects/rune"));
+    assert!(contains(&rt, "option2", "/other/rune"));
+    click(&mut rt, "option2");
+    assert!(
+        live_mut(&mut rt.state)
+            .app
+            .commands()
+            .iter()
+            .any(|(_, c)| matches!(c,
+                Command::Task(Task::Stats { filter, .. })
+                if filter.project.as_deref() == Some("/other/rune") && filter.checkouts.is_empty()
+            ))
+    );
+    click(&mut rt, "stats-project-trigger");
+    click(&mut rt, "option0");
+    assert!(contains(&rt, "stats-project-trigger", "All projects"));
+    assert!(live_mut(&mut rt.state).app.commands().iter().any(|(_, c)| matches!(c,
+        Command::Task(Task::Stats { filter, .. }) if filter.project.is_none() && filter.checkouts.is_empty()
+    )));
+}
+
+#[test]
+fn cost_distinguishes_unpriced_from_free_and_keeps_partial_daily_series() {
+    let mut rt = design_runtime("stats", (1280., 1000.));
+    rt.update(|s, _| {
+        let stats = report(s);
+        stats.unpriced = 1;
+        stats.cost -= 0.20;
+        stats.providers[1].cost = 0.;
+        stats.providers[1].unpriced = true;
+        let model = stats.models.last_mut().unwrap();
+        model.model.id = "unknown".into();
+        model.cost = 0.;
+        model.unpriced = 1;
+        let day = stats.activity.last_mut().unwrap();
+        day.cost = 1.25;
+        day.estimated_cost = true;
+    });
+    advance(&mut rt, 0.2);
+    assert!(!contains(&rt, "usage-hero", "<0.1% of tokens · $0.00"));
+    click(&mut rt, "usage-cost");
+    assert!(contains(&rt, "usage-total", "$2,902.70+"));
+    assert!(contains(&rt, "usage-hero", "Unpriced · 92.2K tokens"));
+    assert!(contains(&rt, "usage-hero", "—"));
+    assert!(contains(&rt, "usage-model-4", "—"));
+    assert!(!contains(&rt, "usage-model-4", "0%"));
+    assert!(contains(&rt, "usage-chart", "Daily cost"));
+    click(&mut rt, "stats-sort-Cost");
+    click(&mut rt, "stats-sort-Cost");
+    assert!(contains(&rt, "usage-model-4", "unknown"));
+    click(&mut rt, "breakdown-day");
+    assert!(contains(&rt, "usage-day-2026-12-24", "≈$1.25"));
+    rt.update(|s, _| {
+        let stats = report(s);
+        stats.unpriced = 0;
+        stats.providers[1].unpriced = false;
+        stats.models.last_mut().unwrap().unpriced = 0;
+    });
+    click(&mut rt, "breakdown-model");
+    assert!(contains(&rt, "usage-hero", "$0.00"));
+    assert!(contains(&rt, "usage-model-4", "$0.00"));
+}
+
+#[test]
+fn catalogue_priced_models_populate_all_cost_buckets_and_preserve_unknown_remainder() {
+    let mut rt = design_runtime("stats", (1280., 1000.));
+    rt.update(|s, _| {
+        let stats = report(s);
+        stats.models.truncate(1);
+        stats.cost = 11.5;
+        let model = &mut stats.models[0];
+        model.model.id = "private".into();
+        model.cost = stats.cost;
+        model.rates = Some([1., 0.5, 2., 4., 4.]);
+        model.tokens = serde_json::from_value(serde_json::json!({
+            "input": 1, "output": 1, "reasoning": 1, "cache": {"read": 1, "write": 1}
+        }))
+        .unwrap();
+    });
+    click(&mut rt, "usage-cost");
+    for value in [
+        "Input",
+        "Cache read",
+        "Cache write",
+        "Reasoning",
+        "Output",
+        "$1.00",
+        "$0.50",
+        "$2.00",
+        "$4.00",
+    ] {
+        assert!(contains(&rt, "usage-history", value), "{value}");
+    }
+    assert!(!contains(&rt, "usage-history", "Unattributed"));
+    rt.update(|s, _| report(s).models[0].rates = None);
+    advance(&mut rt, 0.2);
+    assert!(contains(&rt, "usage-history", "Unattributed"));
+}
+
+#[test]
+fn wholly_unpriced_usage_never_renders_as_free_or_as_a_zero_cost_chart() {
+    let mut rt = design_runtime("stats", (1280., 1000.));
+    rt.update(|s, _| {
+        let stats = report(s);
+        stats.cost = 0.;
+        stats.unpriced = stats.prompts;
+        for provider in &mut stats.providers {
+            provider.cost = 0.;
+            provider.unpriced = true;
+        }
+        for model in &mut stats.models {
+            model.model.id = "unknown".into();
+            model.cost = 0.;
+            model.unpriced = model.steps;
+        }
+        for day in &mut stats.activity {
+            day.cost = 0.;
+            day.unpriced = true;
+        }
+    });
+    click(&mut rt, "usage-cost");
+    assert!(contains(&rt, "usage-total", "—"));
+    assert!(contains(&rt, "usage-chart", "Daily steps"));
+    assert!(!contains(&rt, "usage-history", "$0.00"));
+    click(&mut rt, "breakdown-day");
+    assert!(contains(&rt, "usage-day-2026-12-24", "—"));
+    rt.update(|s, _| {
+        let day = report(s).activity.last_mut().unwrap();
+        day.unpriced = false;
+        day.cost = 0.000885;
+    });
+    advance(&mut rt, 0.2);
+    assert!(contains(&rt, "usage-chart", "Daily cost"));
+    assert!(contains(&rt, "usage-day-2026-12-24", "<$0.01"));
+    assert!(contains(&rt, "usage-day-2026-12-23", "—"));
 }
 
 #[test]
@@ -247,17 +509,7 @@ fn chart_supports_pointer_and_keyboard_and_falls_back_to_steps_for_old_history()
     advance(&mut rt, 0.2);
     assert_eq!(readout(&rt), "");
     rt.update(|s, tx| {
-        let l = live_mut(s);
-        let owner = l.commands.stats.target.as_ref().unwrap();
-        let stats = l
-            .app
-            .services
-            .checkouts
-            .get_mut(owner)
-            .unwrap()
-            .stats
-            .as_mut()
-            .unwrap();
+        let stats = report(s);
         stats.activity = [("2026-09-01", 1), ("2026-09-03", 30)]
             .map(|(date, steps)| StatsActivity {
                 date: date.into(),

@@ -47,10 +47,8 @@ impl Runtime {
                 }
                 Command::Task(Task::Stats { filter, .. }) => {
                     target.with_live_profile(&parent_store, || {
-                        let (stats, projects) = backend.usage.stats(None, filter)?;
-                        Ok(Reply::Task(crate::application::TaskReply::Stats(
-                            stats, projects,
-                        )))
+                        let stats = backend.usage.stats(None, filter)?;
+                        Ok(Reply::Task(crate::application::TaskReply::Stats(stats)))
                     })
                 }
                 _ => Err("A VM workspace operation cannot run on the laptop.".into()),

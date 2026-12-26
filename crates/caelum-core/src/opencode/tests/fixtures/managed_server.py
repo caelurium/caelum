@@ -153,7 +153,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"data": history, "cursor": {"previous": None, "next": "older+opaque/=="}})
         elif path == "/api/model":
             self.send_json({"data": [
-                {"id": "model/a", "providerID": "local", "name": "Model A", "enabled": True, "limit": {"context": 200000}, "variants": [{"id": "low"}, {"id": "high"}]},
+                {"id": "model/a", "providerID": "local", "name": "Model A", "enabled": True, "limit": {"context": 200000}, "variants": [{"id": "low"}, {"id": "high"}],
+                 "cost": [{"input": 2, "output": 8, "cache": {"read": 0.5, "write": 2.5}}]},
                 {"id": "model/a", "providerID": "router", "canonical": "local", "name": "Model A", "enabled": True, "limit": {"context": 0}},
                 {"id": "model/a", "providerID": "custom", "name": "Model A", "enabled": True},
                 {"id": "disabled", "providerID": "local", "name": "Hidden", "enabled": False}
@@ -170,7 +171,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"data": [{"id": "build", "name": "Build", "mode": "primary", "hidden": False}, {"id": "plan", "name": "Plan", "mode": "primary", "hidden": False}, {"id": "child", "name": "Child", "mode": "subagent", "hidden": False}, {"id": "hidden", "name": "Hidden", "mode": "primary", "hidden": True}]})
         elif path == "/api/project":
             assert parse_qs(urlsplit(self.path).query) == {"archived": ["true"]}
-            self.send_json([{"id": "project_fake", "canonical": PROJECT, "name": "Fake"}])
+            self.send_json([{"id": "project_fake", "canonical": PROJECT, "name": "Fake", "sandboxes": ["/linked"]}])
         elif path == "/api/experimental/session/stats":
             with open(os.path.join(PROJECT, "stats-query.json"), "w") as query:
                 json.dump(parse_qs(urlsplit(self.path).query), query)

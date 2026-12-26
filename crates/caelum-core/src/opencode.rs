@@ -90,6 +90,7 @@ struct OpenCodeServer {
     password: Option<String>,
     alive: Arc<AtomicBool>,
     orchestrator_checked: AtomicBool,
+    prices: Mutex<Option<Arc<crate::telemetry::Prices>>>,
     session_ids: Mutex<HashSet<String>>,
     pending_permission_ids: Mutex<HashSet<String>>,
     permission_revision: Mutex<u64>,
@@ -239,7 +240,10 @@ impl OpenCodeProvider {
         let models = models
             .get("data")
             .and_then(Value::as_array)
-            .ok_or_else(|| OpenCodeError::Protocol("model list has no data array".into()))?
+            .ok_or_else(|| OpenCodeError::Protocol("model list has no data array".into()))?;
+        // Disabled models may still appear in recorded usage.
+        server.remember_prices(models);
+        let models = models
             .iter()
             .filter(|model| model.get("enabled").and_then(Value::as_bool) == Some(true))
             .filter_map(|model| {

@@ -415,6 +415,7 @@ impl OpenCodeServer {
             password,
             alive: Arc::new(AtomicBool::new(true)),
             orchestrator_checked: AtomicBool::new(false),
+            prices: Mutex::default(),
             session_ids: Mutex::new(HashSet::new()),
             pending_permission_ids: Mutex::new(HashSet::new()),
             permission_revision: Mutex::default(),

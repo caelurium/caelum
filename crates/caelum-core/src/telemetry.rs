@@ -1,6 +1,6 @@
 //! Local completed-turn accounting. The writer accepts bounded numeric records,
 //! never conversation content. Queries run behind already accepted writes.
-use caelum_protocol::{OpenCodeStats, OpenCodeStatsFilter, OpenCodeStatsProject, StatsProvider};
+use caelum_protocol::{OpenCodeStats, OpenCodeStatsFilter, StatsProvider};
 use rusqlite::{params, Connection};
 use std::{
     path::Path,
@@ -11,6 +11,7 @@ use std::{
 };
 
 mod meter;
+mod pricing;
 mod query;
 mod resonance;
 mod session;
@@ -18,15 +19,14 @@ mod session;
 mod tests;
 mod turns;
 
-pub use meter::estimated_cost_by_type;
 use meter::Meter;
+pub use pricing::estimated_cost_by_type;
+pub(crate) use pricing::Prices;
 pub(crate) use resonance::execution_enabled;
 pub use session::SessionSpend;
 pub(crate) use turns::boat;
 pub(crate) use turns::Tracking;
 pub use turns::TurnUsage;
-
-type Report = (OpenCodeStats, Vec<OpenCodeStatsProject>);
 
 #[derive(Clone, Debug)]
 pub struct Record {
@@ -115,61 +115,70 @@ impl Store {
         }
     }
 
-    fn read(&self, filter: &OpenCodeStatsFilter, server: bool) -> Result<Report, String> {
+    fn read(
+        &self,
+        filter: &OpenCodeStatsFilter,
+        server: bool,
+        prices: Arc<Prices>,
+    ) -> Result<OpenCodeStats, String> {
         let tx = self
             .jobs
             .get()
             .ok_or("Local usage storage is unavailable.")?;
         let filter = filter.clone();
-        let (mut stats, projects) = tx
+        let mut stats = tx
             .call(move |db| {
-                db.as_ref()
-                    .map_err(Clone::clone)
-                    .and_then(|db| query::read(db, &filter, server).map_err(|e| e.to_string()))
+                db.as_ref().map_err(Clone::clone).and_then(|db| {
+                    query::read(db, &filter, server, &prices).map_err(|e| e.to_string())
+                })
             })
             .ok_or("Usage storage closed.")??;
         stats.dropped = self.dropped.load(Ordering::Relaxed);
-        Ok((stats, projects))
+        Ok(stats)
     }
 
     pub(crate) fn stats(
         &self,
         server: Option<(&crate::opencode::OpenCodeProvider, &str)>,
         filter: &OpenCodeStatsFilter,
-    ) -> Result<Report, String> {
+    ) -> Result<OpenCodeStats, String> {
         if matches!((filter.from,filter.to),(Some(a),Some(b)) if a>=b) {
             return Err("Statistics end must be after start.".into());
         }
         let include = filter.provider.is_none_or(|p| p == StatsProvider::OpenCode);
-        let mut catalogue = Vec::new();
-        let mut authoritative = None;
-        if let Some((provider, project)) = server.filter(|_| include) {
-            if let Ok(projects) = provider.stats_projects(project) {
-                let mut f = filter.clone();
-                f.project = filter.project.as_ref().and_then(|path| {
-                    projects
-                        .iter()
-                        .find(|p| &p.canonical == path)
-                        .map(|p| p.id.clone())
-                });
-                if filter.project.is_none() || f.project.is_some() {
-                    f.timezone = Some("UTC".into());
-                    authoritative = provider.session_stats(project, &f).ok();
-                }
-                catalogue = projects;
+        let authoritative = server.filter(|_| include).and_then(|(provider, project)| {
+            let mut request = filter.clone();
+            request.timezone = Some("UTC".into());
+            if let Some(root) = &filter.project {
+                // OpenCode indexes a repository (including its sandboxes) by ID.
+                // Local turns keep the exact checkout where they were recorded.
+                let projects = provider.stats_projects(project).ok()?;
+                let repo = projects
+                    .iter()
+                    .find(|p| &p.canonical == root)
+                    .or_else(|| projects.iter().find(|p| p.sandboxes.contains(root)))
+                    .or_else(|| {
+                        projects.iter().find(|p| {
+                            filter.checkouts.contains(&p.canonical)
+                                || p.sandboxes
+                                    .iter()
+                                    .any(|path| filter.checkouts.contains(path))
+                        })
+                    })?;
+                request.project = Some(repo.id.clone());
             }
-        }
-        let (mut stats, local) = self.read(filter, authoritative.is_some())?;
+            provider.session_stats(project, &request).ok()
+        });
+        let prices = server
+            .and_then(|(provider, project)| provider.stats_prices(project))
+            .unwrap_or_default();
+        let mut stats = self.read(filter, authoritative.is_some(), prices.clone())?;
         stats.recorded_only = include && authoritative.is_none();
-        if let Some(history) = authoritative {
+        if let Some(mut history) = authoritative {
+            query::price_history(&mut history, &prices);
             query::merge(&mut stats, history);
         }
-        let mut projects = std::collections::BTreeMap::new();
-        for mut p in local.into_iter().chain(catalogue) {
-            p.id.clone_from(&p.canonical);
-            projects.insert(p.id.clone(), p);
-        }
-        Ok((stats, projects.into_values().collect()))
+        Ok(stats)
     }
 }
 

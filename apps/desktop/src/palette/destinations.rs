@@ -14,7 +14,9 @@ use caelum_protocol::{GitWorktree, ProjectInfo};
 pub(super) mod picker;
 mod switch;
 
-pub(crate) use picker::{overlay as picker_overlay, shown as picker_shown, toggle_projects};
+pub(crate) use picker::{
+    overlay as picker_overlay, project_options, shown as picker_shown, toggle_projects,
+};
 pub(super) use switch::local as select_checkout;
 
 pub fn open_launcher(s: &mut Workspace) {
