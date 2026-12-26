@@ -102,6 +102,25 @@ fn usage_keeps_one_toolbar_and_stacks_the_plot_only_when_narrow() {
 }
 
 #[test]
+fn codex_usage_command_opens_limits_for_the_current_session() {
+    let mut rt = design_runtime("composer-empty", (800., 620.));
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        app.sessions[0].scope.provider = Provider::Codex;
+        app.commands();
+    });
+    fill(&mut rt, "live-draft-0", "/usage");
+    key(&mut rt, Key::Enter, Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(element(&rt, "usage-limits").item_selected);
+    let app = &mut live_mut(&mut rt.state).app;
+    let project = app.sessions[0].scope.project.clone();
+    assert!(app.commands().iter().any(|(_, c)| matches!(
+        c, Command::Task(Task::Usage { provider: Provider::Codex, project: target }) if target == &project
+    )));
+}
+
+#[test]
 fn usage_modes_share_history_and_limits_load_each_provider() {
     let mut rt = design_runtime("stats", (1280., 1000.));
     assert!(contains(&rt, "usage-hero", "9.13B"));

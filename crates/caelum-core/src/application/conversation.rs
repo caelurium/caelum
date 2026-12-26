@@ -106,25 +106,10 @@ impl Conversation {
 
     pub fn history(&mut self, provider: Provider, data: &[Value], older: bool) {
         self.touch_rows();
-        if provider == Provider::OpenCode && (!older || self.usage_at == 0) {
-            for message in data.iter().rev() {
-                let at = message["time"]["created"].as_u64().unwrap_or(0);
-                if at < self.usage_at {
-                    continue;
-                }
-                if message["type"] == "compaction" && message["status"] == "completed" {
-                    self.clear_context_usage();
-                    self.usage_at = at;
-                    break;
-                }
-                if message["type"] == "assistant" && self.usage(&message["tokens"], at) {
-                    self.usage_model = model_id(message);
-                    break;
-                }
-            }
-        }
-        if provider == Provider::Antigravity {
-            antigravity::apply_history_usage(self, data);
+        match provider {
+            Provider::Codex => self.codex_history_usage(data, older),
+            Provider::OpenCode => self.opencode_history_usage(data, older),
+            Provider::Antigravity => antigravity::apply_history_usage(self, data),
         }
         let entries = match provider {
             Provider::Codex => data
@@ -342,22 +327,35 @@ impl Conversation {
         }
     }
 
+    pub(super) fn stale_codex_turn(&self, method: &str, data: &Value) -> bool {
+        // Codex notifications normally have a turn ID but no event timestamp.
+        matches!(method, "turn/completed" | "error")
+            && self
+                .codex_turn
+                .as_deref()
+                .zip(data["turn"]["id"].as_str().or(data["turnId"].as_str()))
+                .is_some_and(|(active, id)| active != id)
+    }
+
     fn codex(&mut self, method: &str, data: &Value) {
+        if self.stale_codex_turn(method, data) || !self.failure.event(method, data) {
+            return;
+        }
+        let event_at = || {
+            data["_created"]
+                .as_u64()
+                .unwrap_or_else(super::presentation::now)
+        };
         match method {
-            "thread/tokenUsage/updated" => self.apply_codex_usage(&data["tokenUsage"]),
-            "thread/compacted" => self.clear_context_usage(),
-            "turn/plan/updated" => {
-                let at = data["_created"]
-                    .as_u64()
-                    .unwrap_or_else(super::presentation::now);
-                self.apply_plan_value(&data["plan"], at);
+            "thread/tokenUsage/updated" => {
+                self.apply_codex_usage(&data["tokenUsage"]);
             }
+            "thread/compacted" => self.clear_context_usage(event_at()),
+            "turn/plan/updated" => self.apply_plan_value(&data["plan"], event_at()),
             "item/started" | "item/completed" => {
                 if let Some(mut entry) = codex::item(&data["item"], method == "item/completed") {
                     turn::tag_event(&mut entry, data, self.codex_turn.as_deref());
-                    let at = data["_created"]
-                        .as_u64()
-                        .unwrap_or_else(super::presentation::now);
+                    let at = event_at();
                     if !entry.complete() {
                         entry.started_at = Some(at);
                     } else {
@@ -369,7 +367,7 @@ impl Conversation {
                         .any(|e| e.id == entry.id && e.complete());
                     if !already_complete || entry.complete() {
                         if !already_complete && context::successful_compaction(&entry) {
-                            self.clear_context_usage();
+                            self.clear_context_usage(at);
                         }
                         if !entry.complete() {
                             self.set_working(true);
@@ -480,18 +478,9 @@ impl Conversation {
             }
             "thread/status/changed" => self.set_working(data["status"]["type"] == "active"),
             "turn/completed" => {
-                self.settle_at(
-                    data["_created"]
-                        .as_u64()
-                        .unwrap_or_else(super::presentation::now),
-                );
-                if let Some(error) = data["turn"]["error"]["message"].as_str() {
-                    self.put(Entry::new(
-                        format!("codex-error-{}", string(&data["turn"]["id"])),
-                        EntryKind::Status,
-                        error.into(),
-                        true,
-                    ));
+                self.settle_at(event_at());
+                if self.failure.notice().is_some() {
+                    self.activity += 1;
                 }
             }
             _ => {}

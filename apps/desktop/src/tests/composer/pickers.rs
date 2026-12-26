@@ -51,6 +51,67 @@ fn model_and_effort_share_a_trigger_and_provider_levels_fit_in_the_picker() {
 }
 
 #[test]
+fn codex_reasoning_sorts_known_efforts_and_keeps_custom_ids_in_provider_order() {
+    let mut rt = live_runtime_size((800., 620.));
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        let session = &mut app.sessions[0];
+        assert_eq!(session.scope.provider, Provider::Codex);
+        session.options.model = Some("reasoner".into());
+        session.options.effort = Some("persistent".into());
+        let efforts = [
+            "super_deep-thought",
+            "persistent",
+            "max",
+            "off",
+            "ultra",
+            "xhigh",
+            "auto",
+            "low",
+        ]
+        .map(|id| serde_json::json!({"id": id, "name": id}));
+        app.choices.insert(
+            session.scope.clone(),
+            serde_json::from_value(serde_json::json!({
+                "models": [{"id":"reasoner", "name":"Reasoner", "efforts": efforts}],
+                "agents": []
+            }))
+            .unwrap(),
+        );
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "model-trigger");
+    let mut y = element(&rt, "effort-reset").rect[1];
+    for (id, label) in [
+        ("low", "Low"),
+        ("xhigh", "Extra high"),
+        ("max", "Maximum"),
+        ("ultra", "Ultra"),
+        ("persistent", "Persistent"),
+        ("super_deep-thought", "Super Deep Thought"),
+        ("off", "Off"),
+        ("auto", "Auto"),
+    ] {
+        let stop = element(&rt, &format!("effort-stop-{id}"));
+        assert_eq!(stop.label.as_deref(), Some(label));
+        assert_eq!(stop.item_selected, id == "persistent");
+        assert!(stop.rect[1] > y, "{id}");
+        y = stop.rect[1];
+    }
+    reveal(&mut rt, "effort-stop-super_deep-thought");
+    click(&mut rt, "effort-stop-super_deep-thought");
+    assert_eq!(
+        live(&rt.state).app.sessions[0].options.effort.as_deref(),
+        Some("super_deep-thought")
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.text.as_deref() == Some("· Super Deep Thought"))
+    );
+}
+
+#[test]
 fn streaming_locks_other_providers_but_keeps_current_reasoning_available() {
     let mut rt = design_runtime("thread-tabs", (800., 620.));
     rt.update(|s, _| live_mut(s).app.sessions[0].remote_id = Some("stream".into()));

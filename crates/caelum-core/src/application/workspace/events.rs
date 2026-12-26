@@ -365,7 +365,15 @@ impl Workspace {
             if session.external.is_some() && session.disconnected {
                 continue;
             }
-            if (outcome == Some("failed") || (outcome.is_some() && session.is_subagent()))
+            if provider == Provider::Codex && session.conversation.stale_codex_turn(method, data) {
+                continue;
+            }
+            let codex_failure = provider == Provider::Codex
+                && method == "turn/completed"
+                && !data["turn"]["error"].is_null();
+            if (codex_failure
+                || outcome == Some("failed")
+                || (outcome.is_some() && session.is_subagent()))
                 && session
                     .conversation
                     .failure
@@ -549,7 +557,16 @@ impl Workspace {
             if was_working && !session.working() && session.loaded() && !awaiting_question {
                 completed.push(index);
             }
-            if method == "error" || method == "permission.reply.failed" {
+            // Codex may send the same error just before the terminal turn notice.
+            if codex_failure
+                && session.error.as_deref() == data["turn"]["error"]["message"].as_str()
+            {
+                session.error = None;
+            }
+            if method == "permission.reply.failed"
+                || (method == "error"
+                    && !(provider == Provider::Codex && data["willRetry"] == true))
+            {
                 session.error = Some(
                     data["error"]["message"]
                         .as_str()

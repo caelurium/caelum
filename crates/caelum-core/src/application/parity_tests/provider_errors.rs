@@ -11,6 +11,134 @@ fn failed(at: u64) -> Event {
     )
 }
 
+fn codex(method: &str, mut params: serde_json::Value) -> Event {
+    params["threadId"] = "session-1".into();
+    Event::Codex(caelum_protocol::CodexEvent {
+        project_path: "/project".into(),
+        method: method.into(),
+        params,
+        request_id: None,
+    })
+}
+
+#[test]
+fn codex_turn_failure_is_one_dismissible_notice_with_full_details() {
+    let mut app = workspace();
+    let error = json!({
+        "message": "Model unavailable", "codexErrorInfo": "modelNotFound",
+        "additionalDetails": "Choose another model"
+    });
+    let turn = json!({"id":"a", "status":"failed", "error":error});
+    app.apply(codex(
+        "error",
+        json!({"turnId":"a", "error":error, "willRetry":false}),
+    ));
+    app.apply(codex("turn/completed", json!({"turn":turn})));
+    let session = &mut app.sessions[1];
+    assert!(!session.working());
+    assert!(session.unread && session.queue_paused());
+    assert!(session.error.is_none());
+    let c = &mut session.conversation;
+    let notice = c.failure.notice().unwrap();
+    assert_eq!(notice.message, "Model unavailable");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&notice.details).unwrap(),
+        error
+    );
+    let generation = notice.generation;
+    c.failure.dismiss(generation);
+    c.history(Provider::Codex, &[turn], false);
+    assert!(c.failure.notice().is_none());
+    assert!(c.entries.is_empty());
+    assert!(app.sessions[0].conversation.failure.notice().is_none());
+
+    app.apply(codex(
+        "turn/completed",
+        json!({"turn":{"id":"b","error":{"message":"Try later"}}}),
+    ));
+    let failure = &mut app.sessions[1].conversation.failure;
+    failure.dismiss(generation);
+    assert_eq!(failure.notice().unwrap().message, "Try later");
+    assert!(app.send(1, "Retry".into()));
+    assert!(app.sessions[1].conversation.failure.notice().is_none());
+}
+
+#[test]
+fn codex_failure_settles_output_and_clears_on_retry_or_recovery() {
+    for (method, data) in [
+        ("turn/started", json!({"turn":{"id":"next"}})),
+        ("thread/status/changed", json!({"status":{"type":"active"}})),
+        (
+            "item/agentMessage/delta",
+            json!({"itemId":"new", "delta":"Recovered"}),
+        ),
+        (
+            "turn/completed",
+            json!({"turn":{"status":"completed","error":null}}),
+        ),
+    ] {
+        let mut c = Conversation::default();
+        c.apply(
+            Provider::Codex,
+            "item/agentMessage/delta",
+            &json!({"itemId":"old","delta":"Partial"}),
+        );
+        c.apply(
+            Provider::Codex,
+            "turn/completed",
+            &json!({
+                "turn":{"id":"first", "status":"failed", "error":{"codexErrorInfo":"badRequest"}}
+            }),
+        );
+        assert!(!c.working());
+        assert_eq!(c.entries.len(), 1);
+        assert!(c.entries[0].complete());
+        assert_eq!(c.entries[0].text, "Partial");
+        c.apply(
+            Provider::Codex,
+            "thread/status/changed",
+            &json!({"status":{"type":"idle"}}),
+        );
+        assert_eq!(
+            c.failure.notice().unwrap().message,
+            "The provider could not finish this response."
+        );
+        c.apply(Provider::Codex, method, &data);
+        assert!(c.failure.notice().is_none(), "{method}");
+        assert!(c.entries.iter().all(|e| e.kind() != EntryKind::Status));
+    }
+}
+
+#[test]
+fn codex_retry_does_not_leave_a_session_error_or_accept_a_stale_failure() {
+    let mut app = workspace();
+    app.apply(codex(
+        "turn/started",
+        json!({"turn":{"id":"new"}, "_created":200}),
+    ));
+    app.apply(codex(
+        "error",
+        json!({"turnId":"new", "willRetry":true, "error":{"message":"Reconnecting"}}),
+    ));
+    app.apply(codex(
+        "error",
+        json!({"turnId":"old", "willRetry":false, "error":{"message":"Previous failure"}}),
+    ));
+    app.apply(codex(
+        "turn/completed",
+        json!({"turn":{"id":"old", "status":"failed", "error":{"message":"Previous failure"}}}),
+    ));
+    app.apply(codex(
+        "turn/completed",
+        json!({"_created":100, "turn":{"status":"failed", "error":{"message":"Late failure"}}}),
+    ));
+    let session = &app.sessions[1];
+    assert!(session.working());
+    assert!(!session.queue_paused());
+    assert!(session.error.is_none());
+    assert!(session.conversation.failure.notice().is_none());
+}
+
 #[test]
 fn provider_failures_are_scoped_notices_and_clear_on_new_submission() {
     let mut app = workspace();

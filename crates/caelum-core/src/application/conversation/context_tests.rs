@@ -76,6 +76,106 @@ fn codex_usage_tracks_cached_input_and_computes_overhead() {
 }
 
 #[test]
+fn codex_resume_uses_the_latest_request_not_cumulative_or_older_usage() {
+    let mut c = Conversation::default();
+    let old = json!({"id":"old", "tokenUsage":{"last":{"totalTokens":900}}});
+    let latest = json!({
+        "id":"latest", "model":"reasoner", "completedAt":1_700_000_000,
+        "items":[{"id":"reply","type":"agentMessage","text":"Done"}],
+        "tokenUsage":{
+            "modelContextWindow":100_000,
+            "total":{"totalTokens":250_000},
+            "last":{"totalTokens":40_000,"inputTokens":35_000,"cachedInputTokens":10_000,
+                    "cacheWriteInputTokens":500,"outputTokens":5_000,"reasoningOutputTokens":2_000}
+        }
+    });
+    c.history(
+        Provider::Codex,
+        &[old.clone(), latest.clone(), json!({"id":"pending"})],
+        true,
+    );
+    assert_eq!(c.used_tokens, Some(40_000));
+    assert_eq!(c.context_window, Some(100_000));
+    assert_eq!(c.usage_model.as_deref(), Some("reasoner"));
+    assert_eq!(
+        c.token_usage,
+        Some(TokenUsage {
+            total: 40_000,
+            input: Some(24_500),
+            cached_input: Some(10_000),
+            cache_write: Some(500),
+            output: Some(3_000),
+            reasoning: Some(2_000),
+        })
+    );
+    c.history(Provider::Codex, &[old], true);
+    assert_eq!(c.used_tokens, Some(40_000));
+    c.apply(
+        Provider::Codex,
+        "thread/tokenUsage/updated",
+        &json!({
+            "_created":1_700_000_001_000_u64,
+            "tokenUsage":{"modelContextWindow":200_000,"last":{"totalTokens":52_000}}
+        }),
+    );
+    c.history(
+        Provider::Codex,
+        &[
+            latest,
+            json!({"id":"current", "completedAt":1_700_000_002,
+            "items":[{"id":"compact","type":"contextCompaction"}]}),
+        ],
+        false,
+    );
+    assert_eq!(c.used_tokens, Some(52_000));
+    assert_eq!(c.context_window, Some(200_000));
+}
+
+#[test]
+fn codex_history_respects_compaction_and_missing_usage() {
+    let mut c = Conversation::default();
+    let before = json!({"id":"old","items":[
+        {"id":"a","type":"agentMessage","tokenUsage":{"totalTokens":800}}
+    ]});
+    let compact = json!({"id":"compact","status":"completed","items":[
+        {"id":"compaction","type":"contextCompaction"}
+    ]});
+    c.history(Provider::Codex, &[before.clone(), compact], false);
+    c.history(Provider::Codex, &[before], true);
+    assert_eq!(c.used_tokens, None);
+    c.history(
+        Provider::Codex,
+        &[json!({
+            "id":"missing", "tokenUsage":{"total":{"totalTokens":400_000},"last":{"totalTokens":-1}}
+        })],
+        false,
+    );
+    assert_eq!(c.used_tokens, None);
+    c.history(
+        Provider::Codex,
+        &[json!({"id":"new","items":[
+            {"id":"b","type":"agentMessage","tokenUsage":{"totalTokens":150}}
+        ]})],
+        false,
+    );
+    assert_eq!(c.used_tokens, Some(150));
+    assert_eq!(c.context_window, None);
+    assert_eq!(
+        c.context_breakdown(Some(10_000), ContextThresholds::default())
+            .percent,
+        Some(1.5)
+    );
+    c.apply(Provider::Codex, "thread/compacted", &json!({}));
+    c.history(
+        Provider::Codex,
+        &[json!({"tokenUsage":{"last":{"totalTokens":150}}})],
+        false,
+    );
+    assert_eq!(c.used_tokens, None);
+    assert_eq!(c.token_usage, None);
+}
+
+#[test]
 fn opencode_usage_and_compaction_reset_active_window() {
     let mut conv = Conversation::default();
     let mut old_tool = Entry::new("old-tool".into(), EntryKind::Tool, String::new(), true);

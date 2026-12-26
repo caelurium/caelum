@@ -50,28 +50,37 @@ impl State {
     }
 
     pub(super) fn event(&mut self, method: &str, data: &Value) -> bool {
-        let failed = method == "session.execution.failed";
-        let recovered = matches!(
-            method,
-            "session.execution.started"
-                | "session.step.started"
-                | "session.retry.scheduled"
-                | "session.text.delta"
-                | "session.reasoning.delta"
-                | "session.execution.succeeded"
-                | "session.execution.interrupted"
-        ) || (method == "session.status"
-            && matches!(data["status"]["type"].as_str(), Some("busy" | "retry")));
-        if !failed && !recovered {
-            return true;
-        }
+        let error = match method {
+            "session.execution.failed" => Some(&data["error"]),
+            "turn/completed" => data["turn"].get("error").filter(|error| !error.is_null()),
+            "turn/started"
+            | "item/started"
+            | "item/agentMessage/delta"
+            | "item/reasoning/summaryTextDelta"
+            | "item/reasoning/textDelta"
+            | "session.execution.started"
+            | "session.step.started"
+            | "session.retry.scheduled"
+            | "session.text.delta"
+            | "session.reasoning.delta"
+            | "session.execution.succeeded"
+            | "session.execution.interrupted" => None,
+            "thread/status/changed" if data["status"]["type"] == "active" => None,
+            "error" if data["willRetry"] == true => None,
+            "session.status"
+                if matches!(data["status"]["type"].as_str(), Some("busy" | "retry")) =>
+            {
+                None
+            }
+            _ => return true,
+        };
         let at = data["_created"].as_u64().unwrap_or(self.observed_at);
         if at < self.observed_at {
-            return !failed;
+            return error.is_none();
         }
         self.observed_at = at;
-        if failed {
-            self.fail(&data["error"]);
+        if let Some(error) = error {
+            self.fail(error);
         } else {
             self.clear();
         }

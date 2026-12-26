@@ -367,6 +367,21 @@ fn project_sessions_can_be_listed_started_resumed_and_cancelled() {
     let choices = provider.choices(&project_path).unwrap();
     assert_eq!(choices.models[0].id, "test-model");
     assert_eq!(
+        choices
+            .models
+            .iter()
+            .map(|m| (m.id.as_str(), m.context_window))
+            .collect::<Vec<_>>(),
+        [
+            ("test-model", Some(200_000)),
+            ("snake", Some(64_000)),
+            ("max", Some(128_000)),
+            ("invalid", None),
+            ("missing", None),
+            ("configured-model", Some(96_000)),
+        ]
+    );
+    assert_eq!(
         choices.models[0]
             .efforts
             .iter()

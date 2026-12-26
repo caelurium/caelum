@@ -65,10 +65,19 @@ for raw in sys.stdin:
     elif method == 'thread/resume':
         result = {'thread': {'id': params['threadId'], 'name': 'Resumed', 'preview': 'History'}, 'model': models[params['threadId']], 'reasoningEffort': efforts[params['threadId']]}
     elif method == 'model/list':
-        result = {'data': [{'model': 'test-model', 'displayName': 'Test model', 'isDefault': True, 'defaultReasoningEffort': 'medium', 'supportedReasoningEfforts': [{'reasoningEffort': 'low'}, {'reasoningEffort': 'medium'}, {'reasoningEffort': 'high'}]}], 'nextCursor': None}
+        result = {'data': [
+            {'model': 'test-model', 'displayName': 'Test model', 'isDefault': True,
+             'contextWindow': 200000, 'maxContextTokens': 400000, 'defaultReasoningEffort': 'medium',
+             'supportedReasoningEfforts': [{'reasoningEffort': level} for level in ('low', 'medium', 'high')]},
+            {'model': 'snake', 'displayName': 'Snake', 'context_window': 64000},
+            {'model': 'max', 'displayName': 'Max', 'contextWindow': None, 'maxContextTokens': 128000},
+            {'model': 'invalid', 'displayName': 'Invalid', 'contextWindow': 0, 'context_window': '1', 'maxContextTokens': -1},
+            {'model': 'missing', 'displayName': 'Missing'},
+            {'model': 'configured-model', 'displayName': 'Configured model'},
+        ], 'nextCursor': None}
     elif method == 'config/read':
         assert params['cwd'] == os.getcwd()
-        result = {'config': {'model': 'configured-model'}}
+        result = {'config': {'model': 'configured-model', 'model_context_window': 96000}}
     elif method == 'thread/turns/list':
         assert params['itemsView'] in ('full', 'notLoaded') and params['sortDirection'] == 'desc'
         if params['limit'] == 1 and params['itemsView'] == 'notLoaded':

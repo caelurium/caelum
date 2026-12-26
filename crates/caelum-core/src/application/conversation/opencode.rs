@@ -14,6 +14,26 @@ pub(super) struct Step {
 }
 
 impl Conversation {
+    pub(super) fn opencode_history_usage(&mut self, data: &[Value], older: bool) {
+        if older && self.usage_at != 0 {
+            return;
+        }
+        for message in data.iter().rev() {
+            let at = message["time"]["created"].as_u64().unwrap_or(0);
+            if at < self.usage_at {
+                continue;
+            }
+            if message["type"] == "compaction" && message["status"] == "completed" {
+                self.clear_context_usage(at);
+                break;
+            }
+            if message["type"] == "assistant" && self.usage(&message["tokens"], at) {
+                self.usage_model = model_id(message);
+                break;
+            }
+        }
+    }
+
     /// A result can sit in the inbox while the parent keeps working. The
     /// message ID and timestamp belong to the envelope, not its payload.
     pub(in crate::application) fn inbox_result(
@@ -124,8 +144,7 @@ impl Conversation {
                 }
             }
             if method.ends_with("ended") && at >= self.usage_at {
-                self.clear_context_usage();
-                self.usage_at = at;
+                self.clear_context_usage(at);
             }
             return;
         }

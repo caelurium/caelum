@@ -1,30 +1,48 @@
 //! Shared native choice fields and anchored menus.
 use rune::{El, Tx, col, icon, row, text};
 use rune_kit::{Kit, Placement, ScrollBar, SelectAppearance};
+use std::borrow::Cow;
 
 type Handler = Box<dyn FnOnce(El) -> El>;
 type Choose = Box<dyn Fn(&str, El) -> El>;
 type Dismiss = Box<dyn FnOnce(El, &mut Vec<El>) -> El>;
 type Trigger = Box<dyn FnOnce(&Kit, &str, bool) -> El>;
 
-pub(crate) fn choice_label(choice: &caelum_protocol::ProviderChoice) -> &str {
-    if choice.name != choice.id {
-        return &choice.name;
+pub(crate) fn choice_label(choice: &caelum_protocol::ProviderChoice) -> Cow<'_, str> {
+    if !choice.name.is_empty() && choice.name != choice.id {
+        return Cow::Borrowed(&choice.name);
     }
-    provider_option_label(&choice.name)
+    provider_option_label(&choice.id)
 }
 
-pub(crate) fn provider_option_label(id: &str) -> &str {
-    match id {
+pub(crate) fn provider_option_label(id: &str) -> Cow<'_, str> {
+    Cow::Borrowed(match id {
         "none" => "None",
+        "off" => "Off",
+        "auto" => "Auto",
         "minimal" => "Minimal",
         "low" => "Low",
         "medium" => "Medium",
         "high" => "High",
         "xhigh" => "Extra high",
         "max" => "Maximum",
-        _ => agent_option_label(id),
-    }
+        "ultra" => "Ultra",
+        "persistent" => "Persistent",
+        _ if id.starts_with(char::is_uppercase) && !id.contains(['-', '_']) => id,
+        _ => {
+            let mut title = String::with_capacity(id.len());
+            for word in id.split(['-', '_', ' ']) {
+                let mut chars = word.chars();
+                let Some(first) = chars.next() else { continue };
+                if !title.is_empty() {
+                    title.push(' ');
+                }
+                title.extend(first.to_uppercase());
+                title.push_str(chars.as_str());
+            }
+            return Cow::Owned(title);
+        }
+    })
 }
 
 pub(crate) fn agent_option_label(id: &str) -> &str {
@@ -45,7 +63,7 @@ pub(crate) fn agent_label(name: &str) -> &str {
 pub struct Select {
     key: String,
     options: Vec<String>,
-    option_label: fn(&str) -> &str,
+    option_label: fn(&str) -> Cow<'_, str>,
     current: Option<String>,
     placeholder: String,
     label: String,
@@ -68,7 +86,7 @@ impl Select {
         Self {
             key: key.into(),
             options: options.iter().map(|v| v.as_ref().to_owned()).collect(),
-            option_label: |value| value,
+            option_label: |value| value.into(),
             current: None,
             placeholder: String::new(),
             label: String::new(),
@@ -90,7 +108,7 @@ impl Select {
         self.current = value.map(str::to_owned);
         self
     }
-    pub fn option_label(mut self, label: fn(&str) -> &str) -> Self {
+    pub fn option_label(mut self, label: fn(&str) -> Cow<'_, str>) -> Self {
         self.option_label = label;
         self
     }
@@ -216,7 +234,8 @@ impl Select {
             .current
             .as_deref()
             .map(self.option_label)
-            .unwrap_or(&self.placeholder);
+            .unwrap_or_else(|| self.placeholder.as_str().into());
+        let value = value.as_ref();
         let display = self.display.as_deref().unwrap_or(value);
         let mut field = match self.trigger.take() {
             Some(render) => render(k, display, self.open),
@@ -270,6 +289,7 @@ impl Select {
         for (i, choice) in self.options.iter().enumerate() {
             let selected = self.current.as_ref() == Some(choice);
             let label = (self.option_label)(choice);
+            let label = label.as_ref();
             if compact && width < 340. {
                 let label_width = rune::text::measure(label, &[], k.ty.ui_medium, None)
                     .0

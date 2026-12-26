@@ -9,11 +9,12 @@ use caelum_core::remote::ModelCatalogue;
 use caelum_protocol::{ProviderChoice, ProviderModelChoice};
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Kit, ScrollBar, popover};
+use std::borrow::Cow;
 
 pub(super) fn display<'a>(
     model: Option<&'a ProviderModelChoice>,
-    current: Option<&'a str>,
-) -> Option<&'a str> {
+    current: Option<&str>,
+) -> Option<Cow<'a, str>> {
     let current = current.filter(|v| !v.is_empty());
     let model = model?;
     if model.efforts.is_empty() {
@@ -25,7 +26,7 @@ pub(super) fn display<'a>(
             .efforts
             .iter()
             .find(|e| Some(e.id.as_str()) == active)
-            .map_or("Default", choice_label),
+            .map_or("Default".into(), choice_label),
     )
 }
 
@@ -55,12 +56,20 @@ fn reasoning<'a>(l: &'a Live, owner: &Owner, row: &'a Model) -> Option<Reasoning
     if !row.available || model.efforts.is_empty() {
         return None;
     }
-    const ORDER: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+    const ORDER: [&str; 9] = [
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra",
+        "persistent",
+    ];
     let rank = |e: &ProviderChoice| ORDER.iter().position(|id| id.eq_ignore_ascii_case(&e.id));
     let mut levels: Vec<_> = model.efforts.iter().collect();
-    if levels.iter().all(|e| rank(e).is_some()) {
-        levels.sort_by_key(|e| rank(e));
-    }
+    levels.sort_by_key(|e| rank(e).unwrap_or(usize::MAX));
     let active = current.filter(|id| levels.iter().any(|e| &e.id == id));
     Some(Reasoning {
         name: &model.name,
@@ -136,13 +145,13 @@ pub(super) fn panel(l: &Live, owner: &Owner, model: &Model, k: &Kit) -> Option<E
         .role("radiogroup")
         .label("Reasoning effort");
     for level in std::iter::once(None).chain(reasoning.levels.into_iter().map(Some)) {
-        let name = level.map_or("Default", choice_label);
+        let name = level.map_or("Default".into(), choice_label);
         let value = level.map(|e| e.id.clone());
         let checked = value == reasoning.active;
         let key = key(value.as_deref());
         let (source, id) = model.key();
         list = list.child(
-            ui::choice(name, "", checked, k)
+            ui::choice(&name, "", checked, k)
                 .min_h(32.)
                 .py(4.)
                 .key(&key)
