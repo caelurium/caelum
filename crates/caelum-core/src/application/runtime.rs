@@ -115,10 +115,11 @@ impl ProviderRuntime {
         self.updates.shutdown();
         self.runner.shutdown();
         self.opencode.shutdown();
+        // Disconnect before broker teardown can deny a detached turn's approvals.
+        self.codex.shutdown();
         self.approvals.shutdown();
 
         self.processes.shutdown();
-        self.codex.shutdown();
         self.antigravity.shutdown();
     }
 

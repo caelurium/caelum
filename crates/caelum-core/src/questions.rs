@@ -49,6 +49,10 @@ impl QuestionBroker {
         Self(Arc::new(Mutex::new(State::Disabled)))
     }
 
+    pub(crate) fn enabled(&self) -> bool {
+        matches!(*self.lock(), State::Active(_))
+    }
+
     pub fn pending(&self) -> Vec<QuestionPrompt> {
         match &*self.lock() {
             State::Disabled => Vec::new(),

@@ -4,6 +4,8 @@ use caelum_protocol::{ApprovalDecision, LineChanges};
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "tests/local.rs"]
+mod local_tests;
 #[path = "tests/websocket.rs"]
 mod websocket_tests;
 
@@ -36,10 +38,9 @@ impl TestDirectory {
     fn fake_codex(&self, authenticated: bool) -> PathBuf {
         let executable = self.0.join("fake-codex");
         let script = format!(
-                "#!/bin/sh\nif [ \"$1 $2\" = \"login status\" ]; then exit {}; fi\nexec python3 -c '{}'\n",
-                if authenticated { 0 } else { 1 },
-                PYTHON_FAKE_SERVER.replace('\'', "'\\''")
-            );
+            "#!/usr/bin/env python3\nAUTHENTICATED = {}\n{PYTHON_FAKE_SERVER}",
+            if authenticated { "True" } else { "False" }
+        );
         crate::test_support::write_executable(&executable, script);
         executable
     }
@@ -75,6 +76,10 @@ fn codex_subagents_are_scoped_resumable_and_interruptible_but_not_sidebar_roots(
         let session = provider.resume_session(&root, id).unwrap();
         assert_eq!(session.thread.id, id);
         assert_eq!(session.model.as_deref(), Some("worker-model"));
+        let status = events.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(status.method, "thread/status/changed");
+        assert_eq!(status.params["threadId"], id);
+        assert_eq!(status.params["status"]["type"], "active");
         if id == "thread-worker" {
             assert!(provider.ensure_checkout_idle(&root).is_err());
         }
@@ -315,8 +320,8 @@ fn checkout_cleanup_rejects_active_turns_and_releases_only_its_connections() {
         .unwrap();
     nested_connection.alive.store(false, Ordering::Release);
     provider.ensure_checkout_idle(project.path()).unwrap();
-    assert_eq!(
-        provider
+    assert!(Arc::ptr_eq(
+        &provider
             .inner
             .lock_connections()
             .as_ref()
@@ -324,17 +329,13 @@ fn checkout_cleanup_rejects_active_turns_and_releases_only_its_connections() {
             .get(&nested)
             .unwrap()
             .stored()
-            .unwrap()
-            .process_id,
-        nested_connection.process_id
-    );
+            .unwrap(),
+        &nested_connection
+    ));
     provider.release_checkout(project.path());
     assert_eq!(provider.inner.lock_connections().as_ref().unwrap().len(), 1);
     for connection in [connection, nested_connection] {
-        assert!(matches!(
-            processes.terminate(connection.process_id.unwrap()),
-            Err(crate::processes::ProcessError::UnknownProcess)
-        ));
+        assert!(!connection.alive.load(Ordering::Acquire));
     }
     provider.list_sessions(&other).unwrap();
     provider.shutdown();
@@ -554,7 +555,7 @@ fn a_crashed_app_server_is_reaped_and_restarted_for_the_project() {
 }
 
 #[test]
-fn command_approval_is_forwarded_and_resolved_over_jsonl() {
+fn command_approval_is_forwarded_and_resolved_over_websocket() {
     let directory = TestDirectory::new();
     let project_path = directory.project();
     let approvals = ApprovalBroker::default();
