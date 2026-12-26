@@ -20,11 +20,13 @@ mod sandbox;
 mod sessions;
 #[cfg(all(test, unix))]
 mod tests;
+mod threads;
 mod titles;
 pub(crate) use titles::thread_title;
 mod transport;
 mod websocket;
 
+use threads::ThreadList;
 use transport::spawn_reader;
 
 use crate::{
@@ -40,13 +42,6 @@ const APPROVAL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 type PendingRequests = Arc<Mutex<HashMap<String, Sender<Result<Value, String>>>>>;
 type EventSubscribers = Arc<Mutex<Vec<Sender<CodexEvent>>>>;
-
-#[derive(PartialEq, Eq)]
-enum ThreadList {
-    Active,
-    Archived,
-    WithSubagents,
-}
 
 /// Manages project-scoped Codex app-server connections and their threads.
 /// Each connection uses Codex's local stdio JSONL transport.
@@ -484,26 +479,6 @@ impl CodexProvider {
                 return Err(e);
             }
             access.codex_used.store(true, Ordering::Release);
-        }
-        Ok(connection)
-    }
-
-    fn connection_for_thread(
-        &self,
-        project: &Project,
-        thread_id: &str,
-    ) -> Result<Arc<CodexConnection>, CodexError> {
-        let connection = self.connection(project)?;
-        if !connection.owns_thread(thread_id) {
-            Self::list_sessions_on(project, &connection, ThreadList::WithSubagents)?;
-        }
-        if !connection.owns_thread(thread_id) {
-            // A freshly spawned child can be readable before the list index catches up.
-            let thread = connection.owned_thread(project, thread_id, false)?;
-            if !sessions::is_subagent(&thread) || !thread["cwd"].is_string() {
-                return Err(CodexError::ThreadNotInProject);
-            }
-            connection.remember_thread(thread_id);
         }
         Ok(connection)
     }

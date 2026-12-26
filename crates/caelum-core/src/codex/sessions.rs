@@ -1,18 +1,14 @@
-use super::{CodexConnection, CodexError, CodexProvider, ThreadList, PROVIDER_NAME};
-use crate::{
-    application::{CodexPermissions, HistoryAction, Options},
-    projects::Project,
+use super::{
+    threads::{in_checkout, thread_info, ThreadList},
+    CodexConnection, CodexError, CodexProvider, PROVIDER_NAME,
 };
+use crate::application::{CodexPermissions, HistoryAction, Options};
 use caelum_protocol::{
-    CodexSessionInfo, CodexSessionList, CodexThreadInfo, LineChanges, ProviderChoice,
-    ProviderChoices, ProviderModelChoice, SessionDetails, SessionHistoryPage,
+    CodexSessionInfo, LineChanges, ProviderChoice, ProviderChoices, ProviderModelChoice,
+    SessionDetails, SessionHistoryPage,
 };
 use serde_json::{json, Value};
 use std::{collections::HashSet, path::Path};
-
-pub(super) fn is_subagent(thread: &Value) -> bool {
-    thread["parentThreadId"].is_string() || !thread["source"]["subAgent"].is_null()
-}
 
 impl CodexProvider {
     pub(crate) fn side_command(
@@ -150,96 +146,6 @@ impl CodexProvider {
             return Err(CodexError::Protocol("This Codex thread does not use paginated history. Use /fork to keep an earlier conversation instead.".into()));
         }
         Ok(())
-    }
-
-    /// Return recent Codex threads whose working directory is this project.
-    pub fn list_sessions(
-        &self,
-        project_path: impl AsRef<Path>,
-    ) -> Result<CodexSessionList, CodexError> {
-        let project = self.project(project_path)?;
-        let connection = self.connection(&project)?;
-        Self::list_sessions_on(&project, &connection, ThreadList::Active)
-    }
-
-    /// Return archived Codex threads whose working directory is this project.
-    pub fn list_archived_sessions(
-        &self,
-        project_path: impl AsRef<Path>,
-    ) -> Result<CodexSessionList, CodexError> {
-        let project = self.project(project_path)?;
-        let connection = self.connection(&project)?;
-        Self::list_sessions_on(&project, &connection, ThreadList::Archived)
-    }
-
-    pub(super) fn list_sessions_on(
-        project: &Project,
-        connection: &CodexConnection,
-        list: ThreadList,
-    ) -> Result<CodexSessionList, CodexError> {
-        let mut cursor = Value::Null;
-        let mut seen_cursors = HashSet::new();
-        let mut threads = Vec::new();
-        // Children participate in ownership, reconnect and idle checks, but
-        // are discovered in their parent's transcript, never as sidebar roots.
-        let mut sources = vec!["appServer", "cli", "vscode"];
-        if list == ThreadList::WithSubagents {
-            sources.extend(["subAgent", "subAgentThreadSpawn"]);
-        }
-
-        for _ in 0..100 {
-            let response = connection.request(
-                "thread/list",
-                json!({
-                    "cursor": cursor,
-                    "limit": 100,
-                    "sortKey": "updated_at",
-                    "archived": list == ThreadList::Archived,
-                    "cwd": project.path().to_string_lossy(),
-                    "sourceKinds": sources
-                }),
-            )?;
-            let data = response
-                .get("data")
-                .and_then(Value::as_array)
-                .ok_or_else(|| {
-                    CodexError::Protocol("thread/list response has no data array".into())
-                })?;
-            for value in data {
-                if (project.is_remote() || value.get("cwd").is_some())
-                    && !in_checkout(value, project)
-                {
-                    continue;
-                }
-                if list != ThreadList::WithSubagents && is_subagent(value) {
-                    continue;
-                }
-                if let Some(thread) = thread_info(value) {
-                    connection.remember_thread(&thread.id);
-                    threads.push(thread);
-                }
-            }
-
-            let Some(next) = response.get("nextCursor").filter(|value| !value.is_null()) else {
-                break;
-            };
-            let Some(next_cursor) = next.as_str() else {
-                return Err(CodexError::Protocol(
-                    "thread/list returned a non-string cursor".into(),
-                ));
-            };
-            if !seen_cursors.insert(next_cursor.to_owned()) {
-                return Err(CodexError::Protocol(
-                    "thread/list returned a repeated cursor".into(),
-                ));
-            }
-            cursor = Value::String(next_cursor.to_owned());
-        }
-
-        Ok(CodexSessionList {
-            project: project.info(),
-            threads,
-        })
     }
 
     pub fn start_session(
@@ -716,28 +622,6 @@ impl CodexProvider {
     }
 }
 
-fn thread_info(value: &Value) -> Option<CodexThreadInfo> {
-    Some(CodexThreadInfo {
-        is_working: value.pointer("/status/type").and_then(Value::as_str) == Some("active"),
-        id: value.get("id")?.as_str()?.to_owned(),
-        name: value.get("name").and_then(Value::as_str).map(str::to_owned),
-        preview: value
-            .get("preview")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
-        updated_at: value.get("updatedAt").and_then(Value::as_u64),
-    })
-}
-
-fn in_checkout(thread: &Value, project: &Project) -> bool {
-    match thread.get("cwd") {
-        Some(Value::String(dir)) => project.matches(dir),
-        None | Some(Value::Null) => project.is_remote(),
-        _ => false,
-    }
-}
-
 impl CodexConnection {
     fn require_action(&self, action: HistoryAction) -> Result<(), CodexError> {
         let (minor, operation) = match action {
@@ -753,33 +637,6 @@ impl CodexConnection {
                 "{operation} requires Codex CLI {minimum} or newer."
             )))
         }
-    }
-
-    pub(super) fn owned_thread(
-        &self,
-        project: &Project,
-        id: &str,
-        idle: bool,
-    ) -> Result<Value, CodexError> {
-        let mut value = self.request("thread/read", json!({"threadId":id}))?;
-        let thread = value
-            .get_mut("thread")
-            .map(Value::take)
-            .ok_or(CodexError::ThreadNotInProject)?;
-        if id.is_empty() || thread["id"].as_str() != Some(id) || !in_checkout(&thread, project) {
-            return Err(CodexError::ThreadNotInProject);
-        }
-        if idle
-            && !matches!(
-                thread.pointer("/status/type").and_then(Value::as_str),
-                Some("idle" | "notLoaded" | "systemError")
-            )
-        {
-            return Err(CodexError::Protocol(
-                "Wait for the source thread to be idle.".into(),
-            ));
-        }
-        Ok(thread)
     }
 }
 
