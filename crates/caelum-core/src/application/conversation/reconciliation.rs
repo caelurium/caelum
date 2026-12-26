@@ -270,11 +270,19 @@ fn same_codex_item(live: &Entry, snapshot: &Entry) -> bool {
         return false;
     }
     match snapshot.kind() {
-        EntryKind::User | EntryKind::Assistant | EntryKind::Reasoning | EntryKind::Compaction => {
-            !snapshot.text.is_empty() && snapshot.text == live.text
+        EntryKind::Tool => {
+            snapshot.name == live.name
+                && snapshot.input == live.input
+                && match snapshot.name.as_str() {
+                    "plan" => snapshot.text == live.text,
+                    "mcpToolCall" => {
+                        snapshot.metadata["server"] == live.metadata["server"]
+                            && snapshot.metadata["tool"] == live.metadata["tool"]
+                    }
+                    _ => true,
+                }
         }
-        EntryKind::Tool => snapshot.name == live.name && snapshot.input == live.input,
-        EntryKind::Status => false,
+        _ => !snapshot.text.is_empty() && snapshot.text == live.text,
     }
 }
 
@@ -488,21 +496,32 @@ fn merge_entry(mut snapshot: Entry, mut current: Entry) -> Entry {
             snapshot_entry(snapshot)
         };
     }
-    if snapshot.background() && snapshot.complete() && snapshot.id.starts_with("opencode-shell-") {
-        super::shells::merge_result(&mut snapshot, &current);
-        merge_missing_metadata(&mut snapshot.metadata, &current.metadata);
-    } else if snapshot.background() && snapshot.complete() && !current.complete() {
-        merge_missing_metadata(&mut snapshot.metadata, &current.metadata);
-    } else {
-        overlay_metadata(&mut snapshot.metadata, &current.metadata);
-    }
+    let codex_tool = snapshot.kind() == EntryKind::Tool && snapshot.id.starts_with("codex-");
     if snapshot.complete() {
+        let shell = snapshot.background() && snapshot.id.starts_with("opencode-shell-");
+        if shell {
+            super::shells::merge_result(&mut snapshot, &current);
+        }
+        if shell || codex_tool || (snapshot.background() && !current.complete()) {
+            merge_missing_metadata(&mut snapshot.metadata, &current.metadata);
+        } else {
+            overlay_metadata(&mut snapshot.metadata, &current.metadata);
+        }
         if snapshot.kind() == EntryKind::User && current.optimistic() && snapshot.media.is_empty() {
             // An inbox receipt confirms the ID, but may omit or resize the
             // images. Keep the submitted attachments until history supplies media.
             snapshot.text = current.text;
-        } else if snapshot.kind() == EntryKind::Tool && snapshot.output.is_empty() {
-            snapshot.output = current.output;
+        } else if snapshot.kind() == EntryKind::Tool {
+            // Codex may refine the parsed actions or omit the original invocation.
+            if codex_tool && snapshot.input.is_empty() {
+                snapshot.input = current.input;
+            }
+            if codex_tool && snapshot.name == "plan" && snapshot.text.is_empty() {
+                snapshot.text = current.text;
+            }
+            if snapshot.output.is_empty() {
+                snapshot.output = current.output;
+            }
         } else if snapshot.kind() == EntryKind::Compaction {
             let same_status = snapshot.status() == current.status();
             if snapshot.text.is_empty() {
@@ -514,9 +533,11 @@ fn merge_entry(mut snapshot: Entry, mut current: Entry) -> Entry {
         }
         return snapshot_entry(snapshot);
     }
+    if current.complete() || codex_tool {
+        merge_missing_metadata(&mut current.metadata, &snapshot.metadata);
+    }
     if current.complete() {
         current.started_at = current.started_at.or(snapshot.started_at);
-        merge_missing_metadata(&mut current.metadata, &snapshot.metadata);
         return current;
     }
     current.history = snapshot.text;

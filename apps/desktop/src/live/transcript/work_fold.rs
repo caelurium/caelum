@@ -60,11 +60,7 @@ fn step(entries: &[Entry], range: &Range<usize>) -> Option<(Step, Outcome)> {
         return None;
     }
     let entry = entries.get(range.start)?;
-    let kind = match entry.kind() {
-        EntryKind::Reasoning => Step::Thought,
-        EntryKind::Tool if !entry.background() => Step::tool(&entry.name)?,
-        _ => return None,
-    };
+    let kind = Step::entry(entry)?;
     match presentation::entry_outcome(entry) {
         Outcome::Interrupted => None,
         outcome => Some((kind, outcome)),

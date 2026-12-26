@@ -227,7 +227,7 @@ fn respond_to_approval(
     )
 }
 
-fn command_description(command: Option<&Value>) -> String {
+pub(crate) fn command_description(command: Option<&Value>) -> String {
     match command {
         Some(Value::Array(parts)) => parts
             .iter()

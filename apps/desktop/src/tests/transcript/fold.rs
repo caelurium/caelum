@@ -28,6 +28,146 @@ fn fold_button(rt: &Runtime<Workspace>) -> ElementInfo {
 }
 
 #[test]
+fn codex_work_folds_into_one_disclosure_and_reveals_readable_steps_and_mcp_arguments() {
+    let mut rt = design_runtime("work-fold-codex", (1280., 1000.));
+    let group = fold_button(&rt);
+    assert_eq!(group.label.as_deref(), Some("12 reads · 4 tool calls"));
+    assert_eq!(group.expanded, Some(false));
+    assert!(visible_text(&rt, "Running cargo test"));
+    assert!(rt.find("tool-0-codex-list").is_none());
+    assert!(rt.find("tool-0-codex-verify").is_none());
+
+    let key = group.key.unwrap();
+    click(&mut rt, &key);
+    advance(&mut rt, 0.4);
+    for (id, heading) in [
+        ("list", "Search src"),
+        ("search", "Search retry"),
+        ("image", "Read assets/timer.png"),
+        ("web", "Search Rust timer resolution"),
+        ("mcp", "MCP docs/lookup"),
+        ("git", "Run git status"),
+        ("lib", "Read src/lib.rs"),
+        ("verify", "Run cargo test"),
+    ] {
+        let row = element(&rt, &format!("tool-0-codex-{id}"));
+        assert_eq!(row.label.as_deref(), Some(heading));
+    }
+    assert!(!visible_text(&rt, "/bin/"));
+    assert!(!visible_text(&rt, "Instant"));
+    click(&mut rt, "tool-0-codex-mcp");
+    advance(&mut rt, 0.3);
+    assert!(visible_text(&rt, "Arguments"));
+    assert!(visible_text(&rt, "Instant"));
+    assert!(visible_text(&rt, "Monotonically nondecreasing clock."));
+    click(&mut rt, &key);
+    advance(&mut rt, 0.3);
+    assert!(!visible_text(&rt, "Instant"));
+    assert_eq!(fold_button(&rt).expanded, Some(false));
+}
+
+#[test]
+fn narrow_codex_fold_tracks_the_running_action_across_completions() {
+    use caelum_core::application::Provider;
+    use serde_json::json;
+
+    let mut rt = design_runtime("work-fold-codex", (800., 620.));
+    let anchor = fold_button(&rt).key.unwrap();
+    let mut previous = "verify";
+    for (id, action, expected, counts) in [
+        (
+            "read",
+            json!({"type":"read","path":"src/main.rs"}),
+            "Reading src/main.rs",
+            "13 reads · 4 tool calls",
+        ),
+        (
+            "searching",
+            json!({"type":"search","query":"retry"}),
+            "Searching retry",
+            "14 reads · 4 tool calls",
+        ),
+        (
+            "listing",
+            json!({"type":"listFiles","path":"tests"}),
+            "Searching tests",
+            "15 reads · 4 tool calls",
+        ),
+        (
+            "check",
+            json!({"type":"unknown"}),
+            "Running git status",
+            "15 reads · 5 tool calls",
+        ),
+    ] {
+        rt.update(|s, _| {
+            let c = &mut crate::live::live_mut(s).app.sessions[0].conversation;
+            c.apply(Provider::Codex, "item/completed", &json!({
+                "item":{"id":previous,"type":"commandExecution","exitCode":0}
+            }));
+            c.apply(Provider::Codex, "item/started", &json!({
+                "item":{"id":id,"type":"commandExecution","command":"sh -c 'git status'","commandActions":[action]}
+            }));
+        });
+        advance(&mut rt, 0.2);
+        let group = element(&rt, &anchor);
+        assert_eq!(group.label.as_deref(), Some(counts));
+        assert_eq!(group.expanded, Some(false));
+        let step = element(&rt, "running-step");
+        assert_eq!(step.text.as_deref(), Some(expected));
+        assert!(step.visible[2] > 0. && !element(&rt, "running-time").text_cut);
+        previous = id;
+    }
+    rt.update(|s, _| {
+        let c = &mut crate::live::live_mut(s).app.sessions[0].conversation;
+        c.apply(
+            Provider::Codex,
+            "item/completed",
+            &json!({
+                "item":{"id":previous,"type":"commandExecution","exitCode":0}
+            }),
+        );
+        c.apply(Provider::Codex, "turn/completed", &json!({}));
+    });
+    advance(&mut rt, 0.3);
+    assert_eq!(
+        element(&rt, &anchor).label.as_deref(),
+        Some("15 reads · 5 tool calls")
+    );
+    assert!(rt.find("running-step").is_none());
+}
+
+#[test]
+fn codex_review_statuses_and_plan_body_are_readable_without_raw_tool_rows() {
+    use caelum_core::application::Provider;
+    let mut rt = design_runtime("empty", (800., 620.));
+    rt.update(|s, _| {
+        let session = &mut crate::live::live_mut(s).app.sessions[0];
+        session.scope.provider = Provider::Codex;
+        session.conversation.history(Provider::Codex, &[serde_json::json!({
+            "status":"completed","items":[
+                {"id":"enter","type":"enteredReviewMode","review":"Pending changes"},
+                {"id":"plan","type":"plan","text":"# Review timer\n\nCheck the retry boundary."},
+                {"id":"exit","type":"exitedReviewMode","review":"No issues"}
+            ]
+        })], false);
+    });
+    advance(&mut rt, 0.4);
+    assert!(visible_text(&rt, "Entered review mode · Pending changes"));
+    assert!(visible_text(&rt, "Exited review mode · No issues"));
+    assert!(rt.find("tool-0-codex-enter").is_none());
+    let plan = "tool-0-codex-plan";
+    assert_eq!(
+        element(&rt, plan).label.as_deref(),
+        Some("Plan Review timer")
+    );
+    assert!(!visible_text(&rt, "Check the retry boundary."));
+    click(&mut rt, plan);
+    advance(&mut rt, 0.4);
+    assert!(visible_text(&rt, "Check the retry boundary."));
+}
+
+#[test]
 fn completed_work_collapses_and_toggles_in_both_directions() {
     let mut rt = design_runtime("work-fold", (1280.0, 1000.0));
     let button = fold_button(&rt);

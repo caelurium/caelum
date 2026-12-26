@@ -1,4 +1,4 @@
-use super::tool_label;
+use super::{tool_hint, tool_label};
 use crate::application::{EntryKind, Session};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,16 +49,26 @@ pub fn activity(session: &Session, needs_input: bool) -> Option<Activity> {
                         "Patch" => "Editing…",
                         "Read" => "Reading…",
                         "Search" => "Searching…",
+                        "Plan" => "Planning…",
+                        "MCP" => "Calling…",
                         _ => "Using tool…",
                     });
-                    (
-                        ActivityKind::Tool,
-                        match name {
-                            "Run" => "Running a command…".into(),
-                            "Code" => "Running code…".into(),
-                            _ => format!("{name}…"),
-                        },
-                    )
+                    let label = match (entry.name.as_str(), name) {
+                        ("commandExecution" | "mcpToolCall" | "imageView" | "webSearch", _) => {
+                            let input = tool_hint::preview_input(entry);
+                            let action = tool_hint::entry_action(
+                                entry,
+                                input.as_ref(),
+                                &session.scope.project,
+                            );
+                            format!("{action}…")
+                        }
+                        (_, "Run") => "Running a command…".into(),
+                        (_, "Code") => "Running code…".into(),
+                        (_, "Plan") => "Planning…".into(),
+                        _ => format!("{name}…"),
+                    };
+                    (ActivityKind::Tool, label)
                 }
                 EntryKind::Compaction => {
                     compact = Some("Compacting…");

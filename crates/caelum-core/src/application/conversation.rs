@@ -3,6 +3,7 @@ use serde_json::Value;
 use super::Provider;
 
 mod antigravity;
+mod codex;
 mod context;
 #[cfg(test)]
 mod context_tests;
@@ -142,7 +143,7 @@ impl Conversation {
                         .iter()
                         .enumerate()
                         .filter_map(move |(position, item)| {
-                            codex_item(
+                            codex::item(
                                 item,
                                 turn["status"].as_str().or(turn["status"]["type"].as_str())
                                     != Some("inProgress"),
@@ -325,6 +326,9 @@ impl Conversation {
                 if pure_delta && self.entries.len() > prev_len {
                     // A delta may be the first event after a reconnect.
                     let entry = &mut self.entries[prev_len];
+                    if method == "item/plan/delta" {
+                        entry.name = "plan".into();
+                    }
                     turn::tag_event(entry, data, self.codex_turn.as_deref());
                 }
             }
@@ -349,7 +353,7 @@ impl Conversation {
                 self.apply_plan_value(&data["plan"], at);
             }
             "item/started" | "item/completed" => {
-                if let Some(mut entry) = codex_item(&data["item"], method == "item/completed") {
+                if let Some(mut entry) = codex::item(&data["item"], method == "item/completed") {
                     turn::tag_event(&mut entry, data, self.codex_turn.as_deref());
                     let at = data["_created"]
                         .as_u64()
@@ -357,10 +361,7 @@ impl Conversation {
                     if !entry.complete() {
                         entry.started_at = Some(at);
                     } else {
-                        if !entry.metadata.is_object() {
-                            entry.metadata = serde_json::json!({});
-                        }
-                        entry.metadata["ended"] = at.into();
+                        set_metadata(&mut entry, "ended", at);
                     }
                     let already_complete = self
                         .entries
@@ -377,18 +378,17 @@ impl Conversation {
                     }
                 }
             }
-            "item/agentMessage/delta" | "item/commandExecution/outputDelta" => {
+            "item/agentMessage/delta" | "item/plan/delta" | "item/commandExecution/outputDelta" => {
                 if let Some(id) = data["itemId"].as_str() {
-                    let output = method.contains("outputDelta");
                     self.delta(
                         format!("codex-{id}"),
-                        if output {
-                            EntryKind::Tool
-                        } else {
+                        if method == "item/agentMessage/delta" {
                             EntryKind::Assistant
+                        } else {
+                            EntryKind::Tool
                         },
                         string(&data["delta"]),
-                        output,
+                        method == "item/commandExecution/outputDelta",
                     );
                 }
             }
@@ -542,72 +542,6 @@ pub(super) fn provider_started_at(data: &Value) -> u64 {
         .or_else(|| data["turn"]["createdAt"].as_u64().map(timestamp_ms))
         .or_else(|| data["turn"]["startedAt"].as_u64().map(timestamp_ms))
         .unwrap_or_else(super::presentation::now)
-}
-
-fn codex_item(item: &Value, complete: bool) -> Option<Entry> {
-    let id = format!("codex-{}", item["id"].as_str()?);
-    let kind = match string(&item["type"]) {
-        "userMessage" => EntryKind::User,
-        "agentMessage" => EntryKind::Assistant,
-        "reasoning" => EntryKind::Reasoning,
-        "contextCompaction" => EntryKind::Compaction,
-        _ => EntryKind::Tool,
-    };
-    let text = match kind {
-        EntryKind::User => text_content(&item["content"]),
-        EntryKind::Reasoning => {
-            let summary = text_content(&item["summary"]);
-            if summary.is_empty() {
-                text_content(&item["content"])
-            } else {
-                summary
-            }
-        }
-        EntryKind::Compaction => text_content(&item["summary"]),
-        _ => display(&item["text"]),
-    };
-    let mut entry = Entry::new(id, kind, text, complete || kind == EntryKind::User);
-    if kind == EntryKind::Assistant {
-        if let Some(agent) =
-            agent_name(&item["agent"]).or_else(|| agent_name(&item["metadata"]["agent"]))
-        {
-            set_metadata(&mut entry, "agent", agent);
-        }
-    }
-    entry
-        .media
-        .extend(super::presentation::media(&item["content"]));
-    let status = if item["exitCode"].as_i64().is_some_and(|code| code != 0) {
-        format!("failed (exit {})", item["exitCode"])
-    } else {
-        item["status"]
-            .as_str()
-            .unwrap_or(if complete { "completed" } else { "running" })
-            .into()
-    };
-    entry.set_progress(complete, status);
-    if kind == EntryKind::Compaction {
-        entry.error = display(item["error"].get("message").unwrap_or(&item["error"]));
-    }
-    if kind == EntryKind::Tool {
-        entry.metadata = serde_json::json!({"cwd":item["cwd"],"exitCode":item["exitCode"],"durationMs":item["durationMs"],"signal":item["signal"]});
-        entry.error = display(&item["error"]);
-        entry.name = item["tool"]
-            .as_str()
-            .unwrap_or(string(&item["type"]))
-            .into();
-        entry.input = ["command", "arguments", "changes", "query"]
-            .iter()
-            .find_map(|key| item.get(key))
-            .map(display)
-            .unwrap_or_default();
-        entry.output = ["aggregatedOutput", "result", "content", "error"]
-            .iter()
-            .find_map(|key| item.get(key).filter(|v| !v.is_null()))
-            .map(display)
-            .unwrap_or_default();
-    }
-    Some(entry)
 }
 
 fn opencode_message(message: &Value) -> Vec<Entry> {
